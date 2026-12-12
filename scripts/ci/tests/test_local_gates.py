@@ -182,6 +182,19 @@ jobs:
         with mock.patch.object(local_gates, 'affected_jobs', return_value={}):
             self.assertEqual(local_gates.run(root, root / 'logs'), 0)
 
+    def test_runner_temp_is_removed_after_the_run(self):
+        root = self.fixture("""on: [pull_request]
+jobs:
+  check:
+    steps:
+      - run: head -c 1024 /dev/zero > "$RUNNER_TEMP/scratch"
+""")
+        out = root / 'logs'
+        with mock.patch.object(local_gates, 'affected_jobs', return_value={}):
+            self.assertEqual(local_gates.run(root, out), 0)
+        self.assertEqual([path for path in out.iterdir() if path.is_dir()], [])
+        self.assertTrue(list(out.glob('*.log')))
+
     def test_working_tree_inputs_and_credentials(self):
         root = self.fixture("""on: [pull_request]
 jobs:

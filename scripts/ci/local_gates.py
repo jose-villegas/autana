@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -563,6 +564,9 @@ def run(root, out, base='origin/main', tiers=('host',)):
         if not accepted:
             state['success'] = False
             broken_steps.add((key, row['index']))
+    # A hosted runner empties RUNNER_TEMP after each job; only the logs stay under out.
+    for _, job_ctx in job_state.values():
+        shutil.rmtree(job_ctx['runner.temp'], ignore_errors=True)
     print(f'{counts["ok"]} ok, {counts["failed"]} failed, '
           f'{counts["skipped"]} skipped, {counts["not_run"]} not run', flush=True)
     return int(counts['failed'] != 0)
