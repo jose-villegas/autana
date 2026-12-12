@@ -39,7 +39,7 @@ def rim_mesh(pocket):
     return points, (uv - lo) / (hi - lo), tris
 
 
-def opening_shape(pockets, captures, *, tonemap_white):
+def opening_shape(pockets, captures, meshes, *, tonemap_white):
     """Put all cards in one shape, with one INDEX4 palette per page."""
     rgb = [to_srgb8(image, tonemap_white) for image in captures]
     inside = [rim_mask(pocket, *image.shape[:2][::-1]) for pocket, image in zip(pockets, rgb, strict=True)]
@@ -77,7 +77,7 @@ def opening_shape(pockets, captures, *, tonemap_white):
             quantized = lab(np, restored[inside[i]] / texture_asset.BYTE_MAX)
             errors.extend(np.linalg.norm(expected - quantized, axis=-1))
         log(f"openings page {page}: mean dE76 {np.mean(errors) if errors else 0.:.3f} ({len(errors)} texels)")
-    positions, uvs, triangles = zip(*(rim_mesh(pocket) for pocket in pockets), strict=True)
+    positions, uvs, triangles = zip(*meshes, strict=True)
     sizes = [len(card) for card in positions]
     starts = np.cumsum([0, *sizes[:-1]])
     tris = np.concatenate([faces + start for faces, start in zip(triangles, starts, strict=True)])

@@ -275,7 +275,8 @@ def mean_area(p, tri_v):
     return float(triangle_areas(p, tri_v).mean()) if len(tri_v) else 0.0
 
 
-def visible_from_region(p, tri_v, double, intersector, rounds, seed, lo, hi, *, unit=None):
+def visible_from_region(p, tri_v, double, intersector, rounds, seed, lo, hi, *, unit=None,
+                        target_inset=None, local_eyes=None):
     """A triangle is kept if, in any of `rounds` tries, a random point on it
     sees a random point of the box lo..hi from its front side. A try tests
     one point plus one for each whole multiple of `unit`, so a large face is
@@ -283,7 +284,9 @@ def visible_from_region(p, tri_v, double, intersector, rounds, seed, lo, hi, *, 
     the mean triangle area when None; with the mean as the unit a round never
     casts more than twice as many rays as there are triangles. Each try draws
     from its triangle's own key (triangle_keys), so a triangle's verdict does
-    not depend on which other triangles are tested, only on what occludes it."""
+    not depend on which other triangles are tested, only on what occludes it.
+    With a target inset, trace from the eyes to just short of the face so
+    occluders close to it, such as a nearby opening card, count."""
     a, b, c = p[tri_v[:, 0]], p[tri_v[:, 1]], p[tri_v[:, 2]]
     normal = np.cross(b - a, c - a)
     area = 0.5 * np.linalg.norm(normal, axis=1)
@@ -309,19 +312,24 @@ def visible_from_region(p, tri_v, double, intersector, rounds, seed, lo, hi, *, 
         on += r1 * (1 - r2) * gathered_b
         on += r1 * r2 * gathered_c
         eye = lo + np.column_stack(draws[2:]) * (hi - lo)
+        if local_eyes is not None:
+            eye = local_eyes(eye)
         d = eye - on
         dist = np.linalg.norm(d, axis=1)
         d /= dist[:, None]
         side = (d * gathered_normal).sum(axis=1)
         facing = (side > 0.01) | gathered_double
-        origin = on + gathered_normal * np.where(side >= 0, 0.5, -0.5)[:, None]
         hit = np.zeros(len(todo), dtype=bool)
         if np.any(facing):
             f = np.nonzero(facing)[0]
-            locations, index_ray, _ = intersector.first_hit(origin[f], d[f])
-            hit_dist = np.full(len(f), np.inf)
-            hit_dist[index_ray] = np.linalg.norm(locations - origin[f][index_ray], axis=1)
-            hit[f] = hit_dist < dist[f] - 1.0
+            if target_inset is None:
+                origin = on[f] + gathered_normal[f] * np.where(side[f] >= 0, 0.5, -0.5)[:, None]
+                locations, index_ray, _ = intersector.first_hit(origin, d[f])
+                hit_dist = np.full(len(f), np.inf)
+                hit_dist[index_ray] = np.linalg.norm(locations - origin[index_ray], axis=1)
+                hit[f] = hit_dist < dist[f] - 1.0
+            else:
+                hit[f] = intersector.blocked(eye[f], -d[f], np.maximum(0, dist[f] - target_inset))
         visible = facing & ~hit
         seen[todo[visible]] = True
         if np.any(visible):

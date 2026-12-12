@@ -1,4 +1,4 @@
-"""Random points on a source mesh's surface, outside the mesh bake's code."""
+"""Random points on a source mesh's surface."""
 
 import numpy as np
 

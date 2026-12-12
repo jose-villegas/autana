@@ -2,10 +2,13 @@
 
 import os
 import pathlib
+import runpy
 import subprocess
 import sys
+import tempfile
 import textwrap
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 from types import SimpleNamespace
 
@@ -24,6 +27,24 @@ OUTLINE_SAMPLES_PER_PIXEL = 16
 SMOKE_STEPS = 8
 FIT_DRIFT_MIN = 1e-4
 RIM_TEST_TRIANGLE_BUDGET = 1520
+W1_FREED = (*range(84, 98), 118, 119, 130, 131, 142, 143)
+ARCH_FREED = (*range(212, 220), 240, 241, 252, 253, 264, 265)
+
+
+@contextmanager
+def record_captures():
+    from r3d.cards.openings import capture as opening_capture
+
+    captured = []
+    sample = opening_capture.capture
+
+    def record(pocket, source, job, scene, pixel):
+        image = sample(pocket, source, job, scene, pixel)
+        captured.append((pocket, pixel, image))
+        return image
+
+    with patch.object(opening_capture, "capture", side_effect=record):
+        yield captured
 
 
 def outline_samples(segments):
@@ -85,6 +106,21 @@ def fixture(*, panel=False, extra=None):
                            tri_m=np.zeros(len(triangles), dtype=int), textures=[None])
 
 
+def frontal_pocket(loops, mask_size, points):
+    from r3d.cards.openings.holes import Hole
+    from r3d.cards.openings.pockets import Pocket
+    from r3d.cards.openings.rims import Rim
+    from r3d.cards.openings.walls import WallPlane
+
+    plane = WallPlane(np.array([0., 0., 1.]), 0., np.array([-1., 0., 0.]), np.array([0., 1., 0.]),
+                      np.empty(0, dtype=int), UNIT)
+    outer = loops[0]
+    bounds = (*outer.min(axis=0), *outer.max(axis=0))
+    hole = Hole(plane, bounds, np.ones((mask_size, mask_size), dtype=bool), UNIT)
+    rim = Rim(loops, np.zeros(sum(map(len, loops))), points)
+    return Pocket(hole, 0., np.empty(0, dtype=int), rim, False)
+
+
 class DetectionTests(unittest.TestCase):
     def test_street_eyes_on_a_wall_keep_their_side_across_blas_threads(self):
         check = textwrap.dedent("""
@@ -126,10 +162,91 @@ class PipelineTests(unittest.TestCase):
         key = read_define(preset, "STRESS_OPENINGS_SCENE")
         return mesh_import.load_scene(launcher / "demo" / key / f"{key}.scene.toml")
 
+    @contextmanager
+    def regression_fixture(self):
+        scene = self.scene()
+        job, = scene.renderers
+        generator = runpy.run_path(str(job.settings.source["path"].with_name("wall_fixture.py")))
+        rear_eye = np.array([generator["THIN_BLOCK_X"], 1.85, -1.9])
+        extent = (1., .4, .4)
+        scene.region = scene.camera.component.region = (rear_eye - extent, rear_eye + extent)
+        with tempfile.TemporaryDirectory() as directory:
+            job.settings.source["path"] = pathlib.Path(directory) / "facade.obj"
+            generator["generate"](job.settings.source["path"], regressions=True)
+            yield scene, job, rear_eye
+
+    @needs_llvm
+    def test_seen_from_the_back(self):
+        from r3d import mesh_bundle, mesh_import
+        from r3d.cards.openings.rims import rim_ticks
+        from r3d.leaks import probe_depth, see_through_count
+        from r3d.poses import camera_rays
+        from r3d.ray_query import RayQuery
+
+        with self.regression_fixture() as (scene, job, eye):
+            source = mesh_import.load_source(job.settings)
+            geometry = mesh_import.bake_geometry(job, scene)
+        points, triangles = geometry.positions, geometry.tris
+        freed = []
+        for shape in geometry.shapes:
+            triangles = np.concatenate((triangles, shape["tris"] + len(points)))
+            points = np.concatenate((points, shape["positions"]))
+            freed.extend(index for record in mesh_bundle.opening_records(shape) for index in record["source_triangles"])
+        panel = (112, 92)
+        rays = camera_rays(*panel, scene.camera.component.half_fov_short_tan, eye, np.array([0., 0., 1.]), 1)
+        before = probe_depth(RayQuery(source.p, source.tri_v), *rays).reshape(panel[::-1])
+        after = probe_depth(RayQuery(points, triangles), *rays).reshape(panel[::-1])
+        leaks = see_through_count(before, after)
+        cards = sum(len(mesh_bundle.opening_records(shape)) for shape in geometry.shapes)
+        pins = len(rim_ticks(geometry.shapes, job.settings.position_scale))
+        print(f"expanded fixture: {cards} cards, {len(freed)} freed, "
+              f"{len(triangles) - len(geometry.tris)} card triangles, {pins} rim points, {leaks} see-through pixels")
+        rear = np.flatnonzero(source.tri_o == source.object_names.index("thin_back_tiles"))
+        with self.subTest("source faces"):
+            self.assertFalse(np.intersect1d(rear, freed).size, "visible back-face triangles were freed")
+        with self.subTest("rear view"):
+            self.assertEqual(leaks, 0, "back view shows see-through pixels")
+
+    @needs_llvm
+    def test_empty_recess_does_not_pay(self):
+        from r3d import mesh_bundle, mesh_import
+        from r3d.cards.openings.rims import rim_ticks
+
+        with self.regression_fixture() as (scene, job, _):
+            source = mesh_import.load_source(job.settings)
+            geometry = mesh_import.bake_geometry(job, scene)
+        rim = source.p[source.tri_v[source.tri_o == source.object_names.index("empty_recess_rim")]]
+        low, high = rim[..., 0].min(), rim[..., 0].max()
+        records = [record for shape in geometry.shapes for record in mesh_bundle.opening_records(shape)]
+        pins = rim_ticks(geometry.shapes, job.settings.position_scale)
+        recess = [source.object_names.index(name) for name in ("empty_recess_rim", "empty_recess_shell")]
+        with self.subTest("records"):
+            self.assertFalse(any(low <= point[0] <= high for record in records
+                                 for point in record[mesh_bundle.OPENING_RIM]["points"]),
+                             "empty recess emitted a card record")
+        with self.subTest("pins"):
+            self.assertFalse(((pins[:, 0] >= low * job.settings.position_scale)
+                              & (pins[:, 0] <= high * job.settings.position_scale)).any(),
+                             "empty recess locked its rim")
+        np.testing.assert_array_equal(geometry.src.tri_v[np.isin(geometry.src.tri_o, recess)],
+                                      source.tri_v[np.isin(source.tri_o, recess)])
+
+    @needs_llvm
+    def test_import_rejects_uncovered_freed_faces(self):
+        from r3d import mesh_import
+
+        with self.regression_fixture() as (scene, job, eye):
+            with (patch.object(mesh_import, "visible_triangles",
+                               side_effect=lambda visibility, scene, p, tris, *args, **kwargs:
+                               np.zeros(len(tris), dtype=bool)),
+                  patch("r3d.cards.openings.street.street_eyes", return_value=eye[None]),
+                  self.assertRaisesRegex(ValueError, r"opening pocket \d+: \d+ uncovered rays") as red):
+                mesh_import.bake_geometry(job, scene)
+        self.assertIn(f"at [{eye[0]},", str(red.exception))
+        print(f"prism-only import rejected: {red.exception}")
+
     @needs_llvm
     def test_opaque_opening_pipeline(self):
-        import tempfile
-
         from r3d import mesh_bundle, mesh_import
         from r3d.cards.openings import capture as opening_capture
         from r3d.poses import focal_px, path_poses
@@ -138,16 +255,9 @@ class PipelineTests(unittest.TestCase):
         scene = self.scene()
         job, = scene.renderers
         source = mesh_import.load_source(job.settings)
-        captured = []
-        sample = opening_capture.capture
         panel = (112, 92)
 
-        def record(pocket, source, job, scene, pixel):
-            result = sample(pocket, source, job, scene, pixel)
-            captured.append((pocket, pixel, result))
-            return result
-
-        with (patch.object(opening_capture, "capture", side_effect=record),
+        with (record_captures() as captured,
               patch.object(mesh_import, "switch_inputs", return_value=(panel, 1., 1.))):
             geometry = mesh_import.bake_geometry(job, scene, carve=True)
         self.assertEqual(len(captured), 3)
@@ -176,15 +286,21 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(records), len(captured))
         self.assertEqual(sorted(len(record["source_triangles"]) for record in records),
                          sorted(len(pocket.tris) for pocket, _, _ in captured))
+        window, arch = [next(record for (pocket, _, _), record in zip(captured, records, strict=True)
+                             if predicate(pocket)) for predicate in (
+                                 lambda pocket: pocket.has_glass,
+                                 lambda pocket: len(pocket.rim.polygons[0]) > 4,
+                             )]
+        self.assertEqual(tuple(window["source_triangles"]), W1_FREED)
+        self.assertEqual(tuple(arch["source_triangles"]), ARCH_FREED)
         pages = [blob for _, kind, blob in entries if kind == texture_asset.TYPE]
         self.assertEqual(len(pages), 1, "the openings must share a texture page")
         self.assertEqual(texture_asset.decode(pages[0]).format, texture_asset.INDEX4)
 
-        captured.clear()
         eye = np.asarray(scene.camera.position)
         with (patch("r3d.import_settings.flight_camera", return_value=None),
               patch("r3d.cards.openings.street.street_eyes", return_value=eye[None]),
-              patch.object(opening_capture, "capture", side_effect=record),
+              record_captures() as captured,
               patch.object(mesh_import, "switch_inputs", return_value=(panel, 1., 1.))):
             mesh_import.bake_geometry(job, scene, carve=True)
         for pocket, pixel, image in captured:
@@ -198,7 +314,6 @@ class PipelineTests(unittest.TestCase):
 
         from r3d import mesh_bundle, mesh_import
         from r3d.cards.emit import QUAD_TRIANGLES
-        from r3d.cards.openings import capture as opening_capture
         from r3d.leaks import probe_depth, see_through_count
         from r3d.poses import camera_rays
         from r3d.ray_query import RayQuery
@@ -206,15 +321,7 @@ class PipelineTests(unittest.TestCase):
         scene = self.scene()
         job, = scene.renderers
         source = mesh_import.load_source(job.settings)
-        captured = []
-        sample = opening_capture.capture
-
-        def record(pocket, source, job, scene, pixel):
-            result = sample(pocket, source, job, scene, pixel)
-            captured.append((pocket, pixel, result))
-            return result
-
-        with patch.object(opening_capture, "capture", side_effect=record):
+        with record_captures() as captured:
             geometry = mesh_import.bake_geometry(job, scene, carve=True)
         shape, = geometry.shapes
         vertices = 0
@@ -311,21 +418,14 @@ class PipelineTests(unittest.TestCase):
 
     def test_card_keeps_an_island_and_every_rim_vertex(self):
         from r3d.cards.openings.emit import rim_mesh
-        from r3d.cards.openings.holes import Hole
-        from r3d.cards.openings.pockets import Pocket
-        from r3d.cards.openings.rims import Rim
-        from r3d.cards.openings.walls import WallPlane
         from r3d.geometry import face_normals
 
         outer = np.array([[-2., -2.], [0., -2.], [2., -2.], [2., 2.], [-2., 2.]])
         island = np.array([[-1., -1.], [-1., 1.], [1., 1.], [1., -1.]])
-        plane = WallPlane(np.array([0., 0., 1.]), 0., np.array([-1., 0., 0.]), np.array([0., 1., 0.]),
-                          np.empty(0, dtype=int), UNIT)
-        hole = Hole(plane, (-2., -2., 2., 2.), np.ones((4, 4), dtype=bool), UNIT)
-        rim = Rim((outer, island), np.zeros(len(outer) + len(island)), np.empty((0, 3)))
-        pocket = Pocket(hole, 0., np.empty(0, dtype=int), rim, False)
+        pocket = frontal_pocket((outer, island), 4, np.empty((0, 3)))
+        plane = pocket.hole.plane
         points, _, triangles = rim_mesh(pocket)
-        np.testing.assert_array_equal(plane.uv(points), np.concatenate(rim.polygons))
+        np.testing.assert_array_equal(plane.uv(points), np.concatenate(pocket.rim.polygons))
         self.assertEqual(len(np.unique(triangles)), len(points))
         normals, areas = face_normals(points, triangles)
         np.testing.assert_array_equal(normals, np.broadcast_to(plane.n, normals.shape))
@@ -333,16 +433,9 @@ class PipelineTests(unittest.TestCase):
 
     def test_capture_averages_back_wall_furniture_and_misses(self):
         from r3d.cards.openings.capture import MAX_TEXELS, MIN_TEXELS, capture
-        from r3d.cards.openings.holes import Hole
-        from r3d.cards.openings.pockets import Pocket
-        from r3d.cards.openings.rims import Rim
-        from r3d.cards.openings.walls import WallPlane
 
         uv = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
-        plane = WallPlane(np.array([0., 0., 1.]), 0., np.array([-1., 0., 0.]), np.array([0., 1., 0.]),
-                          np.empty(0, dtype=int), UNIT)
-        hole = Hole(plane, (-1., -1., 1., 1.), np.ones((2, 2), dtype=bool), UNIT)
-        pocket = Pocket(hole, 0., np.empty(0, dtype=int), Rim((uv,), np.zeros(4), np.zeros((4, 3))), False)
+        pocket = frontal_pocket((uv,), 2, np.zeros((4, 3)))
         wall, furniture = np.eye(3)[:2]
 
         def shade(_source, _job, _scene, origins, _directions):

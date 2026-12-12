@@ -32,7 +32,13 @@ CURTAIN_BASE = 1.65
 CURTAIN_TOP = 2.30
 ARCH_SPRING = 2.4
 ARCH_STEPS = 12
+ARCH_PANEL_TILES = 2
 GLASS_TEXTURE = "glass.png"
+THIN_BLOCK_X = -14.0
+RECESS_X = 14.0
+BLOCK_HALF_WIDTH = 2.0
+BLOCK_DEPTH = 0.8
+BACK_TILES = 2
 MATERIALS = {
     "plaster": (0.53, 0.64, 0.70),
     "street": (0.26, 0.31, 0.36),
@@ -45,7 +51,7 @@ MATERIALS = {
 }
 
 
-def generate(path):
+def generate(path, *, regressions=False):
     """Write the fixture's OBJ and material palette."""
     positions, groups = [], []
 
@@ -54,17 +60,30 @@ def generate(path):
         positions.extend((a, b, c, d))
         groups.append((name, material, [(start, start + 1, start + 2), (start, start + 2, start + 3)]))
 
-    def rectangle(name, material, x0, x1, y0, y1, z=0.0):
-        quad(name, material, (x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z))
+    def rectangle(name, material, x0, x1, y0, y1, z=0.0, *, tiles=1, back=False):
+        dx, dy = (x1 - x0) / tiles, (y1 - y0) / tiles
+        for column in range(tiles):
+            left, right = x0 + column * dx, x0 + (column + 1) * dx
+            for row in range(tiles):
+                low, high = y0 + row * dy, y0 + (row + 1) * dy
+                corners = [(left, low, z), (right, low, z), (right, high, z), (left, high, z)]
+                quad(name, material, *(corners[::-1] if back else corners))
 
-    def box(name, material, lo, hi, *, inside=False):
+    def surround(name, centre, width, z=0.0, *, back=False):
+        x0, x1 = centre - BLOCK_HALF_WIDTH, centre + BLOCK_HALF_WIDTH
+        left, right = centre - width, centre + width
+        for a, b, low, high in ((x0, left, 0., WALL_HEIGHT), (right, x1, 0., WALL_HEIGHT),
+                               (left, right, 0., SILL), (left, right, HEAD, WALL_HEIGHT)):
+            rectangle(name, "plaster", a, b, low, high, z, back=back)
+
+    def box(name, material, lo, hi, *, inside=False, open_ends=False):
         x0, y0, z0 = lo
         x1, y1, z1 = hi
         a, b, c, d = (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)
         e, f, g, h = (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)
         faces = [(a, b, c, d), (f, e, h, g), (e, a, d, h), (b, f, g, c), (e, f, b, a), (d, c, g, h)]
         for index, face in enumerate(faces):
-            if inside and index == 0:
+            if (inside and index == 0) or (open_ends and index < 2):
                 continue
             surface = "floor" if inside and index == 4 else material
             quad(name, surface, *(face[::-1] if inside else face))
@@ -115,7 +134,8 @@ def generate(path):
             box(name + "_curtain", "coral", (left + ROOM_CLEARANCE, CURTAIN_BASE, -CURTAIN_DEPTH),
                 (center - ROOM_CLEARANCE, CURTAIN_TOP, -GLASS_DEPTH - ROOM_CLEARANCE))
         rectangle(name + "_panel", "room", center - width / 2, center + width / 2,
-                  HEAD - 2 * HEADER_HEIGHT, HEAD - HEADER_HEIGHT, -ROOM_DEPTH + ROOM_CLEARANCE)
+                  HEAD - 2 * HEADER_HEIGHT, HEAD - HEADER_HEIGHT, -ROOM_DEPTH + ROOM_CLEARANCE,
+                  tiles=ARCH_PANEL_TILES if name == "W3" else 1)
         room_front = min(near, -GLASS_DEPTH) if name == "W1" else near
         floor = SILL - ROOM_CLEARANCE
         box(name + "_room", "room", (left - ROOM_CLEARANCE, floor, -ROOM_DEPTH),
@@ -129,8 +149,22 @@ def generate(path):
             box(name + "_" + material, material, (x - side / 2, floor, front - side),
                 (x + side / 2, floor + side, front))
 
+    if regressions:
+        width = WINDOWS[0][2]
+        surround("thin_front", THIN_BLOCK_X, width)
+        surround("thin_back", THIN_BLOCK_X, width, -BLOCK_DEPTH, back=True)
+        rectangle("thin_back_tiles", "plaster", THIN_BLOCK_X - width, THIN_BLOCK_X + width, SILL, HEAD,
+                  -BLOCK_DEPTH, tiles=BACK_TILES, back=True)
+        box("thin_shell", "plaster", (THIN_BLOCK_X - BLOCK_HALF_WIDTH, 0., -BLOCK_DEPTH),
+            (THIN_BLOCK_X + BLOCK_HALF_WIDTH, WALL_HEIGHT, 0.), open_ends=True)
+        surround("empty_recess_rim", RECESS_X, width)
+        box("empty_recess_shell", "room", (RECESS_X - BLOCK_HALF_WIDTH, 0., -ROOM_DEPTH),
+            (RECESS_X + BLOCK_HALF_WIDTH, WALL_HEIGHT, 0.), inside=True)
+
     material_path = path.with_suffix(".mtl")
     command = f"python {pathlib.Path(os.path.relpath(__file__)).as_posix()} {path.as_posix()}"
+    if regressions:
+        command += " --regressions"
     write_obj(path, material_path.name, positions, groups, uvs=[(0.5, 0.5)] * len(positions),
               banner=("GENERATED FILE - do not edit.", "", f"    {command}", "", CREDIT))
     palette = "\n\n".join(f"newmtl {name}\nKd {r} {g} {b}" for name, (r, g, b) in MATERIALS.items())
@@ -142,7 +176,9 @@ def generate(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=pathlib.Path)
-    generate(parser.parse_args().out)
+    parser.add_argument("--regressions", action="store_true")
+    args = parser.parse_args()
+    generate(args.out, regressions=args.regressions)
 
 
 if __name__ == "__main__":

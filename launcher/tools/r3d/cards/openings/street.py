@@ -19,13 +19,15 @@ SIGHT_GRID = 5
 SIGHT_EYES_PER_BATCH = 128
 
 
-def street_eyes(query: RayQuery, normals: np.ndarray, holes: list[Hole], camera) -> np.ndarray:
+def street_eyes(query: RayQuery, normals: np.ndarray, holes: list[Hole], camera, *, local_eyes=None) -> np.ndarray:
     """Jittered camera-region probes outside opening prisms that can see the sky."""
     lo, hi = camera.region
     spacing = probes.spacing_for(lo, hi, None, camera.near_z) * PROBE_SPACING_SHARE
     kept = []
     for seed in range(PROBE_PASSES):
         points, cell = probes.probe_points(lo, hi, spacing, seed)
+        if local_eyes is not None:
+            points = local_eyes(points)
         moved, state = probes.classify(query, normals, points, cell, camera.near_z)
         kept.append(moved[state == 'kept'])
     eyes = np.concatenate(kept)
