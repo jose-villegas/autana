@@ -136,9 +136,9 @@ class ImpostorTests(unittest.TestCase):
         carved['positions'] = positions
         if impostor is None:
             impostor = make_impostor(src, carved, settings.alpha_keep, settings.seed)
-        camera = SimpleNamespace(half_fov_short_tan=SWEEP_LENS, near_z=SWEEP_NEAR,
-                                 region=((SIDE / 2, SIDE / 2, SIDE), (SIDE / 2, SIDE / 2, 128 * SIDE)))
-        scene = SimpleNamespace(camera=SimpleNamespace(components={"camera": camera}))
+        camera = SimpleNamespace(half_fov_short_tan=SWEEP_LENS, near_z=SWEEP_NEAR)
+        region = ((SIDE / 2, SIDE / 2, SIDE), (SIDE / 2, SIDE / 2, 128 * SIDE))
+        scene = SimpleNamespace(camera=SimpleNamespace(components={"camera": camera}), region=region)
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
         level = coarse or (positions, triangles)
         levels = levels or (lambda tolerance: level)

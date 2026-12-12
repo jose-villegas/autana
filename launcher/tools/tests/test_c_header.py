@@ -9,10 +9,15 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "launcher/tools"))
 from build.c_enum import read_define as read_tag_define, read_enum, tag_text, tag_value  # noqa: E402
 from build.c_header import read_define  # noqa: E402
-from build.math_constants import MATH_HEADERS  # noqa: E402
+from build.math_constants import MATH_HEADERS, integer_defines  # noqa: E402
 
 
 class CHeaderTests(unittest.TestCase):
+    def test_integer_defines_fold_stdint_limits(self):
+        values = integer_defines(["#define LAST (UINT32_MAX - 1U)\n#define FIRST (INT16_MIN + 1)\n"])
+        self.assertEqual(values["LAST"], (1 << 32) - 2)
+        self.assertEqual(values["FIRST"], -(1 << 15) + 1)
+
     def test_asset_type_define_reads_little_endian_tag(self):
         with tempfile.TemporaryDirectory() as temp:
             header = pathlib.Path(temp) / "values.h"
