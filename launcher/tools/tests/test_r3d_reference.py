@@ -15,7 +15,7 @@ try:
     from r3d.import_settings import LIGHT_MODE_BAKED
     from r3d.geometry import corner_normals
     from r3d.light import coincident_faces
-    from r3d.reference_render import device_picture, primary_hits, render_linear, trace
+    from r3d.reference_render import device_picture, primary_hits, render_linear, shade_rays, trace
     from render_compare import expand_565
 except ImportError:
     np = None
@@ -203,6 +203,19 @@ class ReferenceRenderTest(unittest.TestCase):
         source = plane_source(square(up=False), square(), square(-1.0))
         faces = primary_hits(source, *sun_scene([0.0, 0.0, 1.0])[:1], LOOK_DOWN, 1, 1, 0.1, 1)[4]
         self.assertIn(faces[0], (2, 3))
+
+    @needs_llvm
+    def test_parallel_rays_shade_each_hit_as_a_pose_would_and_leave_misses_zero(self):
+        # Rays need no camera: three parallel rays straight down from z = 1, two over the quad (-2..2), one past it.
+        source = plane_source(square())
+        job, scene = sun_scene([0.8, 0.0, 0.6])
+        origin = np.array([[0.0, 0.0, 1.0], [1.5, -1.5, 1.0], [3.0, 0.0, 1.0]])
+        direction = np.tile([0.0, 0.0, -1.0], (3, 1))
+        linear, covered, albedo, normal = shade_rays(source, job, scene, origin, direction)
+        np.testing.assert_array_equal(covered, [1.0, 1.0, 0.0])
+        np.testing.assert_allclose(linear, [[0.6] * 3, [0.6] * 3, [0.0] * 3], rtol=1e-6)  # float32 on the device
+        np.testing.assert_allclose(albedo, [[1.0] * 3, [1.0] * 3, [0.0] * 3], atol=1e-6)
+        np.testing.assert_allclose(normal, [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0] * 3], atol=1e-12)
 
     @needs_llvm
     def test_a_pose_at_empty_sky_is_the_scene_background_as_the_device_shows_it(self):
