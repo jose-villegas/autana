@@ -95,7 +95,7 @@ from build.c_header import read_define  # noqa: E402
 from bake import code_units  # noqa: E402
 from c_lexer import c_code  # noqa: E402
 from r3d.mesh_bundle import SUFFIX as BUNDLE_SUFFIX
-from r3d.process_budget import worker_pool  # noqa: E402
+from r3d.worker_pool import worker_pool  # noqa: E402
 from r3d.import_settings import (  # noqa: E402
     BLEND_SUFFIX, SettingsError, content_checksum, far_skin_region, flight_camera, seal_camera, source_digest,
 )

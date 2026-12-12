@@ -15,7 +15,6 @@ then the brick detail and small-triangle shading on the textured wall.
 |---|---|
 | `texture.divide_px` | 1: divide at every pixel |
 | `texture.affine_bend` | 0 |
-| `texture.affine_level` | 0 |
 | `texture.far_level` | 0: keep texturing |
 | `small_fill.ceiling` | `SMALL_FILL_CEILING_OFF` |
 | `lod.tolerance_px`, `lod.triangle_budget` | 0, the finest cut |

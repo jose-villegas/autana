@@ -9,7 +9,7 @@ from r3d.cards import decide
 from r3d.import_settings import active_mesh_rules
 from r3d.mesh_source import alpha_kept_source, with_triangles
 from r3d.objects.instances import place
-from r3d.process_budget import NULL_RECORDER
+from r3d.worker_pool import NULL_RECORDER
 from r3d.reference_set import PROBE_SEED
 from r3d.views import probes
 from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_OBJECTS, CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS,

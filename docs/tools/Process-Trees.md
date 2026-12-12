@@ -15,7 +15,7 @@ as one *tree* that can be stopped whole.
 | Start | a new session, so the tree has its own process group | a job object, assigned while the process is still suspended, then resumed |
 | Stop | `SIGTERM` to the group, wait 2 s, then `SIGKILL` | close the job; if no job was assigned, `taskkill /F /T` |
 | Parent dies first | opt in with `parent_lifetime=True`: the child gets `SIGKILL` through `PR_SET_PDEATHSIG` (Linux only) | the job is a kill-on-close job, so closing the job's last handle ends the tree |
-| A pool worker's parent dies | `end_with_parent()`, armed by `r3d.process_budget.worker_pool`: `PR_SET_PDEATHSIG` | `end_with_parent()`: a thread joins the parent's sentinel and exits, since multiprocessing, not a job, starts these workers |
+| A pool worker's parent dies | `end_with_parent()`, armed by `r3d.worker_pool.worker_pool`: `PR_SET_PDEATHSIG` | `end_with_parent()`: a thread joins the parent's sentinel and exits, since multiprocessing, not a job, starts these workers |
 
 ```mermaid
 flowchart LR

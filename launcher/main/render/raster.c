@@ -203,7 +203,7 @@ typedef struct {
     raster_curve_storage_t temporary_curves;
     render_texture_settings_t texture;
     int first_row, end_row; /* the rows this draw redraws */
-    /* A census since the last draw changed a cut or the depth scale. Not a
+    /* A census since the last draw changed the curve tolerance, a cut or the depth scale. Not a
      * bool: a new scratch holds any byte, and a nonzero one only redraws. */
     uint8_t census_changed;
     bool blends;              /* lod.blend is on: each instance's blend is set up */
@@ -1127,13 +1127,15 @@ cull_instances(const raster_t* raster, const render_view_t* view, raster_stats_t
     if (view->skip_hidden && raster->instance_count > 1) {
         order_instances(raster, work);
     }
-    raster_census_head(raster)->curve_segments =
-        work->cull.halves[0].curve_segments + work->cull.halves[1].curve_segments;
-    if (!raster->finest_levels) {
-        work->census_changed |= levels_changed;
-    }
+    raster_census_head_t* head = raster_census_head(raster);
+    head->curve_segments = work->cull.halves[0].curve_segments + work->cull.halves[1].curve_segments;
+    const float tolerance = work->cull.pick.lod.tolerance_px;
+    const float previous_tolerance = head->curve_tolerance_px;
+    head->curve_tolerance_px = raster->finest_levels ? 0.0F : tolerance;
+    work->census_changed |= (!raster->finest_levels && levels_changed)
+                            || (head->curve_segments != 0 && head->curve_tolerance_px != previous_tolerance);
     if (work->cull.pick.steer != NULL) {
-        const size_t curve_triangles = R3D_CURVE_SEGMENT_TRIANGLES * raster_census_head(raster)->curve_segments;
+        const size_t curve_triangles = R3D_CURVE_SEGMENT_TRIANGLES * head->curve_segments;
         steer_end(&work->cull.pick, stats->triangles + (int)curve_triangles);
     }
     FRAME_LAP_END();
@@ -1173,7 +1175,9 @@ curve_setup_slice(void* ctx) {
     r3d_lens_t* lens = &job->lens[half];
     int installed = -1;
     r3d_curve_clip_t clip = {.next = &job->storage->clipped[half]};
-    r3d_curve_prepare_t setup = {.lens = lens, .dropped = &job->dropped[half], .clip = &clip};
+    const raster_census_head_t* head = raster_census_head(raster);
+    r3d_curve_prepare_t setup = {
+        .lens = lens, .tolerance_px = head->curve_tolerance_px, .dropped = &job->dropped[half], .clip = &clip};
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     setup.tint = job->tint;
 #endif
@@ -1184,7 +1188,7 @@ curve_setup_slice(void* ctx) {
             instance_lens(picture, instance, NULL, lens);
             instance_depth_near(lens, instance, job->depth_near);
             setup.radius_scale = r3d_curve_radius_scale(lens);
-            setup.state = curve_levels(instance, raster_census_head(raster)->curve_levels);
+            setup.state = curve_levels(instance, head->curve_levels);
             installed = cursor.instance;
         }
         const r3d_curve_set_t set = r3d_lit_mesh_curves(instance->mesh);
@@ -1532,9 +1536,8 @@ draw_post(const raster_t* raster, const render_view_t* view, draw_work_t* work) 
     }
 }
 
-/* Culls every instance into the census list before any is drawn, so they
- * share one depth scale; notes whether the scale or a cut changed. `work`
- * is the raster's scratch_draw(), carved once by each entry. */
+/* Culls every instance before drawing so they share one depth scale. Changes to live census settings
+ * invalidate kept rows. `work` is the raster's scratch_draw(), carved once by each entry. */
 static inline __attribute__((always_inline)) void
 census(const raster_t* raster, const render_view_t* view, raster_stats_t* stats, draw_work_t* work) {
     assert(raster->instance_count + raster->batch_count > 0);

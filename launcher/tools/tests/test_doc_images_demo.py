@@ -90,7 +90,9 @@ class DocImageFailureTest(unittest.TestCase):
     def test_tables_use_the_callers_scene_and_object(self):
         sys.path.insert(0, str(ROOT / "launcher/tools/render"))
         import doc_tables
-        values = (1, 2, 3, 4, 5)
+        from render.render_compare import ReferenceStats
+
+        values = ReferenceStats(mean_delta_e=1, p95_delta_e=2)
         def scores(path):
             return {name: values for name in ("frames mean", "two bounces", "direct light only",
                     "intensity 1", "intensity 2", "intensity 3", "albedo boost 2",
@@ -117,7 +119,10 @@ class DocImageFailureTest(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "launcher/tools/render"))
         import bake_charts
         import doc_tables
-        values = (1.0, 2.0, 0.5, 3.0, 0.75)
+        from render.render_compare import ReferenceStats
+
+        values = ReferenceStats(mean_delta_e=1.0, p95_delta_e=2.0, ssim_luma=0.5,
+                                edge_delta_e=3.0, interior_delta_e=0.75)
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory)
             # Every comparison log scores the same, whatever row write_tables asks it for.

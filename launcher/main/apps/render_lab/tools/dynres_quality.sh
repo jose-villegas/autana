@@ -15,7 +15,7 @@
 # suite measures (suite_raster_scale_perf.c), so launcher/tools/r3d/
 # dynres_report.py can weigh a policy's frames by the quality of their size.
 # Run from the repository root with $PYTHON set to a Python with Pillow and
-# numpy; the reference needs launcher/tools/r3d/requirements.txt.
+# numpy and render/requirements-scoring.txt. The reference needs r3d/requirements.txt.
 
 set -eu
 
@@ -64,18 +64,21 @@ poses = track_host.sample(animation, ["--every", interval, "--until", str((frame
 (root / "poses.txt").write_text(poses)
 PY
 FRAMES=$(cat "$W/frames.txt")
-REFERENCE=$(sh launcher/tools/render/render_compare.sh --reference-frames \
+REFERENCE=$(sh launcher/tools/render/render_compare.sh --reference-frames --r3d-python "$PYTHON" \
     --reference "$SCENE_FILE" --poses "$W/poses.txt" 2> "$W/reference.log")
 
-echo "width,height,frame,t_ms,mean_delta_e,p95_delta_e,ssim,edge_delta_e,interior_delta_e" > "$CSV"
+first=1
+: > "$CSV"
 for size in "$@"; do
     # shellcheck disable=SC2086 # ARGS splits on spaces, as documented above
     "$W/render_lab_render" --quarter 0 --no-hud --scene "$SCENE" --camera "$CAMERA" --size "$size" \
         --frames "$FRAMES" --dt "$POSE_MS" $ARGS -o "$W/$size.bmp" --video "$W/$size.avi" 2> "$W/$size.log"
     "$PYTHON" launcher/tools/render/render_compare.py --out "$W/$size-unused.png" \
-        --reference-video "$W/$size.avi" "$REFERENCE" --reference-scale 1 > "$W/$size-compare.log"
-    sed -n 's/^frame \([0-9]*\): mean DeltaE76 \([0-9.]*\), p95 DeltaE76 \([0-9.]*\), luma SSIM \(-\{0,1\}[0-9.]*\), edge DeltaE76 \([0-9.]*\), interior DeltaE76 \([0-9.]*\),.*/\1 \2 \3 \4 \5 \6/p' \
-        "$W/$size-compare.log" | while read -r frame mean p95 ssim edge interior; do
-        echo "${size%x*},${size#*x},$frame,$(((frame + 1) * POSE_MS)),$mean,$p95,$ssim,$edge,$interior"
-    done >> "$CSV"
+        --reference-video "$W/$size.avi" "$REFERENCE" --reference-scale 1 \
+        --csv "$W/$size-scores.csv" > "$W/$size-compare.log"
+    awk -F, -v first="$first" -v width="${size%x*}" -v height="${size#*x}" -v step="$POSE_MS" '
+        NR == 1 { if (first) print "width,height,t_ms," $0; next }
+        { print width "," height "," (($1 + 1) * step) "," $0 }
+    ' "$W/$size-scores.csv" >> "$CSV"
+    first=0
 done
