@@ -22,6 +22,7 @@
 #include "suites.h"
 #include "unity.h"
 
+#include "asset/asset_store.h"
 #include "bbox_extend.h"
 #include "draw/draw_image_format.h"
 #include "draw/icon.h"
@@ -247,3 +248,4 @@ run_system_icons_suite(void) {
 }
 
 SUITE_REGISTER(run_system_icons_suite);
+SUITE_READS(run_system_icons_suite, ASSET_ENGINE_PACK);

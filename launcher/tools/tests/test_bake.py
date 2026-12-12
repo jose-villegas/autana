@@ -646,7 +646,7 @@ class StageTests(unittest.TestCase):
         raised.renderer.variant.ceiling = (job.renderer.variant.ceiling or job.renderer.variant.triangles) + 1
         moved = copy.deepcopy(scene)
         moved.region = ((-1, -1, -1), (1, 1, 1))
-        moved.camera.components["camera"].region = moved.region
+        self.assertNotEqual(keys["reference"], bake.stage_keys(job, moved, TOOL_KEYS, starts)["reference"])
         nearer = copy.deepcopy(scene)
         nearer.camera.components["camera"].near_z /= 2
         for field, variant, camera_scene in (("ceiling", raised, scene), ("region", job, moved),
@@ -665,8 +665,11 @@ class StageTests(unittest.TestCase):
         starts = AnyStart()
         before = bake.stage_keys(job, scene, TOOL_KEYS, starts)
         digest = bake.digest
-        # Hold the far skins' start and the fit's seal fixed while varying the levels stage's region.
-        with mock.patch.object(bake, "mesh_recipe", return_value=bake.mesh_recipe(job, scene, TOOL_KEYS)), \
+        from r3d.reference_set import reference_inputs
+
+        # Only the levels stage should see the changed region.
+        with mock.patch("r3d.reference_set.reference_inputs", return_value=reference_inputs(job, scene)), \
+                mock.patch.object(bake, "mesh_recipe", return_value=bake.mesh_recipe(job, scene, TOOL_KEYS)), \
                 mock.patch.object(bake, "digest", side_effect=lambda recipe: before["fit"]
                                   if recipe[0] == "fit" else digest(recipe)):
             after = bake.stage_keys(job, moved, TOOL_KEYS, starts)
@@ -1159,8 +1162,11 @@ class PosesTests(FittedBakeCase):
         self.job.bake = None
         self.job.settings.simplify.seal_seams = True
         before = bake.mesh_recipe(self.job, self.scene, TOOL_KEYS)
+        self.scene.region = ((-1, -1, -1), (1, 1, 1))
+        moved = bake.mesh_recipe(self.job, self.scene, TOOL_KEYS)
+        self.assertNotEqual(before, moved)
         self.scene.camera.components["camera"].near_z += 1.0
-        self.assertNotEqual(before, bake.mesh_recipe(self.job, self.scene, TOOL_KEYS),
+        self.assertNotEqual(moved, bake.mesh_recipe(self.job, self.scene, TOOL_KEYS),
                             "the seal's probes stand by the camera whether the mesh is lit or not")
 
     def test_a_double_sided_mesh_is_keyed_by_the_camera_region_alone(self):

@@ -1,4 +1,5 @@
 /* Host suite: the launcher ridge's incremental repaint, audited every frame. */
+#include "asset/asset_store.h"
 #include "suites.h"
 
 #ifndef DEVICE_BUILD
@@ -580,3 +581,4 @@ suite_ridge_repaint(void) {
 #endif
 
 SUITE_HOST_ONLY(suite_ridge_repaint, "compares pixels using the host presentation harness");
+SUITE_READS(suite_ridge_repaint, ASSET_ENGINE_PACK);

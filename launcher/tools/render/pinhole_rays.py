@@ -210,7 +210,7 @@ def shown(args, scene):
 
     settings, camera = job.settings, scene.camera.components["camera"]
     face = probe_face(settings)
-    views = probe_views(settings, camera)
+    views = probe_views(settings, scene)
     coverage = (face, face, views.face_lens, camera.near_z, views.training)
     grid = (face * FIT_RENDER_SCALE,) * 2
     for path in args.meshes:

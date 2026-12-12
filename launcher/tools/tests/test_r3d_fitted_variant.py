@@ -377,7 +377,7 @@ class SweepTests(unittest.TestCase):
                                    fit=SimpleNamespace(samples=1, denoise=False))
         job = SimpleNamespace(settings=SimpleNamespace(path="settings", fit=UNSHAPED, cards=None, meshes=[]), bake=SimpleNamespace(), renderer=renderer,
                               object=SimpleNamespace(name="tiny"), asset_name="scene.tiny")
-        scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1.0,
+        scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1.0, region=None,
                                 camera=SimpleNamespace(components={"camera": SimpleNamespace()}))
 
         def write_start(_job, _scene, work, name, **_kwargs):

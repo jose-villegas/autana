@@ -8,6 +8,7 @@
 #ifndef ESP_PLATFORM
 #include "gfx/present/gfx_test.h"
 #endif
+#include "asset/asset_store.h"
 #include "draw/draw_image_format.h"
 #include "suites.h"
 #include "testkit/cleanup.h"
@@ -1903,3 +1904,4 @@ run_ui_face_suite(void) {
 }
 
 SUITE_REGISTER(run_ui_face_suite);
+SUITE_READS(run_ui_face_suite, ASSET_ENGINE_PACK);

@@ -91,9 +91,8 @@ main(int argc, char** argv) {
 #ifdef SIGBUS
     (void)signal(SIGBUS, name_the_test_that_died);
 #endif
-    /* The engine pack, as the shell loads it before any app: kept for the
-     * run, so no suite reads it first and none names it. The app region
-     * first, as boot takes it. */
+    /* Boot takes the app region first. The launcher's cached engine assets
+     * outlive each suite, so CI also runs without the engine pack. */
     if (!app_arena_init()) {
         (void)printf("FAIL: the app region did not fit the modeled PSRAM heap\n");
         return 1;

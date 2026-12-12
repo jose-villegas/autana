@@ -278,7 +278,7 @@ def probed(scene_path, object_name):
     keep_alpha = job.settings.alpha_keep
     source.intersector = RayQuery(source.p, source.tri_v,
                                   hit_filter=None if keep_alpha is None else AlphaTest(source, keep_alpha))
-    views = probes.select(source.p, source.tri_v, camera.region, camera.near_z, inputs.probes.spacing, PROBE_SEED,
+    views = probes.select(source.p, source.tri_v, scene.region, camera.near_z, inputs.probes.spacing, PROBE_SEED,
                           query=source.intersector)
     found = placed_training(source.p, source.tri_v, camera.near_z, PROBE_SEED, views, source.intersector)
     unknown = {probe["fate"] for probe in found} - set(FATES)

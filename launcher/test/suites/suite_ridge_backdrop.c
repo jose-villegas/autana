@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "asset/asset_store.h"
 #include "suites.h"
 
 #ifndef DEVICE_BUILD
@@ -412,3 +413,4 @@ suite_ridge_backdrop(void) {
 #endif
 
 SUITE_HOST_ONLY(suite_ridge_backdrop, "drives fake motion samples through the host launcher harness");
+SUITE_READS(suite_ridge_backdrop, ASSET_ENGINE_PACK);

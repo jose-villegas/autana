@@ -10081,3 +10081,4 @@ run_scene_suite(void) {
 }
 
 SUITE_REGISTER(run_scene_suite);
+SUITE_READS(run_scene_suite, ASSET_ENGINE_PACK);

@@ -7,6 +7,7 @@
 #include "suites.h"
 #include "unity.h"
 
+#include "asset/asset_store.h"
 #include "gfx/gfx.h"
 #include "lab/ui/lab_hud_screen.h"
 #include "ui/layout/ui_transform.h"
@@ -88,3 +89,4 @@ run_lab_hud_screen_suite(void) {
 }
 
 SUITE_REGISTER(run_lab_hud_screen_suite);
+SUITE_READS(run_lab_hud_screen_suite, ASSET_ENGINE_PACK);

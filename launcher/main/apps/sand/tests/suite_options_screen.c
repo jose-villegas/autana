@@ -18,6 +18,7 @@
 
 #include "apps/sand/ui/options_screen.h"
 #include "apps/sand/ui/sand_theme.h"
+#include "asset/asset_store.h"
 
 static const char* const QUALITY_NAMES[] = {"ULTRA", "HIGH", "NORMAL", "LOW", "VERY LOW"};
 #define QUALITY_COUNT ((int)(sizeof QUALITY_NAMES / sizeof QUALITY_NAMES[0]))
@@ -545,3 +546,4 @@ run_options_screen_suite(void) {
 }
 
 SUITE_REGISTER(run_options_screen_suite);
+SUITE_READS(run_options_screen_suite, ASSET_ENGINE_PACK);
