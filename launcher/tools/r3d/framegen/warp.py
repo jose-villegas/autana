@@ -56,23 +56,34 @@ class Lens:
         return np.meshgrid(x * self.half_x, y * self.half_y)
 
 
-def widened(ix, iy, keep):
-    """The extra splats (source mask, target x, target y) that cover the
-    cracks a stretch opens: where a pixel lands two columns past its left
-    neighbour, or two rows past the one above, it also covers the pixel
-    between, and the corner between when both."""
+def widened(ix, keep):
+    """The source pixels that land two columns past their left neighbour: each
+    also covers the pixel between, the crack a stretch opens along a row."""
     wide = np.zeros(ix.shape, dtype=bool)
     wide[:, 1:] = keep[:, 1:] & keep[:, :-1] & (ix[:, 1:] - ix[:, :-1] == 2)
-    tall = np.zeros(iy.shape, dtype=bool)
-    tall[1:] = keep[1:] & keep[:-1] & (iy[1:] - iy[:-1] == 2)
-    return ((wide, ix - 1, iy), (tall, ix, iy - 1), (wide & tall, ix - 1, iy - 1))
+    return wide
+
+
+def widened_down(colour, depth, written):
+    """The cracks a stretch opens down a column: a hole between two written
+    pixels above and below takes the one below, as a splat landing under an
+    empty pixel with one written above it widens up over it."""
+    below = np.zeros_like(written)
+    below[:-1] = written[1:]
+    above = np.zeros_like(written)
+    above[1:] = written[:-1]
+    crack = ~written & below & above
+    take = np.roll(np.arange(written.size).reshape(written.shape), -1, axis=0)[crack]
+    colour, depth, written = colour.copy(), depth.copy(), written.copy()
+    colour[crack], depth[crack], written[crack] = colour.ravel()[take], depth.ravel()[take], True
+    return colour, depth, written
 
 
 def warp(colour, depth, depth_near, lens, pose_from, pose_to, widen=True):
     """Forward-warp one raster, its depth encoded at `depth_near`, to
     `pose_to`: (colour, depth, written), each pixel splatted to the nearest
-    one, and with `widen` over the cracks a stretch opens (widened()), the
-    nearest point winning; the depth out keeps that encoding and `written` is
+    one, and with `widen` over the cracks a stretch opens (widened(),
+    widened_down()), the nearest point winning; the depth out keeps that encoding and `written` is
     False on holes. A pose is (eye xyz, forward xyz)."""
     sx, sy = lens.rays()
     drawn = depth != R3D_DEPTH_EMPTY
@@ -90,9 +101,10 @@ def warp(colour, depth, depth_near, lens, pose_from, pose_to, widen=True):
     # Every splat as (source pixel, target), the widened ones after the landings.
     source = [np.flatnonzero(keep)]
     to = [(iy * lens.width + ix)[keep]]
-    for mask, x, y in widened(ix, iy, keep) if widen else ():
-        source.append(np.flatnonzero(mask))
-        to.append((y * lens.width + x)[mask])
+    if widen:
+        wide = widened(ix, keep)
+        source.append(np.flatnonzero(wide))
+        to.append((iy * lens.width + ix - 1)[wide])
     source, to = np.concatenate(source), np.concatenate(to)
     # Nearest first, the sky last, a landing before a widened splat at one
     # depth; each target takes its first splat.
@@ -108,7 +120,8 @@ def warp(colour, depth, depth_near, lens, pose_from, pose_to, widen=True):
     out_depth[target] = np.where(source_drawn, np.clip(near_iz, 1, R3D_DEPTH_NEAREST), R3D_DEPTH_EMPTY)
     written[target] = True
     shape = depth.shape
-    return out_colour.reshape(shape), out_depth.reshape(shape), written.reshape(shape)
+    out = out_colour.reshape(shape), out_depth.reshape(shape), written.reshape(shape)
+    return widened_down(*out) if widen else out
 
 
 def fill_row(colour, depth, written):

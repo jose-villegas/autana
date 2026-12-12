@@ -20,13 +20,10 @@
 #define FRAMEGEN_STAGE_FILL_NAME "framegen.fill"
 
 /* The warp's own picture at the raster's size, in PSRAM: the warped colour,
- * and the depth its splats test, R3D_DEPTH_EMPTY where nothing landed. And
- * the warp's scratch, on chip: each core's row of where the source row
- * before landed. */
+ * and the depth its splats test, R3D_DEPTH_EMPTY where nothing landed. */
 typedef struct {
     uint16_t* colour;
     uint16_t* depth;
-    int16_t* landed;
     int width, height;
 } framegen_target_t;
 
