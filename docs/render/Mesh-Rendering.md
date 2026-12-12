@@ -52,10 +52,12 @@ in the panel's quarter turn, fits the lens to the shorter picture side,
 ignores the pose's scale and keeps its roll. Poses follow
 [math/linear's conventions](../math/Conventions.md#conventions).
 
-Mesh instances share one depth buffer. With hidden-cluster skipping, the raster
-sorts them by the nearest depth of their kept cluster bounds. Backdrops follow
-foreground instances, then packed batch copies. Without skipping, instances
-draw in census order.
+With hidden-cluster skipping, the raster draws kept foreground clusters front
+to back by their nearest bound depth, including batch copies. Backdrops draw
+after foreground. Without skipping, instances draw in census order.
+
+The queue spans every transform batch. Each consecutive run from one instance
+shares a lens, and both row slices consume the same order.
 
 `r3d_lens_place()` composes an instance's model matrix with the lens
 `r3d_lens_init()` built, so culling, the vertex transform and near clipping

@@ -177,6 +177,13 @@ void r3d_pipeline_transform_morphed(const r3d_lit_mesh_t* mesh, const r3d_lens_t
                                     const struct r3d_lod_morph* morph, const uint16_t* clusters, int count,
                                     r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows, bool boxed);
 
+/* Packed buffers store a run's rows in list order and its vertices at the
+ * supplied offsets into cs. The cluster IDs still belong to mesh. */
+void r3d_pipeline_transform_packed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens,
+                                   const struct r3d_lod_morph* morph, const uint16_t* clusters, int count,
+                                   const int* offsets, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows,
+                                   bool boxed);
+
 /* `rows` as r3d_pipeline_transform() filled it, boxed when
  * target->skip_hidden, or NULL to test every triangle. */
 void r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
@@ -190,6 +197,12 @@ void r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const
 void r3d_pipeline_draw_blended(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                                const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows,
                                const r3d_span_target_t* target, r3d_pipeline_work_t* work, bool dither);
+
+/* The ordered counterpart of the draw calls above, over packed buffers. */
+void r3d_pipeline_draw_packed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const struct r3d_lod_morph* morph,
+                              const uint16_t* clusters, int count, const int* offsets, const r3d_pipeline_vertex_t* cs,
+                              const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
+                              r3d_pipeline_work_t* work);
 
 /* One mesh's visible clusters as the splits weigh them; several parts are
  * drawn as one, their clusters in part order. `rows` as transformed, or NULL
@@ -228,6 +241,9 @@ typedef struct r3d_curve_draw_list r3d_curve_draw_list_t;
  * triangle-rows. */
 int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
                             int height, int top_permille, int* out_weight);
+
+int r3d_pipeline_draw_split_packed(const r3d_pipeline_part_t* parts, int part_count,
+                                   const r3d_curve_draw_list_t* curves, int height, int top_permille, int* out_weight);
 
 /* Pointer-bearing state needs host alignment without widening the board's
  * four-byte carve. */

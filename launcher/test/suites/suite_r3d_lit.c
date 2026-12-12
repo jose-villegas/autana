@@ -2513,7 +2513,9 @@ test_the_frame_carves_its_scratch_without_overlap(void) {
     TEST_ASSERT_TRUE((const char*)b->culled == (const char*)b->depth_near + RASTER_CULLED_AT);
     TEST_ASSERT_TRUE((const char*)copies >= (const char*)(b->culled + lengths.culled));
     TEST_ASSERT_TRUE((const char*)b->order >= (const char*)(copies + lengths.copies));
-    TEST_ASSERT_TRUE((const char*)(b->order + lengths.ordered_instances) <= (const char*)b->cs);
+    TEST_ASSERT_TRUE((const char*)(b->order + lengths.ordered_clusters) <= (const char*)b->packed_vertices);
+    TEST_ASSERT_TRUE((const char*)(b->packed_vertices + lengths.packed_clusters) <= (const char*)b->packed_clusters);
+    TEST_ASSERT_TRUE((const char*)(b->packed_clusters + lengths.packed_clusters) <= (const char*)b->cs);
     TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)(((const char*)b->cs - (const char*)b->depth_near) % RASTER_CACHE_WAY));
     raster->width /= 2;
     raster->height /= 2;
@@ -2702,7 +2704,7 @@ test_backdrop_surrounding_eye_sorts_after_foreground(void) {
     view.skip_hidden = true;
     const raster_stats_t stats = raster_census(&raster, &view);
     TEST_ASSERT_EQUAL_INT(2, stats.clusters);
-    const raster_instance_order_t* order = raster_census_head(&raster)->order;
+    const raster_cluster_order_t* order = raster_census_head(&raster)->order;
     TEST_ASSERT_EQUAL_INT(1, order[0].entry);
 }
 
@@ -2722,14 +2724,14 @@ expect_equal_depths_keep_census_order(int count) {
     view.skip_hidden = true;
     const raster_stats_t stats = raster_census(&raster, &view);
     TEST_ASSERT_EQUAL_INT(count, stats.clusters);
-    const raster_instance_order_t* order = raster_census_head(&raster)->order;
+    const raster_cluster_order_t* order = raster_census_head(&raster)->order;
     for (int i = 0; i < count; i++) {
         TEST_ASSERT_EQUAL_INT(i, order[i].entry);
     }
 }
 
 static void
-test_census_without_hidden_skip_has_no_instance_order(void) {
+test_census_without_hidden_skip_has_no_cluster_order(void) {
     parts_t* const part = parts_buffer(&shared_parts);
     parts_begin(part);
     parts_add_rect(part, -50, -50, 50, 50, 100, 200);
@@ -2940,14 +2942,18 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     one_at_a_time.batched = false;
     work->raster.settings = &one_at_a_time;
     (void)raster_census(&work->raster, &work->view); /* batches run over its drawn list */
-    TEST_ASSERT_EQUAL_INT(1 + BATCH_COPIES, raster_batch_count(&work->raster));
+    const raster_cluster_order_t* order = raster_census_head(&work->raster)->order;
+    const int ordered_count = raster_draw_order_count(&work->raster);
+    int runs = 1;
+    for (int i = 1; i < ordered_count; i++) {
+        runs += order[i - 1].entry != order[i].entry;
+    }
+    TEST_ASSERT_EQUAL_INT(runs, raster_batch_count(&work->raster));
     raster_draw(&work->raster, &work->view);
     memcpy(want, raster_color(&work->raster), sizeof(*want) * W * H);
     memcpy(want + (W * H), raster_depth(&work->raster), sizeof(*want) * W * H);
     work->raster.settings = NULL;
-    /* The visible cards share the first batch. The culled card sorts last. */
-    TEST_ASSERT_EQUAL_INT(BATCH_COPIES - 1, raster_batch_end(&work->raster, 0));
-    TEST_ASSERT_EQUAL_INT(3, raster_batch_count(&work->raster));
+    TEST_ASSERT_TRUE(raster_batch_count(&work->raster) < runs);
     raster_draw(&work->raster, &work->view);
     raster_cull_frame_compose(&work->frame, &work->raster, false);
     TEST_ASSERT_EQUAL_INT(raster_batch_count(&work->raster), work->frame.transform_batches);
@@ -3639,7 +3645,7 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_overlapping_roots_behind_the_eye_still_sort_near_first);
     RUN_TEST(test_backdrop_surrounding_eye_sorts_after_foreground);
     RUN_TEST(test_equal_depths_keep_census_order_at_the_sort_boundary);
-    RUN_TEST(test_census_without_hidden_skip_has_no_instance_order);
+    RUN_TEST(test_census_without_hidden_skip_has_no_cluster_order);
     RUN_TEST(test_a_census_list_draws_what_raster_draw_draws_at_any_size);
     RUN_TEST(test_a_census_list_steps_by_each_instances_own_mesh);
     RUN_TEST(test_a_census_that_moves_the_depth_scale_redraws_every_row);

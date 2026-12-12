@@ -32,6 +32,9 @@
 #define r3d_pipeline_draw_split        constant_r3d_pipeline_draw_split
 #define r3d_pipeline_draw              constant_r3d_pipeline_draw
 #define r3d_pipeline_draw_blended      constant_r3d_pipeline_draw_blended
+#define r3d_pipeline_transform_packed  constant_r3d_pipeline_transform_packed
+#define r3d_pipeline_draw_split_packed constant_r3d_pipeline_draw_split_packed
+#define r3d_pipeline_draw_packed       constant_r3d_pipeline_draw_packed
 #define r3d_pipeline_cluster_hidden    constant_r3d_pipeline_cluster_hidden
 
 #include <float.h>
@@ -592,9 +595,9 @@ scene_draws_alike_with_the_hidden_test_on_and_off(bool writes) {
         target.skip_hidden = run == 0;
         r3d_pipeline_draw(&mesh, &lens, NEAREST_FIRST, SCENE_CLUSTERS, scene->cs, scene->rows, &target, work);
         if (run == 0) {
-            TEST_ASSERT_TRUE(cluster_skipped(scene->rows, BEHIND_WALL_NEAR, &target, DRAW_SKIPPING));
-            TEST_ASSERT_TRUE(cluster_skipped(scene->rows, BEHIND_WALL_FAR, &target, DRAW_SKIPPING));
-            TEST_ASSERT_FALSE(cluster_skipped(scene->rows, PARTLY_BEHIND, &target, DRAW_SKIPPING));
+            TEST_ASSERT_TRUE(cluster_skipped(&scene->rows[BEHIND_WALL_NEAR], BEHIND_WALL_NEAR, &target, DRAW_SKIPPING));
+            TEST_ASSERT_TRUE(cluster_skipped(&scene->rows[BEHIND_WALL_FAR], BEHIND_WALL_FAR, &target, DRAW_SKIPPING));
+            TEST_ASSERT_FALSE(cluster_skipped(&scene->rows[PARTLY_BEHIND], PARTLY_BEHIND, &target, DRAW_SKIPPING));
         }
     }
     const size_t bytes = (size_t)SCENE_W * SCENE_H * sizeof(uint16_t);
