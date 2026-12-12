@@ -537,7 +537,9 @@ test_per_triangle_writer_tags_the_triangle_that_won_each_pixel(void) {
  * card in front of it (drawn), a small quad behind the card (hidden), a
  * single-sided one wound away from the eye (nothing set up) and one flat on
  * y = 0 outside the frustum (culled). Each is one cluster of two triangles. */
-#define SCENE_QUADS 5
+#define SCENE_QUADS      5
+#define CORNERS_PER_QUAD 4
+#define QUAD_TRIANGLES   2
 
 enum { SCENE_WALL, SCENE_CARD, SCENE_HIDDEN, SCENE_AWAY, SCENE_SIDE };
 
@@ -715,6 +717,57 @@ test_cull_view_skips_far_content_when_both_roots_contain_the_eye(void) {
 }
 
 static void
+test_cull_view_skips_far_content_behind_another_instance(void) {
+    scene_t* s = scene_open();
+    s->view.skip_hidden = true;
+    static const int16_t near_card[CORNERS_PER_QUAD][3] = {
+        {45, -15, -100},
+        {75, -15, -100},
+        {75, 15, -100},
+        {45, 15, -100},
+    };
+    r3d_quad_t* split = &s->quad[SCENE_CARD];
+    r3d_quad_init(split, near_card);
+    const r3d_quad_t* far = &s->quad[SCENE_HIDDEN];
+
+    enum { CLUSTERS = 2, VERTICES = CLUSTERS * CORNERS_PER_QUAD, TRIANGLES = CLUSTERS * QUAD_TRIANGLES };
+
+    int16_t positions[VERTICES][3];
+    uint16_t triangles[TRIANGLES][3];
+    uint8_t colors[VERTICES][3];
+    r3d_lit_cluster_t clusters[CLUSTERS] = {split->cluster, far->cluster};
+
+    memcpy(positions, split->mesh.positions, sizeof positions / CLUSTERS);
+    memcpy(positions + CORNERS_PER_QUAD, far->mesh.positions, sizeof positions / CLUSTERS);
+    memcpy(triangles, split->mesh.triangles, sizeof triangles / CLUSTERS);
+    for (int t = 0; t < QUAD_TRIANGLES; t++) {
+        for (size_t v = 0; v < sizeof triangles[t] / sizeof triangles[t][0]; v++) {
+            triangles[t + QUAD_TRIANGLES][v] = far->mesh.triangles[t][v] + CORNERS_PER_QUAD;
+        }
+    }
+    memcpy(colors, split->mesh.colors, sizeof colors / CLUSTERS);
+    memcpy(colors + CORNERS_PER_QUAD, far->mesh.colors, sizeof colors / CLUSTERS);
+    clusters[1].vertex_first = CORNERS_PER_QUAD;
+    clusters[1].triangle_first = QUAD_TRIANGLES;
+    split->node.bounds = box3s_union(clusters[0].bounds, clusters[1].bounds);
+    split->node.count = CLUSTERS;
+    split->mesh.positions = (const int16_t (*)[3])positions;
+    split->mesh.triangles = (const uint16_t (*)[3])triangles;
+    split->mesh.colors = (const uint8_t (*)[3])colors;
+    split->mesh.clusters = clusters;
+    split->mesh.cluster_count = CLUSTERS;
+    split->mesh.vertex_count = VERTICES;
+    split->mesh.triangle_count = TRIANGLES;
+    const r3d_instance_t instances[] = {s->instance[SCENE_CARD], s->instance[SCENE_WALL]};
+    TEST_ASSERT_TRUE(render_context_draw(&s->context, instances, sizeof instances / sizeof instances[0], &s->view, 0));
+
+    const raster_cull_t* state = scene_state(s);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[1]);
+    TEST_ASSERT_EQUAL_INT(0, state->frame.clusters[RASTER_FATE_HIDDEN]);
+    TEST_ASSERT_EQUAL_INT(2, state->frame.clusters[RASTER_FATE_DRAWN]);
+}
+
+static void
 test_cull_view_paints_and_counts_skipped_clusters(void) {
     scene_t* s = scene_open();
     s->view.skip_hidden = true;
@@ -851,8 +904,6 @@ test_cull_view_counts_a_cluster_drawn_in_one_slice_as_drawn(void) {
  * transform still works through. All differ, so a sum cannot be mistaken
  * for a count of clusters or for another cluster's vertices. */
 #define PADDED_VERTICES_MAX 8
-#define CORNERS_PER_QUAD    4
-#define QUAD_TRIANGLES      2
 
 static const int padded_vertex_count[SCENE_QUADS] = {
     [SCENE_WALL] = 4, [SCENE_CARD] = 6, [SCENE_HIDDEN] = 5, [SCENE_AWAY] = 7, [SCENE_SIDE] = PADDED_VERTICES_MAX};
@@ -1540,6 +1591,7 @@ run_raster_cull_view_suite(void) {
     RUN_TEST(test_cull_view_gives_each_cluster_its_fate);
     RUN_TEST(test_cull_view_frame_counts_clusters_by_fate);
     RUN_TEST(test_cull_view_skips_far_content_when_both_roots_contain_the_eye);
+    RUN_TEST(test_cull_view_skips_far_content_behind_another_instance);
     RUN_TEST(test_cull_view_paints_and_counts_skipped_clusters);
     RUN_TEST(test_cull_view_reports_skips_in_a_later_batch);
     RUN_TEST(test_cull_view_skip_setting_preserves_pixels);
