@@ -75,6 +75,16 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual({tuple(unit.triangles) for unit in groups},
                          {tuple(range(len(first.faces))), tuple(range(len(first.faces), 2 * len(first.faces)))})
 
+    def test_nonplanar_bars_do_not_make_a_unit(self):
+        parts = []
+        branch_groups = (0., BAR_HEIGHT / 2, 0.)
+        for group, depth in enumerate(branch_groups):
+            for i in range(len(branch_groups)):
+                part = soup.box((BAR_WIDTH, BAR_HEIGHT, BAR_DEPTH))
+                part.apply_translation(((group * (BAR_COUNT - 2) + i) * BAR_PITCH, 0, depth))
+                parts.append(part)
+        self.assertEqual(find_parts(soup.concatenate(parts)), [])
+
     def test_solid_slab_has_no_unit(self):
         self.assertEqual(find_parts(soup.box((BAR_COUNT * BAR_PITCH, BAR_HEIGHT, BAR_DEPTH))), [])
 
@@ -161,7 +171,7 @@ class ThinUnitTests(unittest.TestCase):
         unit, = [group for group in decide.candidates(source, settings, {}) if getattr(group, 'unit', None) is not None]
         fresh = load_source(settings)
         expected = np.arange(len(fresh.tri_v)) < count
-        match = {'unit': {source.object_names[int(source.tri_o[unit.triangles[0]])]: 0}}
+        match = {'unit': [[source.object_names[int(source.tri_o[unit.triangles[0]])], 0]]}
         np.testing.assert_array_equal(decide.replaced_triangles(fresh, [match]), expected)
         np.testing.assert_array_equal(camera_hidden(fresh, settings, hidden_cards=[match]), expected)
 

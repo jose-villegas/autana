@@ -108,12 +108,12 @@ class ImportWiringTests(unittest.TestCase):
         self.assertTrue(all(np.any(np.all(points[faces] == corners, axis=(1, 2)))
                             for corners in shape.positions[shape.tris]))
 
-    def import_cards(self, cards, owners, *, alpha=None, seen=None, budget=None):
+    def import_cards(self, cards, owners, *, alpha=None, transparent=False, seen=None, budget=None):
         points = np.concatenate([p for p, _ in cards]).astype(float)
         starts = np.cumsum([0] + [len(p) for p, _ in cards[:-1]])
         tris = np.concatenate([np.asarray(t) + start for (_, t), start in zip(cards, starts)])
         tri_o = np.repeat(owners, [len(t) for _, t in cards])
-        names = [str(obj) for obj in range(max(owners) + 1)]
+        object_names = [str(obj) for obj in range(max(owners) + 1)]
         materials, textures, uv, tri_t = np.zeros(len(tris), dtype=int), [None], None, None
         if alpha is not None:
             pixels = np.ones((2, 2, 4))
@@ -121,8 +121,16 @@ class ImportWiringTests(unittest.TestCase):
             textures = [Texture.from_levels([pixels])]
             uv = np.array([[0.25, 0.25], [0.75, 0.25]])
             tri_t = np.repeat(np.asarray(alpha)[:, None], tris.shape[1], axis=1)
+            if transparent:
+                names = ['m', 'clear']
+                textures.append(Texture.from_levels([np.zeros_like(pixels)]))
+                materials[tri_o == owners[0]] = 1
+            else:
+                names = ['m']
+        else:
+            names = ['m']
         source = SimpleNamespace(p=points, colors=None, uv=uv, tri_v=tris, tri_t=tri_t, tri_o=tri_o,
-                                 tri_m=materials, names=["m"], textures=textures, object_names=names, two_sided=False)
+                                 tri_m=materials, names=names, textures=textures, object_names=object_names, two_sided=False)
         settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=0.5 if alpha is not None else None,
                                    thin=None, curves=False, simplify=SimpleNamespace(dense_edge=32.0, colour_deviation=1.0,
                                                                        seal_seams=False), double_sided=set(), meshes=[])
@@ -138,6 +146,11 @@ class ImportWiringTests(unittest.TestCase):
     def test_zero_check_rejects_an_uncarded_fully_masked_object(self):
         with self.assertRaisesRegex(SettingsError, 'zero triangles: 0'):
             self.import_cards([card([0, 0, 0]), card([3, 0, 0])], [0, 1], alpha=[0, 0, 1, 0])
+
+    def test_level_zero_transparent_object_has_no_card_or_rest_triangles(self):
+        geometry = self.import_cards([card([0, 0, 0]), card([3, 0, 0])], [0, 1], alpha=[0, 0, 1, 0], transparent=True)
+        totals = {row['name']: row['triangles'] for row in geometry.mesh_report['object_triangles']}
+        self.assertEqual(totals, {'0': 0, '1': 1})
 
     def test_zero_check_rejects_a_seen_unmasked_object(self):
         simplify = mesh_import.simplify
