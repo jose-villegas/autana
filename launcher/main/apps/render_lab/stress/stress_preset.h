@@ -47,7 +47,10 @@ typedef enum {
     STRESS_LAYOUT_OCCLUDING_PAIR, /* a far mesh, then a wall nearer: both roots reach behind the eye */
 } stress_layout_t;
 
-enum { STRESS_OCCLUSION_FAR, STRESS_OCCLUSION_WALL, STRESS_OCCLUSION_COPIES };
+enum { STRESS_OCCLUSION_FAR, STRESS_OCCLUSION_WALL };
+
+/* Copies in the occluding pair: the far mesh and the wall. */
+#define STRESS_OCCLUSION_COPIES     2
 
 /* Pack key for the hinged presets. */
 #define STRESS_BUTTERFLY_SCENE      "butterfly"

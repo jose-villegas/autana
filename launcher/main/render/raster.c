@@ -1051,6 +1051,9 @@ instance_order_compare(const void* first, const void* second) {
     return a->entry - b->entry;
 }
 
+/* From this many kept boxes an instance keys on its second nearest: one near box cannot pull its far bulk forward. */
+#define INSTANCE_ORDER_OUTLIER_BOXES 3
+
 static __attribute__((noinline)) void
 order_instances(const raster_t* raster, draw_work_t* work) {
     raster_instance_order_t* order = work->buffers.order;
@@ -1073,9 +1076,7 @@ order_instances(const raster_t* raster, draw_work_t* work) {
                     depth = mathf_min(depth, near);
                 }
             }
-            /* One box can reach behind the eye while the rest sit behind an occluder. */
-            const int majority = 3;
-            if (culled[0] >= majority) {
+            if (culled[0] >= INSTANCE_ORDER_OUTLIER_BOXES) {
                 depth = second;
             }
         }
