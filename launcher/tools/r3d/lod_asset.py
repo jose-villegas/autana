@@ -1,12 +1,13 @@
 """LLOD v2 mesh levels; layout constants belong to render/llod_format.h."""
 import pathlib
-from build.c_header import read_define
+from build.c_header import read_define, read_versions
 from r3d.lcol_asset import sibling_name
 from r3d.mesh_asset import checked_struct, BLOB_HEADER, CLUSTER_LOD, LOD_GROUP, LOD_NONE, LOD_ENCLOSE_MARGIN
 
 OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/render/llod_format.h"
 TYPE = b"LLOD"
-VERSION = read_define(OWNER, "LLOD_VERSION")
+VERSIONS = read_versions(OWNER, "LLOD_VERSION")
+VERSION, = VERSIONS.values()
 NAME_SUFFIX = read_define(OWNER, "LLOD_NAME_SUFFIX")
 HEADER_FIELDS = (("VERSION", "H"), ("GROUP_COUNT", "H"), ("CLUSTER_COUNT", "I"))
 HEADER = checked_struct(OWNER, "LLOD", HEADER_FIELDS)

@@ -45,3 +45,8 @@ def read_define(header, name):
 def read_defines(header, prefix, names):
     """Read prefixed constants from their owning header in the requested order."""
     return [read_define(header, prefix + name) for name in names]
+
+
+def read_versions(header, *names):
+    """{name: value} of each of `names`, read from `header` in order; a missing one raises."""
+    return {name: read_define(header, name) for name in names}

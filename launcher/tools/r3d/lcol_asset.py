@@ -1,12 +1,13 @@
 """LCOL v2 colour sets, each its front colours then its back ones; layout constants belong to render/lcol_format.h."""
 import pathlib
 from asset.asset_pack import NAME_BYTES, PackError
-from build.c_header import read_define
+from build.c_header import read_define, read_versions
 from r3d.mesh_asset import back_entries, read_mesh_header, checked_struct
 
 OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/render/lcol_format.h"
 TYPE = b"LCOL"
-VERSION = read_define(OWNER, "LCOL_VERSION")
+VERSIONS = read_versions(OWNER, "LCOL_VERSION")
+VERSION, = VERSIONS.values()
 RGB888 = read_define(OWNER, "LCOL_ENCODING_RGB888")
 RGB565 = read_define(OWNER, "LCOL_ENCODING_RGB565")
 STORED_CHANNEL_MAX = 0xff

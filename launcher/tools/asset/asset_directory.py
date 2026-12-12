@@ -12,12 +12,13 @@ import zlib
 from pathlib import Path
 
 from asset.asset_pack import PackError, NAME_BYTES, padded
-from build.c_header import read_define
+from build.c_header import read_define, read_versions
 
 DIRECTORY_READER = Path(__file__).resolve().parents[2] / "main/asset/asset_directory_format.h"
 
 DIRECTORY_MAGIC = b"ABDR"
-DIRECTORY_VERSION = read_define(DIRECTORY_READER, "ASSET_DIRECTORY_VERSION")
+VERSIONS = read_versions(DIRECTORY_READER, "ASSET_DIRECTORY_VERSION")
+DIRECTORY_VERSION, = VERSIONS.values()
 DIRECTORY_HEADER = struct.Struct("<4sIII")
 DIRECTORY_ROW = struct.Struct(f"<{NAME_BYTES}sII")
 DIRECTORY_CRC_START = struct.calcsize("<4sI")

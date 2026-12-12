@@ -9,7 +9,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from asset.asset_pack import NAME_BYTES
 from anim import tracks_asset
-from build.c_header import read_define
+from build.c_header import read_define, read_versions
 from build.name_hash import NONE as HASH_NONE, name_hash
 from r3d.import_settings import (ANIM_WRAPS, BINDING_MODES, CONSTRAINT_SOURCES_MAX, DIRECTOR_WRAP_NAMES,
                                  LIGHT_MODES, LOCAL_LIGHTS, WORLD_UP_OBJECT_TYPES, WORLD_UP_TYPES, SettingsError, color_fits, load_scene,
@@ -25,7 +25,8 @@ OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/scene/scene_format.h
 INTERNAL = OWNER.with_name("scene_internal.h")
 ANIM_OWNER = OWNER.parents[1] / "anim/anim_track.h"
 TYPE = b"SCNE"
-VERSION = read_define(OWNER, "SCENE_ASSET_VERSION")
+VERSIONS = read_versions(OWNER, "SCENE_ASSET_VERSION")
+VERSION, = VERSIONS.values()
 DIRECTIONAL = read_define(OWNER, "SCENE_LIGHT_KIND_DIRECTIONAL")
 LIGHT_KINDS = {"directional": DIRECTIONAL}
 LIGHT_MODE_BYTES = {name: read_define(OWNER, "SCENE_LIGHT_MODE_" + name.upper()) for name in LIGHT_MODES}
