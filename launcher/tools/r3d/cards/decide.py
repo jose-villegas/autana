@@ -52,11 +52,17 @@ def see_through_share(src, ids, keep_alpha, seed):
     return float(1 - opaque.mean()) if len(opaque) else 0.0
 
 
-def source_units(src, keep_alpha):
-    dropped = np.zeros(len(src.tri_v), bool)
-    if keep_alpha is not None and alpha_tested(src.textures).any():
-        _, opaque = triangle_mask(src.p, src.uv, src.tri_v, src.tri_t, src.tri_m, src.textures, keep_alpha)
-        dropped = ~opaque
+def alpha_dropped(src, keep_alpha):
+    """Source rows removed by the alpha test alone, independent of degeneracy."""
+    if keep_alpha is None or not alpha_tested(src.textures).any():
+        return np.zeros(len(src.tri_v), bool)
+    _, opaque = triangle_mask(src.p, src.uv, src.tri_v, src.tri_t, src.tri_m, src.textures, keep_alpha)
+    return ~opaque
+
+
+def source_units(src, keep_alpha, *, dropped=None):
+    if dropped is None:
+        dropped = alpha_dropped(src, keep_alpha)
     visible = alpha_visible_materials(src.textures, keep_alpha)
     return [unit for unit in find_units(src.p, src.tri_v, src.tri_o, dropped)
             if visible[src.tri_m[unit.triangles]].any()]
@@ -81,14 +87,17 @@ def barred_triangles(src, units):
     return reserved
 
 
-def check_masked_parts(src, settings, scene, units, masked_objects, claimed):
-    """Require a claim per visible barred unit and per visible fully masked object."""
+def check_masked_parts(src, settings, scene, units, masked_objects, claimed, *, dropped=None):
+    """Require a claim for visible alpha losses in barred units and fully masked objects."""
     if not units:
         return
+    if dropped is None:
+        dropped = alpha_dropped(src, settings.alpha_keep)
     masked = set(masked_objects)
     represented = masked.intersection(np.unique(src.tri_o[claimed])) if masked else set()
     missing = [copy for copy in unit_copies(src, units)
-               if (copy.unit.bars or copy.owner not in represented) and not claimed[copy.unit.triangles].any()]
+               if (copy.unit.bars or copy.owner not in represented)
+               and dropped[copy.unit.triangles].any() and not claimed[copy.unit.triangles].any()]
     if not missing:
         return
     camera = seal_camera(scene)
@@ -101,7 +110,7 @@ def check_masked_parts(src, settings, scene, units, masked_objects, claimed):
             double[copy.unit.triangles] = True
         seen = seen_triangles(src.p, src.tri_v, double, camera, hit_filter=AlphaTest(src, settings.alpha_keep))
         missing = [copy for copy in missing if seen[copy.unit.triangles].any()]
-    required, dropped = [], {}
+    required, losses = [], {}
     for copy in missing:
         name = src.object_names[copy.owner]
         if copy.unit.bars:
@@ -111,9 +120,9 @@ def check_masked_parts(src, settings, scene, units, masked_objects, claimed):
         else:
             materials, counts = np.unique(src.tri_m[copy.unit.triangles], return_counts=True)
             for material, count in zip(materials, counts):
-                parts, triangles = dropped.get(material, (0, 0))
-                dropped[material] = parts + 1, triangles + count
-    for material, (parts, triangles) in dropped.items():
+                parts, triangles = losses.get(material, (0, 0))
+                losses[material] = parts + 1, triangles + count
+    for material, (parts, triangles) in losses.items():
         log(f"cards: {src.names[material]}: dropped visible masked parts={parts}, triangles={triangles}")
     if required:
         names = ', '.join(dict.fromkeys(required))

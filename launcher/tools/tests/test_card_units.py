@@ -196,7 +196,9 @@ class CardContractTests(unittest.TestCase):
         self.assertAlmostEqual(weights[0] / weights[1], (15/10)**2)
         self.assertGreater(probe_weights(points, [PROBE_FACE], CLEAR, 2.0, near_floor=0.)[2], 0)
         second = np.array([0., 0., -10., 0., 0., 1.])
-        combined = probe_weights(points[:2], [PROBE_FACE, second], CLEAR, 1.0, near_floor=0.)
+        with patch.object(CLEAR, 'first_hits', wraps=CLEAR.first_hits) as trace:
+            combined = probe_weights(points[:2], [PROBE_FACE, second], CLEAR, 1.0, near_floor=0.)
+        trace.assert_called_once()
         self.assertLess(combined[0], combined[1])
         self.assertAlmostEqual(combined[0] / combined[1], (1/100 + 1/100) / (1/225 + 1/25))
         for z, visible in ((0.5, True), (2., False)):

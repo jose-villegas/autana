@@ -7,6 +7,7 @@ from r3d.cards.bake import QUAD_TRIANGLES, bake_card, corner_colours, silhouette
 from r3d.cards.choose import card_batches, material_samples, probe_weights, split_cards
 from r3d.cards import decide
 from r3d.cards.switch_inputs import bake_inputs
+from r3d.geometry import compact
 from r3d.import_settings import active_mesh_rules
 from r3d.mesh_source import alpha_kept_source, with_triangles
 from r3d.objects.instances import place
@@ -69,8 +70,12 @@ def unit_epsilon(unit, pixel):
 
 
 def unit_texel(unit, pixel):
-    """A pixel at the nearest probe, capped by bar width and floored by the usable page span."""
+    """Bound cutout expansion by half a probe sample spacing, subject to the page size."""
     page_floor = 2 * np.linalg.norm(unit.extents) / PAGE_MASK_SIDE
+    if not unit.bars:
+        samples, _ = silhouette_rule(True)
+        # A hit at the first subsample fills the remaining 2*samples - 1 half-steps of the texel.
+        return max(page_floor, pixel / (2 * samples - 1))
     bar_limit = np.inf if not unit.bar_width else UNIT_TEXEL_PER_BAR_WIDTH * unit.bar_width
     return min(bar_limit, max(page_floor, pixel))
 
@@ -176,7 +181,10 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
             total = visible @ pixel_area
             return float((missing @ pixel_area) / total) if total else 0.0
 
-        card_query = RayQuery(active_source.p, active_source.tri_v, hit_filter=AlphaTest(active_source, keep_alpha))
+        mesh = active_source.p, active_source.tri_v
+        if unit is not None:
+            mesh = compact(*mesh)
+        card_query = RayQuery(*mesh, hit_filter=AlphaTest(active_source, keep_alpha))
         if epsilon is None:
             cards = crossed_cards(active_samples[0], active_samples[2], active_source.p[active_source.tri_v].reshape(-1, 3))
             if not cards:
@@ -239,11 +247,12 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
         _, targets = fit_match(src, active_group, report['objects_kept'])
         report['held_out'] = score_views(src, active_group, shape, query, views.held_out, keep_alpha, views.face_lens,
                                          targets=targets)
-    material_objects = np.unique(src.tri_o[src.tri_m == group.material])
-    label = src.object_names[group.owner(first)] if len(group_objects) < len(material_objects) or repeated else name
     if unit is not None:
         label = f"{src.object_names[group.owner(first)]}[{group.units[first_id].ordinal}]"
         kind = 'unit'
+    else:
+        material_objects = np.unique(src.tri_o[src.tri_m == group.material])
+        label = src.object_names[group.owner(first)] if len(group_objects) < len(material_objects) or repeated else name
     log(f"cards: {name} ({label}): kind={kind or 'rejected'}, training={report['silhouette']} "
         f"ring={report['ring_iou']}, held-out={(report.get('held_out') or {}).get('iou')}, cards={report['cards']}, "
         f"covered={report['covered']:.3f}, spill={report['spill']:.3f}")

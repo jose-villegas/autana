@@ -337,11 +337,13 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     # Carded triangles leave the rest and keep casting light onto it.
     light_only = None
     unit_owned = np.zeros(len(tri_v), bool)
+    dropped = card_decide.alpha_dropped(src, settings.alpha_keep)
     units = []
+    if settings.cards is not None or dropped.any():
+        units = card_decide.source_units(src, settings.alpha_keep, dropped=dropped)
     if settings.cards is not None:
         # Card silhouette sampling needs the full source and its per-hit alpha test.
         with recorder.step("cards", len(src.tri_v)) as step:
-            units = card_decide.source_units(src, settings.alpha_keep)
             if units:
                 unit_owned = card_decide.barred_triangles(src, units)[keep]
             accepted_cards, card_report = card_emit.carded(src, settings, scene, selected,
@@ -372,9 +374,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             rest_rows = rest_rows[~selected_cards]
             tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
             kept_src = with_triangles(kept_src, tri_v, tri_t, tri_m, tri_o=kept_src.tri_o[~selected_cards])
-    elif settings.alpha_keep is not None:
-        units = card_decide.source_units(src, settings.alpha_keep)
-    card_decide.check_masked_parts(src, settings, scene, units, masked_objects, ownership.claimed)
+    card_decide.check_masked_parts(src, settings, scene, units, masked_objects, ownership.claimed, dropped=dropped)
     src = kept_src
     # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn
     # from both sides: the skin the camera region faces moves onto it, the far skin and the rim where the two meet

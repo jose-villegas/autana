@@ -14,7 +14,7 @@ from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import mesh_import
-from r3d.cards import CARD_MAX_SIDE, decide, emit
+from r3d.cards import CARD_MAX_SIDE, CARD_SPILL_MAX, decide, emit
 from r3d.import_settings import SettingsError, albedo_jobs
 from r3d.light import triangle_mask
 from r3d.mesh_source import load_source
@@ -122,7 +122,7 @@ class ThinUnitTests(unittest.TestCase):
             uv[len(offsets) * len(emit.QUAD_CORNERS):] = [0.5 / BAR_COUNT, 0.5]
         path = leaf_import(root, shape.vertices, shape.faces, uv)
         rgba = np.full((STRIPE_TEXELS, BAR_COUNT * STRIPE_TEXELS, 4), 255, np.uint8)
-        if masked:
+        if masked or phase_shift:
             stripe_start = (STRIPE_TEXELS - stripe_kept) // 2
             phase = (np.arange(rgba.shape[1]) - stripe_start) % STRIPE_TEXELS
             rgba[:, phase >= stripe_kept, 3] = 0
@@ -247,10 +247,76 @@ class ThinUnitTests(unittest.TestCase):
         self.assertTrue(claimed.all())
         self.assertEqual(dropped, [])
 
-    def test_visible_unclaimed_barred_unit_raises(self):
+    @needs_llvm
+    def test_subpixel_stripes_fit_without_spill_rejection(self):
+        settings, _ = self.source_fixture(masked=True)
+        settings.cards.never = ['leaf']
+        source = load_source(settings)
+        pitch_pixels = 2.25
+        distance = BAR_PITCH * emit.focal_px(*emit.bake_inputs()[0], FACE_LENS) / pitch_pixels
+        poses = np.array([[x, 0., distance, 0., 0., -1.] for x in (-BAR_PITCH, 0., BAR_PITCH)])
+        views = ProbeViews(poses, [], {'spacing': distance})
+        with patch.object(emit.probes, 'select', return_value=views):
+            accepted, reports = emit.carded(source, settings, None, {})
+        report = reports['leaf']
+        minimum_coverage = 0.9
+        self.assertGreater(report['covered'], minimum_coverage)
+        self.assertLessEqual(report['spill'], CARD_SPILL_MAX)
+        self.assertEqual(len(accepted), 1)
+
+    @needs_llvm
+    def test_unit_scores_trace_faces_together_and_weight_them_separately(self):
+        settings, _ = self.source_fixture(masked=True)
+        settings.cards.never = ['leaf']
+        source = load_source(settings)
+        poses = np.array([[x, 0., PROBE_DISTANCE, 0., 0., -1.] for x in (0., BAR_HEIGHT, PROBE_DISTANCE)])
+        views = ProbeViews(poses, [], {'spacing': PROBE_DISTANCE})
+        with patch.object(emit.probes, 'select', return_value=views):
+            accepted, _ = emit.carded(source, settings, None, {})
+        (group, shape, _), = accepted
+        query = emit.RayQuery(source.p, source.tri_v, hit_filter=emit.AlphaTest(source, settings.alpha_keep))
+        targets = decide.replaced_triangles(source, [shape['rule']['match']], keep_alpha=settings.alpha_keep)
+        prediction = emit.card_prediction(source, group, shape, targets, settings.alpha_keep)
+
+        def score(faces):
+            return emit.score_views(source, group, shape, query, faces, settings.alpha_keep, FACE_LENS,
+                                    targets=targets, prediction=prediction)
+
+        singles = [score([pose]) for pose in poses]
+        with patch.object(query, 'first_hits', wraps=query.first_hits) as trace:
+            batch = score(poses)
+        self.assertEqual(trace.call_count, 1)
+        for key in ('expected', 'predicted', 'intersection', 'union'):
+            self.assertEqual(batch[key], sum(row[key] for row in singles))
+        self.assertEqual(batch['iou'], np.mean([row['iou'] for row in singles]))
+
+    def test_visible_unclaimed_opaque_barred_unit_stays_geometry(self):
         settings, _ = self.source_fixture(wall=True)
         job, = albedo_jobs(settings)
         with patch.object(emit, 'carded', return_value=([], {})):
+            geometry = mesh_import.bake_geometry(job, None)
+        self.assertEqual(len(geometry.tris), len(load_source(settings).tri_v))
+
+    def test_visible_unclaimed_barred_unit_raises(self):
+        settings, _ = self.source_fixture(wall=True, phase_shift=0.5)
+        source = load_source(settings)
+        # Fully cut parts are fallback candidates. Check the same barred geometry against both alpha masks.
+        unit, = decide.source_units(source, None)
+        claimed = np.zeros(len(source.tri_v), bool)
+        decide.check_masked_parts(source, SimpleNamespace(alpha_keep=None), None, [unit], [], claimed)
+        with self.assertRaisesRegex(SettingsError, r'zero triangles: leaf_object\[0\]'):
+            decide.check_masked_parts(source, settings, None, [unit], [], claimed)
+
+    def test_partly_cut_bars_still_require_a_claim(self):
+        settings, _ = self.source_fixture(wall=True, phase_shift=0.5)
+        source = load_source(settings)
+        front = (source.p[source.tri_v, 2] > 0).all(axis=1)
+        source.tri_m[front] = source.names.index('solid')
+        unit, = decide.source_units(source, settings.alpha_keep)
+        self.assertEqual(unit.bars, BAR_COUNT)
+        job, = albedo_jobs(settings)
+        with patch.object(mesh_import, 'load_source', return_value=source), \
+                patch.object(emit, 'carded', return_value=([], {})):
             with self.assertRaisesRegex(SettingsError, r'zero triangles: leaf_object\[0\]'):
                 mesh_import.bake_geometry(job, None)
 

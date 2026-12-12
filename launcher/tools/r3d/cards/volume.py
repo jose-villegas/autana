@@ -7,12 +7,12 @@ from r3d.cards.bake import silhouette_rule
 from r3d.cards.choose import card_from, plane_axes
 from r3d.cards.switch_inputs import bake_inputs
 from r3d.geometry import principal_frame
-from r3d.leaks import BOX_CORNERS, changed_pixels
+from r3d.leaks import view_batches
 from r3d.light import AlphaTest
 from r3d.mesh_source import with_triangles
 from r3d.obj import Texture
 from r3d.objects.instances import place, place_triangles
-from r3d.poses import WORLD_UP, camera_rays
+from r3d.poses import WORLD_UP
 from r3d.ray_query import RayQuery
 from r3d.texture.uv_transfer import UV_SHIFT
 from r3d.views import probes
@@ -127,6 +127,7 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targe
         return hits.reshape(-1, samples ** 2).mean(axis=1) >= keep
 
     side = probes.SELECT_SIZE
+    bounds = None
     if unit:
         side = min(bake_inputs()[0])
         placed = candidate.p[len(src.p):].reshape(len(group.copies), -1, 3)
@@ -135,27 +136,29 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targe
             rows = group.units[int(copy.object_name)].unit.triangles
             points = np.concatenate([src.p[src.tri_v[rows]].reshape(-1, 3), vertices])
             bounds.append([points.min(axis=0), points.max(axis=0)])
-        corners = np.asarray(bounds)[:, BOX_CORNERS, np.arange(3)]
-        scales = np.abs(bounds).max(axis=(1, 2))
     intersection = union = expected_count = predicted_count = 0
     by_view = []
-    for pose in faces:
-        pixels = changed_pixels((side, side, face_lens, pose), corners, scales) if unit else None
-        if pixels is not None and not len(pixels):
+    views = [(side, side, face_lens, pose) for pose in faces]
+    batches = view_batches(views, bounds, samples=samples, ray_limit=None if unit else side ** 2)
+    for _, pixels, origins, directions in batches:
+        if not len(origins):
             continue
-        origins, directions = camera_rays(side, side, face_lens, pose[:3], pose[3:], samples, pixels=pixels)
         hit, _, tri = query.first_hits(origins, directions)
         expected = hit & targets[np.where(hit, tri, 0)]
         hit, _, card = predicted.first_hits(origins, directions)
         actual = hit & (candidate.tri_m[np.where(hit, card, 0)] >= len(src.textures))
         if unit:
             expected, actual = silhouette(expected), silhouette(actual)
-        common = int(np.count_nonzero(expected & actual))
-        either = int(np.count_nonzero(expected | actual))
-        if either:
-            by_view.append(common / either)
-        intersection += common
-        union += either
+        start = 0
+        for selected in pixels:
+            end = start + (side ** 2 if selected is None else len(selected))
+            common = int(np.count_nonzero(expected[start:end] & actual[start:end]))
+            either = int(np.count_nonzero(expected[start:end] | actual[start:end]))
+            if either:
+                by_view.append(common / either)
+            intersection += common
+            union += either
+            start = end
         expected_count += int(np.count_nonzero(expected))
         predicted_count += int(np.count_nonzero(actual))
     return dict(faces=len(faces), intersection=intersection, union=union,

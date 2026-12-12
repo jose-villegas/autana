@@ -95,6 +95,27 @@ def changed_pixels(view, corners, scales):
     return np.flatnonzero(affected)
 
 
+def view_batches(views, changed=None, *, samples=1, ray_limit=None):
+    """Views, pixel selections and rays in launches bounded by the full view sizes."""
+    if changed is not None:
+        bounds = np.asarray(changed, dtype=float).reshape(-1, 2, 3)
+        corners = bounds[:, BOX_CORNERS, np.arange(3)]
+        scales = np.abs(bounds).max(axis=(1, 2))
+    pixels_per_batch = (LAUNCH if ray_limit is None else ray_limit) // samples ** 2
+    start = 0
+    while start < len(views):
+        end, rays = start, 0
+        while end < len(views) and (end == start or rays + views[end][0] * views[end][1] <= pixels_per_batch):
+            rays += views[end][0] * views[end][1]
+            end += 1
+        batch = views[start:end]
+        pixels = [None if changed is None else changed_pixels(view, corners, scales) for view in batch]
+        traced = [camera_rays(width, height, lens, pose[:3], pose[3:6], samples, pixels=selected)
+                  for (width, height, lens, pose), selected in zip(batch, pixels)]
+        yield batch, pixels, np.concatenate([o for o, _ in traced]), np.concatenate([d for _, d in traced])
+        start = end
+
+
 class LeakProbes:
     """Cube faces from probes in `region` ((lo, hi), or the source's bounds when None)."""
 
@@ -107,36 +128,17 @@ class LeakProbes:
         face = probes.PROBE_FACE
         self.views = [(face, face, probes.FACE_LENS, pose) for pose in poses]
         self.source_sky, self.reference_depth = [], []
-        for _, _, origins, directions in self._batches():
+        for _, _, origins, directions in view_batches(self.views):
             self.source_sky.append(~self.query.first_hits(origins, directions)[0])
             if reference is not None:
                 self.reference_depth.append(probe_depth(reference, origins, directions))
-
-    def _batches(self, changed=None):
-        """Views, pixel selections and rays in launches bounded by the full view sizes."""
-        if changed is not None:
-            bounds = np.asarray(changed, dtype=float).reshape(-1, 2, 3)
-            corners = bounds[:, BOX_CORNERS, np.arange(3)]
-            scales = np.abs(bounds).max(axis=(1, 2))
-        start = 0
-        while start < len(self.views):
-            end, rays = start, 0
-            while end < len(self.views) and (end == start or rays + self.views[end][0] * self.views[end][1] <= LAUNCH):
-                rays += self.views[end][0] * self.views[end][1]
-                end += 1
-            views = self.views[start:end]
-            pixels = [None if changed is None else changed_pixels(view, corners, scales) for view in views]
-            traced = [camera_rays(width, height, lens, pose[:3], pose[3:6], 1, pixels=selected)
-                      for (width, height, lens, pose), selected in zip(views, pixels)]
-            yield views, pixels, np.concatenate([o for o, _ in traced]), np.concatenate([d for _, d in traced])
-            start = end
 
     def holes(self, positions, tris, reach=REACH, *, previous=None, changed=()):
         """Source triangles visible through each hole. Reuse the previous sky outside changed bounds."""
         result = RayQuery(positions, tris)
         holes = []
         incremental = bool(previous)
-        batches = self._batches(changed if incremental else None)
+        batches = view_batches(self.views, changed if incremental else None)
         for batch, ((views, pixels, origins, directions), source_sky) in enumerate(zip(batches, self.source_sky)):
             traced = ~result.blocked(origins, directions) if len(origins) else np.empty(0, dtype=bool)
             if incremental:
@@ -191,7 +193,7 @@ class LeakProbes:
 
     def _restore_masks(self, result, reach):
         """Batch index, ray slice, eye, rays and masks for each view where `result` shows a hole."""
-        for batch, (views, _, origins, directions) in enumerate(self._batches()):
+        for batch, (views, _, origins, directions) in enumerate(view_batches(self.views)):
             source_sky = self.source_sky[batch]
             sky = ~result.blocked(origins, directions)
             if not np.any(sky & ~source_sky):
