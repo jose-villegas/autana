@@ -1056,7 +1056,7 @@ instance_order_compare(const void* first, const void* second) {
 
 /* The instance's sort depth over its kept cluster boxes `culled[1..culled[0]]`. */
 static float
-instance_order_depth(const draw_work_t* work, const r3d_instance_t* instance, const uint16_t* culled) {
+instance_order_depth(draw_work_t* work, const r3d_instance_t* instance, const uint16_t* culled) {
     r3d_lens_t lens;
     instance_lens(&work->picture, instance, NULL, &lens);
     const planef_t plane = r3d_lens_depth_plane(&lens);
