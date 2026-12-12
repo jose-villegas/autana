@@ -12,7 +12,8 @@ typedef struct {
     uint16_t left, right, first_row, end_row;
     uint16_t color, coverage;
     uint8_t count;
-    bool quad;
+    bool quad        : 1;
+    bool column_line : 1;
     uint16_t depth; /* its nearer end's */
     r3d_span_ribbon_vertex_t corners[R3D_SPAN_RIBBON_CORNERS];
     r3d_span_ribbon_vertex_t* extra;
@@ -43,6 +44,7 @@ typedef struct {
     const r3d_lens_t* lens;
     const uint32_t* state;
     float radius_scale;
+    float tolerance_px;
     size_t* dropped;
     r3d_curve_clip_t* clip;
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
