@@ -77,7 +77,8 @@ struct raster {
     struct r3d_lod_steer* steer;
     void* scratch;                         /* raster_scratch_bytes() of it */
     raster_curve_storage_t* curve_storage; /* optional, zeroed by its owner */
-    /* Drawn beside colour and depth, at most GFX_ATTACHMENTS_FURTHER_MAX. */
+    /* Drawn beside colour and depth, at most GFX_ATTACHMENTS_FURTHER_MAX.
+     * Each writer may be called any number of times per entry, in any order. */
     const raster_attachment_t* const* attachments;
     int attachment_count;
     /* NULL draws with RENDER_SETTINGS_DEFAULT. Read as they are: an owner

@@ -20,6 +20,7 @@
 #include "math/geometry/planef.h"
 #include "math/linear/mat4f.h"
 #include "math/projection/projectf.h"
+#include "math/scalar/float_bits.h"
 #include "math/scalar/mathi.h"
 #include "render/r3d_instance.h"
 #include "render/r3d_lit_mesh.h"
@@ -89,12 +90,28 @@ r3d_lens_frustum(const r3d_lens_t* lens, planef_t out[PLANE_FRUSTUM_COUNT]) {
                    out);
 }
 
+typedef struct {
+    uint32_t key;
+    uint16_t entry;
+    uint16_t cluster;
+} raster_cluster_order_t;
+
 /* The depth scale a picture's kept clusters allow, folded over its meshes:
  * depth_near starts at INFINITY (nothing kept) and only falls. */
 typedef struct r3d_depth_fit {
     float near_z;     /* the clip plane, the least scale */
     float depth_near; /* inverse_depth_scale_fit(near_z, the nearest bound so far) */
+    raster_cluster_order_t* order;
+    uint16_t entry;
+    bool backdrop;
 } r3d_depth_fit_t;
+
+static inline void
+r3d_pipeline_keep(r3d_depth_fit_t* fit, int count, uint16_t cluster, float depth) {
+    const uint32_t bits = mathf_bits(depth == 0 ? 0.0F : depth);
+    const uint32_t key = bits ^ ((bits & MATHF_SIGN_BIT) ? UINT32_MAX : MATHF_SIGN_BIT);
+    fit->order[count] = (raster_cluster_order_t){fit->backdrop ? UINT32_MAX : key, fit->entry, cluster};
+}
 
 /* The coarse clusters of the cut `lod_coarse` picks, for a mesh whose levels
  * are laid out apart (lod_finest_root set): those simplified from each coarse
@@ -181,7 +198,7 @@ void r3d_pipeline_transform_morphed(const r3d_lit_mesh_t* mesh, const r3d_lens_t
  * supplied offsets into cs. The cluster IDs still belong to mesh. */
 void r3d_pipeline_transform_packed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens,
                                    const struct r3d_lod_morph* morph, const uint16_t* clusters, int count,
-                                   const int* offsets, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows,
+                                   const uint16_t* offsets, r3d_pipeline_vertex_t* cs, r3d_pipeline_rows_t* rows,
                                    bool boxed);
 
 /* `rows` as r3d_pipeline_transform() filled it, boxed when
@@ -200,9 +217,9 @@ void r3d_pipeline_draw_blended(const r3d_lit_mesh_t* mesh, const r3d_lens_t* len
 
 /* The ordered counterpart of the draw calls above, over packed buffers. */
 void r3d_pipeline_draw_packed(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const struct r3d_lod_morph* morph,
-                              const uint16_t* clusters, int count, const int* offsets, const r3d_pipeline_vertex_t* cs,
-                              const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
-                              r3d_pipeline_work_t* work);
+                              const uint16_t* clusters, int count, const uint16_t* offsets,
+                              const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows,
+                              const r3d_span_target_t* target, r3d_pipeline_work_t* work);
 
 /* One mesh's visible clusters as the splits weigh them; several parts are
  * drawn as one, their clusters in part order. `rows` as transformed, or NULL
@@ -212,6 +229,7 @@ typedef struct {
     const uint16_t* clusters;
     int count;
     const r3d_pipeline_rows_t* rows;
+    const uint16_t* offsets; /* NULL for mesh order, otherwise packed rows and offsets into cs */
 } r3d_pipeline_part_t;
 
 /* Core-0 time each visible vertex saves when the transform splits: a fit of
@@ -241,9 +259,6 @@ typedef struct r3d_curve_draw_list r3d_curve_draw_list_t;
  * triangle-rows. */
 int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const r3d_curve_draw_list_t* curves,
                             int height, int top_permille, int* out_weight);
-
-int r3d_pipeline_draw_split_packed(const r3d_pipeline_part_t* parts, int part_count,
-                                   const r3d_curve_draw_list_t* curves, int height, int top_permille, int* out_weight);
 
 /* Pointer-bearing state needs host alignment without widening the board's
  * four-byte carve. */

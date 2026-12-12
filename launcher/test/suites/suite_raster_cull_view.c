@@ -730,41 +730,71 @@ test_cull_view_skips_far_content_behind_another_instance(void) {
     r3d_quad_init(split, near_card);
     const r3d_quad_t* far = &s->quad[SCENE_HIDDEN];
 
-    enum { CLUSTERS = 2, VERTICES = CLUSTERS * CORNERS_PER_QUAD, TRIANGLES = CLUSTERS * QUAD_TRIANGLES };
+    enum { CLUSTERS = 3, VERTICES = CLUSTERS * CORNERS_PER_QUAD, TRIANGLES = CLUSTERS * QUAD_TRIANGLES };
 
+    const r3d_quad_t* quads[] = {split, far, &s->quad[SCENE_WALL]};
     int16_t positions[VERTICES][3];
     uint16_t triangles[TRIANGLES][3];
     uint8_t colors[VERTICES][3];
-    r3d_lit_cluster_t clusters[CLUSTERS] = {split->cluster, far->cluster};
-
-    memcpy(positions, split->mesh.positions, sizeof positions / CLUSTERS);
-    memcpy(positions + CORNERS_PER_QUAD, far->mesh.positions, sizeof positions / CLUSTERS);
-    memcpy(triangles, split->mesh.triangles, sizeof triangles / CLUSTERS);
-    for (int t = 0; t < QUAD_TRIANGLES; t++) {
-        for (size_t v = 0; v < sizeof triangles[t] / sizeof triangles[t][0]; v++) {
-            triangles[t + QUAD_TRIANGLES][v] = far->mesh.triangles[t][v] + CORNERS_PER_QUAD;
+    r3d_lit_cluster_t clusters[CLUSTERS];
+    for (int c = 0; c < CLUSTERS; c++) {
+        const int v = c * CORNERS_PER_QUAD;
+        const int first = c * QUAD_TRIANGLES;
+        clusters[c] = quads[c]->cluster;
+        clusters[c].vertex_first = (uint16_t)v;
+        clusters[c].triangle_first = (uint16_t)first;
+        memcpy(positions + v, quads[c]->mesh.positions, sizeof positions / CLUSTERS);
+        memcpy(colors + v, quads[c]->mesh.colors, sizeof colors / CLUSTERS);
+        for (int t = 0; t < QUAD_TRIANGLES; t++) {
+            for (size_t k = 0; k < sizeof triangles[t] / sizeof triangles[t][0]; k++) {
+                triangles[first + t][k] = (uint16_t)(quads[c]->mesh.triangles[t][k] + v);
+            }
         }
     }
-    memcpy(colors, split->mesh.colors, sizeof colors / CLUSTERS);
-    memcpy(colors + CORNERS_PER_QUAD, far->mesh.colors, sizeof colors / CLUSTERS);
-    clusters[1].vertex_first = CORNERS_PER_QUAD;
-    clusters[1].triangle_first = QUAD_TRIANGLES;
-    split->node.bounds = box3s_union(clusters[0].bounds, clusters[1].bounds);
-    split->node.count = CLUSTERS;
-    split->mesh.positions = (const int16_t (*)[3])positions;
-    split->mesh.triangles = (const uint16_t (*)[3])triangles;
-    split->mesh.colors = (const uint8_t (*)[3])colors;
-    split->mesh.clusters = clusters;
-    split->mesh.cluster_count = CLUSTERS;
-    split->mesh.vertex_count = VERTICES;
-    split->mesh.triangle_count = TRIANGLES;
-    const r3d_instance_t instances[] = {s->instance[SCENE_CARD], s->instance[SCENE_WALL]};
-    TEST_ASSERT_TRUE(render_context_draw(&s->context, instances, sizeof instances / sizeof instances[0], &s->view, 0));
 
-    const raster_cull_t* state = scene_state(s);
-    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[1]);
-    TEST_ASSERT_EQUAL_INT(0, state->frame.clusters[RASTER_FATE_HIDDEN]);
-    TEST_ASSERT_EQUAL_INT(2, state->frame.clusters[RASTER_FATE_DRAWN]);
+    gfx_color_t* pixels = malloc(W * H * sizeof(*pixels));
+    TEST_ASSERT_NOT_NULL(pixels);
+    uint8_t fates[CLUSTERS];
+    for (int cut = CLUSTERS; cut > 0; cut--) {
+        r3d_instance_t instances[2] = {0};
+        r3d_lit_mesh_t meshes[2];
+        r3d_lit_node_t nodes[2];
+        const int count = cut == CLUSTERS ? 1 : 2;
+        for (int i = 0; i < count; i++) {
+            const int start = i == 0 ? 0 : cut;
+            const int n = i == 0 ? cut : CLUSTERS - cut;
+            nodes[i] = split->node;
+            nodes[i].count = (uint16_t)n;
+            nodes[i].bounds = box3s_empty();
+            for (int j = start; j < start + n; j++) {
+                nodes[i].bounds = box3s_union(nodes[i].bounds, clusters[j].bounds);
+            }
+            meshes[i] = split->mesh;
+            meshes[i].nodes = &nodes[i];
+            meshes[i].positions = (const int16_t (*)[3])positions;
+            meshes[i].triangles = (const uint16_t (*)[3])triangles;
+            meshes[i].colors = (const uint8_t (*)[3])colors;
+            meshes[i].clusters = clusters + start;
+            meshes[i].cluster_count = n;
+            meshes[i].vertex_count = VERTICES;
+            meshes[i].triangle_count = TRIANGLES;
+            instances[i].mesh = &meshes[i];
+        }
+        TEST_ASSERT_TRUE(render_context_draw(&s->context, instances, count, &s->view, 0));
+        const raster_cull_t* state = scene_state(s);
+        const gfx_color_t* color = raster_color(&s->context.raster);
+        TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_SKIPPED, state->fate[1]);
+        TEST_ASSERT_EQUAL_INT(0, state->frame.clusters[RASTER_FATE_HIDDEN]);
+        TEST_ASSERT_EQUAL_INT(2, state->frame.clusters[RASTER_FATE_DRAWN]);
+        if (count == 1) {
+            memcpy(pixels, color, W * H * sizeof(*pixels));
+            memcpy(fates, state->fate, sizeof fates);
+        } else {
+            TEST_ASSERT_EQUAL_UINT16_ARRAY(pixels, color, W * H);
+            TEST_ASSERT_EQUAL_UINT8_ARRAY(fates, state->fate, CLUSTERS);
+        }
+    }
+    free(pixels);
 }
 
 static void
@@ -1051,9 +1081,18 @@ dash_pixels_of(const scene_t* s, uint32_t rgb, bool on) {
 /* Shaded, the default paint: a culled cluster is a sparse screen door whose
  * border is dashed, so its grey lies only on the dashes. */
 static void
-test_shaded_cull_view_dashes_culled_borders(void) {
+test_spectator_rebuilds_camera_order_for_culled_clusters(void) {
     scene_t* s = scene_open();
     s->view.skip_hidden = true;
+    set_cull_from(RASTER_CULL_FROM_TOP);
+    scene_draw(s);
+    TEST_ASSERT_EQUAL_UINT8(RASTER_FATE_CULLED, scene_state(s)->fate[SCENE_SIDE]);
+    TEST_ASSERT_TRUE(pixels_of(s, CULLED_RGB) > 0);
+}
+
+static void
+test_shaded_cull_view_dashes_culled_borders(void) {
+    scene_t* s = scene_open();
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(cullview, paint), RASTER_CULL_PAINT_SHADED));
     set_cull_from(RASTER_CULL_FROM_TOP);
     scene_draw(s);
@@ -1601,6 +1640,7 @@ run_raster_cull_view_suite(void) {
     RUN_TEST(test_cull_view_frame_counts_the_walk_and_the_sort_of_every_instance);
     RUN_TEST(test_cull_view_triangles_covering_counts_only_triangles_owning_pixels);
     RUN_TEST(test_cull_view_from_the_top_draws_again_with_every_cluster_and_the_same_counts);
+    RUN_TEST(test_spectator_rebuilds_camera_order_for_culled_clusters);
     RUN_TEST(test_shaded_cull_view_dashes_culled_borders);
     RUN_TEST(test_cull_view_counts_only_the_level_drawn);
     RUN_TEST(test_cull_view_paints_the_coarse_level_picked_and_not_the_finest);

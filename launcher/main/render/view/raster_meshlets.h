@@ -7,10 +7,14 @@
 #include "render/r3d_span.h"
 #include "render/raster_attachment.h"
 
+#define RASTER_TAG_ENTRIES_MAX 8192
+
+uint64_t raster_meshlets_bases(const raster_t* raster, r3d_span_step_t step, uint32_t bases[RASTER_TAG_ENTRIES_MAX]);
+
 typedef struct {
     r3d_span_step_t step;
     uint64_t next;
-    const raster_t* raster;
+    uint32_t tag_base[RASTER_TAG_ENTRIES_MAX];
 } raster_meshlets_t;
 
 raster_attachment_t raster_meshlets_view(void* state);

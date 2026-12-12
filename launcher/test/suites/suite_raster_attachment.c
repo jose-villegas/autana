@@ -217,11 +217,8 @@ place_trio(trio_t* t, unsigned culled, bool by_box) {
     t->instance[TRIO] = (r3d_instance_t){&t->quad[TRIO].mesh, NULL, &t->box[TRIO], NULL, false};
 }
 
-/* Draws the trio with `culled` out of it right after a frame that kept all
- * three, on the same scratch, so a slot left over from that frame is there to
- * be mistaken. Whichever are kept must write their own value, every instance
- * must be asked about, and nothing of a culled one may reach colour or
- * attachment. */
+/* Reuse the scratch of a frame that kept all three so a stale writer or
+ * cluster can leak into the colour or attachment. */
 static void
 check_trio(unsigned culled, bool by_box) {
     trio_t* t = malloc(sizeof *t);
@@ -264,8 +261,8 @@ check_trio(unsigned culled, bool by_box) {
         kept += drawn;
         TEST_ASSERT_EQUAL_INT_MESSAGE(drawn, seen[k + 1] > 0, "an instance's value is its own, or absent");
     }
-    TEST_ASSERT_EQUAL_UINT_MESSAGE((1U << (TRIO + 1)) - 1U, asked.asked,
-                                   "the writer is asked about every instance, culled or not");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(((1U << TRIO) - 1U) & ~culled, asked.asked,
+                                   "the writer is asked about kept instances only");
     TEST_ASSERT_EQUAL_INT(0, stray);
     TEST_ASSERT_EQUAL_INT(kept, stats.clusters);
     TEST_ASSERT_EQUAL_INT_MESSAGE(coloured, tagged_count, "colour and attachment agree on what was drawn");
@@ -288,7 +285,7 @@ test_a_culled_first_or_last_instance_leaves_the_others_their_own_values(void) {
 }
 
 static void
-test_every_instance_culled_draws_and_tags_nothing_yet_is_still_asked(void) {
+test_every_instance_culled_draws_and_tags_nothing_without_writers(void) {
     check_trio(7U, true);
     check_trio(7U, false);
     check_trio(0U, true);
@@ -421,11 +418,11 @@ test_triangle_ids_are_contiguous_per_instance(void) {
     }
     check_empty_id(r, view.format);
     raster_meshlets_t* triangles = state;
-    triangles->next = UINT16_MAX;
+    triangles->tag_base[0] = UINT16_MAX;
     r3d_span_writer_t writer = {0};
     TEST_ASSERT_TRUE(view.writer(&view, 0, &writer));
     TEST_ASSERT_EQUAL_UINT32(UINT16_MAX, writer.value);
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)UINT16_MAX + r->instance[1].mesh->triangle_count, triangles->next);
+    TEST_ASSERT_EQUAL_UINT32(UINT16_MAX, triangles->tag_base[0]);
     free(state);
 }
 
@@ -434,13 +431,17 @@ begin_wide_triangle_ids(const raster_attachment_t* self, const raster_t* raster,
     (void)view;
     raster_meshlets_t* state = self->state;
     state->next = (uint32_t)UINT16_MAX + 1;
-    state->raster = raster;
+    for (int i = 0; i < raster_drawn_count(raster); i++) {
+        state->tag_base[i] = (uint32_t)state->next;
+        state->next += raster_drawn_at(raster, i)->mesh->triangle_count;
+    }
 }
 
 static void
 test_triangle_attachment_stores_and_shows_ids_wider_than_uint16(void) {
-    raster_meshlets_t state = {0};
-    raster_attachment_t view = raster_triangles_view(&state);
+    raster_meshlets_t* state = calloc(1, sizeof(*state));
+    TEST_ASSERT_NOT_NULL(state);
+    raster_attachment_t view = raster_triangles_view(state);
     view.begin = begin_wide_triangle_ids;
     const raster_attachment_t* const one[] = {&view};
     raster_rig_t* r = rig_open(one, 1);
@@ -451,15 +452,41 @@ test_triangle_attachment_stores_and_shows_ids_wider_than_uint16(void) {
     const uint32_t* ids = raster_rig_attachment(r, 0);
     const gfx_color_t* colours = raster_color(&r->raster);
     for (int p = 0; p < W * H; p++) {
-        TEST_ASSERT_TRUE(ids[p] >= first && ids[p] < state.next);
+        TEST_ASSERT_TRUE(ids[p] >= first && ids[p] < state->next);
         TEST_ASSERT_EQUAL_UINT16(raster_meshlets_color(ids[p]), colours[p]);
     }
+    free(state);
+}
+
+static void
+test_interleaved_meshlets_keep_census_ids(void) {
+    raster_meshlets_t* state = calloc(1, sizeof(*state));
+    TEST_ASSERT_NOT_NULL(state);
+    const raster_attachment_t view = raster_meshlets_view(state);
+    const raster_attachment_t* one[] = {&view};
+    raster_rig_t* r = rig_open(one, 1);
+    r3d_lit_cluster_t clusters[2];
+    split_quad(r, clusters);
+    clusters[0].bounds.lo.z = r->quad[1].cluster.bounds.lo.z - 1;
+    r->quad[0].node.bounds.lo.z = clusters[0].bounds.lo.z;
+    raster_rig_attach(r, one, 1);
+    draw(r);
+    check_id_range(r, view.format, 3);
+    uint16_t* ids = malloc(W * H * sizeof(*ids));
+    TEST_ASSERT_NOT_NULL(ids);
+    memcpy(ids, raster_rig_attachment(r, 0), W * H * sizeof(*ids));
+    r->view.skip_hidden = true;
+    raster_draw(&r->raster, &r->view);
+    TEST_ASSERT_EQUAL_UINT16_ARRAY(ids, raster_rig_attachment(r, 0), W * H);
+    free(ids);
+    free(state);
 }
 
 static void
 test_meshlet_ranges_restart_each_draw_and_show_empty_as_clear(void) {
-    raster_meshlets_t state = {0};
-    const raster_attachment_t view = raster_meshlets_view(&state);
+    raster_meshlets_t* state = calloc(1, sizeof(*state));
+    TEST_ASSERT_NOT_NULL(state);
+    const raster_attachment_t view = raster_meshlets_view(state);
     const raster_attachment_t* one[] = {&view};
     raster_rig_t* r = rig_open(one, 1);
     r3d_lit_cluster_t clusters[2];
@@ -469,7 +496,7 @@ test_meshlet_ranges_restart_each_draw_and_show_empty_as_clear(void) {
         draw(r);
         const uint16_t* ids = raster_rig_attachment(r, 0);
         check_id_range(r, view.format, 3);
-        TEST_ASSERT_EQUAL_UINT32(4, state.next);
+        TEST_ASSERT_EQUAL_UINT32(4, state->next);
         raster_show(&r->raster);
         const uint16_t* colors = raster_color(&r->raster);
         uint16_t palette[4] = {0};
@@ -482,6 +509,7 @@ test_meshlet_ranges_restart_each_draw_and_show_empty_as_clear(void) {
         TEST_ASSERT_TRUE(palette[1] != palette[2] && palette[2] != palette[3] && palette[1] != palette[3]);
     }
     check_empty_id(r, view.format);
+    free(state);
 }
 
 /* The card copy's offset from the card, in world units: still in the picture. */
@@ -588,8 +616,9 @@ test_a_kept_copy_numbers_its_meshlets_by_its_own_clusters(void) {
     raster_census_place(&raster, &buffers);
     buffers.copies[0] = packed;
     raster_census_head(&raster)->copy_count = 1;
-    raster_meshlets_t state = {0};
-    const raster_attachment_t view = raster_meshlets_view(&state);
+    raster_meshlets_t* state = calloc(1, sizeof(*state));
+    TEST_ASSERT_NOT_NULL(state);
+    const raster_attachment_t view = raster_meshlets_view(state);
     const render_view_t frame_view = render_view_fixture_at(&raster_rig_camera, (viewport_t){W, H, 0});
     view.begin(&view, &raster, &frame_view);
     const uint32_t expected[] = {1, 1 + placed.cluster_count};
@@ -598,8 +627,9 @@ test_a_kept_copy_numbers_its_meshlets_by_its_own_clusters(void) {
         TEST_ASSERT_TRUE(view.writer(&view, i, &out));
         TEST_ASSERT_EQUAL_UINT32(expected[i], out.value);
     }
-    TEST_ASSERT_EQUAL_UINT32(1 + placed.cluster_count + copied.cluster_count, state.next);
+    TEST_ASSERT_EQUAL_UINT32(1 + placed.cluster_count + copied.cluster_count, state->next);
     free(raster.scratch);
+    free(state);
 }
 
 /* Both quads test the centre. The card writes it first in either input order. */
@@ -845,7 +875,7 @@ test_view_table_and_context_ownership(void) {
                 row->attachment == raster_triangles_view ? R3D_SPAN_STEP_TRIANGLE : R3D_SPAN_STEP_CLUSTER;
             TEST_ASSERT_EQUAL_INT(step, state->step);
             TEST_ASSERT_EQUAL_UINT64(0, state->next);
-            TEST_ASSERT_NULL(state->raster);
+            TEST_ASSERT_EQUAL_UINT32(0, state->tag_base[0]);
         } else if (row->state_bytes > 0) {
             TEST_ASSERT_NOT_NULL(c->debug_view_state);
             for (size_t k = 0; k < row->state_bytes; k++) {
@@ -900,11 +930,13 @@ test_printed_views_match_the_declared_names(void) {
 
 static void
 test_meshlet_writer_accepts_the_last_uint16_id(void) {
-    const r3d_lit_mesh_t meshes[] = {{.cluster_count = UINT16_MAX - 1}, {.cluster_count = 1}};
+    static const r3d_lit_mesh_t meshes[] = {{.cluster_count = UINT16_MAX - 1}, {.cluster_count = 1}};
     const r3d_instance_t instances[] = {{.mesh = &meshes[0]}, {.mesh = &meshes[1]}};
-    const raster_t raster = {.instances = instances, .instance_count = 2};
-    raster_meshlets_t state = {0};
-    const raster_attachment_t view = raster_meshlets_view(&state);
+    raster_census_head_t head = {0};
+    const raster_t raster = {.instances = instances, .instance_count = 2, .scratch = &head};
+    raster_meshlets_t* state = calloc(1, sizeof(*state));
+    TEST_ASSERT_NOT_NULL(state);
+    const raster_attachment_t view = raster_meshlets_view(state);
     const render_view_t frame_view = render_view_fixture_at(&raster_rig_camera, (viewport_t){W, H, 0});
     view.begin(&view, &raster, &frame_view);
     r3d_span_writer_t out = {0};
@@ -912,7 +944,8 @@ test_meshlet_writer_accepts_the_last_uint16_id(void) {
     TEST_ASSERT_EQUAL_UINT32(1, out.value);
     TEST_ASSERT_TRUE(view.writer(&view, 1, &out));
     TEST_ASSERT_EQUAL_UINT32(UINT16_MAX, out.value);
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)UINT16_MAX + 1, state.next);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)UINT16_MAX + 1, state->next);
+    free(state);
 }
 
 #define SMALL_FILL_CAMERA_DISTANCE 8
@@ -1058,7 +1091,8 @@ test_split_state_forgets_every_share(void) {
 /* The draw split of the first instance's batch, which holds it alone. */
 static int
 first_instance_split(const r3d_lit_mesh_t* mesh, const raster_buffers_t* buffers, int height, int top_permille) {
-    const r3d_pipeline_part_t part = {mesh, buffers->culled + 1, buffers->culled[0], buffers->rows};
+    const r3d_pipeline_part_t part = {mesh, buffers->packed_clusters, buffers->culled[0], buffers->rows,
+                                      buffers->packed_vertices};
     return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille, NULL);
 }
 
@@ -1245,7 +1279,8 @@ run_raster_attachment_suite(void) {
     RUN_TEST(test_cluster_values_and_constant_writers);
     RUN_TEST(test_a_culled_instance_in_the_middle_leaves_the_next_one_its_own_value);
     RUN_TEST(test_a_culled_first_or_last_instance_leaves_the_others_their_own_values);
-    RUN_TEST(test_every_instance_culled_draws_and_tags_nothing_yet_is_still_asked);
+    RUN_TEST(test_every_instance_culled_draws_and_tags_nothing_without_writers);
+    RUN_TEST(test_interleaved_meshlets_keep_census_ids);
     RUN_TEST(test_meshlet_ranges_restart_each_draw_and_show_empty_as_clear);
     RUN_TEST(test_copies_share_a_hue_and_a_shape_drawn_once_is_grey);
     RUN_TEST(test_copies_take_their_first_instance_and_each_shape_its_own_id);

@@ -33,7 +33,6 @@
 #define r3d_pipeline_draw              constant_r3d_pipeline_draw
 #define r3d_pipeline_draw_blended      constant_r3d_pipeline_draw_blended
 #define r3d_pipeline_transform_packed  constant_r3d_pipeline_transform_packed
-#define r3d_pipeline_draw_split_packed constant_r3d_pipeline_draw_split_packed
 #define r3d_pipeline_draw_packed       constant_r3d_pipeline_draw_packed
 #define r3d_pipeline_cluster_hidden    constant_r3d_pipeline_cluster_hidden
 

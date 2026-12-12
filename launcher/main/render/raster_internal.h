@@ -15,12 +15,6 @@
 #include "sdkconfig.h"
 #endif
 
-typedef struct {
-    float depth;
-    int entry;
-    uint16_t cluster;
-} raster_cluster_order_t;
-
 /* One way of the data cache: addresses this far apart share a cache set. */
 #if defined(ESP_PLATFORM)
 #define RASTER_CACHE_WAY (CONFIG_ESP32S3_DATA_CACHE_SIZE / CONFIG_ESP32S3_DCACHE_ASSOCIATED_WAYS)
@@ -45,7 +39,7 @@ typedef struct {
     r3d_batch_draw_t* copies;
     raster_cluster_order_t* order;
     uint16_t* packed_clusters;
-    int* packed_vertices;
+    uint16_t* packed_vertices;
     void* draw; /* raster-owned instance and slice state */
 
     union {
@@ -61,7 +55,6 @@ typedef struct {
     size_t culled;
     size_t curve_rows;
     size_t ordered_clusters;
-    size_t packed_clusters;
 } raster_lengths_t;
 
 raster_lengths_t raster_lengths(const raster_t* raster);
@@ -95,16 +88,10 @@ raster_census_order_at(raster_lengths_t lengths) {
                            _Alignof(raster_cluster_order_t));
 }
 
-static inline size_t
-raster_census_packed_at(raster_lengths_t lengths) {
-    return raster_census_order_at(lengths) + sizeof(raster_cluster_order_t) * lengths.ordered_clusters;
-}
-
 /* The census's share of scratch, rounded up to whole cache ways. */
 static inline size_t
 raster_culled_bytes_of(raster_lengths_t lengths) {
-    return mathi_size_ceil(raster_census_packed_at(lengths)
-                               + (sizeof(int) + sizeof(uint16_t)) * lengths.packed_clusters,
+    return mathi_size_ceil(raster_census_order_at(lengths) + sizeof(raster_cluster_order_t) * lengths.ordered_clusters,
                            RASTER_CACHE_WAY);
 }
 
@@ -117,13 +104,20 @@ raster_census_head(const raster_t* raster) {
     return (raster_census_head_t*)raster->scratch;
 }
 
+/* A spectator rewrites the lists, invalidating the camera's queue. */
+static inline void
+raster_census_forget_order(const raster_t* raster) {
+    raster_census_head_t* head = raster_census_head(raster);
+    head->order = NULL;
+    head->ordered_count = 0;
+}
+
 static inline void
 raster_census_place(const raster_t* raster, const raster_buffers_t* buffers) {
     raster_census_head_t* head = raster_census_head(raster);
     head->copies = buffers->copies;
     head->copy_count = 0;
-    head->order = NULL;
-    head->ordered_count = 0;
+    raster_census_forget_order(raster);
 }
 
 /* The kept copy entry `i` of the drawn list is, or NULL: the list is each
@@ -146,26 +140,24 @@ raster_census_count(const raster_t* raster) {
     return raster->instance_count + raster_census_head(raster)->copy_count;
 }
 
-/* Consecutive instances drawn with one transform and one draw fork/join:
+/* Consecutive runs drawn with one transform and one draw fork/join:
  * as many as fit the buffers sized for the largest mesh, up to this many. */
 #define RASTER_BATCH_INSTANCES    16
 #define RASTER_INSERTION_SORT_MAX 64
 
-static inline int
-raster_draw_order_count(const raster_t* raster) {
-    const raster_census_head_t* head = raster_census_head(raster);
-    return head->order != NULL ? head->ordered_count : raster_census_count(raster);
-}
-
 /* The fewest curve runs in a set the cores share, chosen: Sponza's 18 curves (3 runs) were measured
  * cheaper culled by their owner alone than forked. */
-#define RASTER_SHARED_CURVE_RUNS 4
+#define RASTER_SHARED_CURVE_RUNS  4
 
-/* The end of a draw batch in the census's draw order. A slot is a cluster
- * for an ordered draw, or an instance for a draw in census order. */
+static inline int
+raster_draw_order_count(const raster_t* raster) {
+    return raster_census_head(raster)->ordered_count;
+}
+
+/* The first cluster past a draw batch in the census queue. */
 int raster_batch_end(const raster_t* raster, int first);
 
-/* Transform fork/joins for the census, including empty batches and the clearing draw. */
+/* Transform fork/joins for the census, including the clearing draw. */
 static inline int
 raster_batch_count(const raster_t* raster) {
     int batches = 0;
@@ -193,15 +185,21 @@ raster_carve(const raster_t* raster) {
     b.visible_curves = (r3d_pipeline_curve_row_t*)(p + RASTER_CULLED_AT + (sizeof(*b.culled) * lengths.culled));
     b.copies = (r3d_batch_draw_t*)(p + raster_census_copies_at(lengths));
     b.order = (raster_cluster_order_t*)(p + raster_census_order_at(lengths));
-    const uintptr_t packed = p + raster_census_packed_at(lengths);
-    b.packed_vertices = (int*)packed;
-    b.packed_clusters = (uint16_t*)(packed + sizeof(int) * lengths.packed_clusters);
     p += raster_culled_bytes_of(lengths);
     const raster_capacity_t capacity = raster_capacity(raster);
     b.cs = (r3d_pipeline_vertex_t*)p;
     p += sizeof(r3d_pipeline_vertex_t) * (size_t)capacity.vertices;
     b.rows = (r3d_pipeline_rows_t*)p;
     p += sizeof(r3d_pipeline_rows_t) * (size_t)capacity.clusters;
+    b.packed_vertices = (uint16_t*)p;
+    p += sizeof(*b.packed_vertices) * (size_t)capacity.clusters;
+    b.packed_clusters = (uint16_t*)p;
+    p += sizeof(*b.packed_clusters) * (size_t)capacity.clusters;
+    /* Radix passes borrow the transform buffers before the first batch. */
+    const uintptr_t sorted = (uintptr_t)b.cs + sizeof(*b.order) * lengths.ordered_clusters;
+    if (p < sorted) {
+        p = sorted;
+    }
     raster_picture(raster, &b.picture);
     p = (uintptr_t)gfx_target_carve(&b.picture, (void*)p);
     b.upscale = (uint16_t*)p;

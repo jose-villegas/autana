@@ -920,7 +920,7 @@ test_draw_split_adds_cluster_and_ribbon_rows(void) {
     const r3d_lit_mesh_t mesh = {.clusters = &cluster};
     const uint16_t cluster_index = 0;
     const r3d_pipeline_rows_t rows = {.y0 = FIRST_CLUSTER_ROW * R3D_SUBPIXEL, .y1 = LAST_CLUSTER_ROW * R3D_SUBPIXEL};
-    const r3d_pipeline_part_t part = {&mesh, &cluster_index, 1, &rows};
+    const r3d_pipeline_part_t part = {&mesh, &cluster_index, 1, &rows, NULL};
     r3d_curve_segment_t segment = {.first_row = 0, .end_row = SHORT};
     uint16_t order = 0;
     r3d_curve_draw_list_t list = {&segment, &order, 1};
@@ -936,9 +936,8 @@ test_draw_split_adds_cluster_and_ribbon_rows(void) {
 }
 
 #ifndef DEVICE_BUILD
-/* The wall's batch and the line's stub batch each weigh too little to fork
- * their draw, so their shares hold; the line's ribbon, drawn in the last
- * batch, makes that draw fork, and steering moves its share. */
+/* The wall alone weighs too little to fork. The ribbon shares its batch
+ * because the line's stub has no kept clusters. */
 static void
 test_a_batch_with_curves_forks_its_draw(void) {
     enum { READINGS = 64 };
@@ -959,8 +958,9 @@ test_a_batch_with_curves_forks_its_draw(void) {
         draw_with_curves(s, curves != 0);
         clock_fake_reset();
         s->raster.split = NULL;
-        TEST_ASSERT_EQUAL_INT(offset, split.top_offset[0]);
-        TEST_ASSERT_EQUAL_INT(curves == 0, split.top_offset[1] == offset);
+        TEST_ASSERT_EQUAL_INT(1, raster_batch_count(&s->raster));
+        TEST_ASSERT_EQUAL_INT(curves == 0, split.top_offset[0] == offset);
+        TEST_ASSERT_EQUAL_INT(offset, split.top_offset[1]);
     }
 }
 #endif

@@ -2480,6 +2480,8 @@ test_the_frame_carves_its_scratch_without_overlap(void) {
     const span_of_bytes_t parts[] = {
         {(const char*)b->cs, sizeof(r3d_pipeline_vertex_t) * (size_t)p->mesh.vertex_count},
         {(const char*)b->rows, sizeof(r3d_pipeline_rows_t) * (size_t)p->mesh.cluster_count},
+        {(const char*)b->packed_vertices, sizeof(uint16_t) * (size_t)p->mesh.cluster_count},
+        {(const char*)b->packed_clusters, sizeof(uint16_t) * (size_t)p->mesh.cluster_count},
         {(const char*)b->depth_near, raster_culled_bytes(raster)},
         {(const char*)b->work[0], r3d_pipeline_work_bytes()},
         {(const char*)b->work[1], r3d_pipeline_work_bytes()},
@@ -2513,9 +2515,11 @@ test_the_frame_carves_its_scratch_without_overlap(void) {
     TEST_ASSERT_TRUE((const char*)b->culled == (const char*)b->depth_near + RASTER_CULLED_AT);
     TEST_ASSERT_TRUE((const char*)copies >= (const char*)(b->culled + lengths.culled));
     TEST_ASSERT_TRUE((const char*)b->order >= (const char*)(copies + lengths.copies));
-    TEST_ASSERT_TRUE((const char*)(b->order + lengths.ordered_clusters) <= (const char*)b->packed_vertices);
-    TEST_ASSERT_TRUE((const char*)(b->packed_vertices + lengths.packed_clusters) <= (const char*)b->packed_clusters);
-    TEST_ASSERT_TRUE((const char*)(b->packed_clusters + lengths.packed_clusters) <= (const char*)b->cs);
+    TEST_ASSERT_TRUE((const char*)(b->order + lengths.ordered_clusters) <= (const char*)b->cs);
+    TEST_ASSERT_TRUE((const char*)(b->packed_vertices + raster_capacity(raster).clusters)
+                     <= (const char*)b->packed_clusters);
+    TEST_ASSERT_TRUE((const char*)(b->packed_clusters + raster_capacity(raster).clusters)
+                     <= (const char*)gfx_target_color(&b->picture, 0));
     TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)(((const char*)b->cs - (const char*)b->depth_near) % RASTER_CACHE_WAY));
     raster->width /= 2;
     raster->height /= 2;
@@ -2731,7 +2735,7 @@ expect_equal_depths_keep_census_order(int count) {
 }
 
 static void
-test_census_without_hidden_skip_has_no_cluster_order(void) {
+test_census_without_hidden_skip_queues_in_census_order(void) {
     parts_t* const part = parts_buffer(&shared_parts);
     parts_begin(part);
     parts_add_rect(part, -50, -50, 50, 50, 100, 200);
@@ -2740,7 +2744,11 @@ test_census_without_hidden_skip_has_no_cluster_order(void) {
     const fixture_camera_t camera = camera_down_plus_z(0, -400, 1.0f);
     const render_view_t view = render_view_fixture(&camera, &raster, 0);
     (void)raster_census(&raster, &view);
-    TEST_ASSERT_NULL(raster_census_head(&raster)->order);
+    TEST_ASSERT_EQUAL_INT(2, raster_draw_order_count(&raster));
+    const raster_cluster_order_t* order = raster_census_head(&raster)->order;
+    TEST_ASSERT_NOT_NULL(order);
+    TEST_ASSERT_EQUAL_INT(0, order[0].entry);
+    TEST_ASSERT_EQUAL_INT(1, order[1].entry);
 }
 
 static void
@@ -2942,12 +2950,7 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
     one_at_a_time.batched = false;
     work->raster.settings = &one_at_a_time;
     (void)raster_census(&work->raster, &work->view); /* batches run over its drawn list */
-    const raster_cluster_order_t* order = raster_census_head(&work->raster)->order;
-    const int ordered_count = raster_draw_order_count(&work->raster);
-    int runs = 1;
-    for (int i = 1; i < ordered_count; i++) {
-        runs += order[i - 1].entry != order[i].entry;
-    }
+    const int runs = 1 + (BATCH_COPIES - 1);         /* wall and all but the leftmost copy */
     TEST_ASSERT_EQUAL_INT(runs, raster_batch_count(&work->raster));
     raster_draw(&work->raster, &work->view);
     memcpy(want, raster_color(&work->raster), sizeof(*want) * W * H);
@@ -2963,7 +2966,7 @@ test_batched_copies_draw_what_one_instance_at_a_time_draws(void) {
 }
 
 static void
-test_batch_count_keeps_empty_batches_and_the_clearing_draw(void) {
+test_empty_queue_has_one_clearing_draw(void) {
     parts_t* const p = parts_buffer(&shared_parts);
     build_wall_and_stack(p);
     const r3d_instance_t instances[] = {{.mesh = &p->mesh}, {.mesh = &p->mesh}};
@@ -2975,7 +2978,7 @@ test_batch_count_keeps_empty_batches_and_the_clearing_draw(void) {
     raster.settings = &one_at_a_time;
     const raster_stats_t stats = raster_draw(&raster, &view);
     TEST_ASSERT_EQUAL_INT(0, stats.clusters);
-    TEST_ASSERT_EQUAL_INT(2, raster_batch_count(&raster));
+    TEST_ASSERT_EQUAL_INT(1, raster_batch_count(&raster));
     const r3d_batch_t empty = {0};
     const r3d_batch_draw_t batch = {.instance = {.mesh = &p->mesh}, .batch = &empty};
     raster.instance_count = 0;
@@ -3422,7 +3425,7 @@ release_fixture(void) {
 /* The splits of one mesh's clusters, as one part. */
 static int
 transform_split_of(const r3d_lit_mesh_t* mesh, const uint16_t* clusters, int count, int first_permille) {
-    const r3d_pipeline_part_t part = {mesh, clusters, count, NULL};
+    const r3d_pipeline_part_t part = {mesh, clusters, count, NULL, NULL};
     const int total = r3d_pipeline_vertex_count(&part, 1);
     return r3d_pipeline_transform_split(&part, 1, total, first_permille);
 }
@@ -3438,7 +3441,7 @@ static const r3d_pipeline_rows_t UNBOUNDED_ROWS = {.unbounded = true};
 static int
 draw_split_of(const r3d_lit_mesh_t* mesh, const uint16_t* clusters, const r3d_pipeline_rows_t* rows, int count,
               int height, int top_permille) {
-    const r3d_pipeline_part_t part = {mesh, clusters, count, rows};
+    const r3d_pipeline_part_t part = {mesh, clusters, count, rows, NULL};
     return r3d_pipeline_draw_split(&part, 1, NULL, height, top_permille, NULL);
 }
 
@@ -3449,7 +3452,7 @@ test_parts_split_as_their_clusters_in_order(void) {
     const r3d_lit_mesh_t mesh = {.clusters = clusters};
     const uint16_t both[] = {0, 1};
     const r3d_pipeline_rows_t rows[] = {pixel_rows(0, 9), pixel_rows(40, 49)};
-    const r3d_pipeline_part_t halves[] = {{&mesh, &both[0], 1, rows}, {&mesh, &both[1], 1, rows}};
+    const r3d_pipeline_part_t halves[] = {{&mesh, &both[0], 1, rows, NULL}, {&mesh, &both[1], 1, rows, NULL}};
     const int total = r3d_pipeline_vertex_count(halves, 2);
     for (int permille = 0; permille <= JOB_SHARE_PERMILLE; permille += JOB_SHARE_PERMILLE / 8) {
         TEST_ASSERT_EQUAL_INT(transform_split_of(&mesh, both, 2, permille),
@@ -3477,7 +3480,7 @@ test_draw_weight_sums_triangle_rows_across_parts(void) {
         pixel_rows(-TOP_ROWS, TOP_ROWS - 1),
         pixel_rows(HEIGHT - BOTTOM_ROWS, HEIGHT + BOTTOM_ROWS),
     };
-    const r3d_pipeline_part_t parts[] = {{&mesh, visible, 2, rows}, {&mesh, visible + 2, 2, rows}};
+    const r3d_pipeline_part_t parts[] = {{&mesh, visible, 2, rows, NULL}, {&mesh, visible + 2, 2, rows, NULL}};
     int weight;
     (void)r3d_pipeline_draw_split(parts, 2, NULL, HEIGHT, JOB_SHARE_EVEN, &weight);
     TEST_ASSERT_EQUAL_INT(BOUNDED_TRIANGLES * BOUNDED_ROWS + UNBOUNDED_TRIANGLES * HEIGHT + TOP_TRIANGLES * TOP_ROWS
@@ -3492,7 +3495,7 @@ test_a_batch_below_the_fork_vertices_transforms_without_forking(void) {
         {.vertex_count = below_threshold + 1}, {.vertex_count = below_threshold}, {.vertex_count = 1}};
     const r3d_lit_mesh_t mesh = {.clusters = clusters};
     const uint16_t visible[] = {1, 2};
-    const r3d_pipeline_part_t parts[] = {{&mesh, &visible[0], 1, NULL}, {&mesh, &visible[1], 1, NULL}};
+    const r3d_pipeline_part_t parts[] = {{&mesh, &visible[0], 1, NULL, NULL}, {&mesh, &visible[1], 1, NULL, NULL}};
     TEST_ASSERT_FALSE(job_fork_pays(r3d_pipeline_vertex_count(parts, 1), R3D_TRANSFORM_SPLIT_VERTEX_NS));
     TEST_ASSERT_TRUE(job_fork_pays(r3d_pipeline_vertex_count(parts, 2), R3D_TRANSFORM_SPLIT_VERTEX_NS));
 }
@@ -3645,12 +3648,12 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_overlapping_roots_behind_the_eye_still_sort_near_first);
     RUN_TEST(test_backdrop_surrounding_eye_sorts_after_foreground);
     RUN_TEST(test_equal_depths_keep_census_order_at_the_sort_boundary);
-    RUN_TEST(test_census_without_hidden_skip_has_no_cluster_order);
+    RUN_TEST(test_census_without_hidden_skip_queues_in_census_order);
     RUN_TEST(test_a_census_list_draws_what_raster_draw_draws_at_any_size);
     RUN_TEST(test_a_census_list_steps_by_each_instances_own_mesh);
     RUN_TEST(test_a_census_that_moves_the_depth_scale_redraws_every_row);
     RUN_TEST(test_batched_copies_draw_what_one_instance_at_a_time_draws);
-    RUN_TEST(test_batch_count_keeps_empty_batches_and_the_clearing_draw);
+    RUN_TEST(test_empty_queue_has_one_clearing_draw);
     RUN_TEST(test_a_destination_of_the_same_size_is_a_copy);
     RUN_TEST(test_a_fractional_destination_upscales_a_drawn_frame);
     RUN_TEST(test_a_tile_holds_its_minimum_depth_not_its_maximum);

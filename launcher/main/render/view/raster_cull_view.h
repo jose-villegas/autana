@@ -23,6 +23,7 @@
 #include "render/r3d_pipeline.h"
 #include "render/raster.h"
 #include "render/view/r3d_pipeline_count.h"
+#include "render/view/raster_meshlets.h"
 
 typedef enum {
     RASTER_CULL_FROM_CAMERA,
@@ -124,7 +125,7 @@ typedef struct {
      * ascending. The k-th drawn cluster, counting across the instances, has
      * slot k in the arrays below; a tag names a mesh index, which the list finds. */
     uint16_t drawn[RASTER_CULL_CLUSTERS_MAX];
-    uint32_t tag_base[RASTER_CULL_CLUSTERS_MAX];
+    uint32_t tag_base[RASTER_TAG_ENTRIES_MAX];
     uint8_t fate[RASTER_CULL_CLUSTERS_MAX];
     /* The draw slices run concurrently, so each owns its own bits. */
     uint32_t skipped[2][BITS32_WORDS(RASTER_CULL_CLUSTERS_MAX)];

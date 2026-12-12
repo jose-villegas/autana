@@ -125,14 +125,8 @@ static void
 begin(const raster_attachment_t* self, const raster_t* raster, const render_view_t* view) {
     raster_cull_t* s = self->state;
     if (s->pass != RASTER_CULL_PASS_KEPT) {
-        const int count = raster_drawn_count(raster);
-        assert(count <= RASTER_CULL_CLUSTERS_MAX);
-        uint32_t first = 1U;
-        for (int i = 0; i < count; i++) {
-            const r3d_lit_mesh_t* mesh = raster_drawn_at(raster, i)->mesh;
-            s->tag_base[i] = first;
-            first += (uint32_t)(s->spectating ? mesh->cluster_count : mesh->triangle_count);
-        }
+        const r3d_span_step_t step = s->spectating ? R3D_SPAN_STEP_CLUSTER : R3D_SPAN_STEP_TRIANGLE;
+        (void)raster_meshlets_bases(raster, step, s->tag_base);
     }
     if (s->spectating) {
         return;
@@ -523,7 +517,7 @@ spectator_view(raster_cull_t* s, const raster_t* raster, const transformf_t* obs
 static void
 list_clusters(const raster_cull_t* s, const raster_t* raster, bool culled) {
     const raster_buffers_t buffers = raster_carve(raster);
-    raster_census_head(raster)->order = NULL;
+    raster_census_forget_order(raster);
     *buffers.depth_near = s->spectator.lens.near_z;
     uint16_t* list = buffers.culled;
     drawn_at_t w = {0};

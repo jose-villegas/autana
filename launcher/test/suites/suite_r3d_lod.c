@@ -2053,6 +2053,17 @@ test_a_blending_instance_draws_the_same_pixels_with_its_plain_clusters_split_off
         TEST_ASSERT_GREATER_THAN_INT(0, covered);
         TEST_ASSERT_EQUAL_HEX16_ARRAY(d->depth[0], d->depth[1], W * H);
         TEST_ASSERT_EQUAL_HEX16_ARRAY(d->color[0], d->color[1], W * H);
+        const uint16_t offsets[DRAWN_CLUSTERS] = {0, DRAWN_VERTICES / DRAWN_CLUSTERS,
+                                                  2 * DRAWN_VERTICES / DRAWN_CLUSTERS};
+        memset(d->color[1], 0, sizeof d->color[1]);
+        for (int i = 0; i < W * H; i++) {
+            d->depth[1][i] = R3D_DEPTH_EMPTY;
+        }
+        r3d_pipeline_transform_packed(mesh, &lens, morph, ORDER, DRAWN_CLUSTERS, offsets, d->cs, d->rows, false);
+        r3d_pipeline_draw_packed(mesh, &lens, morph, ORDER, DRAWN_CLUSTERS, offsets, d->cs, d->rows, &d->target,
+                                 pipeline_work());
+        TEST_ASSERT_EQUAL_HEX16_ARRAY(d->depth[0], d->depth[1], W * H);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY(d->color[0], d->color[1], W * H);
         release_drawn();
     }
 }

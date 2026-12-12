@@ -9,24 +9,31 @@
 #include "render/raster.h"
 #include "render/view/raster_show.h"
 
+uint64_t
+raster_meshlets_bases(const raster_t* raster, r3d_span_step_t step, uint32_t bases[RASTER_TAG_ENTRIES_MAX]) {
+    const int entries = raster_drawn_count(raster);
+    assert(entries <= RASTER_TAG_ENTRIES_MAX);
+    uint64_t next = 1;
+    for (int i = 0; i < entries; i++) {
+        const r3d_lit_mesh_t* mesh = raster_drawn_at(raster, i)->mesh;
+        bases[i] = (uint32_t)next;
+        next += (uint32_t)(step == R3D_SPAN_STEP_TRIANGLE ? mesh->triangle_count : mesh->cluster_count);
+    }
+    return next;
+}
+
 static void
 begin(const raster_attachment_t* self, const raster_t* raster, const render_view_t* view) {
     (void)view;
     raster_meshlets_t* state = self->state;
-    state->next = 1;
-    state->raster = raster;
+    state->next = raster_meshlets_bases(raster, state->step, state->tag_base);
+    assert(state->next <= (1ULL << (CHAR_BIT * IMAGE_PITCH(self->format, 1))));
 }
 
 static bool
 writer(const raster_attachment_t* self, int entry, r3d_span_writer_t* out) {
-    raster_meshlets_t* state = self->state;
-    const r3d_span_step_t step = state->step;
-    const r3d_lit_mesh_t* mesh = raster_drawn_at(state->raster, entry)->mesh;
-    const uint32_t count = (uint32_t)(step == R3D_SPAN_STEP_TRIANGLE ? mesh->triangle_count : mesh->cluster_count);
-    const uint64_t limit = 1ULL << (CHAR_BIT * IMAGE_PITCH(self->format, 1));
-    assert(state->next > 0 && (uint64_t)state->next + count <= limit);
-    *out = (r3d_span_writer_t){.span = raster_attachment_tag, .step = step, .value = (uint32_t)state->next};
-    state->next += count;
+    const raster_meshlets_t* state = self->state;
+    *out = (r3d_span_writer_t){.span = raster_attachment_tag, .step = state->step, .value = state->tag_base[entry]};
     return true;
 }
 

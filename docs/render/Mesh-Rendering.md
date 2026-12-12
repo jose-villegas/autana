@@ -112,10 +112,11 @@ flowchart TB
     View["render_view_t<br/><i>basis, fit, picture</i>"] --> Census
     subgraph Census["raster_census()"]
         direction LR
-        Expand["drawn list<br/><i>each instance, then each copy<br/>a batch's chunk and copy spheres keep</i>"] --> Picture
-        Picture["r3d_lens_init()<br/><i>for the picture</i><br/>world box, r3d_lens_place()<br/><i>per drawn instance</i>"] --> Cull
-        Cull["r3d_pipeline_cull()<br/><i>walk the tree, nearest first;<br/>bound each kept box's depth</i><br/>r3d_pipeline_fit_curves()<br/><i>keep visible curve boxes</i>"] --> Scale
-        Scale["inverse_depth_scale_fit()<br/><i>the depth scale</i>"]
+        Expand["drawn list<br/><i>instances, then<br/>visible copies</i>"] --> Picture
+        Picture["r3d_lens_init()<br/><i>for the picture</i><br/>r3d_lens_place()<br/><i>per census entry</i>"] --> Cull
+        Cull["r3d_pipeline_cull()<br/><i>keep clusters and depth keys</i><br/>r3d_pipeline_fit_curves()<br/><i>keep visible curve boxes</i>"] --> Scale
+        Scale["inverse_depth_scale_fit()<br/><i>the depth scale</i>"] --> Order
+        Order["Cluster queue<br/><i>front to back with skip_hidden,<br/>otherwise census order</i>"]
     end
     Census --> List["the scratch block's census<br/><i>head, visible clusters and curves,<br/>kept copies</i>"]
     View --> Draw
@@ -123,8 +124,8 @@ flowchart TB
     List --> Draw
     subgraph Draw["raster_draw_culled()"]
         direction LR
-        Fit["r3d_lens_init(), r3d_lens_fit()<br/><i>once, fitted to the render size</i><br/>r3d_lens_place(), r3d_lens_set_depth_near()<br/><i>per kept instance</i><br/>r3d_curve_prepare()<br/><i>visible ribbons</i>"] --> Transform["r3d_pipeline_transform()<br/><i>each vertex once</i>"]
-        Transform --> DrawStage["r3d_pipeline_draw()<br/><i>near clip, r3d_span</i>"]
+        Fit["r3d_lens_init(), r3d_lens_fit()<br/><i>once, fitted to the render size</i><br/>r3d_lens_place(), r3d_lens_set_depth_near()<br/><i>per run of one entry</i><br/>r3d_curve_prepare()<br/><i>visible ribbons</i>"] --> Transform["r3d_pipeline_transform_packed()<br/><i>each vertex once</i>"]
+        Transform --> DrawStage["r3d_pipeline_draw_packed()<br/><i>near clip, r3d_span</i>"]
         DrawStage --> Curves["r3d_curve_draw_segment()<br/><i>last batch: opaque ribbons,<br/>then faded ones</i>"]
     end
     Draw --> Upscale["raster_upscale()<br/><i>into the destination</i>"]
