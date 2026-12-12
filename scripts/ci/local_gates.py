@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -444,6 +443,17 @@ def shell_command(row, command, root, script=None):
 
 
 def run(root, out, base='origin/main', tiers=('host',)):
+    # A hosted runner empties RUNNER_TEMP after its job; here the run owns every job's
+    # scratch, so it goes with the run, an exception or Ctrl-C included. Only logs stay.
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out, prefix='runner-temp-', ignore_cleanup_errors=True) as scratch:
+        status = run_steps(root, out, Path(scratch), base, tiers)
+    if Path(scratch).exists():
+        print(f'WARN runner temp left: {scratch}', flush=True)
+    return status
+
+
+def run_steps(root, out, scratch, base, tiers):
     try:
         reference = os.fsdecode(git(root, 'rev-parse', '--symbolic-full-name', '--verify', base)).strip()
     except subprocess.CalledProcessError:
@@ -497,7 +507,7 @@ def run(root, out, base='origin/main', tiers=('host',)):
             verdict('skipped', f'skip {row["reason"]}: {prefix}' + suffix)
             continue
         if key not in job_state:
-            temporary = Path(tempfile.mkdtemp(prefix=key.replace(':', '-') + '-', dir=out))
+            temporary = Path(tempfile.mkdtemp(prefix=key.replace(':', '-') + '-', dir=scratch))
             env = dict(os.environ, RUNNER_TEMP=temporary.as_posix(),
                        GITHUB_WORKSPACE=root.as_posix(), GITHUB_BASE_REF=ctx['github.base_ref'],
                        GITHUB_STEP_SUMMARY=(temporary / 'summary').as_posix(),
@@ -564,9 +574,6 @@ def run(root, out, base='origin/main', tiers=('host',)):
         if not accepted:
             state['success'] = False
             broken_steps.add((key, row['index']))
-    # A hosted runner empties RUNNER_TEMP after each job; only the logs stay under out.
-    for _, job_ctx in job_state.values():
-        shutil.rmtree(job_ctx['runner.temp'], ignore_errors=True)
     print(f'{counts["ok"]} ok, {counts["failed"]} failed, '
           f'{counts["skipped"]} skipped, {counts["not_run"]} not run', flush=True)
     return int(counts['failed'] != 0)
