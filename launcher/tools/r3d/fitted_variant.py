@@ -8,13 +8,14 @@
 A fitted renderer uses mesh_import.py to bake its CPU start.
 `prepare`, in the r3d environment, bakes its start (the import's geometry
 steps under the variant's drawn and stored limits, lit by the scene's bake,
-with the renderer's shading mode), samples the camera path for training,
-held-out and coverage poses, and renders the training references and normals
-into DIR. `fit`, in the GPU environment of appearance_simplify.py,
-fits the start with the recipe's settings and writes the renderer's mesh
-into DIR (r3d/fit/stage.py). bake/bake.py bakes the start as a mesh
-of its own and the references once per ReferenceInputs into the bake cache,
-keyed, and its lock records what the start and the fit made.
+with the renderer's shading mode), traces the probe faces it trains and
+holds out on (r3d/reference_set.py), and renders their references and normals
+into DIR; the camera path only scores the result. `fit`, in the GPU
+environment of appearance_simplify.py, fits the start with the recipe's
+settings and writes the renderer's mesh into DIR (r3d/fit/stage.py).
+bake/bake.py bakes the start as a mesh of its own and the references once
+per ReferenceInputs into the bake cache, keyed, and its lock records what
+the start and the fit made.
 """
 
 import argparse
