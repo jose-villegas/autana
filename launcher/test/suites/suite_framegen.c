@@ -177,6 +177,10 @@ test_a_warp_toward_a_surface_leaves_no_crack(void) {
 #define STAIR_X      60
 #define STAIR_Y      40
 #define STAIR_ROWS   5
+/* A 2x2 hole across the fill's seam, from this column: no pixel of it is a
+ * crack, as each half judges the other's row as warped. */
+#define SEAM_HOLE_X  70
+#define SEAM_HOLE    2
 
 static int
 stair_end(int row) {
@@ -196,8 +200,9 @@ assert_took(const uint16_t* warped, int x, int y, int dx, int dy) {
 
 /* The fill closes a one-pixel crack from the landed pixel after or below it,
  * judged as warped on either side of its seam, and where two cracks cross
- * from the one below and after; the picture's first and last rows and a
- * disocclusion's staircase edge keep the drawn frame's pixel. */
+ * from the one below and after; the picture's first and last rows, a hole
+ * across the seam and a disocclusion's staircase edge keep the drawn frame's
+ * pixel. */
 static void
 test_the_fill_closes_cracks_and_keeps_the_drawn_frame_elsewhere(void) {
     raster_rig_t* r = open_rig();
@@ -221,19 +226,29 @@ test_the_fill_closes_cracks_and_keeps_the_drawn_frame_elsewhere(void) {
     for (int y = CROSS_TOP; y < CROSS_BOTTOM; y++) {
         dig(CROSS_COLUMN, y);
     }
+    for (int y = (H / 2) - 1; y <= H / 2; y++) {
+        for (int x = SEAM_HOLE_X; x < SEAM_HOLE_X + SEAM_HOLE; x++) {
+            dig(x, y);
+        }
+    }
     int stair = 0;
     for (int row = 1; row <= STAIR_ROWS; row++) {
         for (int x = 1; x < stair_end(row); x++, stair++) {
             dig(STAIR_X + x, STAIR_Y + row);
         }
     }
-    const int edge_rows = 2 * LINE_LENGTH;
-    TEST_ASSERT_EQUAL_INT(edge_rows + stair, framegen_fill(&r->raster, &target));
+    const int edge_pixels = 2 * LINE_LENGTH;
+    TEST_ASSERT_EQUAL_INT(edge_pixels + (SEAM_HOLE * SEAM_HOLE) + stair, framegen_fill(&r->raster, &target));
     for (int x = LINE_FIRST; x < LINE_FIRST + LINE_LENGTH; x++) {
         TEST_ASSERT_EQUAL_UINT16(0U, target.colour[x]);
         assert_took(warped, x + LINE_STEP, (H / 2) - 1, 0, 1);
         assert_took(warped, x + (2 * LINE_STEP), H / 2, 0, 1);
         TEST_ASSERT_EQUAL_UINT16(0U, target.colour[((H - 1) * W) + x + (3 * LINE_STEP)]);
+    }
+    for (int y = (H / 2) - 1; y <= H / 2; y++) {
+        for (int x = SEAM_HOLE_X; x < SEAM_HOLE_X + SEAM_HOLE; x++) {
+            TEST_ASSERT_EQUAL_UINT16(0U, target.colour[(y * W) + x]);
+        }
     }
     assert_took(warped, CROSS_COLUMN, CROSS_ROW, 1, 1);
     assert_took(warped, CROSS_COLUMN - 1, CROSS_ROW, 0, 1);
