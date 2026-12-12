@@ -268,12 +268,7 @@ static void
 test_the_ambient_ridge_held_upright_repaints_as_a_full_paint_and_is_sent(void) {
     fixture();
     const audit_t audit = audit_arm(ARM_AMBIENT_PORTRAIT, 300);
-    /* The level fallback can exhaust the box list. Its overflow repaint must still match and be sent. */
-    if (ui_ridge_curve() == NULL) {
-        assert_audit("level ambient portrait", &audit);
-    } else {
-        assert_fresh_audit("ambient portrait", &audit);
-    }
+    assert_fresh_audit("ambient portrait", &audit);
 }
 
 /* Past the boxes a step may list, each box is still repainted whole and the

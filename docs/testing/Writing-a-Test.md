@@ -186,7 +186,7 @@ Use `ESP_PLATFORM` for hardware guards inside packages.
    - Nothing else lists it: no `suites.h` entry, no call in `host_main.c` or `selftest.c`.
    - Both runners discover `suite_*.c`, so it joins the full scope and runs alone with `autana suite run_<name>_suite`.
    - If a perf capture needs it, declare it in `launcher/test/scope_perf.cmake` (engine suite) or the app's `scope_perf.cmake`, with every other source the run links. See [scoped builds](../tools/Build-Variants.md#a-diagnostics-build-can-be-scoped).
-4. **Name any pack it reads.** Add `SUITE_READS(run_<name>_suite, SPONZA_SCENE);` beside the registration. The host runner checks loads from the tree, including those through `scene_load()`.
+4. **Name any pack it reads.** Add `SUITE_READS(run_<name>_suite, SPONZA_SCENE);` beside the registration. The host runner checks loads from the tree, including those through `scene_load()`. A read that no `SUITE_READS` names fails the run.
 
    Include `ASSET_ENGINE_PACK` for cached engine assets such as system icons. CI runs `AUTANA_PACKS_WAITING=engine bash launcher/test/run_tests.sh` to expose undeclared dependencies on those assets. The sanitizer run uses all available packs.
 5. **Guard hardware with `#ifdef ESP_PLATFORM` in packages or `#ifdef DEVICE_BUILD` in engine suites,** the `RUN_TEST` line included. A portable suite can have a device-only section: `suite_job.c` runs every test on both and fences the one assertion that holds only on a host, where a job runs inline instead of on a second core.

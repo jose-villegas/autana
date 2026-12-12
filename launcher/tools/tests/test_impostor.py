@@ -375,7 +375,7 @@ class ImpostorTests(unittest.TestCase):
 
         path = self.repeated_source(**source)
         job, = albedo_jobs(load_import_settings(path))
-        camera = SimpleNamespace(half_fov_short_tan=0.5, near_z=0.1, region=region)
+        camera = SimpleNamespace(half_fov_short_tan=0.5, near_z=0.1)
         scene = SimpleNamespace(camera=SimpleNamespace(components={"camera": camera}), region=region)
         geometry = mesh_import.bake_geometry(job, scene, carve=True)
         return job, scene, geometry

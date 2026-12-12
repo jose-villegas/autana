@@ -675,14 +675,14 @@ def mesh_recipe(job, scene, tools):
     if job.bake is not None:
         recipe["scene"] = {"lights": canonical(scene.lights), "tonemap_white": scene.tonemap_white,
                            "bake": canonical(job.bake), "indirect": canonical(scene.indirect) if job.bake.indirect else None}
-        if job.renderer.visibility is not None:
-            recipe["camera"] = camera_inputs(scene)
     region = far_skin_region(job.settings, scene)
     if region is not None:
         recipe["far_skins"] = {"region": canonical(region)}
     simplify = job.settings.simplify
-    if simplify and simplify.seal_seams and scene.camera is not None:
-        recipe.setdefault("camera", camera_inputs(scene))
+    visibility = job.bake is not None and job.renderer.visibility is not None
+    if visibility or (simplify and simplify.seal_seams and scene.camera is not None):
+        recipe["camera"] = camera_inputs(scene)
+        recipe["region"] = canonical(scene.region)
     return recipe
 
 
