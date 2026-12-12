@@ -167,62 +167,77 @@ typedef struct {
     int* holes;                /* the caller's: core 1 runs on a copy of this context */
 } fill_rows_t;
 
-/* Fills the holes of rows [first, end). A one-pixel crack the warp's stretch
- * left between two landed pixels on its row, or else in its column, takes the
- * one after it, its splat widened over the crack, and where two cracks cross
- * the one after both; any other hole takes the drawn frame's pixel. Landed is judged as warped: the share's hole marks and
- * the row below it hold what the fill has since changed. */
-static void
-fill_rows(void* ctx) {
-    const fill_rows_t* job = ctx;
+/* The landed pixel a hole at column `x` takes, as an offset from it, 0 for
+ * none: after it on the row when the one before landed, else below it when
+ * the one above landed, else below and after where a crack along the row
+ * crosses one down the column. `row` and `below` are the hole's row and the
+ * row under it as warped; `between`, whether rows lie above and below. */
+static size_t
+crack_offset(const uint16_t* row, const uint16_t* below, size_t x, size_t width, bool before, bool above_hole,
+             bool between) {
+    const bool last = x + 1U == width;
+    const bool after = !last && row[x + 1U] != R3D_DEPTH_EMPTY;
+    if (before && after) {
+        return 1U;
+    }
+    if (!between) {
+        return 0U;
+    }
+    if (!above_hole && below[x] != R3D_DEPTH_EMPTY) {
+        return width;
+    }
+    const bool crossing = above_hole && !after && !last && below[x] == R3D_DEPTH_EMPTY;
+    return crossing && below[x + 1U] != R3D_DEPTH_EMPTY ? width + 1U : 0U;
+}
+
+/* Fills the hole at column `x` of row `y`, `before` whether the pixel before
+ * it landed: a one-pixel crack takes the landed pixel crack_offset() finds,
+ * its splat widened over the crack; any other hole the drawn frame's pixel.
+ * True when it took the drawn frame's. */
+static bool
+fill_hole(const fill_rows_t* job, int y, size_t x, bool before, const uint16_t* below) {
     uint16_t* colour = job->target->colour;
     uint16_t* depth = job->target->depth;
     const size_t width = (size_t)job->target->width;
-    const int height = job->target->height;
+    const size_t i = ((size_t)y * width) + x;
+    const bool between = y > 0 && y + 1 < job->target->height;
+    const size_t offset =
+        crack_offset(depth + i - x, below, x, width, before, job->hole_row[x] == (uint16_t)y, between);
+    job->hole_row[x] = (uint16_t)(y + 1);
+    if (offset == 0U) {
+        colour[i] = job->colour[i];
+        depth[i] = job->depth[i];
+        return true;
+    }
+    const uint16_t landed = offset == 1U ? depth[i + 1U] : below[x + offset - width];
+    colour[i] = colour[i + offset];
+    depth[i] = landed == DEPTH_SKY ? R3D_DEPTH_EMPTY : landed;
+    return false;
+}
+
+/* Fills the holes of rows [first, end) (fill_hole()). Landed is judged as
+ * warped: the share's hole marks and the row below it hold what the fill has
+ * since changed. */
+static void
+fill_rows(void* ctx) {
+    const fill_rows_t* job = ctx;
+    uint16_t* depth = job->target->depth;
+    const size_t width = (size_t)job->target->width;
     int holes = 0;
     for (int y = job->first; y < job->end; y++) {
-        const size_t row = (size_t)y * width;
-        const bool between = y > 0 && y + 1 < height;
-        const uint16_t* below = y + 1 == job->end ? job->below_end : depth + row + width;
+        uint16_t* row = depth + ((size_t)y * width);
+        const uint16_t* below = y + 1 == job->end ? job->below_end : row + width;
         bool before = false; /* whether the pixel before on the row landed */
         for (size_t x = 0; x < width; x++) {
-            const size_t i = row + x;
-            const uint16_t d = depth[i];
-            if (d != R3D_DEPTH_EMPTY) {
-                if (d == DEPTH_SKY) {
-                    depth[i] = R3D_DEPTH_EMPTY;
-                }
-                before = true;
+            if (row[x] == R3D_DEPTH_EMPTY) {
+                holes += fill_hole(job, y, x, before, below) ? 1 : 0;
+                before = false;
                 continue;
             }
-            /* The landed pixel a crack takes: after it on the row, else below
-             * it, else below and after where a crack along the row crosses one
-             * down the column. */
-            const bool above_hole = job->hole_row[x] == (uint16_t)y;
-            const bool after = x + 1U < width && depth[i + 1U] != R3D_DEPTH_EMPTY;
-            size_t from = i;
-            uint16_t landed = R3D_DEPTH_EMPTY;
-            if (before && after) {
-                from = i + 1U;
-                landed = depth[from];
-            } else if (between && !above_hole && below[x] != R3D_DEPTH_EMPTY) {
-                from = i + width;
-                landed = below[x];
-            } else if (between && above_hole && !after && x + 1U < width && below[x] == R3D_DEPTH_EMPTY
-                       && below[x + 1U] != R3D_DEPTH_EMPTY) {
-                from = i + width + 1U;
-                landed = below[x + 1U];
+            if (row[x] == DEPTH_SKY) {
+                row[x] = R3D_DEPTH_EMPTY;
             }
-            job->hole_row[x] = (uint16_t)(y + 1);
-            before = false;
-            if (from != i) {
-                colour[i] = colour[from];
-                depth[i] = landed == DEPTH_SKY ? R3D_DEPTH_EMPTY : landed;
-            } else {
-                holes++;
-                colour[i] = job->colour[i];
-                depth[i] = job->depth[i];
-            }
+            before = true;
         }
     }
     *job->holes = holes;
