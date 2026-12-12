@@ -187,15 +187,51 @@ stair_end(int row) {
     return STAIR_ROWS + 3 - (row > 2 ? row : 2);
 }
 
+/* Empties `length` target pixels of row `y` from column `x`. */
 static void
-dig(int x, int y) {
-    target.depth[(y * W) + x] = R3D_DEPTH_EMPTY;
+dig(int x, int y, int length) {
+    for (int i = 0; i < length; i++) {
+        target.depth[(y * W) + x + i] = R3D_DEPTH_EMPTY;
+    }
+}
+
+/* `length` pixels of row `y` from column `x` kept the drawn frame's pixel. */
+static void
+assert_drawn(int x, int y, int length) {
+    for (int i = 0; i < length; i++) {
+        TEST_ASSERT_EQUAL_UINT16(0U, target.colour[(y * W) + x + i]);
+    }
 }
 
 /* The pixel at (x, y) took the target's pixel at (x + dx, y + dy) as warped. */
 static void
 assert_took(const uint16_t* warped, int x, int y, int dx, int dy) {
     TEST_ASSERT_EQUAL_UINT16(warped[((y + dy) * W) + x + dx], target.colour[(y * W) + x]);
+}
+
+/* The rows the crack lines lie on, the l-th from column LINE_FIRST + l * LINE_STEP. */
+static const int line_rows[] = {0, (H / 2) - 1, H / 2, H - 1};
+#define LINES ((int)(sizeof line_rows / sizeof line_rows[0]))
+
+/* Digs the crack lines, the crossing, the hole across the seam and the
+ * staircase; returns the pixels that keep the drawn frame's. */
+static int
+dig_holes(void) {
+    for (int l = 0; l < LINES; l++) {
+        dig(LINE_FIRST + (l * LINE_STEP), line_rows[l], LINE_LENGTH);
+    }
+    dig(CROSS_FIRST, CROSS_ROW, CROSS_END - CROSS_FIRST);
+    for (int y = CROSS_TOP; y < CROSS_BOTTOM; y++) {
+        dig(CROSS_COLUMN, y, 1);
+    }
+    dig(SEAM_HOLE_X, (H / 2) - 1, SEAM_HOLE);
+    dig(SEAM_HOLE_X, H / 2, SEAM_HOLE);
+    int kept = (2 * LINE_LENGTH) + (SEAM_HOLE * SEAM_HOLE);
+    for (int row = 1; row <= STAIR_ROWS; row++) {
+        dig(STAIR_X + 1, STAIR_Y + row, stair_end(row) - 1);
+        kept += stair_end(row) - 1;
+    }
+    return kept;
 }
 
 /* The fill closes a one-pixel crack from the landed pixel after or below it,
@@ -214,51 +250,23 @@ test_the_fill_closes_cracks_and_keeps_the_drawn_frame_elsewhere(void) {
         target.colour[i] = warped[i] = (uint16_t)(i + 1);
         target.depth[i] = LANDED_DEPTH;
     }
-    const int lines[] = {0, (H / 2) - 1, H / 2, H - 1};
-    for (size_t l = 0; l < sizeof lines / sizeof lines[0]; l++) {
-        for (int x = 0; x < LINE_LENGTH; x++) {
-            dig(LINE_FIRST + ((int)l * LINE_STEP) + x, lines[l]);
-        }
+    const int kept = dig_holes();
+    TEST_ASSERT_EQUAL_INT(kept, framegen_fill(&r->raster, &target));
+    assert_drawn(LINE_FIRST, 0, LINE_LENGTH);
+    assert_drawn(LINE_FIRST + ((LINES - 1) * LINE_STEP), H - 1, LINE_LENGTH);
+    for (int x = 0; x < LINE_LENGTH; x++) {
+        assert_took(warped, LINE_FIRST + LINE_STEP + x, (H / 2) - 1, 0, 1);
+        assert_took(warped, LINE_FIRST + (2 * LINE_STEP) + x, H / 2, 0, 1);
     }
-    for (int x = CROSS_FIRST; x < CROSS_END; x++) {
-        dig(x, CROSS_ROW);
-    }
-    for (int y = CROSS_TOP; y < CROSS_BOTTOM; y++) {
-        dig(CROSS_COLUMN, y);
-    }
-    for (int y = (H / 2) - 1; y <= H / 2; y++) {
-        for (int x = SEAM_HOLE_X; x < SEAM_HOLE_X + SEAM_HOLE; x++) {
-            dig(x, y);
-        }
-    }
-    int stair = 0;
-    for (int row = 1; row <= STAIR_ROWS; row++) {
-        for (int x = 1; x < stair_end(row); x++, stair++) {
-            dig(STAIR_X + x, STAIR_Y + row);
-        }
-    }
-    const int edge_pixels = 2 * LINE_LENGTH;
-    TEST_ASSERT_EQUAL_INT(edge_pixels + (SEAM_HOLE * SEAM_HOLE) + stair, framegen_fill(&r->raster, &target));
-    for (int x = LINE_FIRST; x < LINE_FIRST + LINE_LENGTH; x++) {
-        TEST_ASSERT_EQUAL_UINT16(0U, target.colour[x]);
-        assert_took(warped, x + LINE_STEP, (H / 2) - 1, 0, 1);
-        assert_took(warped, x + (2 * LINE_STEP), H / 2, 0, 1);
-        TEST_ASSERT_EQUAL_UINT16(0U, target.colour[((H - 1) * W) + x + (3 * LINE_STEP)]);
-    }
-    for (int y = (H / 2) - 1; y <= H / 2; y++) {
-        for (int x = SEAM_HOLE_X; x < SEAM_HOLE_X + SEAM_HOLE; x++) {
-            TEST_ASSERT_EQUAL_UINT16(0U, target.colour[(y * W) + x]);
-        }
-    }
+    assert_drawn(SEAM_HOLE_X, (H / 2) - 1, SEAM_HOLE);
+    assert_drawn(SEAM_HOLE_X, H / 2, SEAM_HOLE);
     assert_took(warped, CROSS_COLUMN, CROSS_ROW, 1, 1);
     assert_took(warped, CROSS_COLUMN - 1, CROSS_ROW, 0, 1);
     assert_took(warped, CROSS_COLUMN + 1, CROSS_ROW, 0, 1);
     assert_took(warped, CROSS_COLUMN, CROSS_ROW - 1, 1, 0);
     assert_took(warped, CROSS_COLUMN, CROSS_ROW + 1, 1, 0);
     for (int row = 1; row <= STAIR_ROWS; row++) {
-        for (int x = 1; x < stair_end(row); x++) {
-            TEST_ASSERT_EQUAL_UINT16(0U, target.colour[((STAIR_Y + row) * W) + STAIR_X + x]);
-        }
+        assert_drawn(STAIR_X + 1, STAIR_Y + row, stair_end(row) - 1);
     }
     free(warped);
 }
