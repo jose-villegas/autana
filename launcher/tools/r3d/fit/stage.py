@@ -118,7 +118,7 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
 def fit_point(point, point_dir, scene_path, scene, job, inputs, smoke=False, target=None, recorder=None):
     import contextlib
     import traceback
-    from r3d.process_budget import NULL_RECORDER
+    from r3d.worker_pool import NULL_RECORDER
     from r3d.lit_mesh import read_lit_mesh
     from r3d.mesh_bundle import start_file
     target = pathlib.Path(point_dir).parent / f"{pathlib.Path(point_dir).name}.bundle" if target is None else target

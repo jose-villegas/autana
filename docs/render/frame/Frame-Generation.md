@@ -42,13 +42,14 @@ nearest-pixel resampling, not from holes.
 
 ## Picture
 
-On the host, every scene's camera path is drawn at each half-picture size of
-the [dynamic-resolution](Dynamic-Resolution.md) ladder, one frame per display
-step of a 30 fps display. A sample of frames is warped one and two steps
-ahead and scored against the frame really drawn there with the reference
-scorer ([Bake-Method.md](../offline/Bake-Method.md)): mean CIE76 dE and luma SSIM.
-Repeating the last frame, what the panel shows without frame generation, is
-scored beside it.
+The host draws each scene's camera path at the half-picture sizes of the
+[dynamic-resolution](Dynamic-Resolution.md) ladder, one frame per step at
+30 fps. It compares sampled frames warped one and two steps ahead with the
+frames drawn at those steps.
+
+The [reference scores](../offline/Bake-Method.md) are mean CIE76 ΔE, blurred
+ΔE, mean FLIP and luma SSIM. The same scores apply to repeating the last
+frame, the panel's behaviour without frame generation.
 
 <details><summary>Every scene and size</summary>
 

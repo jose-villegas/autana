@@ -338,10 +338,10 @@ renderer and a scene camera region. Alpha masking and alpha cards are optional.
 Opening detection uses the triangles left after any alpha-card replacements.
 Replaced faces stay in the light bake and camera references.
 
-Detection is a variant of cell-and-portal generation.<sup>[[165]](../../Citations.md#teller-1991)</sup>
+Detection is a variant of cell-and-portal generation.<sup>[[166]](../../Citations.md#teller-1991)</sup>
 Each portal is an enclosed gap in one fitted vertical wall plane. Inward
 rays from the gap find closed, deep pockets. Volumetric cell generation
-grows cells from a distance field.<sup>[[164]](../../Citations.md#haumont-2003)</sup>
+grows cells from a distance field.<sup>[[165]](../../Citations.md#haumont-2003)</sup>
 
 An opening that spans two planes at a corner touches its plane's border.
 
@@ -349,7 +349,7 @@ The [opening-card fixture](../../../launcher/demo/stress_openings/stress_opening
 exercises this with W1 through W3, three pocketed windows, E1, an open sky gap,
 and E2, a hole across the corner.
 
-Interior mapping traces rays per pixel at runtime<sup>[[166]](../../Citations.md#van-dongen-2008)</sup>.
+Interior mapping traces rays per pixel at runtime<sup>[[167]](../../Citations.md#van-dongen-2008)</sup>.
 An opening card stores a flat picture from rays traced during the bake.
 
 | | |

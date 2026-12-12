@@ -83,4 +83,4 @@ The sheets use evenly spaced flight poses drawn at the landscape panel size at h
 
 Pass `--overlay MODULE:FUNCTION` to add a tinted tip column. The callable receives the tip scene path, tip revision tree, pose rows and `(width, height)`.
 
-Return one float mask with `height` rows and `width` columns, with values in `[0, 1]` for each pose. With `table`, use `--tip-tree` to point to the measured tip checkout.
+Return one float mask with `height` rows and `width` columns, with values in `[0, 1]` for each pose. With `table`, use `--tip-tree` to point to the measured tip checkout. `r3d.lod.seen_overlay:overlay` marks the pixels whose ray crosses a triangle the never-seen cut removed.

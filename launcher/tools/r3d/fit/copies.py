@@ -25,10 +25,10 @@ HIDDEN_MEAN_GROWTH = 0.0007
 HIDDEN_WORST_GROWTH = 0.010
 
 
-def drawn_copies(entries, rows):
-    """The unmasked copy rows eligible for colour training and copy levels."""
+def drawn_copies(entries, rows, *, include_openings=False):
+    """Unmasked copies for colour training and copy levels. Visibility also traces opaque openings."""
     masked = masked_copies(entries, rows)
-    return [row for row in rows if row not in masked and mesh_bundle.OPENINGS not in row]
+    return [row for row in rows if row not in masked and (include_openings or mesh_bundle.OPENINGS not in row)]
 
 
 def masked_copies(entries, rows):

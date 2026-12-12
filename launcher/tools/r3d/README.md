@@ -37,7 +37,8 @@ mesh. Nothing here runs on the board.
 | [appearance_simplify.py](appearance_simplify.py) | Fits a smooth or flat mesh's vertex positions and colours to probe references with a differentiable rasterizer and splits edges at T-junctions; see [Appearance fit](#appearance-fit). |
 | [fit/wave_sweep.py](fit/wave_sweep.py) | Fits coarse wave sheets to fine ones over amplitude × frequency per wave shape and measures flipped triangles, normal error, back-face, dark and hole pixels: `wave_sweep.py --out DIR`, a CSV and heat maps drawn from it. |
 | [objects/](objects/objects_report.py) | Rigid instances, triangles saved and residuals: `objects_report.py SCENE.scene.toml --object NAME --out DIR`. |
-| [lod/levels_stage.py](lod/levels_stage.py) | Builds a fitted rest's levels, then removes the finest triangles no free-space probe in the camera's region sees; a cluster with none left keeps its largest. |
+| [lod/levels_stage.py](lod/levels_stage.py) | Builds a fitted rest's levels, then removes the finest triangles of the rest and its copy shapes that no free-space probe in the camera's region sees in any copy; a cluster with none left keeps its largest. |
+| [lod/seen_overlay.py](lod/seen_overlay.py) | The track scorecard's `--overlay` for the never-seen cut: marks the pixels whose ray meets a cut triangle first, or right behind the first surface. |
 | [lod/](lod/lod_replay.py) | Cluster levels of a fitted mesh, picked along its camera path at fixed tolerances and budgets: `lod_replay.py SCENE.scene.toml --object NAME --out DIR`; see [Levels of detail](../../../docs/render/frame/Levels-of-Detail.md). |
 | [poses.py](poses.py) | Reads the camera poses file `tools/anim/track_host.py` writes, samples a scene camera's path through it from the clip's `.anim.toml`, and casts a pose's pinhole rays. |
 | [fitted_variant.py](fitted_variant.py) | Remakes a scene renderer's fitted mesh from the `fit` recipe it records; see [A fitted variant](#a-fitted-variant). |
@@ -64,7 +65,7 @@ From `launcher/`:
 ```sh
 git submodule update --init ../third_party/upstream/meshoptimizer
 python -m venv tools/r3d/.cache/venv
-tools/r3d/.cache/venv/Scripts/python -m pip install -r tools/r3d/requirements.txt -r tools/r3d/requirements-openings.txt   # bin/python on Linux
+tools/r3d/.cache/venv/Scripts/python -m pip install -r tools/r3d/requirements.txt -r tools/render/requirements-scoring.txt -r tools/r3d/requirements-openings.txt   # bin/python on Linux
 ```
 
 An import's source files sit in `launcher/demo/*/source/`, which uses Git LFS (MTL and
@@ -129,7 +130,9 @@ $PY tools/render/render_compare.py --out unused.png --reference-video host.avi r
 ```
 
 The line for each frame, and for the frames' mean, has mean and 95th-percentile
-CIE76 ΔE<sup>[[4]](../../../docs/Citations.md#iso-11664-4)</sup> over its pixels, luma SSIM<sup>[[9]](../../../docs/Citations.md#wang-2004)</sup>, and the mean ΔE on edge and on interior
+CIE76 ΔE<sup>[[4]](../../../docs/Citations.md#iso-11664-4)</sup> over its pixels,
+blurred ΔE, mean FLIP, luma SSIM<sup>[[9]](../../../docs/Citations.md#wang-2004)</sup>,
+and mean ΔE on edge and interior
 pixels; the frames-mean line averages each frame's value, p95 included. The
 sheet is, left to right, the reference, the render and the ΔE heatmap, over
 the heatmap's colour scale: ΔE 0 is black, about 20 red, 50 or more yellow.
@@ -280,7 +283,7 @@ micromamba create -y -p ~/gpu/env -c nvidia/label/cuda-12.8.1 -c conda-forge \
 GPU_ENV=~/gpu/env
 "$GPU_ENV/bin/python3" -m ensurepip
 "$GPU_ENV/bin/python3" -m pip install -q --progress-bar off torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
-"$GPU_ENV/bin/python3" -m pip install -q --progress-bar off -r launcher/tools/r3d/requirements.txt -r launcher/tools/r3d/requirements-openings.txt
+"$GPU_ENV/bin/python3" -m pip install -q --progress-bar off -r launcher/tools/r3d/requirements.txt -r launcher/tools/render/requirements-scoring.txt -r launcher/tools/r3d/requirements-openings.txt
 "$GPU_ENV/bin/python3" -m pip install -q --progress-bar off ninja setuptools wheel
 TORCH_CUDA_ARCH_LIST=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1)
 export TORCH_CUDA_ARCH_LIST

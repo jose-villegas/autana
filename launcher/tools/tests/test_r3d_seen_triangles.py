@@ -1,4 +1,4 @@
-"""Rest triangle visibility from free-space probes and the levels rebuild."""
+"""Triangle visibility from free-space probes and the levels rebuild's cut of the rest and copy shapes."""
 
 import pathlib
 import sys
@@ -10,13 +10,14 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import lit_mesh, mesh_bundle, morph_asset
+from r3d import lcol_asset, lit_mesh, mesh_bundle, morph_asset
 from r3d.geometry import face_normals
 from r3d.lit_mesh import MESHLET_TRIANGLES, finest_triangles, read_rest_mesh, rest_bundle_entries
 from r3d.lod import seen_triangles as cull
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.levels_stage import levels
 from r3d.lod.morph import morph_blob
+from r3d.objects.instances import place
 from tests.r3d_env import needs_llvm
 from test_mesh_bundle import bundle_fixture
 from test_r3d_lod_bake import wavy_grid
@@ -213,3 +214,81 @@ class CutClustersTests(unittest.TestCase):
                         np.testing.assert_array_equal(getattr(after, back_attr), getattr(before, back_attr)[rows])
                     else:
                         self.assertIsNone(getattr(after, back_attr))
+
+    def test_a_copy_shape_keeps_what_any_copy_sees_and_cuts_what_every_copy_hides(self):
+        quad = np.array([[0., 0, 0], [4, 0, 0], [0, 4, 0], [4, 4, 0]])
+        for flat, back in ((False, None), (True, None), (False, 30), (True, 30)):
+            with self.subTest(flat=flat, back=back), tempfile.TemporaryDirectory() as folder:
+                start, _, _, job, _ = bundle_fixture(pathlib.Path(folder), flat=flat, back=back, positions=quad,
+                                                     triangles=[[0, 1, 2], [2, 1, 3]])
+                self.check_copy_cut(start, job)
+
+    def check_copy_cut(self, start, job):
+        entries, copies = mesh_bundle.decode(start)
+        # turn the second copy a quarter about z, so placement is checked under a rotation
+        copies[1]["matrix"] = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
+        start = mesh_bundle.encode(entries, copies)
+        entries, copies = mesh_bundle.decode(start)
+        shape = copies[0]["mesh"]
+        self.assertEqual(copies[1]["mesh"], shape)
+        before = lit_mesh.read_bundle_mesh(entries, shape)
+        self.assertEqual(lit_mesh.finest_count(before), 2)
+        traced = []
+
+        def seen(points, faces, double, camera):
+            traced.append(points)
+            seen = np.ones(len(faces), dtype=bool)
+            # copies follow the rest, grouped by shape, each its shape's finest rows in order; the first shape's
+            # row 0 shows in its second copy only
+            seen[-2 * len(copies):] = [False, False, True, False, False, False]
+            return seen
+
+        with patch.object(cull, "seen_triangles", side_effect=seen):
+            result, result_copies = mesh_bundle.decode(levels(start, job.asset_name, False, MESHLET_TRIANGLES,
+                                                              start=start, camera=CAMERA))
+        self.assertEqual(result_copies, copies)
+        # each copy's corners are its shape's placed by its row, one product per axis (the fixture's copies differ
+        # by position and a rotation)
+        local = (before.pos[before.tris] / before.position_scale).reshape(-1, 3)
+        rows = [row for row in copies if row["mesh"] == shape]
+        expected = np.concatenate([place(local, row["matrix"], row["position"]) for row in rows])
+        placed = traced[0][-3 * 2 * len(copies):][:len(expected)]
+        np.testing.assert_array_equal(placed, expected)
+        self.assertFalse(np.array_equal(rows[0]["matrix"], rows[1]["matrix"]))
+
+        after = lit_mesh.read_bundle_mesh(result, shape)
+        self.assertEqual(len(after.tris), 1)
+        np.testing.assert_array_equal(after.pos[after.tris[0]], before.pos[before.tris[0]])
+        colours = lcol_asset.name_for_mesh(shape)
+        old, new = (lcol_asset.decode(dict((k, b) for k, _, b in bundle)[colours]) for bundle in (entries, result))
+        per_vertex = old[0] == lcol_asset.RGB888
+        kept = lit_mesh.local_vertices(before.tris[[0]])[0] if per_vertex else np.array([0])
+        self.assertEqual(new[:2], (old[0], len(kept)))
+        self.assertEqual(new[2], len(kept) if old[2] else 0)
+        stride = lcol_asset.STRIDES[old[0]]
+        for old_set, new_set in zip(old[3], new[3], strict=True):
+            rows = np.frombuffer(old_set, "u1").reshape(-1, stride)
+            front, back = rows[:old[1]], rows[old[1]:]
+            self.assertEqual(new_set, front[kept].tobytes() + (back[kept].tobytes() if old[2] else b""))
+
+
+@needs_llvm
+class OverlayTests(unittest.TestCase):
+    def test_a_cut_triangle_is_marked_first_or_behind_the_first_surface(self):
+        from r3d.lod import seen_overlay
+
+        def square(z, half):
+            corners = np.array([[-half, -half, z], [half, -half, z], [half, half, z], [-half, half, z]])
+            return corners[[[0, 1, 2], [0, 2, 3]]]
+
+        # a kept wall, a cut square right behind its middle, a kept backdrop, and a cut square off centre in front
+        corners = np.concatenate((square(2.0, 4.0), square(3.0, 0.5), square(4.0, 3.0),
+                                  square(1.0, 0.25) + [-0.5, 0, 0]))
+        cut = cull.Cut(rest=[], shapes=[], corners=corners,
+                       kept=np.array([True, True, False, False, True, True, False, False]))
+        size = (32, 32)
+        mask, = seen_overlay.masks(cut, [[0, 0, 0, 0, 0, 1]], size, 1.0)
+        self.assertEqual(mask.shape, size[::-1])
+        self.assertEqual(mask[16, 16], seen_overlay.BEHIND_WEIGHT)
+        self.assertEqual(mask[16, 24], 1.0)
+        self.assertEqual(mask[16, 8], 0.0)

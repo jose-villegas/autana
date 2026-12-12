@@ -50,7 +50,9 @@ python scripts/ci/local_gates.py run --out build/local-gates --tier rel,dev,diag
 | `rel`, `dev`, `diag` | Selected with `--tier`; builds the variant before its gates |
 | `qemu` | Selected with `--tier qemu`; needs the patched emulator |
 
-`--tier` selects exactly the listed tiers. Builds run incrementally.
+`--tier` selects exactly the listed tiers. Builds run incrementally. Each
+job's `RUNNER_TEMP` is removed when the run ends, as on a hosted runner; only
+the step logs stay under `--out`.
 Unselected tiers print `NOT RUN` and never count as passing. Steps use their
 workflow shell. ESP-IDF gates need the pinned local toolchain.
 

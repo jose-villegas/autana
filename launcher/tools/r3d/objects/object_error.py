@@ -359,7 +359,7 @@ def held_out_error(scene_path, scene, job, bundle, inputs, work):
                   np.bincount(labels[near], minlength=count), planar_parts(p, tri_v, labels, count),
                   np.bincount(labels[near], sheets, minlength=count).astype(np.int64))
     host = build_host(fv.VIEWER, work / "host", scene_path)
-    held_out_mean, _p95 = fv.held_out_score(job, bundle, work, host, scene_path, inputs=inputs)
+    held_out_mean = fv.held_out_score(job, bundle, work, host, scene_path, inputs=inputs).mean_delta_e
     totals = accumulate(work / "score" / "frames.avi", inputs / HELD_OUT[1], fv.BOARD_SCALE, ids_for)
     rows, score, unseen = rows_for(parts, shapes, totals)
     if abs(score - held_out_mean) > SCORE_TOLERANCE:

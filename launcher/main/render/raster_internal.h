@@ -66,6 +66,7 @@ raster_lengths_t raster_lengths(const raster_t* raster);
 /* The head of the census's share: its depth scale, kept copies and instance order. */
 typedef struct {
     float depth_near;
+    float curve_tolerance_px;
     int copy_count;
     size_t curve_segments;
     bool curve_levels;
