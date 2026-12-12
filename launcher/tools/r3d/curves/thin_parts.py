@@ -103,8 +103,7 @@ def find_thin_parts(positions, triangles, side):
     if not np.isfinite(side) or side <= 0:
         raise ValueError("budget side must be finite and positive")
     positions, triangles = np.asarray(positions), np.asarray(triangles)
-    from r3d.geometry import principal_frame, triangle_areas
-    from r3d.simplify import object_groups
+    from r3d.geometry import object_groups, principal_frame, triangle_areas
 
     if not len(triangles):
         return []

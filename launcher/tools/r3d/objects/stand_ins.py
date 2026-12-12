@@ -10,12 +10,12 @@ from scipy.sparse.csgraph import connected_components
 from render.colour_maths import lab
 from r3d import log
 from r3d.geometry import (BOX_FACES, bounds_diagonal, closest_point_on_triangles, face_normals, flap_groups,
-                          nearest_triangles, principal_frame, triangle_areas, triangle_search)
+                          nearest_triangles, object_groups, principal_frame, triangle_areas, triangle_search)
 from r3d.lit_mesh import RGB_CHANNELS
 from r3d.meshopt import PRUNE, merge_vertex_locks, simplify_sloppy, simplify_with_update, vertex_locks
 from r3d.objects.contact import surface_border
 from r3d.ray_query import RayQuery
-from r3d.simplify import _label_after, object_groups
+from r3d.simplify import _label_after
 
 # Every side a copy can be seen from, without a scene camera.
 VIEW_DIRECTIONS = np.array([v for v in product((-1., 0., 1.), repeat=3) if any(v)])

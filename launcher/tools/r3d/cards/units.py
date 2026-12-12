@@ -7,8 +7,7 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial.distance import cdist
 
-from r3d.geometry import grouped_indices, principal_frame, weld_map
-from r3d.simplify import object_groups
+from r3d.geometry import grouped_indices, object_groups, principal_frame, weld_map
 
 # A bar must be at least this many times as long as it is wide.
 UNIT_SLENDERNESS = 6.

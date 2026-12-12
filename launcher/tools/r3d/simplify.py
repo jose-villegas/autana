@@ -10,7 +10,7 @@ import sys
 import numpy as np
 
 from . import log
-from .geometry import corner_edges, grouped_indices, triangle_areas, weld_keeping, weld_map
+from .geometry import corner_edges, grouped_indices, object_groups, triangle_areas, weld_keeping, weld_map
 from .import_settings import match_meshes
 from .lit_mesh import POSITION_SCALE
 from .meshopt import (ERROR_ABSOLUTE, PERMISSIVE, PRUNE, REGULARIZE, REGULARIZE_LIGHT, UNLIMITED_ERROR,
@@ -111,23 +111,6 @@ class Allocation:
     stand_ins: dict | None = None
     defer_skirts: bool = False
     skirts: SkirtEdges | None = field(init=False, default=None)
-
-
-def object_groups(pos, tris, tri_o, *, welded=None):
-    """Objects sharing a welded vertex form one pass, so no pass splits a shared edge."""
-    from scipy.sparse import coo_matrix
-    from scipy.sparse.csgraph import connected_components
-
-    if welded is None:
-        _, welded = weld_map(pos)
-    owners, inverse = np.unique(tri_o, return_inverse=True)
-    corners = np.column_stack([welded[tris.ravel()], np.repeat(inverse, 3)])
-    corners = np.unique(corners, axis=0)
-    shared = corners[1:, 0] == corners[:-1, 0]
-    a, b = corners[:-1, 1][shared], corners[1:, 1][shared]
-    graph = coo_matrix((np.ones(len(a)), (a, b)), shape=(len(owners), len(owners)))
-    _, groups = connected_components(graph, directed=False)
-    return groups[inverse]
 
 
 def simplify(pos, rgb, tris, labels, triangles, *, colour_deviation, seal_seams=False,

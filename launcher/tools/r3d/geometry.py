@@ -94,6 +94,23 @@ def weld_map(p, tolerance=WELD_TOLERANCE):
     return first, inverse.reshape(-1)
 
 
+def object_groups(pos, tris, tri_o, *, welded=None):
+    """Group input owners connected by welded vertices."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    if welded is None:
+        _, welded = weld_map(pos)
+    owners, inverse = np.unique(tri_o, return_inverse=True)
+    corners = np.column_stack([welded[tris.ravel()], np.repeat(inverse, 3)])
+    corners = np.unique(corners, axis=0)
+    shared = corners[1:, 0] == corners[:-1, 0]
+    a, b = corners[:-1, 1][shared], corners[1:, 1][shared]
+    graph = coo_matrix((np.ones(len(a)), (a, b)), shape=(len(owners), len(owners)))
+    _, groups = connected_components(graph, directed=False)
+    return groups[inverse]
+
+
 def flap_groups(positions, triangles):
     """Welded face group of each lone back-to-back flap, or -1 for other faces."""
     # A flap hangs off the mesh by at least one free edge, and meshoptimizer folds it at any error.
