@@ -22,13 +22,17 @@ import zlib
 
 from build.c_header import read_version
 
-READER = pathlib.Path(__file__).resolve().parents[2] / "main/asset/asset_pack.h"
 MAGIC = b"APAK"
-VERSION = read_version(READER, "ASSET_PACK_VERSION")
+VERSION = read_version(pathlib.Path(__file__).resolve().parents[2] / "main/asset/asset_pack.h", "ASSET_PACK_VERSION")
 HEADER = struct.Struct("<4sIIII12x")
 ENTRY = struct.Struct("<32s4sIII")
 NAME_BYTES = 32
 DEFAULT_ALIGN = 16
+
+
+def bake_inputs():
+    """Mesh bundles depend on the pack version alone from the C reader."""
+    return VERSION
 
 
 class PackError(ValueError):

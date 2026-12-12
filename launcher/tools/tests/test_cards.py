@@ -1030,7 +1030,7 @@ class CardTests(unittest.TestCase):
         rule = settings.meshes[0]
         expected = dict.fromkeys(range(1, len(transforms)), rule)
         job.renderer.fit = SimpleNamespace(samples=1, denoise=False)
-        scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1.,
+        scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1., region=None,
                                 camera=SimpleNamespace(components={"camera": SimpleNamespace()}))
         inputs = reference_inputs(job, scene)
         with patch.object(emit, 'carded', return_value=([], {})) as carded:
