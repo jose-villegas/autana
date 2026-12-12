@@ -82,15 +82,15 @@ def scores_table(groups):
 
 def cracks_table(groups):
     """Per scene, size and look-ahead: the cracks a one-pixel splat leaves and
-    the pinholes left once widened, and the luma error on the cracks with
-    the frame before's pixel there against the widened splat's."""
-    lines = ["| Scene | Size | Ahead | Cracks %, one-pixel splat | Pinholes %, widened | "
-             "Luma error on the cracks, one-pixel / widened |", "|---|---|---|---|---|---|"]
+    the pinholes left once they are closed, and the luma error on the cracks
+    with the frame before's pixel there against the closed crack's."""
+    lines = ["| Scene | Size | Ahead | Cracks %, one-pixel splat | Pinholes %, closed | "
+             "Luma error on the cracks, frame before / closed |", "|---|---|---|---|---|---|"]
     for (scene, size, ahead), fills in groups.items():
         rows = fills["previous"]
         cracked = [row for row in rows if row["crack_luma_one_pixel"]]
         errors = " / ".join("%.2f" % column(cracked, field).mean()
-                            for field in ("crack_luma_one_pixel", "crack_luma_widened")) if cracked else "-"
+                            for field in ("crack_luma_one_pixel", "crack_luma_closed")) if cracked else "-"
         lines.append("| %s | %s | %d | %.2f | %.2f | %s |" % (
             scene, size, ahead, column(rows, "cracks_pct").mean(), column(rows, "pinholes_pct").mean(), errors))
     return "\n".join(lines) + "\n"

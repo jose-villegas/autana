@@ -10,8 +10,8 @@ frame, what the panel shows today between renders, is scored beside it.
         [--video OUT.mp4] [--still OUT.png] [--clip OUT.gif] [--sheet OUT.png] [--work DIR]
 
 Each row also scores the cracks: the pinholes a one-pixel splat leaves
-(warp.warp without widening), and the luma error on them with the frame
-before's pixel there against the widened splat's.
+(warp.warp), and the luma error on them with the frame before's pixel there
+against the landed neighbour warp.close_cracks gives them.
 
 --video writes every frame of the path: the true frame, the frame generated
 from the one before it (warped, its holes filled from that frame as the
@@ -22,8 +22,8 @@ the most holes that are not pinholes (disocclusions and screen edges), and
 writes render_compare's sheet of that frame and the sampled frame the
 generated one strays from most (true | generated | difference), and beside it
 the crops of where they differ most. --cracks writes the sampled frame whose
-one-step one-pixel warp leaves the most cracks: one-pixel splats, widened
-splats and the true frame.
+one-step one-pixel warp leaves the most cracks: its cracks filled from the
+frame before, closed from their landed neighbours, and the true frame.
 Needs the r3d and render scoring requirements.
 """
 import argparse
@@ -73,7 +73,7 @@ SHEET_CROPS = 2
 FILLS = ("row", "previous")
 CRACK_ZOOM = 2
 CSV_FIELDS = ("scene", "width", "height", "frame", "ahead", "holes_pct", "pinholes_pct",
-              "cracks_pct", "crack_luma_one_pixel", "crack_luma_widened", "fill",
+              "cracks_pct", "crack_luma_one_pixel", "crack_luma_closed", "fill",
               *(field for field, _, _ in render_compare.REFERENCE_SCORES))
 
 
@@ -103,10 +103,11 @@ def luma(rgb):
 
 
 def cracks(colour, depth, depth_near, lens, pose_from, pose_to, truth, shown):
-    """(share %, luma error one-pixel, luma error widened) on the pinholes a
-    one-pixel splat leaves, each filled from `colour` (the frame before);
-    `shown` is the widened warp so filled. Errors are blank with no crack."""
-    moved, _, written = warp.warp(colour, depth, depth_near, lens, pose_from, pose_to, widen=False)
+    """(share %, luma error from the frame before, luma error closed) on the
+    pinholes a one-pixel splat leaves: filled from `colour` (the frame before),
+    against `shown`, the warp with its cracks closed and the rest so filled.
+    Errors are blank with no crack."""
+    moved, _, written = warp.warp(colour, depth, depth_near, lens, pose_from, pose_to)
     crack = warp.pinholes(written)
     if not crack.any():
         return 0.0, "", ""
@@ -122,7 +123,7 @@ def score(frame_path, lens, poses, frame, ahead):
     true_rgb = rgb888_array_of_rgb565(warp.read_dump(frame_path(frame + ahead))[0])
     truth = Image.fromarray(true_rgb)
     pose, pose_to = poses[frame + FRAME_POSE_LAG], poses[frame + ahead + FRAME_POSE_LAG]
-    moved, moved_depth, written = warp.warp(colour, depth, depth_near, lens, pose, pose_to)
+    moved, moved_depth, written = warp.close_cracks(*warp.warp(colour, depth, depth_near, lens, pose, pose_to))
     shown = rgb888_array_of_rgb565(warp.fill_previous(moved, written, colour))
     holes = (100.0 * float((~written).mean()), 100.0 * float(warp.pinholes(written).mean()),
              *cracks(colour, depth, depth_near, lens, pose, pose_to, true_rgb, shown))
@@ -138,22 +139,22 @@ def generated(frame_path, lens, poses, frame):
     `frame`, generated from the one before it."""
     colour, depth, depth_near = warp.read_dump(frame_path(frame - 1))
     truth = rgb888_array_of_rgb565(warp.read_dump(frame_path(frame))[0])
-    moved, _, written = warp.warp(colour, depth, depth_near, lens, poses[frame - 1 + FRAME_POSE_LAG],
-                                  poses[frame + FRAME_POSE_LAG])
+    moved, _, written = warp.close_cracks(*warp.warp(colour, depth, depth_near, lens,
+                                                     poses[frame - 1 + FRAME_POSE_LAG], poses[frame + FRAME_POSE_LAG]))
     shown = rgb888_array_of_rgb565(warp.fill_previous(moved, written, colour))
     holes = np.where(written[..., None], rgb888_array_of_rgb565(moved), np.array(HOLE_RED, dtype=np.uint8))
     return truth, shown, holes, float((~written).mean())
 
 
 def write_cracks(frame_path, lens, poses, frame, out):
-    """One-pixel splats | widened splats | true, frame `frame` generated from
-    the one before, its holes filled from that frame."""
+    """Cracks from the frame before | cracks closed | true, frame `frame`
+    generated from the one before, its other holes filled from that frame."""
     colour, depth, depth_near = warp.read_dump(frame_path(frame - 1))
     truth = rgb888_array_of_rgb565(warp.read_dump(frame_path(frame))[0])
     pose_from, pose_to = poses[frame - 1 + FRAME_POSE_LAG], poses[frame + FRAME_POSE_LAG]
     tiles = []
-    for label, widen in (("one-pixel splats", False), ("widened", True)):
-        moved, _, written = warp.warp(colour, depth, depth_near, lens, pose_from, pose_to, widen=widen)
+    warped = warp.warp(colour, depth, depth_near, lens, pose_from, pose_to)
+    for label, (moved, _, written) in (("cracks from the frame before", warped), ("cracks closed", warp.close_cracks(*warped))):
         tiles.append((label, rgb888_array_of_rgb565(warp.fill_previous(moved, written, colour))))
     tiles.append(("true", truth))
     row = [np.asarray(render_compare.captioned(Image.fromarray(rgb).resize(

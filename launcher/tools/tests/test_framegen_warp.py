@@ -58,8 +58,9 @@ class DumpDepthScaleTests(unittest.TestCase):
         stored = np.full(sx.shape, round(DEPTH_NEAR * warp.R3D_DEPTH_NEAREST / WALL), dtype=np.uint16)
         colour = np.zeros(sx.shape, dtype=np.uint16)
         # A few percent of the way: the wall grows by that much, its pixels a little over a pixel apart.
-        _, _, written = warp.warp(colour, stored, DEPTH_NEAR, lens, (0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
-                                  (0.0, 0.0, APPROACH, 0.0, 0.0, 1.0))
+        warped = warp.warp(colour, stored, DEPTH_NEAR, lens, (0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+                           (0.0, 0.0, APPROACH, 0.0, 0.0, 1.0))
+        _, _, written = warp.close_cracks(*warped)
         self.assertTrue(written.all())
 
 
