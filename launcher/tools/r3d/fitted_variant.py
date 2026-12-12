@@ -12,9 +12,10 @@ with the renderer's shading mode), traces the probe faces it trains and
 holds out on (r3d/reference_set.py), and renders their references and normals
 into DIR; the camera path only scores the result. `fit`, in the GPU
 environment of appearance_simplify.py, fits the start with the recipe's
-settings and writes the renderer's mesh into DIR (r3d/fit/stage.py). bake/bake.py bakes the start as a mesh
-of its own and the references once per ReferenceInputs into the bake cache,
-keyed, and its lock records what the start and the fit made.
+settings and writes the renderer's mesh into DIR (r3d/fit/stage.py).
+bake/bake.py bakes the start as a mesh of its own and the references once
+per ReferenceInputs into the bake cache, keyed, and its lock records what
+the start and the fit made.
 """
 
 import argparse
