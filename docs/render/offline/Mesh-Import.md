@@ -301,7 +301,7 @@ chart. No `textures.toml` entry is needed.
 |---|---|
 | Triangle limits | Each copy draws its card and each prototype stores it; both totals are charged before allocating the remaining geometry. |
 | Fit | A card copy match names the material and, for partial coverage, lists accepted source object names in `objects`. The importer and camera references both use this match. The full source still casts and bounces light. |
-| Unit match | `unit` lists pairs of source object name and zero-based unit index within that object. `exclude_units` reserves unit triangles when resolving a material match. |
+| Unit match | `unit` lists pairs of source object name and zero-based unit index within that object. `exclude_units` reserves unit triangles when resolving a material match. Each source triangle belongs to at most one stand-in. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
 The CSV reports coverage, spill, IoU, accepted and rest object counts, and

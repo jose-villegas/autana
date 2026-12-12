@@ -269,6 +269,28 @@ def thin_choice(src, tri_v, tri_m, settings, floor, seen, selected):
                      positions=src.p, triangles=tri_v, skip=selected), piece
 
 
+class StandInOwnership:
+    """Exclusive replacements indexed by the triangle rows of the full source."""
+
+    def __init__(self, triangles):
+        self.owners = np.zeros(triangles, dtype=np.intp)
+        self.labels = [None]
+
+    @property
+    def claimed(self):
+        return self.owners != 0
+
+    def claim(self, rows, label):
+        existing = self.owners[rows]
+        overlap = np.flatnonzero(existing)
+        if len(overlap):
+            at = overlap[0]
+            raise SettingsError(f"source triangle {rows[at]} already owned by {self.labels[existing[at]]}; "
+                                f"{label} also claims it")
+        self.owners[rows] = len(self.labels)
+        self.labels.append(label)
+
+
 def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bounce):
     if not len(missing):
         return {}
@@ -305,6 +327,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     position_scale = POSITION_SCALE if settings.position_scale is None else settings.position_scale
     kept_src, keep, selected = card_emit.card_rules(src, settings, carve=carve, recorder=recorder)
     tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
+    ownership = StandInOwnership(len(src.tri_v))
+    source_rows = rest_rows = np.arange(len(src.tri_v))[keep]
     # Objects drawn wholly in another form, cards or curves, keep their shape there and need no rest triangles.
     masked_objects = np.setdiff1d(src.tri_o, kept_src.tri_o)
     drawn_elsewhere = np.empty(0, dtype=int)
@@ -337,12 +361,18 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                     log(f"cards: {row['group']}: rejected by {row['rejection']} "
                         f"({row['candidate_triangles']} triangles, cap {row['triangle_cap']})")
         matches = (shape['rule']['match'] for _, shape, _ in accepted_cards)
-        carded = card_decide.replaced_triangles(src, matches, units=units)
+        masks = card_decide.matched_triangles(src, matches, units=units)
+        for (group, _, report), mask in zip(accepted_cards, masks, strict=True):
+            kind = 'unit card' if group.unit is not None else 'material card'
+            label = report.get('group', src.names[group.material])
+            ownership.claim(np.flatnonzero(mask), f"{kind} {label}")
+        carded = ownership.claimed
         selected_cards = carded[keep]
         drawn_elsewhere = np.setdiff1d(src.tri_o[carded], kept_src.tri_o[~selected_cards])
         if selected_cards.any():
             light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
             unit_owned = unit_owned[~selected_cards]
+            rest_rows = rest_rows[~selected_cards]
             tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
             kept_src = with_triangles(kept_src, tri_v, tri_t, tri_m, tri_o=kept_src.tri_o[~selected_cards])
     transparent = np.empty(0, dtype=int)
@@ -385,6 +415,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                 src.p[sheet.tri_v[sheet_rows]], piece[sheet_rows], sheet.thickness[sheet_rows]))
             keep = sheet.drawn
             unit_owned = unit_owned[keep]
+            rest_rows = rest_rows[keep]
             tri_v, tri_t, tri_m = sheet.tri_v[keep], tri_t[keep], tri_m[keep]
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
@@ -399,6 +430,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         if copies.drop.any():
             keep = ~copies.drop
             unit_owned = unit_owned[keep]
+            rest_rows = rest_rows[keep]
             tri_v, tri_m = tri_v[keep], tri_m[keep]
             tri_t = None if tri_t is None else tri_t[keep]
             src.tri_o = src.tri_o[keep]
@@ -409,6 +441,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                    if settings.curves else [])
     excluded = np.zeros(len(tri_v), dtype=bool)
     for part in curve_parts:
+        ownership.claim(rest_rows[part.triangles], 'curve')
         excluded[part.triangles] = True
     drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(src.tri_o[excluded], src.tri_o[~excluded]))
     if selected:
@@ -486,9 +519,9 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         if settings.simplify:
             log("splitting evenly")
             wp, wt = weld_keeping(points, shown_v)
-            dp, dt, ownership = densify(wp, wt, np.column_stack([shown_m, shown_o, shown_h]),
+            dp, dt, attributes = densify(wp, wt, np.column_stack([shown_m, shown_o, shown_h]),
                                         settings.simplify.dense_edge)
-            dm, do, dh = ownership.T
+            dm, do, dh = attributes.T
         else:
             dp, dt, dm, do, dh = points, shown_v, shown_m, shown_o, shown_h
         carved = np.isin(do, list(selected))
@@ -520,7 +553,16 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         tri_mat = np.concatenate(all_mat) if all_mat else np.empty(0, dtype=int)
         owners = np.concatenate(all_obj) if all_obj else np.empty(0, dtype=int)
         missing = np.setdiff1d(required_owners, owners)
-        stand_ins = _missing_stand_ins(source, missing, visibility_culled, boxes, job, scene, occluder, bounce)
+        stand_ins = {}
+        if len(missing):
+            available = np.isin(source.tri_o, missing) & ~ownership.claimed[source_rows]
+            texcoords = None if source.tri_t is None else source.tri_t[available]
+            floor_source = with_triangles(source, source.tri_v[available], texcoords, source.tri_m[available],
+                                          tri_o=source.tri_o[available])
+            floor_rows = source_rows[available]
+            for owner, rows in grouped_indices(floor_source.tri_o).items():
+                ownership.claim(floor_rows[rows], f"object floor {source.object_names[owner]}")
+            stand_ins = _missing_stand_ins(floor_source, missing, visibility_culled, boxes, job, scene, occluder, bounce)
         step["triangles_out"] = len(tris)
     ceiling = getattr(renderer.variant, "ceiling", None)
     # Cards are paid first: each copy draws its card and each prototype stores it.

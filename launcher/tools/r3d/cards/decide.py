@@ -149,14 +149,13 @@ def covered_objects(object_coverage):
     return [obj for obj, covered in object_coverage.items() if coverage_passes(covered)]
 
 
-def replaced_triangles(src, matches, *, keep_alpha=None, units=None):
-    """Resolve unit ordinals, material labels and object names on the loaded source."""
+def matched_triangles(src, matches, *, keep_alpha=None, units=None):
+    """Resolve each card match independently as a source triangle mask."""
     def index(names, name, kind):
         if name not in names:
             raise SettingsError(f"card match names {kind} {name} the source lacks")
         return names.index(name)
 
-    replaced = np.zeros(len(src.tri_m), bool)
     unit_rows = None
     for match in matches:
         if CARD_MATCH_UNIT in match or match.get(CARD_MATCH_EXCLUDE_UNITS):
@@ -165,10 +164,12 @@ def replaced_triangles(src, matches, *, keep_alpha=None, units=None):
                 unit_rows = {(src.object_names[copy.owner], copy.ordinal): copy.unit.triangles
                              for copy in unit_copies(src, units)}
             if CARD_MATCH_UNIT in match:
+                rows = np.zeros(len(src.tri_m), bool)
                 for name, ordinal in match[CARD_MATCH_UNIT]:
                     if src.object_names.count(name) != 1 or (name, ordinal) not in unit_rows:
                         raise SettingsError(f"card match names unknown or ambiguous unit {name}[{ordinal}]")
-                    replaced[unit_rows[name, ordinal]] = True
+                    rows[unit_rows[name, ordinal]] = True
+                yield rows
                 continue
         rows = (src.tri_m == index(src.names, match['material'], "material") if 'material' in match
                 else np.ones(len(src.tri_m), bool))
@@ -180,6 +181,13 @@ def replaced_triangles(src, matches, *, keep_alpha=None, units=None):
         if match.get(CARD_MATCH_EXCLUDE_UNITS):
             for faces in unit_rows.values():
                 rows[faces] = False
+        yield rows
+
+
+def replaced_triangles(src, matches, *, keep_alpha=None, units=None):
+    """Union the card matches for camera-ray filtering."""
+    replaced = np.zeros(len(src.tri_m), bool)
+    for rows in matched_triangles(src, matches, keep_alpha=keep_alpha, units=units):
         replaced |= rows
     return replaced
 
