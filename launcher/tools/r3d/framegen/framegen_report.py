@@ -2,7 +2,8 @@
 
 From framegen_score.py's CSVs: per scene, render size and look-ahead, the
 holes the warp leaves and the reference scorer's numbers for the warp (each
-hole fill) against repeating the last frame, and one scene's frames along its
+hole fill) against repeating the last frame, the cracks a one-pixel splat
+leaves and the error on them, and one scene's frames along its
 path. From the board captures (the render lab's framegen_perf and
 framegen_modes suites): what a generated frame costs, where the warp's time
 goes, and each scene played in every mode.
@@ -76,6 +77,22 @@ def scores_table(groups):
             values = [[float(row[field]) for row in rows if row.get(field)] for rows in groups_by_fill]
             cells.append(" / ".join(format(np.mean(known), precision) if known else "-" for known in values))
         lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def cracks_table(groups):
+    """Per scene, size and look-ahead: the cracks a one-pixel splat leaves and
+    the pinholes left once widened, and the luma error on the cracks with
+    the frame before's pixel there against the widened splat's."""
+    lines = ["| Scene | Size | Ahead | Cracks %, one-pixel splat | Pinholes %, widened | "
+             "Luma error on the cracks, one-pixel / widened |", "|---|---|---|---|---|---|"]
+    for (scene, size, ahead), fills in groups.items():
+        rows = fills["previous"]
+        cracked = [row for row in rows if row["crack_luma_one_pixel"]]
+        errors = " / ".join("%.2f" % column(cracked, field).mean()
+                            for field in ("crack_luma_one_pixel", "crack_luma_widened")) if cracked else "-"
+        lines.append("| %s | %s | %d | %.2f | %.2f | %s |" % (
+            scene, size, ahead, column(rows, "cracks_pct").mean(), column(rows, "pinholes_pct").mean(), errors))
     return "\n".join(lines) + "\n"
 
 
@@ -168,7 +185,8 @@ def main():
     args = parser.parse_args()
     groups = grouped(read_rows(args.csv))
     board = read_board(args.board)
-    tables = {"framegen-scores": scores_table(groups), "framegen-board": cost_table(board["framegen"]),
+    tables = {"framegen-scores": scores_table(groups), "framegen-cracks": cracks_table(groups),
+              "framegen-board": cost_table(board["framegen"]),
               "framegen-profile": profile_table(board["framegen_profile"]),
               "framegen-modes": modes_table(board["framegen_modes"])}
     for name, text in tables.items():

@@ -20,7 +20,7 @@ bool
 framegen_target_alloc(framegen_target_t* out, int width, int height) {
     const size_t bytes = (size_t)width * (size_t)height * sizeof(uint16_t);
     *out = (framegen_target_t){memory_alloc(bytes, MEMORY_APP), memory_alloc(bytes, MEMORY_APP),
-                               memory_alloc(WARP_CORES * (size_t)width * sizeof(int16_t), MEMORY_APP), width, height};
+                               memory_alloc(WARP_CORES * (size_t)width * sizeof(int16_t), MEMORY_FAST), width, height};
     if (out->colour == NULL || out->depth == NULL || out->landed == NULL) {
         framegen_target_free(out);
         return false;
@@ -106,9 +106,11 @@ lands(const framegen_target_t* out, carried_t c) {
     return c.inv > 0.0F && c.px >= 0.0F && c.py >= 0.0F && c.px < (float)out->width && c.py < (float)out->height;
 }
 
+/* Writes a splat nearer than what is there; a landing also wins a tie, so a
+ * widened splat never stands where a pixel landed at its depth. */
 static inline void
-splat(const framegen_target_t* out, size_t to, uint32_t depth, uint16_t colour) {
-    if (depth > out->depth[to]) {
+splat(const framegen_target_t* out, size_t to, uint32_t depth, uint16_t colour, bool landing) {
+    if (depth > out->depth[to] || (landing && depth == out->depth[to])) {
         out->depth[to] = (uint16_t)depth;
         out->colour[to] = colour;
     }
@@ -130,17 +132,17 @@ land(const framegen_target_t* out, carried_t c, uint16_t depth, uint16_t colour,
     const int y = (int)c.py;
     const size_t to = ((size_t)y * (size_t)out->width) + (size_t)x;
     const uint32_t nd = moved_depth(depth, (float)depth * c.inv);
-    splat(out, to, nd, colour);
+    splat(out, to, nd, colour, true);
     const bool wide = x - left == 2;
     const bool tall = y - *above == 2;
     if (wide) {
-        splat(out, to - 1U, nd, colour);
+        splat(out, to - 1U, nd, colour, false);
     }
     if (tall) {
-        splat(out, to - (size_t)out->width, nd, colour);
+        splat(out, to - (size_t)out->width, nd, colour, false);
     }
     if (wide && tall) {
-        splat(out, to - (size_t)out->width - 1U, nd, colour);
+        splat(out, to - (size_t)out->width - 1U, nd, colour, false);
     }
     *above = (int16_t)y;
     return x;
