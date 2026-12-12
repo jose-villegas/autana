@@ -50,17 +50,12 @@ allocate_animator(scene_animator_t* a, int clips, int curves) {
     return true;
 }
 
-static bool
-has_property_clips(const scene_animator_t* animator) {
-    return animator->storage != NULL && animator->root == ANIM_ROOT_SCENE;
-}
-
 static scene_failure_t
 claim_replacement(scene_claims_t* claims, const scene_anim_targets_t* targets, const scene_t* scene,
                   const scene_animator_t* a, const char* const* ids, int count, scene_row_t owner,
                   scene_field_mask_t* owned) {
     const scene_animator_t* old = &scene->animators[owner];
-    if (has_property_clips(old)) {
+    if (scene_animator_has_property_clips(old)) {
         for (int c = 0; c < old->layer.clip_count; c++) {
             const scene_animator_clip_t* clip = &old->clips[c];
             const scene_failure_t result =
@@ -131,7 +126,7 @@ static scene_failure_t
 bind_clips(scene_t* scene, scene_animator_t* a, const char* const* ids, int count, int curves, scene_row_t row,
            const char* failed, bool replace) {
     const bool property = a->root == ANIM_ROOT_SCENE;
-    const bool needs_claims = replace && (property || has_property_clips(&scene->animators[row]));
+    const bool needs_claims = replace && (property || scene_animator_has_property_clips(&scene->animators[row]));
     const size_t bytes = scene->asset.entity_count * sizeof *scene->writes;
     const size_t scratch = needs_claims ? 2 * bytes : 0;
     scene_anim_targets_t targets = {0};

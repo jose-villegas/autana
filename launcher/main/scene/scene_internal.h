@@ -401,6 +401,12 @@ scene_animator_due(const scene_t* scene, const scene_animator_t* a) {
     return a->interval == 0 || (scene->animation_frame + a->phase) % (uint32_t)a->interval == 0;
 }
 
+/* Whether `a` plays property clips: clips rooted at the scene, which write fields. */
+static inline bool
+scene_animator_has_property_clips(const scene_animator_t* a) {
+    return a->storage != NULL && a->root == ANIM_ROOT_SCENE;
+}
+
 /* Animates staged[first, first + count). */
 void scene_animate_range(scene_t* scene, int first, int count, uint32_t dt_ms, const render_anim_settings_t* settings);
 bool scene_skin_light_apply_mode(scene_t* scene, scene_row_t entity, scene_skinned_renderer_t* skin,

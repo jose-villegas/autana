@@ -386,8 +386,8 @@ scene_animation_repose(scene_t* scene, uint32_t dt_ms) {
     for (int i = 0; i < scene->staged_count; i++) {
         const scene_row_t e = scene->staged[i];
         scene_animator_t* animator = &scene->animators[e];
-        if (animator->storage != NULL && animator->root == ANIM_ROOT_SCENE
-            && animator->layer.current.clip != ANIM_LAYER_CLIP_NONE && (scene->flags[e] & SCENE_FLAG_ACTIVE)) {
+        if (scene_animator_has_property_clips(animator) && animator->layer.current.clip != ANIM_LAYER_CLIP_NONE
+            && (scene->flags[e] & SCENE_FLAG_ACTIVE)) {
             apply_property(scene, animator, dt_ms);
         }
     }

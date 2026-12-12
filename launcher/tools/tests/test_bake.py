@@ -1029,10 +1029,12 @@ class PosesTests(FittedBakeCase):
         for stage in ("mesh", "reference", "fit"):
             files = bake.stage_files(stage)
             self.assertFalse(excluded & {tool_path(path) for path in files})
-            native = bake.native_inputs(files)
+            # A header read only for its defines is keyed by them, as data; what the stage compiles is keyed by content.
+            compiled = [path for path, key in bake.native_inputs(files).items()
+                        if (bake.REPO / path).is_file() and key == bake.c_content(bake.REPO / path)]
             self.assertFalse(any(path.startswith(("launcher/main/anim/", "launcher/main/asset/",
                                                  "launcher/packages/math/"))
-                                 or path == "launcher/tools/anim/track_host.c" for path in native))
+                                 or path == "launcher/tools/anim/track_host.c" for path in compiled))
 
     def test_second_module_declares_bake_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
