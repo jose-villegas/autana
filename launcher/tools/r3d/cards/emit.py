@@ -6,7 +6,7 @@ from r3d import log
 from r3d.cards.bake import bake_card, corner_colours
 from r3d.cards.choose import card_batches, material_samples, probe_weights, split_cards
 from r3d.cards import decide
-from r3d.import_settings import active_mesh_rules
+from r3d.import_settings import active_mesh_rules, seal_camera
 from r3d.mesh_source import alpha_kept_source, with_triangles
 from r3d.objects.instances import place
 from r3d.worker_pool import NULL_RECORDER
@@ -304,9 +304,7 @@ def carded(src, settings, scene, rules):
 
 def material_views(src, material, settings, scene, *, query=None):
     """Target one material through the unmasked alpha-tested source, using the shared probe selection."""
-    camera = None if scene is None or scene.camera is None else scene.camera.components['camera']
-    region = None if camera is None else camera.region
-    near = None if camera is None else camera.near_z
+    region, near = seal_camera(scene) or (None, None)
     options = settings.fit.probes
     spacing = None if options is None else options.spacing
     query = (RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))

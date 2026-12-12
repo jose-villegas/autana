@@ -476,8 +476,8 @@ scene_asset_open(asset_view_t entry, scene_asset_t* out) {
         const uint16_t rows_count = count(entry, part);
         if (rows_count != 0) {
             const uint32_t start = (uint32_t)((const uint8_t*)rows - entry.data);
-            const uint64_t bytes = (uint64_t)rows_count * layout->stride;
-            const uint64_t end = (uint64_t)start + mathi_size_ceil((size_t)bytes, ENTRY_ALIGNMENT);
+            const size_t bytes = rows_count * layout->stride;
+            const uint64_t end = (uint64_t)start + mathi_size_ceil(bytes, ENTRY_ALIGNMENT);
             for (int i = 0; i < occupied; i++) {
                 if (start < ranges[i].end && ranges[i].start < end) {
                     return ASSET_ERR_FORMAT;

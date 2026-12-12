@@ -542,6 +542,15 @@ AUTANA_ASSET_DIR="$BUILD_DIR/assets"
 export AUTANA_ASSET_DIR
 UNLOCKED="$BUILD_DIR/unlocked_packs.txt"
 "$PYTHON" "$TEST_DIR/../tools/r3d/build_pack.py" -o "$AUTANA_ASSET_DIR" --skip-unlocked "$UNLOCKED" "$MAIN_DIR" > /dev/null
+# CI also exercises cached consumers with a pack deliberately absent.
+for pack in "$AUTANA_ASSET_DIR"/*.apak; do
+    [ -f "$pack" ] || continue
+    name=${pack##*/}
+    name=${name%.apak}
+    case ",${AUTANA_PACKS_WAITING:-}," in
+        *,"$name",*) rm -f "$pack"; echo "$name" >> "$UNLOCKED" ;;
+    esac
+done
 AUTANA_PACKS_WAITING=$(paste -sd, "$UNLOCKED")
 export AUTANA_PACKS_WAITING
 AUTANA_SH_PROBES="$TEST_DIR/../tools/tests/data/sh_probes.shpr"
@@ -598,8 +607,9 @@ if ! host_run env AUTANA_ASSET_DIR="$EMPTY_ASSETS" "$OUT" --run suite_ui_status_
 fi
 
 FALLBACK_LOG="$BUILD_DIR/ridge-fallback.log"
-if ! host_run env AUTANA_ASSET_DIR="$EMPTY_ASSETS" "$OUT" --run suite_ridge_fallback > "$FALLBACK_LOG" 2>&1; then
-    tail -12 "$FALLBACK_LOG"
+if ! host_run env AUTANA_ASSET_DIR="$EMPTY_ASSETS" "$OUT" --run suite_ridge_fallback --run suite_ridge_repaint \
+    > "$FALLBACK_LOG" 2>&1; then
+    grep -E "FAIL:|^ridge repaint" "$FALLBACK_LOG" || tail -12 "$FALLBACK_LOG"
     exit 1
 fi
 if [ "$(grep -c '^no ridge curve in pack engine .*: the ridge is level$' "$FALLBACK_LOG")" != 1 ]; then

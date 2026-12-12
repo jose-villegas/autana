@@ -32,8 +32,7 @@ class CHeaderTests(unittest.TestCase):
             header = pathlib.Path(temp) / "values.h"
             header.write_text("#define WORD_MAX UINT16_MAX\n#define HALF (INT8_MAX + 1)\n")
             self.assertEqual(read_define(header, "WORD_MAX"), 0xFFFF)
-            with self.assertRaises(RuntimeError):
-                read_define(header, "HALF")
+            self.assertEqual(read_define(header, "HALF"), 1 << 7)
 
     def test_enum_counts_on_from_explicit_values(self):
         with tempfile.TemporaryDirectory() as temp:

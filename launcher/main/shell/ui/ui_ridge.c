@@ -735,12 +735,11 @@ repaint_strip(int strip, int lo, int hi) {
 }
 
 static void
-extend_repaint_range(int was, int now, int* lo, int* hi) {
-    if (was == INT16_MAX && now == INT16_MAX) {
-        return;
-    }
-    int first = was == INT16_MAX ? now : was;
-    int last = now == INT16_MAX ? was : now;
+extend_repaint_range(int was, int now, int along, int* lo, int* hi) {
+    /* Without a crossing the whole layer is absent, including its body down to the strip edge. */
+    const int edge = ridge->down_sign > 0 ? along : -1;
+    int first = was == INT16_MAX ? edge : was;
+    int last = now == INT16_MAX ? edge : now;
     if (first > last) {
         const int swap = first;
         first = last;
@@ -886,7 +885,7 @@ keep_layer_boxes(int layer, recti_t* boxes, int count) {
         int lo = INT_MAX;
         int hi = INT_MIN;
         if (was != now) {
-            extend_repaint_range(was, now, &lo, &hi);
+            extend_repaint_range(was, now, along, &lo, &hi);
         }
         ridge->shown[layer][strip] = (int16_t)now;
         lo = mathi_clamp(lo, 0, along);
