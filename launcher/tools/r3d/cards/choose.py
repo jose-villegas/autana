@@ -155,11 +155,12 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
         yield []
         return
     weighted_area = area * weights
-    tree = cKDTree(points)
-    fixed = []
     if unit is not None and unit.extents[2] < epsilon:
-        fixed.append((unit.centre, unit.axes[:, 2]))
-    base = dict(enumerate([*fixed, *candidates(points, normals, rng), *extra_planes]))
+        # A single slab holds every vertex. Fitting to samples instead can crop the ends of a bar.
+        yield [card_from(unit.centre, unit.axes[:, 2], bounds, epsilon, axis=unit.axes[:, 0])] if weights.any() else []
+        return
+    tree = cKDTree(points)
+    base = dict(enumerate([*candidates(points, normals, rng), *extra_planes]))
     near = {c: np.asarray(tree.query_ball_point(c, radius), dtype=np.int64)
             for c in dict.fromkeys(tuple(centre) for centre, _ in base.values())}
     covered = np.zeros(len(points), bool)
@@ -193,11 +194,6 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
         near = remaining
         ids = near[tuple(c0)]
         selected = ids[np.abs((points[ids] - c0) @ n0) < epsilon]
-        if best < len(fixed):
-            covered[selected] = True
-            covered_area += weighted_area[selected].sum()
-            chosen.append(card_from(c0, n0, bounds, epsilon, axis=unit.axes[:, 0]))
-            continue
         p = points[selected]
         weight = area[selected] / area[selected].sum()
         centre = (p * weight[:, None]).sum(axis=0)
@@ -213,6 +209,10 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
         covered_area += weighted_area[valid].sum()
         chosen.append(card_from(centre, normal, points[valid], epsilon))
     yield chosen
+
+
+def side_splits(length, max_side=CARD_MAX_SIDE):
+    return max(1, int(np.ceil(length / max_side)))
 
 
 def split_cards(cards, max_side=None, *, texel_size=None, min_side=None):
@@ -234,7 +234,7 @@ def split_cards(cards, max_side=None, *, texel_size=None, min_side=None):
         card = pending.pop()
         size = card['hi'] - card['lo']
         axis = int(np.argmax(size))
-        count = int(np.ceil(size[axis] / max_side)) if size[axis] > 0 else 1
+        count = side_splits(size[axis], max_side)
         if count <= 1:
             result.append(card)
             continue

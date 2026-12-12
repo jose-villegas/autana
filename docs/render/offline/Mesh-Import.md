@@ -227,9 +227,9 @@ group becomes a double-sided shape with vertex colours,
 | Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
 | Group | An uncarved material fits as one group. When a mesh rule carves part of the material, split by source object and match rigid copies within the carved and uncarved sets. |
 | Acceptance | Each object must meet `CARD_COVERED_MIN`. Each group must also meet the coverage, spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. |
-| Thin unit | A planar row of parallel slender parts and its nearby rails, or an object with visible texels whose faces all fail the triangle alpha test. Rigid copies share a shape. |
-| Unit cost | A unit gets its proportional share of the start triangle budget, with a one-quad minimum. Fully alpha-masked units are capped at their source count when it can hold a quad. |
-| Ordinary geometry | Rejected units stay in the rest geometry. Import reports an error when a fully masked object with visible texels has no accepted card. Fully transparent materials draw nothing. |
+| Thin unit | A planar row of parallel slender parts and nearby rails, or a connected part with visible texture whose faces all fail the triangle alpha test. Rigid copies share a shape and its pages. |
+| Unit cost | The proportional budget is capped at the source triangle count for fully masked parts. The floor for every unit is the grid of quads needed to fit both axes within `CARD_MAX_SIDE`. |
+| Ordinary geometry | Rejected bars stay in the rest geometry. A fully masked part with visible texture needs a unit card unless the camera region's free-space probes never see it. Fully transparent materials draw nothing. |
 | Overrides | For material candidates, `never` excludes and `always` skips the cut-out candidacy test. The acceptance gates still apply. |
 
 Material cards follow this fit.
@@ -262,6 +262,10 @@ Silhouette IoU counts views equally wherever the source or cards show the
 group. The comparison places all copies and preserves occlusion from the
 rest of the source. Held-out IoU is recorded separately.
 
+Unit silhouettes count a panel pixel when any supersample hits, on both
+the source and the placed cards. Training coverage is the share of source
+pixels matched, and spill is the share of card pixels without a source hit.
+
 A scene camera region also sets the floor for a ring of
 `CARD_RING_VIEWS` azimuths about the group's first copy. The ring rises
 to the group's lower edge if needed and uses the median training
@@ -274,7 +278,7 @@ axis as a normal. A horizontal card completes the set.
 
 Each crossed mask projects the group's full depth onto the plane. An opaque
 sample counts toward coverage when its projection lands on a kept texel.
-The seen-area weights and coverage threshold apply to both card kinds.
+The same seen-area weights and coverage threshold apply to slab and crossed cards.
 
 | Key | Meaning | Default |
 |---|---|---|

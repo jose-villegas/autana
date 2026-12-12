@@ -4,6 +4,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -11,13 +12,13 @@ from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import mesh_import
-from r3d.cards import decide, emit
+from r3d.cards import CARD_MAX_SIDE, decide, emit
 from r3d.import_settings import SettingsError, albedo_jobs
 from r3d.light import triangle_mask
 from r3d.mesh_source import load_source
 from r3d.reference_render import camera_hidden
 from r3d.texture import texture_asset
-from r3d.views.probes import ProbeViews
+from r3d.views.probes import FACE_LENS, ProbeViews
 from tests import soup
 from tests.r3d_env import needs_llvm
 from tests.test_cards import card_settings, leaf_import
@@ -98,10 +99,11 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(groups[0].bars, 0)
         np.testing.assert_array_equal(groups[0].triangles, np.arange(len(shape.faces)))
 
-    def source_fixture(self, *, masked=False, wall=False):
+    def source_fixture(self, *, masked=False, wall=False, phase_shift=0., stripe_kept=STRIPE_KEPT, offsets=(0.,)):
         if masked:
             p = (emit.QUAD_CORNERS - 0.5) * [BAR_COUNT * BAR_PITCH, BAR_HEIGHT]
-            shape = soup.Soup(np.column_stack([p, np.zeros(len(p))]), emit.QUAD_TRIANGLES)
+            shape = soup.concatenate([soup.Soup(np.column_stack([p + [x, 0.], np.zeros(len(p))]), emit.QUAD_TRIANGLES)
+                                      for x in offsets])
         else:
             shape = railing()
         count = len(shape.faces)
@@ -113,12 +115,15 @@ class ThinUnitTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         root = pathlib.Path(directory.name)
         uv = shape.vertices[:, :2] / [BAR_COUNT * BAR_PITCH, BAR_HEIGHT] + 0.5
+        uv[:, 0] += phase_shift / BAR_COUNT
+        if masked and wall:
+            uv[len(offsets) * len(emit.QUAD_CORNERS):] = [0.5 / BAR_COUNT, 0.5]
         path = leaf_import(root, shape.vertices, shape.faces, uv)
         rgba = np.full((STRIPE_TEXELS, BAR_COUNT * STRIPE_TEXELS, 4), 255, np.uint8)
         if masked:
-            stripe_start = (STRIPE_TEXELS - STRIPE_KEPT) // 2
+            stripe_start = (STRIPE_TEXELS - stripe_kept) // 2
             phase = (np.arange(rgba.shape[1]) - stripe_start) % STRIPE_TEXELS
-            rgba[:, phase >= STRIPE_KEPT, 3] = 0
+            rgba[:, phase >= stripe_kept, 3] = 0
         Image.fromarray(rgba).save(root / 'leaf.png')
         return card_settings(path), count
 
@@ -171,6 +176,69 @@ class ThinUnitTests(unittest.TestCase):
     @needs_llvm
     def test_alpha_quad_bakes_twelve_runs_under_reduced_budget(self):
         self.bake_masks(masked=True)
+
+    @needs_llvm
+    def test_subpixel_railing_keeps_off_centre_hits(self):
+        # A pitch spans one panel pixel. Its stripe hits a quarter-pixel ray but misses the centre.
+        settings, _ = self.source_fixture(masked=True, phase_shift=0.25, stripe_kept=STRIPE_TEXELS // 4)
+        source = load_source(settings)
+        self.assertEqual(len(decide.source_units(source, settings.alpha_keep)), 1)
+        panel, _, _ = emit.bake_inputs()
+        distance = BAR_PITCH * emit.focal_px(*panel, FACE_LENS)
+        poses = np.array([[x, 0., distance, 0., 0., -1.] for x in (-BAR_PITCH, BAR_PITCH)])
+        views = ProbeViews(poses, poses[:1], {'spacing': distance})
+        with patch.object(emit.probes, 'select', return_value=views):
+            accepted, reports = emit.carded(source, settings, None, {})
+        self.assertEqual(len(accepted), 1, reports)
+        report = accepted[0][2]
+        self.assertEqual(report['kind'], 'unit')
+        self.assertEqual(report['covered'], report['held_out']['recall'])
+        self.assertEqual(report['spill'], 1 - report['held_out']['precision'])
+
+    def test_masked_part_of_mixed_object_requires_its_own_card(self):
+        settings, count = self.source_fixture(masked=True, wall=True)
+        source = load_source(settings)
+        units = decide.source_units(source, settings.alpha_keep)
+        self.assertEqual(len(units), 1)
+        np.testing.assert_array_equal(units[0].triangles, np.arange(count))
+        job, = albedo_jobs(settings)
+        with patch.object(emit, 'carded', return_value=([], {})):
+            with self.assertRaisesRegex(SettingsError, 'zero triangles: leaf_object'):
+                mesh_import.bake_geometry(job, None)
+
+    def test_masked_part_floor_covers_both_split_axes(self):
+        side = CARD_MAX_SIDE + BAR_PITCH
+        points = np.column_stack([emit.QUAD_CORNERS * side, np.zeros(len(emit.QUAD_CORNERS))])
+        unit, = find_parts(soup.Soup(points, emit.QUAD_TRIANGLES), dropped=True)
+        self.assertEqual(decide.unit_triangle_cap(unit, 1, len(unit.triangles)), 4 * len(emit.QUAD_TRIANGLES))
+
+    @needs_llvm
+    def test_matched_parts_bake_once_when_one_is_out_of_view(self):
+        span = BAR_COUNT * BAR_PITCH
+        settings, _ = self.source_fixture(masked=True, offsets=(-span - BAR_PITCH, 0., 4 * span))
+        source = load_source(settings)
+        views = ProbeViews([[0., 0., PROBE_DISTANCE, 0., 0., -1.]], [], {'spacing': PROBE_DISTANCE})
+        with patch.object(emit.probes, 'select', return_value=views), patch.object(emit, 'pack_pages',
+                                                                                 wraps=emit.pack_pages) as pack:
+            accepted, _ = emit.carded(source, settings, None, {})
+        self.assertEqual(pack.call_count, 1)
+        self.assertEqual(len(accepted), 1)
+        group, shape, _ = accepted[0]
+        self.assertEqual(len(group.copies), 2)
+        self.assertEqual(shape['rule']['match']['unit'], [['leaf_object', 0], ['leaf_object', 1]])
+
+    @needs_llvm
+    def test_only_never_seen_masked_parts_can_stay_dropped(self):
+        settings, _ = self.source_fixture(masked=True, wall=True)
+        job, = albedo_jobs(settings)
+        eye = np.array([0., 0., PROBE_DISTANCE])
+        region = np.array([-eye - BAR_DEPTH, -eye + BAR_DEPTH])
+        scene = SimpleNamespace(region=region, camera=SimpleNamespace(component=SimpleNamespace(near_z=BAR_DEPTH)))
+        with patch.object(emit, 'carded', return_value=([], {})):
+            mesh_import.bake_geometry(job, scene)
+            scene.region = region + 2 * eye
+            with self.assertRaisesRegex(SettingsError, 'zero triangles: leaf_object'):
+                mesh_import.bake_geometry(job, scene)
 
     def test_unit_match_resolves_only_its_triangles_on_fresh_load(self):
         settings, count = self.source_fixture(wall=True)

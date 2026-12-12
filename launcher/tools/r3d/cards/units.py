@@ -1,4 +1,4 @@
-"""Find card-sized rows of slender parts and objects removed by the alpha mask."""
+"""Find card-sized rows of slender parts and connected parts removed by the alpha mask."""
 
 from dataclasses import dataclass
 
@@ -115,18 +115,22 @@ def find_units(positions, triangles, owners, dropped) -> list[ThinUnit]:
     _, welded = weld_map(positions)
     units = []
     for rows in grouped_indices(owners).values():
-        if len(rows) >= UNIT_BARS_MIN * UNIT_BAR_TRIANGLES_MIN:
-            labels = object_groups(positions, triangles[rows], rows, welded=welded)
-            parts = [rows[part] for part in grouped_indices(labels).values()]
-            points = [positions[np.unique(triangles[part])] for part in parts]
-            found = planar_rows(parts, points)
-            if found:
-                units.extend(sorted(found, key=lambda unit: unit.triangles[0]))
+        if len(rows) < UNIT_BARS_MIN * UNIT_BAR_TRIANGLES_MIN and not dropped[rows].any():
+            continue
+        labels = object_groups(positions, triangles[rows], rows, welded=welded)
+        parts, points, found = [], [], []
+        for indices in grouped_indices(labels).values():
+            part = rows[indices]
+            vertices = positions[np.unique(triangles[part])]
+            if not dropped[part].all():
+                parts.append(part)
+                points.append(vertices)
                 continue
-        if dropped[rows].all():
-            points = positions[np.unique(triangles[rows])]
-            _, axes, _ = principal_frame(points)
+            _, axes, _ = principal_frame(vertices)
             frame = axes[:, ::-1]
             frame[:, 2] = np.cross(frame[:, 0], frame[:, 1])
-            units.append(box_unit(rows, points, frame, 0))
+            found.append(box_unit(part, vertices, frame, 0))
+        if len(parts) >= UNIT_BARS_MIN:
+            found.extend(planar_rows(parts, points))
+        units.extend(sorted(found, key=lambda unit: unit.triangles[0]))
     return units

@@ -7,18 +7,15 @@ import numpy as np
 from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_OBJECTS, CARD_MATCH_UNIT, CARD_MATCH_EXCLUDE_UNITS,
                        CARD_RING_SILHOUETTE_MIN, CARD_SEE_THROUGH_MIN,
                        CARD_SILHOUETTE_MIN, CARD_SPILL_MAX)
-from r3d.import_settings import SettingsError
-from r3d.cards.choose import material_samples
+from r3d.import_settings import SettingsError, seal_camera
+from r3d.cards.bake import QUAD_TRIANGLES
+from r3d.cards.choose import material_samples, side_splits
 from r3d.cards.units import ThinUnit, find_units
 from r3d.geometry import grouped_indices
 from r3d.light import alpha_visible_materials, triangle_mask
 from r3d.obj import alpha_tested
 from r3d.objects.budget import prototype_groups
 from r3d.objects.instances import Instance, match_instances, source_objects
-
-
-# Every unit can spend at least the two triangles of one quad.
-UNIT_TRIANGLE_FLOOR = 2
 
 
 @dataclass(frozen=True)
@@ -72,6 +69,28 @@ def unit_copies(src, units):
         ordinal = next_index.get(owner, 0)
         next_index[owner] = ordinal + 1
         yield UnitCopy(owner, ordinal, unit)
+
+
+def check_masked_parts(src, settings, scene, units, accepted):
+    """Every visible, fully alpha-dropped part needs a placed unit, even on a partly kept object."""
+    placed = {int(copy.object_name) for group, _, _ in accepted if group.unit is not None for copy in group.copies}
+    missing = [copy for index, copy in enumerate(unit_copies(src, units))
+               if not copy.unit.bars and index not in placed]
+    if not missing:
+        return
+    camera = seal_camera(scene)
+    if camera is not None:
+        from r3d.light import AlphaTest
+        from r3d.lod.seen_triangles import seen_triangles
+
+        double = np.array([name in settings.double_sided for name in src.names])[src.tri_m]
+        for copy in missing:
+            double[copy.unit.triangles] = True
+        seen = seen_triangles(src.p, src.tri_v, double, camera, hit_filter=AlphaTest(src, settings.alpha_keep))
+        missing = [copy for copy in missing if seen[copy.unit.triangles].any()]
+    if missing:
+        names = ', '.join(f"{src.object_names[copy.owner]}[{copy.ordinal}]" for copy in missing)
+        raise SettingsError(f"alpha-masked source parts emitted zero triangles: {names}")
 
 
 def unit_candidates(src, settings, rules, *, units=None) -> list[CardGroup]:
@@ -209,7 +228,8 @@ def unit_triangle_cap(unit, budget, source_total):
         cap = round(cap * budget / source_total)
     if not unit.bars:
         cap = min(cap, len(unit.triangles))
-    return max(UNIT_TRIANGLE_FLOOR, cap)
+    width, height = 2 * unit.extents[:2]
+    return max(len(QUAD_TRIANGLES) * side_splits(width) * side_splits(height), cap)
 
 
 def carded(src, settings, rules, make, *, budget=None, units=None):

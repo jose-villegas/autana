@@ -4,9 +4,15 @@ import numpy as np
 
 
 SUPERSAMPLES = 2
+QUAD_TRIANGLES = np.array([[0, 1, 2], [2, 1, 3]])
 MIN_TEXELS = 2
 KEEP_COVERAGE = 0.5
 KEEP_ANY_COVERAGE = 1 / SUPERSAMPLES ** 2
+
+
+def silhouette_rule(unit):
+    """Samples per pixel axis for scoring, and coverage retained by both mask and silhouette."""
+    return (SUPERSAMPLES, KEEP_ANY_COVERAGE) if unit else (1, KEEP_COVERAGE)
 
 
 def bake_pixels(card, query, *, keep=KEEP_COVERAGE, tints=None):
@@ -44,11 +50,13 @@ def bake_pixels(card, query, *, keep=KEEP_COVERAGE, tints=None):
 def bake_card(card, query, **sampling):
     if not np.any(card['hi'] > card['lo']):
         return None  # no extent: nothing to cover, and no texel size to measure one
-    mask, _, _ = bake_pixels(card, query, **sampling)
+    mask, albedo, coverage = bake_pixels(card, query, **sampling)
     if not mask.any():
         return None
     y, x = np.nonzero(mask)
     height, width = mask.shape
+    if x.min() == y.min() == 0 and x.max() == width - 1 and y.max() == height - 1:
+        return card, mask, albedo, coverage
     size = card['hi'] - card['lo']
     trimmed = dict(card, lo=card['lo'] + size * [x.min() / width, y.min() / height],
                    hi=card['lo'] + size * [(x.max() + 1) / width, (y.max() + 1) / height])

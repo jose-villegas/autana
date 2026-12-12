@@ -3,8 +3,11 @@
 import numpy as np
 
 from r3d.cards import decide, CARD_RING_VIEWS
+from r3d.cards.bake import silhouette_rule
 from r3d.cards.choose import card_from, plane_axes
+from r3d.cards.switch_inputs import bake_inputs
 from r3d.geometry import principal_frame
+from r3d.leaks import BOX_CORNERS, changed_pixels
 from r3d.light import AlphaTest
 from r3d.mesh_source import with_triangles
 from r3d.obj import Texture
@@ -98,29 +101,68 @@ def ring_views(points, area, copies, training, camera_floor):
     return np.column_stack([eyes, centre - eyes])
 
 
-def silhouette_iou(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None):
+def card_prediction(src, group, shape, targets, keep_alpha):
+    """One occluding scene for all views of a placement."""
+    candidate = replace_with_cards(src, shape, group.copies, ~targets, nearest=group.unit is not None)
+    return candidate, RayQuery(candidate.p, candidate.tri_v, hit_filter=AlphaTest(candidate, keep_alpha))
+
+
+def silhouette_iou(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None, prediction=None):
     """Mean silhouette overlap over faces where either mesh shows the group."""
-    report = score_views(src, group, shape, query, faces, keep_alpha, face_lens, targets=targets)
+    report = score_views(src, group, shape, query, faces, keep_alpha, face_lens, targets=targets, prediction=prediction)
     return None if report is None else report['iou']
 
 
-def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None):
+def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None, prediction=None):
     """Silhouette IoU by view, plus pooled hit counts, precision and recall."""
     if not len(faces):
         return None
     if targets is None:
         targets = decide.replaced_triangles(src, [shape['rule']['match']], keep_alpha=keep_alpha)
-    other = ~targets
-    candidate = replace_with_cards(src, shape, group.copies, other)
-    predicted = RayQuery(candidate.p, candidate.tri_v, hit_filter=AlphaTest(candidate, keep_alpha))
+    unit = group.unit is not None
+    samples, keep = silhouette_rule(unit)
+    candidate, predicted = prediction or card_prediction(src, group, shape, targets, keep_alpha)
+
+    def silhouette(hits):
+        return hits.reshape(-1, samples ** 2).mean(axis=1) >= keep
+
+    side = probes.SELECT_SIZE
+    if unit:
+        side = min(bake_inputs()[0])
+        owners = np.full(len(targets), -1, int)
+        objects = [int(copy.object_name) for copy in group.copies]
+        placed = candidate.p[len(src.p):].reshape(len(objects), -1, 3)
+        bounds = []
+        for index, obj in enumerate(objects):
+            rows = group.units[obj].unit.triangles
+            owners[rows] = index
+            points = np.concatenate([src.p[src.tri_v[rows]].reshape(-1, 3), placed[index]])
+            bounds.append([points.min(axis=0), points.max(axis=0)])
+        corners = np.asarray(bounds)[:, BOX_CORNERS, np.arange(3)]
+        scales = np.abs(bounds).max(axis=(1, 2))
+        seen = np.zeros(len(objects), int)
+        covered = np.zeros_like(seen)
+        first_card = len(candidate.tri_v) - len(objects) * len(shape['tris'])
     intersection = union = expected_count = predicted_count = 0
     by_view = []
     for pose in faces:
-        origins, directions = camera_rays(probes.SELECT_SIZE, probes.SELECT_SIZE, face_lens, pose[:3], pose[3:], 1)
+        pixels = changed_pixels((side, side, face_lens, pose), corners, scales) if unit else None
+        if pixels is not None and not len(pixels):
+            continue
+        origins, directions = camera_rays(side, side, face_lens, pose[:3], pose[3:], samples, pixels=pixels)
         hit, _, tri = query.first_hits(origins, directions)
-        expected = hit & ~other[np.where(hit, tri, 0)]
-        hit, _, tri = predicted.first_hits(origins, directions)
-        actual = hit & (candidate.tri_m[np.where(hit, tri, 0)] >= len(src.textures))
+        expected = hit & targets[np.where(hit, tri, 0)]
+        hit, _, card = predicted.first_hits(origins, directions)
+        actual = hit & (candidate.tri_m[np.where(hit, card, 0)] >= len(src.textures))
+        if unit:
+            reference = np.full(len(expected), -1, int)
+            reference[expected] = owners[tri[expected]]
+            drawn = np.where(actual, (card.astype(int) - first_card) // len(shape['tris']), -1)
+            for index in np.unique(reference[expected]):
+                visible = silhouette(reference == index)
+                seen[index] += visible.sum()
+                covered[index] += (visible & silhouette(drawn == index)).sum()
+            expected, actual = silhouette(expected), silhouette(actual)
         common = int(np.count_nonzero(expected & actual))
         either = int(np.count_nonzero(expected | actual))
         if either:
@@ -129,11 +171,14 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targe
         union += either
         expected_count += int(np.count_nonzero(expected))
         predicted_count += int(np.count_nonzero(actual))
-    return dict(faces=len(faces), intersection=intersection, union=union,
-                expected=expected_count, predicted=predicted_count,
-                iou=sum(by_view) / len(by_view) if by_view else None,
-                precision=intersection / predicted_count if predicted_count else None,
-                recall=intersection / expected_count if expected_count else None)
+    report = dict(faces=len(faces), intersection=intersection, union=union,
+                  expected=expected_count, predicted=predicted_count,
+                  iou=sum(by_view) / len(by_view) if by_view else None,
+                  precision=intersection / predicted_count if predicted_count else None,
+                  recall=intersection / expected_count if expected_count else None)
+    if unit:
+        report['object_coverage'] = {obj: float(c / n) if n else 0. for obj, c, n in zip(objects, covered, seen)}
+    return report
 
 
 def replace_with_cards(src, shape, copies, keep, *, nearest=False, source_alpha=True, mask_mips=False):

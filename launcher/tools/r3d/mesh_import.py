@@ -35,7 +35,6 @@ from r3d.import_settings import (  # noqa: E402
 )
 from r3d.light import (  # noqa: E402
     AlphaTest,
-    alpha_visible_materials,
     encode_srgb8,
     face_colours,
     light,
@@ -338,6 +337,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     # Carded triangles leave the rest and keep casting light onto it.
     light_only = None
     unit_owned = np.zeros(len(tri_v), bool)
+    units = []
     if settings.cards is not None:
         # Card silhouette sampling needs the full source and its per-hit alpha test.
         with recorder.step("cards", len(src.tri_v)) as step:
@@ -375,14 +375,9 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             rest_rows = rest_rows[~selected_cards]
             tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
             kept_src = with_triangles(kept_src, tri_v, tri_t, tri_m, tri_o=kept_src.tri_o[~selected_cards])
-    transparent = np.empty(0, dtype=int)
-    if len(masked_objects):
-        visible_materials = alpha_visible_materials(src.textures, settings.alpha_keep)
-        transparent = np.setdiff1d(masked_objects, src.tri_o[visible_materials[src.tri_m]])
-    missing_masked = np.setdiff1d(masked_objects, np.union1d(drawn_elsewhere, transparent), assume_unique=True)
-    if len(missing_masked):
-        names = ', '.join(src.object_names[obj] for obj in missing_masked)
-        raise SettingsError(f"alpha-masked source objects emitted zero triangles: {names}")
+    elif settings.alpha_keep is not None:
+        units = card_decide.source_units(src, settings.alpha_keep)
+    card_decide.check_masked_parts(src, settings, scene, units, accepted_cards)
     src = kept_src
     # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn
     # from both sides: the skin the camera region faces moves onto it, the far skin and the rim where the two meet
@@ -499,7 +494,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     boxes = []
     mesh_report = dict(masked_objects=[src.object_names[obj] for obj in masked_objects], box_objects=boxes,
                        copy_objects=[src.object_names[obj] for obj in copy_objects])
-    drawn_or_empty = np.union1d(drawn_elsewhere, transparent)
+    drawn_or_empty = np.union1d(drawn_elsewhere, masked_objects)
     required_owners = np.setdiff1d(source_owners, np.union1d(drawn_or_empty, copy_objects),
                                    assume_unique=True).astype(int)
     shapes = [] if carve else None

@@ -65,7 +65,7 @@ def changed_bounds(before, after):
     return np.stack([corners.min(axis=0), corners.max(axis=0)])
 
 
-def _changed_pixels(view, corners, scales):
+def changed_pixels(view, corners, scales):
     """Pixels whose rays can reach a changed mesh's old or new bounds. None means the whole view."""
     if not len(corners):
         return np.empty(0, dtype=int)
@@ -125,7 +125,7 @@ class LeakProbes:
                 rays += self.views[end][0] * self.views[end][1]
                 end += 1
             views = self.views[start:end]
-            pixels = [None if changed is None else _changed_pixels(view, corners, scales) for view in views]
+            pixels = [None if changed is None else changed_pixels(view, corners, scales) for view in views]
             traced = [camera_rays(width, height, lens, pose[:3], pose[3:6], 1, pixels=selected)
                       for (width, height, lens, pose), selected in zip(views, pixels)]
             yield views, pixels, np.concatenate([o for o, _ in traced]), np.concatenate([d for _, d in traced])
