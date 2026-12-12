@@ -45,6 +45,17 @@ class EngineDocImageFailureTest(unittest.TestCase):
         self.assertIn("missing_meshoptimizer", result.stderr)
         self.assertIn("app/variant/bake.log", result.stderr)
 
+    def test_a_nested_scripts_last_log_is_printed_when_it_fails_without_run(self):
+        # doc_images_demo.sh sends a step's whole output to its log; the step's own error has no run line.
+        result = self.run_failure(
+            'mkdir -p "$WORK/demo"\n'
+            'run sh -c \'echo healthy_render_line > "$1/still.log"; sleep 1; '
+            'echo traceback_line > "$1/import-examples.log"; exit 1\' sh "$WORK/demo"\n'
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("demo/import-examples.log\ntraceback_line\n", result.stderr)
+        self.assertNotIn("demo/still.log", result.stderr)
+
     def test_only_the_failed_steps_log_is_printed(self):
         result = self.run_failure(
             'mkdir -p "$WORK/app"\n'
