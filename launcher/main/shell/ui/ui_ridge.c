@@ -836,7 +836,7 @@ static bool
 box_takes(move_box_t* box, recti_t span) {
     const int moved = box->moved + recti_area(span);
     const recti_t grown = recti_union(box->rect, span);
-    if (recti_area(grown) - moved > mathi_max(moved >> RIDGE_BOX_SLACK_SHIFT, RIDGE_BOX_SLACK_PX)) {
+    if (recti_area(grown) - moved > (moved >> RIDGE_BOX_SLACK_SHIFT) + RIDGE_BOX_SLACK_PX) {
         return false;
     }
     *box = (move_box_t){grown, moved};

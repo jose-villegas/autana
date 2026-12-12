@@ -66,7 +66,8 @@ class WiringTests(unittest.TestCase):
                                          np.ones(1), 1, np.arange(3))
         source = SimpleNamespace(object_names=["copy"], tri_o=np.array([0]), tri_m=np.array([0]), names=["mat"],
                                  textures=[None])
-        camera = SimpleNamespace(background=0, region="region", near_z=0.1)
+        camera = SimpleNamespace(background=0, near_z=0.1)
+        scene = SimpleNamespace(region="region", camera=SimpleNamespace(components={"camera": camera}))
         selected = object()
         for shaping in (None, SimpleNamespace(spacing=2.0)):
             job = SimpleNamespace(settings=SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=shaping)))
@@ -75,7 +76,7 @@ class WiringTests(unittest.TestCase):
                     load_views=mock.DEFAULT, match_meshes=mock.DEFAULT, optimise=mock.DEFAULT) as patches, \
                     mock.patch("r3d.reference_render.source_for", return_value=(source, job)), \
                     mock.patch.object(geometry_views, "select", return_value=selected) as select:
-                patches["load_scene"].return_value = SimpleNamespace(camera=SimpleNamespace(components={"camera": camera}))
+                patches["load_scene"].return_value = scene
                 patches["start_mesh"].return_value = mesh
                 cut = CopyCut(mesh)
                 patches["placed_copy_cuts"].return_value = PlacedCopies(cut, (cut,))
@@ -92,7 +93,7 @@ class WiringTests(unittest.TestCase):
                     self.assertNotIn("geometry_views", kwargs)
                 else:
                     self.assertIs(kwargs["geometry_views"], selected)
-                    self.assertEqual(select.call_args.args[2:], (camera.region, camera.near_z, shaping.spacing))
+                    self.assertEqual(select.call_args.args[2:], (scene.region, camera.near_z, shaping.spacing))
 
 
 if __name__ == "__main__":

@@ -633,14 +633,10 @@ def load_camera(component, where):
     check_keys(component, (), where, optional=("half_fov_short_tan", "near_z", "region", "background"))
     component = COMPONENT_DEFAULTS["camera"] | component
     camera = SimpleNamespace(half_fov_short_tan=number(component["half_fov_short_tan"], f"{where}.half_fov_short_tan"),
-                             near_z=number(component["near_z"], f"{where}.near_z"), region=None,
+                             near_z=number(component["near_z"], f"{where}.near_z"),
                              background=colour_rgb(component["background"], f"{where}.background"))
     if camera.half_fov_short_tan <= 0 or camera.near_z <= 0:
         raise SettingsError(f"{where}: half_fov_short_tan and near_z must be positive")
-    if "region" in component:
-        region = component["region"]
-        check_keys(region, ("min", "max"), f"{where}.region")
-        camera.region = (vector(region["min"], f"{where}.region.min"), vector(region["max"], f"{where}.region.max"))
     return camera
 
 
@@ -998,8 +994,20 @@ def load_scene(path):
     if len(set(names)) != len(names):
         raise SettingsError("scene.objects names must be unique")
     renderers = [(item, item.components[kind]) for item in objects for kind in RENDERERS if kind in item.components]
-    cameras = [item for item in objects if "camera" in item.components]
-    for item in objects:
+    first_camera = None
+    region = None
+    for index, item in enumerate(objects):
+        if "camera" in item.components:
+            table = values["objects"][index]["camera"]
+            if "region" in table:
+                if first_camera is not None:
+                    raise SettingsError("only the first camera may have a region")
+                bounds = table["region"]
+                where = f"scene.objects[{index}].camera.region"
+                check_keys(bounds, ("min", "max"), where)
+                region = (vector(bounds["min"], f"{where}.min"), vector(bounds["max"], f"{where}.max"))
+            if first_camera is None:
+                first_camera = item
         director = item.components.get("director")
         if director is not None:
             for role, target in director.bind.items():
@@ -1007,13 +1015,10 @@ def load_scene(path):
                     raise SettingsError(f"director {item.name}: {role} binds missing object {target!r}")
     if not renderers:
         raise SettingsError("scene.objects needs a mesh_renderer or skinned_renderer")
-    if any(camera.components["camera"].region is not None for camera in cameras[1:]):
-        raise SettingsError("only the first camera may have a region")
     lights = [item.components["light"] for item in objects if "light" in item.components]
     for name in ("sky", "ambient"):
         if name in values:
             lights.append(load_environment_light(name, values[name], f"scene.{name}"))
-    region = cameras[0].components["camera"].region if cameras else None
     bake = load_bake(values["bake"]) if "bake" in values else None
     if any(component.bake for _, component in renderers) and bake is None:
         raise SettingsError("scene [bake] is required: a renderer has bake = true")
@@ -1039,7 +1044,6 @@ def load_scene(path):
         if too_long:
             raise SettingsError(f"scene.objects {item.name!r}: asset name {asset_name!r} exceeds the pack's {NAME_BYTES - 1}-byte limit")
         jobs.append(make_job(component.settings, component, item, asset_name, asset_path, effective))
-    first_camera = cameras[0] if cameras else None
     scene = SimpleNamespace(
         path=path, objects=objects, renderers=jobs, bake=bake,
         camera=first_camera, region=region, lights=lights,
