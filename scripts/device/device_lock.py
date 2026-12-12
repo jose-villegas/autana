@@ -71,6 +71,8 @@ PROTOCOL_CORE_FIELDS = ("owner", "pid", "host", "heartbeat_at", "ticket", "seque
 # own folder: tempfile.gettempdir() for that account on Windows.
 WINDOWS_USERS = Path("/mnt/c/Users")
 WINDOWS_ACCOUNT_TEMP = "AppData/Local/Temp"
+# The board lock folder in a temp folder.
+DEVICE_LOCK_DIR = "autana-device"
 
 
 def default_root():
@@ -86,8 +88,8 @@ def default_root():
     if named:
         return Path(named)
     if os.name == "nt":
-        return Path(tempfile.gettempdir()) / "autana-device"
-    return Path("/tmp") / f"autana-device-{os.getuid()}"
+        return Path(tempfile.gettempdir()) / DEVICE_LOCK_DIR
+    return Path("/tmp") / f"{DEVICE_LOCK_DIR}-{os.getuid()}"
 
 
 def is_wsl():
@@ -124,13 +126,15 @@ def board_read_roots():
     """The roots a read-only observer of board locks reads. In WSL: every
     Windows account's default_root(), its temp folder's autana-device, read
     through the C: drive mount, because a WSL systemd service cannot start
-    Windows programs to ask where that folder is. Elsewhere: default_root().
+    Windows programs to ask where that folder is. A board runner whose temp
+    folder is not below its account folder (a service account) is not seen.
+    Elsewhere: default_root().
     """
     if os.environ.get("_AUTANA_DEVICE_LOCK_ROOT") or not is_wsl():
         return [default_root()]
     if not WINDOWS_USERS.is_dir():
         raise OSError("WSL board lock root is unreachable: " + str(WINDOWS_USERS))
-    return sorted(WINDOWS_USERS.glob("*/" + WINDOWS_ACCOUNT_TEMP + "/autana-device"))
+    return sorted(WINDOWS_USERS.glob("*/" + WINDOWS_ACCOUNT_TEMP + "/" + DEVICE_LOCK_DIR))
 
 
 def default_owner():

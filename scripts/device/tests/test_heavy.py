@@ -69,7 +69,7 @@ class HeavyTests(unittest.TestCase):
                                          reason if expired else "")
 
     def test_wsl_board_observer_reads_every_windows_account_store(self):
-        stores = [self.root / user / locks.WINDOWS_ACCOUNT_TEMP / "autana-device" for user in ("a", "b")]
+        stores = [self.root / user / locks.WINDOWS_ACCOUNT_TEMP / locks.DEVICE_LOCK_DIR for user in ("a", "b")]
         for store in stores:
             store.mkdir(parents=True)
         (self.root / "Public").mkdir()

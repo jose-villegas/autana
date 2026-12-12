@@ -106,13 +106,9 @@ finish() {
     code=$?
     if [ "$comparing" = 0 ] && [ "$code" != 0 ]; then
         # A command run with its output sent to a log leaves its error and
-        # run's "failed (exit N)" line there; a step whose whole output goes
-        # to its log leaves its error in the log written last. Print only those.
+        # run's "failed (exit N)" line there; print only those logs.
         if [ -d "$WORK" ]; then
-            {
-                find "$WORK" -type f -name '*.log' -exec grep -l ': failed (exit [0-9]*):' {} + || :
-                find "$WORK" -type f -name '*.log' -exec ls -t {} + | head -n 1
-            } | sort -u |
+            find "$WORK" -type f -name '*.log' -exec grep -l ': failed (exit [0-9]*):' {} + |
                 while read -r log; do
                     echo "--- $log" >&2
                     tail -n 40 "$log" >&2
