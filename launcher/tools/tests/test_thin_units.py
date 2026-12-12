@@ -10,7 +10,9 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from r3d import mesh_import
 from r3d.cards import decide, emit
+from r3d.import_settings import SettingsError, albedo_jobs
 from r3d.light import triangle_mask
 from r3d.mesh_source import load_source
 from r3d.reference_render import camera_hidden
@@ -179,6 +181,21 @@ class ThinUnitTests(unittest.TestCase):
         match = {'unit': [[source.object_names[int(source.tri_o[unit.triangles[0]])], 0]]}
         np.testing.assert_array_equal(decide.replaced_triangles(fresh, [match]), expected)
         np.testing.assert_array_equal(camera_hidden(fresh, settings, hidden_cards=[match]), expected)
+
+    def test_bake_refuses_a_unit_and_material_card_claiming_one_triangle(self):
+        settings, _ = self.source_fixture()
+        source = load_source(settings)
+        unit, = decide.unit_candidates(source, settings, {})
+        owner = source.object_names[unit.owner(unit.copies[0])]
+        unit_shape = dict(rule=dict(match={'unit': [[owner, 0]]}))
+        material_shape = dict(rule=dict(match={'material': source.names[unit.material]}))
+        report = dict(drawn=len(emit.QUAD_TRIANGLES), triangles=len(emit.QUAD_TRIANGLES))
+        material = decide.CardGroup(unit.material, None, unit.copies, unit.triangles)
+        accepted = [(material, material_shape, report), (unit, unit_shape, report)]
+        job, = albedo_jobs(settings)
+        with patch.object(emit, 'carded', return_value=(accepted, {})), patch.object(mesh_import, 'shade_cards'):
+            with self.assertRaisesRegex(SettingsError, 'source triangle 0.*already owned.*material card.*unit card'):
+                mesh_import.bake_geometry(job, None)
 
     def test_default_mask_texture_page_bytes(self):
         bits = np.zeros((16, 16), bool)
