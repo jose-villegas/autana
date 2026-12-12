@@ -4,6 +4,7 @@
 #include "apps/render_lab/ui/render_lab_settings.h"
 #include "lab/ui/lab_menu_screen.h"
 
+#include "asset/asset_store.h"
 #include "core/tune.h"
 #include "display/display.h"
 #include "gfx/gfx.h"
@@ -326,3 +327,4 @@ run_render_size_suite(void) {
 }
 
 SUITE_REGISTER(run_render_size_suite);
+SUITE_READS(run_render_size_suite, ASSET_ENGINE_PACK);

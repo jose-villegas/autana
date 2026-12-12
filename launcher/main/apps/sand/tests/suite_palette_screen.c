@@ -25,6 +25,7 @@
 #include "apps/sand/sand_brushes.h"
 #include "apps/sand/ui/palette_screen.h"
 #include "apps/sand/ui/sand_theme.h"
+#include "asset/asset_store.h"
 #include "image/pixel/rgb565.h"
 
 #define TOUCH_HOLD_FRAMES 4
@@ -314,3 +315,4 @@ run_palette_screen_suite(void) {
 }
 
 SUITE_REGISTER(run_palette_screen_suite);
+SUITE_READS(run_palette_screen_suite, ASSET_ENGINE_PACK);

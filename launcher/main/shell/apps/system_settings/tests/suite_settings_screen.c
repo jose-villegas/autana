@@ -11,6 +11,7 @@
 #include "ui/layout/ui_transform.h"
 #include "ui/ui.h"
 
+#include "asset/asset_store.h"
 #include "shell/apps/system_settings/ui/settings_layout.h"
 #include "shell/apps/system_settings/ui/settings_screen.h"
 
@@ -182,3 +183,4 @@ run_settings_screen_suite(void) {
 }
 
 SUITE_REGISTER(run_settings_screen_suite);
+SUITE_READS(run_settings_screen_suite, ASSET_ENGINE_PACK);

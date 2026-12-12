@@ -1,3 +1,4 @@
+#include "asset/asset_store.h"
 #include "suites.h"
 
 #ifndef DEVICE_BUILD
@@ -75,3 +76,4 @@ run_screen_examples_suite(void) {
 #endif
 
 SUITE_HOST_ONLY(run_screen_examples_suite, "injects widget presses through the host UI harness");
+SUITE_READS(run_screen_examples_suite, ASSET_ENGINE_PACK);

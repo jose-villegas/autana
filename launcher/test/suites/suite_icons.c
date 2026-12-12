@@ -28,6 +28,7 @@
 #include "suites.h"
 #include "unity.h"
 
+#include "asset/asset_store.h"
 #include "draw/icon.h"
 #include "ui/controls/ui_icons.h"
 
@@ -300,3 +301,4 @@ run_icons_suite(void) {
 }
 
 SUITE_REGISTER(run_icons_suite);
+SUITE_READS(run_icons_suite, ASSET_ENGINE_PACK);
