@@ -16,6 +16,9 @@ from r3d.texture import luvs_layout, texture_asset
 SUFFIX = ".bundle"
 MANIFEST = "copies"
 MANIFEST_TYPE = b"MCOP"
+# A fit-only opening batch has no draw to carry its lock metadata.
+RIMS = "opening_rims"
+RIMS_TYPE = b"RIMS"
 VERSION = 3
 # Bundles with source attribution add one JSON metadata string per copy.
 EXTENDED_VERSION = 4
@@ -161,9 +164,9 @@ def encode_manifest(copies):
     return result
 
 
-def valid_points(points, dimensions):
+def valid_points(points, dimensions, minimum=TRANSFORM_AXES):
     """An opening rim loop or its supporting source vertices."""
-    return (isinstance(points, list) and len(points) >= TRANSFORM_AXES and
+    return (isinstance(points, list) and len(points) >= minimum and
             all(isinstance(point, list) and len(point) == dimensions and
                 all(type(value) in (int, float) and math.isfinite(value) for value in point) for point in points))
 
@@ -182,10 +185,35 @@ def validate_source_metadata(row):
                 not isinstance(rim["polygons"], list) or not rim["polygons"] or
                 any(not valid_points(loop, TRANSFORM_AXES - 1) for loop in rim["polygons"])):
             raise PackError("mesh bundle opening rim is invalid")
-    for key in SOURCE_ID_FIELDS:
+    if "corners" in row:
+        corners = row["corners"]
+        if not valid_points(corners, TRANSFORM_AXES, minimum=0):
+            raise PackError("mesh bundle opening corners are invalid")
+    for key in (*SOURCE_ID_FIELDS, "front_triangles"):
         ids = row.get(key, [])
         if not isinstance(ids, list) or any(type(index) is not int or index < 0 for index in ids):
             raise PackError("mesh bundle source ids must be nonnegative integers")
+
+
+def validate_openings(records, *, fit_only=False):
+    """Check both forms of opening metadata, including legacy cards without a choice."""
+    if not isinstance(records, list) or not records:
+        raise PackError("mesh bundle opening records are invalid")
+    for record in records:
+        if not isinstance(record, dict):
+            raise PackError("mesh bundle opening record is invalid")
+        keys = set(record) - {"choice", "corners"}
+        card = "source_triangles" in keys
+        expected = set(OPENING_FIELDS) if card else {OPENING_RIM}
+        if card:
+            keys.discard("front_triangles")
+        if keys != expected or (fit_only and card):
+            raise PackError("mesh bundle opening fields are invalid")
+        if "choice" in record:
+            choice = record["choice"]
+            if not isinstance(choice, dict) or choice.get("card") is not card:
+                raise PackError("mesh bundle opening choice is invalid")
+        validate_source_metadata(record)
 
 
 def decode_manifest(data):
@@ -231,11 +259,9 @@ def decode_manifest(data):
             validate_source_metadata(extra)
             if OPENINGS in extra:
                 records = extra[OPENINGS]
-                if (set(extra) != {OPENINGS} or not isinstance(records, list) or not records or
-                        any(not isinstance(record, dict) or set(record) != set(OPENING_FIELDS) for record in records)):
+                if set(extra) != {OPENINGS}:
                     raise PackError("mesh bundle opening records are invalid")
-                for record in records:
-                    validate_source_metadata(record)
+                validate_openings(records)
             row.update(extra)
         values[-1] = json.loads(values[-1])
         row.update(zip(METADATA_FIELDS, values, strict=True))
@@ -243,8 +269,13 @@ def decode_manifest(data):
     return copies
 
 
-def encode(entries, copies):
-    return build_pack(sorted([*entries, (MANIFEST, MANIFEST_TYPE, encode_manifest(copies))]))
+def encode(entries, copies, *, rims=None):
+    products = [*entries, (MANIFEST, MANIFEST_TYPE, encode_manifest(copies))]
+    if rims is None:
+        rims = getattr(copies, "rims", ())
+    if rims:
+        products.append((RIMS, RIMS_TYPE, json.dumps(rims, sort_keys=True).encode()))
+    return build_pack(sorted(products))
 
 
 def decode(data, *, rest_only=False):
@@ -256,6 +287,13 @@ def decode(data, *, rest_only=False):
     if kind != MANIFEST_TYPE:
         raise PackError("mesh bundle manifest has the wrong type")
     copies = decode_manifest(manifest)
+    if RIMS in entries and entries[RIMS][0] == RIMS_TYPE:
+        class Copies(list):
+            """Keep non-drawing opening metadata beside the draw rows across bundle rewrites."""
+
+        copies = Copies(copies)
+        copies.rims = json.loads(entries.pop(RIMS)[1])
+        validate_openings(copies.rims, fit_only=True)
     if rest_only:
         rows = [(name, kind, blob) for name, (kind, blob) in entries.items()]
         rest = rest_asset_names(rows, rest_parts(rows, copies))

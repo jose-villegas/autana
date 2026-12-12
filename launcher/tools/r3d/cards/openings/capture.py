@@ -11,7 +11,7 @@ from r3d.mesh_source import with_triangles
 from r3d.poses import focal_px
 from r3d.reference_render import shade_rays
 
-# The cap budgets 189k captured texels across 69 openings on the measured facade.
+# Bound the longest side so a nearby probe cannot exhaust the texture page budget.
 MAX_TEXELS = 96
 
 

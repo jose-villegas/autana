@@ -129,6 +129,20 @@ def frontal_pocket(loops, mask_size, points):
 
 
 class DetectionTests(unittest.TestCase):
+    def test_band_and_unit_have_no_owner(self):
+        from r3d.cards.openings.ornaments import off_wall_parts, owned_parts
+
+        square = np.array([[0., 0.], [1., 0.], [1., 1.], [0., 1.]])
+        pockets = [frontal_pocket((square + [shift, 0],), 4, square) for shift in (0, 2)]
+        plane = pockets[0].hole.plane
+        uv = np.array([[.2, .5], [2.8, .5], [.2, .7], [.1, .1], [.2, .1], [.1, .2]])
+        src = SimpleNamespace(p=uv @ np.array([plane.u, plane.v]) + .1 * plane.n,
+                              tri_v=np.arange(len(uv)).reshape(-1, 3))
+        parts = off_wall_parts(src, plane)
+        self.assertEqual(len(parts), 2)
+        owners = owned_parts(parts, pockets, plane, src.p[src.tri_v], [np.array([1])])
+        self.assertFalse(any(len(rows) for rows in owners.values()))
+
     def test_street_eyes_on_a_wall_keep_their_side_across_blas_threads(self):
         check = textwrap.dedent("""
             import sys
@@ -199,13 +213,13 @@ class PipelineTests(unittest.TestCase):
         for shape in geometry.shapes:
             triangles = np.concatenate((triangles, shape["tris"] + len(points)))
             points = np.concatenate((points, shape["positions"]))
-            freed.extend(index for record in mesh_bundle.opening_records(shape) for index in record["source_triangles"])
+            freed.extend(index for record in mesh_bundle.opening_records(shape) for index in record.get("source_triangles", ()))
         panel = (112, 92)
         rays = camera_rays(*panel, scene.camera.component.half_fov_short_tan, eye, np.array([0., 0., 1.]), 1)
         before = probe_depth(RayQuery(source.p, source.tri_v), *rays).reshape(panel[::-1])
         after = probe_depth(RayQuery(points, triangles), *rays).reshape(panel[::-1])
         leaks = see_through_count(before, after)
-        cards = sum(len(mesh_bundle.opening_records(shape)) for shape in geometry.shapes)
+        cards = sum("source_triangles" in record for shape in geometry.shapes for record in mesh_bundle.opening_records(shape))
         pins = len(rim_ticks(geometry.shapes, job.settings.position_scale))
         print(f"expanded fixture: {cards} cards, {len(freed)} freed, "
               f"{len(triangles) - len(geometry.tris)} card triangles, {pins} rim points, {leaks} see-through pixels")
@@ -229,13 +243,14 @@ class PipelineTests(unittest.TestCase):
         pins = rim_ticks(geometry.shapes, job.settings.position_scale)
         recess = [source.object_names.index(name) for name in ("empty_recess_rim", "empty_recess_shell")]
         with self.subTest("records"):
-            self.assertFalse(any(low <= point[0] <= high for record in records
-                                 for point in record[mesh_bundle.OPENING_RIM]["points"]),
-                             "empty recess emitted a card record")
+            recess_records = [record for record in records if any(
+                low <= point[0] <= high for point in record[mesh_bundle.OPENING_RIM]["points"])]
+            self.assertEqual(len(recess_records), 1)
+            self.assertNotIn("source_triangles", recess_records[0])
         with self.subTest("pins"):
-            self.assertFalse(((pins[:, 0] >= low * job.settings.position_scale)
+            self.assertTrue(((pins[:, 0] >= low * job.settings.position_scale)
                               & (pins[:, 0] <= high * job.settings.position_scale)).any(),
-                             "empty recess locked its rim")
+                             "empty recess failed to lock its rim")
         np.testing.assert_array_equal(geometry.src.tri_v[np.isin(geometry.src.tri_o, recess)],
                                       source.tri_v[np.isin(source.tri_o, recess)])
 
@@ -249,7 +264,7 @@ class PipelineTests(unittest.TestCase):
                 geometry = mesh_import.bake_geometry(job, scene)
         rear = np.flatnonzero(source.tri_o == source.object_names.index("thin_back_tiles"))
         freed = [row for shape in geometry.shapes for record in mesh_bundle.opening_records(shape)
-                 for row in record["source_triangles"]]
+                 for row in record.get("source_triangles", ())]
         self.assertFalse(np.intersect1d(rear, freed).size, "visible back-face triangles were freed")
 
     @needs_llvm
@@ -284,6 +299,7 @@ class PipelineTests(unittest.TestCase):
 
         scene = self.scene()
         job, = scene.renderers
+        job.settings.openings.choice = "card"
         source = mesh_import.load_source(job.settings)
         panel = (112, 92)
 
@@ -326,6 +342,7 @@ class PipelineTests(unittest.TestCase):
 
         scene = self.scene()
         job, = scene.renderers
+        job.settings.openings.choice = "card"
         camera = scene.camera.component
         panel = (112, 92)
         eye = np.asarray(scene.camera.position)
@@ -356,6 +373,7 @@ class PipelineTests(unittest.TestCase):
 
         scene = self.scene()
         job, = scene.renderers
+        job.settings.openings.choice = "card"
         source = mesh_import.load_source(job.settings)
         with record_captures() as captured:
             geometry = mesh_import.bake_geometry(job, scene, carve=True)
@@ -504,7 +522,7 @@ class PipelineTests(unittest.TestCase):
 
         scene = self.scene()
         job, = scene.renderers
-        load_geometry({"openings": {"metre": UNIT}, "alpha_mask": {"keep_alpha": .5},
+        load_geometry({"openings": {"metre": UNIT, "choice": "fit", "surround": False}, "alpha_mask": {"keep_alpha": .5},
                        "simplify": {"dense_edge": .35, "seal_seams": True, "colour_deviation": 1.},
                        "meshlet_triangles": 32, "lod": False, "morph": False}, job.settings)
         job.renderer.variant.triangles = RIM_TEST_TRIANGLE_BUDGET
@@ -542,11 +560,22 @@ class PipelineTests(unittest.TestCase):
             np.testing.assert_array_equal(cKDTree(mesh.pos).query(rim)[0], 0.)
             rebaked, rows = mesh_bundle.decode(levels(data, path.stem, True, cluster_size))
             self.assertEqual(copies, rows)
+            self.assertEqual(copies.rims, rows.rims)
+            self.assertFalse(copies)
+            from shapely import Polygon, intersects_xy
+
+            # This fixture faces +Z, so wall U points along -X.
+            centres = [Polygon(r[mesh_bundle.OPENING_RIM]["polygons"][0]).centroid for r in rows.rims]
             mesh = lit_mesh.read_rest_mesh(rebaked, rows)
             cuts = lit_mesh.object_cuts(mesh)
             self.assertGreater(len(cuts), 1)
             for index, cut in enumerate(cuts):
                 points = mesh.pos[mesh.tris[np.repeat(cut, [c[3] for c in mesh.clusters])]].reshape(-1, 3)
+                faces = points.reshape(-1, 3, 3)
+                wall = faces[(faces[:, :, 2] == 0).all(axis=1), :, :2] / mesh.position_scale
+                for centre in centres:
+                    self.assertFalse(any(intersects_xy(Polygon(tri), -centre.x, centre.y) for tri in wall),
+                                     f"LOD cut {index} spans the opening")
                 distance, nearest = cKDTree(points).query(rim)
                 off_plane = np.abs(points[nearest, 2] - rim[:, 2]).max() / mesh.position_scale
                 print(f"LOD cut {index}: rim max distance from plane {off_plane:.6f} m")
@@ -596,6 +625,12 @@ class PipelineTests(unittest.TestCase):
         steps = SimpleNamespace(alpha_keep=None, simplify=None)
         load_geometry({'openings': {'metre': UNIT}}, steps)
         self.assertEqual(steps.openings.metre, UNIT)
+        for key, value in (("choice", "bad"), ("surround", 1)):
+            with self.subTest(key=key), self.assertRaises(SettingsError):
+                load_geometry({"openings": {"metre": UNIT, key: value}}, steps)
+        load_geometry({"openings": {"metre": UNIT, "choice": "fit", "surround": False}}, steps)
+        self.assertEqual(steps.openings.choice, "fit")
+        self.assertFalse(steps.openings.surround)
         self.assertIsNone(steps.cards)
         for openings in ({'metre': 0}, {'metre': -UNIT}, {'metre': True}, {'metre': UNIT, 'extra': 1}, {}):
             with self.subTest(openings=openings), self.assertRaises(SettingsError):
@@ -634,6 +669,88 @@ class PipelineTests(unittest.TestCase):
         job.renderer = SimpleNamespace(visibility=None, face_samples=None, variant=SimpleNamespace(triangles=None))
         job.asset_name = 'fixture'
         return source, job, scene
+
+    @needs_llvm
+    def test_framed_choice_and_cut(self):
+        from r3d import mesh_import, mesh_bundle, reference_render
+        from r3d.import_settings import load_geometry
+        from r3d.fit.copies import fixed_occluders
+        from shapely import Polygon, box
+        from r3d.cards.openings.rims import rim_locks
+        from r3d.cards.openings.walls import wall_planes
+        from r3d.leaks import probe_depth, see_through_count
+        from r3d.meshopt import simplify_with_update
+        from r3d.poses import camera_rays
+        from r3d.ray_query import RayQuery
+        from scipy.spatial import cKDTree
+
+        for mode, depth, expected in (("auto", .02, True), ("auto", .9, False),
+                                      ("fit", .02, False), ("card", .9, True)):
+            with self.subTest(mode=mode, depth=depth):
+                source, job, scene = self.panel_fixture()
+                # Isolate flattening from the detector's wall thickness bin.
+                planes = wall_planes(source, UNIT)
+                source.p[source.tri_v[np.isin(source.tri_o, [SCREEN, EXTRA])], 2] = -depth
+                # A narrow proud jamb with a return to the wall.
+                jamb = np.array([[-.6, -.6, .05], [-.4, -.6, .05], [-.6, .6, .05], [-.4, .6, .05],
+                                 [-.6, -.6, .035], [-.6, .6, .035]])
+                faces = np.array([[0, 1, 2], [2, 1, 3], [0, 2, 4], [4, 2, 5]])
+                first = len(source.tri_v)
+                source.tri_v = np.vstack((source.tri_v, faces + len(source.p)))
+                source.p = np.vstack((source.p, jamb))
+                source.tri_t = source.tri_v.copy()
+                source.uv = np.zeros((len(source.p), 2))
+                source.tri_o = np.r_[source.tri_o, np.full(len(faces), EXTRA)]
+                source.names.append("jamb")
+                source.materials["jamb"] = {"Kd": (1., 0., 0.)}
+                source.textures.append(None)
+                source.tri_m = np.r_[source.tri_m, np.full(len(faces), source.names.index("jamb"))]
+                load_geometry({"openings": {"metre": UNIT, "choice": mode}}, job.settings)
+                with (patch.object(mesh_import, "load_source", return_value=source),
+                      patch("r3d.cards.openings.walls.wall_planes", return_value=planes),
+                      patch.object(reference_render, "load_source", return_value=source),
+                      patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
+                      patch.object(mesh_import, "switch_inputs", return_value=((64, 64), 1., 1.)),
+                      record_captures() as captured):
+                    geometry = mesh_import.bake_geometry(job, scene)
+                shape, = geometry.shapes
+                record, = mesh_bundle.opening_records(shape)
+                self.assertEqual(record["choice"]["card"], expected)
+                self.assertEqual(bool(captured), expected)
+                if expected:
+                    self.assertEqual(record["front_triangles"], list(range(first, first + len(faces))))
+                    self.assertEqual(fixed_occluders([], [shape]), [shape])
+                    (_, _, picture), = captured
+                    self.assertTrue((picture[..., 0] > picture[..., 1]).any())
+                    before = RayQuery(source.p, source.tri_v)
+                    after = RayQuery(np.vstack((geometry.positions, shape["positions"])),
+                                     np.vstack((geometry.tris, shape["tris"] + len(geometry.positions))))
+                    for eye in STREET_EYES:
+                        panel = (64, 64)
+                        rays = camera_rays(*panel, scene.camera.component.half_fov_short_tan,
+                                           eye, np.array([0., 0., -1.]), 1)
+                        depths = [probe_depth(query, *rays).reshape(panel) for query in (before, after)]
+                        self.assertEqual(see_through_count(*depths), 0)
+                    outline = box(-.6, -.6, .5, .6)
+                    for tri in geometry.positions[geometry.tris[geometry.tri_mat == WALL]]:
+                        if np.allclose(tri[:, 2], 0):
+                            self.assertAlmostEqual(Polygon(tri[:, :2]).intersection(outline).area, 0.)
+                else:
+                    self.assertNotIn("source_triangles", record)
+                    self.assertEqual(fixed_occluders([], [shape]), [])
+                    corners = jamb[[0, 2]]
+                    np.testing.assert_allclose(record["corners"], corners)
+                    locked = rim_locks(np.rint(jamb * geometry.scale.get("position_scale", mesh_import.POSITION_SCALE)),
+                                       geometry.rim)
+                    for pins in (None, locked):
+                        coarse, _, _, _ = simplify_with_update(jamb, np.zeros_like(jamb), faces, 1, 0.,
+                                                                vertex_lock=pins)
+                        drift = cKDTree(coarse).query(corners)[0].max()
+                        print(f"jamb corner drift {drift:.6f} m, locked={pins is not None}")
+                        if pins is None:
+                            self.assertGreater(drift, FIT_DRIFT_MIN)
+                        else:
+                            self.assertLess(drift, FIT_DRIFT_MIN)
 
     @needs_llvm
     def test_triangle_seen_past_wall_edge_stays(self):

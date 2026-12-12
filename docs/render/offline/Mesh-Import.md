@@ -143,7 +143,7 @@ card selection, with `geometry.cards` tuning its decisions.
 | Option | Keys | What it does | Default | Cost (bake / frame) | Option link |
 |---|---|---|---|---|---|
 | `geometry.cards` | `never`, `always`, `epsilon`, `area_cost` | Selects cut-out materials for billboard clouds. | Automatic with `alpha_mask`. | Probe selection and mask tracing / cut-out quads. | [cards](#cards) |
-| `geometry.openings` | `metre` | Bakes lit cards for enclosed wall openings. | Off. | Pocket detection and capture / opaque rim meshes. | [openings](#openings) |
+| `geometry.openings` | `metre`, `choice`, `surround` | Locks enclosed openings and selects lit cards. | Off. | Pocket detection and capture / opaque rim meshes. | [openings](#openings) |
 | `geometry.alpha_mask` | `keep_alpha` | Drops alpha-tested triangles that are mostly transparent. | Off. | Seconds / fewer triangles. | [alpha_mask](#alpha_mask) |
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
 | `geometry.curves` | Boolean | Extracts long thin connected parts as lit curves before simplifying the start; requires a start triangle budget. | `false` | Surface sampling and lighting / ribbons. | [curves](#curves) |
@@ -331,9 +331,23 @@ requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 7
 
 #### openings
 
-`geometry.openings = { metre = ... }` enables lit cards for enclosed wall openings.
-`metre` is the positive number of source units per metre. The setting requires a baked mesh
-renderer and a scene camera region. Alpha masking and alpha cards are optional.
+`geometry.openings = { metre = 1.0, choice = "auto", surround = true }` enables opening detection.
+Set `metre` to the positive number of source units per metre. The renderer needs a light bake and a camera region.
+
+Every pocket has a rim and a choice record. A card pays when it saves more source triangles than it draws.
+Both arms lock the opening boundary through simplification, fitting and LOD.
+
+| `choice` | When a pocket gets a card |
+| --- | --- |
+| `"auto"` (default) | The card pays and its parallax fits the pixel limit in `cards/openings/choice.py`. |
+| `"fit"` | Never. The fit keeps the pocket and locks its hole rim. |
+| `"card"` | Whenever the card pays. |
+
+Parallax is the 95th percentile of the pixel shift from each visible source sample to its normal projection
+on the card. Only clear probe rays count. An unseen pocket scores zero.
+
+`surround` defaults to true. It pins vertices where the frame or reveal exceeds the shading crease angle.
+Edges between corners remain free. Set it to false to measure the fit with boundary locks alone.
 
 Coverage and texel sizing use outdoor probes in the camera region, falling back
 to its centre if none qualify. The camera path is for evaluation only.
@@ -357,12 +371,18 @@ An opening card stores a flat picture from rays traced during the bake.
 
 | | |
 |---|---|
-| Plane | The card sits at the median depth of alpha-dropped glass, or at the median rim depth when there is no glass. |
-| Freeing | The coverage test frees a prism triangle when surviving cards block every ray from the probe eyes that reaches a sample on it. An opening keeps its card, rim locks and record only when it frees more triangles than the card draws. |
+| Plane | Use the area median depth of owned ornaments. Plain openings use the median depth of alpha-dropped glass or, without glass, the rim. |
+| Freeing | A card takes its ornaments and prism triangles for which cards block every probe ray reaching a sample. |
 | Capture | Orthographic rays average shaded hits on every surface, filling misses with the picture's mean hit colour. |
 | Texel size | One camera pixel per texel at the nearest probe with a clear ray into the rim, clamped to the bounds in `capture.py`. If no ray is clear, the nearest probe sets the size. |
 | Pages | The cards share mip-padded INDEX4 pages, each with a single palette. |
-| Rim | The opaque mesh follows the wall's frontal outline and any islands, with supporting wall vertices pinned through simplification, fitting and LOD. |
+| Outline | A plain card follows the rim. A framed card encloses the rim and ornament footprints in a box. The outline determines the capture, wall cut and locks. |
+
+An opening owns a connected part in front of the wall if its projection meets only that rim and no row belongs
+to another stand-in unit. A band crossing openings stays in the fit.
+
+Framed captures start just ahead of the ornaments and include the wall inside the outline.
+The fit omits the covered wall and treats the opaque card as an occluder.
 
 A unit owned by another stand-in is eligible for freeing and capture only when
 all its triangles lie behind the card and inside the rim.

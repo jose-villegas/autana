@@ -62,7 +62,8 @@ def hidden_cards(entries, rows):
 
 def fixed_occluders(entries, rows):
     """Textured stand-ins whose full-source triangles still appear in the references."""
-    openings = [row for row in rows if mesh_bundle.OPENINGS in row]
+    openings = [row for row in rows if any("source_triangles" in record
+                                               for record in mesh_bundle.opening_records(row))]
     candidates = [row for row in rows if row.get("source_triangles") and row["match"] is None]
     if not candidates:
         return openings
@@ -192,6 +193,8 @@ def placed_copy_cuts(bundle, flat):
             curves = tube if curves is None else joined(curves, tube)
     occluders = _placed_occluders(entries, fixed_occluders(entries, rows), flat)
     openings = tuple(row for row in rows if mesh_bundle.opening_records(row))
+    if getattr(rows, "rims", ()):
+        openings += ({mesh_bundle.OPENINGS: rows.rims},)
     rows = drawn_copies(entries, rows)
     if not rows:
         fine = None if curves is None else CopyCut(curves)

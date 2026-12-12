@@ -1,6 +1,6 @@
 """Select closed, deep pockets and the source triangles behind their cards."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 
 import numpy as np
@@ -9,7 +9,6 @@ from r3d import log
 from r3d.cards.openings.holes import DEPTH, Hole
 from r3d.cards.openings.rims import Rim, hole_rim, wall_rims
 from r3d.ray_query import LAUNCH, STEP, RayQuery, chunks
-from r3d.surface_samples import uniform_barycentric
 
 # Depth in metres beyond which a hit counts toward the pocket's deep share.
 DEEP = 0.4
@@ -36,10 +35,20 @@ class Pocket:
     rim: Rim
     has_glass: bool
     nearest_eye: np.ndarray | None = None
+    front: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=int))
+    outline: np.ndarray | None = None
+
+    def __post_init__(self):
+        if self.outline is None:
+            object.__setattr__(self, "outline", self.rim.polygons[0])
+
+    @property
+    def loops(self):
+        return (self.outline, *self.rim.polygons[1:])
 
     @cached_property
     def box(self):
-        uv = self.rim.polygons[0]
+        uv = self.outline
         return np.concatenate((uv.min(axis=0), uv.max(axis=0)))
 
 
@@ -136,7 +145,7 @@ def unowned_rows(pocket, units, points):
     from shapely import Polygon, convex_hull, covers, multipoints, prepare
 
     plane = pocket.hole.plane
-    outer, *islands = pocket.rim.polygons
+    outer, *islands = pocket.loops
     rim = Polygon(outer, islands)
     prepare(rim)
     unowned = []
@@ -146,51 +155,6 @@ def unowned_rows(pocket, units, points):
                 or not covers(rim, convex_hull(multipoints(plane.uv(corners)))).all()):
             unowned.append(unit)
     return np.concatenate(unowned) if unowned else np.empty(0, dtype=int)
-
-
-def paying_cards(src, detected, source, eyes, seed):
-    """Remove unprofitable cards until every remaining card pays for its own distinct faces."""
-    from r3d.cards.openings.emit import rim_mesh
-
-    active = list(enumerate(detected))
-    meshes = [rim_mesh(pocket) for pocket in detected]
-    all_rows = np.unique(np.concatenate([pocket.tris for pocket in detected]))
-    corners = src.p[src.tri_v[all_rows]]
-    weights = uniform_barycentric(np.random.default_rng(seed), (len(corners), COVERAGE_SAMPLES))
-    samples = np.einsum("tsv,tvc->tsc", weights, corners)
-    traced = np.zeros(2, dtype=np.int64)
-    round_index = 0
-    while active:
-        round_index += 1
-        indices, candidates = zip(*active)
-        cards = [meshes[index] for index in indices]
-        rows = np.unique(np.concatenate([pocket.tris for pocket in candidates]))
-        covered = np.zeros(len(src.tri_v), dtype=bool)
-        covered[rows], reached = verify_coverage(source, card_query(cards), eyes, rows,
-                                                samples[np.searchsorted(all_rows, rows)])
-        rays = len(eyes) * len(rows) * COVERAGE_SAMPLES
-        traced += (rays, reached)
-        log(f"openings coverage round {round_index}: {len(eyes)} eyes, {len(rows) * COVERAGE_SAMPLES} samples, "
-            f"{rays} source rays and {reached} card rays traced")
-        freed = np.zeros(len(src.tri_v), dtype=bool)
-        survivors, kept, kept_meshes = [], [], []
-        for (index, pocket), mesh in zip(active, cards, strict=True):
-            tris = pocket.tris[covered[pocket.tris] & ~freed[pocket.tris]]
-            cost = len(mesh[2])
-            pays = len(tris) > cost
-            log(f"openings pocket {index}: {len(pocket.tris)} prism triangles, {len(tris)} freed, "
-                f"{cost} card triangles, {'kept' if pays else 'dropped'}")
-            if pays:
-                survivors.append((index, pocket))
-                kept.append((index, replace(pocket, tris=tris)))
-                kept_meshes.append(mesh)
-                freed[tris] = True
-        log(f"openings round {round_index}: {len(kept)} of {len(active)} cards kept, "
-            f"{len(rows)} prism triangles, {freed.sum()} freed, {sum(len(mesh[2]) for mesh in kept_meshes)} card triangles")
-        if len(survivors) == len(active) or not survivors:
-            log(f"openings coverage total: {traced[0]} source rays and {traced[1]} card rays traced")
-            return kept, kept_meshes, freed
-        active = survivors
 
 
 def verify_coverage(source, cards, eyes, rows, samples):

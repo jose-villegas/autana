@@ -21,8 +21,8 @@ def rim_mesh(pocket):
     """Inward axes give counterclockwise UV triangles inward normals."""
     from shapely import Polygon, constrained_delaunay_triangles
 
-    uv = np.concatenate(pocket.rim.polygons)
-    outer, *holes = pocket.rim.polygons
+    uv = np.concatenate(pocket.loops)
+    outer, *holes = pocket.loops
     by_uv = {tuple(point): index for index, point in enumerate(uv)}
     triangles = []
     for triangle in constrained_delaunay_triangles(Polygon(outer, holes)).geoms:
@@ -42,7 +42,7 @@ def rim_mesh(pocket):
 def opening_shape(pockets, captures, meshes, *, tonemap_white):
     """Put all cards in one shape, with one INDEX4 palette per page."""
     rgb = [to_srgb8(image, tonemap_white) for image in captures]
-    inside = [rim_mask(pocket.rim.polygons, *image.shape[:2][::-1]) for pocket, image in zip(pockets, rgb, strict=True)]
+    inside = [rim_mask(pocket.loops, *image.shape[:2][::-1]) for pocket, image in zip(pockets, rgb, strict=True)]
     means = [np.rint(image[mask].mean(axis=0) if mask.any() else image.mean(axis=(0, 1))).astype(int)
              for image, mask in zip(rgb, inside, strict=True)]
     # The shelf packer's size ordering keeps the page count fixed when equal-sized cards are grouped by colour.

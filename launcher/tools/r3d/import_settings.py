@@ -311,7 +311,15 @@ def load_geometry(table, steps):
     steps.openings = None
     if "openings" in table:
         where = "geometry.openings"
-        steps.openings = load_fields(table["openings"], {"metre": number}, where)
+        values = table["openings"]
+        check_keys(values, ("metre",), where, optional=("choice", "surround"))
+        steps.openings = SimpleNamespace(metre=number(values["metre"], f"{where}.metre"))
+        if "choice" in values:
+            if values["choice"] not in ("auto", "fit", "card"):
+                raise SettingsError(f"{where}.choice must be auto, fit or card")
+            steps.openings.choice = values["choice"]
+        if "surround" in values:
+            steps.openings.surround = boolean(values["surround"], f"{where}.surround")
         if steps.openings.metre <= 0:
             raise SettingsError(f"{where}.metre must be positive")
     if "thin" in table:

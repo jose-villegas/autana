@@ -55,7 +55,7 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     command = ["--scene", str(scene_path), "--start", str(start),
                "--hidden-cards", json.dumps(hidden_cards(bundle_entries, copies))]
     excluded = sorted({triangle for row in copies for record in mesh_bundle.opening_records(row) or (row,)
-                       for triangle in record.get("source_triangles", ())})
+                       for key in ("source_triangles", "front_triangles") for triangle in record.get(key, ())})
     if excluded:
         command += ["--exclude-source-triangles", json.dumps(excluded)]
     sets = fit_sets()
@@ -70,8 +70,9 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
                 "--object", job.object.name, "--surface-weight", str(recipe.surface_weight),
                 "--surface-margin", str(recipe.surface_margin)]
     drawn_rows = drawn_copies(bundle_entries, copies)
-    if drawn_rows or fixed_occluders(bundle_entries, copies) or any(kind == curve_asset.TYPE and curve_asset.HEADER.unpack_from(data)[0]
-                         for _name, kind, data in bundle_entries):
+    curves = any(kind == curve_asset.TYPE and curve_asset.HEADER.unpack_from(data)[0]
+                 for _name, kind, data in bundle_entries)
+    if getattr(copies, "rims", ()) or drawn_rows or fixed_occluders(bundle_entries, copies) or curves:
         # Each fit checks its copies and curves in its own held-out views.
         command += ["--copies", str(bundle), "--copy-poses", str(inputs / sets.held_out[0][0]),
                     "--front-weight", str(FRONT_WEIGHT), "--depth-weight", str(DEPTH_WEIGHT)]
