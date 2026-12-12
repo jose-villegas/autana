@@ -47,7 +47,7 @@ entry.
 | `mesh_import.py --out DIR` | bakes a mesh and writes `<name>.bundle`, including its sibling entries and manifest, into DIR (a scratch bake) |
 | `build_pack.py -o DIR [--image FILE]` | writes `DIR/<pack>.apak` for each root in `launcher/main` and its selected demo folders, and with `--image` the partition image |
 | `build_pack.py --pack-of ID` | prints the pack that holds mesh `ID` |
-| `build_pack.py --formats` | prints, as JSON, every entry format the packs are written in and its version, each read from its reader's header by the writer's `VERSIONS`; a tool reading packs holds a checkout's against its own |
+| `build_pack.py --formats` | prints, as JSON, every versioned entry format the packs are written in and its version, each read from its reader's header by the writer's `VERSIONS`; a tool reading packs holds a checkout's against its own. An unversioned format (LMSH) is not covered |
 | `build_pack.py [--bake-cache DIR] [--offline]` | takes every mesh from the bake cache by `launcher/bakes.lock` |
 | `build_pack.py --skip-unlocked FILE` | leaves out each pack whose bakes only lack their lock rows and names it in FILE; any other missing bake still fails |
 | `bake/bake.py list\|check\|fetch` | the bakes the packs need, each keyed on what makes it, and the lock of their bytes |

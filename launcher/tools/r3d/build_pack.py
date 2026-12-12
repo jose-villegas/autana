@@ -41,10 +41,11 @@ it. What the cache lacks is downloaded, so a cold cache needs the network once;
 each; --skip-unlocked FILE instead leaves out a pack whose bakes only lack
 their lock rows, writing its name to FILE. The lock is this repository's: a
 mesh of a scene outside it is the file beside it.
---formats prints, as JSON, every entry format this tool writes and its
-version: each writer it loads names them in its VERSIONS, read from the
+--formats prints, as JSON, every versioned entry format this tool writes and
+its version: each writer it loads names them in its VERSIONS, read from the
 reader's header (build/c_header.py read_versions), so a reader can tell
-whether this checkout writes the packs it reads. --pack-of prints the pack
+whether this checkout writes the packs it reads. An unversioned format (LMSH,
+whose VERSIONS is empty) is not covered. --pack-of prints the pack
 that holds entry ID. Run from the repository
 root; standard library only, and no mesh or sound is baked. Packs are build
 products, never committed.
@@ -545,8 +546,9 @@ def list_reads(paths, folder):
 
 
 def written_formats():
-    """{define: version} of every entry format this tool writes: each loaded
-    writer's VERSIONS (build/c_header.py read_versions)."""
+    """{define: version} of every versioned entry format this tool writes: each
+    loaded writer's VERSIONS (build/c_header.py read_versions). Exact in a fresh
+    run of this script, which loads every writer at the top."""
     formats = {}
     for module in list(sys.modules.values()):
         where = getattr(module, "__file__", None)
@@ -566,7 +568,7 @@ def main(argv=None):
     parser.add_argument("--host-provenance", action="store_true", help="record input digests for host id captures")
     parser.add_argument("--pack-of", metavar="ID", help="print the pack that holds entry ID and write nothing")
     parser.add_argument("--formats", action="store_true",
-                        help="print every entry format written and its version, as JSON, and write nothing")
+                        help="print every versioned entry format written and its version, as JSON, and write nothing")
     parser.add_argument("--bake-cache", metavar="DIR", help="the bake cache; the user cache when omitted")
     parser.add_argument("--offline", action="store_true", help="never download a bake the cache lacks")
     parser.add_argument("--max-influences", type=int, choices=skin_asset.INFLUENCES, default=skin_asset.DEFAULT_INFLUENCES,

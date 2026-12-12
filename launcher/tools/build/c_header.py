@@ -50,6 +50,5 @@ def read_defines(header, prefix, names):
 
 
 def read_versions(header, *names):
-    """{name: version} of each format version `header` defines, in order: a pack
-    writer's VERSIONS, the formats it writes (build_pack.py --formats)."""
+    """{name: value} of each of `names` that `header` defines, in order."""
     return {name: read_define(header, name) for name in names}
