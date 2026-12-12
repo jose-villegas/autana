@@ -182,6 +182,45 @@ jobs:
         with mock.patch.object(local_gates, 'affected_jobs', return_value={}):
             self.assertEqual(local_gates.run(root, root / 'logs'), 0)
 
+    def test_runner_temp_is_removed_after_the_run(self):
+        root = self.fixture("""on: [pull_request]
+jobs:
+  check:
+    steps:
+      - run: head -c 1024 /dev/zero > "$RUNNER_TEMP/scratch"
+""")
+        out = root / 'logs'
+        with mock.patch.object(local_gates, 'affected_jobs', return_value={}):
+            self.assertEqual(local_gates.run(root, out), 0)
+        self.assertEqual([path for path in out.iterdir() if path.is_dir()], [])
+        self.assertTrue(list(out.glob('*.log')))
+
+    def test_runner_temp_read_only_file_is_removed(self):
+        root = self.fixture("""on: [pull_request]
+jobs:
+  check:
+    steps:
+      - run: echo x > "$RUNNER_TEMP/scratch" && chmod a-w "$RUNNER_TEMP/scratch"
+""")
+        out = root / 'logs'
+        with mock.patch.object(local_gates, 'affected_jobs', return_value={}):
+            self.assertEqual(local_gates.run(root, out), 0)
+        self.assertEqual([path for path in out.iterdir() if path.is_dir()], [])
+
+    def test_runner_temp_is_removed_when_the_run_is_interrupted(self):
+        root = self.fixture("""on: [pull_request]
+jobs:
+  check:
+    steps:
+      - run: true
+""")
+        out = root / 'logs'
+        with mock.patch.object(local_gates, 'affected_jobs', return_value={}), \
+                mock.patch.object(local_gates, 'shell_command', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                local_gates.run(root, out)
+        self.assertEqual([path for path in out.iterdir() if path.is_dir()], [])
+
     def test_working_tree_inputs_and_credentials(self):
         root = self.fixture("""on: [pull_request]
 jobs:
