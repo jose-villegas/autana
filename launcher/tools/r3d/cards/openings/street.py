@@ -1,4 +1,4 @@
-"""Find outdoor probe eyes for sizing cards outside a camera path."""
+"""Find outdoor camera-region probes for opening coverage and texel sizing."""
 
 import numpy as np
 

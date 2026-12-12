@@ -13,8 +13,6 @@ from r3d.reference_render import shade_rays
 
 # The cap budgets 189k captured texels across 69 openings on the measured facade.
 MAX_TEXELS = 96
-# Sample the path at the display frame interval.
-PATH_STEP_MS = 16
 
 
 def texel_grid(width, height, samples=1):
@@ -25,7 +23,7 @@ def texel_grid(width, height, samples=1):
 
 
 def texel_size(pocket: Pocket, size: tuple[int, int], lens: float) -> float:
-    """One camera pixel at the card from the nearest eye that sees the opening."""
+    """One camera pixel at the card from the nearest probe eye that sees the opening."""
     pitch = np.linalg.norm(pocket.nearest_eye - pocket.centre) / focal_px(*size, lens)
     span = np.ptp(pocket.box.reshape(2, 2), axis=0).max()
     minimum = np.nextafter(span / MAX_TEXELS, np.inf)

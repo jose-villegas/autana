@@ -296,7 +296,7 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
 
 def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units=None):
     """Capture opening cards and return the source-local replacement mask. Units use full-source row indices."""
-    from r3d.cards.openings.capture import PATH_STEP_MS, capture_opaque, texel_size
+    from r3d.cards.openings.capture import capture_opaque, texel_size
     from r3d.cards.openings.emit import opening_shape
     from r3d.cards.openings.holes import wall_holes
     from r3d.cards.openings.pockets import paying_cards, pockets, unowned_rows
@@ -304,8 +304,6 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     from r3d.cards.openings.walls import wall_planes
     from r3d.mesh_source import camera_filter
     from r3d.objects.instances import Instance
-    from r3d.import_settings import flight_camera
-    from r3d.poses import path_poses
     from r3d.reference_render import lit_source, reference_variant
 
     camera = getattr(getattr(scene, "camera", None), "component", None)
@@ -339,37 +337,23 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
             return (points - placement.position) @ inverse
 
     size, _, _ = switch_inputs()
-    lens = camera.half_fov_short_tan
-    path = np.empty((0, src.p.shape[-1]))
-    path_camera = flight_camera(scene) if hasattr(scene, "objects") else None
-    if path_camera is not None:
-        _, _, lens, _, poses = path_poses(path_camera, size, PATH_STEP_MS)
-        path = np.asarray(poses)[:, :src.p.shape[-1]]
-        if local_eyes is not None:
-            path = local_eyes(path)
     normals, _ = face_normals(src.p, src.tri_v)
-    street = street_eyes(query, normals, holes, camera, local_eyes=local_eyes)
-    eyes = np.concatenate((path, street))
-    centre = np.asarray(camera.region).mean(axis=0, keepdims=True)
-    fallback = local_eyes(centre) if local_eyes is not None else centre
-    openings, meshes, replaced = paying_cards(src, detected, query, eyes if len(eyes) else fallback,
-                                             job.settings.seed)
+    eyes = street_eyes(query, normals, holes, camera, local_eyes=local_eyes)
+    if not len(eyes):
+        centre = np.asarray(camera.region).mean(axis=0, keepdims=True)
+        eyes = local_eyes(centre) if local_eyes is not None else centre
+    openings, meshes, replaced = paying_cards(src, detected, query, eyes, job.settings.seed)
     if not openings:
         return [], replaced
 
     captured, texels, records = [], [], []
     for _, pocket in openings:
-        eye = nearest_opening_eye(pocket, path, query)
-        sizing_lens = lens
+        eye = nearest_opening_eye(pocket, eyes, query)
         if eye is None:
-            eye = nearest_opening_eye(pocket, street, query)
-            sizing_lens = camera.half_fov_short_tan
-            if eye is None:
-                candidates = street if len(street) else fallback
-                eye = candidates[np.argmin(np.linalg.norm(candidates - pocket.centre, axis=1))]
+            eye = eyes[np.argmin(np.linalg.norm(eyes - pocket.centre, axis=1))]
         pocket = replace(pocket, nearest_eye=eye)
         captured.append(pocket)
-        texels.append(texel_size(pocket, size, sizing_lens))
+        texels.append(texel_size(pocket, size, camera.half_fov_short_tan))
         records.append({
             mesh_bundle.OPENING_RIM: dict(polygons=[loop.tolist() for loop in pocket.rim.polygons],
                                          points=pocket.rim.points.tolist()),

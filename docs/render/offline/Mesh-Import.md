@@ -335,6 +335,9 @@ requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 7
 `metre` is the positive number of source units per metre. The setting requires a baked mesh
 renderer and a scene camera region. Alpha masking and alpha cards are optional.
 
+Coverage and texel sizing use outdoor probes in the camera region, falling back
+to its centre if none qualify. The camera path is for evaluation only.
+
 Opening detection uses the triangles left after any alpha-card replacements.
 Replaced faces stay in the light bake and camera references.
 
@@ -355,9 +358,9 @@ An opening card stores a flat picture from rays traced during the bake.
 | | |
 |---|---|
 | Plane | The card sits at the median depth of alpha-dropped glass, or at the median rim depth when there is no glass. |
-| Freeing | The coverage test frees a prism triangle when surviving cards block every ray from the camera-path and street eyes that reaches a sample on it. An opening keeps its card, rim locks and record only when it frees more triangles than the card draws. |
+| Freeing | The coverage test frees a prism triangle when surviving cards block every ray from the probe eyes that reaches a sample on it. An opening keeps its card, rim locks and record only when it frees more triangles than the card draws. |
 | Capture | Orthographic rays average shaded hits on every surface, filling misses with the picture's mean hit colour. |
-| Texel size | The nearest clear camera-path eye sets one pixel per texel, with a street-eye fallback and the bounds in `capture.py`. |
+| Texel size | One camera pixel per texel at the nearest probe with a clear ray into the rim, clamped to the bounds in `capture.py`. If no ray is clear, the nearest probe sets the size. |
 | Pages | The cards share mip-padded INDEX4 pages, each with a single palette. |
 | Rim | The opaque mesh follows the wall's frontal outline and any islands, with supporting wall vertices pinned through simplification, fitting and LOD. |
 

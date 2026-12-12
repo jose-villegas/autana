@@ -171,8 +171,6 @@ class PipelineTests(unittest.TestCase):
 
     @contextmanager
     def regression_fixture(self):
-        from r3d.poses import path_poses
-
         scene = self.scene()
         job, = scene.renderers
         generator = runpy.run_path(str(job.settings.source["path"].with_name("wall_fixture.py")))
@@ -180,12 +178,7 @@ class PipelineTests(unittest.TestCase):
         extent = (1., .4, .4)
         scene.region = scene.camera.component.region = (rear_eye - extent, rear_eye + extent)
 
-        def path_with_rear_eye(*args):
-            width, height, lens, near, poses = path_poses(*args)
-            return width, height, lens, near, [*poses, np.r_[rear_eye, 0., 0., 1.]]
-
-        with (tempfile.TemporaryDirectory() as directory,
-              patch("r3d.poses.path_poses", side_effect=path_with_rear_eye)):
+        with tempfile.TemporaryDirectory() as directory:
             job.settings.source["path"] = pathlib.Path(directory) / "facade.obj"
             generator["generate"](job.settings.source["path"], regressions=True)
             yield scene, job, rear_eye
@@ -260,10 +253,33 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(np.intersect1d(rear, freed).size, "visible back-face triangles were freed")
 
     @needs_llvm
+    def test_openings_ignore_camera_path(self):
+        from r3d import import_settings, mesh_bundle, mesh_import
+
+        scene = self.scene()
+        job, = scene.renderers
+        camera = scene.camera.component
+        self.assertIsNotNone(camera.path)
+        panel = (112, 92)
+        bundles = []
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(mesh_import, "switch_inputs", return_value=(panel, 1., 1.)),
+              patch.object(import_settings, "flight_camera", wraps=import_settings.flight_camera) as flight,
+              patch("r3d.poses.path_poses") as sample):
+            folder = pathlib.Path(directory)
+            for eye in (scene.camera.position, np.mean(camera.region, axis=0)):
+                sample.return_value = (*panel, camera.half_fov_short_tan, camera.near_z, [np.r_[eye, 0., 0., -1.]])
+                geometry = mesh_import.bake_geometry(job, scene, carve=True)
+                mesh_import.write_baked(job, scene, folder, job.asset_name, geometry)
+                bundles.append(mesh_bundle.start_file(job, folder).read_bytes())
+        with self.subTest("path reads"):
+            self.assertEqual((flight.call_count, sample.call_count), (0, 0))
+        with self.subTest("moving the path"):
+            self.assertTrue(bundles[0] == bundles[1], "the camera path changed the opening bundle")
+
+    @needs_llvm
     def test_opaque_opening_pipeline(self):
         from r3d import mesh_bundle, mesh_import
-        from r3d.cards.openings import capture as opening_capture
-        from r3d.poses import focal_px, path_poses
         from r3d.texture import texture_asset
 
         scene = self.scene()
@@ -275,16 +291,8 @@ class PipelineTests(unittest.TestCase):
               patch.object(mesh_import, "switch_inputs", return_value=(panel, 1., 1.))):
             geometry = mesh_import.bake_geometry(job, scene, carve=True)
         self.assertEqual(len(captured), 3)
-        camera = scene.camera.component
-        _, _, lens, _, poses = path_poses(camera, panel, opening_capture.PATH_STEP_MS)
-        pocket, pixel, image = min(captured, key=lambda row: abs(row[0].box[0] + row[0].box[2] - 12))
+        pocket, _, _ = next(row for row in captured if row[0].has_glass)
         plane = pocket.hole.plane
-        u, v = pocket.box.reshape(2, 2).mean(axis=0)
-        centre = u * plane.u + v * plane.v + (plane.d0 - pocket.card_depth) * plane.n
-        expected = min(np.linalg.norm(pose[:3] - centre) for pose in poses) / focal_px(*panel, lens)
-        self.assertAlmostEqual(pixel, expected, msg="the path's nearest approach must set texel size")
-        span = np.ptp(pocket.box.reshape(2, 2), axis=0)
-        np.testing.assert_array_equal(image.shape[:2][::-1], np.ceil(span / expected))
         glass = source.tri_o == source.object_names.index("W1_glass")
         self.assertAlmostEqual(pocket.card_depth, np.median(plane.depth(source.p[source.tri_v[glass]])))
         kept = {geometry.src.object_names[index] for index in geometry.src.tri_o}
@@ -311,16 +319,30 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(pages), 1, "the openings must share a texture page")
         self.assertEqual(texture_asset.decode(pages[0]).format, texture_asset.INDEX4)
 
+    @needs_llvm
+    def test_opening_texel_size_follows_nearest_probe(self):
+        from r3d import mesh_import
+        from r3d.poses import focal_px
+
+        scene = self.scene()
+        job, = scene.renderers
+        camera = scene.camera.component
+        panel = (112, 92)
         eye = np.asarray(scene.camera.position)
-        with (patch("r3d.import_settings.flight_camera", return_value=None),
-              patch("r3d.cards.openings.street.street_eyes", return_value=eye[None]),
+        probes = np.array([eye + [0., 0., 1.], eye])
+        closer = eye * [1., 1., .5]
+        path = (*panel, camera.half_fov_short_tan, camera.near_z, [np.r_[closer, 0., 0., -1.]])
+        with (patch("r3d.poses.path_poses", return_value=path),
+              patch("r3d.cards.openings.street.street_eyes", return_value=probes),
               record_captures() as captured,
               patch.object(mesh_import, "switch_inputs", return_value=(panel, 1., 1.))):
             mesh_import.bake_geometry(job, scene, carve=True)
+        self.assertTrue(captured)
         for pocket, pixel, image in captured:
             expected = np.linalg.norm(eye - pocket.centre) / focal_px(*panel, camera.half_fov_short_tan)
-            self.assertAlmostEqual(pixel, expected, msg="the street eye must size an opening without a path")
-            self.assertEqual(max(image.shape[:2]), np.ceil(np.ptp(pocket.box.reshape(2, 2), axis=0).max() / expected))
+            self.assertAlmostEqual(pixel, expected, msg="the nearest probe must size the opening")
+            span = np.ptp(pocket.box.reshape(2, 2), axis=0)
+            np.testing.assert_array_equal(image.shape[:2][::-1], np.ceil(span / expected))
 
     @needs_llvm
     def test_registration_head_on(self):
@@ -364,9 +386,11 @@ class PipelineTests(unittest.TestCase):
                     registration(self, pocket, dict(positions=box, tris=QUAD_TRIANGLES), source, pixel)
                 print(f"bounding quad rejected: {red.exception}")
 
-            eye = centre + np.linalg.norm(pocket.nearest_eye - centre) * plane.n
             panel = (896, 736)
             lens = scene.camera.component.half_fov_short_tan
+            # Keep the whole rim in frame so a one-texel inset is visible even for a nearby probe.
+            half_span = (hi - lo).max() / 2
+            eye = centre + (half_span + pixel) / lens * plane.n
             origins, directions = camera_rays(*panel, lens, eye, -plane.n, 1)
             from r3d.cards.openings.rims import polygon
 
