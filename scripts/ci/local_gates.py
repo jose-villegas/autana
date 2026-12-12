@@ -460,7 +460,6 @@ def run_steps(root, out, scratch, base, tiers):
         reference = ''
     if not reference.startswith('refs/remotes/'):
         raise ValueError('--base takes a branch such as origin/main')
-    out.mkdir(parents=True, exist_ok=True)
     ctx = context(root, reference)
     decisions = affected_jobs(root, base)
     counts = dict(ok=0, failed=0, skipped=0, not_run=0)
