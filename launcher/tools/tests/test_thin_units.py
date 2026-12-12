@@ -15,6 +15,7 @@ from PIL import Image
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import mesh_import
 from r3d.cards import CARD_MAX_SIDE, CARD_SPILL_MAX, decide, emit
+from r3d.cards.units import UNIT_BARS_MIN, find_units
 from r3d.import_settings import SettingsError, albedo_jobs
 from r3d.light import triangle_mask
 from r3d.mesh_source import load_source
@@ -24,6 +25,7 @@ from r3d.views.probes import FACE_LENS, ProbeViews
 from tests import soup
 from tests.r3d_env import needs_llvm
 from tests.test_cards import card_settings, leaf_import
+from tests.test_thin_curves import cylinder
 
 
 BAR_COUNT = 12
@@ -31,6 +33,9 @@ BAR_PITCH = 6.
 BAR_WIDTH = 2.4
 BAR_HEIGHT = 30.
 BAR_DEPTH = 0.15
+PICKET_COUNT = 8
+PICKET_SIZE = (25.5, 124.7, 5.6)
+ORNAMENT_SIZE = (15.8, 16.6, 3.5)
 RAIL_GAP = 0.2
 STRIPE_TEXELS = 16
 STRIPE_KEPT = 6
@@ -38,27 +43,79 @@ PROBE_DISTANCE = 112.
 DITHER_TOLERANCE = 1 / 16
 
 
-def railing(*, end_clearance=0.):
+def railing(*, end_clearance=0., count=BAR_COUNT, pitch=BAR_PITCH, size=(BAR_WIDTH, BAR_HEIGHT, BAR_DEPTH)):
+    width, height, depth = size
     parts = []
-    for i in range(BAR_COUNT):
-        part = soup.box((BAR_WIDTH, BAR_HEIGHT, BAR_DEPTH))
-        part.apply_translation(((i + 0.5 - BAR_COUNT / 2) * BAR_PITCH - end_clearance / 2, 0, 0))
+    for i in range(count):
+        part = soup.box(size)
+        part.apply_translation(((i + 0.5 - count / 2) * pitch - end_clearance / 2, 0, 0))
         parts.append(part)
     for sign in (-1, 1):
-        rail = soup.box((BAR_COUNT * BAR_PITCH + end_clearance, BAR_WIDTH, BAR_DEPTH))
-        rail.apply_translation((0, sign * (BAR_HEIGHT / 2 + BAR_WIDTH / 2 + RAIL_GAP), 0))
+        rail = soup.box((count * pitch + end_clearance, width, depth))
+        rail.apply_translation((0, sign * (height / 2 + width / 2 + RAIL_GAP), 0))
         parts.append(rail)
     return soup.concatenate(parts)
 
 
 def find_parts(shape, *, dropped=False):
-    from r3d.cards.units import find_units
-
     count = len(shape.faces)
     return find_units(shape.vertices, shape.faces, np.zeros(count, int), np.full(count, dropped))
 
 
 class ThinUnitTests(unittest.TestCase):
+    def test_planar_pickets_share_one_unit_with_both_rails(self):
+        mesh = railing(count=PICKET_COUNT, pitch=2 * PICKET_SIZE[0], size=PICKET_SIZE)
+        groups = find_parts(mesh)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual((groups[0].bars, groups[0].planar), (0, PICKET_COUNT))
+        np.testing.assert_array_equal(groups[0].triangles, np.arange(len(mesh.faces)))
+        source = SimpleNamespace(tri_m=np.zeros(len(mesh.faces), int))
+        self.assertTrue(decide.barred_triangles(source, groups).all())
+
+    def test_bars_and_pickets_share_the_row_minimum(self):
+        parts = []
+        for i in range(UNIT_BARS_MIN):
+            part = soup.box(PICKET_SIZE if i else (BAR_WIDTH, PICKET_SIZE[1], BAR_DEPTH))
+            part.apply_translation((i * 2 * PICKET_SIZE[0], 0, 0))
+            parts.append(part)
+        unit, = find_parts(soup.concatenate(parts))
+        self.assertEqual((unit.bars, unit.planar), (1, UNIT_BARS_MIN - 1))
+
+    def test_round_bars_keep_their_count(self):
+        vertices, faces = cylinder()
+        parts = [soup.Soup(vertices + [i * BAR_PITCH, 0, 0], faces) for i in range(BAR_COUNT)]
+        unit, = find_parts(soup.concatenate(parts))
+        self.assertEqual(unit.bars, BAR_COUNT)
+        self.assertEqual(unit.planar, 0)
+
+    def test_flat_ornaments_need_a_coplanar_row(self):
+        parts = []
+        for i in range(UNIT_BARS_MIN):
+            part = soup.box(ORNAMENT_SIZE)
+            part.apply_translation((i * (ORNAMENT_SIZE[0] + BAR_PITCH), 0, 0))
+            parts.append(part)
+        parts[-1].apply_translation((0, 0, ORNAMENT_SIZE[1]))
+        self.assertEqual(find_parts(soup.concatenate(parts)), [])
+        parts[-1].apply_translation((0, 0, -ORNAMENT_SIZE[1]))
+        self.assertEqual(len(find_parts(soup.concatenate(parts))), 1)
+
+    def test_parallel_pickets_in_separate_planes_do_not_make_a_row(self):
+        parts = []
+        for i in range(PICKET_COUNT):
+            part = soup.box(PICKET_SIZE)
+            part.apply_translation((0, 0, i * 2 * PICKET_SIZE[0]))
+            parts.append(part)
+        self.assertEqual(len(find_parts(soup.concatenate(parts))), 0)
+
+    def test_cards_log_each_unit_once_before_matching(self):
+        settings, _ = self.source_fixture(masked=True, offsets=(0., 2 * BAR_COUNT * BAR_PITCH))
+        settings.cards.never = ['leaf']
+        source = load_source(settings)
+        with contextlib.redirect_stderr(io.StringIO()) as capture:
+            decide.carded(source, settings, {}, lambda _: (None, dict(triangles=0)))
+        for ordinal in range(2):
+            self.assertEqual(capture.getvalue().count(f'unit leaf_object[{ordinal}]: bars=0 planar=0'), 1)
+
     def test_finds_railing_with_both_rails(self):
         mesh = railing()
         groups = find_parts(mesh)

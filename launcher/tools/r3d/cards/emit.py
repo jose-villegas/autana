@@ -72,7 +72,7 @@ def unit_epsilon(unit, pixel):
 def unit_texel(unit, pixel):
     """Bound cutout expansion by half a probe sample spacing, subject to the page size."""
     page_floor = 2 * np.linalg.norm(unit.extents) / PAGE_MASK_SIDE
-    if not unit.bars:
+    if not unit.is_row:
         samples, _ = silhouette_rule(True)
         # A hit at the first subsample fills the remaining 2*samples - 1 half-steps of the texel.
         return max(page_floor, pixel / (2 * samples - 1))

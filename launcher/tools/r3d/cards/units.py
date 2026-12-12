@@ -1,4 +1,4 @@
-"""Find card-sized rows of slender parts and connected parts removed by the alpha mask."""
+"""Find rows of bars and thin panels, and connected parts removed by the alpha mask."""
 
 from dataclasses import dataclass
 
@@ -7,13 +7,15 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial.distance import cdist
 
-from r3d.geometry import grouped_indices, object_groups, principal_frame, weld_map
+from r3d.geometry import WELD_TOLERANCE, grouped_indices, object_groups, principal_frame, weld_map
 
 # A bar must be at least this many times as long as it is wide.
 UNIT_SLENDERNESS = 6.
+# A quarter-width depth admits broad pickets while leaving round stock to the bar test.
+UNIT_DEPTH_RATIO_MAX = 0.25
 # Minimum absolute cosine between bar or row directions.
 UNIT_PARALLEL_COS = 0.95
-# Fewest parallel bars that make up a row.
+# Fewest parallel parts that make up a row.
 UNIT_BARS_MIN = 4
 # Maximum centre separation as a multiple of the longer bar.
 UNIT_BAR_REACH = 2.
@@ -31,13 +33,18 @@ class ThinUnit:
     extents: np.ndarray
     bars: int
     bar_width: float | None = None
+    planar: int = 0
+
+    @property
+    def is_row(self):
+        return self.bars + self.planar > 0
 
 
-def box_unit(rows, points, axes, bars, width=None):
+def box_unit(rows, points, axes, bars, width=None, planar=0):
     origin = points.mean(axis=0)
     local = (points - origin) @ axes
     lo, hi = local.min(axis=0), local.max(axis=0)
-    return ThinUnit(np.sort(rows), origin + ((hi + lo) / 2) @ axes.T, axes, (hi - lo) / 2, bars, width)
+    return ThinUnit(np.sort(rows), origin + ((hi + lo) / 2) @ axes.T, axes, (hi - lo) / 2, bars, width, planar)
 
 
 def bar_rows(centres, directions, lengths):
@@ -61,36 +68,47 @@ def bar_rows(centres, directions, lengths):
 
 
 def planar_rows(part_rows, points):
-    """Group slender parts into rows and reserve their bars before attaching rails."""
-    bars, frames = [], []
+    """Reserve rows of parallel bars and thin panels before attaching rails."""
+    candidates, frames = [], []
     for index, (rows, vertices) in enumerate(zip(part_rows, points)):
         if len(rows) < UNIT_BAR_TRIANGLES_MIN:
             continue
         centre, axes, local = principal_frame(vertices)
-        width, length = np.ptp(local, axis=0)[-2:]
-        if length > 0 and length >= UNIT_SLENDERNESS * width:
-            bars.append(index)
-            frames.append((centre, axes[:, -1], width, length))
-    if len(bars) < UNIT_BARS_MIN:
+        depth, width, length = np.ptp(local, axis=0)
+        slender = length > 0 and length >= UNIT_SLENDERNESS * width
+        if slender or (width > 0 and depth <= UNIT_DEPTH_RATIO_MAX * width):
+            candidates.append(index)
+            frames.append((centre, axes[:, -1], axes[:, 0], depth, width, length, slender))
+    if len(candidates) < UNIT_BARS_MIN:
         return []
-    centres, along, widths, lengths = map(np.asarray, zip(*frames))
+    centres, along, normals, depths, widths, lengths, slender = map(np.asarray, zip(*frames))
     groups, across, spacings = bar_rows(centres, along, lengths)
     cores = []
     for members in groups:
         if len(members) < UNIT_BARS_MIN:
             continue
-        parts = [bars[i] for i in members]
+        bar = along[members[0]]
+        row = across[members[0]]
+        normal = np.cross(row, bar)
+        planar = members[~slender[members]]
+        if len(planar):
+            # Tangents to a dome can have coplanar centres without sharing a plane through the row.
+            offsets = centres[planar] - centres[members].mean(axis=0)
+            distance = np.abs(np.sum(offsets * normals[planar], axis=1))
+            if (np.any(distance > depths[planar] / 2 + WELD_TOLERANCE)
+                    or np.any(np.abs(normals[planar] @ normal) <= UNIT_PARALLEL_COS)):
+                continue
+        parts = [candidates[i] for i in members]
         vertices = np.concatenate([points[i] for i in parts])
         _, _, principal = principal_frame(vertices)
         normal_spread, in_plane_spread, _ = np.sort(principal.std(axis=0))
         if normal_spread > UNIT_PLANARITY_MAX * in_plane_spread:
             continue
-        bar = along[members[0]]
-        row = across[members[0]]
-        axes = np.column_stack((row, bar, np.cross(row, bar)))
+        axes = np.column_stack((row, bar, normal))
         width = float(np.median(widths[members]))
         spacing = float(np.median(spacings[members]))
-        core = box_unit(np.concatenate([part_rows[i] for i in parts]), vertices, axes, len(parts), width)
+        bars = len(parts) - len(planar)
+        core = box_unit(np.concatenate([part_rows[i] for i in parts]), vertices, axes, bars, width, len(planar))
         cores.append((parts, core, spacing))
 
     used = {i for parts, _, _ in cores for i in parts}
@@ -103,7 +121,7 @@ def planar_rows(part_rows, points):
             del free[i]
         joined = parts + rails
         out.append(box_unit(np.concatenate([part_rows[i] for i in joined]), np.concatenate([points[i] for i in joined]),
-                            core.axes, core.bars, core.bar_width))
+                            core.axes, core.bars, core.bar_width, core.planar))
     return out
 
 

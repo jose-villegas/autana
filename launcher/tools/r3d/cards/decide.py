@@ -82,7 +82,7 @@ def barred_triangles(src, units):
     """Source rows reserved for barred units before any card passes."""
     reserved = np.zeros(len(src.tri_m), bool)
     for unit in units:
-        if unit.bars:
+        if unit.is_row:
             reserved[unit.triangles] = True
     return reserved
 
@@ -96,7 +96,7 @@ def check_masked_parts(src, settings, scene, units, masked_objects, claimed, *, 
     masked = set(masked_objects)
     represented = masked.intersection(np.unique(src.tri_o[claimed])) if masked else set()
     missing = [copy for copy in unit_copies(src, units)
-               if (copy.unit.bars or copy.owner not in represented)
+               if (copy.unit.is_row or copy.owner not in represented)
                and dropped[copy.unit.triangles].any() and not claimed[copy.unit.triangles].any()]
     if not missing:
         return
@@ -113,7 +113,7 @@ def check_masked_parts(src, settings, scene, units, masked_objects, claimed, *, 
     required, losses = [], {}
     for copy in missing:
         name = src.object_names[copy.owner]
-        if copy.unit.bars:
+        if copy.unit.is_row:
             required.append(f"{name}[{copy.ordinal}]")
         elif copy.owner in masked:
             required.append(name)
@@ -152,7 +152,7 @@ def candidates(src, settings, rules, *, units=None) -> list[CardGroup]:
     if unknown:
         raise SettingsError(f"geometry.cards names materials the source lacks: {', '.join(unknown)}")
     units = source_units(src, settings.alpha_keep) if units is None else units
-    barred = {i: copy for i, copy in enumerate(unit_copies(src, units)) if copy.unit.bars}
+    barred = {i: copy for i, copy in enumerate(unit_copies(src, units)) if copy.unit.is_row}
     owned = barred_triangles(src, units)
     tested = alpha_tested(src.textures)
     out = unit_candidates(src, barred)
@@ -260,7 +260,7 @@ def unit_triangle_cap(unit, budget, source_total):
     cap = len(unit.triangles)
     if budget is not None:
         cap = round(cap * budget / source_total)
-    if not unit.bars:
+    if not unit.is_row:
         cap = min(cap, len(unit.triangles))
     width, height = 2 * unit.extents[:2]
     return max(len(QUAD_TRIANGLES) * side_splits(width) * side_splits(height), cap)
@@ -306,13 +306,16 @@ def carded(src, settings, rules, make, *, budget=None, units=None):
             accepted.append((group, shape, report))
 
     units = source_units(src, settings.alpha_keep) if units is None else units
+    for copy in unit_copies(src, units):
+        log(f"cards: unit {src.object_names[copy.owner]}[{copy.ordinal}]: "
+            f"bars={copy.unit.bars} planar={copy.unit.planar}")
     for group in candidates(src, settings, rules, units=units):
         consider(group)
-    if any(not unit.bars for unit in units):
+    if any(not unit.is_row for unit in units):
         matches = (shape['rule']['match'] for group, shape, _ in accepted if group.unit is None)
         claimed = replaced_triangles(src, matches, units=units)
         fallback = {i: copy for i, copy in enumerate(unit_copies(src, units))
-                    if not copy.unit.bars and not claimed[copy.unit.triangles].any()}
+                    if not copy.unit.is_row and not claimed[copy.unit.triangles].any()}
         for group in unit_candidates(src, fallback):
             consider(group)
     return accepted, {name: material_report(rows) for name, rows in by_material.items()}
