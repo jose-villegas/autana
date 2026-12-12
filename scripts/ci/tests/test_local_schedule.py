@@ -335,6 +335,29 @@ class LocalScheduleTests(unittest.TestCase):
             time.sleep(GRANDCHILD_SECONDS + 1)
             self.assertFalse(outlived.exists(), 'the grandchild outlived the stopped tree')
 
+    def test_wsl_gpu_wait_sees_a_windows_board_lock_without_windows_programs(self):
+        # The WSL runner is a systemd service: starting a Windows program there fails.
+        locks = sys.modules[schedule.LockStore.__module__]
+        with tempfile.TemporaryDirectory() as temp:
+            users = Path(temp)
+            (users / 'Public').mkdir()
+            board_root = users / 'owner' / 'AppData' / 'Local' / 'Temp' / 'autana-device'
+            board = schedule.LockStore(board_root)
+            held = board.acquire('BOARD', 'board-runner', 'suite')
+
+            class ReleasesAfterOnePoll(Clock):
+                def sleep(self, seconds):
+                    super().sleep(seconds)
+                    board.release('BOARD', held['token'])
+            clock = ReleasesAfterOnePoll(1, tzinfo=timezone.utc)
+            no_windows_program = subprocess.CalledProcessError(1, 'powershell.exe')
+            with patch.dict(os.environ, {'_AUTANA_DEVICE_LOCK_ROOT': ''}), \
+                    patch.object(locks, 'is_wsl', return_value=True), \
+                    patch.object(locks, 'WINDOWS_USERS', users, create=True), \
+                    patch.object(locks.subprocess, 'check_output', side_effect=no_windows_program):
+                self.assertTrue(schedule.gpu_ready(clock))
+            self.assertEqual(clock.sleeps, [schedule.QUEUE_POLL_SECONDS])
+
     def test_wait_idle_gives_up_at_its_deadline(self):
         clock = Clock(1)
         until = clock.now() + timedelta(seconds=3 * schedule.QUEUE_POLL_SECONDS)
