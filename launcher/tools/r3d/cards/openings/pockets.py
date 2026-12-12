@@ -8,9 +8,7 @@ import numpy as np
 from r3d import log
 from r3d.cards.openings.holes import DEPTH, Hole
 from r3d.cards.openings.rims import Rim, hole_rim, wall_rims
-from r3d.light import AlphaTest
-from r3d.mesh_source import camera_filter, with_triangles
-from r3d.ray_query import LAUNCH, STEP, STEP_RELATIVE, RayQuery, chunks
+from r3d.ray_query import LAUNCH, STEP, RayQuery, chunks
 from r3d.surface_samples import uniform_barycentric
 
 # Depth in metres beyond which a hit counts toward the pocket's deep share.
@@ -27,9 +25,9 @@ RAYS = 400
 SEED = 1
 # Start inward rays this far in front of the wall, in metres.
 START_OFFSET = 0.02
-# Match the configured camera-region pass when enabled and sample even when general culling is off.
-VISIBILITY_ROUNDS = 160
 COVERAGE_SAMPLES = 3
+
+
 @dataclass(frozen=True)
 class Pocket:
     hole: Hole
@@ -122,45 +120,62 @@ def pockets(src, holes: list[Hole], query: RayQuery, glass=()) -> list[Pocket]:
     return result
 
 
-def card_query(src, keep, meshes):
-    """The retained source and the opaque, double-sided card meshes that can cover it."""
-    points = [src.p]
-    faces = [src.tri_v[keep]]
-    uv = [src.tri_t[keep]]
-    materials = [src.tri_m[keep]]
-    base = len(src.p)
-    material = len(src.textures)
+def card_query(meshes):
+    """Only opaque, double-sided cards can cover a ray that reached its source sample."""
+    points, faces = [], []
+    base = 0
     for positions, _, triangles in meshes:
         points.append(positions)
         faces.append(triangles + base)
-        uv.append(np.zeros_like(triangles))
-        materials.append(np.full(len(triangles), material))
         base += len(positions)
-    combined = with_triangles(src, np.concatenate(faces), np.concatenate(uv), np.concatenate(materials),
-                              p=np.concatenate(points), textures=[*src.textures, None])
-    combined.alpha_test = AlphaTest(combined, src.alpha_test.keep_alpha)
-    return RayQuery(combined.p, combined.tri_v, hit_filter=camera_filter(combined))
+    return RayQuery(np.concatenate(points), np.concatenate(faces))
 
 
-def paying_cards(src, detected, visible):
+def unowned_rows(pocket, units, points):
+    """Full-source rows belonging to units that extend outside the rim or in front of the card."""
+    from shapely import Polygon, convex_hull, covers, multipoints, prepare
+
+    plane = pocket.hole.plane
+    outer, *islands = pocket.rim.polygons
+    rim = Polygon(outer, islands)
+    prepare(rim)
+    unowned = []
+    for unit in units:
+        corners = points[unit]
+        if ((plane.depth(corners) <= pocket.card_depth).any()
+                or not covers(rim, convex_hull(multipoints(plane.uv(corners)))).all()):
+            unowned.append(unit)
+    return np.concatenate(unowned) if unowned else np.empty(0, dtype=int)
+
+
+def paying_cards(src, detected, source, eyes, seed):
     """Remove unprofitable cards until every remaining card pays for its own distinct faces."""
     from r3d.cards.openings.emit import rim_mesh
 
     active = list(enumerate(detected))
     meshes = [rim_mesh(pocket) for pocket in detected]
+    all_rows = np.unique(np.concatenate([pocket.tris for pocket in detected]))
+    corners = src.p[src.tri_v[all_rows]]
+    weights = uniform_barycentric(np.random.default_rng(seed), (len(corners), COVERAGE_SAMPLES))
+    samples = np.einsum("tsv,tvc->tsc", weights, corners)
+    traced = np.zeros(2, dtype=np.int64)
     round_index = 0
     while active:
         round_index += 1
         indices, candidates = zip(*active)
         cards = [meshes[index] for index in indices]
         rows = np.unique(np.concatenate([pocket.tris for pocket in candidates]))
-        query = card_query(src, slice(None), cards)
-        seen = np.zeros(len(src.tri_v), dtype=bool)
-        seen[rows] = visible(rows, query)
+        covered = np.zeros(len(src.tri_v), dtype=bool)
+        covered[rows], reached = verify_coverage(source, card_query(cards), eyes, rows,
+                                                samples[np.searchsorted(all_rows, rows)])
+        rays = len(eyes) * len(rows) * COVERAGE_SAMPLES
+        traced += (rays, reached)
+        log(f"openings coverage round {round_index}: {len(eyes)} eyes, {len(rows) * COVERAGE_SAMPLES} samples, "
+            f"{rays} source rays and {reached} card rays traced")
         freed = np.zeros(len(src.tri_v), dtype=bool)
         survivors, kept, kept_meshes = [], [], []
         for (index, pocket), mesh in zip(active, cards, strict=True):
-            tris = pocket.tris[~seen[pocket.tris] & ~freed[pocket.tris]]
+            tris = pocket.tris[covered[pocket.tris] & ~freed[pocket.tris]]
             cost = len(mesh[2])
             pays = len(tris) > cost
             log(f"openings pocket {index}: {len(pocket.tris)} prism triangles, {len(tris)} freed, "
@@ -173,31 +188,27 @@ def paying_cards(src, detected, visible):
         log(f"openings round {round_index}: {len(kept)} of {len(active)} cards kept, "
             f"{len(rows)} prism triangles, {freed.sum()} freed, {sum(len(mesh[2]) for mesh in kept_meshes)} card triangles")
         if len(survivors) == len(active) or not survivors:
+            log(f"openings coverage total: {traced[0]} source rays and {traced[1]} card rays traced")
             return kept, kept_meshes, freed
         active = survivors
 
 
-def verify_coverage(src, source, output, eyes, openings, seed):
-    """Fail if a ray that hit a freed source face can travel past it in the output."""
-    rng = np.random.default_rng(seed)
-    for index, pocket in openings:
-        corners = src.p[src.tri_v[pocket.tris]]
-        weights = uniform_barycentric(rng, (len(corners), COVERAGE_SAMPLES))
-        samples = np.einsum("tsv,tvc->tsc", weights, corners).reshape(-1, corners.shape[-1])
-        owners = np.repeat(pocket.tris, COVERAGE_SAMPLES)
-        uncovered = 0
-        for start, count in chunks(len(eyes) * len(samples), LAUNCH):
-            eye, sample = np.divmod(np.arange(start, start + count), len(samples))
-            origins = eyes[eye]
-            directions = samples[sample] - origins
-            distance = np.linalg.norm(directions, axis=1)
-            directions /= np.maximum(distance[:, None], STEP)
-            hit, depth, tri = source.first_hits(origins, directions)
-            reached = hit & (tri == owners[sample])
-            if reached.any():
-                target = samples[sample[reached]]
-                limit = depth[reached] + np.maximum(STEP, STEP_RELATIVE * np.abs(target).max(axis=1))
-                blocked = output.blocked(origins[reached], directions[reached], limit)
-                uncovered += np.count_nonzero(~blocked)
-        if uncovered:
-            raise ValueError(f"opening pocket {index}: {uncovered} uncovered rays at {pocket.centre.tolist()}")
+def verify_coverage(source, cards, eyes, rows, samples):
+    """A row is covered if every eye ray reaching one of its samples hits a card first."""
+    samples = samples.reshape(-1, samples.shape[-1])
+    covered = np.ones(len(rows), dtype=bool)
+    traced = 0
+    for start, count in chunks(len(eyes) * len(samples), LAUNCH):
+        eye, sample = np.divmod(np.arange(start, start + count), len(samples))
+        origins = eyes[eye]
+        directions = samples[sample] - origins
+        distance = np.linalg.norm(directions, axis=1)
+        directions /= np.maximum(distance[:, None], STEP)
+        hit, depth, tri = source.first_hits(origins, directions)
+        owner = sample // COVERAGE_SAMPLES
+        reached = hit & (tri == rows[owner])
+        traced += np.count_nonzero(reached)
+        if reached.any():
+            blocked = cards.blocked(origins[reached], directions[reached], depth[reached])
+            covered[owner[reached][~blocked]] = False
+    return covered, traced

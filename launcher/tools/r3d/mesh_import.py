@@ -232,11 +232,10 @@ def fidelity_poses(scene, object_name, frames, dt):
                             number_format=".9g")
 
 
-def visible_triangles(visibility, scene, p, tri_v, double, intersector, seed, unit, **ray_options):
+def visible_triangles(visibility, scene, p, tri_v, double, intersector, seed, unit):
     """Which source triangles the camera can see from its region; `unit` is the loaded source's mean triangle area,
     so dropping faces (cards, masks) changes no other face's tries."""
-    return visible_from_region(p, tri_v, double, intersector, visibility.rounds, seed, *scene.region, unit=unit,
-                               **ray_options)
+    return visible_from_region(p, tri_v, double, intersector, visibility.rounds, seed, *scene.region, unit=unit)
 
 
 def thin_meshes(src, selected, thin, seed):
@@ -295,19 +294,18 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
     return stand_ins
 
 
-def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, visibility_unit):
-    """Capture opening cards and return their shapes and source-local replacement mask."""
-    from r3d.cards.openings.capture import PATH_STEP_MS, capture, texel_size
+def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units=None):
+    """Capture opening cards and return the source-local replacement mask. Units use full-source row indices."""
+    from r3d.cards.openings.capture import PATH_STEP_MS, capture_opaque, texel_size
     from r3d.cards.openings.emit import opening_shape
     from r3d.cards.openings.holes import wall_holes
-    from r3d.cards.openings.pockets import VISIBILITY_ROUNDS, card_query, paying_cards, pockets, verify_coverage
+    from r3d.cards.openings.pockets import paying_cards, pockets, unowned_rows
     from r3d.cards.openings.street import nearest_opening_eye, street_eyes
     from r3d.cards.openings.walls import wall_planes
     from r3d.mesh_source import camera_filter
     from r3d.objects.instances import Instance
     from r3d.import_settings import flight_camera
     from r3d.poses import path_poses
-    from r3d.ray_query import STEP, STEP_RELATIVE
     from r3d.reference_render import lit_source, reference_variant
 
     camera = getattr(getattr(scene, "camera", None), "component", None)
@@ -323,6 +321,15 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, visib
     detected = pockets(src, holes, query, glass)
     if not detected:
         return [], replaced
+    excluded = {}
+    if units:
+        full = load_source(job.settings)
+        corners = full.p[full.tri_v]
+        for index, pocket in enumerate(detected):
+            rows = unowned_rows(pocket, units, corners)
+            if len(rows):
+                excluded[index] = rows
+                detected[index] = replace(pocket, tris=pocket.tris[~np.isin(source_rows[pocket.tris], rows)])
     local_eyes = None
     if job.object is not None:
         placement = world_placement(scene, job.object)
@@ -331,18 +338,6 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, visib
         def local_eyes(points):
             return (points - placement.position) @ inverse
 
-    visibility = job.renderer.visibility or SimpleNamespace(rounds=VISIBILITY_ROUNDS)
-    region = SimpleNamespace(region=camera.region)
-    inset = max(STEP, STEP_RELATIVE * np.abs(src.p).max())
-
-    def visible(rows, intersector):
-        return visible_triangles(visibility, region, src.p, src.tri_v[rows], np.ones(len(rows), dtype=bool),
-                                 intersector, job.settings.seed, visibility_unit, target_inset=inset,
-                                 local_eyes=local_eyes)
-
-    openings, meshes, replaced = paying_cards(src, detected, visible)
-    if not openings:
-        return [], replaced
     size, _, _ = switch_inputs()
     lens = camera.half_fov_short_tan
     path = np.empty((0, src.p.shape[-1]))
@@ -357,10 +352,10 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, visib
     eyes = np.concatenate((path, street))
     centre = np.asarray(camera.region).mean(axis=0, keepdims=True)
     fallback = local_eyes(centre) if local_eyes is not None else centre
-    if not len(eyes):
-        eyes = fallback
-    output = card_query(src, ~replaced, meshes)
-    verify_coverage(src, query, output, eyes, openings, job.settings.seed)
+    openings, meshes, replaced = paying_cards(src, detected, query, eyes if len(eyes) else fallback,
+                                             job.settings.seed)
+    if not openings:
+        return [], replaced
 
     captured, texels, records = [], [], []
     for _, pocket in openings:
@@ -382,7 +377,12 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, visib
             "stand_in_objects": np.unique(src.tri_o[pocket.tris]).tolist(),
         })
     source = lit_source(job, scene, hide_cards=True, hidden_cards=hidden_cards, variant=reference_variant())
-    captures = [capture(pocket, source, job, scene, pitch) for pocket, pitch in zip(captured, texels, strict=True)]
+    captures = []
+    for (index, _), pocket, pitch in zip(openings, captured, texels, strict=True):
+        triangles = np.setdiff1d(np.arange(len(source.tri_v)), excluded[index]) if index in excluded else None
+        image = capture_opaque(pocket.hole.plane, pocket.rim.polygons, (pocket.card_depth, np.inf),
+                               pitch, source, job, scene, triangles=triangles)
+        captures.append(image)
     shape, rgb = opening_shape(captured, captures, meshes, tonemap_white=scene.tonemap_white)
     shape["name"] += f".{job.asset_name}"
     shape["rule"]["match"] = None
@@ -448,7 +448,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                 glass = src.p[src.tri_v[dropped[~opaque]]]
             with recorder.step("openings", len(rows)) as step:
                 opening_shapes, replaced = bake_openings(remainder, job, scene, openings.metre, source_rows, matches,
-                                                         glass, visibility_unit)
+                                                         glass)
                 selected_cards[rows[replaced]] = True
                 step["triangles_out"] = sum(len(shape["tris"]) for shape in opening_shapes)
         if selected_cards.any():

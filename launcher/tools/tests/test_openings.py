@@ -33,17 +33,24 @@ ARCH_FREED = (*range(212, 220), 240, 241, 252, 253, 264, 265)
 
 @contextmanager
 def record_captures():
-    from r3d.cards.openings import capture as opening_capture
+    from r3d.cards.openings import capture, emit
 
     captured = []
-    sample = opening_capture.capture
+    pitches = []
+    sizing, shape = capture.texel_size, emit.opening_shape
 
-    def record(pocket, source, job, scene, pixel):
-        image = sample(pocket, source, job, scene, pixel)
-        captured.append((pocket, pixel, image))
-        return image
+    def size_card(*args):
+        pitch = sizing(*args)
+        pitches.append(pitch)
+        return pitch
 
-    with patch.object(opening_capture, "capture", side_effect=record):
+    def record(pockets, images, meshes, **settings):
+        captured.extend(zip(pockets, pitches, images, strict=True))
+        pitches.clear()
+        return shape(pockets, images, meshes, **settings)
+
+    with (patch.object(capture, "texel_size", side_effect=size_card),
+          patch.object(emit, "opening_shape", side_effect=record)):
         yield captured
 
 
@@ -164,13 +171,21 @@ class PipelineTests(unittest.TestCase):
 
     @contextmanager
     def regression_fixture(self):
+        from r3d.poses import path_poses
+
         scene = self.scene()
         job, = scene.renderers
         generator = runpy.run_path(str(job.settings.source["path"].with_name("wall_fixture.py")))
         rear_eye = np.array([generator["THIN_BLOCK_X"], 1.85, -1.9])
         extent = (1., .4, .4)
         scene.region = scene.camera.component.region = (rear_eye - extent, rear_eye + extent)
-        with tempfile.TemporaryDirectory() as directory:
+
+        def path_with_rear_eye(*args):
+            width, height, lens, near, poses = path_poses(*args)
+            return width, height, lens, near, [*poses, np.r_[rear_eye, 0., 0., 1.]]
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("r3d.poses.path_poses", side_effect=path_with_rear_eye)):
             job.settings.source["path"] = pathlib.Path(directory) / "facade.obj"
             generator["generate"](job.settings.source["path"], regressions=True)
             yield scene, job, rear_eye
@@ -232,18 +247,17 @@ class PipelineTests(unittest.TestCase):
                                       source.tri_v[np.isin(source.tri_o, recess)])
 
     @needs_llvm
-    def test_import_rejects_uncovered_freed_faces(self):
-        from r3d import mesh_import
+    def test_import_keeps_uncovered_prism_faces(self):
+        from r3d import mesh_bundle, mesh_import
 
         with self.regression_fixture() as (scene, job, eye):
-            with (patch.object(mesh_import, "visible_triangles",
-                               side_effect=lambda visibility, scene, p, tris, *args, **kwargs:
-                               np.zeros(len(tris), dtype=bool)),
-                  patch("r3d.cards.openings.street.street_eyes", return_value=eye[None]),
-                  self.assertRaisesRegex(ValueError, r"opening pocket \d+: \d+ uncovered rays") as red):
-                mesh_import.bake_geometry(job, scene)
-        self.assertIn(f"at [{eye[0]},", str(red.exception))
-        print(f"prism-only import rejected: {red.exception}")
+            source = mesh_import.load_source(job.settings)
+            with patch("r3d.cards.openings.street.street_eyes", return_value=eye[None]):
+                geometry = mesh_import.bake_geometry(job, scene)
+        rear = np.flatnonzero(source.tri_o == source.object_names.index("thin_back_tiles"))
+        freed = [row for shape in geometry.shapes for record in mesh_bundle.opening_records(shape)
+                 for row in record["source_triangles"]]
+        self.assertFalse(np.intersect1d(rear, freed).size, "visible back-face triangles were freed")
 
     @needs_llvm
     def test_opaque_opening_pipeline(self):
@@ -404,15 +418,16 @@ class PipelineTests(unittest.TestCase):
         query = RayQuery(source.p, source.tri_v[plane.tris])
         covered, _, _ = query.first_hits(origins, np.broadcast_to(-plane.n, origins.shape))
         expected = ~covered.reshape(size)
-        np.testing.assert_array_equal(rim_mask(pocket, *size), expected)
+        np.testing.assert_array_equal(rim_mask(pocket.rim.polygons, *size), expected)
 
         # Projecting along a ray with a tangential component shifts the tab's edge.
         oblique = replace(plane, u=plane.u + plane.n)
         wrong = hole_rim(hole, wall_rims(source, oblique))
         self.assertIsNotNone(wrong)
+        shifted = rim_mask(wrong.polygons, *size)
         with self.assertRaises(AssertionError) as red:
-            np.testing.assert_array_equal(rim_mask(replace(pocket, rim=wrong), *size), expected)
-        errors = np.count_nonzero(rim_mask(replace(pocket, rim=wrong), *size) != expected)
+            np.testing.assert_array_equal(shifted, expected)
+        errors = np.count_nonzero(shifted != expected)
         self.assertIn("Arrays are not equal", str(red.exception))
         print(f"oblique rim rejected: {errors} texels disagree with frontal coverage")
 
@@ -432,10 +447,14 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(areas.sum(), 12.)
 
     def test_capture_averages_back_wall_furniture_and_misses(self):
-        from r3d.cards.openings.capture import MAX_TEXELS, MIN_TEXELS, capture
+        from dataclasses import replace
+
+        from r3d.cards.bake import MIN_TEXELS
+        from r3d.cards.openings.capture import MAX_TEXELS, capture, capture_opaque, texel_size
 
         uv = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
         pocket = frontal_pocket((uv,), 2, np.zeros((4, 3)))
+        plane = pocket.hole.plane
         wall, furniture = np.eye(3)[:2]
 
         def shade(_source, _job, _scene, origins, _directions):
@@ -443,9 +462,12 @@ class PipelineTests(unittest.TestCase):
             return rgb, np.abs(origins[:, 1]) > .5
 
         with patch("r3d.cards.openings.capture.shade_rays", side_effect=shade):
-            image = capture(pocket, None, None, None, .25)
-            self.assertEqual(capture(pocket, None, None, None, 1e-4).shape[0], MAX_TEXELS)
-            self.assertEqual(capture(pocket, None, None, None, 100).shape[0], MIN_TEXELS)
+            image = capture_opaque(plane, (uv,), (0., np.inf), .25, None, None, None)
+            for distance, bound in ((.001, MAX_TEXELS), (100., MIN_TEXELS)):
+                aimed = replace(pocket, nearest_eye=pocket.centre + distance * plane.n)
+                pitch = texel_size(aimed, (100, 100), .5)
+                rgb, _ = capture(plane, (uv,), (0., np.inf), pitch, None, None, None)
+                self.assertEqual(rgb.shape[:2], (bound, bound))
         np.testing.assert_array_equal(image[0, 0], wall)
         np.testing.assert_array_equal(image[0, -1], furniture)
         np.testing.assert_array_equal(image[4, 0], (wall + furniture) / 2)
@@ -557,16 +579,8 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(SettingsError, r"geometry\.cards\.openings"):
             load_geometry(dict(geometry, cards={'openings': {'metre': UNIT}}), steps)
 
-    @needs_llvm
-    def test_import_removes_pocket_faces_from_mesh_and_keeps_light_and_reference(self):
-        import pathlib
-        import tempfile
-        from unittest.mock import patch
-
-        from r3d import mesh_bundle, mesh_import, reference_render
-        from r3d.fit.copies import hidden_cards
-        from r3d.import_settings import load_geometry
-        from r3d.texture import texture_asset, uv_transfer
+    @staticmethod
+    def panel_fixture():
         from tests.test_r3d_reference import sun_scene
 
         source = fixture(panel=True)
@@ -595,6 +609,94 @@ class PipelineTests(unittest.TestCase):
                                        meshes=[], double_sided=set())
         job.renderer = SimpleNamespace(visibility=None, face_samples=None, variant=SimpleNamespace(triangles=None))
         job.asset_name = 'fixture'
+        return source, job, scene
+
+    @needs_llvm
+    def test_triangle_seen_past_wall_edge_stays(self):
+        from r3d import mesh_import, reference_render
+        from r3d.import_settings import load_geometry
+
+        source, job, scene = self.panel_fixture()
+        eyes = np.vstack((STREET_EYES, [12., 0., 3.]))
+        load_geometry({'openings': {'metre': UNIT}}, job.settings)
+        with (patch.object(mesh_import, 'load_source', return_value=source),
+              patch.object(reference_render, 'load_source', return_value=source),
+              patch('r3d.cards.openings.street.street_eyes', return_value=eyes),
+              patch.object(mesh_import, 'switch_inputs', return_value=((24, 24), 1., 1.))):
+            geometry = mesh_import.bake_geometry(job, scene)
+        self.assertIn(EXTRA, geometry.src.tri_o)
+
+    @needs_llvm
+    def test_slab_captures_only_the_grid_rows_within_depth(self):
+        from r3d.cards.openings.capture import capture
+        from tests.test_r3d_reference import plane_source, square, sun_scene
+
+        rim = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
+        plane = frontal_pocket([rim], 2, np.empty((0, 3))).hole.plane
+        bar = np.asarray(square(z=-.25)) * [.125, .5, 1.]
+        source = plane_source(bar - [.75, 0., 0.], bar + [.75, 0., 0.], square(z=-.75))
+        job, scene = sun_scene([0., 0., 1.])
+        rows = np.arange(len(source.tri_v) - 2)
+        red, blue = np.eye(3)[[0, 2]]
+        source.names = ["bars", "wall"]
+        source.textures = [None, None]
+        source.materials = {"bars": {"Kd": red}, "wall": {"Kd": blue}}
+        source.tri_m[len(rows):] = 1
+        rgb, mask = capture(plane, [rim], (0., 1.), .5, source, job, scene, triangles=rows)
+        expected = np.tile([True, False, False, True], (4, 1))
+        with self.subTest("triangle rows"):
+            np.testing.assert_array_equal(mask, expected, err_msg="the wall shows between the bars")
+            np.testing.assert_allclose(rgb[mask], np.broadcast_to(red, rgb[mask].shape))
+            np.testing.assert_array_equal(rgb[~mask], 0.)
+        close_rgb, close_mask = capture(plane, [rim], (0., .5), .5, source, job, scene)
+        with self.subTest("far depth"):
+            np.testing.assert_array_equal(close_mask, expected, err_msg="a hit beyond the slab was captured")
+            np.testing.assert_array_equal(close_rgb, rgb)
+
+    @needs_llvm
+    def test_opening_respects_stand_in_units(self):
+        from r3d import mesh_import, reference_render
+
+        source, job, scene = self.panel_fixture()
+        front = np.array([[.7, -.1, .15], [.9, -.1, .15], [.8, .1, .15]])
+        rear = np.array([[.1, .3, -.4], [.4, .3, -.4], [.25, .45, -.4]])
+        new_faces = len(source.p) + np.arange(front.shape[0] + rear.shape[0]).reshape(2, 3)
+        source.p = np.vstack((source.p, front, rear))
+        source.tri_v = source.tri_t = np.vstack((source.tri_v, new_faces))
+        source.uv = np.zeros((len(source.p), 2))
+        source.tri_o = np.r_[source.tri_o, EXTRA, SCREEN]
+        source.tri_m = np.r_[source.tri_m, 0, 0]
+        crossing = np.flatnonzero(source.tri_o == EXTRA)
+        behind = np.flatnonzero(source.tri_o == SCREEN)
+        source.names += ['red', 'green']
+        source.textures += [None, None]
+        source.materials.update(red={'Kd': (1., 0., 0.)}, green={'Kd': (0., 1., 0.)})
+        source.tri_m[crossing] = source.names.index('red')
+        source.tri_m[behind] = source.names.index('green')
+        rows = np.arange(len(source.tri_v))
+        with (patch.object(reference_render, 'load_source', return_value=source),
+              patch.object(mesh_import, 'load_source', return_value=source),
+              patch('r3d.cards.openings.street.street_eyes', return_value=STREET_EYES),
+              patch.object(mesh_import, 'switch_inputs', return_value=((24, 24), 1., 1.)),
+              record_captures() as captured):
+            _, freed = mesh_import.bake_openings(source, job, scene, UNIT, rows, (), (), units=[crossing, behind])
+        with self.subTest("crossing geometry"):
+            self.assertFalse(freed[crossing].any(), "the crossing unit lost its back triangle")
+        with self.subTest("interior geometry"):
+            self.assertTrue(freed[behind].all(), "the opening did not take the interior unit")
+        with self.subTest("picture"):
+            (_, _, rgb), = captured
+            self.assertFalse((rgb[..., 0] > rgb[..., 1]).any(), "the picture contains the crossing unit")
+            self.assertTrue((rgb[..., 1] > rgb[..., 0]).any(), "the picture lacks the interior unit")
+
+    @needs_llvm
+    def test_import_removes_pocket_faces_from_mesh_and_keeps_light_and_reference(self):
+        from r3d import mesh_bundle, mesh_import, reference_render
+        from r3d.fit.copies import hidden_cards
+        from r3d.import_settings import load_geometry
+        from r3d.texture import texture_asset, uv_transfer
+
+        source, job, scene = self.panel_fixture()
         for cards in ({}, {'alpha_mask': {'keep_alpha': .5}, 'cards': {}}):
             with (self.subTest(cards=cards),
                   patch.object(mesh_import, 'load_source', return_value=source),

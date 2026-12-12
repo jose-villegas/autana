@@ -58,7 +58,7 @@ def nearest_opening_eye(pocket, eyes, query):
         return None
     lo, hi = pocket.box.reshape(2, 2)
     uv = lo + texel_grid(SIGHT_GRID, SIGHT_GRID) * (hi - lo)
-    targets = uv[rim_mask(pocket, SIGHT_GRID, SIGHT_GRID).ravel()]
+    targets = uv[rim_mask(pocket.rim.polygons, SIGHT_GRID, SIGHT_GRID).ravel()]
     if not len(targets):
         return None
     offset = (plane.d0 - pocket.card_depth) * plane.n

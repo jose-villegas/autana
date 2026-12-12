@@ -355,11 +355,14 @@ An opening card stores a flat picture from rays traced during the bake.
 | | |
 |---|---|
 | Plane | The card sits at the median depth of alpha-dropped glass, or at the median rim depth when there is no glass. |
-| Freeing | A triangle is freed when it lies wholly inside the prism behind the card and the camera-region visibility pass with the surviving cards as occluders cannot see it. An opening keeps its card, rim locks and record only when it frees more triangles than the card draws. |
+| Freeing | The coverage test frees a prism triangle when surviving cards block every ray from the camera-path and street eyes that reaches a sample on it. An opening keeps its card, rim locks and record only when it frees more triangles than the card draws. |
 | Capture | Orthographic rays average shaded hits on every surface, filling misses with the picture's mean hit colour. |
 | Texel size | The nearest clear camera-path eye sets one pixel per texel, with a street-eye fallback and the bounds in `capture.py`. |
 | Pages | The cards share mip-padded INDEX4 pages, each with a single palette. |
 | Rim | The opaque mesh follows the wall's frontal outline and any islands, with supporting wall vertices pinned through simplification, fitting and LOD. |
+
+A unit owned by another stand-in is eligible for freeing and capture only when
+all its triangles lie behind the card and inside the rim.
 
 #### thin
 
