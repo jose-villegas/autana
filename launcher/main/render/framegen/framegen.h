@@ -19,14 +19,9 @@
 #define FRAMEGEN_STAGE_WARP_NAME "framegen.warp"
 #define FRAMEGEN_STAGE_FILL_NAME "framegen.fill"
 
-/* The shares framegen_fill() splits its rows into, one per core, and the
- * rows of its own it keeps: each share's hole marks and the seam's row. */
-#define FRAMEGEN_FILL_SHARES     2
-#define FRAMEGEN_FILL_ROWS       (FRAMEGEN_FILL_SHARES + 1)
-
 /* The warp's own picture at the raster's size, in PSRAM: the warped colour,
  * and the depth its splats test, R3D_DEPTH_EMPTY where nothing landed; and
- * the fill's rows (FRAMEGEN_FILL_ROWS), on chip. */
+ * the fill's own rows, on chip. */
 typedef struct {
     uint16_t* colour;
     uint16_t* depth;

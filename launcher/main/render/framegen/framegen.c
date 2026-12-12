@@ -11,11 +11,16 @@
 #define DEPTH_SCALE (1.0F / (float)R3D_DEPTH_NEAREST)
 /* A warped sky pixel: farther than anything drawn, yet not a hole. */
 #define DEPTH_SKY   1U
+/* The shares framegen_fill() splits its rows into, one per core, and the rows
+ * of its own it keeps (framegen_target_t.fill_rows): each share's hole marks
+ * and the seam's row. */
+#define FILL_SHARES 2
+#define FILL_ROWS   (FILL_SHARES + 1)
 
 bool
 framegen_target_alloc(framegen_target_t* out, int width, int height) {
     const size_t bytes = (size_t)width * (size_t)height * sizeof(uint16_t);
-    const size_t rows = (size_t)FRAMEGEN_FILL_ROWS * (size_t)width * sizeof(uint16_t);
+    const size_t rows = (size_t)FILL_ROWS * (size_t)width * sizeof(uint16_t);
     *out = (framegen_target_t){memory_alloc(bytes, MEMORY_APP), memory_alloc(bytes, MEMORY_APP),
                                memory_alloc(rows, MEMORY_FAST), width, height};
     if (out->colour == NULL || out->depth == NULL || out->fill_rows == NULL) {
@@ -167,27 +172,31 @@ typedef struct {
     int* holes;                /* the caller's: core 1 runs on a copy of this context */
 } fill_rows_t;
 
-/* The landed pixel a hole at column `x` takes, as an offset from it, 0 for
- * none: after it on the row when the one before landed, else below it when
- * the one above landed, else below and after where a crack along the row
- * crosses one down the column. `row` and `below` are the hole's row and the
- * row under it as warped; `between`, whether rows lie above and below. */
+/* The landed pixel the hole at column `x` of row `y` takes, as an offset
+ * from it, 0 for none: after it on the row when the one before landed, else
+ * below it when the one above landed, else below and after where a crack
+ * along the row crosses one down the column (before, above, after and below
+ * it holes, above and below after it landed). `row` and `below` are the
+ * hole's row and the row under it as warped. */
 static size_t
-crack_offset(const uint16_t* row, const uint16_t* below, size_t x, size_t width, bool before, bool above_hole,
-             bool between) {
+crack_offset(const fill_rows_t* job, const uint16_t* row, const uint16_t* below, size_t x, int y) {
+    const size_t width = (size_t)job->target->width;
+    const uint16_t* marks = job->hole_row; /* this row's up to `x`, the row above's after it */
     const bool last = x + 1U == width;
+    const bool before = x > 0U && marks[x - 1U] != (uint16_t)(y + 1);
     const bool after = !last && row[x + 1U] != R3D_DEPTH_EMPTY;
     if (before && after) {
         return 1U;
     }
-    if (!between) {
+    if (y == 0 || y + 1 == job->target->height) {
         return 0U;
     }
-    if (!above_hole && below[x] != R3D_DEPTH_EMPTY) {
+    const bool above = marks[x] != (uint16_t)y;
+    if (above && below[x] != R3D_DEPTH_EMPTY) {
         return width;
     }
-    const bool crossing = above_hole && !after && !last && below[x] == R3D_DEPTH_EMPTY;
-    return crossing && below[x + 1U] != R3D_DEPTH_EMPTY ? width + 1U : 0U;
+    const bool crossing = !before && !above && !after && !last && below[x] == R3D_DEPTH_EMPTY;
+    return crossing && marks[x + 1U] != (uint16_t)y && below[x + 1U] != R3D_DEPTH_EMPTY ? width + 1U : 0U;
 }
 
 /* Fills the hole at column `x` of row `y`: a one-pixel crack takes the landed pixel crack_offset() finds,
@@ -199,11 +208,7 @@ fill_hole(const fill_rows_t* job, int y, size_t x, const uint16_t* below) {
     uint16_t* depth = job->target->depth;
     const size_t width = (size_t)job->target->width;
     const size_t i = ((size_t)y * width) + x;
-    const bool between = y > 0 && y + 1 < job->target->height;
-    /* The marks already hold this row up to `x`: the pixel before landed unless marked. */
-    const bool before = x > 0U && job->hole_row[x - 1U] != (uint16_t)(y + 1);
-    const size_t offset =
-        crack_offset(depth + i - x, below, x, width, before, job->hole_row[x] == (uint16_t)y, between);
+    const size_t offset = crack_offset(job, depth + i - x, below, x, y);
     job->hole_row[x] = (uint16_t)(y + 1);
     if (offset == 0U) {
         colour[i] = job->colour[i];
@@ -249,13 +254,15 @@ framegen_fill(const raster_t* raster, const framegen_target_t* target) {
     uint16_t* first_marks = target->fill_rows;
     uint16_t* second_marks = first_marks + width;
     uint16_t* seam_row = second_marks + width;
-    const uint16_t* above_seam = target->depth + ((size_t)(seam - 1) * width);
-    memset(first_marks, 0, width * sizeof(uint16_t));
-    for (size_t x = 0; x < width; x++) {
-        second_marks[x] = seam > 0 && above_seam[x] == R3D_DEPTH_EMPTY ? (uint16_t)seam : 0U;
+    memset(first_marks, 0, FILL_SHARES * width * sizeof(uint16_t));
+    if (seam > 0) {
+        const uint16_t* above_seam = target->depth + ((size_t)(seam - 1) * width);
+        for (size_t x = 0; x < width; x++) {
+            second_marks[x] = above_seam[x] == R3D_DEPTH_EMPTY ? (uint16_t)seam : 0U;
+        }
     }
     memcpy(seam_row, target->depth + ((size_t)seam * width), width * sizeof(uint16_t));
-    int holes[FRAMEGEN_FILL_SHARES] = {0, 0};
+    int holes[FILL_SHARES] = {0};
     fill_rows_t first = {raster_color(raster), raster_depth(raster), target, 0, seam, first_marks, seam_row, &holes[0]};
     fill_rows_t second = first;
     second.first = seam;

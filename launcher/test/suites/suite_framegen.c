@@ -157,6 +157,97 @@ test_a_warp_toward_a_surface_leaves_no_crack(void) {
     TEST_ASSERT_EQUAL_INT(0, framegen_fill(&r->raster, &target));
 }
 
+/* A landed depth word in the hand-made target; the sky's is 1. */
+#define LANDED_DEPTH 1000U
+/* Crack lines on rows 0, either side of the fill's seam and the last, each
+ * LINE_LENGTH long, the next LINE_STEP columns on: no two touch. */
+#define LINE_FIRST   2
+#define LINE_LENGTH  6
+#define LINE_STEP    8
+/* A crack along row CROSS_ROW over columns [CROSS_FIRST, CROSS_END), crossing
+ * one down column CROSS_COLUMN over rows [CROSS_TOP, CROSS_BOTTOM). */
+#define CROSS_ROW    10
+#define CROSS_FIRST  40
+#define CROSS_END    50
+#define CROSS_COLUMN 45
+#define CROSS_TOP    5
+#define CROSS_BOTTOM 15
+/* A disocclusion at (STAIR_X, STAIR_Y): STAIR_ROWS rows, its right edge
+ * stepping a pixel left a row below its first two, each row two or more wide. */
+#define STAIR_X      60
+#define STAIR_Y      40
+#define STAIR_ROWS   5
+
+static int
+stair_end(int row) {
+    return STAIR_ROWS + 3 - (row > 2 ? row : 2);
+}
+
+static void
+dig(int x, int y) {
+    target.depth[(y * W) + x] = R3D_DEPTH_EMPTY;
+}
+
+/* The pixel at (x, y) took the target's pixel at (x + dx, y + dy) as warped. */
+static void
+assert_took(const uint16_t* warped, int x, int y, int dx, int dy) {
+    TEST_ASSERT_EQUAL_UINT16(warped[((y + dy) * W) + x + dx], target.colour[(y * W) + x]);
+}
+
+/* The fill closes a one-pixel crack from the landed pixel after or below it,
+ * judged as warped on either side of its seam, and where two cracks cross
+ * from the one below and after; the picture's first and last rows and a
+ * disocclusion's staircase edge keep the drawn frame's pixel. */
+static void
+test_the_fill_closes_cracks_and_keeps_the_drawn_frame_elsewhere(void) {
+    raster_rig_t* r = open_rig();
+    gfx_color_t* drawn = raster_color(&r->raster);
+    uint16_t* warped = malloc(sizeof(uint16_t) * W * H);
+    TEST_ASSERT_NOT_NULL(warped);
+    for (int i = 0; i < W * H; i++) {
+        drawn[i] = 0U;
+        target.colour[i] = warped[i] = (uint16_t)(i + 1);
+        target.depth[i] = LANDED_DEPTH;
+    }
+    const int lines[] = {0, (H / 2) - 1, H / 2, H - 1};
+    for (size_t l = 0; l < sizeof lines / sizeof lines[0]; l++) {
+        for (int x = 0; x < LINE_LENGTH; x++) {
+            dig(LINE_FIRST + ((int)l * LINE_STEP) + x, lines[l]);
+        }
+    }
+    for (int x = CROSS_FIRST; x < CROSS_END; x++) {
+        dig(x, CROSS_ROW);
+    }
+    for (int y = CROSS_TOP; y < CROSS_BOTTOM; y++) {
+        dig(CROSS_COLUMN, y);
+    }
+    int stair = 0;
+    for (int row = 1; row <= STAIR_ROWS; row++) {
+        for (int x = 1; x < stair_end(row); x++, stair++) {
+            dig(STAIR_X + x, STAIR_Y + row);
+        }
+    }
+    const int edge_rows = 2 * LINE_LENGTH;
+    TEST_ASSERT_EQUAL_INT(edge_rows + stair, framegen_fill(&r->raster, &target));
+    for (int x = LINE_FIRST; x < LINE_FIRST + LINE_LENGTH; x++) {
+        TEST_ASSERT_EQUAL_UINT16(0U, target.colour[x]);
+        assert_took(warped, x + LINE_STEP, (H / 2) - 1, 0, 1);
+        assert_took(warped, x + (2 * LINE_STEP), H / 2, 0, 1);
+        TEST_ASSERT_EQUAL_UINT16(0U, target.colour[((H - 1) * W) + x + (3 * LINE_STEP)]);
+    }
+    assert_took(warped, CROSS_COLUMN, CROSS_ROW, 1, 1);
+    assert_took(warped, CROSS_COLUMN - 1, CROSS_ROW, 0, 1);
+    assert_took(warped, CROSS_COLUMN + 1, CROSS_ROW, 0, 1);
+    assert_took(warped, CROSS_COLUMN, CROSS_ROW - 1, 1, 0);
+    assert_took(warped, CROSS_COLUMN, CROSS_ROW + 1, 1, 0);
+    for (int row = 1; row <= STAIR_ROWS; row++) {
+        for (int x = 1; x < stair_end(row); x++) {
+            TEST_ASSERT_EQUAL_UINT16(0U, target.colour[((STAIR_Y + row) * W) + STAIR_X + x]);
+        }
+    }
+    free(warped);
+}
+
 /* The fill completes the target where nothing landed from the drawn frame,
  * which stays in the raster as it was drawn. */
 static void
@@ -363,6 +454,7 @@ run_framegen_suite(void) {
     RUN_TEST(test_a_warp_to_a_moved_camera_puts_the_card_where_a_draw_does);
     RUN_TEST(test_the_fill_completes_the_target_and_keeps_the_drawn_frame);
     RUN_TEST(test_a_warp_toward_a_surface_leaves_no_crack);
+    RUN_TEST(test_the_fill_closes_cracks_and_keeps_the_drawn_frame_elsewhere);
     RUN_TEST(test_a_generated_frame_composes_from_its_own_picture);
     RUN_TEST(test_a_frame_drawn_after_generation_is_turned_off_recomposes_every_row);
     RUN_TEST(test_dynamic_resolution_prices_a_drawn_frame_at_one_shown_frame);
