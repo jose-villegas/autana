@@ -26,7 +26,7 @@ flowchart LR
 | Step | What it does |
 |---|---|
 | Warp | Each pixel goes back to the world through its depth and the view it was drawn through, then into the new view, and lands on the nearest pixel; the nearer point wins. The sky has no depth and only turns |
-| Widen | Where the warp stretches the picture, a pixel landing two columns past its left neighbour, or two rows past the one above, also covers the pixel between ([Cracks](#cracks)) |
+| Widen | Where the warp stretches the picture, a pixel landing two columns past its left neighbour, or under an empty pixel with a landed one above that, also covers the pixel between ([Cracks](#cracks)) |
 | Holes | Pixels nothing lands on: background uncovered behind a near edge, the screen edge, and pinholes where the warp stretches the picture more than twice |
 | Fill | A hole keeps the drawn frame's pixel at the same place |
 | Compose | The generated picture goes through the same upscale and present as a drawn one |
@@ -48,32 +48,32 @@ that frame's pixel at the same spot, not the surface, and the lines read as a
 grid on a near wall.
 
 Splatting each pixel at its projected size closes them<sup>[[165]](../../Citations.md#shade-1998)</sup>.
-The warp measures that size from its neighbours' landings instead of
-estimating it: where one lands two pixels past the one before, the splat
-covers the pixel between. Each core keeps the row its source row before
-landed on; the depth test still decides every splat, a landing winning a
-tie. A stretch past twice leaves its holes to the fill, and under a roll a
-row's neighbour may land on another row, so its splat widens beside it.
+The warp reads that size off what has landed instead of estimating it. Along
+a row, a splat two columns past the one before it covers the pixel between.
+Down a column, a splat under an empty pixel with a landed one above that
+covers the empty one, as the source row before left it. The depth test still
+decides every splat, a landing winning a tie. A stretch past twice leaves its
+holes to the fill.
 
 Every sampled frame of each path: the cracks a one-pixel splat leaves, the
 pinholes left once widened, and the luma error on the cracks, the frame
 before's pixel there against the widened splat's:
 
-<!-- generated: framegen-cracks sha256=50c0bf0a719ff97ca37a04e0771cbfca211ceb8411d9a1e040cfb03ec8d19e37 -->
+<!-- generated: framegen-cracks sha256=1dfaad66114baa2e7e6f855ddbf864c45a089a52aaa464fbd520f4e9fcc7b4b9 -->
 | Scene | Size | Ahead | Cracks %, one-pixel splat | Pinholes %, widened | Luma error on the cracks, one-pixel / widened |
 |---|---|---|---|---|---|
-| bistro | 184x224 | 1 | 2.36 | 0.05 | 9.01 / 8.39 |
-| bistro | 184x224 | 2 | 4.32 | 0.16 | 10.44 / 8.24 |
-| bistro | 184x149 | 1 | 2.25 | 0.05 | 8.67 / 8.00 |
-| bistro | 184x149 | 2 | 4.27 | 0.17 | 10.37 / 8.64 |
-| bistro | 184x112 | 1 | 2.39 | 0.06 | 8.70 / 8.06 |
-| bistro | 184x112 | 2 | 4.20 | 0.18 | 10.54 / 9.05 |
-| sponza | 184x224 | 1 | 1.35 | 0.02 | 6.40 / 6.30 |
-| sponza | 184x224 | 2 | 2.71 | 0.09 | 8.65 / 7.14 |
-| sponza | 184x149 | 1 | 1.32 | 0.03 | 7.06 / 6.82 |
-| sponza | 184x149 | 2 | 2.72 | 0.09 | 8.60 / 7.08 |
-| sponza | 184x112 | 1 | 1.31 | 0.03 | 6.14 / 6.33 |
-| sponza | 184x112 | 2 | 2.61 | 0.08 | 8.94 / 7.60 |
+| bistro | 184x224 | 1 | 2.36 | 0.02 | 9.01 / 8.57 |
+| bistro | 184x224 | 2 | 4.32 | 0.06 | 10.44 / 8.59 |
+| bistro | 184x149 | 1 | 2.25 | 0.02 | 8.67 / 8.14 |
+| bistro | 184x149 | 2 | 4.27 | 0.05 | 10.37 / 9.07 |
+| bistro | 184x112 | 1 | 2.39 | 0.01 | 8.70 / 8.08 |
+| bistro | 184x112 | 2 | 4.20 | 0.05 | 10.54 / 9.53 |
+| sponza | 184x224 | 1 | 1.35 | 0.00 | 6.40 / 6.46 |
+| sponza | 184x224 | 2 | 2.71 | 0.01 | 8.65 / 7.06 |
+| sponza | 184x149 | 1 | 1.32 | 0.00 | 7.06 / 6.60 |
+| sponza | 184x149 | 2 | 2.72 | 0.01 | 8.60 / 7.04 |
+| sponza | 184x112 | 1 | 1.31 | 0.00 | 6.14 / 6.42 |
+| sponza | 184x112 | 2 | 2.61 | 0.01 | 8.94 / 7.52 |
 <!-- /generated: framegen-cracks -->
 
 The crack pixels keep more error than the pixels that land: a widened splat
@@ -100,21 +100,21 @@ frame, the panel's behaviour without frame generation.
 
 <details><summary>Every scene and size</summary>
 
-<!-- generated: framegen-scores sha256=a2671c962068eab00e48323323d8faaa2e261d662697ca09e075d24a0968c494 -->
+<!-- generated: framegen-scores sha256=80e0078f364032b46499baffec674dee597af6e8e67bb396df1793e25ba10f10 -->
 | Scene | Size | Ahead | Holes % (pinholes) | Mean dE76 warp, row fill | Mean dE76 warp, previous fill | Mean dE76 repeat | p95 frame Mean dE76 warp / repeat | Blurred dE76 warp / previous / repeat | Mean FLIP warp / previous / repeat | Luma SSIM warp / previous / repeat |
 |---|---|---|---|---|---|---|---|---|---|---|
-| bistro | 184x224 | 1 | 0.6 (0.0) | 2.144 | 2.123 | 2.818 | 3.623 / 5.423 | 0.568 / 0.522 / 0.699 | 0.0522 / 0.0516 / 0.0695 | 0.8808 / 0.8807 / 0.8333 |
-| bistro | 184x224 | 2 | 1.5 (0.2) | 2.694 | 2.650 | 4.227 | 4.190 / 8.262 | 0.712 / 0.641 / 1.094 | 0.0634 / 0.0624 / 0.1006 | 0.8498 / 0.8496 / 0.7484 |
-| bistro | 184x149 | 1 | 0.6 (0.1) | 2.225 | 2.200 | 2.830 | 3.911 / 5.454 | 0.602 / 0.536 / 0.686 | 0.0541 / 0.0532 / 0.0688 | 0.8794 / 0.8794 / 0.8373 |
-| bistro | 184x149 | 2 | 1.5 (0.2) | 2.826 | 2.792 | 4.229 | 4.496 / 8.253 | 0.716 / 0.644 / 1.034 | 0.0658 / 0.0648 / 0.0990 | 0.8452 / 0.8449 / 0.7523 |
-| bistro | 184x112 | 1 | 0.6 (0.1) | 2.248 | 2.232 | 2.822 | 4.222 / 5.480 | 0.584 / 0.536 / 0.668 | 0.0550 / 0.0544 / 0.0683 | 0.8809 / 0.8806 / 0.8413 |
-| bistro | 184x112 | 2 | 1.4 (0.2) | 2.936 | 2.908 | 4.227 | 4.752 / 8.252 | 0.733 / 0.653 / 0.998 | 0.0681 / 0.0671 / 0.0980 | 0.8420 / 0.8416 / 0.7566 |
-| sponza | 184x224 | 1 | 0.8 (0.0) | 2.163 | 2.070 | 2.959 | 4.275 / 6.076 | 0.712 / 0.533 / 0.860 | 0.0490 / 0.0465 / 0.0687 | 0.9070 / 0.9093 / 0.8732 |
-| sponza | 184x224 | 2 | 1.7 (0.1) | 2.526 | 2.372 | 4.567 | 4.537 / 8.932 | 0.885 / 0.627 / 1.411 | 0.0563 / 0.0527 / 0.1010 | 0.8911 / 0.8944 / 0.7925 |
-| sponza | 184x149 | 1 | 0.8 (0.0) | 2.254 | 2.157 | 2.948 | 4.183 / 6.020 | 0.761 / 0.541 / 0.792 | 0.0508 / 0.0482 / 0.0668 | 0.9064 / 0.9087 / 0.8757 |
-| sponza | 184x149 | 2 | 1.7 (0.1) | 2.668 | 2.512 | 4.564 | 4.279 / 8.917 | 0.918 / 0.637 / 1.276 | 0.0593 / 0.0553 / 0.0985 | 0.8885 / 0.8919 / 0.7937 |
-| sponza | 184x112 | 1 | 0.7 (0.0) | 2.308 | 2.229 | 2.936 | 4.063 / 6.022 | 0.763 / 0.553 / 0.756 | 0.0524 / 0.0500 / 0.0656 | 0.9076 / 0.9093 / 0.8784 |
-| sponza | 184x112 | 2 | 1.7 (0.1) | 2.811 | 2.659 | 4.558 | 4.233 / 8.894 | 0.991 / 0.651 / 1.195 | 0.0627 / 0.0583 / 0.0964 | 0.8858 / 0.8893 / 0.7951 |
+| bistro | 184x224 | 1 | 0.6 (0.0) | 2.145 | 2.125 | 2.818 | 3.638 / 5.423 | 0.568 / 0.521 / 0.699 | 0.0523 / 0.0516 / 0.0695 | 0.8807 / 0.8806 / 0.8333 |
+| bistro | 184x224 | 2 | 1.4 (0.1) | 2.699 | 2.657 | 4.227 | 4.198 / 8.262 | 0.715 / 0.643 / 1.094 | 0.0636 / 0.0626 / 0.1006 | 0.8494 / 0.8491 / 0.7484 |
+| bistro | 184x149 | 1 | 0.6 (0.0) | 2.227 | 2.201 | 2.830 | 3.913 / 5.454 | 0.603 / 0.536 / 0.686 | 0.0541 / 0.0532 / 0.0688 | 0.8793 / 0.8793 / 0.8373 |
+| bistro | 184x149 | 2 | 1.4 (0.1) | 2.834 | 2.800 | 4.229 | 4.541 / 8.253 | 0.720 / 0.645 / 1.034 | 0.0660 / 0.0649 / 0.0990 | 0.8447 / 0.8444 / 0.7523 |
+| bistro | 184x112 | 1 | 0.6 (0.0) | 2.250 | 2.233 | 2.822 | 4.222 / 5.480 | 0.586 / 0.536 / 0.668 | 0.0551 / 0.0544 / 0.0683 | 0.8807 / 0.8806 / 0.8413 |
+| bistro | 184x112 | 2 | 1.3 (0.1) | 2.945 | 2.917 | 4.227 | 4.763 / 8.252 | 0.737 / 0.653 / 0.998 | 0.0683 / 0.0673 / 0.0980 | 0.8413 / 0.8410 / 0.7566 |
+| sponza | 184x224 | 1 | 0.8 (0.0) | 2.163 | 2.070 | 2.959 | 4.277 / 6.076 | 0.712 / 0.533 / 0.860 | 0.0490 / 0.0465 / 0.0687 | 0.9070 / 0.9096 / 0.8732 |
+| sponza | 184x224 | 2 | 1.6 (0.0) | 2.527 | 2.367 | 4.567 | 4.536 / 8.932 | 0.885 / 0.625 / 1.411 | 0.0563 / 0.0525 / 0.1010 | 0.8911 / 0.8959 / 0.7925 |
+| sponza | 184x149 | 1 | 0.8 (0.0) | 2.254 | 2.155 | 2.948 | 4.182 / 6.020 | 0.762 / 0.541 / 0.792 | 0.0508 / 0.0482 / 0.0668 | 0.9064 / 0.9089 / 0.8757 |
+| sponza | 184x149 | 2 | 1.6 (0.0) | 2.670 | 2.508 | 4.564 | 4.279 / 8.917 | 0.920 / 0.636 / 1.276 | 0.0594 / 0.0552 / 0.0985 | 0.8884 / 0.8930 / 0.7937 |
+| sponza | 184x112 | 1 | 0.7 (0.0) | 2.309 | 2.228 | 2.936 | 4.063 / 6.022 | 0.763 / 0.553 / 0.756 | 0.0524 / 0.0500 / 0.0656 | 0.9075 / 0.9095 / 0.8784 |
+| sponza | 184x112 | 2 | 1.6 (0.0) | 2.814 | 2.656 | 4.558 | 4.230 / 8.894 | 0.992 / 0.650 / 1.195 | 0.0627 / 0.0581 / 0.0964 | 0.8857 / 0.8902 / 0.7951 |
 <!-- /generated: framegen-scores -->
 
 </details>
