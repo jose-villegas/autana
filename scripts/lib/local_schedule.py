@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
 from scripts.ci.github_api import PER_PAGE, call, pages
-from device_lock import LockStore, board_read_root, heavy_root, write_json
+from device_lock import LockStore, board_read_roots, heavy_root, write_json
 from process_tree import STAGE_PROGRESS_ENV, run_process_tree
 from ci_step import output, summarize
 
@@ -206,7 +206,8 @@ def idle_priority():
 def gpu_ready(clock=None, board_held=None):
     clock = clock or Clock()
     if board_held is None:
-        board_held = LockStore(board_read_root(), board_observer=True).any_board_held
+        def board_held():
+            return any(LockStore(root, board_observer=True).any_board_held() for root in board_read_roots())
     return wait_idle(board_held, clock)
 
 
