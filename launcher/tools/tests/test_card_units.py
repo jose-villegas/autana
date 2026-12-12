@@ -39,6 +39,11 @@ from tests.test_cards import SEEDS
 PROBE_FACE = np.array([0., 0., 10., 0., 0., -1.])
 CLEAR = NS(first_hits=lambda o, d: (np.zeros(len(o), bool), np.zeros(len(o)), np.zeros(len(o), int)))
 
+
+def setUpModule():
+    unittest.enterModuleContext(np.errstate(invalid='raise'))
+
+
 def single_group(src):
     return decide.CardGroup(0, None, (Instance('0', np.eye(3), np.zeros(3), False, 0.),),
                             np.arange(len(src.tri_v)))
@@ -325,6 +330,33 @@ class CardContractTests(unittest.TestCase):
                                         measure_silhouettes=lambda _: (CARD_SILHOUETTE_MIN, None))
 
         self.assertEqual(decide.covered_objects(report['object_coverage']), [common, rare])
+
+    @needs_llvm
+    def test_unit_card_bakes_an_edge_on_projection(self):
+        x, y, z = np.eye(3)
+        corners = (emit.QUAD_CORNERS - .5) * CARD_EPSILON
+        edge_on = corners[:, :1] * x + corners[:, 1:] * y
+        facing = corners[:, :1] * x + corners[:, 1:] * z
+        positions = np.concatenate((edge_on, facing))
+        faces = np.concatenate((emit.QUAD_TRIANGLES, emit.QUAD_TRIANGLES + len(edge_on)))
+        owners = np.zeros(len(faces), int)
+        source = NS(p=positions, tri_v=faces, tri_t=faces, tri_m=owners, tri_o=owners,
+                    names=['slat'], textures=[None], materials={}, uv=np.zeros_like(positions[:, :2]))
+        query = RayQuery(positions, faces, hit_filter=AlphaTest(source, .5))
+        card = card_from(np.zeros(3), y, edge_on, CARD_EPSILON)
+        weights = np.ones(len(edge_on))
+        sampled = edge_on, np.tile(z, (len(edge_on), 1)), weights
+        texel_size = CARD_EPSILON / CARD_MASK_TEXELS
+        batches = (batch for batch in ([card],))
+
+        shape, report = emit.bake_shape(source, 0, np.arange(len(faces)), sampled, weights, batches,
+                                        query, CARD_EPSILON, owners=np.zeros(len(edge_on), int),
+                                        measure_spill=lambda *_: 0.,
+                                        measure_silhouettes=lambda _: (CARD_SILHOUETTE_MIN, None),
+                                        texel_size=texel_size, unit=True)
+
+        self.assertAlmostEqual(report['covered'], 1.)
+        self.assertAlmostEqual(np.ptp(shape['positions'] @ z), texel_size)
 
     def test_card_batches_stop_at_empty_weight_or_plane_limit(self):
         sampled, planes = self.separated_planes()

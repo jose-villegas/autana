@@ -215,9 +215,8 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
     yield chosen
 
 
-def split_cards(cards, max_side=None, *, texel_size=None):
-    """Cut cards longer than a page can hold. A card without extent bakes nothing (bake_card), so it stays whole
-    and leaves the texel size, which stays None while no card has extent, to the cards that have one."""
+def split_cards(cards, max_side=None, *, texel_size=None, min_side=None):
+    """Pad to the requested minimum side and cut cards longer than a page can hold."""
     max_side = CARD_MAX_SIDE if max_side is None else max_side
     sized = [max(card["hi"] - card["lo"]) for card in cards if np.any(card["hi"] > card["lo"])]
     if texel_size is None and sized:
@@ -225,6 +224,11 @@ def split_cards(cards, max_side=None, *, texel_size=None):
     if texel_size:
         max_side = min(max_side, PAGE_MASK_SIDE * texel_size)
     pending = [dict(card, texel_size=texel_size) for card in cards]
+    if min_side is not None:
+        for card in pending:
+            padding = np.maximum(0., min_side - (card['hi'] - card['lo'])) / 2
+            card['lo'] = card['lo'] - padding
+            card['hi'] = card['hi'] + padding
     result = []
     while pending:
         card = pending.pop()

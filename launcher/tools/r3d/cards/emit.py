@@ -264,7 +264,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
     shape, silhouette, ring_iou = None, None, None
     while True:
         long_sides.extend(max(card['hi'] - card['lo']) for card in selected)
-        cards, new_splits = split_cards(selected, texel_size=texel_size)
+        cards, new_splits = split_cards(selected, texel_size=texel_size, min_side=texel_size if unit else None)
         splits += new_splits
         if cards:
             texel_size = cards[0]['texel_size']
