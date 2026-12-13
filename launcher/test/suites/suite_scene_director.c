@@ -2235,6 +2235,20 @@ test_hinge_holds_default_angle(void) {
     }
 }
 
+static void
+test_world_read_settles_a_fresh_load(void) {
+    test_pack_t writer;
+    asset_pack_t pack;
+    const entity_t root = hinged_load(&writer, &pack);
+    const entity_t camera = entity_find(root, name_hash(CAMERA_NAME));
+    const quatf_t fresh = transform_world(camera).rotation;
+    scene_animation_step(columns(root), STEP_MAX);
+    const quatf_t stepped = transform_world(camera).rotation;
+    const quatf_t expected = hinged_rotation();
+    TEST_ASSERT_EQUAL_MEMORY(&expected, &fresh, sizeof fresh);
+    TEST_ASSERT_EQUAL_MEMORY(&stepped, &fresh, sizeof fresh);
+}
+
 /* A seek on a fresh load places the driven scene, as its first step would. */
 static void
 test_animator_seek_settles_a_fresh_load(void) {
@@ -3876,6 +3890,7 @@ suite_scene_director(void) {
     RUN_TEST(test_director_refuses_duplicate_tracks);
     RUN_TEST(test_scene_writers_refuse_bad_lens_keys);
     RUN_TEST(test_hinge_holds_default_angle);
+    RUN_TEST(test_world_read_settles_a_fresh_load);
     RUN_TEST(test_animator_seek_settles_a_fresh_load);
     RUN_TEST(test_hinge_seek_equals_play);
     RUN_TEST(test_hinge_refuses_transform_writers);
