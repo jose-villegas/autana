@@ -109,6 +109,28 @@ def fill_row(colour, depth, written):
     return np.where(written | ~(has_left | has_right), colour, fill)
 
 
+def close_cracks(colour, depth, written):
+    """framegen_fill's cracks, as (colour, depth, written): a hole between two written
+    pixels on its row takes the one after it; else one between two in its
+    column takes the one below; else where a crack along the row crosses one
+    down the column (the pixels before, above, after and below it holes, the
+    ones above and below after it written) it takes the one below and after.
+    Written is judged as warped."""
+    height, width = written.shape
+    pad = np.pad(written, 1, constant_values=False)
+    left, right, up, down = pad[1:-1, :-2], pad[1:-1, 2:], pad[:-2, 1:-1], pad[2:, 1:-1]
+    hole, not_top = ~written, np.arange(height)[:, None] > 0
+    across = hole & left & right
+    column = hole & ~across & up & down
+    cross = hole & not_top & ~left & ~up & ~right & ~down & pad[:-2, 2:] & pad[2:, 2:]
+    index = np.arange(written.size).reshape(written.shape)
+    source = np.select([across, column, cross], [index + 1, index + width, index + width + 1], -1)
+    closed = source >= 0
+    colour, depth = colour.copy(), depth.copy()
+    colour[closed], depth[closed] = colour.ravel()[source[closed]], depth.ravel()[source[closed]]
+    return colour, depth, written | closed
+
+
 def fill_previous(colour, written, previous):
     """Each hole takes the rendered frame's colour at the same pixel."""
     return np.where(written, colour, previous)
