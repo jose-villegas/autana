@@ -29,13 +29,16 @@ FIGURE_NAME = "import-mesh-contact.png"
 OBJECT_NAMES = ("floor", "pillar")
 FLOOR, PILLAR = range(len(OBJECT_NAMES))
 # The pillar: a plinth stepping in to the shaft, round in PILLAR_SIDES; each ring a height and a radius.
-PILLAR_SIDES = 16
+PILLAR_SIDES = 32
 PILLAR_RINGS = ((0.0, 1.3), (0.12, 1.3), (0.25, 1.1), (0.4, 1.0), (0.8, 1.0), (1.2, 1.0), (1.6, 1.0))
 # The floor: a square plate of FLOOR_CELLS by FLOOR_CELLS quads, FLOOR_HALF either side of the pillar's axis.
 FLOOR_CELLS = 10
 FLOOR_HALF = 2.0
-# The same drawn limit applies to each seam policy.
-DRAWN_TRIANGLES = 200
+# The same drawn limit applies to each seam policy: within the allocator's outline floors, low enough that free
+# drops pillar-side contact vertices that weld and lock keep.
+DRAWN_TRIANGLES = 400
+# The free panel shows its seam open: at least this many contact vertices not kept.
+FREE_OPENED_VERTICES = 8
 SOURCE_COLOUR = 100
 COLOUR_DEVIATION = 1
 # Two contact vertices are the same point when they agree to this many decimals.
@@ -100,6 +103,14 @@ def simplified(points, faces, owners, policy):
     return kept, kept_faces
 
 
+def contact_vertices(points, faces, owners):
+    """The source vertices where the pillar touches the floor, from the importer's contact graph."""
+    edges = contact_graph(points, faces, owners, POSITION_SCALE)
+    if len(edges) != 1:
+        raise SystemExit(f"contact_figures: the pillar should touch the floor once, not {len(edges)} times")
+    return np.unique(np.concatenate([edges[0].vertices_a, edges[0].vertices_b]))
+
+
 def pinned(points, contact, kept):
     """Each contact vertex: whether the pass kept a vertex where the source had it."""
     kept_points = {tuple(p) for p in np.round(kept, SAME_POINT_DECIMALS)}
@@ -141,10 +152,7 @@ def main(argv=None):
     parser.add_argument("--out", type=pathlib.Path, required=True)
     args = parser.parse_args(argv)
     points, faces, owners = source()
-    edges = contact_graph(points, faces, owners, POSITION_SCALE)
-    if len(edges) != 1:
-        raise SystemExit(f"contact_figures: the pillar should touch the floor once, not {len(edges)} times")
-    contact = np.unique(np.concatenate([edges[0].vertices_a, edges[0].vertices_b]))
+    contact = contact_vertices(points, faces, owners)
     fig = figure((PANEL_SIZE[0] * len(SEAM_POLICIES), PANEL_SIZE[1]))
     for index, policy in enumerate(SEAM_POLICIES):
         axis = fig.add_subplot(1, len(SEAM_POLICIES), index + 1, projection="3d")

@@ -41,6 +41,8 @@
 #define SCENE_ASSET_DIRECTOR_PLAY                             1U
 
 #define SCENE_CONSTRAINT_SOURCES_MAX                          4U
+#define SCENE_CONSTRAINT_WEIGHT_MIN                           0
+#define SCENE_CONSTRAINT_WEIGHT_MAX                           1
 #define SCENE_ASSET_WORLD_UP_OBJECT_NONE                      0xFFFFU
 
 #define SCENE_ASSET_POSITION_CONSTRAINT_SIZE                  24U
@@ -85,6 +87,7 @@
 #define SCENE_ASSET_HINGE_AT_MIN                              16U
 #define SCENE_ASSET_HINGE_AT_MAX                              20U
 #define SCENE_ASSET_HINGE_AT_ANGLE                            24U
+#define SCENE_ASSET_AIM_ROTATION_TOLERANCE                    0.0001F
 #define SCENE_ASSET_HINGE_AXIS_TOLERANCE                      0.0001F
 
 typedef enum {

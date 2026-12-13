@@ -98,6 +98,10 @@ The director system steps each director in SCNE row order before repose.
 Every director applies time zero at load, then plays according to its own
 clock and wrap mode. A seek applies the addressed frame immediately.
 
+Constraints and hinges place their entities on the first step, seek or world
+transform read after loading. Setting a world pose also resolves pending
+placement before computing the local pose.
+
 Seeks and loop wraps mark a cut when the director drives the active camera.
 Bindings stay within the loaded scene. The
 [director API](Scene-Components.md#what-an-app-calls) takes the director's entity.
@@ -134,6 +138,5 @@ the parent's frame; a world is the parent's world times the local, an exact
 | draw | after the resolve | the raster reads the renderers' worlds ([Each frame](Scene-Frame.md#each-frame)) |
 
 Property clips move an entity's own transform, so a clip on a parent carries
-its children in the same frame. A camera, light or skinned renderer sits
-directly under the scene root: the entry check refuses one with a parent,
-and a light or skin does not attach under one.
+its children in the same frame. The entry check requires cameras, lights and
+skinned renderers to sit directly under the scene root.

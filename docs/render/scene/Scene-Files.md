@@ -364,6 +364,23 @@ animator's clips. `default_clip` names one of those clips; absent, nothing plays
 `wrap` is `loop` (default) or `clamp`. Without an animator the skin uses its
 rest pose. Each component occurs once per entity.
 
+A director's [clip block track](../animation/Animation-Tracks.md#clip-blocks)
+owns clip selection and playback on its bound animator. Runtime animator
+setters return false while the director owns `clip`. Scene load reports the
+role path, field and clip hash if a clip name cannot resolve.
+
+| Sample | Rule |
+|---|---|
+| Local clip time | From block start `s` to time `t`, take $`\left\lfloor \frac{\sum(\mathrm{segment\_ms} \times \mathrm{speed\_q16})}{\texttt{ANIM\_PLAYHEAD\_SPEED\_ONE}} \right\rfloor`$ and apply the animator's wrap mode. Each segment has one step speed. |
+| Blend-in weight | Divide elapsed time since the block start by the blend length, up to 1. |
+| Preceding block during blend | Sample from its own start with the same speed integration. |
+| Interrupted blend | Use the immediately preceding block as the blend source. |
+
+Before the first block, the skin uses its rest pose. At each millisecond, seek
+matches the director's written values and playback layer state. Seek poses
+immediately. The skin palette matches play on frames when its pose tier
+poses and on the frame the skin is enabled.
+
 A clip may animate the scale of an entity with children only if its three axes
 stay equal (within the scale tolerance) at every key and every cubic tangent.
 
@@ -393,13 +410,27 @@ bind = { camera = "camera", lead = "subject" }
 | `wrap` | `hold` retains the final frame. `loop` returns to the start at the duration. Default `hold`. |
 | `play` | Start playing when loaded. Default `false`. |
 
-A timeline can drive transforms and camera lenses. Missing roles or child
-paths fail at load. A field claimed twice fails with the name `object.field`.
+A director can drive transforms, camera lenses, skinned animators, constraint
+weights, hinge angles and enabled flags. Scene load rejects missing roles,
+missing child paths and competing field writers.
+Animator roles require both `skinned_renderer` and `animator` on their target.
 Author role names in the [keys file](../animation/Animation-Tracks.md#keys-files).
 
 For a flight, bind the camera track to the camera object. The camera can
 carry its own director. Held-out scoring samples the first camera with a
 bound flight, and camera-region bakes use the first camera's lens and region.
+
+A step track on `ENTY.enabled` switches an object off (0) or on (nonzero).
+It is enabled before its first key. Keys must round to distinct milliseconds.
+See [Enabled state](Scene-Components.md#enabled-state).
+
+```toml
+[[tracks]]
+track = "prop"
+field = "ENTY.enabled"
+interp = "step"
+keys = [{ t = 0.0, v = 0.0 }, { t = 0.5, v = 1.0 }]
+```
 
 ### Editing components
 
@@ -416,27 +447,28 @@ component or `component.field` key, such as `transform` for baked renderers, lig
 Edits preserve comments and restore the file when validation rejects the
 result.
 
-### Constraint and hinge
+### Constraint
 
-An object can have one position constraint, one aim constraint and one hinge.
-`scene_load()` reports `constraint` or `hinge` as unsupported when it finds these rows.
+An object can have one position constraint and one aim constraint.
+See [Constraint](Constraint.md) for a copyable example, fields and defaults.
+
+| Timeline field | Sample |
+|---|---|
+| `CPOS.weight` | Position constraint influence. |
+| `CAIM.weight` | Aim constraint influence. |
+| `CPOS.weight<i>` | Relative influence of the indexed position source. |
+| `CAIM.weight<i>` | Relative influence of the indexed aim source. |
+
+Directors write constraint weights using float curves. Source index `i` is below `SCENE_CONSTRAINT_SOURCES_MAX`.
+A track naming a source index absent from its scene row fails load and reports the field.
+
+### Hinge
+
+Scene loading binds the hinge to the authored local pose. The driver turns
+the object about its unit axis. Bounds are in radians and the starting angle
+defaults to zero.
 
 ```toml
-[objects.position_constraint]
-weight = 1.0
-translation_offset = [0, 60, 180]
-binding_mode = "lock_to_target_with_world_up"
-sources = [{ target = "follow_target" }, { target = "next_target", weight = 0.0 }]
-
-[objects.aim_constraint]
-aim_vector = [0, 0, -1]
-up_vector = [0, 1, 0]
-world_up_type = "object_rotation_up"
-world_up_vector = [0, 1, 0]
-world_up_object = "up_target"
-rotation_offset = [0, 0, 0]
-sources = [{ target = "look_target" }]
-
 [objects.hinge]
 axis = [0, 0, 1]
 min = -1.2
@@ -444,23 +476,20 @@ max = 1.2
 angle = 0.0
 ```
 
-| Component | Field | Meaning and default |
-|---|---|---|
-| Both constraints | `weight` | Constraint influence, 0..1. Defaults to 1. <sup>[[158]](../../Citations.md#unity-position-constraint)</sup> <sup>[[159]](../../Citations.md#unity-position-constraint-api)</sup> <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> |
-| Both constraints | `sources` | Ordered list of 1 through `SCENE_CONSTRAINT_SOURCES_MAX` sources. Unity averages their contributions by weight. <sup>[[162]](../../Citations.md#unity-constraints)</sup> <sup>[[159]](../../Citations.md#unity-position-constraint-api)</sup> |
-| Source | `target` | Required name of a scene object. <sup>[[158]](../../Citations.md#unity-position-constraint)</sup> <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[162]](../../Citations.md#unity-constraints)</sup> |
-| Source | `weight` | Source influence, 0..1. Defaults to 1. <sup>[[162]](../../Citations.md#unity-constraints)</sup> <sup>[[159]](../../Citations.md#unity-position-constraint-api)</sup> |
-| Position | `translation_offset` | Offset from the blended position. Defaults to `[0, 0, 0]`. <sup>[[158]](../../Citations.md#unity-position-constraint)</sup> <sup>[[159]](../../Citations.md#unity-position-constraint-api)</sup> |
-| Position | `binding_mode` | Frame of the offset. Defaults to `world_space`. `lock_to_target` uses the target frame and `lock_to_target_with_world_up` uses its yaw around world up. <sup>[[144]](../../Citations.md#unity-cinemachine-binding)</sup> |
-| Aim | `aim_vector` | Nonzero local direction toward the target. Defaults to authored `[0, 0, -1]`, the camera's forward axis. The pack mirrors it to engine +Z. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> |
-| Aim | `up_vector` | Nonzero local up direction. Defaults to `[0, 1, 0]`. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> |
-| Aim | `world_up_type` | Up reference. Defaults to `scene_up`. Other choices are `object_up`, `object_rotation_up`, `vector` and `none`. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[161]](../../Citations.md#unity-aim-world-up-type)</sup> |
-| Aim | `world_up_vector` | Up reference vector. Defaults to `[0, 1, 0]`. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[161]](../../Citations.md#unity-aim-world-up-type)</sup> |
-| Aim | `world_up_object` | Name of a scene object. Required for `object_up` and `object_rotation_up` and forbidden for the other types. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> <sup>[[161]](../../Citations.md#unity-aim-world-up-type)</sup> |
-| Aim | `rotation_offset` | Euler degrees in the same order as `rotation`. Defaults to `[0, 0, 0]`. <sup>[[160]](../../Citations.md#unity-aim-constraint)</sup> |
+A director can drive the angle with a float curve. Bind the track role to
+the hinge object.
 
-A hinge takes a unit axis and ordered bounds in radians.
-Its starting angle defaults to zero.
+```toml
+animation = "joint_motion"
+
+[[tracks]]
+track = "joint"
+field = "HNGE.angle"
+interp = "linear"
+keys = [{ t = 0.0, v = 0.0 }, { t = 0.5, v = 1.2 }, { t = 1.0, v = 0.0 }]
+```
+A hinge claims position and rotation. A constraint on the same object
+fails load naming `HNGE.angle`. Constraint input paths must be free of hinges.
 
 ### Light options
 

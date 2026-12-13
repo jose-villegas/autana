@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "image/pixel/rgb565_layout.h"
+#include "r3d_curve_lines.h"
 #include "raster_rig.h"
 #include "render/context/render_context.h"
 #include "render/lod/r3d_lod.h"
@@ -49,6 +50,10 @@
 #define CARD_ERROR            1
 #define EVEN_CULL_OFFSET      0
 #define UNEVEN_CULL_OFFSET    -1
+#define CURVE_HALF            30
+#define CURVE_Z               -110
+#define CURVE_RADIUS          1
+#define RUN_FRAMES            4
 
 static void
 test_middle_out_and_one_band_despite_a_tiny_budget(void) {
@@ -160,6 +165,8 @@ typedef struct {
     r3d_lit_node_t nodes[3];
     r3d_instance_t instances[CONTEXTS][RASTER_RIG_QUADS];
     uint32_t lod[CONTEXTS][R3D_LOD_STATE_WORDS(CARD_GROUPS)];
+
+    r3d_curve_t* curve;
 } fixture_t;
 
 static fixture_t* f;
@@ -183,6 +190,7 @@ cleanup(void) {
         for (int k = 0; k < CONTEXTS; k++) {
             render_context_release(&f->c[k]);
         }
+        free(f->curve);
         free(f);
         f = NULL;
     }
@@ -641,6 +649,58 @@ test_a_moved_camera_cancels_and_restarts_the_hold(void) {
     }
 }
 
+/* A line across the card, just in front of it, drawn as a curve at the live tolerance. */
+static void
+curve_on_card(raster_rig_t* r) {
+    static const curve_line_t line = {-CURVE_HALF, -CURVE_HALF,  CURVE_HALF,     CURVE_HALF,
+                                      CURVE_Z,     CURVE_RADIUS, RGB565_RED_MASK};
+    f->curve = r3d_curve_lines(&line, 1);
+    TEST_ASSERT_NOT_NULL(f->curve);
+    r->quad[CARD].mesh.curves = f->curve;
+    r->quad[CARD].mesh.curve_count = 1;
+    for (int k = 0; k < CONTEXTS; k++) {
+        render_settings_t settings = *render_context_settings(&f->c[k]);
+        settings.curves = true;
+        render_context_set_settings(&f->c[k], &settings);
+    }
+}
+
+/* A held camera over a scene whose runner still moves (its rows change every
+ * frame) settles once: no frame redraws every row, and once the quiet bands
+ * are refined no frame refines again. */
+static void
+assert_hold_settles_once(raster_rig_t* r) {
+    static const box3f_t runner = {{-40.0F, 30.0F, -100.0F}, {-40.0F, 40.0F, -100.0F}};
+    int last_refine = -1;
+    for (int i = 0; i < HOLD + (2 * RENDER_SETTLE_BANDS); i++) {
+        const render_context_frame_t out = frame(r, &runner, 1);
+        if (i > 0) {
+            TEST_ASSERT_FALSE(out.rows_first == 0 && out.rows_end == H);
+        }
+        last_refine = out.settled_rows > 0 ? i : last_refine;
+    }
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(HOLD - 1, last_refine);
+    TEST_ASSERT_LESS_THAN_INT(HOLD + RENDER_SETTLE_BANDS, last_refine);
+    TEST_ASSERT_TRUE(f->c[0].settle.refined[RENDER_SETTLE_BANDS - 1]);
+}
+
+/* A run (the camera moving), its end (held while the runner idles) and the
+ * wrap to the start (a cut), with a curve on screen: each hold settles once. */
+static void
+test_curves_settle_once_through_a_run_its_end_and_a_wrap(void) {
+    raster_rig_t* r = fixture(RENDER_SETTLE_FRAME_US_MAX, false, false);
+    curve_on_card(r);
+    for (int i = 0; i < RUN_FRAMES; i++) {
+        set_view(SLIDE * (float)i, FAR_EYE_Z);
+        TEST_ASSERT_EQUAL_INT(0, frame(r, NULL, -1).settled_rows);
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, f->c[0].frame.stats.triangles);
+    assert_hold_settles_once(r);
+    set_view(raster_rig_camera.eye.x, FAR_EYE_Z);
+    TEST_ASSERT_EQUAL_INT(0, frame(r, NULL, -1).settled_rows);
+    assert_hold_settles_once(r);
+}
+
 static void
 test_disabled_and_already_refined_settings_never_settle(void) {
     raster_rig_t* r = fixture(RENDER_SETTLE_FRAME_US_MAX, false, false);
@@ -744,6 +804,7 @@ run_render_settle_suite(void) {
     RUN_TEST(test_full_live_redraw_refines_no_band);
     RUN_TEST(test_a_moved_camera_cancels_and_restarts_the_hold);
     RUN_TEST(test_disabled_and_already_refined_settings_never_settle);
+    RUN_TEST(test_curves_settle_once_through_a_run_its_end_and_a_wrap);
 #ifndef ESP_PLATFORM
     RUN_TEST(test_dynamic_resolution_settles_at_the_top_without_pricing_refinement);
 #endif
