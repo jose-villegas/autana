@@ -2,9 +2,9 @@
 #include <string.h>
 
 #include "image/pixel/rgb565_layout.h"
+#include "r3d_curve_lines.h"
 #include "raster_rig.h"
 #include "render/context/render_context.h"
-#include "render/curve/r3d_curve.h"
 #include "render/lod/r3d_lod.h"
 #include "render/r3d_span.h"
 #include "render/settle/render_settle.h"
@@ -52,6 +52,7 @@
 #define UNEVEN_CULL_OFFSET    -1
 #define CURVE_HALF            30
 #define CURVE_Z               -110
+#define CURVE_RADIUS          1
 #define RUN_FRAMES            4
 
 static void
@@ -165,10 +166,7 @@ typedef struct {
     r3d_instance_t instances[CONTEXTS][RASTER_RIG_QUADS];
     uint32_t lod[CONTEXTS][R3D_LOD_STATE_WORDS(CARD_GROUPS)];
 
-    struct {
-        r3d_curve_t row;
-        r3d_curve_knot_t knots[2]; /* right after its row, as an LCRV entry keeps them */
-    } curve;
+    r3d_curve_t* curve;
 } fixture_t;
 
 static fixture_t* f;
@@ -192,6 +190,7 @@ cleanup(void) {
         for (int k = 0; k < CONTEXTS; k++) {
             render_context_release(&f->c[k]);
         }
+        free(f->curve);
         free(f);
         f = NULL;
     }
@@ -653,10 +652,11 @@ test_a_moved_camera_cancels_and_restarts_the_hold(void) {
 /* A line across the card, just in front of it, drawn as a curve at the live tolerance. */
 static void
 curve_on_card(raster_rig_t* r) {
-    f->curve.row = (r3d_curve_t){0, 2, {-CURVE_HALF, -CURVE_HALF, CURVE_Z - 1}, {CURVE_HALF, CURVE_HALF, CURVE_Z + 1}};
-    f->curve.knots[0] = (r3d_curve_knot_t){-CURVE_HALF, -CURVE_HALF, CURVE_Z, 1, RGB565_RED_MASK};
-    f->curve.knots[1] = (r3d_curve_knot_t){CURVE_HALF, CURVE_HALF, CURVE_Z, 1, RGB565_RED_MASK};
-    r->quad[CARD].mesh.curves = &f->curve.row;
+    static const curve_line_t line = {-CURVE_HALF, -CURVE_HALF,  CURVE_HALF,     CURVE_HALF,
+                                      CURVE_Z,     CURVE_RADIUS, RGB565_RED_MASK};
+    f->curve = r3d_curve_lines(&line, 1);
+    TEST_ASSERT_NOT_NULL(f->curve);
+    r->quad[CARD].mesh.curves = f->curve;
     r->quad[CARD].mesh.curve_count = 1;
     for (int k = 0; k < CONTEXTS; k++) {
         render_settings_t settings = *render_context_settings(&f->c[k]);
