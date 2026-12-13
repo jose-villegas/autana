@@ -453,8 +453,9 @@ can differ slightly from an unbroken run, which steps clips by frame time.
 
 ### Capybara in Sponza
 
-`capybara-sponza` loads Sponza's fitted full bake and the capybara as two
-scenes, both drawn through Sponza's camera. The capybara rests between the
+`capybara-sponza` loads Sponza's fitted full bake, drawn with its textures
+whatever `render_lab.textures` says, and the capybara as two scenes, both
+drawn through Sponza's camera. The capybara rests between the
 first pair of columns, gallops down the atrium and rests between the last
 pair; its clip and rate come from its ground speed. A third-person camera
 starts a little round from its face, turns slowly toward its back as it runs,

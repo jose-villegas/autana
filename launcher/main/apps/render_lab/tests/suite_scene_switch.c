@@ -20,7 +20,6 @@
 #include "lab/test/lab_test.h"
 #include "render/context/render_context.h"
 #include "render/raster.h"
-#include "scene/camera/camera.h"
 #include "scene/entity/entity.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene_shell.h"
@@ -96,6 +95,7 @@ test_scene_switches_keep_the_arena_flat(void) {
         TEST_ASSERT_TRUE(render_lab_textures_set_on(true));
         lab_test_frame(false, NULL);
         show_scene(scene_capybara.key);
+        show_scene(scene_capybara_sponza.key);
         for (int n = 0; n < HERD_SIZE_COUNT; n++) {
             show_scene(scene_herd[n].key);
         }
@@ -112,15 +112,11 @@ test_scene_switches_keep_the_arena_flat(void) {
     TEST_ASSERT_EQUAL_size_t(before, app_arena_mark());
 }
 
-/* Whether the last frame drew Sponza's bake (the showing scene is the one the
- * active camera is in), and with its textures. */
+/* Whether the last frame drew Sponza's bake, and with its textures. */
 static void
 sponza_bake_drawn(bool* drawn, bool* textured) {
-    entity_t root = camera_active();
-    while (!handle_is_none(entity_parent(root))) {
-        root = entity_parent(root);
-    }
-    const r3d_lit_mesh_t* mesh = renderer_mesh(entity_find(root, name_hash(baked_sponza.bake)));
+    const entity_t bake = entity_find(lab_test_loaded_scene(baked_sponza.scene), name_hash(baked_sponza.bake));
+    const r3d_lit_mesh_t* mesh = renderer_mesh(bake);
     TEST_ASSERT_NOT_NULL(mesh);
     const raster_t* raster = &render_context_main()->raster;
     *drawn = false;

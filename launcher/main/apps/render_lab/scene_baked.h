@@ -19,7 +19,7 @@
 entity_t scene_baked_find(entity_t root, const scene_baked_t* family, char* failure, size_t size);
 
 /* Draws `bake` with its pack mesh's textures when `on`, plain when not. False,
- * logged and with `failure` (`size` bytes) saying why for the panel, when
+ * logged, with `failure` (`size` bytes) naming the mesh for the panel, when
  * renderer_set_textured() refuses. */
 bool scene_baked_set_textured(entity_t bake, bool on, char* failure, size_t size);
 
