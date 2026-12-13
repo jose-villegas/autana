@@ -127,6 +127,101 @@ class ScaffoldTests(unittest.TestCase):
         self.assertIn('| `sand/step` | 50 | n/a | n/a | not measured |', body)
 
 
+SLUG = 'owner/repo'
+
+
+def raw(rev, path):
+    return f'https://github.com/{SLUG}/blob/{rev}/{path}?raw=true'
+
+
+class ImageTests(unittest.TestCase):
+    def test_a_changed_image_shows_before_and_after(self):
+        with Repo({'docs/shots/a.png': 'old\n'}, {'docs/shots/a.png': 'new\n'}), \
+                mock.patch.object(pr_body, 'repo_slug', return_value=SLUG):
+            body = pr_body.scaffold('change', 'cvpg', 'base', None)
+            base = pr_body.git('rev-parse', 'base').strip()
+            head = pr_body.git('rev-parse', 'HEAD').strip()
+        self.assertIn('| Before | After |', body)
+        self.assertIn(f'| ![a.png]({raw(base, "docs/shots/a.png")}) | ![a.png]({raw(head, "docs/shots/a.png")}) |', body)
+
+    def test_an_added_image_shows_alone(self):
+        with Repo({'a.c': 'x\n'}, {'docs/shots/b.png': 'new\n'}), \
+                mock.patch.object(pr_body, 'repo_slug', return_value=SLUG):
+            body = pr_body.scaffold('change', 'cvpg', 'base', None)
+            head = pr_body.git('rev-parse', 'HEAD').strip()
+        self.assertIn(f'![b.png]({raw(head, "docs/shots/b.png")})', body)
+        self.assertNotIn('\n| Before | After |', body)
+
+    def test_a_branch_without_images_adds_none(self):
+        with Repo({'a.c': 'x\n'}, {'a.c': 'y\n'}):
+            body = pr_body.scaffold('change', 'cvpg', 'base', None)
+        self.assertNotIn('![', body)
+
+    def test_changed_images_without_one_in_the_body_fail(self):
+        text = 'Redraws the panel.\n\nTicket: cvpg\n'
+        with Repo({'docs/shots/a.png': 'old\n'}, {'docs/shots/a.png': 'new\n'}):
+            problems = pr_body.check(text, base='base')
+            self.assertTrue(any(p.startswith('images:') for p in problems), problems)
+            shown = text.replace('panel.', 'panel.\n\n![a](https://example.com/a.png)')
+            self.assertEqual(pr_body.check(shown, base='base'), [])
+
+    def test_an_image_github_does_not_draw_does_not_count(self):
+        with Repo({'docs/shots/a.png': 'old\n'}, {'docs/shots/a.png': 'new\n'}):
+            for hidden in ('<!-- ![a](u) -->', '```\n![a](u)\n```'):
+                problems = pr_body.check(f'Redraws.\n\n{hidden}\n\nTicket: cvpg\n', base='base')
+                self.assertTrue(any(p.startswith('images:') for p in problems), hidden)
+            for drawn in ('![a][shot]\n\n[shot]: u', '<details><summary>Shot</summary>\n\n![a](u)\n</details>'):
+                self.assertEqual(pr_body.check(f'Redraws.\n\n{drawn}\n\nTicket: cvpg\n', base='base'), [], drawn)
+
+    def test_upper_case_and_renamed_into_images_count(self):
+        with Repo({'notes/a.txt': 'shot\n' * 20}, {'docs/B.PNG': 'new\n'},
+                  renames=[('notes/a.txt', 'docs/a.png')]):
+            _, files = pr_body.changed_files('base')
+        self.assertEqual(sorted(pr_body.image_changes(files)), [(None, 'docs/B.PNG'), (None, 'docs/a.png')])
+
+    def test_images_past_the_limit_fold_into_details(self):
+        new = {f'docs/{i}.png': f'{i}\n' for i in range(pr_body.MAX_IMAGES + 2)}
+        with Repo({'a.c': 'x\n'}, new), mock.patch.object(pr_body, 'repo_slug', return_value=SLUG):
+            body = pr_body.scaffold('change', 'cvpg', 'base', None)
+        self.assertEqual(body.count('!['), pr_body.MAX_IMAGES)
+        self.assertIn('<details><summary>2 more changed images</summary>', body)
+
+    def test_without_a_base_images_are_not_asked_for(self):
+        with Repo({'docs/shots/a.png': 'old\n'}, {'docs/shots/a.png': 'new\n'}):
+            self.assertEqual(pr_body.check('Redraws the panel.\n\nTicket: cvpg\n'), [])
+
+
+class ProseTests(unittest.TestCase):
+    def test_tables_code_images_and_details_are_not_prose(self):
+        body = ('One two three.\n\n| a b c | d e f |\n|---|---|\n\n```sh\nx y z\n```\n\n'
+                '![alt text](u)\n\n<details><summary>Runs</summary>\n\nmany words here\n</details>\n\n'
+                '<!-- a comment -->\n\nTicket: cvpg\n')
+        self.assertEqual(pr_body.prose_words(body), 3)
+
+    def test_shapes_github_folds_or_draws_as_code_are_not_prose(self):
+        shapes = {
+            'details open': '<details open><summary>Runs</summary>\n\nfour words in here\n</details>',
+            'nested details': '<details>\n<details>inner words</details>\nouter tail words\n</details>',
+            'tilde fence': '~~~\nx y z\n~~~',
+            'long fence': '````md\n```\nx y z\n```\n````',
+            'pipe-less table': 'a b | c d\n--- | ---\ne f | g h',
+            'reference definition': '![shot][s]\n\n[s]: https://example.com/s.png',
+        }
+        for name, shape in shapes.items():
+            self.assertEqual(pr_body.prose_words(f'One.\n\n{shape}\n\nTicket: cvpg\n'), 1, name)
+
+    def test_a_paragraph_glued_to_a_table_is_prose(self):
+        body = 'One two three.\n| a b | c d |\n|---|---|\n| e f | g h |\n\nTicket: cvpg\n'
+        self.assertEqual(pr_body.prose_words(body), 3)
+
+    def test_prose_over_the_limit_fails(self):
+        long = ' '.join(['word'] * (pr_body.MAX_PROSE_WORDS + 1))
+        problems = pr_body.check(f'{long}\n\nTicket: cvpg\n')
+        self.assertTrue(any(p.startswith('prose:') for p in problems), problems)
+        folded = f'Short.\n\n<details><summary>Evidence</summary>\n\n{long}\n</details>\n\nTicket: cvpg\n'
+        self.assertEqual(pr_body.check(folded), [])
+
+
 class TicketTests(unittest.TestCase):
     def test_branch_segment_the_backlog_knows(self):
         known = {'ks4hn': '[{"id": "autana-ks4hn"}]'}
@@ -153,7 +248,7 @@ class CheckTests(unittest.TestCase):
 
     def test_template_as_is_fails_on_every_marker_and_the_ticket(self):
         problems = pr_body.check(pr_body.TEMPLATE.read_text(encoding='utf-8'))
-        self.assertEqual(sum('unfilled marker' in p for p in problems), 4)
+        self.assertEqual(sum('unfilled marker' in p for p in problems), 5)
         self.assertTrue(any(p.startswith('ticket:') for p in problems))
 
     @unittest.skipUnless(mermaid_runs(), 'no mermaid-cli to render with')
