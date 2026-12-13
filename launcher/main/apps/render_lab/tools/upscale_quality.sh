@@ -26,7 +26,8 @@ CAMERA=$4
 shift 4
 mkdir -p "$W" "$FRAMES"
 
-echo "scene,filter,width,height,frame,t_ms,mean_delta_e,p95_delta_e,ssim,edge_delta_e,interior_delta_e" > "$CSV"
+first_csv=1
+: > "$CSV"
 for scene in "$@"; do
     file=${scene%:*}
     key=${scene##*:}
@@ -35,13 +36,17 @@ for scene in "$@"; do
         # shellcheck disable=SC2086 # SIZES is one argument per size
         sh launcher/main/apps/render_lab/tools/dynres_quality.sh --scene-file "$file" --scene "$key" \
             --args "--tune render_lab.upscale=$tune" "$W/$key-$filter" "$W/$key-$filter.csv" "$CAMERA" $SIZES
-        tail -n +2 "$W/$key-$filter.csv" | sed "s/^/$key,$filter,/" >> "$CSV"
+        awk -v first="$first_csv" -v prefix="$key,$filter," '
+            NR == 1 { if (first) print "scene,filter," $0; next }
+            { print prefix $0 }
+        ' "$W/$key-$filter.csv" >> "$CSV"
+        first_csv=0
         tune=$((tune + 1))
     done
 done
 
 first=${1##*:}
-REFERENCE=$(sh launcher/tools/render/render_compare.sh --reference-frames \
+REFERENCE=$(sh launcher/tools/render/render_compare.sh --reference-frames --r3d-python "$PYTHON" \
     --reference "${1%:*}" --poses "$W/$first-nearest/poses.txt" 2> /dev/null)
 "$PYTHON" - "$W/$first-nearest/$FIGURE_SIZE.avi" "$W/$first-surface/$FIGURE_SIZE.avi" "$REFERENCE" \
     "$FRAMES/$first-$FIGURE_SIZE" <<'PY'
@@ -61,8 +66,9 @@ best = None
 for index, (a, b) in enumerate(zip(nearest, surface)):
     a, b = Image.fromarray(a), Image.fromarray(b)
     reference = Image.open(references[index]).resize(a.size, Image.Resampling.NEAREST)
-    gain = (render_compare.reference_measure(a, reference).edge_delta_e
-            - render_compare.reference_measure(b, reference).edge_delta_e)
+    edge = render_compare.edge_mask(reference)
+    gain = (render_compare.delta_e76(a, reference)[edge].mean()
+            - render_compare.delta_e76(b, reference)[edge].mean()) if edge.any() else 0.0
     if best is None or gain > best[0]:
         best = (gain, index, a, b, reference)
 _, index, a, b, reference = best

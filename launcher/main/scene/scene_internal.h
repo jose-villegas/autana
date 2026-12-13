@@ -471,7 +471,7 @@ void scene_checkpoint_capture(checkpoint_t* saved, scene_t* scene);
 void scene_animation_checkpoint_capture(checkpoint_t* saved, scene_t* scene);
 #endif
 void scene_animation_release(scene_t* scene);
-scene_anim_targets_t scene_anim_targets(const scene_asset_t* asset, const scene_t* scene);
+scene_anim_targets_t scene_anim_targets(const scene_asset_t* asset, const scene_t* scene, size_t prefix_bytes);
 bool scene_field_claim(scene_claims_t* claims, scene_row_t entity, scene_field_mask_t field);
 scene_failure_t scene_constraint_claim(scene_claims_t* claims);
 void scene_constraint_open(scene_t* scene);
@@ -530,6 +530,12 @@ scene_animator_due(const scene_t* scene, const scene_animator_t* a) {
 static inline bool
 scene_animator_directed(const scene_animator_t* a) {
     return a->director_driver != 0;
+}
+
+/* Whether `a` plays property clips: clips rooted at the scene, which write fields. */
+static inline bool
+scene_animator_has_property_clips(const scene_animator_t* a) {
+    return a->storage != NULL && a->root == ANIM_ROOT_SCENE;
 }
 
 /* Animates staged[first, first + count). */

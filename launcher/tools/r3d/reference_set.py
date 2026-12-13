@@ -63,6 +63,7 @@ class ReferenceInputs:
     indirect: SimpleNamespace
     tonemap_white: float
     camera: SimpleNamespace       # the scene camera lens and background
+    region: tuple | None
     samples: int                  # the fit recipe's rays per pixel side of a reference render
     denoise: bool                 # the fit recipe's: denoise each reference render
     probes: SimpleNamespace       # the import's geometry.probes
@@ -75,7 +76,7 @@ class ReferenceInputs:
 
     def scene(self):
         return SimpleNamespace(lights=self.lights, indirect=self.indirect, tonemap_white=self.tonemap_white,
-                               camera=SimpleNamespace(components={"camera": self.camera}))
+                               camera=SimpleNamespace(components={"camera": self.camera}), region=self.region)
 
 
 def reference_inputs(job, scene):
@@ -83,7 +84,7 @@ def reference_inputs(job, scene):
     renderer = job.renderer
     return ReferenceInputs(settings=job.settings, bake=job.bake, lights=scene.lights, indirect=scene.indirect,
                            tonemap_white=scene.tonemap_white, camera=scene.camera.components["camera"],
-                           samples=renderer.fit.samples, denoise=renderer.fit.denoise,
+                           region=scene.region, samples=renderer.fit.samples, denoise=renderer.fit.denoise,
                            probes=job.settings.fit.probes)
 
 
@@ -99,7 +100,7 @@ def prepare_references(inputs, work, store=None, progress=None):
     return count
 
 
-def probe_views(settings, camera):
+def probe_views(settings, scene):
     """Choose training and held-out probe faces. Alpha-masked triangles let rays through cut texels."""
     import numpy as np
 
@@ -112,8 +113,8 @@ def probe_views(settings, camera):
     query = None
     if settings.alpha_keep is not None:
         query = RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, settings.alpha_keep))
-    return probes.select(source.p, source.tri_v, camera.region, camera.near_z, settings.fit.probes.spacing,
-                         PROBE_SEED, query=query)
+    near = scene.camera.components["camera"].near_z
+    return probes.select(source.p, source.tri_v, scene.region, near, settings.fit.probes.spacing, PROBE_SEED, query=query)
 
 
 def probe_face(settings):
@@ -129,9 +130,10 @@ def probe_poses(inputs, work):
     faces."""
     import json
 
-    settings, camera = inputs.job().settings, inputs.scene().camera.components["camera"]
+    settings, scene = inputs.job().settings, inputs.scene()
+    camera = scene.camera.components["camera"]
     face = probe_face(settings)
-    views = probe_views(settings, camera)
+    views = probe_views(settings, scene)
     for (poses, _), faces in ((PROBE_TRAINING, views.training), (PROBE_HELD_OUT, views.held_out)):
         (work / poses).write_text(poses_text(face, face, views.face_lens, camera.near_z, faces))
     (work / PROBE_RECORD).write_text(json.dumps(views.record) + "\n")

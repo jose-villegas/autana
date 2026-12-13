@@ -17,9 +17,8 @@
  * RGB565. */
 #define RIDGE_COLUMN_GROUP    16
 /* A fresh box grows over a layer's next span while the pixels it paints that
- * no move needs stay within its moved pixels >> RIDGE_BOX_SLACK_SHIFT, or
- * within RIDGE_BOX_SLACK_PX while it is small; past that a box of its own is
- * cheaper. */
+ * no move needs stay within RIDGE_BOX_SLACK_PX plus its moved pixels
+ * shifted right by RIDGE_BOX_SLACK_SHIFT. */
 #define RIDGE_BOX_SLACK_SHIFT 2
 #define RIDGE_BOX_SLACK_PX    16
 

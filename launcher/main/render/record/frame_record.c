@@ -105,7 +105,8 @@ typedef struct {
     bool check_due; /* the last frame was a keyframe the sink took: hash what composes from it */
     bool checked;   /* `check` holds a hash for the next frame's records */
     frame_record_check_t check;
-    render_settings_t settings; /* as last recorded */
+    render_settings_t settings;                          /* as last recorded */
+    uint8_t settings_body[FRAME_RECORD_SETTINGS_LENGTH]; /* the SETTINGS record, written here off the frame's stack */
     frame_record_counts_t counts;
     uint32_t sent[SENT_IDS_MAX]; /* CURVES and TEXTURING ids since the last keyframe */
     int sent_count;
@@ -302,6 +303,64 @@ static void
 head(frame_record_type_t type, size_t length) {
     const frame_record_head_t h = {(uint16_t)type, (uint32_t)length};
     put(&h, sizeof h);
+}
+
+size_t
+frame_record_settings_write(const render_settings_t* settings, uint8_t* out) {
+    size_t at = 0;
+#define WRITE_FIELD(field, type, valid)                                                                                \
+    {                                                                                                                  \
+        _Static_assert(sizeof(#field) - 1U <= UINT8_MAX, "a settings name fits its length byte");                      \
+        const FRAME_RECORD_SETTINGS_WIRE_##type value = (FRAME_RECORD_SETTINGS_WIRE_##type)settings->field;            \
+        out[at++] = (uint8_t)(sizeof(#field) - 1U);                                                                    \
+        memcpy(out + at, #field, sizeof(#field) - 1U);                                                                 \
+        at += sizeof(#field) - 1U;                                                                                     \
+        out[at++] = (uint8_t)sizeof value;                                                                             \
+        memcpy(out + at, &value, sizeof value);                                                                        \
+        at += sizeof value;                                                                                            \
+    }
+    RENDER_SETTINGS_FIELDS(WRITE_FIELD)
+    return at;
+}
+
+bool
+frame_record_settings_read(const uint8_t* body, size_t length, render_settings_t* out) {
+    render_settings_t read = RENDER_SETTINGS_DEFAULT;
+    size_t at = 0;
+    while (at < length) {
+        if (length - at < 2U + (size_t)body[at]) { /* the name length, the name and the value size */
+            return false;
+        }
+        const char* name = (const char*)body + at + 1;
+        const size_t name_length = body[at];
+        const size_t size = body[at + 1 + name_length];
+        const uint8_t* bytes = body + at + 2 + name_length;
+        at += 2 + name_length;
+        if (length - at < size) {
+            return false;
+        }
+        at += size;
+#define READ_FIELD(field, type, valid)                                                                                 \
+    if (name_length == sizeof(#field) - 1U && memcmp(name, #field, name_length) == 0) {                                \
+        FRAME_RECORD_SETTINGS_WIRE_##type wire;                                                                        \
+        if (size != sizeof wire) {                                                                                     \
+            return false;                                                                                              \
+        }                                                                                                              \
+        memcpy(&wire, bytes, sizeof wire);                                                                             \
+        if (!FRAME_RECORD_SETTINGS_WIRE_OK_##type(wire)) {                                                             \
+            return false;                                                                                              \
+        }                                                                                                              \
+        const type value = (type)wire;                                                                                 \
+        if (!(valid)) {                                                                                                \
+            return false;                                                                                              \
+        }                                                                                                              \
+        read.field = value;                                                                                            \
+        continue;                                                                                                      \
+    }
+        RENDER_SETTINGS_FIELDS(READ_FIELD)
+    }
+    *out = read;
+    return true;
 }
 
 static void
@@ -737,7 +796,7 @@ record_frame_head(const frame_record_context_t* context, const raster_t* raster,
     }
     const render_settings_t* settings = context->settings;
     if (keyframe || !render_settings_equal(settings, &rec->settings)) {
-        record(FRAME_RECORD_SETTINGS, settings, sizeof *settings);
+        record(FRAME_RECORD_SETTINGS, rec->settings_body, frame_record_settings_write(settings, rec->settings_body));
         if (!rec->sizing) {
             rec->settings = *settings;
         }

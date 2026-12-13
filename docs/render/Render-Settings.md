@@ -56,7 +56,6 @@ that field's table in the asset.
 | `anim.hysteresis_px` | `4.0` | `[0.0, RENDER_ANIM_PIXELS_MAX]` | advanced | pixels past a tier boundary before switching |
 | `texture.divide_px` | `16` | `[0, RENDER_TEXTURE_DIVIDE_PX_MAX]` | basic | fewest pixels between divides by depth, fewer cost more; 0 is affine, near surfaces bend |
 | `texture.affine_bend` | `1.0` | `[0.0, RENDER_TEXTURE_BEND_MAX]` | advanced | texels a triangle may bend and still step affine; larger is faster, bends more |
-| `texture.affine_level` | `1` | `[0, RENDER_TEXTURE_LEVEL_MAX]` | advanced | first mip level that steps affine, its pattern shifting rather than bending; 0 lets every level divide |
 | `texture.far_level` | `4` | `[0, RENDER_TEXTURE_LEVEL_MAX]` | basic | first mip level drawn untextured, one colour a triangle; lower is faster; 0 textures every level |
 | `small_fill.ceiling` | `4` | `[0, SMALL_FILL_CEILING_MAX]` | basic | largest bounding-box side in pixel centres filled in one colour; 0 is off; more saves, blurs small detail |
 | `small_fill.gate` | `0` | `[0, SMALL_FILL_GATE_MAX]` | advanced | RGB565 per-channel spread, in packed channel units, a box at the ceiling may span and still fill; 0 lets any |

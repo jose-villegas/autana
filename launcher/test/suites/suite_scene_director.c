@@ -142,7 +142,7 @@ fixture_with_sources(test_pack_t* pack, int directors, int positions, int aims, 
                                                      [SCENE_ASSET_AIM_CONSTRAINTS] = aims,
                                                      [SCENE_ASSET_CONSTRAINT_SOURCES] = source_count,
                                                      [SCENE_ASSET_HINGES] = hinges};
-    const size_t sizes[SCENE_ASSET_PART_COUNT] = {
+    static const size_t sizes[SCENE_ASSET_PART_COUNT] = {
         [SCENE_ASSET_DIRECTORS] = sizeof(scene_asset_director_t),
         [SCENE_ASSET_DIRECTOR_BINDINGS] = sizeof(scene_asset_director_binding_t),
         [SCENE_ASSET_POSITION_CONSTRAINTS] = sizeof(scene_asset_position_constraint_t),
@@ -161,9 +161,9 @@ fixture_with_sources(test_pack_t* pack, int directors, int positions, int aims, 
         {CAMERA_NAME, "rotation", ANIM_COMPONENT_TRANSFORM, ANIM_VALUE_QUAT, TIMES, ROTATION_VALUES, KEYS, ANIM_LINEAR},
         {"red", "scale", ANIM_COMPONENT_TRANSFORM, ANIM_VALUE_VEC3, TIMES, SCALE_VALUES, KEYS, ANIM_LINEAR},
     };
-    const float times[] = {0.0F, 1.0F};
-    const float values[] = {3,    0, -10, 6, 0, -10, 1, 0, 0, 4, 0, 0, 0.5F, 0.75F, 0.25F,
-                            0.5F, 0, 0,   0, 1, 0,   0, 1, 0, 1, 1, 1, 2,    2,     2};
+    static const float times[] = {0.0F, 1.0F};
+    static const float values[] = {3,    0, -10, 6, 0, -10, 1, 0, 0, 4, 0, 0, 0.5F, 0.75F, 0.25F,
+                                   0.5F, 0, 0,   0, 1, 0,   0, 1, 0, 1, 1, 1, 2,    2,     2};
     for (int i = 0; i < TRACKS; i++) {
         test_track_row(clip, i, &tracks[i]);
     }
@@ -246,6 +246,17 @@ open_pack(test_pack_t* writer, asset_pack_t* pack) {
 }
 
 static void
+play_until(scene_t* a, rng_t* random, uint32_t elapsed, uint32_t target, float radius) {
+    while (elapsed < target) {
+        const uint32_t draw = (uint32_t)rng_below(random, STEP_MAX) + 1;
+        const uint32_t dt = draw < target - elapsed ? draw : target - elapsed;
+        a->animators[SUBJECT].drawn_radius_px = radius;
+        scene_animation_step(a, dt);
+        elapsed += dt;
+    }
+}
+
+static void
 put_blocks(test_pack_t* writer, const char* last_clip) {
     uint8_t* clip = writer->bytes + writer->end - test_pack_aligned(CLIP_BYTES);
     const test_track_t tracks[] = {
@@ -324,6 +335,27 @@ test_director_refuses_animator_role_on_unskinned_entity(void) {
 }
 
 static void
+put_control(uint8_t* clip, const char* field, bool remove_clip, float value) {
+    const bool speed = strcmp(field, "speed") == 0;
+    const test_track_t control = {"red",
+                                  field,
+                                  ANIM_COMPONENT_ANIMATOR,
+                                  ANIM_VALUE_FLOAT,
+                                  speed ? SPEED_TIMES : BLOCK_TIMES,
+                                  speed ? SPEED_VALUES : BLOCK_BLENDS,
+                                  speed ? SPEED_KEYS : BLOCK_KEYS,
+                                  ANIM_STEP};
+    if (remove_clip) {
+        const size_t strings = TEST_TRACKS_HEADER_SIZE + (TRACKS + 1) * TEST_TRACK_ROW_SIZE;
+        const size_t old_strings = TEST_TRACKS_HEADER_SIZE + BLOCK_TRACKS * TEST_TRACK_ROW_SIZE;
+        memmove(clip + strings, clip + old_strings, TRACKS * TEST_TRACK_STRING_SLOT);
+        test_tracks_header(clip, TRACKS + 1, DURATION);
+        test_track_row(clip, TRACKS, &control);
+    }
+    test_pack_put_floats(clip + (speed ? SPEED_VALUES : BLOCK_BLENDS), &value, 1);
+}
+
+static void
 test_animator_track_load_errors_name_the_field(void) {
     const struct {
         const char* last_clip;
@@ -365,23 +397,7 @@ test_animator_track_load_errors_name_the_field(void) {
                                         BLOCK_KEYS,      ANIM_STEP};
             test_track_row(clip, TRACKS, &wrong);
         } else if (strcmp(cases[i].field, "clip") != 0) {
-            const bool speed = strcmp(cases[i].field, "speed") == 0;
-            const test_track_t control = {"red",
-                                          cases[i].field,
-                                          ANIM_COMPONENT_ANIMATOR,
-                                          ANIM_VALUE_FLOAT,
-                                          speed ? SPEED_TIMES : BLOCK_TIMES,
-                                          speed ? SPEED_VALUES : BLOCK_BLENDS,
-                                          speed ? SPEED_KEYS : BLOCK_KEYS,
-                                          ANIM_STEP};
-            if (cases[i].remove_clip) {
-                const size_t strings = TEST_TRACKS_HEADER_SIZE + (TRACKS + 1) * TEST_TRACK_ROW_SIZE;
-                const size_t old_strings = TEST_TRACKS_HEADER_SIZE + BLOCK_TRACKS * TEST_TRACK_ROW_SIZE;
-                memmove(clip + strings, clip + old_strings, TRACKS * TEST_TRACK_STRING_SLOT);
-                test_tracks_header(clip, TRACKS + 1, DURATION);
-                test_track_row(clip, TRACKS, &control);
-            }
-            test_pack_put_floats(clip + (speed ? SPEED_VALUES : BLOCK_BLENDS), &cases[i].value, 1);
+            put_control(clip, cases[i].field, cases[i].remove_clip, cases[i].value);
         }
         asset_pack_t pack;
         open_pack(&writer, &pack);
@@ -498,23 +514,13 @@ weighted_fixture(test_pack_t* writer, anim_wrap_t wrap, bool blocks) {
 }
 
 static void
-assert_director_pose(const scene_t* a, const scene_t* b, bool palette_due, const char* message) {
+assert_same_pose(const scene_t* a, const scene_t* b, bool palette_due, const char* message) {
     for (int e = 0; e < a->asset.entity_count; e++) {
         TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&a->locals[e].position, &b->locals[e].position, sizeof(vec3f_t), message);
         TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&a->locals[e].rotation, &b->locals[e].rotation, sizeof(quatf_t), message);
         TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&a->locals[e].scale, &b->locals[e].scale, sizeof(vec3f_t), message);
     }
     TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&a->cameras[0].lens, &b->cameras[0].lens, sizeof a->cameras[0].lens, message);
-    const scene_animator_t* x = &a->animators[SUBJECT];
-    const scene_animator_t* y = &b->animators[SUBJECT];
-    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&x->layer.current, &y->layer.current, sizeof x->layer.current, message);
-    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&x->layer.previous, &y->layer.previous, sizeof x->layer.previous, message);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(x->layer.blend_ms, y->layer.blend_ms, message);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(x->layer.blended_ms, y->layer.blended_ms, message);
-    TEST_ASSERT_FALSE_MESSAGE(y->layer.frozen_previous, message);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, x->owed_ms, message);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, y->owed_ms, message);
-    TEST_ASSERT_FALSE_MESSAGE(y->director_pose_pending, message);
     const scene_skinned_renderer_t* skin_a = &a->skinned_renderers[SUBJECT];
     const scene_skinned_renderer_t* skin_b = &b->skinned_renderers[SUBJECT];
     TEST_ASSERT_NOT_NULL_MESSAGE(skin_a->palette, message);
@@ -526,9 +532,50 @@ assert_director_pose(const scene_t* a, const scene_t* b, bool palette_due, const
 }
 
 static void
+assert_director_pose(const scene_t* a, const scene_t* b, bool palette_due, const char* message) {
+    assert_same_pose(a, b, palette_due, message);
+    const scene_animator_t* x = &a->animators[SUBJECT];
+    const scene_animator_t* y = &b->animators[SUBJECT];
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&x->layer.current, &y->layer.current, sizeof x->layer.current, message);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&x->layer.previous, &y->layer.previous, sizeof x->layer.previous, message);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(x->layer.blend_ms, y->layer.blend_ms, message);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(x->layer.blended_ms, y->layer.blended_ms, message);
+    TEST_ASSERT_FALSE_MESSAGE(y->layer.frozen_previous, message);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, x->owed_ms, message);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, y->owed_ms, message);
+    TEST_ASSERT_FALSE_MESSAGE(y->director_pose_pending, message);
+}
+
+static void
 seek_fixture(test_pack_t* writer, anim_wrap_t wrap) {
     uint8_t* entry = fixture(writer, 1, 0, 0, 0, false, CAMERA_NAME, POSITION, DURATION);
     part_row(entry, SCENE_ASSET_DIRECTORS)[SCENE_ASSET_DIRECTOR_AT_WRAP] = wrap;
+}
+
+static void
+assert_seek_at(entity_t played, entity_t sought, anim_wrap_t wrap, uint32_t target, uint32_t edge) {
+    scene_t* a = columns(played);
+    scene_t* b = columns(sought);
+    director_seek(director_owner(sought), target);
+    const uint32_t expected = wrap == ANIM_LOOP ? target % DURATION : (target < DURATION ? target : DURATION);
+    char message[80];
+    (void)snprintf(message, sizeof message, "%s at %lu ms (edge %lu ms)", wrap == ANIM_LOOP ? "loop" : "clamp",
+                   (unsigned long)target, (unsigned long)edge);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(expected, director_time_ms(director_owner(played)), message);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(expected, director_time_ms(director_owner(sought)), message);
+    const scene_animator_t* anim = &a->animators[SUBJECT];
+    const bool due = anim->posed;
+    TEST_ASSERT_GREATER_THAN_UINT32_MESSAGE(1, anim->interval, message);
+    assert_director_pose(a, b, due, message);
+    if (expected < FIRST_START) {
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(ANIM_LAYER_CLIP_NONE, anim->layer.current.clip, message);
+        const vec3f_t rest_position = vec3f_zero();
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&rest_position, &b->animators[SUBJECT].layer.shown.local[0].position,
+                                         sizeof rest_position, message);
+    } else {
+        const int active = expected < SECOND_START ? 0 : expected < THIRD_START ? 1 : 2;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(active, anim->layer.current.clip, message);
+    }
 }
 
 static void
@@ -551,43 +598,18 @@ test_seek_matches_play_at_the_same_millisecond(void) {
         open_pack(&writer, &pack);
         const entity_t played = load(&pack), sought = load(&pack);
         scene_t* a = columns(played);
-        scene_t* b = columns(sought);
         director_play(director_owner(played));
         uint32_t elapsed = 0;
         bool posed = false, skipped = false, blended = false;
         for (size_t i = 0; i < sizeof edges / sizeof *edges; i++) {
             for (uint32_t target = edges[i] - 1; target <= edges[i] + 1; target++) {
-                for (; elapsed < target;) {
-                    const uint32_t draw = (uint32_t)rng_below(&random, STEP_MAX) + 1;
-                    const uint32_t dt = draw < target - elapsed ? draw : target - elapsed;
-                    scene_animation_step(a, dt);
-                    elapsed += dt;
-                }
-                director_seek(director_owner(sought), target);
-                const uint32_t expected =
-                    wrap == ANIM_LOOP ? target % DURATION : (target < DURATION ? target : DURATION);
-                char message[80];
-                (void)snprintf(message, sizeof message, "%s at %lu ms (edge %lu ms)",
-                               wrap == ANIM_LOOP ? "loop" : "clamp", (unsigned long)target, (unsigned long)edges[i]);
-                TEST_ASSERT_EQUAL_UINT32_MESSAGE(expected, director_time_ms(director_owner(played)), message);
-                TEST_ASSERT_EQUAL_UINT32_MESSAGE(expected, director_time_ms(director_owner(sought)), message);
+                play_until(a, &random, elapsed, target, 0.0F);
+                elapsed = target;
+                assert_seek_at(played, sought, wrap, target, edges[i]);
                 const scene_animator_t* anim = &a->animators[SUBJECT];
-                const bool due = anim->posed;
-                TEST_ASSERT_GREATER_THAN_UINT32_MESSAGE(1, anim->interval, message);
-                assert_director_pose(a, b, due, message);
-                posed |= due;
-                skipped |= !due;
+                posed |= anim->posed;
+                skipped |= !anim->posed;
                 blended |= anim->layer.blended_ms < anim->layer.blend_ms;
-                if (expected < FIRST_START) {
-                    TEST_ASSERT_EQUAL_UINT8_MESSAGE(ANIM_LAYER_CLIP_NONE, anim->layer.current.clip, message);
-                    const vec3f_t rest_position = vec3f_zero();
-                    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&rest_position,
-                                                     &b->animators[SUBJECT].layer.shown.local[0].position,
-                                                     sizeof rest_position, message);
-                } else {
-                    const int active = expected < SECOND_START ? 0 : expected < THIRD_START ? 1 : 2;
-                    TEST_ASSERT_EQUAL_INT_MESSAGE(active, anim->layer.current.clip, message);
-                }
             }
         }
         TEST_ASSERT_TRUE(posed && skipped && blended);
@@ -641,13 +663,7 @@ test_seek_matches_play_for_camera_and_manual_animator(void) {
             scene_t* a = columns(played);
             scene_t* b = columns(sought);
             director_play(director_owner(played));
-            for (uint32_t elapsed = 0; elapsed < target;) {
-                const uint32_t draw = (uint32_t)rng_below(&random, STEP_MAX) + 1;
-                const uint32_t dt = draw < target - elapsed ? draw : target - elapsed;
-                a->animators[SUBJECT].drawn_radius_px = INFINITY;
-                scene_animation_step(a, dt);
-                elapsed += dt;
-            }
+            play_until(a, &random, 0, target, INFINITY);
             scene_skins_settle(b);
             b->animators[SUBJECT].drawn_radius_px = INFINITY;
             TEST_ASSERT_TRUE(animator_seek(scene_row_entity(b, SUBJECT), ANIMATOR_CURRENT, target));
@@ -656,17 +672,7 @@ test_seek_matches_play_for_camera_and_manual_animator(void) {
             TEST_ASSERT_EQUAL_UINT32(expected, director_time_ms(director_owner(played)));
             TEST_ASSERT_EQUAL_UINT32(director_time_ms(director_owner(played)),
                                      director_time_ms(director_owner(sought)));
-            for (int e = 0; e < a->asset.entity_count; e++) {
-                TEST_ASSERT_EQUAL_MEMORY(&a->locals[e].position, &b->locals[e].position, sizeof(vec3f_t));
-                TEST_ASSERT_EQUAL_MEMORY(&a->locals[e].rotation, &b->locals[e].rotation, sizeof(quatf_t));
-                TEST_ASSERT_EQUAL_MEMORY(&a->locals[e].scale, &b->locals[e].scale, sizeof(vec3f_t));
-            }
-            TEST_ASSERT_EQUAL_MEMORY(&a->cameras[0].lens, &b->cameras[0].lens, sizeof a->cameras[0].lens);
-            const scene_skinned_renderer_t* x = &a->skinned_renderers[SUBJECT];
-            const scene_skinned_renderer_t* y = &b->skinned_renderers[SUBJECT];
-            TEST_ASSERT_NOT_NULL(x->palette);
-            TEST_ASSERT_NOT_NULL(y->palette);
-            TEST_ASSERT_EQUAL_MEMORY(x->palette, y->palette, x->skin.joint_count * sizeof(*x->palette));
+            assert_same_pose(a, b, true, "manual animator");
             scene_release(sought);
             scene_release(played);
         }
@@ -1666,12 +1672,11 @@ test_constraints_refuse_claimed_writers_and_driven_inputs(void) {
         if (test == SOURCE_HINGE) {
             ((scene_asset_hinge_t*)part_row(entry, SCENE_ASSET_HINGES))->entity = ANCHOR;
         }
-        const scene_asset_constraint_source_t source = {
-            name_hash(up                ? "marker"
-                      : writer_conflict ? "red"
-                                        : ANCHOR_NAME),
-            1.0F,
+        static const char* const source_names[] = {
+            [DIRECTOR_WRITER] = "red", [PROPERTY_WRITER] = "red",    [SOURCE_ANCESTOR] = ANCHOR_NAME,
+            [UP_ANCESTOR] = "marker",  [SOURCE_HINGE] = ANCHOR_NAME, [UP_HINGE] = "marker",
         };
+        const scene_asset_constraint_source_t source = {name_hash(source_names[test]), 1.0F};
         memcpy(part_row(entry, SCENE_ASSET_CONSTRAINT_SOURCES), &source, sizeof source);
         if (up) {
             scene_asset_aim_constraint_t* row = (void*)part_row(entry, SCENE_ASSET_AIM_CONSTRAINTS);
@@ -2431,34 +2436,39 @@ test_enabled_seek_equals_play(void) {
 }
 
 static void
+assert_timeline_writer(bool hinge, bool property) {
+    test_pack_t writer;
+    uint8_t* entry = fixture(&writer, !property, 0, 0, hinge, property, CAMERA_NAME, POSITION, DURATION);
+    if (property) {
+        memcpy(part_row(entry, SCENE_ASSET_CLIPS), CLIP, sizeof CLIP);
+    }
+    uint8_t* clip = writer.bytes + writer.end - test_pack_aligned(CLIP_BYTES);
+    test_tracks_header(clip, 1, DURATION);
+    const test_track_t track = {property ? ANIM_TARGET_SELF : CAMERA_NAME,
+                                hinge ? "angle" : "enabled",
+                                hinge ? ANIM_COMPONENT_HINGE : ANIM_COMPONENT_ENTITY,
+                                ANIM_VALUE_FLOAT,
+                                TIMES,
+                                FOV_VALUES,
+                                KEYS,
+                                hinge ? ANIM_LINEAR : ANIM_STEP};
+    test_track_row(clip, 0, &track);
+    asset_pack_t pack;
+    open_pack(&writer, &pack);
+    scene_failure_t failure;
+    TEST_ASSERT_EQUAL_INT(property, scene_failure(load(&pack), &failure));
+    if (property) {
+        TEST_ASSERT_EQUAL_STRING(hinge ? ANIM_TARGET_SELF ":HNGE.angle" : ANIM_TARGET_SELF ":ENTY.enabled",
+                                 failure.what);
+    }
+    release_fixture();
+}
+
+static void
 test_property_animator_refuses_timeline_only_fields(void) {
     for (int hinge = 0; hinge <= 1; hinge++) {
         for (int property = 0; property <= 1; property++) {
-            test_pack_t writer;
-            uint8_t* entry = fixture(&writer, !property, 0, 0, hinge, property, CAMERA_NAME, POSITION, DURATION);
-            if (property) {
-                memcpy(part_row(entry, SCENE_ASSET_CLIPS), CLIP, sizeof CLIP);
-            }
-            uint8_t* clip = writer.bytes + writer.end - test_pack_aligned(CLIP_BYTES);
-            test_tracks_header(clip, 1, DURATION);
-            const test_track_t track = {property ? ANIM_TARGET_SELF : CAMERA_NAME,
-                                        hinge ? "angle" : "enabled",
-                                        hinge ? ANIM_COMPONENT_HINGE : ANIM_COMPONENT_ENTITY,
-                                        ANIM_VALUE_FLOAT,
-                                        TIMES,
-                                        FOV_VALUES,
-                                        KEYS,
-                                        hinge ? ANIM_LINEAR : ANIM_STEP};
-            test_track_row(clip, 0, &track);
-            asset_pack_t pack;
-            open_pack(&writer, &pack);
-            scene_failure_t failure;
-            TEST_ASSERT_EQUAL_INT(property, scene_failure(load(&pack), &failure));
-            if (property) {
-                TEST_ASSERT_EQUAL_STRING(hinge ? ANIM_TARGET_SELF ":HNGE.angle" : ANIM_TARGET_SELF ":ENTY.enabled",
-                                         failure.what);
-            }
-            release_fixture();
+            assert_timeline_writer(hinge, property);
         }
     }
 }
@@ -3400,36 +3410,40 @@ test_constraint_refuses_transform_writer_conflicts(void) {
         CASES
     };
 
+    static const struct {
+        scene_row_t owner, second;
+        const char* source;
+    } cases[CASES] = {
+        [TARGET_PROPERTY] = {ANCHOR, SCENE_ROW_NONE, CAMERA_NAME},
+        [OWNER_PROPERTY] = {CAMERA, SCENE_ROW_NONE, "red"},
+        [TARGET_ANCESTOR] = {SUBJECT, SCENE_ROW_NONE, ANCHOR_NAME},
+        [OWNER_ANCESTOR] = {ANCHOR, SCENE_ROW_NONE, "red"},
+        [TARGET_CONSTRAINT] = {CAMERA, SUBJECT, "red"},
+        [DUPLICATE] = {CAMERA, CAMERA, "red"},
+        [TARGET_HINGE] = {ANCHOR, SCENE_ROW_NONE, CAMERA_NAME},
+        [POSITION_HINGE] = {CAMERA, SCENE_ROW_NONE, "red"},
+        [AIM_HINGE] = {SCENE_ROW_NONE, SCENE_ROW_NONE, "red"},
+    };
+
     for (int i = 0; i < CASES; i++) {
         const bool property = i <= OWNER_ANCESTOR, hinge = i >= TARGET_HINGE;
-        const int positions = i == AIM_HINGE ? 0 : (i == TARGET_CONSTRAINT || i == DUPLICATE ? 2 : 1);
+        const int positions = (cases[i].owner != SCENE_ROW_NONE) + (cases[i].second != SCENE_ROW_NONE);
         test_pack_t writer;
         uint8_t* entry =
             fixture(&writer, 0, positions, i == AIM_HINGE, hinge, property, CAMERA_NAME, POSITION, DURATION);
-        const bool targets_camera = i == TARGET_PROPERTY || i == TARGET_HINGE;
         if (positions) {
-            const scene_asset_position_constraint_t first = {
-                .entity = targets_camera || i == OWNER_ANCESTOR ? ANCHOR
-                          : i == TARGET_ANCESTOR                ? SUBJECT
-                                                                : CAMERA,
-                .source_count = 1,
-                .weight = 1.0F,
-            };
             scene_asset_position_constraint_t* rows = (void*)part_row(entry, SCENE_ASSET_POSITION_CONSTRAINTS);
-            rows[0] = first;
+            rows[0] = (scene_asset_position_constraint_t){.entity = cases[i].owner, .source_count = 1, .weight = 1.0F};
             if (positions > 1) {
                 rows[1] = (scene_asset_position_constraint_t){
-                    .entity = i == DUPLICATE ? CAMERA : SUBJECT, .source_count = 1, .source_first = 1, .weight = 1.0F};
+                    .entity = cases[i].second, .source_count = 1, .source_first = 1, .weight = 1.0F};
             }
         }
         if (i == TARGET_ANCESTOR || i == OWNER_ANCESTOR) {
             test_pack_put16(part_row(entry, SCENE_ASSET_PARENTS) + ANCHOR * sizeof(uint16_t), CAMERA);
         }
         const scene_asset_constraint_source_t sources[] = {
-            {name_hash(targets_camera         ? CAMERA_NAME
-                       : i == TARGET_ANCESTOR ? ANCHOR_NAME
-                                              : "red"),
-             1.0F},
+            {name_hash(cases[i].source), 1.0F},
             {name_hash("marker"), 1.0F},
         };
         memcpy(part_row(entry, SCENE_ASSET_CONSTRAINT_SOURCES), sources, sizeof sources);

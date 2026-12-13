@@ -20,7 +20,7 @@ import gfx_color  # noqa: E402  (path must be set up first)
 from build.c_header import read_define  # noqa: E402
 from r3d.mesh_asset import BLOB_HEADER, CLUSTER, LOD_NONE, NODE, TYPE, back_entries, back_runs  # noqa: E402
 from r3d.geometry import distinct_corners
-from r3d.process_budget import NULL_RECORDER
+from r3d.worker_pool import NULL_RECORDER
 from r3d.meshopt import build_meshlets  # noqa: E402
 from r3d import mesh_bundle
 from r3d.import_settings import MESHLET_TRIANGLES

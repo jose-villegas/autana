@@ -4,6 +4,27 @@
 #include <string.h>
 
 static anim_bind_status_t
+locate_component_field(const anim_binding_t* binding, const anim_component_fields_t* component, int c,
+                       anim_binding_location_t* out) {
+    for (int f = 0; f < component->field_count; f++) {
+        const anim_field_t* field = &component->fields[f];
+        if (strcmp(field->name, binding->field) != 0) {
+            continue;
+        }
+        if (field->type != binding->type) {
+            return ANIM_BIND_ERR_TYPE;
+        }
+        if (field->step_only && binding->curve.interp != ANIM_STEP) {
+            return ANIM_BIND_ERR_INTERP;
+        }
+        out->component = c;
+        out->field = f;
+        return ANIM_BIND_OK;
+    }
+    return ANIM_BIND_ERR_FIELD;
+}
+
+static anim_bind_status_t
 locate_field(const anim_binding_t* binding, const anim_component_ref_t* components, int component_count,
              anim_binding_location_t* out) {
     for (int c = 0; c < component_count; c++) {
@@ -11,22 +32,7 @@ locate_field(const anim_binding_t* binding, const anim_component_ref_t* componen
         if (component == NULL || component->component != binding->component) {
             continue;
         }
-        for (int f = 0; f < component->field_count; f++) {
-            const anim_field_t* field = &component->fields[f];
-            if (strcmp(field->name, binding->field) != 0) {
-                continue;
-            }
-            if (field->type != binding->type) {
-                return ANIM_BIND_ERR_TYPE;
-            }
-            if (field->step_only && binding->curve.interp != ANIM_STEP) {
-                return ANIM_BIND_ERR_INTERP;
-            }
-            out->component = c;
-            out->field = f;
-            return ANIM_BIND_OK;
-        }
-        return ANIM_BIND_ERR_FIELD;
+        return locate_component_field(binding, component, c, out);
     }
     return ANIM_BIND_ERR_COMPONENT;
 }

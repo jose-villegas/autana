@@ -160,14 +160,17 @@ heatmap on one colour scale:
 Each number catches a different kind of error. A test picture under three
 changes, scored by the same code:
 
-![A test picture made brighter, blurred and blocky, each with its heatmap and five scores](../../images/render/bake-scores.png)
+![A test picture made brighter, blurred and blocky, each with its heatmap and seven scores](../../images/render/bake-scores.png)
 
 | Number | Meaning | Catches |
 |---|---|---|
 | Mean ΔE76 | CIE76 colour difference per pixel, averaged per frame, then over the frames; about 2 is just visible, 20 a clearly different colour | An overall shift, such as a brighter bake |
 | p95 ΔE76 | The 95th percentile of the pixels' ΔE in each frame, averaged over the frames: how bad the worst places are | Errors packed into few pixels, such as a blurred shadow |
+| Blurred ΔE76 | Mean colour difference after blurring both images with Gaussian σ = 6 render pixels | Broad colour shifts with less weight on small misalignments |
+| Mean FLIP | Average LDR-FLIP error at flip-evaluator's default 67 pixels per degree | Visible colour and feature differences |
 | Luma SSIM | Structural similarity of luma, 1 for identical | Lost shape and contrast, such as blocky colour |
-| Edge and interior ΔE76 | ΔE on the pixels at a sharp luma step of the reference (silhouettes, shadow boundaries), and on the rest | Whether the error is at edges or across surfaces |
+| Edge ΔE76 | Mean ΔE at a sharp luma step of the reference | Silhouette and shadow-boundary errors |
+| Interior ΔE76 | Mean ΔE over the remaining pixels | Colour errors across surfaces |
 
 Heatmaps go from black (a match) through red (about 20) to yellow (50 or
 more). The commands that make the sheets are in
@@ -192,16 +195,10 @@ loss read:
 | To CIELAB | Relative to the D65 white $(0.95047, 1, 1.08883)$ | Same |
 | Distance | $`\Delta E_{76} = \lVert \mathrm{Lab}(R_p) - \mathrm{Lab}(T_p) \rVert`$ for render $R$, reference $T$ | Same |
 
-Each frame's mean and p95 of it are averaged over the frames. Luma
-SSIM<sup>[[9]](../../Citations.md#wang-2004)</sup> is the paper's formula with these
-choices:
-
-| Choice | This tree | Paper |
-|---|---|---|
-| Signal | Gamma-encoded luma $y = 0.2126 r + 0.7152 g + 0.0722 b$, channels 0 to 1 | Greyscale |
-| Window | Every 8 by 8 window, unweighted | 11 by 11, Gaussian-weighted |
-| Constants | $`C_1 = 0.01^2`$, $`C_2 = 0.03^2`$ | Same |
-| Result | Mean over all windows | Same |
+Each frame's mean and p95 are averaged over the frames.
+Luma SSIM uses the Wang et al. 2004 index<sup>[[9]](../../Citations.md#wang-2004)</sup>
+on encoded Rec.709 luma with channels in [0, 1]. It uses scikit-image's
+default 7×7 uniform window. The paper uses an 11×11 Gaussian window.
 
 The edge pixels, magenta in the score figure, are those within one pixel of a
 step in the reference's luma steeper than 0.06 a pixel. Edge ΔE averages over

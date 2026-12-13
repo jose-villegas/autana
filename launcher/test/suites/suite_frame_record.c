@@ -1048,13 +1048,94 @@ test_a_settings_record_is_the_callers_own_not_the_tuned_copy(void) {
     TEST_ASSERT_TRUE(context->drawn_settings.cull != own.cull); /* the draw saw the override, the record must not */
     find_records();
     const found_t* record = first_in_frame(0, FRAME_RECORD_SETTINGS);
-    TEST_ASSERT_EQUAL_UINT32(sizeof own, record->length);
-    TEST_ASSERT_EQUAL_MEMORY(&context->settings, record->body, sizeof own);
     render_settings_t recorded;
-    memcpy(&recorded, record->body, sizeof recorded);
+    TEST_ASSERT_TRUE(frame_record_settings_read(record->body, record->length, &recorded));
+    TEST_ASSERT_TRUE(render_settings_equal(&own, &recorded));
     TEST_ASSERT_EQUAL_FLOAT(3.25F, recorded.lod.tolerance_px);
     TEST_ASSERT_EQUAL_INT(3, recorded.lod.pick_every);
     TEST_ASSERT_EQUAL(own.cull, recorded.cull);
+}
+
+/* One SETTINGS entry at `at`: name length, name, value size, value. */
+static size_t
+put_setting(uint8_t* at, const char* name, uint8_t size, const void* value) {
+    const size_t name_length = strlen(name);
+    at[0] = (uint8_t)name_length;
+    memcpy(at + 1, name, name_length);
+    at[1 + name_length] = size;
+    memcpy(at + 2 + name_length, value, size);
+    return 2 + name_length + size;
+}
+
+/* Every field written comes back, in a body of the size the format gives. */
+static void
+test_settings_written_read_back_field_by_field(void) {
+    render_settings_t own = RENDER_SETTINGS_DEFAULT;
+    own.cull = !own.cull;
+    own.lod.tolerance_px = 2.75F;
+    own.lod.far = !own.lod.far;
+    own.texture.far_level = 3;
+    own.settle.hold_frames = 9;
+    uint8_t body[FRAME_RECORD_SETTINGS_LENGTH];
+    TEST_ASSERT_EQUAL_size_t(FRAME_RECORD_SETTINGS_LENGTH, frame_record_settings_write(&own, body));
+    render_settings_t read;
+    TEST_ASSERT_TRUE(frame_record_settings_read(body, sizeof body, &read));
+    TEST_ASSERT_TRUE(render_settings_equal(&own, &read));
+}
+
+/* A record from before a field existed names only the fields it had: the rest read as their defaults. */
+static void
+test_a_settings_field_the_record_does_not_name_reads_as_its_default(void) {
+    const int32_t pick_every = 3;
+    uint8_t body[64];
+    const size_t length = put_setting(body, "lod.pick_every", sizeof pick_every, &pick_every);
+    render_settings_t read;
+    TEST_ASSERT_TRUE(frame_record_settings_read(body, length, &read));
+    render_settings_t expected = RENDER_SETTINGS_DEFAULT;
+    expected.lod.pick_every = pick_every;
+    TEST_ASSERT_TRUE(render_settings_equal(&expected, &read));
+}
+
+/* A record from after a field was removed, or from a newer engine, names fields this one has not: skipped. */
+static void
+test_a_settings_field_this_engine_does_not_know_is_skipped(void) {
+    const int32_t unknown = 2;
+    const int32_t pick_every = 3;
+    uint8_t body[64];
+    size_t length = put_setting(body, "texture.affine_level", sizeof unknown, &unknown);
+    length += put_setting(body + length, "lod.pick_every", sizeof pick_every, &pick_every);
+    render_settings_t read;
+    TEST_ASSERT_TRUE(frame_record_settings_read(body, length, &read));
+    TEST_ASSERT_EQUAL_INT(pick_every, read.lod.pick_every);
+}
+
+/* A known field of another size, a value outside its interval (a bool past 1), or an entry cut short anywhere is
+ * refused, `out` untouched. */
+static void
+test_a_settings_body_the_engine_cannot_read_is_refused(void) {
+    const int16_t short_value = 3;
+    const int32_t past_max = RENDER_LOD_PICK_EVERY_MAX + 1;
+    const int32_t pick_every = 3;
+    uint8_t wrong_size[64];
+    uint8_t out_of_range[64];
+    uint8_t cut[64];
+    const size_t wrong_size_length = put_setting(wrong_size, "lod.pick_every", sizeof short_value, &short_value);
+    const size_t out_of_range_length = put_setting(out_of_range, "lod.pick_every", sizeof past_max, &past_max);
+    const size_t cut_length = put_setting(cut, "lod.pick_every", sizeof pick_every, &pick_every) - 1;
+    const uint8_t name_past_end[] = {5, 'l', 'o'};
+    const uint8_t lone_length[] = {0};
+    const uint8_t not_a_bool = 2;
+    uint8_t bool_past_one[64];
+    const size_t bool_past_one_length = put_setting(bool_past_one, "lod.far", sizeof not_a_bool, &not_a_bool);
+    const render_settings_t untouched = RENDER_SETTINGS_DEFAULT;
+    render_settings_t read = untouched;
+    TEST_ASSERT_FALSE(frame_record_settings_read(wrong_size, wrong_size_length, &read));
+    TEST_ASSERT_FALSE(frame_record_settings_read(out_of_range, out_of_range_length, &read));
+    TEST_ASSERT_FALSE(frame_record_settings_read(cut, cut_length, &read));
+    TEST_ASSERT_FALSE(frame_record_settings_read(name_past_end, sizeof name_past_end, &read));
+    TEST_ASSERT_FALSE(frame_record_settings_read(lone_length, sizeof lone_length, &read));
+    TEST_ASSERT_FALSE(frame_record_settings_read(bool_past_one, bool_past_one_length, &read));
+    TEST_ASSERT_TRUE(render_settings_equal(&untouched, &read));
 }
 
 /* A keyframe's LODSTATE opens with the pick round of the raster and the steering of the context, as they stood
@@ -1178,6 +1259,10 @@ run_frame_record_suite(void) {
     RUN_TEST(test_a_second_start_is_refused_while_recording);
     RUN_TEST(test_a_choice_carries_the_contexts_own_step_scale_size_and_generated_flag);
     RUN_TEST(test_a_settings_record_is_the_callers_own_not_the_tuned_copy);
+    RUN_TEST(test_settings_written_read_back_field_by_field);
+    RUN_TEST(test_a_settings_field_the_record_does_not_name_reads_as_its_default);
+    RUN_TEST(test_a_settings_field_this_engine_does_not_know_is_skipped);
+    RUN_TEST(test_a_settings_body_the_engine_cannot_read_is_refused);
     RUN_TEST(test_a_keyframes_lodstate_carries_the_contexts_steer_and_the_rasters_pick_round);
     RUN_TEST(test_a_mesh_in_no_pack_is_named_by_no_pack_and_no_pack_is_named);
     RUN_TEST(test_a_mesh_lit_per_face_is_recorded_as_lit_per_face);

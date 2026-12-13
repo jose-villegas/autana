@@ -65,10 +65,22 @@ attach_constraint(anim_target_t* targets, anim_component_ref_t* refs, anim_compo
     attach_component(targets, refs, entity, component, fields, weights);
 }
 
+static void
+attach_entities(const scene_asset_t* asset, const scene_t* scene, anim_target_t* targets, anim_component_ref_t* refs) {
+    for (int e = 0; e < asset->entity_count; e++) {
+        anim_component_ref_t* components_for_row = refs + (e * SCENE_COMPONENT_COUNT);
+        components_for_row[SCENE_COMPONENT_TRANSFORM] =
+            (anim_component_ref_t){SCENE_COMPONENTS[SCENE_COMPONENT_TRANSFORM], scene ? &scene->locals[e] : NULL};
+        targets[e] = (anim_target_t){asset->names[e].hash, components_for_row, SCENE_COMPONENT_TRANSFORM + 1,
+                                     scene ? &scene->flags[e] : NULL, SCENE_FLAG_CHANGED};
+        attach_component(targets, refs, e, SCENE_COMPONENT_ENTY, SCENE_COMPONENTS[SCENE_COMPONENT_ENTY], NULL);
+    }
+}
+
 scene_anim_targets_t
-scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
+scene_anim_targets(const scene_asset_t* asset, const scene_t* scene, size_t prefix_bytes) {
     const int entities = asset->entity_count;
-    size_t end = 0;
+    size_t end = prefix_bytes;
     const size_t targets = mem_carve(&end, sizeof(anim_target_t) * (size_t)entities, alignof(anim_target_t));
     const size_t components = mem_carve(&end, sizeof(anim_component_ref_t) * (size_t)entities * SCENE_COMPONENT_COUNT,
                                         alignof(anim_component_ref_t));
@@ -86,14 +98,7 @@ scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
     anim_component_ref_t* refs = (anim_component_ref_t*)(void*)(block + components);
     anim_component_fields_t* fields = (anim_component_fields_t*)(void*)(block + descriptors);
     memset(refs, 0, sizeof *refs * (size_t)entities * SCENE_COMPONENT_COUNT);
-    for (int e = 0; e < entities; e++) {
-        anim_component_ref_t* components_for_row = refs + (e * SCENE_COMPONENT_COUNT);
-        components_for_row[SCENE_COMPONENT_TRANSFORM] =
-            (anim_component_ref_t){SCENE_COMPONENTS[SCENE_COMPONENT_TRANSFORM], scene ? &scene->locals[e] : NULL};
-        out.targets[e] = (anim_target_t){asset->names[e].hash, components_for_row, SCENE_COMPONENT_TRANSFORM + 1,
-                                         scene ? &scene->flags[e] : NULL, SCENE_FLAG_CHANGED};
-        attach_component(out.targets, refs, e, SCENE_COMPONENT_ENTY, SCENE_COMPONENTS[SCENE_COMPONENT_ENTY], NULL);
-    }
+    attach_entities(asset, scene, out.targets, refs);
     for (int c = 0; c < asset->camera_count; c++) {
         const int e = asset->cameras[c].entity;
         attach_component(out.targets, refs, e, SCENE_COMPONENT_LENS, SCENE_COMPONENTS[SCENE_COMPONENT_LENS],
@@ -104,19 +109,15 @@ scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
         attach_component(out.targets, refs, e, SCENE_COMPONENT_ANIMATOR, SCENE_COMPONENTS[SCENE_COMPONENT_ANIMATOR],
                          NULL);
     }
-    for (int i = 0; i < constraints; i++) {
-        const bool position = i < position_count;
-        const int row = position ? i : i - position_count;
-        const scene_row_t entity =
-            position ? asset->position_constraints[row].entity : asset->aim_constraints[row].entity;
-        const int sources =
-            position ? asset->position_constraints[row].source_count : asset->aim_constraints[row].source_count;
-        scene_constraint_weights_t* weights = NULL;
-        if (scene != NULL) {
-            weights = position ? &scene->positions[row].inputs.weights : &scene->aims[row].inputs.weights;
-        }
-        attach_constraint(out.targets, refs, &fields[i], entity, position ? SCENE_COMPONENT_CPOS : SCENE_COMPONENT_CAIM,
-                          sources, weights);
+    for (int i = 0; i < position_count; i++) {
+        const scene_asset_position_constraint_t* position = &asset->position_constraints[i];
+        attach_constraint(out.targets, refs, fields++, position->entity, SCENE_COMPONENT_CPOS, position->source_count,
+                          scene ? &scene->positions[i].inputs.weights : NULL);
+    }
+    for (int i = 0; i < aim_count; i++) {
+        const scene_asset_aim_constraint_t* aim = &asset->aim_constraints[i];
+        attach_constraint(out.targets, refs, fields++, aim->entity, SCENE_COMPONENT_CAIM, aim->source_count,
+                          scene ? &scene->aims[i].inputs.weights : NULL);
     }
     for (int i = 0; i < asset->hinge_count; i++) {
         const int e = asset->hinges[i].entity;
@@ -210,6 +211,20 @@ pose_due(const scene_t* scene, scene_row_t e, const render_anim_settings_t* sett
     return scene_animator_due(scene, a);
 }
 
+static void
+pose_animator(scene_animator_t* a, scene_skinned_renderer_t* skin) {
+    const anim_pose_t* pose = &a->layer.shown;
+    if (a->layer.current.clip == ANIM_LAYER_CLIP_NONE) {
+        anim_pose_rest(&a->skeleton, &a->layer.shown);
+    } else {
+        pose = anim_layer_pose(&a->layer, &a->skeleton, a->joint_tables, a->counts);
+    }
+    if (skin->storage != NULL) {
+        anim_pose_model(&a->skeleton, pose, skin->model);
+        r3d_skin_palette(&skin->skin, skin->model, skin->bind.position_scale, skin->palette);
+    }
+}
+
 void
 scene_animate_range(scene_t* scene, int first, int count, uint32_t dt_ms, const render_anim_settings_t* settings) {
     for (int i = first; i < first + count; i++) {
@@ -234,17 +249,7 @@ scene_animate_range(scene_t* scene, int first, int count, uint32_t dt_ms, const 
         if (!advanced) {
             continue;
         }
-        const anim_pose_t* pose = &a->layer.shown;
-        if (a->layer.current.clip == ANIM_LAYER_CLIP_NONE) {
-            anim_pose_rest(&a->skeleton, &a->layer.shown);
-        } else {
-            pose = anim_layer_pose(&a->layer, &a->skeleton, a->joint_tables, a->counts);
-        }
-        scene_skinned_renderer_t* skin = &scene->skinned_renderers[e];
-        if (skin->storage != NULL) {
-            anim_pose_model(&a->skeleton, pose, skin->model);
-            r3d_skin_palette(&skin->skin, skin->model, skin->bind.position_scale, skin->palette);
-        }
+        pose_animator(a, &scene->skinned_renderers[e]);
     }
 }
 
@@ -270,12 +275,30 @@ scalar_keys_fit(const anim_track_t* curve, bool (*fits)(float)) {
     return true;
 }
 
+static bool
+claim_field(scene_claims_t* claims, const anim_binding_t* binding, anim_binding_location_t location,
+            scene_field_mask_t* owned, const scene_asset_director_t* director) {
+#define SCENE_COMPONENT_FITS(name, table, count, prior, writer, sample, fits) [SCENE_COMPONENT_##name] = fits,
+    static bool (*const fits_keys[SCENE_COMPONENT_COUNT])(float) = {SCENE_COMPONENT_LIST(SCENE_COMPONENT_FITS)};
+    bool (*const fits)(float) = fits_keys[location.component];
+    const scene_field_mask_t bit = scene_field_bit(location.component, location.field);
+    const scene_row_t entity = location.target;
+    if ((scene_component_director_only(location.component) && director == NULL)
+        || (owned != NULL && scene_constraint_covers(claims, entity, location.component))
+        || (fits != NULL && !scalar_keys_fit(&binding->curve, fits))
+        || ((owned == NULL || !(owned[entity] & bit)) && !scene_field_claim(claims, entity, bit))) {
+        return false;
+    }
+    if (owned != NULL) {
+        owned[entity] |= bit;
+    }
+    return true;
+}
+
 scene_failure_t
 scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* targets, const anim_tracks_t* tracks,
                            const char* clip, int self, scene_field_mask_t* owned,
                            const scene_asset_director_t* director) {
-#define SCENE_COMPONENT_FITS(name, table, count, prior, writer, sample, fits) [SCENE_COMPONENT_##name] = fits,
-    static bool (*const fits_keys[SCENE_COMPONENT_COUNT])(float) = {SCENE_COMPONENT_LIST(SCENE_COMPONENT_FITS)};
     for (int i = 0; i < tracks->count; i++) {
         anim_binding_t binding;
         (void)anim_tracks_binding_at(tracks, i, &binding);
@@ -296,17 +319,8 @@ scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* t
         if (status != ANIM_BIND_OK) {
             return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
         }
-        const scene_field_mask_t bit = scene_field_bit(location.component, location.field);
-        const scene_row_t entity = location.target;
-        bool (*const fits)(float) = fits_keys[location.component];
-        if ((scene_component_director_only(location.component) && director == NULL)
-            || (owned != NULL && scene_constraint_covers(claims, entity, location.component))
-            || (fits != NULL && !scalar_keys_fit(&binding.curve, fits))
-            || ((owned == NULL || !(owned[entity] & bit)) && !scene_field_claim(claims, entity, bit))) {
+        if (!claim_field(claims, &binding, location, owned, director)) {
             return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
-        }
-        if (owned != NULL) {
-            owned[entity] |= bit;
         }
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, clip);
@@ -409,6 +423,14 @@ skin_slice(void* ctx, int from, int to) {
  * which the skin and draw slices run beneath. */
 static void
 animate_entities(scene_t* scene, uint32_t dt_ms) {
+    for (int i = 0; i < scene->staged_count; i++) {
+        const scene_row_t e = scene->staged[i];
+        scene_animator_t* animator = &scene->animators[e];
+        if (scene_animator_has_property_clips(animator) && animator->layer.current.clip != ANIM_LAYER_CLIP_NONE
+            && (scene->flags[e] & SCENE_FLAG_ACTIVE)) {
+            apply_property(scene, animator, dt_ms);
+        }
+    }
     if (scene->skeleton_animator_count == 0) {
         return;
     }
@@ -470,14 +492,6 @@ scene_animation_repose(scene_t* scene, uint32_t dt_ms) {
     }
     if (scene->animator_count != 0) {
         FRAME_COST_BEGIN(posed_from);
-        for (int i = 0; i < scene->staged_count; i++) {
-            const scene_row_t e = scene->staged[i];
-            scene_animator_t* animator = &scene->animators[e];
-            if (animator->storage != NULL && animator->root == ANIM_ROOT_SCENE
-                && animator->layer.current.clip != ANIM_LAYER_CLIP_NONE && (scene->flags[e] & SCENE_FLAG_ACTIVE)) {
-                apply_property(scene, animator, dt_ms);
-            }
-        }
         animate_entities(scene, dt_ms);
         FRAME_COST_END(posed_from, SCENE_ANIM_STAGE_POSE_NAME);
     }

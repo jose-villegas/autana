@@ -29,8 +29,8 @@ def golden_record():
 
 def probe_scene(lights=(), region=None):
     """A scene fixture with the probe bake's camera and indirect settings."""
-    lens = SimpleNamespace(near_z=0.001, region=region)
-    return SimpleNamespace(path=None, lights=list(lights), camera=SimpleNamespace(components={"camera": lens}),
+    lens = SimpleNamespace(near_z=0.001)
+    return SimpleNamespace(path=None, region=region, lights=list(lights), camera=SimpleNamespace(components={"camera": lens}),
                            indirect=SimpleNamespace(albedo_boost=1.0))
 
 
