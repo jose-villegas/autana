@@ -456,7 +456,7 @@ skeleton_for(const scene_asset_t* asset, scene_row_t entity) {
     return NULL;
 }
 
-static scene_failure_t
+static __attribute__((noinline)) scene_failure_t
 open_animator(scene_t* scene, const scene_asset_animator_t* row) {
     if (row->clip_count > ANIM_LAYER_CLIP_NONE) {
         return scene_failure_make(SCENE_ERR_ASSET, ASSET_ERR_BOUNDS, scene->root->id);
@@ -488,18 +488,7 @@ open_animator(scene_t* scene, const scene_asset_animator_t* row) {
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
 
-static scene_failure_t
-open_animators(scene_t* scene) {
-    for (int i = 0; i < scene->asset.animator_count; i++) {
-        const scene_failure_t why = open_animator(scene, &scene->asset.animators[i]);
-        if (why.status != SCENE_OK) {
-            return why;
-        }
-    }
-    return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
-}
-
-static scene_failure_t
+static __attribute__((noinline)) scene_failure_t
 open_skins(scene_t* scene) {
     for (int i = 0; i < scene->asset.skinned_renderer_count; i++) {
         const scene_asset_skinned_renderer_t* row = &scene->asset.skinned_renderers[i];
@@ -516,7 +505,7 @@ open_skins(scene_t* scene) {
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
 
-static scene_failure_t
+static __attribute__((noinline)) scene_failure_t
 open_probes(scene_t* scene, const asset_pack_t* pack) {
     if (strlen(scene->root->id) + sizeof SH_PROBES_NAME_SUFFIX > ASSET_NAME_MAX) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
@@ -817,8 +806,8 @@ open_scene(scene_root_t* record, const asset_pack_t* pack) {
     record->scene = scene;
     scene_hierarchy_update_active(scene, SCENE_ROW_ROOT);
     done = open_geometry(scene, pack);
-    if (done.status == SCENE_OK) {
-        done = open_animators(scene);
+    for (int i = 0; done.status == SCENE_OK && i < scene->asset.animator_count; i++) {
+        done = open_animator(scene, &scene->asset.animators[i]);
     }
     if (done.status == SCENE_OK) {
         done = open_probes(scene, pack);
