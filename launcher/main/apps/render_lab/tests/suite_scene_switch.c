@@ -10,6 +10,7 @@
 #include "unity.h"
 
 #include "app/app_arena.h"
+#include "apps/render_lab/capybara_sponza/scene_capybara_sponza.h"
 #include "apps/render_lab/herd/scene_herd.h"
 #include "apps/render_lab/render_lab.h"
 #include "apps/render_lab/render_lab_dynres.h"
@@ -18,6 +19,10 @@
 #include "lab/lab_scene.h"
 #include "lab/test/lab_test.h"
 #include "render/context/render_context.h"
+#include "render/raster.h"
+#include "scene/camera/camera.h"
+#include "scene/entity/entity.h"
+#include "scene/renderer/renderer.h"
 #include "scene/scene_shell.h"
 
 static lab_test_t saved;
@@ -107,6 +112,42 @@ test_scene_switches_keep_the_arena_flat(void) {
     TEST_ASSERT_EQUAL_size_t(before, app_arena_mark());
 }
 
+/* Whether the last frame drew Sponza's bake (the showing scene is the one the
+ * active camera is in), and with its textures. */
+static void
+sponza_bake_drawn(bool* drawn, bool* textured) {
+    entity_t root = camera_active();
+    while (!handle_is_none(entity_parent(root))) {
+        root = entity_parent(root);
+    }
+    const r3d_lit_mesh_t* mesh = renderer_mesh(entity_find(root, name_hash(baked_sponza.bake)));
+    TEST_ASSERT_NOT_NULL(mesh);
+    const raster_t* raster = &render_context_main()->raster;
+    *drawn = false;
+    for (int i = 0; i < raster_drawn_count(raster); i++) {
+        *drawn = *drawn || raster_drawn_at(raster, i)->mesh == mesh;
+    }
+    *textured = mesh->texturing != NULL;
+}
+
+/* The capybara demo draws Sponza's bake textured with render_lab.textures
+ * off, which Sponza's own scene draws plain. */
+static void
+test_capybara_sponza_draws_sponza_textured(void) {
+    fixture();
+    TEST_ASSERT_FALSE(render_lab_textures_on());
+    bool drawn;
+    bool textured;
+    show_scene(scene_sponza.key);
+    sponza_bake_drawn(&drawn, &textured);
+    TEST_ASSERT_TRUE(drawn);
+    TEST_ASSERT_FALSE(textured);
+    show_scene(scene_capybara_sponza.key);
+    sponza_bake_drawn(&drawn, &textured);
+    TEST_ASSERT_TRUE(drawn);
+    TEST_ASSERT_TRUE(textured);
+}
+
 #if TUNE_ENABLED
 /* The menu's toggle holds across a switch to a scene of another family: a
  * frame under it draws at a ladder step, and off returns to the fixed scale. */
@@ -144,6 +185,7 @@ void
 run_render_lab_scene_switch_suite(void) {
     RUN_TEST(test_console_scene_requests_survive_expanded_frames);
     RUN_TEST(test_scene_switches_keep_the_arena_flat);
+    RUN_TEST(test_capybara_sponza_draws_sponza_textured);
 #if TUNE_ENABLED
     RUN_TEST(test_dynamic_resolution_toggle_follows_the_showing_scene);
 #endif
