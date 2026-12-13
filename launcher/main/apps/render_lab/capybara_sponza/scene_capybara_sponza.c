@@ -40,6 +40,10 @@
 
 static const char* TAG = "capybara_sponza";
 
+TUNE_OWNER(capybara_sponza);
+TUNE_SETTING(capybara_sponza, contact_strength, CAPYBARA_SPONZA_CONTACT_PERCENT_DEFAULT, 0,
+             CAPYBARA_SPONZA_CONTACT_PERCENT_FULL);
+
 #define RUN_KEY             "capybara-sponza"
 /* Sponza is in centimetres, the capybara in metres. The lanes run inside the
  * sunlit strip of floor along the +z columns, on the atrium floor (y). */
@@ -258,11 +262,16 @@ load_sponza(void) {
     return true;
 }
 
-/* The runner's silhouette on the floor, as dark as render_lab.contact_strength
+bool
+scene_capybara_sponza_contact_set_percent(int percent) {
+    return TUNE_SETTING_SET(contact_strength, percent);
+}
+
+/* The runner's silhouette on the floor, as dark as capybara_sponza.contact_strength
  * says; set only on a change, since a set redraws the whole picture. */
 static void
 apply_contact(const runner_t* runner) {
-    const float strength = render_lab_contact_strength();
+    const float strength = (float)contact_strength / (float)CAPYBARA_SPONZA_CONTACT_PERCENT_FULL;
     if (scene_contact_get(runner->entity).strength == strength) {
         return;
     }

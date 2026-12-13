@@ -65,11 +65,3 @@ bool render_lab_textures_set_on(bool on);
  * a mesh's bake carries (render_settings_t.curves), 0 skips them. */
 bool render_lab_curves_on(void);
 bool render_lab_curves_set_on(bool on);
-
-/* The tunable render_lab.contact_strength: how dark Capybara in Sponza's
- * contact shadows are, in percent of full (scene_contact_t.strength); 0 casts
- * none. The default is a faint shadow. */
-#define RENDER_LAB_CONTACT_PERCENT_DEFAULT 10
-#define RENDER_LAB_CONTACT_PERCENT_MAX     100
-float render_lab_contact_strength(void);
-bool render_lab_contact_strength_set_percent(int percent);

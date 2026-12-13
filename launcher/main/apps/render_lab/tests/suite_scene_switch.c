@@ -10,6 +10,7 @@
 #include "unity.h"
 
 #include "app/app_arena.h"
+#include "apps/render_lab/capybara_sponza/scene_capybara_sponza.h"
 #include "apps/render_lab/herd/scene_herd.h"
 #include "apps/render_lab/render_lab.h"
 #include "apps/render_lab/render_lab_dynres.h"
@@ -25,7 +26,7 @@ static lab_test_t saved;
 static void
 release_fixture(void) {
     (void)render_lab_textures_set_on(false);
-    (void)render_lab_contact_strength_set_percent(RENDER_LAB_CONTACT_PERCENT_DEFAULT);
+    (void)scene_capybara_sponza_contact_set_percent(CAPYBARA_SPONZA_CONTACT_PERCENT_DEFAULT);
 #if TUNE_ENABLED
     (void)render_lab_dynres_set_on(false);
 #endif
@@ -77,7 +78,7 @@ show_scene(const char* key) {
 }
 
 /* The capybara-in-Sponza demo's runner casts its silhouette, not a blob, as
- * dark as render_lab.contact_strength says, and follows a change live. */
+ * dark as capybara_sponza.contact_strength says, and follows a change live. */
 static void
 test_capybara_sponza_runner_casts_its_silhouette(void) {
     fixture();
@@ -86,9 +87,10 @@ test_capybara_sponza_runner_casts_its_silhouette(void) {
     TEST_ASSERT_FALSE(handle_is_none(runner));
     TEST_ASSERT_EQUAL_INT(SCENE_CONTACT_SILHOUETTE, scene_contact_get(runner).shape);
     TEST_ASSERT_TRUE(scene_contact_masked(runner));
-    TEST_ASSERT_EQUAL_FLOAT((float)RENDER_LAB_CONTACT_PERCENT_DEFAULT / (float)RENDER_LAB_CONTACT_PERCENT_MAX,
+    TEST_ASSERT_EQUAL_FLOAT((float)CAPYBARA_SPONZA_CONTACT_PERCENT_DEFAULT
+                                / (float)CAPYBARA_SPONZA_CONTACT_PERCENT_FULL,
                             scene_contact_get(runner).strength);
-    TEST_ASSERT_TRUE(render_lab_contact_strength_set_percent(RENDER_LAB_CONTACT_PERCENT_MAX));
+    TEST_ASSERT_TRUE(scene_capybara_sponza_contact_set_percent(CAPYBARA_SPONZA_CONTACT_PERCENT_FULL));
     lab_test_frame(false, NULL);
     TEST_ASSERT_EQUAL_FLOAT(1.0F, scene_contact_get(runner).strength);
 }

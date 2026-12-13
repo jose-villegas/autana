@@ -15,7 +15,6 @@ TUNE_SETTING(render_lab, upscale, UPSCALE_FILTER_NEAREST, UPSCALE_FILTER_NEAREST
 TUNE_SETTING(render_lab, framegen, 0, 0, 1);
 TUNE_SETTING(render_lab, curves, 1, 0, 1);
 TUNE_SETTING(render_lab, textures, 0, 0, 1);
-TUNE_SETTING(render_lab, contact_strength, RENDER_LAB_CONTACT_PERCENT_DEFAULT, 0, RENDER_LAB_CONTACT_PERCENT_MAX);
 
 int
 render_lab_debug_view(void) {
@@ -155,14 +154,4 @@ render_lab_budget_ms(void) {
 bool
 render_lab_budget_set_ms(int budget_ms) {
     return TUNE_SETTING_SET(budget, budget_ms);
-}
-
-float
-render_lab_contact_strength(void) {
-    return (float)contact_strength / (float)RENDER_LAB_CONTACT_PERCENT_MAX;
-}
-
-bool
-render_lab_contact_strength_set_percent(int percent) {
-    return TUNE_SETTING_SET(contact_strength, percent);
 }
