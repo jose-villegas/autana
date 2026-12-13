@@ -8,6 +8,7 @@
 #include <stdalign.h>
 #include <string.h>
 
+#include "esp_log.h"
 #include "scene/scene_internal.h"
 
 _Static_assert(SCENE_WORLD_SLOT_NONE == 0xFFFFU, "world_slots are cleared with 0xFF bytes");
@@ -123,11 +124,26 @@ list_active_renderers(scene_t* scene) {
     scene->active_renderers_stale = false;
 }
 
+/* A placed-world read before a driven scene's first step: fatal in tests, logged once on the device. */
+static void
+check_placed(scene_t* scene) {
+    if (scene == NULL || !scene->settle_pending) {
+        return;
+    }
+#if BUILD_VARIANT_SELFTEST_OR_HOST
+    assert(!"scene read before first step");
+#else
+    if (!scene->settle_warned) {
+        scene->settle_warned = true;
+        ESP_LOGE("scene", "'%s' read before first step; its constraints and hinges are not placed yet",
+                 scene->root->id);
+    }
+#endif
+}
+
 void
 scene_resolve(scene_t* scene) {
-#if BUILD_VARIANT_SELFTEST_OR_HOST
-    assert(!scene->settle_pending);
-#endif
+    check_placed(scene);
     scene_skins_settle(scene);
     if (scene->active_renderers_stale) {
         list_active_renderers(scene);
@@ -218,9 +234,7 @@ scene_row_local(const scene_root_t* root, scene_row_t row) {
 
 transformf_t
 scene_row_world(const scene_root_t* root, scene_row_t row) {
-#if BUILD_VARIANT_SELFTEST_OR_HOST
-    assert(root->scene == NULL || !root->scene->settle_pending);
-#endif
+    check_placed(root->scene);
     transformf_t world = scene_row_local(root, row);
     if (row == SCENE_ROW_ROOT) {
         return world;
@@ -239,9 +253,7 @@ scene_row_parent_world(const scene_root_t* root, scene_row_t row) {
 
 mat4f_t
 scene_row_world_matrix(const scene_root_t* root, scene_row_t row) {
-#if BUILD_VARIANT_SELFTEST_OR_HOST
-    assert(root->scene == NULL || !root->scene->settle_pending);
-#endif
+    check_placed(root->scene);
     const transformf_t local = scene_row_local(root, row);
     mat4f_t world = transformf_compute_matrix(&local);
     if (row == SCENE_ROW_ROOT) {

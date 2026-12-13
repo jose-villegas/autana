@@ -13,7 +13,8 @@
 transformf_t transform_local(entity_t entity);
 void transform_set_local(entity_t entity, transformf_t local);
 
-/* Where the entity stands in the world. Setting it stores the local that puts it there. */
+/* Where the entity stands in the world. Setting it stores the local that puts it there. A scene
+ * with constraints or hinges is placed by its first step or seek: read its worlds after that. */
 transformf_t transform_world(entity_t entity);
 void transform_set_world(entity_t entity, transformf_t world);
 

@@ -358,6 +358,7 @@ struct scene {
     sh_probes_t owned_probes;
     const sh_probes_t* probes;
     bool settle_pending;
+    bool settle_warned; /* a read before the first step has been logged once */
     bool skins_pending; /* a bound skin may be ACTIVE without its buffers */
     int starved_count;  /* skins and renderers whose memory did not fit; root->failure says which */
     scene_field_mask_t* writes;
