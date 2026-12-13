@@ -776,6 +776,37 @@ test_curve_tolerance_changes_invalidate_rows_and_match_a_fresh_draw(void) {
     TEST_ASSERT_FALSE(raster_drew_every_row(&s->raster));
 }
 
+/* Settle refines some rows at the finest cut (tolerance 0) over a held picture
+ * drawn at a coarser one: neither that draw nor the live one after it redraws
+ * every row, or each refine would flip the whole picture and back. */
+static void
+test_curve_refined_rows_leave_the_kept_rows_alone(void) {
+    static const line_t line = {-LINE_HALF, -LINE_HALF / 2, LINE_HALF, LINE_HALF / 2, LINE_Z, THIN, RED};
+    scene_t* s = scene_open();
+    part_lines(&s->curve[0], &line, 1);
+    place(s, 0, &s->curve[0], NULL);
+    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+    settings.depth_fit = false;
+    settings.lod.tolerance_px = R3D_CURVE_MIN_WIDTH_PX;
+    scene_raster(s, 1, false);
+    s->raster.settings = &settings;
+    draw(s);
+
+    s->raster.picks_levels = false;
+    s->raster.finest_levels = true;
+    s->raster.first_row = 1;
+    s->raster.end_row = SIZE / 2;
+    draw(s);
+    TEST_ASSERT_FALSE(raster_drew_every_row(&s->raster));
+
+    s->raster.picks_levels = true;
+    s->raster.finest_levels = false;
+    s->raster.first_row = SIZE / 2;
+    s->raster.end_row = SIZE - 1;
+    draw(s);
+    TEST_ASSERT_FALSE(raster_drew_every_row(&s->raster));
+}
+
 enum { RUN_LINES_MAX = (5 * R3D_CURVE_RUN) + 3 };
 
 _Static_assert(RUN_LINES_MAX >= (RASTER_SHARED_CURVE_RUNS * R3D_CURVE_RUN),
@@ -1104,6 +1135,7 @@ suite_raster_curves(void) {
     RUN_TEST(test_curve_lod_tint_matches_kept_knot_share);
     RUN_TEST(test_curve_only_changes_invalidate_rows_on_pick_frames);
     RUN_TEST(test_curve_tolerance_changes_invalidate_rows_and_match_a_fresh_draw);
+    RUN_TEST(test_curve_refined_rows_leave_the_kept_rows_alone);
     RUN_TEST(test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested);
     RUN_TEST(test_curve_runs_below_the_shared_floor_are_culled_by_their_owner_alike);
     RUN_TEST(test_curve_hysteresis_keeps_state_across_culled_frames);
