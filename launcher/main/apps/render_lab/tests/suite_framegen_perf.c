@@ -257,8 +257,9 @@ static const framegen_mode_t* mode;
 
 /* A scenario's goals in one mode: its shown frames' mean goal and p95
  * ceiling. Pegged by hand from perf-board captures of this suite: the goal the worst
- * run's mean + 1%, the ceiling the worst run's p95 x 1.15. A scenario or mode
- * with no row is unpegged. */
+ * run's mean + 1%, the ceiling the worst run's p95 x 1.15. Capybara-in-Sponza's
+ * from a 5-run capture with its Sponza bake textured. A scenario or mode with no
+ * row is unpegged. */
 typedef struct {
     const char* key;
     const char* mode;
@@ -266,12 +267,12 @@ typedef struct {
 } framegen_goal_t;
 
 static const framegen_goal_t goals[] = {
-    {"capybara-sponza", "plain", {36610, 52570}},
-    {"capybara-sponza", "framegen", {32240, 52480}},
-    {"capybara-sponza", "dynres", {37670, 47450}},
-    {"capybara-sponza", "framegen-dynres", {31760, 47710}},
-    {"capybara-sponza", "framegen-dynres-3q", {28320, 44720}},
-    {"capybara-sponza", "framegen-dynres-half", {25980, 44680}},
+    {"capybara-sponza", "plain", {50780, 70700}},
+    {"capybara-sponza", "framegen", {40850, 70490}},
+    {"capybara-sponza", "dynres", {43690, 55190}},
+    {"capybara-sponza", "framegen-dynres", {34340, 54900}},
+    {"capybara-sponza", "framegen-dynres-3q", {31380, 54890}},
+    {"capybara-sponza", "framegen-dynres-half", {31220, 54880}},
 };
 
 /* The current scenario's goals in the current mode; zero when unpegged. */
