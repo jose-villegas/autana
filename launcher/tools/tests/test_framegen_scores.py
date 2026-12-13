@@ -30,7 +30,7 @@ class FramegenScoresTest(unittest.TestCase):
             with (patch.object(sys, "argv", args),
                   patch.object(framegen_score, "camera_poses", return_value=(0.6, poses)),
                   patch.object(framegen_score, "render_path"),
-                  patch.object(framegen_score, "score", return_value=[((5.0, 1.0), "previous", stats)])):
+                  patch.object(framegen_score, "score", return_value=[((5.0, 1.0, 2.0, 9.0, 8.0), "previous", stats)])):
                 framegen_score.main()
             with output.open(newline="") as handle:
                 rows = list(csv.DictReader(handle))
@@ -38,6 +38,7 @@ class FramegenScoresTest(unittest.TestCase):
             self.assertEqual(rows[0]["fill"], "previous")
             self.assertEqual(float(rows[0]["mean_delta_e"]), stats.mean_delta_e)
             self.assertEqual(float(rows[0]["mean_flip"]), stats.mean_flip)
+            self.assertEqual(float(rows[0]["crack_luma_closed"]), 8.0)
 
     def test_mixed_csvs_use_only_the_new_ssim(self):
         with tempfile.TemporaryDirectory() as directory:

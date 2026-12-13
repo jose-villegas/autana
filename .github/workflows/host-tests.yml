@@ -53,6 +53,8 @@ jobs:
       - name: Fetch the bakes launcher/bakes.lock names
         run: time python3 launcher/tools/bake/bake.py fetch
       - run: bash launcher/test/run_tests.sh
+        env:
+          AUTANA_PACKS_WAITING: engine
       - run: bash launcher/test/run_tests.sh --sanitize
         env:
           PUSH_TEST_GATE: "true"

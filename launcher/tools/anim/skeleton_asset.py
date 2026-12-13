@@ -1,15 +1,18 @@
 """SKEL v1 encoding and validation; layout: docs/assets/formats/SKEL.md."""
 
 import math
+import pathlib
 import struct
 
+from build.c_header import read_define, read_version
 from gltf import gltf_read
 from r3d import gltf_skin
 
+OWNER = pathlib.Path(__file__).resolve().parents[2] / 'main/anim/anim_skeleton_format.h'
 TYPE = b'SKEL'
-VERSION = 1
-ROOT = 255
-JOINT_MAX = 254
+VERSION = read_version(OWNER, 'ANIM_SKELETON_VERSION')
+ROOT = read_define(OWNER, 'ANIM_SKELETON_ROOT')
+JOINT_MAX = read_define(OWNER, 'ANIM_SKELETON_JOINT_MAX')
 ALIGNMENT = 4
 UNIT_TOLERANCE = 1e-4
 ROTATION = 3

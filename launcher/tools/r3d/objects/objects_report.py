@@ -249,7 +249,7 @@ def write_authoring(scene, job, out):
 
     if scene.camera is None:
         raise SettingsError("--authoring needs a scene camera")
-    camera = scene.camera.component
+    camera = scene.camera.components["camera"]
     pixels_per_unit = focal_px(PANEL_WIDTH, PANEL_HEIGHT, camera.half_fov_short_tan) / camera.near_z
     tolerance = settings_toml.default_value("lod.tolerance_px")
     unlit = copy.copy(job)
@@ -349,6 +349,7 @@ def write_carved_sheet(path, shapes):
 def write_error_report(args, scene, job, out):
     """The --held-out report; see the module docstring."""
     from bake import bake, produce
+    from r3d.import_settings import flight_camera
     from r3d.objects import object_error
     from r3d.scene_name import scene_id
 
@@ -356,14 +357,16 @@ def write_error_report(args, scene, job, out):
     fit = bake.locked_fit(args.scene, job.object.name)
     bundle = args.fitted or bake.fetch(fit, cache)
     tools, poses = bake.tool_digests(), bake.Poses()
-    inputs = produce.held_out_set(job, scene, cache, tools, poses)
+    camera_flight = flight_camera(scene)
+    inputs = produce.held_out_set(job, scene, cache, tools, poses, camera_flight)
     work = out / 'held_out'
     work.mkdir(exist_ok=True)
     rows, score, unseen = object_error.held_out_error(args.scene.resolve(), scene, job,
                                                                      pathlib.Path(bundle), inputs, work)
     name = f'{scene_id(args.scene)}-{job.object.name}'.replace('_', '-')
+    held_out_key = bake.held_out_key(job, scene, tools, poses, camera_flight=camera_flight)
     object_error.write(out, rows, score, unseen, f'{scene_id(args.scene)} {job.object.name}: held-out error by part',
-                       dict(fit=fit.key, held_out=bake.held_out_key(job, scene, tools, poses)))
+                       dict(fit=fit.key, held_out=held_out_key))
     print(f'mean dE76 {score:.3f} over the parts, as the held-out score')
     if args.docs:
         for suffix in ('.csv', '.json'):

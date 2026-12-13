@@ -4,14 +4,14 @@
 
 The doc image studies of one option (indirect light, occlusion) start from this copy, so they isolate the option
 and do not inherit the look the committed scene sets for its renders. --look then sets the one option a study
-varies, from LOOKS. The copy lives in another folder, so a camera path's animation, named relative to the scene,
-is made absolute."""
+varies, from LOOKS. The copy lives in another folder, so each director's timeline path
+becomes absolute."""
 import argparse
 import pathlib
 import re
 from typing import NamedTuple
 
-ANIMATION = re.compile(r'(animation\s*=\s*")([^"]+)(")')
+TIMELINE = re.compile(r'''^(\s*timeline\s*=\s*)(["'])(.*?)\2''')
 
 
 class Look(NamedTuple):
@@ -40,9 +40,6 @@ def physical_scene(text, base=None, look=Look()):
     """`text` without its look, then with `look`; with `base`, the scene's folder, relative animation paths
     become absolute. A look whose option finds nothing to change in `text` is an error, not a copy that studies
     nothing."""
-    if base is not None:
-        text = ANIMATION.sub(lambda match: match.group(1) + (pathlib.Path(base) / match.group(2)).resolve().as_posix()
-                             + match.group(3), text)
     out, table = [], None
     # Each place the look changes, and whether the look still has to find it.
     missing = {"[[objects]]": bool(look.table), "[bake] indirect": look.direct or bool(look.bake),
@@ -54,6 +51,9 @@ def physical_scene(text, base=None, look=Look()):
         if stripped == "[[objects]]" and missing["[[objects]]"]:
             out.append(look.table + "\n\n")
             missing["[[objects]]"] = False
+        if table == "[objects.director]" and base is not None:
+            line = TIMELINE.sub(lambda match: match[1] + match[2] +
+                                (pathlib.Path(base) / match[3]).resolve().as_posix() + match[2], line)
         if table == "[indirect]":
             continue
         if table == "[bake]" and re.match(r"ao\s*=", stripped):

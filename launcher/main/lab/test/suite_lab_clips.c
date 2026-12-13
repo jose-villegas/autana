@@ -2,6 +2,7 @@
 #include <string.h>
 #include "anim/anim_tracks_format.h"
 #include "app/app_arena.h"
+#include "asset/asset_store.h"
 #include "collections/strbuf.h"
 #include "core/memory.h"
 #include "gfx/gfx.h"
@@ -430,3 +431,4 @@ run_lab_clips_suite(void) {
 }
 
 SUITE_REGISTER(run_lab_clips_suite);
+SUITE_READS(run_lab_clips_suite, ASSET_ENGINE_PACK);

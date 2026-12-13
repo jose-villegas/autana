@@ -4,6 +4,7 @@
     python launcher/tools/r3d/build_pack.py -o DIR [--image FILE] [PATH ...] [--replace NAME=FILE ...]
                                             [--skip-unlocked FILE]
     python launcher/tools/r3d/build_pack.py --pack-of ID [PATH ...]
+    python launcher/tools/r3d/build_pack.py --formats
 
 Each PATH is an .import.toml, a .scene.toml, an .anim.toml, an .image.toml, an
 .icons.toml, a .curve.toml, a .sound.toml or a folder searched for these
@@ -40,6 +41,10 @@ it. What the cache lacks is downloaded, so a cold cache needs the network once;
 each; --skip-unlocked FILE instead leaves out a pack whose bakes only lack
 their lock rows, writing its name to FILE. The lock is this repository's: a
 mesh of a scene outside it is the file beside it.
+--formats prints, as JSON, every versioned entry format this tool writes and
+its version: each writer it loads reads its version from the reader's header
+(build/c_header.py read_version), so a reader can tell whether this checkout
+writes the packs it reads. An unversioned format (LMSH) is not covered.
 --pack-of prints the pack that holds entry ID. Run from the repository
 root; standard library only, and no mesh or sound is baked. Packs are build
 products, never committed.
@@ -48,6 +53,7 @@ products, never committed.
 import argparse
 import functools
 import hashlib
+import json
 import math
 import os
 import pathlib
@@ -56,9 +62,11 @@ import sys
 import tempfile
 import tomllib
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+TOOLS = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLS))
 
 from bake import bake  # noqa: E402
+from build import c_header  # noqa: E402
 from build.c_header import read_define  # noqa: E402
 from docs.producer import DEPENDS_FOLDER  # noqa: E402
 from audio import sound_asset  # noqa: E402
@@ -125,15 +133,15 @@ def add_entry(entries, key, source, root):
 
 
 def scene_entries(path, scene):
-    """{entry id: its source} of a scene's pack: its entry, its meshes and every camera's clip."""
+    """{entry id: its source} of a scene's pack: its entry, meshes and animation clips."""
     entries = {}
     add_entry(entries, scene_name.scene_id(path), path, path)
     for item in scene.renderers:
         add_entry(entries, item.asset_name, item.asset_path, path)
-    for camera in (obj for obj in scene.objects if obj.kind == "camera"):
-        clip = camera.component.path
-        if clip:
-            add_entry(entries, clip.clip, clip.animation, path)
+    for obj in scene.objects:
+        if "director" in obj.components:
+            director = obj.components["director"]
+            add_entry(entries, director.clip, director.animation, path)
     return entries
 
 
@@ -296,15 +304,6 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
         raise SettingsError("no baked mesh at " + ", ".join(missing) + "; run mesh_import.py first")
     result = {}
     for name, sources in sorted(packs.items()):
-        camera_nodes = {}
-        for source in sources.values():
-            if source.name.endswith(SCENE):
-                for obj in load_scene(source).objects:
-                    path = obj.component.path if obj.kind == "camera" else None
-                    if path:
-                        previous = camera_nodes.setdefault(path.animation, path.node)
-                        if previous != path.node:
-                            raise SettingsError(f"{source}: camera clip {path.clip!r} selects different nodes")
         texture_packs = {found.start.tree.resolve(): fetched[found.tree.resolve()].read_bytes()
                          for found in wanted.get(name, []) if found.kind == "texture"}
         bundle_rows, bundle_copies, rest_parts, provenance = [], {}, {}, []
@@ -322,8 +321,8 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
                     texture_hash = hashlib.sha256(texture).digest() if texture is not None else bytes(len(bundle_hash))
                     provenance.extend(mesh.encode("ascii").ljust(NAME_BYTES, b"\0") + bundle_hash + texture_hash
                                       for mesh, kind, _ in rows if kind == LIT_MESH)
-        entry_rows = [pack_entry(key, source, engine_frame=False, camera_node=camera_nodes.get(source.resolve()),
-                                 cache=cache, offline=offline, copies=bundle_copies, rest_parts=rest_parts)
+        entry_rows = [pack_entry(key, source, engine_frame=False, cache=cache, offline=offline,
+                                 copies=bundle_copies, rest_parts=rest_parts)
                       for key, source in sorted(sources.items())
                       if source.suffix != mesh_bundle.SUFFIX]
         entry_rows.extend(bundle_rows)
@@ -343,7 +342,7 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
             except ValueError as error:
                 raise SettingsError(f"entry {key!r}: {error}") from error
         validate_colour_sets(mirrored)
-        validate_clip_scales(mirrored)
+        validate_scene_tracks(mirrored)
         if provenance:
             header = REPO / "launcher/tools/render/render_host.h"
             entry = read_define(header, "RENDER_HOST_BAKE_PROVENANCE_NAME")
@@ -353,12 +352,13 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
     return result
 
 
-def validate_clip_scales(rows):
-    """Refuse a scene whose clips scale a parent unevenly; clips not in this pack are skipped."""
+def validate_scene_tracks(rows):
+    """Validate writers and parent scale curves from the clips in the pack."""
     scenes = {name: scene_asset.decode(data) for name, kind, data in rows if kind == scene_asset.TYPE}
     clips = {name: tracks_asset.decode(data)[0] for name, kind, data in rows if kind == tracks_asset.TYPE}
     for name, scene in scenes.items():
         try:
+            scene_asset.check_writers(scene, clips)
             scene_asset.check_clip_scales(scene, clips)
         except scene_asset.SceneError as error:
             raise SettingsError(f"{name}: {error}") from error
@@ -444,7 +444,7 @@ def expand_copies(scene, copies, rest_parts=None):
     for item in scene.renderers:
         for index, mesh in enumerate(rest_parts.get(item.asset_name, ()), 1):
             obj = SimpleNamespace(name=mesh_bundle.part_name(item.object.name, index), matrix=IDENTITY,
-                                  position=[0.0, 0.0, 0.0], parent=item.object.name, kind="mesh_renderer", animator=None)
+                                  position=[0.0, 0.0, 0.0], parent=item.object.name, components={"mesh_renderer": {}})
             objects.append(obj)
             renderers.append(SimpleNamespace(object=obj, asset_name=mesh,
                                              renderer=SimpleNamespace(colour_set=getattr(item.renderer, "colour_set", None),
@@ -454,7 +454,7 @@ def expand_copies(scene, copies, rest_parts=None):
             shapes.setdefault(row["mesh"], []).append(row)
         for mesh, rows in shapes.items():
             obj = SimpleNamespace(name=batch_name(item.object.name, mesh), matrix=IDENTITY, position=[0.0, 0.0, 0.0],
-                                  parent=item.object.name, kind="mesh_renderer", animator=None)
+                                  parent=item.object.name, components={"mesh_renderer": {}})
             objects.append(obj)
             far, error = copy_far(mesh, rows)
             alternate = (SimpleNamespace(object=obj, asset_name=far,
@@ -468,7 +468,7 @@ def expand_copies(scene, copies, rest_parts=None):
     return SimpleNamespace(**(vars(scene) | dict(objects=objects, renderers=renderers)))
 
 
-def pack_entry(key, source, engine_frame=True, camera_node=None, cache=None, offline=False, copies=None, rest_parts=None):
+def pack_entry(key, source, engine_frame=True, cache=None, offline=False, copies=None, rest_parts=None):
     """The pack entry `key`: a scene, clip, picture, icon, sound, curve or render settings
     baked from its recipe, or cached mesh or sound bytes. A scene, clip or mesh is in the
     engine frame unless `engine_frame` is false (the skin step matches the
@@ -490,7 +490,7 @@ def pack_entry(key, source, engine_frame=True, camera_node=None, cache=None, off
             scene = expand_copies(load_scene(source), copies or {}, rest_parts)
             kind, data = scene_asset.TYPE, scene_asset.encode(scene, cache, offline)
         elif source.name.endswith(CLIP):
-            kind, data = tracks_asset.TYPE, tracks_asset.bake(source, camera_node)
+            kind, data = tracks_asset.TYPE, tracks_asset.bake(source)
         else:
             raise SettingsError("unsupported asset source: " + str(source))
         return key, kind, to_engine(kind, data) if engine_frame else data
@@ -537,6 +537,13 @@ def list_reads(paths, folder):
         listing.write(f"packs: {names}" + chr(10))
 
 
+def written_formats():
+    """{define: version} of every versioned entry format this tool writes: each
+    loaded writer's read_version (build/c_header.py). Exact in a fresh run of
+    this script, which loads every writer at the top."""
+    return dict(sorted(c_header.WRITTEN_VERSIONS.items()))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("paths", nargs="*", help="import, scene, clip or icon set files, or folders; launcher/main when omitted")
@@ -547,6 +554,8 @@ def main(argv=None):
                         help="take mesh NAME from FILE: a scratch bake beside the committed ones")
     parser.add_argument("--host-provenance", action="store_true", help="record input digests for host id captures")
     parser.add_argument("--pack-of", metavar="ID", help="print the pack that holds entry ID and write nothing")
+    parser.add_argument("--formats", action="store_true",
+                        help="print every versioned entry format written and its version, as JSON, and write nothing")
     parser.add_argument("--bake-cache", metavar="DIR", help="the bake cache; the user cache when omitted")
     parser.add_argument("--offline", action="store_true", help="never download a bake the cache lacks")
     parser.add_argument("--max-influences", type=int, choices=skin_asset.INFLUENCES, default=skin_asset.DEFAULT_INFLUENCES,
@@ -557,6 +566,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     paths = args.paths or [DEFAULT_SEARCH]
     try:
+        if args.formats:
+            print(json.dumps(written_formats(), indent=1))
+            return 0
         if args.pack_of:
             holder = [name for name, entries in pack_files(paths).items() if args.pack_of in entries]
             if not holder:

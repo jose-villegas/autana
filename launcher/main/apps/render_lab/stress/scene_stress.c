@@ -25,6 +25,7 @@
 #include "render/probe/sh_probes.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "scene/transform/transform.h"
@@ -368,6 +369,16 @@ copy_extras(int i) {
     }
 }
 
+#define STRESS_OCCLUSION_ROOT_MARGIN (STRESS_TICKS_PER_UNIT / 8)
+
+/* Both roots enclose the held eye, and the far mesh's root extends closer along the view axis. */
+static void
+expand_occlusion_root(int copy, float eye_distance, const transformf_t* place) {
+    const float eye_ticks = (eye_distance - place->position.z) * (float)STRESS_TICKS_PER_UNIT / place->scale.z;
+    const int margin = copy == STRESS_OCCLUSION_FAR ? 2 * STRESS_OCCLUSION_ROOT_MARGIN : STRESS_OCCLUSION_ROOT_MARGIN;
+    mesh[copy].nodes[0].bounds.hi.z = (int16_t)mathi_min((int)ceilf(eye_ticks) + margin, INT16_MAX);
+}
+
 /* The arrangement is sized to where the camera's swing starts, and turned
  * about the origin's up so its +z faces it there. */
 static void
@@ -375,7 +386,7 @@ place_copies(void) {
     if (shown->copies == 0) {
         return; /* a pack without a pool shows its meshes where it placed them */
     }
-    (void)animator_seek(camera, ANIMATOR_CURRENT, 0);
+    director_seek(camera, 0);
     const vec3f_t eye = transform_world(camera).position;
     const lens_t* lens = camera_lens(camera);
     const stress_framing_t seen = {vec3f_length(eye), lens->half_fov_short_tan};
@@ -387,6 +398,9 @@ place_copies(void) {
         entity_set_enabled(slots[i], used);
         if (used) {
             const transformf_t place = copy_local(i, seen, &shape);
+            if (shown->layout == STRESS_LAYOUT_OCCLUDING_PAIR) {
+                expand_occlusion_root(i, seen.distance, &place);
+            }
             transform_set_local(slots[i], transformf_compose(&facing, &place));
         }
     }
@@ -503,7 +517,7 @@ scene_stress_enter(const lab_scene_t* self) {
         copy_extras(i);
     }
     if (shown->hold_camera) {
-        (void)animator_set_paused(viewer, ANIMATOR_CURRENT, true);
+        director_pause(viewer);
     }
     apply_settings();
 }
@@ -563,10 +577,11 @@ scene_stress_update(uint32_t dt_ms) {
 
 static bool
 seek_flap(uint32_t time_ms) {
-    if (handle_is_none(loaded) || failure[0] != '\0' || !animator_seek(camera, ANIMATOR_CURRENT, time_ms)) {
+    if (handle_is_none(loaded) || failure[0] != '\0' || director_duration_ms(camera) == 0) {
         return false;
     }
-    (void)animator_set_paused(camera, ANIMATOR_CURRENT, true);
+    director_seek(camera, time_ms);
+    director_pause(camera);
     wave_ms = time_ms;
     held = true;
     flap();
@@ -576,7 +591,7 @@ seek_flap(uint32_t time_ms) {
 static void
 play_flap(void) {
     held = false;
-    (void)animator_set_paused(camera, ANIMATOR_CURRENT, false);
+    director_play(camera);
 }
 
 /* The shell has already drawn the scene into the framebuffer. */
@@ -599,7 +614,7 @@ scene_stress_path(void) {
     if (!handle_is_none(loaded) && shown->surface == STRESS_SURFACE_HINGED) {
         path.seek = seek_flap;
         path.play = play_flap;
-        path.duration_ms = animator_clip_duration_ms(camera, animator_current_clip(camera));
+        path.duration_ms = director_duration_ms(camera);
     }
     return path;
 }

@@ -40,7 +40,7 @@ const anim_component_fields_t COMPONENT = {{ COMPONENT_{tag}, FIELDS, sizeof FIE
 
 
 def decoded_curve(field, interp, keys, **extra):
-    track = dict(object="prop", field=field, interp=interp, keys=keys, **extra)
+    track = dict(track="prop", field=field, interp=interp, keys=keys, **extra)
     doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation="path", tracks=[track])))
     entry = tracks_asset.encode(*tracks_asset.clip_tracks(doc, binary, doc["animations"][0]))
     tracks, _ = tracks_asset.decode(entry)
@@ -103,7 +103,7 @@ class TrackKeysBakeTests(KeysTracksTestCase):
                 ("rotation", [[0, 0, 0, 1], [-h, 0, 0, -h], [0, h, 0, h]],
                  f'position = [1, 2, 3], rotation = [0, {h}, 0, {h}]'),
             ):
-                text += f'\n[[tracks]]\nobject = "blue"\nfield = "{field}"\ninterp = "{interp}"\n'
+                text += f'\n[[tracks]]\ntrack = "blue"\nfield = "{field}"\ninterp = "{interp}"\n'
                 if with_offset:
                     text += f"offset = {{ {offset} }}\n"
                 keys = []
@@ -137,7 +137,7 @@ class TrackKeysBakeTests(KeysTracksTestCase):
         for change, label, key, message in (
             ({"interp": "smooth"}, "blue.position", 0, "interp"),
             ({"interp": []}, "blue.position", 0, "interp"),
-            ({"object": ""}, ".position", 0, "object"),
+            ({"track": ""}, ".position", 0, "track"),
             ({"field": "missing"}, "blue.missing", 0, "field"),
             ({"keys": []}, "blue.position", 0, "keys"),
             ({"keys": [1]}, "blue.position", 0, "key"),
@@ -163,14 +163,14 @@ class TrackKeysBakeTests(KeysTracksTestCase):
             ({"interp": "cubic", "keys": [{"t": 0, "v": [0, 0, 0], "in": [0, 0], "out": [0, 0, 0]}]},
              "blue.position", 0, "3"),
         ):
-            track = dict(object="blue", field="position", interp="linear", keys=[{"t": 0, "v": [0, 0, 0]}])
+            track = dict(track="blue", field="position", interp="linear", keys=[{"t": 0, "v": [0, 0, 0]}])
             track.update(change)
             with self.subTest(change=change), \
                     self.assertRaisesRegex(ValueError, rf"{re.escape(label)}.*key {key}.*{message}"):
                 keys_file.build(dict(animation="path", tracks=[track]))
 
     def test_invalid_track_keys_tables(self):
-        track = dict(object="blue", field="position", interp="linear", keys=[{"t": 0, "v": [0, 0, 0]}])
+        track = dict(track="blue", field="position", interp="linear", keys=[{"t": 0, "v": [0, 0, 0]}])
         for values, message in (
             (dict(animation="path", tracks=[track], node="blue"), "expected animation and tracks"),
             (dict(animation="", tracks=[track]), "animation"),
@@ -232,25 +232,25 @@ class SceneFieldTests(KeysTracksTestCase):
         first = 'animation = "path"\n'
         tracks = '''
 [[tracks]]
-object = "prop"
+track = "prop"
 field = "position"
 interp = "step"
 keys = [{t = 0, v = [0, 0, 0]}]
 
 [[tracks]]
-object = "prop"
+track = "prop"
 field = "TEST.amount"
 interp = "cubic"
 keys = [{t = 0, v = [1, 2], in = [3, 4], out = [5, 6]}]
 
 [[tracks]]
-object = "prop"
+track = "prop"
 field = "other"
 interp = "step"
 keys = [{t = 0, v = 7}]
 
 [[tracks]]
-object = "prop"
+track = "prop"
 field = "NEXT.amount"
 interp = "linear"
 keys = [{t = 0, v = 8}]
@@ -297,7 +297,7 @@ keys = [{t = 0, v = 8}]
         keys = '''
 animation = "path"
 [[tracks]]
-object = "prop"
+track = "prop"
 field = "TEST.rotation"
 interp = "linear"
 keys = [{t = 0, v = [0, 0.5, 1]}, {t = 2, v = [0.5, 1, 0]}]

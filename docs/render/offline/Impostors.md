@@ -1,7 +1,7 @@
 # Impostors
 
 An impostor is a carved prototype's last level of detail: a few alpha-masked cards that stand in for its
-geometry once a copy is small on screen<sup>[[161]](../../Citations.md#schaufler-1995)</sup>. The bake makes it,
+geometry once a copy is small on screen<sup>[[166]](../../Citations.md#schaufler-1995)</sup>. The bake makes it,
 measures where it may switch in, and keeps it only where the switch is invisible.
 
 ```mermaid
@@ -129,7 +129,7 @@ and each prototype's switch height and mask bytes. The rows are kept in [data/](
 ## Crossed cards against octahedral views
 
 An octahedral impostor stores a view of the prototype for each cell of an octahedral grid over the sphere or its
-upper half<sup>[[163]](../../Citations.md#brucks-2018)</sup>. A copy draws the one view whose cell holds its eye
+upper half<sup>[[168]](../../Citations.md#brucks-2018)</sup>. A copy draws the one view whose cell holds its eye
 direction, with no blend. Its error is the jump between neighbouring views, which shrinks only as the grid grows.
 
 ![A prototype circled: the source's silhouette, its crossed cards' and its octahedral views', pixels that differ from the source in magenta](../../images/render/gpu/impostor-orbit.gif)

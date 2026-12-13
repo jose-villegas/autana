@@ -1051,6 +1051,28 @@ instance_order_compare(const void* first, const void* second) {
     return a->entry - b->entry;
 }
 
+/* From this many kept boxes an instance keys on its second nearest: one near box cannot pull its far bulk forward. */
+#define INSTANCE_ORDER_OUTLIER_BOXES 3
+
+/* The instance's sort depth over its kept cluster boxes `culled[1..culled[0]]`. */
+static float
+instance_order_depth(draw_work_t* work, const r3d_instance_t* instance, const uint16_t* culled) {
+    r3d_lens_t lens;
+    instance_lens(&work->picture, instance, NULL, &lens);
+    const planef_t plane = r3d_lens_depth_plane(&lens);
+    float nearest = INFINITY;
+    float second = INFINITY;
+    for (int c = 1; c <= culled[0]; c++) {
+        const box3f_t bounds = box3f_from_box3s(instance->mesh->clusters[culled[c]].bounds, 1.0F);
+        const float near = box3f_plane_distance_min(bounds, plane);
+        if (near < second) {
+            second = mathf_max(nearest, near);
+            nearest = mathf_min(nearest, near);
+        }
+    }
+    return culled[0] >= INSTANCE_ORDER_OUTLIER_BOXES ? second : nearest;
+}
+
 static __attribute__((noinline)) void
 order_instances(const raster_t* raster, draw_work_t* work) {
     raster_instance_order_t* order = work->buffers.order;
@@ -1059,14 +1081,8 @@ order_instances(const raster_t* raster, draw_work_t* work) {
     for (int i = 0; i < count; i++) {
         const r3d_instance_t* instance = &raster->instances[i];
         /* A backdrop surrounds the eye. Draw it after foreground depth can hide its clusters. */
-        float depth = INFINITY;
-        if (culled[0] != 0 && !instance->backdrop) {
-            r3d_lens_t lens;
-            instance_lens(&work->picture, instance, NULL, &lens);
-            const box3f_t bounds = box3f_from_box3s(instance->mesh->nodes[0].bounds, 1.0F);
-            /* A root behind the eye can still cover farther clusters. Keep its full depth as the key. */
-            depth = box3f_plane_distance_min(bounds, r3d_lens_depth_plane(&lens));
-        }
+        const float depth =
+            culled[0] != 0 && !instance->backdrop ? instance_order_depth(work, instance, culled) : INFINITY;
         order[i] = (raster_instance_order_t){.culled = culled, .depth = depth, .entry = i};
         culled += 1 + (size_t)instance->mesh->cluster_count;
     }

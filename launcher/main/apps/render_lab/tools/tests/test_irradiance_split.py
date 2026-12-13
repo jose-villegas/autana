@@ -33,7 +33,7 @@ class IrradianceSplitTests(unittest.TestCase):
                                                                ray_offset=0.001))
         sun = dict(type='directional', mode=LIGHT_MODE_BAKED, direction=(0, 0, 1), color=(1, 0.9, 0.8), intensity=1)
         scene = SimpleNamespace(path=None, lights=[sun],
-                                camera=SimpleNamespace(component=SimpleNamespace(near_z=0.001)),
+                                camera=SimpleNamespace(components={"camera": SimpleNamespace(near_z=0.001)}),
                                 indirect=SimpleNamespace(albedo_boost=1.0))
         requested = SimpleNamespace(spacing=None, directions=DIRECTIONS, spp=1)
         transport = mock.Mock()

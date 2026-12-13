@@ -1,28 +1,11 @@
-"""Reads a scene's object placements and its cameras' key paths, and writes changed ones back into its .scene.toml
-or a camera's .keys.toml, keeping every comment and the file's own formatting: only the values named change.
+"""Read and edit scene components and camera key files while preserving their TOML layout.
 
-    python launcher/tools/scene/scene_edit.py read SCENE.scene.toml [--out OUT.json]
-    python launcher/tools/scene/scene_edit.py set SCENE.scene.toml --set NAME.FIELD=X,Y,Z [--set ...]
-    python launcher/tools/scene/scene_edit.py read-keys PATH.keys.toml [--out OUT.json]
-    python launcher/tools/scene/scene_edit.py set-keys PATH.keys.toml --key FROM:T:EX,EY,EZ:LX,LY,LZ [--key ...]
-
-`read` prints the objects as JSON (or writes them to OUT.json), each with its name, parent, component kind, whether it
-is a baked renderer, why `set` would refuse to place it (null when it would not), and its position, rotation (Euler
-degrees) and scale as authored, defaults filled in. `set` changes FIELD (position, rotation
-or scale) of the object NAME; a key the object lacks is added. It writes .scene.toml files only, and places only
-renderers that are not baked: a baked renderer is traced where it sits, at identity, and a light or a camera changes
-the lighting every bake traces. It never adds, removes or reorders objects, so the cameras keep their order. The
-result stays only when import_settings.load_scene accepts it; otherwise the file's bytes are put back, and it exits 1
-and says why on stderr.
-
-A camera's entry in `read` also has its `path`: null on no path, else
-  - `anim`: the .anim.toml the camera flies;
-  - `keys`: the .keys.toml that clip is built from, or null for a .glb clip, which `set-keys` cannot write;
-
-`read-keys` prints a .keys.toml's node, animation and keys. `set-keys` takes the whole new list of keys in order, each
-FROM the index of the key it was in the file, or `new`. A kept key keeps its table, the comment lines above it and its
-layout, with only its changed numbers written; a key no FROM names goes, with the comment lines above it. Nothing is
-written unless the result builds as tools/anim/keys_file.py builds a path.
+    scene_edit.py read SCENE.scene.toml [--out OUT.json]
+    scene_edit.py set SCENE.scene.toml --set NAME.COMPONENT.FIELD=VALUE [...]
+    scene_edit.py add-component SCENE.scene.toml NAME COMPONENT [--set COMPONENT.FIELD=VALUE ...]
+    scene_edit.py remove-component SCENE.scene.toml NAME COMPONENT
+    scene_edit.py read-keys PATH.keys.toml [--out OUT.json]
+    scene_edit.py set-keys PATH.keys.toml --key FROM:T:EX,EY,EZ:LX,LY,LZ [...]
 """
 
 import argparse
@@ -36,7 +19,7 @@ import tomllib
 import tomlkit
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from anim import keys_file, tracks_asset  # noqa: E402
+from anim import keys_file  # noqa: E402
 from bake import bake  # noqa: E402
 from gltf.gltf_read import KEYS_SUFFIX  # noqa: E402
 from r3d import import_settings  # noqa: E402
@@ -50,7 +33,6 @@ KEYS_HEADER_LINE = re.compile(r"""\s*\[\[\s*(keys|"keys"|'keys')\s*\]\]\s*(#.*)?
 KEY_FIELDS = ("t", "eye", "look_at")
 NEW_KEY = "new"
 FIELDS = ("position", "rotation", "scale")
-RENDERERS = ("mesh_renderer", "skinned_renderer")
 AXES = 3
 
 
@@ -71,42 +53,33 @@ def load(path):
 
 
 def placements(path):
-    """Every object's name, parent, kind, bake flag, lock reason and placement, in the file's order; a camera's
-    path too."""
+    """The authored objects, with shared defaults and edit locks."""
     scene = load(path)
-    entries = []
-    for item in scene.objects:
-        entry = dict(name=item.name, parent=item.parent, kind=item.kind,
-                     baked=item.kind in RENDERERS and bool(item.component.bake), locked=lock_reason(item),
-                     position=item.position, rotation=item.rotation, scale=item.scale)
-        if item.kind == "camera":
-            entry["path"] = camera_path(item)
-        entries.append(entry)
-    return entries
+    tables = tomllib.loads(read_text(path))["objects"]
+    return [
+        dict(name=item.name, parent=item.parent, transform={field: getattr(item, field) for field in FIELDS},
+             components={name: (import_settings.COMPONENT_DEFAULTS[name] | table[name])
+                         for name in item.components},
+             locked=locked_fields(item))
+        for item, table in zip(scene.objects, tables)
+    ]
 
 
-def camera_path(item):
-    """The camera clip and its source keys file, if any."""
-    path = item.component.path
-    if path is None:
-        return None
+def parse_assignment(text, *, scoped=False):
+    """A component-field address and its TOML value."""
+    target, equals, raw = text.partition("=")
+    parts = target.split(".")
+    if not equals or len(parts) != (2 if scoped else 3) or not all(parts):
+        shape = "COMPONENT.FIELD=VALUE" if scoped else "NAME.COMPONENT.FIELD=VALUE"
+        raise Refused(f"--set {text!r}: expected {shape}")
+    component, field = parts[-2:]
     try:
-        source, _ = tracks_asset.load_source(path.animation)
-    except tracks_asset.TracksError as error:
-        raise Refused(str(error)) from error
-    keys = source.resolve() if is_keys_file(source) else None
-    return dict(anim=str(path.animation), keys=None if keys is None else str(keys))
-
-
-def parse_assignment(text):
-    """`NAME.FIELD=X,Y,Z` as (name, field, [x, y, z])."""
-    target, equals, values = text.partition("=")
-    name, dot, field = target.rpartition(".")
-    if not equals or not dot or not name:
-        raise Refused(f"--set {text!r}: expected NAME.FIELD=X,Y,Z")
-    if field not in FIELDS:
-        raise Refused(f"--set {text!r}: FIELD is one of {', '.join(FIELDS)}")
-    return name, field, numbers(values, AXES, f"--set {text!r}")
+        value = (numbers(raw, AXES, f"--set {text!r}")
+                 if component == "transform" and not raw.lstrip().startswith("[")
+                 else tomllib.loads("value = " + raw)["value"])
+    except tomllib.TOMLDecodeError as error:
+        raise Refused(f"--set {text!r}: {error}") from error
+    return (*parts, value)
 
 
 def numbers(text, count, where):
@@ -130,20 +103,12 @@ def write_changed(array, values):
             array[index] = value
 
 
-def lock_reason(item):
-    """Why a placement edit may not move `item` (a light, a camera, or a baked renderer); None when it may."""
-    if item.kind not in RENDERERS:
-        return f"{item.name!r} is a {item.kind}; only renderers that are not baked are placed"
-    if item.component.bake:
-        return f"{item.name!r} is baked (bake = true): a baked renderer is traced where it sits"
-    return None
-
-
-def check_placeable(item, path):
-    """Refuses an object lock_reason names a reason for."""
-    reason = lock_reason(item)
-    if reason is not None:
-        raise Refused(f"{path}: {reason}")
+def locked_fields(item):
+    if any(item.components[kind].bake for kind in import_settings.RENDERERS if kind in item.components):
+        return {"transform": "a baked renderer is traced where it sits"}
+    if item.components.keys() & {"light", "camera"}:
+        return {"transform": "moving a light or camera changes the lighting every bake traces"}
+    return {}
 
 
 def set_value(table, field, vector):
@@ -161,24 +126,75 @@ def set_value(table, field, vector):
     table.value._insert_after(before, field, item)  # tomlkit is pinned exactly, so its private call holds
 
 
+def save_scene(path, document):
+    """Replace the file atomically and restore its bytes if the scene refuses the edit."""
+    original = path.read_bytes()
+    written = tomlkit.dumps(document)
+    if b"\r\n" in original and b"\n" not in original.replace(b"\r\n", b""):
+        written = written.replace("\r\n", "\n").replace("\n", "\r\n")
+    replace(path, written.encode("utf-8"))
+    try:
+        load(path)
+    except Refused:
+        replace(path, original)
+        raise
+
+
 def apply(path, assignments):
-    """Writes `assignments` ((name, field, vector) each) into the scene at `path`, all of them or none."""
+    """Write all component field assignments or restore the original scene."""
     objects = {item.name: item for item in load(path).objects}
     document = tomlkit.parse(read_text(path))
     tables = {str(table["name"]): table for table in document["objects"]}
-    for name, field, vector in assignments:
+    for name, component, field, value in assignments:
         if name not in objects:
             raise Refused(f"{path}: no object {name!r}")
-        check_placeable(objects[name], path)
-        set_value(tables[name], field, vector)
-    original = path.read_bytes()
-    replace(path, tomlkit.dumps(document).encode("utf-8"))
-    # Checked in place: the scene's id is its file name, and its asset names are checked against the pack's limit.
-    try:
-        import_settings.load_scene(path)
-    except (import_settings.SettingsError, OSError, ValueError) as error:
-        replace(path, original)
-        raise Refused(f"{path}: {error}") from error
+        locked = locked_fields(objects[name])
+        address = f"{component}.{field}"
+        reason = locked.get(address, locked.get(component))
+        if reason is not None:
+            raise Refused(f"{path}: {reason}")
+        table = tables[name]
+        if component == "transform":
+            if field not in FIELDS or not isinstance(value, list) or len(value) != AXES:
+                raise Refused(f"{path}: {address} must name a transform vector with {AXES} axes")
+            set_value(table, field, value)
+        else:
+            if component not in objects[name].components:
+                raise Refused(f"{path}: {name} has no {component} component")
+            held = table[component].get(field)
+            if isinstance(held, list) and isinstance(value, list) and len(held) == len(value):
+                write_changed(held, value)
+            elif held != value:
+                table[component][field] = value
+    save_scene(path, document)
+
+
+def change_component(path, name, component, adding, assignments):
+    """Add or remove a component under the scene's component rules."""
+    load(path)
+    document = tomlkit.parse(read_text(path))
+    table = next((item for item in document["objects"] if item["name"] == name), None)
+    if table is None:
+        raise Refused(f"{path}: no object {name!r}")
+    if not adding:
+        if component not in table:
+            raise Refused(f"{path}: {name} has no {component} component")
+        del table[component]
+    else:
+        if component in table:
+            raise Refused(f"{path}: {name} already has {component}")
+        fields = {}
+        for owner, field, value in assignments:
+            if owner != component:
+                raise Refused(f"{path}: expected fields of {component}, got {owner}.{field}")
+            fields[field] = value
+        merged = import_settings.COMPONENT_DEFAULTS[component] | fields
+        missing = [field for field, value in merged.items() if value is import_settings.REQUIRED]
+        if missing:
+            raise Refused(f"{path}: {component} needs {', '.join(missing)}")
+        table[component] = tomlkit.table()
+        table[component].update(fields)
+    save_scene(path, document)
 
 
 def is_keys_file(path):
@@ -318,7 +334,15 @@ def main(argv=None):
     add_reader(commands, "read", "scene", "print the objects' placements as JSON")
     write = commands.add_parser("set", help="change objects' placements in the file")
     write.add_argument("scene")
-    write.add_argument("--set", dest="assignments", action="append", required=True, metavar="NAME.FIELD=X,Y,Z")
+    write.add_argument("--set", dest="assignments", action="append", required=True, metavar="NAME.COMPONENT.FIELD=VALUE")
+    for operation in ("add-component", "remove-component"):
+        component = commands.add_parser(operation)
+        component.add_argument("scene")
+        component.add_argument("name")
+        component.add_argument("component", choices=import_settings.COMPONENTS)
+        if operation == "add-component":
+            component.add_argument("--set", dest="assignments", action="append", default=[],
+                                   metavar="COMPONENT.FIELD=VALUE")
     add_reader(commands, "read-keys", "keys", "print a camera keys file's keys as JSON")
     set_keys = commands.add_parser("set-keys", help="write a camera keys file's whole list of keys")
     set_keys.add_argument("keys")
@@ -330,6 +354,10 @@ def main(argv=None):
             emit(json.dumps({"objects": placements(scene_path(args.scene))}), args.out)
         elif args.command == "set":
             apply(scene_path(args.scene), [parse_assignment(text) for text in args.assignments])
+        elif args.command in ("add-component", "remove-component"):
+            assignments = [parse_assignment(text, scoped=True) for text in getattr(args, "assignments", ())]
+            change_component(scene_path(args.scene), args.name, args.component, args.command == "add-component",
+                             assignments)
         elif args.command == "read-keys":
             emit(json.dumps(read_keys(keys_path(args.keys))), args.out)
         else:
