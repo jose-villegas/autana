@@ -15,7 +15,7 @@
 #include "scene/scene_anim_stages.h"
 #include "scene/scene_internal.h"
 
-#define SCENE_COMPONENT_TABLE(name, table, count, prior, writer, sample, range) [SCENE_COMPONENT_##name] = &table,
+#define SCENE_COMPONENT_TABLE(name, table, count, prior, writer, sample, range) [SCENE_COMPONENT_##name] = &(table),
 static const anim_component_fields_t* const SCENE_COMPONENTS[SCENE_COMPONENT_COUNT] = {
     SCENE_COMPONENT_LIST(SCENE_COMPONENT_TABLE)};
 

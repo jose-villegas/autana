@@ -31,7 +31,7 @@
         int lo = 0;                                                                                                    \
         int hi = count;                                                                                                \
         while (lo < hi) {                                                                                              \
-            const int mid = lo + (hi - lo) / 2;                                                                        \
+            const int mid = lo + ((hi - lo) / 2);                                                                      \
             if (keys[mid] <= value) {                                                                                  \
                 lo = mid + 1;                                                                                          \
             } else {                                                                                                   \

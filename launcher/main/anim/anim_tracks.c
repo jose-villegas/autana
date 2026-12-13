@@ -111,7 +111,7 @@ check_row(const anim_tracks_t* tracks, const uint8_t* row) {
         }
         for (uint32_t i = 0; i < keys; i++) {
             name_hash_t name;
-            if (!anim_name_decode(values + i * ANIM_NAME_WIDTH, &name)) {
+            if (!anim_name_decode(values + (i * ANIM_NAME_WIDTH), &name)) {
                 return ASSET_ERR_FORMAT;
             }
         }

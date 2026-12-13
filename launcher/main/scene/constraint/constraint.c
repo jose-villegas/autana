@@ -161,7 +161,8 @@ static __attribute__((noinline)) void
 apply_position(scene_t* scene, const scene_asset_position_constraint_t* row, const scene_position_constraint_t* c) {
     transformf_t* local = &scene->locals[row->entity];
     const float weight = weight_at(&c->inputs, CONSTRAINT_WEIGHT_FIELD);
-    vec3f_t next = c->own, target;
+    vec3f_t next = c->own;
+    vec3f_t target;
     if (weight > 0.0F
         && weighted_position(scene, &c->inputs, row->source_count, row->translation_offset,
                              (rig_bind_t)row->binding_mode, vec3f_zero(), &target)) {
