@@ -156,7 +156,8 @@ weighted_position(const scene_t* scene, const scene_constraint_inputs_t* inputs,
     return true;
 }
 
-static void
+/* Not inlined, so scene_constraint_step's frame stays small under the aim chain. */
+static __attribute__((noinline)) void
 apply_position(scene_t* scene, const scene_asset_position_constraint_t* row, const scene_position_constraint_t* c) {
     transformf_t* local = &scene->locals[row->entity];
     const float weight = weight_at(&c->inputs, CONSTRAINT_WEIGHT_FIELD);
@@ -193,13 +194,31 @@ world_up(const scene_t* scene, const scene_asset_aim_constraint_t* row, vec3f_t 
 }
 
 static quatf_t
-aim_world_rotation(const scene_t* scene, const scene_asset_aim_constraint_t* row, const scene_aim_constraint_t* c,
-                   vec3f_t from, vec3f_t direction, quatf_t own) {
+aim_world_rotation(const scene_asset_aim_constraint_t* row, const scene_aim_constraint_t* c, vec3f_t direction,
+                   vec3f_t up, quatf_t own) {
     if (row->world_up_type == SCENE_ASSET_WORLD_UP_NONE) {
         const quatf_t swing = quatf_from_to(quatf_rotate(own, row->aim_vector), direction);
         return quatf_mul(swing, own);
     }
-    return quatf_mul(quatf_looking(direction, world_up(scene, row, from)), c->local_aim_inverse);
+    return quatf_mul(quatf_looking(direction, up), c->local_aim_inverse);
+}
+
+/* A leaf, not inlined: its maths frame never sits under a scene walk. */
+static __attribute__((noinline)) quatf_t
+aimed_rotation(const scene_asset_aim_constraint_t* row, const scene_aim_constraint_t* c, quatf_t frame,
+               vec3f_t direction, vec3f_t up, float weight) {
+    const quatf_t own = quatf_mul(frame, c->own);
+    const quatf_t aimed = aim_world_rotation(row, c, direction, up, own);
+    const quatf_t offset = quatf_mul(aimed, row->rotation_offset);
+    return quatf_nlerp(c->own, quatf_mul(quatf_conjugate(frame), offset), weight);
+}
+
+/* Not inlined, so apply_aim stays small under weighted_position's chain; reads the scene, then the leaf. */
+static __attribute__((noinline)) quatf_t
+aimed_local(const scene_t* scene, const scene_asset_aim_constraint_t* row, const scene_aim_constraint_t* c,
+            vec3f_t from, vec3f_t direction, float weight) {
+    const quatf_t frame = scene_row_parent_world(scene->root, row->entity).rotation;
+    return aimed_rotation(row, c, frame, direction, world_up(scene, row, from), weight);
 }
 
 static void
@@ -209,14 +228,9 @@ apply_aim(scene_t* scene, const scene_asset_aim_constraint_t* row, const scene_a
     if (weight > 0.0F) {
         const vec3f_t from = scene_row_world(scene->root, row->entity).position;
         vec3f_t direction;
-        if (weighted_position(scene, &c->inputs, row->source_count, vec3f_zero(), RIG_BIND_WORLD, from, &direction)) {
-            if (vec3f_dot(direction, direction) > AIM_DISTANCE_SQUARED_MIN) {
-                const quatf_t frame = scene_row_parent_world(scene->root, row->entity).rotation;
-                const quatf_t own = quatf_mul(frame, c->own);
-                const quatf_t aimed = aim_world_rotation(scene, row, c, from, direction, own);
-                const quatf_t offset = quatf_mul(aimed, row->rotation_offset);
-                next = quatf_nlerp(c->own, quatf_mul(quatf_conjugate(frame), offset), weight);
-            }
+        if (weighted_position(scene, &c->inputs, row->source_count, vec3f_zero(), RIG_BIND_WORLD, from, &direction)
+            && vec3f_dot(direction, direction) > AIM_DISTANCE_SQUARED_MIN) {
+            next = aimed_local(scene, row, c, from, direction, weight);
         }
     }
     transformf_t* local = &scene->locals[row->entity];
