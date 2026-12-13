@@ -111,32 +111,32 @@ typedef struct {
 /* The test's sums; static, so the deep frame draw below has the stack to itself. */
 static totals_t sum;
 
+/* A pose's views; static like `sum`, so the timed frames allocate nothing
+ * and the deep frame draw keeps the stack. */
+static struct {
+    render_view_t now, next, away;
+} pose_views;
+
 /* The frame drawn at `t_ms` warped one display step on, filled and composed,
- * timed. Not inlined: its views are off the stack while the frame draws. */
+ * timed. Not inlined: its picture target is off the stack while the frame draws. */
 static __attribute__((noinline)) void
 time_warp(entity_t scene, entity_t camera, const lens_t* lens, uint32_t t_ms) {
     raster_t* raster = &render_context_main()->raster;
-
-    struct {
-        render_view_t now, next, away;
-    }* const views = memory_alloc(sizeof *views, MEMORY_APP);
-
-    TEST_ASSERT_NOT_NULL(views);
-    views->now = view_at(scene, camera, lens, t_ms);
-    views->next = view_at(scene, camera, lens, t_ms + FRAMEGEN_AHEAD_MS);
+    pose_views.now = view_at(scene, camera, lens, t_ms);
+    pose_views.next = view_at(scene, camera, lens, t_ms + FRAMEGEN_AHEAD_MS);
     const int64_t cleared = timing_now_us();
     memset(target.depth, 0, (size_t)target.width * (size_t)target.height * sizeof(uint16_t));
     sum.clear += timing_now_us() - cleared;
-    views->away = views->next;
-    render_view_set_shift(&views->away, (vec2f_t){FRAMEGEN_OFFSCREEN_SHIFT, 0.0F});
+    pose_views.away = pose_views.next;
+    render_view_set_shift(&pose_views.away, (vec2f_t){FRAMEGEN_OFFSCREEN_SHIFT, 0.0F});
     const int64_t offscreen = timing_now_us();
-    framegen_warp(raster, &views->now, &views->away, &target);
+    framegen_warp(raster, &pose_views.now, &pose_views.away, &target);
     sum.offscreen += timing_now_us() - offscreen;
     const int64_t same = timing_now_us();
-    framegen_warp(raster, &views->now, &views->now, &target);
+    framegen_warp(raster, &pose_views.now, &pose_views.now, &target);
     sum.same_view += timing_now_us() - same;
     const int64_t start = timing_now_us();
-    framegen_warp(raster, &views->now, &views->next, &target);
+    framegen_warp(raster, &pose_views.now, &pose_views.next, &target);
     const int64_t warped = timing_now_us();
     sum.holes += framegen_fill(raster, &target);
     const int64_t filled = timing_now_us();
@@ -152,7 +152,6 @@ time_warp(entity_t scene, entity_t camera, const lens_t* lens, uint32_t t_ms) {
     sum.warp += warped - start;
     sum.warp_max = warped - start > sum.warp_max ? warped - start : sum.warp_max;
     sum.pixels += (int64_t)raster->width * raster->height;
-    memory_free(views);
 }
 
 /* The scenario's path as Render Lab shows it, portrait, its clip from the start. */
