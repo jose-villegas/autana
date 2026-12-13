@@ -124,8 +124,7 @@ scene_skin_take(scene_t* scene, scene_row_t entity, scene_skinned_renderer_t* sk
     skin->model = (mat4f_t*)(void*)((uint8_t*)storage + layout.model);
     skin->palette = (mat4f_t*)(void*)((uint8_t*)storage + layout.palette);
     const scene_animator_t* animator = &scene->animators[entity];
-    anim_pose_model(&animator->skeleton, &animator->layer.shown, skin->model);
-    r3d_skin_palette(&skin->skin, skin->model, skin->bind.position_scale, skin->palette);
+    scene_skin_pose(skin, &animator->skeleton, &animator->layer.shown);
     r3d_skin_clusters(&skin->skin, &skin->bind, skin->palette, 0, skin->bind.cluster_count, &skin->output);
     frame_record_note_skin(&skin->output.mesh, &skin->bind, &skin->skin, skin->palette, skin->skin.joint_count);
     r3d_skin_refit_nodes(&skin->output);

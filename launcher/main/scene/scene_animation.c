@@ -220,8 +220,7 @@ pose_animator(scene_animator_t* a, scene_skinned_renderer_t* skin) {
         pose = anim_layer_pose(&a->layer, &a->skeleton, a->joint_tables, a->counts);
     }
     if (skin->storage != NULL) {
-        anim_pose_model(&a->skeleton, pose, skin->model);
-        r3d_skin_palette(&skin->skin, skin->model, skin->bind.position_scale, skin->palette);
+        scene_skin_pose(skin, &a->skeleton, pose);
     }
 }
 
