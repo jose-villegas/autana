@@ -104,7 +104,7 @@ typedef struct {
     bool far_only;                    /* its view is drawn through another renderer's batch */
     bool texturing_owner;             /* the renderer that opened them: the scene holds one block per mesh id */
     struct r3d_texture_tints* tints;  /* its mesh's tints (render/texture/r3d_texture_tint.h), or NULL */
-    const uint8_t (*tints_colors)[3]; /* the colours they were made from */
+    const uint8_t (*tints_colors)[3]; /* the address of the colours they were made from */
     /* Its static arrays are copied into PSRAM when it is first ACTIVE
      * (scene_mesh_take()); a renderer never shown takes none. */
     uint8_t resident_arrays; /* a bit per array it draws from a copy; SCENE_RESIDENT_ALL: nothing left to copy */

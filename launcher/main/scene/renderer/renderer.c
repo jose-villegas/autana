@@ -254,7 +254,9 @@ take_tints(size_t bytes) {
 static const r3d_texture_tint_heap_t TINT_HEAP = {take_tints, memory_free};
 
 /* Gives renderer `r`'s mesh its tints (r3d_texture_tint.h), made from the
- * colours it draws now, as a mesh swap may bring others. A renderer holding
+ * colours it draws now, as a mesh swap may bring others. The colours'
+ * address is the key: tints made for it are kept, and colours rewritten in
+ * place keep their tints. A renderer holding
  * more than one colour set draws copies in other light, which one set's
  * tints cannot follow, and out of memory the tints are left out: either
  * way its triangles draw their materials. */
