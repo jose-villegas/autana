@@ -86,7 +86,9 @@ class ClosureTests(unittest.TestCase):
                     if fitted_holes == self.PIXELS:
                         with self.assertRaisesRegex(ValueError, "closure"):
                             appearance_simplify.main(args)
-                        self.assertEqual(set(out.iterdir()), before)
+                        failed = out / "failed"
+                        self.assertEqual(set(out.iterdir()), before | {failed})
+                        self.assertTrue((failed / next(iter(staged)).name).is_file())
                     else:
                         self.assertEqual(appearance_simplify.main(args), 0)
                         self.assertTrue((out / next(iter(staged)).name).exists())

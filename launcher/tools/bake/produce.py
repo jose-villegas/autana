@@ -141,6 +141,10 @@ def produce_mesh(bake, cache, lock):
     with tempfile.TemporaryDirectory() as work:
         start = start_file(job, work)
         write_baked(job, bake.scene, work, job.asset_name)
+        if getattr(job.settings, "openings", None) is not None:
+            from r3d.cards.openings.report import report_opening_leaks
+
+            report_opening_leaks(job, bake.scene, start)
         return record(bake, start, cache)
 
 
@@ -325,6 +329,7 @@ def produce_reference(bake, cache, fresh_references):
 
 
 def produce_fit(bake, cache, lock):
+    from r3d.fit.copies import FAILED
     from r3d.fit.stage import fit
     from r3d.reference_set import unpack_references
 
@@ -334,7 +339,17 @@ def produce_fit(bake, cache, lock):
         inputs = pathlib.Path(work) / "references"
         unpack_references(references.read_bytes(), inputs)
         target = pathlib.Path(work) / bake.output
-        fit(bake.scene.path, bake.scene, bake.job, pathlib.Path(work), target=target, inputs=inputs, start=start)
+        try:
+            fit(bake.scene.path, bake.scene, bake.job, pathlib.Path(work), target=target, inputs=inputs, start=start)
+        except Exception:
+            failed = pathlib.Path(work) / "fitted" / FAILED
+            if failed.is_dir():
+                parent = pathlib.Path(cache) / FAILED
+                parent.mkdir(parents=True, exist_ok=True)
+                evidence = pathlib.Path(tempfile.mkdtemp(prefix=bake.key + "-", dir=parent))
+                shutil.copytree(failed, evidence, dirs_exist_ok=True)
+                print(f"rejected fit saved in {evidence}", flush=True)
+            raise
         return record(bake, target, cache, on_gpu=True)
 
 

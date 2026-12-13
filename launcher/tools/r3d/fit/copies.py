@@ -18,11 +18,17 @@ from r3d.lit_mesh import RGB_CHANNELS, back_rows, both_sides, filled_back, fines
 if TYPE_CHECKING:
     from r3d.appearance_simplify import FitMesh
 
+# Keep rejected products separate from accepted output.
+FAILED = "failed"
 NO_BACK_ROW = -1
 
 # The coverage gate compares rest and copy depths in held-out poses. Training copy colours leaves copy geometry fixed.
 HIDDEN_MEAN_GROWTH = 0.0007
 HIDDEN_WORST_GROWTH = 0.010
+
+
+class RejectedFit(ValueError):
+    """A post-fit gate failed after writing the rejected candidate."""
 
 
 def drawn_copies(entries, rows, *, include_openings=False):
@@ -170,6 +176,7 @@ class PlacedCopies(NamedTuple):
     sources: tuple[CopyColourSource, ...] = ()
     occluders: "FitMesh | None" = None
     openings: tuple[dict, ...] = ()
+    cards: "FitMesh | None" = None
 
 
 def placed_copies(bundle, flat):
@@ -191,14 +198,17 @@ def placed_copy_cuts(bundle, flat):
             scale = mesh_asset.BLOB_HEADER.unpack_from(mesh_blob)[mesh_asset.POSITION_SCALE_INDEX]
             tube = placed_curves(curve_asset.read_curves(blob, scale), flat)
             curves = tube if curves is None else joined(curves, tube)
-    occluders = _placed_occluders(entries, fixed_occluders(entries, rows), flat)
+    fixed = fixed_occluders(entries, rows)
+    cards = _placed_occluders(entries, [row for row in fixed if mesh_bundle.opening_records(row)], flat)
+    other = _placed_occluders(entries, [row for row in fixed if not mesh_bundle.opening_records(row)], flat)
+    occluders = joined(cards, other)
     openings = tuple(row for row in rows if mesh_bundle.opening_records(row))
     if getattr(rows, "rims", ()):
         openings += ({mesh_bundle.OPENINGS: rows.rims},)
     rows = drawn_copies(entries, rows)
     if not rows:
         fine = None if curves is None else CopyCut(curves)
-        return PlacedCopies(fine, () if fine is None else (fine,), occluders=occluders, openings=openings)
+        return PlacedCopies(fine, () if fine is None else (fine,), occluders=occluders, openings=openings, cards=cards)
     data = {name: blob for name, _kind, blob in entries}
     shapes, rgb, has_back, sources = [], [], [], []
     colour_count = 0
@@ -232,7 +242,7 @@ def placed_copy_cuts(bundle, flat):
         else:
             placed.append(_place_clusters(shapes, masks, flat, curves))
     tied = np.concatenate(same_sides(*rgb))
-    return PlacedCopies(fine, tuple(placed), tied, np.concatenate(has_back), tuple(sources), occluders, openings)
+    return PlacedCopies(fine, tuple(placed), tied, np.concatenate(has_back), tuple(sources), occluders, openings, cards)
 
 
 def _stored_colours(mesh, flat, encoding, count, back_count, blob):
@@ -416,7 +426,7 @@ def drawn_mesh(bundle):
     return joined(rest, placed_copies(bundle, rest.flat))
 
 
-def hidden_copy_pixels(source, carved, meshes, poses_path, device="cuda", occluders=None):
+def hidden_copy_pixels(source, carved, meshes, poses_path, device="cuda", occluders=None, *, evidence=None):
     """Per mesh and pose, the fraction where rest hides a carved source face after testing the cut pages."""
     import torch
 
@@ -435,8 +445,56 @@ def hidden_copy_pixels(source, carved, meshes, poses_path, device="cuda", occlud
         for i, (matrix, reference, copy) in enumerate(zip(matrices, *buffers)):
             for k, (render, points, rest_count) in enumerate(renders):
                 fitted, shown = distance(render, points, matrix)
-                hidden[k, i] = float((copy & (shown < rest_count) & (fitted < reference * (1 - IN_FRONT))).float().mean())
+                mask = copy & (shown < rest_count) & (fitted < reference * (1 - IN_FRONT))
+                hidden[k, i] = float(mask.float().mean())
+                if evidence is not None and k == len(meshes) - 1 and hidden[k, i] > evidence.get("share", 0):
+                    evidence.update(share=hidden[k, i], pose_index=i, pose=poses[i].tolist(), matrix=matrix,
+                                    mask=mask, shown=shown, margin=reference - fitted)
     return hidden
+
+
+def nearest_source(source_p, tri_v, drawn_p, drawn_tris):
+    """Per drawn triangle, the source triangle nearest it by centre: the part the fitted mesh spent it on."""
+    from scipy.spatial import cKDTree
+
+    return cKDTree(source_p[tri_v].mean(axis=1)).query(drawn_p[drawn_tris].mean(axis=1))[1]
+
+
+def write_hidden_report(folder, source, carved, rest, openings, evidence):
+    """Attribute the worst pose to source hits and the nearest uncarved triangles by centre."""
+    import json
+    from PIL import Image
+
+    mask = evidence["mask"]
+    Image.fromarray(mask.flip(0).cpu().numpy()).save(folder / "hidden.png")
+    faces = []
+    reference_buffers(source, carved, [evidence["matrix"]], [tuple(reversed(mask.shape))], mask.device, faces=faces)
+    hits = faces[0][mask].cpu().numpy()
+    margins = evidence["margin"][mask].cpu().numpy()
+    labels = list(source.object_names)
+    copies = source.tri_o.copy()
+    for draw, row in enumerate(openings):
+        for index, record in enumerate(mesh_bundle.opening_records(row)):
+            for key in ("source_triangles", "front_triangles"):
+                copies[record.get(key, [])] = len(labels)
+            labels.append(f"opening {draw}/{index}")
+
+    triangles, inverse = np.unique(evidence["shown"][mask].cpu().numpy(), return_inverse=True)
+    owners = np.full(len(triangles), -1, dtype=int)
+    if (~carved).any():
+        nearest = nearest_source(source.p, source.tri_v[~carved], rest.points, rest.vertex_point[rest.tris[triangles]])
+        owners = source.tri_o[~carved][nearest]
+    pairs = np.column_stack((copies[hits], owners[inverse]))
+    rows = []
+    for copy, owner in np.unique(pairs, axis=0):
+        selected = (pairs == (copy, owner)).all(axis=1)
+        depths = margins[selected]
+        rows.append(dict(copy=labels[copy], object=source.object_names[owner] if owner >= 0 else None,
+                         triangles=triangles[np.unique(inverse[selected])].tolist(), pixels=len(depths),
+                         median=float(np.median(depths)), max=float(depths.max())))
+    report = dict(pose_index=evidence["pose_index"], pose=evidence["pose"], rows=rows,
+                  attribution="nearest uncarved source triangle by centre")
+    (folder / "hidden.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
 def check_hidden_copies(start, fitted):

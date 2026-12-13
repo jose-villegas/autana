@@ -826,6 +826,54 @@ class FitAndCostTests(unittest.TestCase):
                                     seal_camera=mock.Mock(), **patches) as calls:
             yield calls
 
+    @unittest.skipUnless(GPU, "needs CUDA and nvdiffrast")
+    def test_failed_fit_keeps_hidden_copy_evidence(self):
+        from PIL import Image
+        from r3d import appearance_simplify as appearance
+        from r3d.fit.copies import CopyCut, PlacedCopies
+        from r3d.fitted_variant import poses_text
+        from r3d.lit_mesh import POSITION_SCALE
+
+        points, faces = grid_mesh(1, .5)
+        rest = FitMesh(points.copy(), np.full_like(points, .5), faces, np.ones(len(faces), bool),
+                       POSITION_SCALE, np.arange(len(points)))
+        rest.points[:, 2] = -1
+        fitted = rest.points.copy()
+        fitted[:, 2] = 1
+        source = SimpleNamespace(p=np.vstack((points, rest.points)), tri_v=np.vstack((faces, faces + len(points))),
+                                 tri_o=np.repeat([0, 1], len(faces)), tri_m=np.zeros(2 * len(faces), int),
+                                 object_names=["panel", "wall"], names=["surface"])
+        settings = SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=None))
+        reference = SimpleNamespace(source_for=mock.Mock(return_value=(source, SimpleNamespace(settings=settings))))
+        cut = CopyCut(rest._replace(points=points))
+        pose = [0., 0., 3., 0., 0., -1.]
+        with appearance.deterministic_fit(), tempfile.TemporaryDirectory() as directory:
+            out = pathlib.Path(directory)
+            poses = out / "poses.txt"
+            poses.write_text(poses_text(64, 48, .62, .1, [pose]))
+            with self.patch_fit(rest, optimise=mock.Mock(return_value=(fitted, rest.rgb, [0.], None)),
+                                match_meshes=mock.Mock(return_value=[0]), seal=stub_seal(mock.Mock()),
+                                placed_copy_cuts=mock.Mock(return_value=PlacedCopies(cut, (cut,)))), \
+                    mock.patch.dict(sys.modules, {"r3d.reference_render": reference}):
+                appearance.start_mesh.side_effect = lambda path: start_mesh(path) if path.is_absolute() else rest
+                with self.assertRaisesRegex(ValueError, "hides the copies"):
+                    appearance.main(["--scene", "scene.toml", "--start", "rest.bundle", "--poses", "train",
+                                     "--reference", "target", "--out", directory, "--object", "rest",
+                                     "--copies", "copies.bundle", "--copy-poses", str(poses)])
+            self.assertFalse((out / "rest.bundle").exists())
+            rejected = out / "failed"
+            np.testing.assert_allclose(start_mesh(rejected / "rest.bundle").points[:, 2], 1)
+            report = json.loads((rejected / "hidden.json").read_text())
+            self.assertEqual(report["pose_index"], 0)
+            self.assertEqual(report["pose"], pose)
+            row, = report["rows"]
+            self.assertEqual((row["copy"], row["object"]), ("panel", "wall"))
+            with Image.open(rejected / "hidden.png") as mask:
+                self.assertGreater(row["pixels"], 0)
+                self.assertEqual(row["pixels"], np.count_nonzero(mask))
+            for key in ("median", "max"):
+                self.assertAlmostEqual(row[key], 1., places=5)
+
     def test_all_scores_use_the_bundle_after_a_flat_split_collapses(self):
         from r3d import appearance_simplify as appearance
         from r3d.fit.copies import CopyCut, PlacedCopies
@@ -1441,6 +1489,55 @@ class AppearanceFitTests(unittest.TestCase):
 
     def test_copy_middle_cut_exposes_rest_to_the_colour_fit(self):
         self.fit_copy_gap(cut_count=3)
+
+    def test_opening_card_against_nudged_wall(self):
+        from dataclasses import replace
+        from r3d.cards.openings.choice import chosen_cards
+        from r3d.appearance_simplify import optimise
+        from r3d.fit.copies import PlacedCopies, check_hidden_copies, hidden_copy_pixels
+        from r3d.fit.stage import FRONT_WEIGHT
+        from r3d.poses import focal_px
+        from r3d.fitted_variant import poses_text
+        from r3d.ray_query import RayQuery
+        from tests.test_openings import frontal_pocket
+
+        # Metre units. A cut border overlaps the opening by 5 mm and drifts 4 mm towards the eye.
+        half, overlap, nudge = .5, .005, .004
+        panel = self.card(0., half)
+        source = SimpleNamespace(p=panel.points, tri_v=panel.tris)
+        carved = np.ones(len(panel.tris), bool)
+        square = half * np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
+        # A recessed rim leaves the wall plane the minimum-parallax choice.
+        pocket = replace(frontal_pocket((square,), 4, panel.points), card_depth=.01, front=np.arange(len(panel.tris)))
+        wall = self.card(0., half)
+        wall.points[:, 0] += 2 * half - overlap
+        moved = wall._replace(points=wall.points.copy())
+        moved.points[moved.points[:, 0] < half, 2] += nudge
+        # A normal approach and a close inspection across the cut edge.
+        eyes = np.array([[half, 0., 1.], [half, 0., .03]])
+        size, lens, near = (64, 48), .62, .005
+        query = RayQuery(source.p, source.tri_v)
+        _, meshes, _, choices = chosen_cards(source, [pocket], query, eyes, 1, focal_px(*size, lens), "card")
+        (points, _, tris), = meshes
+        np.testing.assert_array_equal(points[:, 2], 0.)
+        card = self.card(0.)._replace(points=points, tris=tris, vertex_point=np.arange(len(points)),
+                                      double=np.ones(len(tris), bool), rgb=np.ones_like(points))
+        with tempfile.TemporaryDirectory() as directory:
+            poses = pathlib.Path(directory) / "poses.txt"
+            poses.write_text(poses_text(*size, lens, near, [[*eye, 0., 0., -1.] for eye in eyes]))
+            start, fitted = hidden_copy_pixels(source, carved, (wall, moved), poses, occluders=card)
+            with self.assertRaisesRegex(ValueError, "hides the copies"):
+                check_hidden_copies(start, fitted)
+            # Isolate the card constraint where the training source has no carved hit.
+            matrix = projection(eyes[-1], [0., 0., -1.], *size, lens, near)
+            target = np.full((*size[::-1], 3), .5, dtype=np.float32)
+            fixed = PlacedCopies(None, (), occluders=card, cards=card)
+            points, *_ = optimise(moved, [(matrix, target)], size, steps=4, batch=1, lr_position=nudge,
+                                  lr_colour=0., laplacian=0., seam_margin=0., copies=fixed, source=source,
+                                  carved=np.zeros_like(carved), front_weight=FRONT_WEIGHT)
+            corrected, = hidden_copy_pixels(source, carved, (moved._replace(points=points),), poses, occluders=card)
+        print(f"wall drift {nudge}: {start} -> {fitted} -> {corrected}, parallax {choices[0].parallax_px} px")
+        check_hidden_copies(start, corrected)
 
     def test_hidden_copy_pixels_count_where_a_mesh_stands_in_front_of_a_copy(self):
         from r3d.fit.copies import hidden_copy_pixels

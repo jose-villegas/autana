@@ -38,8 +38,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import lcol_asset, log, mesh_bundle  # noqa: E402
 from r3d.lcol_asset import STORED_CHANNEL_MAX  # noqa: E402
 from r3d.geometry import closest_point_on_triangles, corner_edges, open_edges, triangle_areas  # noqa: E402
-from r3d.fit.copies import (NO_BACK_ROW, CopyCut, CutPage, check_hidden_copies, cut_atlas, hidden_cards,  # noqa: E402
-                            hidden_copy_pixels, joined, matched, placed_copy_cuts, same_sides, write_colours)
+from r3d.fit.copies import (FAILED, NO_BACK_ROW, CopyCut, CutPage, check_hidden_copies, cut_atlas, hidden_cards,  # noqa: E402
+                            RejectedFit, hidden_copy_pixels, joined, matched, placed_copy_cuts, same_sides,
+                            write_colours, write_hidden_report)
 from r3d.fit import gbuffer, seal  # noqa: E402
 from r3d.import_settings import load_scene, match_meshes, seal_camera, thinned_triangles  # noqa: E402
 from r3d.lit_mesh import RGB_CHANNELS, finest_triangles, read_rest_mesh, turned  # noqa: E402
@@ -1101,6 +1102,14 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         from r3d.fit.geometry_views import BATCH_SEED_OFFSET
 
         geometry_rng = np.random.default_rng(seed + BATCH_SEED_OFFSET)
+    front_buffers = buffers
+    front_geometry = geometry_views.buffers if geometry_rng is not None else None
+    if front_weight and copies is not None and copies.cards is not None:
+        front_buffers = gbuffer.with_openings(buffers, copies.cards, matrices, sizes, device)
+        if geometry_rng is not None:
+            sizes_geo = [geometry_views.size] * len(geometry_views.matrices)
+            front_geometry = gbuffer.with_openings(front_geometry, copies.cards, geometry_views.matrices,
+                                                    sizes_geo, device)
     if normal_weight and any(normal is None for normal in normals):
         raise ValueError("a normal term needs the reference's normal buffers: reference_render.py --normals")
     if surface_weight:
@@ -1164,7 +1173,8 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
                     samples["raster"] = render.raster(draw, matrices[i], clip)
                 fitted, shown = gbuffer.distance(render, draw, matrices[i], samples["raster"])
                 rest_shown = (shown >= 0) & (shown < len(tris))
-                front = front + gbuffer.front_loss(fitted, rest_shown, buffers.depth[i], buffers.copy[i]) / len(chosen)
+                front = front + gbuffer.front_loss(fitted, rest_shown, front_buffers.depth[i],
+                                                  front_buffers.copy[i]) / len(chosen)
                 depth = depth + gbuffer.depth_loss(fitted, rest_shown, buffers.depth[i], buffers.copy[i]) / len(chosen)
             colour = delta_e76(render(draw, draw_colours, matrices[i], clip, **samples), targets[i]).mean() / len(chosen)
             colour_error = colour_error + colour
@@ -1184,7 +1194,8 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
                 fitted, shown = gbuffer.distance(render, draw, geometry_views.matrices[i])
                 rest_shown = (shown >= 0) & (shown < len(tris))
                 held = geometry_views.buffers
-                front = front + gbuffer.front_loss(fitted, rest_shown, held.depth[i], held.copy[i]) / len(geometry_chosen)
+                front = front + gbuffer.front_loss(fitted, rest_shown, front_geometry.depth[i],
+                                                  front_geometry.copy[i]) / len(geometry_chosen)
                 depth = depth + gbuffer.depth_loss(fitted, rest_shown, held.depth[i], held.copy[i]) / len(geometry_chosen)
         drift = ((uniform_laplacian(points, edges) - rest) / point_scale).pow(2).sum(dim=1).mean()
         if surface_weight:
@@ -1404,34 +1415,56 @@ def main(argv=None):
                 f"mean absolute change {change:.2f} in 0-{STORED_CHANNEL_MAX} RGB units")
         held_out = [load_views([pair], args.scale) for pair in held_pairs]
         probes = seal.start_probes(fit_start, copies, seal_camera(scene), source)
-        split, splits = seal.seal_fit(fit_start, fitted, copies, probes)
+        try:
+            split, splits = seal.seal_fit(fit_start, fitted, copies, probes)
+        except ValueError as error:
+            # A split limit can reject the mesh before a sealed candidate exists.
+            split, seal_error = fitted, error
+        else:
+            seal_error = None
         with ExitStack() as staging:
             bundle_dir = out
-            if held_out or carved is not None:
+            if held_out or carved is not None or seal_error:
                 # A failed gate must leave any previously accepted output in place.
                 out.mkdir(parents=True, exist_ok=True)
                 bundle_dir = pathlib.Path(staging.enter_context(tempfile.TemporaryDirectory(dir=out)))
             count = write_mesh(bundle_dir, name, split)
             if bundle_dir != out:
                 stored = start_mesh(bundle_dir / start.name)
-                if held_out:
-                    scored = joined(joined(stored, fitted_copies), occluders)
-                    if args.closure:
-                        pixels = sum(len(held_views) * held_size[0] * held_size[1] for held_views, held_size in held_out)
-                        start_holes, fitted_holes = (sum(hole_pixels(candidate, held_views, held_size, clear)
-                                                         for held_views, held_size in held_out)
-                                                     for candidate in (joined(joined(fit_start, copies), occluders), scored))
-                        log(check_closure(start_holes, fitted_holes, pixels))
-                    log(held_out_line(scored, held_out, clear))
-                if carved is not None:
-                    hidden = hidden_copy_pixels(source, carved, (fit_start, stored), args.copy_poses,
-                                                occluders=occluders)
-                    log(check_hidden_copies(*hidden))
+                product = bundle_dir / start.name
                 if trained is not None:
-                    product = bundle_dir / start.name
                     entries, rows = mesh_bundle.decode(product.read_bytes())
                     replacements = write_colours(placed, trained)
                     product.write_bytes(mesh_bundle.encode([*entries, *replacements], rows))
+                evidence = {}
+                try:
+                    if seal_error:
+                        raise seal_error
+                    if held_out:
+                        scored = joined(joined(stored, fitted_copies), occluders)
+                        if args.closure:
+                            pixels = sum(len(held_views) * held_size[0] * held_size[1] for held_views, held_size in held_out)
+                            start_holes, fitted_holes = (sum(hole_pixels(candidate, held_views, held_size, clear)
+                                                             for held_views, held_size in held_out)
+                                                         for candidate in (joined(joined(fit_start, copies), occluders), scored))
+                            log(check_closure(start_holes, fitted_holes, pixels))
+                        log(held_out_line(scored, held_out, clear))
+                    if carved is not None:
+                        hidden = hidden_copy_pixels(source, carved, (fit_start, stored), args.copy_poses,
+                                                    occluders=occluders, evidence=evidence)
+                        log(check_hidden_copies(*hidden))
+                except ValueError as error:
+                    failed = out / FAILED
+                    failed.mkdir(exist_ok=True)
+                    product.replace(failed / product.name)
+                    log(f"rejected fit: {failed / product.name}")
+                    if evidence:
+                        try:
+                            write_hidden_report(failed, source, carved, stored, placed.openings, evidence)
+                            log(f"hidden copy evidence: {failed / 'hidden.json'}, {failed / 'hidden.png'}")
+                        except Exception as diagnostic:
+                            log(f"hidden copy report failed: {diagnostic}")
+                    raise RejectedFit(str(error)) from error
                 for path in bundle_dir.iterdir():
                     path.replace(out / path.name)
         report = stretch_report(fit_start, fitted._replace(points=split.points))

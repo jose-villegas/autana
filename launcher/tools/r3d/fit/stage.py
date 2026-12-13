@@ -12,7 +12,7 @@ from r3d import lcol_asset, mesh_bundle, log
 from r3d.reference_set import fit_sets
 from r3d.import_settings import SettingsError
 from r3d.objects import allocate
-from r3d.fit.copies import drawn_copies, hidden_cards, fixed_occluders
+from r3d.fit.copies import FAILED, RejectedFit, drawn_copies, hidden_cards, fixed_occluders
 from r3d.curves import curve_asset
 
 # The G-buffer front term pushes the rest behind copies; depth holds it to the source surface. Probe fits also
@@ -81,19 +81,39 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
                     "--cost-weight", str(cost_weight)]
     from r3d.appearance_simplify import main as fit_main
 
-    fit_main(command)
+    failed = out / FAILED
+    rejected = failed / start.name
+    try:
+        fit_main(command)
+    except RejectedFit as error:
+        gate_error = error
+    else:
+        gate_error = None
     if target is None:
         target = pathlib.Path(work) / f"{job.asset_name}.bundle"
-    fitted_entries, _ = mesh_bundle.decode((out / start.name).read_bytes())
+    product = rejected if gate_error else out / start.name
+    fitted_entries, _ = mesh_bundle.decode(product.read_bytes())
     replaced_colours = {lcol_asset.name_for_mesh(row["mesh"]) for row in drawn_rows}
     fitted_colours = {name for name, kind, _ in fitted_entries if kind == lcol_asset.TYPE}
+    entries = [row for row in bundle_entries if row[0] not in rest_assets and row[0] not in replaced_colours]
+    entries += fitted_entries
+    data = mesh_bundle.encode(entries, copies)
+
+    def preserve():
+        failed.mkdir(exist_ok=True)
+        path = failed / target.name
+        path.write_bytes(data)
+        log(f"rejected bundle: {path}")
+
+    if gate_error:
+        preserve()
+        raise gate_error
     if fitted_colours != replaced_colours:
+        preserve()
         missing = sorted(replaced_colours - fitted_colours)
         unexpected = sorted(fitted_colours - replaced_colours)
         raise SettingsError("fit output must contain the colour sets of the drawn copies "
                             f"(missing {missing}, unexpected {unexpected})")
-    entries = [row for row in bundle_entries if row[0] not in rest_assets and row[0] not in replaced_colours]
-    entries += fitted_entries
     rest_count = bundle_count(fitted_entries, [job.asset_name])
     counts = {name: bundle_count(entries, [name]) for name in set(shapes)}
     drawn = rest_count + sum(len(QUAD_TRIANGLES) if row.get("fars") and row["fars"][0]["error"] == 0
@@ -104,6 +124,7 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     try:
         allocate.check(drawn, stored, limit, ceiling)
     except SettingsError as error:
+        preserve()
         if limit is None or drawn <= limit:
             raise
         start_count = bundle_count(rest, [job.asset_name])
@@ -111,7 +132,7 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
         reserve = allocate.split_reserve(start_count)
         raise SettingsError(f"{error}. {variant.name}: start rest {start_count}, split added {added}, over its "
                             f"reserve {reserve} at SPLIT_RATE {allocate.SPLIT_RATE:g}; raise SPLIT_RATE") from error
-    target.write_bytes(mesh_bundle.encode(entries, copies))
+    target.write_bytes(data)
     log(f"wrote {target}")
     return target
 

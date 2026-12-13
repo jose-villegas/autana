@@ -885,6 +885,18 @@ class FittedBakeTests(FittedBakeCase):
         stage.assert_called_once()
         self.assertEqual(bake.cached(row, fit.suffix, self.cache).read_bytes(), b"fitted bundle")
 
+        def reject(scene_path, scene, job, work, *, target, inputs, start):
+            failed = work / "fitted" / "failed"
+            failed.mkdir(parents=True)
+            (failed / target.name).write_bytes(b"rejected bundle")
+            raise ValueError("gate rejected")
+
+        with mock.patch("r3d.fit.stage.fit", side_effect=reject), self.assertRaisesRegex(ValueError, "gate rejected"):
+            produce.produce_fit(fit, self.cache, lock)
+        evidence, = (self.cache / "failed").glob(f"{fit.key}-*/{fit.output}")
+        self.assertEqual(evidence.read_bytes(), b"rejected bundle")
+        self.assertEqual(bake.cached(row, fit.suffix, self.cache).read_bytes(), b"fitted bundle")
+
     def test_a_seeded_start_is_replaced_by_the_runs_make_in_the_key_of_its_fit(self):
         done = self.lock_from_run(self.locked(SEEDED_SHA256, seeded=True))
         self.assertEqual(done.code, 0, done.err)

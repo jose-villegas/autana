@@ -737,6 +737,9 @@ class FitCommandTests(unittest.TestCase):
                                    rf"reserve {allocate.split_reserve(start_count)} at SPLIT_RATE.*raise SPLIT_RATE")
                         with self.assertRaisesRegex(SettingsError, message):
                             run_fit(work, fitted, **options)
+                        rejected = work / "fitted" / "failed" / (job.asset_name + mesh_bundle.SUFFIX)
+                        entries, _ = mesh_bundle.decode(rejected.read_bytes())
+                        self.assertEqual(len(read_bundle_mesh(entries, job.asset_name).tris), fitted_count)
                     else:
                         _, job, target = run_fit(work, fitted, **options)
                         entries, _ = mesh_bundle.decode(target.read_bytes())

@@ -27,6 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "render"))
 
 from docs import plot_style  # noqa: E402
+from r3d.fit.copies import nearest_source  # noqa: E402
 from r3d.geometry import face_normals, majority, part_labels  # noqa: E402
 
 SKY = "(sky)"
@@ -85,13 +86,6 @@ def part_names(labels, tri_o, object_names):
 def main_materials(labels, tri_m, material_names, count):
     """Per part, the material most of its triangles use."""
     return [material_names[m] for m in majority(labels, tri_m, count)]
-
-
-def nearest_source(source_p, tri_v, drawn_p, drawn_tris):
-    """Per drawn triangle, the source triangle nearest it by centre: the part the fitted mesh spent it on."""
-    from scipy.spatial import cKDTree
-
-    return cKDTree(source_p[tri_v].mean(axis=1)).query(drawn_p[drawn_tris].mean(axis=1))[1]
 
 
 def planar_parts(source_p, tri_v, labels, count):

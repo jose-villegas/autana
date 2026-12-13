@@ -58,7 +58,7 @@ def traced_buffer(query, matrix, size):
     return depth.reshape(height, width), shown.reshape(height, width)
 
 
-def reference_buffers(source, carved, matrices, sizes, device="cuda"):
+def reference_buffers(source, carved, matrices, sizes, device="cuda", *, faces=None):
     """The source's buffers at each view: `carved` flags each source triangle drawn as a copy, `matrices` are the
     views' clip matrices and `sizes` their (width, height)."""
     import torch
@@ -81,9 +81,31 @@ def reference_buffers(source, carved, matrices, sizes, device="cuda"):
                     renders[size] = Renderer(source.tri_v, np.ones(len(source.tri_v), dtype=np.int64),
                                              np.arange(len(source.p)), size, device)
                 reference, shown = distance(renders[size], points, matrix)
+            if faces is not None:
+                faces.append(shown)
             depth.append(reference)
             copy.append((shown >= 0) & carved[shown.clamp_min(0)])
     return ReferenceBuffers(depth, copy)
+
+
+def with_openings(buffers, cards, matrices, sizes, device):
+    """Fill gaps in copy coverage with visible opening planes, leaving nearer source walls and copy gates intact."""
+    import torch
+
+    from r3d.appearance_simplify import Renderer
+
+    points = torch.as_tensor(cards.points, dtype=torch.float32, device=device)
+    renders = {}
+    result = ReferenceBuffers([], [])
+    with torch.no_grad():
+        for matrix, size, depth, copy in zip(matrices, sizes, *buffers, strict=True):
+            if size not in renders:
+                renders[size] = Renderer(cards.tris, cards.double, cards.vertex_point, size, device)
+            plane, shown = distance(renders[size], points, matrix)
+            visible = (shown >= 0) & (plane <= depth) & ~copy
+            result.depth.append(torch.where(visible, plane, depth))
+            result.copy.append(copy | visible)
+    return result
 
 
 def front_loss(fitted, rest_shown, reference, copy):

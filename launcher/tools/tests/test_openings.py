@@ -858,8 +858,7 @@ class PipelineTests(unittest.TestCase):
         from r3d.fit.copies import fixed_occluders
         from shapely import Polygon, box
         from r3d.cards.openings.walls import wall_planes
-        from r3d.leaks import probe_depth, see_through_count
-        from r3d.poses import camera_rays
+        from r3d.cards.openings.report import opening_leaks
         from r3d.ray_query import RayQuery
 
         for mode, depth, expected in (("auto", .02, True), ("auto", .9, False),
@@ -903,12 +902,10 @@ class PipelineTests(unittest.TestCase):
                     before = RayQuery(source.p, source.tri_v)
                     after = RayQuery(np.vstack((geometry.positions, shape["positions"])),
                                      np.vstack((geometry.tris, shape["tris"] + len(geometry.positions))))
-                    for eye in STREET_EYES:
-                        panel = (64, 64)
-                        rays = camera_rays(*panel, scene.camera.component.half_fov_short_tan,
-                                           eye, np.array([0., 0., -1.]), 1)
-                        depths = [probe_depth(query, *rays).reshape(panel) for query in (before, after)]
-                        self.assertEqual(see_through_count(*depths), 0)
+                    lens = scene.camera.component.half_fov_short_tan
+                    self.assertEqual(opening_leaks(before, after, STREET_EYES, [record], lens), {0: 0})
+                    bare = RayQuery(geometry.positions, geometry.tris)
+                    self.assertGreater(opening_leaks(before, bare, STREET_EYES, [record], lens)[0], 0)
                     outline = box(-.6, -.6, -.4, .6).union(box(-.5, -.5, .5, .5))
                     for tri in geometry.positions[geometry.tris[geometry.tri_mat == WALL]]:
                         if np.allclose(tri[:, 2], 0):
