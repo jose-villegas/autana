@@ -443,13 +443,23 @@ def shell_command(row, command, root, script=None):
 
 
 def run(root, out, base='origin/main', tiers=('host',)):
+    # A hosted runner empties RUNNER_TEMP after its job; here the run owns every job's
+    # scratch, so it goes with the run, an exception or Ctrl-C included. Only logs stay.
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out, prefix='runner-temp-', ignore_cleanup_errors=True) as scratch:
+        status = run_steps(root, out, Path(scratch), base, tiers)
+    if Path(scratch).exists():
+        print(f'WARN runner temp left: {scratch}', flush=True)
+    return status
+
+
+def run_steps(root, out, scratch, base, tiers):
     try:
         reference = os.fsdecode(git(root, 'rev-parse', '--symbolic-full-name', '--verify', base)).strip()
     except subprocess.CalledProcessError:
         reference = ''
     if not reference.startswith('refs/remotes/'):
         raise ValueError('--base takes a branch such as origin/main')
-    out.mkdir(parents=True, exist_ok=True)
     ctx = context(root, reference)
     decisions = affected_jobs(root, base)
     counts = dict(ok=0, failed=0, skipped=0, not_run=0)
@@ -496,7 +506,7 @@ def run(root, out, base='origin/main', tiers=('host',)):
             verdict('skipped', f'skip {row["reason"]}: {prefix}' + suffix)
             continue
         if key not in job_state:
-            temporary = Path(tempfile.mkdtemp(prefix=key.replace(':', '-') + '-', dir=out))
+            temporary = Path(tempfile.mkdtemp(prefix=key.replace(':', '-') + '-', dir=scratch))
             env = dict(os.environ, RUNNER_TEMP=temporary.as_posix(),
                        GITHUB_WORKSPACE=root.as_posix(), GITHUB_BASE_REF=ctx['github.base_ref'],
                        GITHUB_STEP_SUMMARY=(temporary / 'summary').as_posix(),

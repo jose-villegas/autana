@@ -95,7 +95,7 @@ from build.c_header import read_define  # noqa: E402
 from bake import code_units  # noqa: E402
 from c_lexer import c_code  # noqa: E402
 from r3d.mesh_bundle import SUFFIX as BUNDLE_SUFFIX
-from r3d.process_budget import worker_pool  # noqa: E402
+from r3d.worker_pool import worker_pool  # noqa: E402
 from r3d.import_settings import (  # noqa: E402
     BLEND_SUFFIX, SettingsError, content_checksum, far_skin_region, flight_camera, seal_camera, source_digest,
 )
@@ -493,7 +493,7 @@ def native_inputs(files):
         headers = set()
         for node in ast.walk(tree):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id in ("read_define", "read_defines", "read_enum", "checked_struct")):
+                    and node.func.id in ("read_define", "read_defines", "read_version", "read_enum", "checked_struct")):
                 try:
                     header = pathlib.Path(eval(compile(ast.Expression(node.args[0]), str(path), "eval"),
                                                {"__builtins__": {}}, constants)).resolve()
@@ -675,14 +675,14 @@ def mesh_recipe(job, scene, tools):
     if job.bake is not None:
         recipe["scene"] = {"lights": canonical(scene.lights), "tonemap_white": scene.tonemap_white,
                            "bake": canonical(job.bake), "indirect": canonical(scene.indirect) if job.bake.indirect else None}
-        if job.renderer.visibility is not None:
-            recipe["camera"] = camera_inputs(scene)
     region = far_skin_region(job.settings, scene)
     if region is not None:
         recipe["far_skins"] = {"region": canonical(region)}
     simplify = job.settings.simplify
-    if simplify and simplify.seal_seams and scene.camera is not None:
-        recipe.setdefault("camera", camera_inputs(scene))
+    visibility = job.bake is not None and job.renderer.visibility is not None
+    if visibility or (simplify and simplify.seal_seams and scene.camera is not None):
+        recipe["camera"] = camera_inputs(scene)
+        recipe["region"] = canonical(scene.region)
     return recipe
 
 

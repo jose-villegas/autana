@@ -72,7 +72,7 @@ def bundle_fixture(directory, flat=False, lod=False, fit=None, positions=None, t
                                                     morph=False, fit=SimpleNamespace(probes=None)))
     scene = SimpleNamespace(objects=[obj], renderers=[job], lights=[],
                             camera=SimpleNamespace(name='camera', parent=None, components={'camera': SimpleNamespace()}))
-    with mock.patch.object(mesh_import, 'flat_colours', side_effect=[np.full((1, 3), value) for value in (80, 80, 81, 82)]):
+    with mock.patch.object(mesh_import, 'flat_colours', side_effect=[np.full((len(t), 3), value) for value in (80, 80, 81, 82)]):
         mesh_import.write_baked(job, scene, pathlib.Path(directory), name or job.asset_name, geometry=geometry,
                                 recorder=recorder)
     return (pathlib.Path(directory) / ((name or job.asset_name) + mesh_bundle.SUFFIX)).read_bytes(), copies, geometry, job, scene

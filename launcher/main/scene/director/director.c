@@ -10,6 +10,18 @@
 
 #include "scene/scene_internal.h"
 
+static scene_row_t
+find_child(const scene_asset_t* asset, scene_row_t parent, const char* child, size_t length) {
+    const name_hash_t name = name_hash_n(child, length);
+    for (int e = parent + 1; e < asset->entity_count; e++) {
+        if (asset->parents[e] == parent && asset->names[e].hash == name && strlen(asset->names[e].name) == length
+            && memcmp(asset->names[e].name, child, length) == 0) {
+            return (scene_row_t)e;
+        }
+    }
+    return SCENE_ROW_NONE;
+}
+
 scene_row_t
 scene_director_target(const scene_asset_t* asset, const scene_asset_director_t* director, const char* path) {
     const char* slash = strchr(path, '/');
@@ -29,16 +41,7 @@ scene_director_target(const scene_asset_t* asset, const scene_asset_director_t* 
         if (length == 0) {
             return SCENE_ROW_NONE;
         }
-        const name_hash_t name = name_hash_n(child, length);
-        scene_row_t found = SCENE_ROW_NONE;
-        for (int e = parent + 1; e < asset->entity_count; e++) {
-            if (asset->parents[e] == parent && asset->names[e].hash == name && strlen(asset->names[e].name) == length
-                && memcmp(asset->names[e].name, child, length) == 0) {
-                found = (scene_row_t)e;
-                break;
-            }
-        }
-        parent = found;
+        parent = find_child(asset, parent, child, length);
     }
     return parent;
 }
@@ -62,6 +65,24 @@ block_clip_track(const anim_tracks_t* tracks, const anim_binding_t* control, ani
     return false;
 }
 
+static uint8_t
+block_clip_slot(const scene_asset_t* asset, const scene_asset_animator_t* animator, name_hash_t hash) {
+    const int count = animator == NULL ? 0 : animator->clip_count;
+    uint8_t slot = ANIM_LAYER_CLIP_NONE;
+    for (int c = 0; c < count; c++) {
+        const char* name = asset->clips[animator->first_clip + c];
+        if (name_hash(name) == hash) {
+            if (slot == ANIM_LAYER_CLIP_NONE) {
+                slot = (uint8_t)c;
+            } else if (strcmp(name, asset->clips[animator->first_clip + slot]) != 0) {
+                slot = ANIM_LAYER_CLIP_NONE;
+                break;
+            }
+        }
+    }
+    return slot;
+}
+
 static scene_failure_t
 resolve_block_slots(const scene_asset_t* asset, scene_row_t entity, const anim_binding_t* binding, uint8_t* slots) {
     const scene_asset_animator_t* animator = NULL;
@@ -72,23 +93,11 @@ resolve_block_slots(const scene_asset_t* asset, scene_row_t entity, const anim_b
         }
     }
     const anim_track_t* curve = &binding->curve;
-    const int count = animator == NULL ? 0 : animator->clip_count;
     const char* entity_name = asset->names[entity].name;
     for (int key = 0; key < curve->count; key++) {
         name_hash_t hash;
         (void)anim_name_decode(curve->values + key * ANIM_NAME_WIDTH, &hash);
-        uint8_t slot = ANIM_LAYER_CLIP_NONE;
-        for (int c = 0; c < count; c++) {
-            const char* name = asset->clips[animator->first_clip + c];
-            if (name_hash(name) == hash) {
-                if (slot == ANIM_LAYER_CLIP_NONE) {
-                    slot = (uint8_t)c;
-                } else if (strcmp(name, asset->clips[animator->first_clip + slot]) != 0) {
-                    slot = ANIM_LAYER_CLIP_NONE;
-                    break;
-                }
-            }
-        }
+        const uint8_t slot = block_clip_slot(asset, animator, hash);
         if (slot == ANIM_LAYER_CLIP_NONE) {
             scene_failure_t failure = scene_binding_failure(ASSET_ERR_FORMAT, binding);
             const size_t used = strlen(failure.what);
@@ -103,12 +112,17 @@ resolve_block_slots(const scene_asset_t* asset, scene_row_t entity, const anim_b
 }
 
 static bool
-block_controls_fit(const anim_track_t* curve, int field) {
+block_controls_fit(const anim_tracks_t* tracks, const anim_binding_t* binding, bool is_blend) {
+    anim_track_t starts;
+    if (!block_clip_track(tracks, binding, &starts)) {
+        return false;
+    }
+    const anim_track_t* curve = &binding->curve;
     uint32_t rate;
     for (int key = 0; key < curve->count; key++) {
         const float value = curve->values[key];
-        if (field == ANIMATOR_FIELD_SPEED ? !anim_playhead_speed_q16(value, &rate)
-                                          : !(value >= 0.0F && value <= (float)ANIMATOR_BLEND_MS_MAX)) {
+        if (!is_blend ? !anim_playhead_speed_q16(value, &rate)
+                      : !(value >= 0.0F && value <= (float)ANIMATOR_BLEND_MS_MAX)) {
             return false;
         }
     }
@@ -155,6 +169,24 @@ validate_block_blends(const anim_tracks_t* tracks, const char* clip) {
     return scene_failure_make(SCENE_OK, ASSET_OK, clip);
 }
 
+static bool
+block_times_fit(const anim_track_t* curve, uint32_t end, bool is_clip, bool is_blend) {
+    uint32_t previous = 0;
+    for (int key = 0; key < curve->count; key++) {
+        const float seconds = curve->times[key];
+        const float rounded = block_time_ms(seconds);
+        if (seconds < 0.0F || rounded >= (float)ANIM_TRACKS_DURATION_MAX) {
+            return false;
+        }
+        const uint32_t ms = (uint32_t)rounded;
+        if (ms > end || (is_clip && ms == end) || (!is_blend && key > 0 && ms == previous)) {
+            return false;
+        }
+        previous = ms;
+    }
+    return true;
+}
+
 scene_failure_t
 scene_director_check_blocks(const scene_asset_t* asset, const scene_asset_director_t* director,
                             const anim_tracks_t* tracks, scene_director_blocks_t* blocks) {
@@ -177,25 +209,11 @@ scene_director_check_blocks(const scene_asset_t* asset, const scene_asset_direct
             if (result.status != SCENE_OK) {
                 return result;
             }
-        } else {
-            anim_track_t starts;
-            const int field = is_blend ? ANIMATOR_FIELD_BLEND_MS : ANIMATOR_FIELD_SPEED;
-            if (!block_clip_track(tracks, &binding, &starts) || !block_controls_fit(&binding.curve, field)) {
-                return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
-            }
+        } else if (!block_controls_fit(tracks, &binding, is_blend)) {
+            return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
         }
-        uint32_t previous = 0;
-        for (int key = 0; key < binding.curve.count; key++) {
-            const float seconds = binding.curve.times[key];
-            const float rounded = block_time_ms(seconds);
-            if (seconds < 0.0F || rounded >= (float)ANIM_TRACKS_DURATION_MAX) {
-                return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
-            }
-            const uint32_t ms = (uint32_t)rounded;
-            if (ms > end || (is_clip && ms == end) || (!is_blend && key > 0 && ms == previous)) {
-                return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
-            }
-            previous = ms;
+        if (!block_times_fit(&binding.curve, end, is_clip, is_blend)) {
+            return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
         }
     }
     return blocks->field_count == 0 ? scene_failure_make(SCENE_OK, ASSET_OK, director->clip)
@@ -285,50 +303,54 @@ scene_director_step(scene_t* scene, uint32_t dt_ms) {
     }
 }
 
+static scene_failure_t
+bind_director(scene_t* scene, int d, const scene_anim_targets_t* targets) {
+    const scene_asset_t* asset = &scene->asset;
+    scene_director_t* director = &scene->directors[d];
+    const scene_asset_director_t* row = &asset->directors[d];
+    director->entity = scene_row_entity(scene, row->entity);
+    uint32_t* times_ms = director->times_ms;
+    uint8_t* slots = director->slots;
+    for (int i = 0; i < director->tracks->count; i++) {
+        anim_binding_t binding;
+        (void)anim_tracks_binding_at(director->tracks, i, &binding);
+        const scene_row_t entity = scene_director_target(asset, row, binding.path);
+        if (entity == SCENE_ROW_NONE) {
+            return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
+        }
+        if (binding.component == ANIM_COMPONENT_ANIMATOR) {
+            if (binding.type == ANIM_VALUE_NAME) {
+                const scene_failure_t resolved = resolve_block_slots(asset, entity, &binding, slots);
+                if (resolved.status != SCENE_OK) {
+                    return resolved;
+                }
+            }
+            director_bind_block(scene, director, entity, &binding, &times_ms, &slots);
+            continue;
+        }
+        const anim_target_t* target = &targets->targets[entity];
+        const anim_bind_status_t status =
+            anim_bind_field(&binding, target->components, target->component_count, target->dirty, target->dirty_bit,
+                            &scene->director_fields[director->field_first + director->field_count]);
+        if (status != ANIM_BIND_OK) {
+            return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
+        }
+        director->field_count++;
+    }
+    director->dirty = true;
+    return scene_failure_make(SCENE_OK, ASSET_OK, row->clip);
+}
+
 scene_failure_t
 scene_director_bind(scene_t* scene) {
     const scene_asset_t* asset = &scene->asset;
-    const scene_anim_targets_t targets = scene_anim_targets(asset, scene);
+    const scene_anim_targets_t targets = scene_anim_targets(asset, scene, 0);
     if (targets.block == NULL) {
         return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
     }
     scene_failure_t failure = scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
     for (int d = 0; d < asset->director_count && failure.status == SCENE_OK; d++) {
-        scene_director_t* director = &scene->directors[d];
-        const scene_asset_director_t* row = &asset->directors[d];
-        director->entity = scene_row_entity(scene, row->entity);
-        uint32_t* times_ms = director->times_ms;
-        uint8_t* slots = director->slots;
-        for (int i = 0; i < director->tracks->count; i++) {
-            anim_binding_t binding;
-            (void)anim_tracks_binding_at(director->tracks, i, &binding);
-            const scene_row_t entity = scene_director_target(asset, row, binding.path);
-            if (entity == SCENE_ROW_NONE) {
-                failure = scene_binding_failure(ASSET_ERR_FORMAT, &binding);
-                break;
-            }
-            if (binding.component == ANIM_COMPONENT_ANIMATOR) {
-                if (binding.type == ANIM_VALUE_NAME) {
-                    const scene_failure_t resolved = resolve_block_slots(asset, entity, &binding, slots);
-                    if (resolved.status != SCENE_OK) {
-                        failure = resolved;
-                        break;
-                    }
-                }
-                director_bind_block(scene, director, entity, &binding, &times_ms, &slots);
-                continue;
-            }
-            const anim_target_t* target = &targets.targets[entity];
-            const anim_bind_status_t status =
-                anim_bind_field(&binding, target->components, target->component_count, target->dirty, target->dirty_bit,
-                                &scene->director_fields[director->field_first + director->field_count]);
-            if (status != ANIM_BIND_OK) {
-                failure = scene_binding_failure(ASSET_ERR_FORMAT, &binding);
-                break;
-            }
-            director->field_count++;
-        }
-        director->dirty = true;
+        failure = bind_director(scene, d, &targets);
     }
     memory_free(targets.block);
     if (failure.status == SCENE_OK) {

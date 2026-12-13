@@ -27,9 +27,9 @@ scene_component_director_only(int component) {
 }
 
 scene_anim_targets_t
-scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
+scene_anim_targets(const scene_asset_t* asset, const scene_t* scene, size_t prefix_bytes) {
     const int entities = asset->entity_count;
-    size_t end = 0;
+    size_t end = prefix_bytes;
     const size_t targets = mem_carve(&end, sizeof(anim_target_t) * (size_t)entities, alignof(anim_target_t));
     const size_t components = mem_carve(&end, sizeof(anim_component_ref_t) * (size_t)entities * SCENE_COMPONENT_COUNT,
                                         alignof(anim_component_ref_t));
@@ -50,7 +50,7 @@ scene_anim_targets(const scene_asset_t* asset, const scene_t* scene) {
     }
     for (int c = 0; c < asset->camera_count; c++) {
         const int e = asset->cameras[c].entity;
-        refs[e * SCENE_COMPONENT_COUNT + SCENE_COMPONENT_LENS] =
+        refs[(e * SCENE_COMPONENT_COUNT) + SCENE_COMPONENT_LENS] =
             (anim_component_ref_t){SCENE_COMPONENTS[SCENE_COMPONENT_LENS], scene ? &scene->cameras[c].lens : NULL};
         out.targets[e].component_count = SCENE_COMPONENT_LENS + 1;
     }
@@ -147,6 +147,20 @@ pose_due(const scene_t* scene, scene_row_t e, const render_anim_settings_t* sett
     return scene_animator_due(scene, a);
 }
 
+static void
+pose_animator(scene_animator_t* a, scene_skinned_renderer_t* skin) {
+    const anim_pose_t* pose = &a->layer.shown;
+    if (a->layer.current.clip == ANIM_LAYER_CLIP_NONE) {
+        anim_pose_rest(&a->skeleton, &a->layer.shown);
+    } else {
+        pose = anim_layer_pose(&a->layer, &a->skeleton, a->joint_tables, a->counts);
+    }
+    if (skin->storage != NULL) {
+        anim_pose_model(&a->skeleton, pose, skin->model);
+        r3d_skin_palette(&skin->skin, skin->model, skin->bind.position_scale, skin->palette);
+    }
+}
+
 void
 scene_animate_range(scene_t* scene, int first, int count, uint32_t dt_ms, const render_anim_settings_t* settings) {
     for (int i = first; i < first + count; i++) {
@@ -171,17 +185,7 @@ scene_animate_range(scene_t* scene, int first, int count, uint32_t dt_ms, const 
         if (!advanced) {
             continue;
         }
-        const anim_pose_t* pose = &a->layer.shown;
-        if (a->layer.current.clip == ANIM_LAYER_CLIP_NONE) {
-            anim_pose_rest(&a->skeleton, &a->layer.shown);
-        } else {
-            pose = anim_layer_pose(&a->layer, &a->skeleton, a->joint_tables, a->counts);
-        }
-        scene_skinned_renderer_t* skin = &scene->skinned_renderers[e];
-        if (skin->storage != NULL) {
-            anim_pose_model(&a->skeleton, pose, skin->model);
-            r3d_skin_palette(&skin->skin, skin->model, skin->bind.position_scale, skin->palette);
-        }
+        pose_animator(a, &scene->skinned_renderers[e]);
     }
 }
 
@@ -203,6 +207,22 @@ lens_keys_fit(const anim_track_t* curve) {
         if (!lens_value_fits(value[0])) {
             return false;
         }
+    }
+    return true;
+}
+
+static bool
+claim_field(scene_claims_t* claims, const anim_binding_t* binding, anim_binding_location_t location,
+            scene_field_mask_t* owned, const scene_asset_director_t* director) {
+    const scene_field_mask_t bit = scene_field_bit(location.component, location.field);
+    const scene_row_t entity = location.target;
+    if ((scene_component_director_only(location.component) && director == NULL)
+        || (binding->component == ANIM_COMPONENT_CAMERA && !lens_keys_fit(&binding->curve))
+        || ((owned == NULL || !(owned[entity] & bit)) && !scene_field_claim(claims, entity, bit))) {
+        return false;
+    }
+    if (owned != NULL) {
+        owned[entity] |= bit;
     }
     return true;
 }
@@ -231,15 +251,8 @@ scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* t
         if (status != ANIM_BIND_OK) {
             return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
         }
-        const scene_field_mask_t bit = scene_field_bit(location.component, location.field);
-        const scene_row_t entity = location.target;
-        if ((scene_component_director_only(location.component) && director == NULL)
-            || (binding.component == ANIM_COMPONENT_CAMERA && !lens_keys_fit(&binding.curve))
-            || ((owned == NULL || !(owned[entity] & bit)) && !scene_field_claim(claims, entity, bit))) {
+        if (!claim_field(claims, &binding, location, owned, director)) {
             return scene_binding_failure(ASSET_ERR_FORMAT, &binding);
-        }
-        if (owned != NULL) {
-            owned[entity] |= bit;
         }
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, clip);
@@ -396,8 +409,8 @@ scene_animation_repose(scene_t* scene, uint32_t dt_ms) {
     for (int i = 0; i < scene->staged_count; i++) {
         const scene_row_t e = scene->staged[i];
         scene_animator_t* animator = &scene->animators[e];
-        if (animator->storage != NULL && animator->root == ANIM_ROOT_SCENE
-            && animator->layer.current.clip != ANIM_LAYER_CLIP_NONE && (scene->flags[e] & SCENE_FLAG_ACTIVE)) {
+        if (scene_animator_has_property_clips(animator) && animator->layer.current.clip != ANIM_LAYER_CLIP_NONE
+            && (scene->flags[e] & SCENE_FLAG_ACTIVE)) {
             apply_property(scene, animator, dt_ms);
         }
     }

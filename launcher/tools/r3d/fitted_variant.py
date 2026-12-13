@@ -8,13 +8,14 @@
 A fitted renderer uses mesh_import.py to bake its CPU start.
 `prepare`, in the r3d environment, bakes its start (the import's geometry
 steps under the variant's drawn and stored limits, lit by the scene's bake,
-with the renderer's shading mode), samples the camera path for training,
-held-out and coverage poses, and renders the training references and normals
-into DIR. `fit`, in the GPU environment of appearance_simplify.py,
-fits the start with the recipe's settings and writes the renderer's mesh
-into DIR (r3d/fit/stage.py). bake/bake.py bakes the start as a mesh
-of its own and the references once per ReferenceInputs into the bake cache,
-keyed, and its lock records what the start and the fit made.
+with the renderer's shading mode), traces the probe faces it trains and
+holds out on (r3d/reference_set.py), and renders their references and normals
+into DIR; the camera path only scores the result. `fit`, in the GPU
+environment of appearance_simplify.py, fits the start with the recipe's
+settings and writes the renderer's mesh into DIR (r3d/fit/stage.py).
+bake/bake.py bakes the start as a mesh of its own and the references once
+per ReferenceInputs into the bake cache, keyed, and its lock records what
+the start and the fit made.
 """
 
 import argparse
@@ -31,8 +32,10 @@ from r3d.reference_set import (ReferenceInputs, HELD_OUT, poses_text, reference_
 from r3d import log  # noqa: E402
 from r3d.import_settings import SettingsError, load_scene  # noqa: E402
 from r3d.mesh_bundle import start_file
+from render.reference_scores import REFERENCE_IMAGE_SCORES, ReferenceStats
 
-CSV_FIELDS = ("cost_weight", "triangles", "mean_delta_e", "p95_delta_e", "predicted_ms", "board_ms")
+CSV_FIELDS = ("cost_weight", "triangles", "predicted_ms", "board_ms",
+              *(field for field, _, _ in REFERENCE_IMAGE_SCORES))
 BOARD_SCALE = 2
 # The host renderer that draws any scene file's objects along its camera path.
 VIEWER = pathlib.Path(__file__).resolve().parents[1] / "render/scene_viewer.sh"
@@ -118,7 +121,9 @@ def write_sweep_csv(path, rows):
         writer = csv.DictWriter(output, CSV_FIELDS, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
-            writer.writerow({name: "" if row.get(name) is None else row.get(name) for name in CSV_FIELDS})
+            stats = ReferenceStats(**{field: row.get(field) for field, _, _ in REFERENCE_IMAGE_SCORES})
+            writer.writerow({**row, **dict(zip((field for field, _, _ in REFERENCE_IMAGE_SCORES),
+                                                stats.cells(REFERENCE_IMAGE_SCORES, missing="")))})
 
 
 def point_name(point):
@@ -157,7 +162,7 @@ def _score_mesh(args, name, mesh_path, score_dir, host, scene):
     """Score a packed mesh through the host renderer."""
     from r3d.bake_fidelity import score, write_assets
 
-    return score(args, host, write_assets(name, mesh_path, score_dir, scene), score_dir)[:2]
+    return score(args, host, write_assets(name, mesh_path, score_dir, scene), score_dir)
 
 
 def held_out_args(job, inputs, work, scene):
@@ -176,7 +181,7 @@ def held_out_args(job, inputs, work, scene):
 
 
 def held_out_score(job, mesh_path, work, host, scene, inputs):
-    """Mean and p95 DeltaE76 from the host renderer against held-out references."""
+    """Score the mesh against its held-out references."""
     score_dir = work / "score"
     score_dir.mkdir(exist_ok=True)
     return _score_mesh(held_out_args(job, inputs, score_dir, scene), job.asset_name, mesh_path, score_dir, host, scene)
@@ -265,14 +270,16 @@ def sweep_main(argv):
         mesh = fit(scene_path, scene, job, work, cost_weight=point["cost_weight"],
                    smoke=args.smoke, target=start_file(job, point_dir), inputs=reference_work,
                    start=start_file(job, reference_work))
-        mean, p95 = held_out_score(job, mesh, work, host, inputs=score_work, scene=scene_path)
+        stats = held_out_score(
+            job, mesh, work, host, inputs=score_work, scene=scene_path)
         from r3d.cost_model import load, mesh_rows, predict
         from r3d.lit_mesh import finest_triangles, read_lit_mesh
 
         weights, _rows, _ms, _labels = load(pathlib.Path(__file__).with_name("board_cost_weights.txt"))
         predicted = float(predict(weights, mesh_rows(mesh, board_poses(score_work))).mean())
         triangles = len(finest_triangles(read_lit_mesh(mesh))[2])
-        return {"triangles": triangles, "mean_delta_e": mean, "p95_delta_e": p95, "predicted_ms": predicted}
+        return {"triangles": triangles, "predicted_ms": predicted,
+                **{field: getattr(stats, field) for field, _, _ in REFERENCE_IMAGE_SCORES}}
 
     run_sweep_points(score_dir, points, run_point)
     rows = sweep_rows(score_dir, points)
@@ -282,7 +289,10 @@ def sweep_main(argv):
     write_sweep_csv(out / "sweep.csv", rows)
     plot_pareto(out / "pareto.png", rows)
     for row in rows:
-        print("cost %(cost_weight)g: %(triangles)d triangles, mean dE76 %(mean_delta_e).3f, p95 %(p95_delta_e).3f, %(predicted_ms).3f ms" % row)
+        stats = ReferenceStats(**{field: row.get(field) for field, _, _ in REFERENCE_IMAGE_SCORES})
+        scores = ", ".join(f"{label} {cell}" for (_, label, _), cell in
+                           zip(REFERENCE_IMAGE_SCORES, stats.cells(REFERENCE_IMAGE_SCORES)))
+        print(f"cost {row['cost_weight']:g}: {row['triangles']} triangles, {scores}, {row['predicted_ms']:.3f} ms")
     return 0
 
 

@@ -3,11 +3,11 @@
 Local occlusion: the rays of one floor point at the foot of a wall (r3d.light's directions, Mitsuba's hits) and
 the factor `local_occlusion` gives along the floor. Bounced light: the per-ray light `PathLight` gathers for that
 point, and its bounced light along the floor for one to three bounces and against the ray count. The scores: one
-test picture under three changes, scored by render_compare.py's own ΔE, SSIM and edge mask.
+test picture under three changes, scored by render_compare.py's reference scores and edge mask.
 
     python launcher/tools/r3d/bake_figures/bake_figures.py --out DIR
 
-Needs launcher/tools/r3d/requirements.txt. launcher/tools/render/render_doc_images.sh runs it.
+Needs the r3d and render scoring requirements. launcher/tools/render/render_doc_images.sh runs it.
 """
 
 import argparse
@@ -318,9 +318,7 @@ def scores_figure(path):
         axes[0][column].set_title(label, fontsize=TITLE_SIZE)
         axes[1][column].imshow(render_compare.reference_heatmap(render, reference))
         axes[1][column].set_title("dE76 heatmap", fontsize=TITLE_SIZE)
-        rows = (("mean dE", f"{stats.mean_delta_e:.1f}"), ("p95 dE", f"{stats.p95_delta_e:.1f}"),
-                ("luma SSIM", f"{stats.ssim_luma:.3f}"), ("edge dE", f"{stats.edge_delta_e:.1f}"),
-                ("interior dE", f"{stats.interior_delta_e:.1f}"))
+        rows = [(label, cell) for (_, label, _), cell in zip(render_compare.REFERENCE_SCORES, stats.cells())]
         axes[2][column].table(cellText=rows, loc="center", cellLoc="left", edges="horizontal").set_fontsize(LABEL_SIZE)
     for axis in np.ravel(axes):
         if axis is not axes[2][0]:

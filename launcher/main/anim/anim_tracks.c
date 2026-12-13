@@ -120,6 +120,22 @@ check_row(const anim_tracks_t* tracks, const uint8_t* row) {
 }
 
 static asset_status_t
+check_rows(const anim_tracks_t* tracks, anim_binding_t* rejected) {
+    for (int i = 0; i < tracks->count; i++) {
+        const uint8_t* row = row_at(tracks, i);
+        const asset_status_t status = check_row(tracks, row);
+        if (status != ASSET_OK) {
+            if (rejected != NULL && string_fits(tracks, asset_read_u16(row + ANIM_TRACKS_ROW_PATH))
+                && string_fits(tracks, asset_read_u16(row + ANIM_TRACKS_ROW_FIELD))) {
+                *rejected = row_binding(tracks, row);
+            }
+            return status;
+        }
+    }
+    return ASSET_OK;
+}
+
+static asset_status_t
 tracks_open(asset_view_t entry, anim_tracks_t* out, anim_binding_t* rejected) {
     *out = (anim_tracks_t){0};
     if (entry.size < sizeof(uint16_t) || entry.data == NULL) {
@@ -154,16 +170,9 @@ tracks_open(asset_view_t entry, anim_tracks_t* out, anim_binding_t* rejected) {
             return ASSET_ERR_FORMAT;
         }
     }
-    for (int i = 0; i < tracks.count; i++) {
-        const uint8_t* row = row_at(&tracks, i);
-        const asset_status_t status = check_row(&tracks, row);
-        if (status != ASSET_OK) {
-            if (rejected != NULL && string_fits(&tracks, asset_read_u16(row + ANIM_TRACKS_ROW_PATH))
-                && string_fits(&tracks, asset_read_u16(row + ANIM_TRACKS_ROW_FIELD))) {
-                *rejected = row_binding(&tracks, row);
-            }
-            return status;
-        }
+    const asset_status_t status = check_rows(&tracks, rejected);
+    if (status != ASSET_OK) {
+        return status;
     }
     *out = tracks;
     return ASSET_OK;

@@ -425,7 +425,9 @@ class SceneTests(unittest.TestCase):
     def test_a_double_sided_material_reads_the_camera_region(self):
         with tempfile.TemporaryDirectory() as directory:
             write_import(directory, body='[materials]\ndouble_sided = ["m"]\n')
-            self.assertIsNotNone(load_scene(write_scene(directory, renderer() + camera())).region)
+            scene = load_scene(write_scene(directory, renderer() + camera()))
+            self.assertIsNotNone(scene.region)
+            self.assertFalse(hasattr(scene.camera.components["camera"], "region"))
             self.assertIsNone(load_scene(write_scene(directory, renderer() + camera(region=False))).region)
         self.rejects("camera region is read by no placed mesh", self.plain_import, renderer() + camera())
 

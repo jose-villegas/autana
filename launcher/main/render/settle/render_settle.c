@@ -110,7 +110,6 @@ render_settle_done(render_settle_t* s, int height, render_rows_t rows, int32_t c
 #define SETTLE_QUALITY_FIELDS(X)                                                                                       \
     X(texture.divide_px, RENDER_SETTLE_DIVIDE_PX)                                                                      \
     X(texture.affine_bend, 0.0F)                                                                                       \
-    X(texture.affine_level, 0)                                                                                         \
     X(texture.far_level, 0)                                                                                            \
     X(small_fill.ceiling, SMALL_FILL_CEILING_OFF)                                                                      \
     X(lod.tolerance_px, 0.0F)                                                                                          \

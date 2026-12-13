@@ -12,14 +12,13 @@ collapses to one key. Standard library only.
 """
 
 from bisect import bisect_right
-from ctypes import c_uint32
 import math
 import pathlib
 import re
 import statistics
 import struct
 from build.c_enum import ASSET_TAG_WIDTH, read_define, tag_text, tag_value
-from build.math_constants import integer_defines
+from build.c_header import read_version
 from build.name_hash import name_hash, NONE
 import sys
 import tomllib
@@ -35,7 +34,7 @@ from anim.scene_fields import (CAMERA, TRANSFORM, VALUE_FLOAT, VALUE_VEC2, VALUE
 
 OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/anim/anim_tracks_format.h"
 TYPE = tag_text(read_define(OWNER, "ANIM_TRACKS_ASSET")).encode("ascii")
-VERSION = read_define(OWNER, "ANIM_TRACKS_VERSION")
+VERSION = read_version(OWNER, "ANIM_TRACKS_VERSION")
 HEADER = struct.Struct("<HHIIIBxH")
 ROW = struct.Struct("<HHIIIIIHBB")
 BINDING_OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/anim/anim_binding.h"
@@ -58,10 +57,8 @@ CLIP_FIELD, SPEED_FIELD, BLEND_FIELD = "clip", "speed", "blend_ms"
 assert {field for component, field in scene_fields.discover(scene_fields.ANIMATOR_HEADER.parent)
         if component == scene_fields.ANIMATOR} == {
     CLIP_FIELD, SPEED_FIELD, BLEND_FIELD}
-TIME_LIMITS = integer_defines((OWNER.read_text(encoding="utf-8"), PLAYHEAD_OWNER.read_text(encoding="utf-8"),
-                               f"#define UINT32_MAX {c_uint32(-1).value}"))
-DURATION_MAX = TIME_LIMITS["ANIM_TRACKS_DURATION_MAX"]
-PLAYHEAD_SPEED_MAX = TIME_LIMITS["ANIM_PLAYHEAD_SPEED_MAX"]
+DURATION_MAX = read_define(OWNER, "ANIM_TRACKS_DURATION_MAX")
+PLAYHEAD_SPEED_MAX = read_define(PLAYHEAD_OWNER, "ANIM_PLAYHEAD_SPEED_MAX")
 # Poses a second the ground speed is measured at: fine enough that a stance's
 # slide reads as a straight line between samples.
 GROUND_SAMPLES_PER_S = 120

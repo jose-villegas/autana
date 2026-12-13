@@ -17,7 +17,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts/ga
 from tracked import tracked_files
 from check_doc_index import SCHEME
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from doc_tables import LOOK_COLUMNS, SCORE_COLUMNS, table_rows
+from doc_tables import look_score_columns, table_rows
 
 MARKER = re.compile(r"^<!-- (/?generated): ([a-z0-9][a-z0-9-]*)"
                     r"(?: sha256=([0-9a-f]{64})| check: (\S.*?))? -->$", re.M)
@@ -26,13 +26,9 @@ TOKEN = re.compile(r"^<!--\s*/?generated:", re.M)
 # written as from docs/<folder>/page.md and re-based to the real owner.
 TABLE_BASE = "docs/page"
 LINK = re.compile(r"(\]\()([^)\s#][^)\s]*)(\))")
-# A refreshed table's mean dE76 against a reference (the MEAN_DE columns) may
-# not pass both of these over its published value: a render drawn at the wrong
-# pose scores five or more times worse (#1597: 5.5 -> 34.6), while a re-bake
-# moves it by a few tenths.
+# A large mean dE76 jump can indicate that the render and reference use different poses.
 DE_JUMP_RATIO = 2.0
 DE_JUMP_MIN = 5.0
-MEAN_DE = (SCORE_COLUMNS[0], *LOOK_COLUMNS[:2])
 
 
 def digest(body):
@@ -136,19 +132,23 @@ def rebase_links(body, page):
 
 
 def mean_de_cells(body):
-    """{(table, first cell, column): cell} of each MEAN_DE column of each
+    """{(table, first cell, column): cell} of each mean dE76 column of each
     table row of `body`; `table` counts the tables, so ranks in one do not
     meet another's."""
+    from render.reference_scores import REFERENCE_SCORES
+
+    headings = {label for field, label, _ in REFERENCE_SCORES if field == "mean_delta_e"}
+    headings.update(label for _, field, label, _ in look_score_columns() if field == "mean_delta_e")
     cells, table, previous = {}, -1, None
     for _line, headers, row in table_rows(body):
         if headers is not previous:
             table, previous = table + 1, headers
-        cells.update({(table, row[0], name): cell for name, cell in zip(headers, row) if name in MEAN_DE})
+        cells.update({(table, row[0], name): cell for name, cell in zip(headers, row) if name in headings})
     return cells
 
 
 def reference_jumps(published, refreshed):
-    """The rows of `refreshed` whose MEAN_DE against a reference passed
+    """The rows of `refreshed` whose mean dE76 against a reference passed
     DE_JUMP_RATIO times and DE_JUMP_MIN above the value `published` holds."""
     before, after = mean_de_cells(published), mean_de_cells(refreshed)
     jumps = []

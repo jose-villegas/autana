@@ -209,7 +209,6 @@ int blend; /* basic [0, RENDER_LOD_BLEND_COUNT): 0 switches at once ... */
 | render settings | `anim.hysteresis_px` | float | render_settings_t | app pack (advanced), TUNE | Render-Settings, Skinned-Meshes |
 | render settings | `texture.divide_px` | int | render_settings_t | app pack (basic), TUNE | Render-Settings, Texture-Mapping |
 | render settings | `texture.affine_bend` | float | render_settings_t | app pack (advanced) | Render-Settings, Texture-Mapping |
-| render settings | `texture.affine_level` | int | render_settings_t | app pack (advanced), TUNE | Render-Settings, Texture-Mapping |
 | camera | `lens.half_fov_short_tan` | float | lens_t | scene file camera | SCNE, TRCK, Animation-Bindings-Design-Sketch + |
 | camera | `lens.near_z` | float | lens_t | scene file camera | SCNE, TRCK, Projection + |
 | camera | `lens.present` | camera_present_t | lens_t | render_lab_view | Camera, Frame-Cost |

@@ -44,9 +44,14 @@ count(asset_view_t entry, int part) {
     return asset_read_u16(entry.data + SCENE_ASSET_AT_COUNTS + (part * sizeof(uint16_t)));
 }
 
+static uint32_t
+part_offset(asset_view_t entry, int part) {
+    return asset_read_u32(entry.data + SCENE_ASSET_AT_OFFSETS + (part * sizeof(uint32_t)));
+}
+
 static const void*
 section(asset_view_t entry, int part, size_t row) {
-    const uint32_t offset = asset_read_u32(entry.data + SCENE_ASSET_AT_OFFSETS + (part * sizeof(uint32_t)));
+    const uint32_t offset = part_offset(entry, part);
     if (offset % ENTRY_ALIGNMENT != 0 || offset < SCENE_ASSET_HEADER_SIZE
         || (uint64_t)offset + ((uint64_t)count(entry, part) * row) > entry.size) {
         return NULL;
@@ -274,10 +279,9 @@ turn_fits(const void* row) {
     return t->largest < 4U;
 }
 
-/* Whether an earlier batch already draws `renderer`. */
 static bool
-renderer_taken(const scene_asset_t* scene, int before, uint16_t renderer) {
-    for (int j = 0; j < before; j++) {
+batch_draws(const scene_asset_t* scene, uint16_t renderer) {
+    for (int j = 0; j < scene->batch_count; j++) {
         if (scene->batches[j].renderer == renderer) {
             return true;
         }
@@ -290,8 +294,7 @@ static bool
 far_owned_once(const scene_asset_t* scene, int i) {
     const scene_asset_batch_t* b = &scene->batches[i];
     const uint16_t renderer = scene->fars[b->far].renderer;
-    if (scene->renderers[renderer].entity != scene->renderers[b->renderer].entity
-        || renderer_taken(scene, scene->batch_count, renderer)) {
+    if (scene->renderers[renderer].entity != scene->renderers[b->renderer].entity || batch_draws(scene, renderer)) {
         return false;
     }
     for (int j = 0; j < i; j++) {
@@ -303,7 +306,7 @@ far_owned_once(const scene_asset_t* scene, int i) {
     return true;
 }
 
-/* Batches take the copies and chunks in turn, every one, and a renderer at most once. */
+/* Batches cover all copies and chunks in order. Only far renderers must be exclusive. */
 static bool
 batches_cover(const scene_asset_t* scene) {
     uint32_t copies = 0;
@@ -416,6 +419,17 @@ indices_unique(const uint8_t* rows, size_t stride, int count, uint16_t limit) {
 }
 
 static asset_status_t
+check_indices(const scene_asset_t* scene, int part, const uint8_t* rows, uint16_t count) {
+    if (part == SCENE_ASSET_CAMERAS || part == SCENE_ASSET_DIRECTORS || part == SCENE_ASSET_LIGHTS
+        || part == SCENE_ASSET_SKINS || part == SCENE_ASSET_ANIMATORS || part == SCENE_ASSET_POSITION_CONSTRAINTS
+        || part == SCENE_ASSET_AIM_CONSTRAINTS || part == SCENE_ASSET_HINGES || part == SCENE_ASSET_BATCHES) {
+        const uint16_t limit = part == SCENE_ASSET_BATCHES ? scene->renderer_count : scene->entity_count;
+        return indices_unique(rows, LAYOUT[part].stride, count, limit);
+    }
+    return ASSET_OK;
+}
+
+static asset_status_t
 check_rows(const scene_asset_t* scene) {
     for (int part = 0; part < SCENE_ASSET_PART_COUNT; part++) {
         const part_layout_t* layout = &LAYOUT[part];
@@ -430,22 +444,16 @@ check_rows(const scene_asset_t* scene) {
                 return ASSET_ERR_FORMAT;
             }
         }
-        if (part == SCENE_ASSET_CAMERAS || part == SCENE_ASSET_DIRECTORS || part == SCENE_ASSET_LIGHTS
-            || part == SCENE_ASSET_SKINS || part == SCENE_ASSET_ANIMATORS || part == SCENE_ASSET_POSITION_CONSTRAINTS
-            || part == SCENE_ASSET_AIM_CONSTRAINTS || part == SCENE_ASSET_HINGES || part == SCENE_ASSET_BATCHES) {
-            const uint16_t limit = part == SCENE_ASSET_BATCHES ? scene->renderer_count : scene->entity_count;
-            const asset_status_t status = indices_unique(rows, layout->stride, count, limit);
-            if (status != ASSET_OK) {
-                return status;
-            }
+        const asset_status_t status = check_indices(scene, part, rows, count);
+        if (status != ASSET_OK) {
+            return status;
         }
     }
     return ASSET_OK;
 }
 
-asset_status_t
-scene_asset_open(asset_view_t entry, scene_asset_t* out) {
-    *out = (scene_asset_t){0};
+static asset_status_t
+check_header(asset_view_t entry) {
     /* Older entries can have shorter headers, so check the version first. */
     if (entry.size >= sizeof(uint16_t) && asset_read_u16(entry.data) != SCENE_ASSET_VERSION) {
         return ASSET_ERR_VERSION;
@@ -461,14 +469,25 @@ scene_asset_open(asset_view_t entry, scene_asset_t* out) {
         || count(entry, SCENE_ASSET_SETTINGS) != 1 || !asset_entry_zero(entry, AT_HEADER_PAD, SCENE_ASSET_AT_OFFSETS)) {
         return ASSET_ERR_FORMAT;
     }
-    scene_asset_t scene = {0};
+    return ASSET_OK;
+}
 
-    struct {
-        uint32_t start;
-        uint64_t end;
-    } ranges[SCENE_ASSET_PART_COUNT];
+/* Aligned starts cannot fall in another part's trailing padding. */
+static bool
+overlaps_previous(asset_view_t entry, int part, size_t bytes) {
+    const uint32_t start = part_offset(entry, part);
+    for (int i = 0; i < part; i++) {
+        const size_t size = count(entry, i) * LAYOUT[i].stride;
+        const uint32_t previous = part_offset(entry, i);
+        if (size != 0 && start < previous + size && previous < start + bytes) {
+            return true;
+        }
+    }
+    return false;
+}
 
-    int occupied = 0;
+static asset_status_t
+map_parts(asset_view_t entry, scene_asset_t* scene) {
     for (int part = 0; part < SCENE_ASSET_PART_COUNT; part++) {
         const part_layout_t* layout = &LAYOUT[part];
         const void* rows = section(entry, part, layout->stride);
@@ -476,35 +495,35 @@ scene_asset_open(asset_view_t entry, scene_asset_t* out) {
             return ASSET_ERR_BOUNDS;
         }
         const uint16_t rows_count = count(entry, part);
-        if (rows_count != 0) {
-            const uint32_t start = (uint32_t)((const uint8_t*)rows - entry.data);
-            const uint64_t bytes = (uint64_t)rows_count * layout->stride;
-            const uint64_t end = start + ((bytes + ENTRY_ALIGNMENT - 1U) / ENTRY_ALIGNMENT * ENTRY_ALIGNMENT);
-            for (int i = 0; i < occupied; i++) {
-                if (start < ranges[i].end && ranges[i].start < end) {
-                    return ASSET_ERR_FORMAT;
-                }
-            }
-            ranges[occupied].start = start;
-            ranges[occupied++].end = end;
+        if (rows_count != 0 && overlaps_previous(entry, part, rows_count * layout->stride)) {
+            return ASSET_ERR_FORMAT;
         }
-        memcpy((uint8_t*)&scene + layout->view, &rows, sizeof rows);
+        memcpy((uint8_t*)scene + layout->view, &rows, sizeof rows);
         if (layout->count != SIZE_MAX) {
-            memcpy((uint8_t*)&scene + layout->count, &rows_count, sizeof rows_count);
+            memcpy((uint8_t*)scene + layout->count, &rows_count, sizeof rows_count);
         }
     }
     /* The scene numbers its renderers, plain then skinned, in a uint16_t. */
-    if (!parents_pad_zero(entry, &scene) || scene.renderer_count + scene.skinned_renderer_count > UINT16_MAX) {
+    if (!parents_pad_zero(entry, scene) || scene->renderer_count + scene->skinned_renderer_count > UINT16_MAX) {
         return ASSET_ERR_FORMAT;
     }
-    asset_status_t checked = check_rows(&scene);
-    if (checked == ASSET_OK && (!batches_cover(&scene) || !director_bindings_cover(&scene))) {
+    asset_status_t checked = check_rows(scene);
+    if (checked == ASSET_OK && (!batches_cover(scene) || !director_bindings_cover(scene))) {
         checked = ASSET_ERR_FORMAT;
     }
-    if (checked == ASSET_OK) {
-        *out = scene;
-    }
     return checked;
+}
+
+asset_status_t
+scene_asset_open(asset_view_t entry, scene_asset_t* out) {
+    asset_status_t status = check_header(entry);
+    if (status == ASSET_OK) {
+        status = map_parts(entry, out);
+    }
+    if (status != ASSET_OK) {
+        *out = (scene_asset_t){0};
+    }
+    return status;
 }
 
 r3d_batch_t

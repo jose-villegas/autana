@@ -78,10 +78,10 @@ def dilate(values, inside):
     return out
 
 
-def grid(source, camera, requested, seed):
-    lo, hi = camera.region if camera.region is not None else (source.p.min(axis=0), source.p.max(axis=0))
+def grid(source, scene, requested, seed):
+    lo, hi = scene.region if scene.region is not None else (source.p.min(axis=0), source.p.max(axis=0))
     lo, hi = np.asarray(lo), np.asarray(hi)
-    spacing = spacing_for(lo, hi, requested, camera.near_z)
+    spacing = spacing_for(lo, hi, requested, scene.camera.components["camera"].near_z)
     points, cell = probe_points(lo, hi, spacing, seed)
     dims = np.maximum(np.ceil((hi - lo) / spacing).astype(int), 1)
     step = (hi - lo) / dims
@@ -98,7 +98,7 @@ def bake(job, scene):
     source = load_source(settings)
     source.alpha_test = AlphaTest(source, settings.alpha_keep) if settings.alpha_keep is not None else None
     query = RayQuery(source.p, source.tri_v, hit_filter=source.alpha_test)
-    points, cell, origin, step, dims = grid(source, camera, requested.spacing, settings.seed)
+    points, cell, origin, step, dims = grid(source, scene, requested.spacing, settings.seed)
     moved, state = classify(query, face_normals(source.p, source.tri_v)[0], points, cell, camera.near_z)
     outside = state != 'inside'
     lights = baked_lights(scene.lights)
