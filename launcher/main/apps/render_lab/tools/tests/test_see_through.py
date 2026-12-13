@@ -107,16 +107,16 @@ class SeeThroughTests(unittest.TestCase):
 @needs_llvm
 class SeeThroughBakes(unittest.TestCase):
     def test_every_scene_with_a_path_lists_its_ceiling(self):
-        self.assertEqual(sorted(key for key, _ in baked_scenes()), sorted(MOST_SEE_THROUGH))
+        self.assertEqual(sorted(key for key, _, _ in baked_scenes()), sorted(MOST_SEE_THROUGH))
 
     def test_each_bake_sees_through_no_more_than_its_ceiling(self):
-        for key, scene in baked_scenes():
+        for key, scene, camera_flight in baked_scenes():
             with self.subTest(scene=key):
                 baked = [job for job in scene.renderers if job.bake]
                 unpulled = [path for job in baked for path in source_files(job.settings) if lfs_pointer_oid(path)]
                 if unpulled:
                     self.skipTest(f"{key}: {unpulled[0]} is a Git LFS pointer; run git lfs pull --exclude=\"\"")
-                pixels = measure_see_through(scene)
+                pixels = measure_see_through(scene, camera_flight=camera_flight)
                 worst = int(np.argmax(pixels))
                 most = see_through_ceiling(key)
                 print(f"{key}: {sum(pixels)} see-through pixels over {len(pixels)} poses (ceiling {most}); "

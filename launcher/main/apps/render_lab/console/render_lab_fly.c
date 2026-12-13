@@ -6,6 +6,7 @@
 #include "math/scalar/units.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
 #include "scene/scene.h"
 #include "scene/transform/transform.h"
 
@@ -14,7 +15,7 @@
  * last pass left. */
 typedef struct {
     bool flying;
-    entity_t camera;
+    entity_t camera, director;
     transformf_t home;
     bool was_paused;
     fly_motion_t fly;
@@ -30,17 +31,23 @@ take_off(void) {
     if (handle_is_none(camera)) {
         return false;
     }
+    const entity_t director = camera_director(camera);
     flight = (flight_t){
         .flying = true,
         .camera = camera,
+        .director = director,
         .home = transform_local(camera),
-        .was_paused = animator_paused(camera, ANIMATOR_CURRENT),
         /* In the world's terms, as fly_motion turns about the world's up, whatever the camera's parents. */
         .fly = fly_motion_start(transform_world(camera), render_lab_fly_start_speed(scene_bounds(camera)),
                                 FLY_MOTION_TUNING_DEFAULT),
     };
-    /* A camera with no clip has nothing to pause. */
-    (void)animator_set_paused(camera, ANIMATOR_CURRENT, true);
+    if (handle_is_none(director)) {
+        flight.was_paused = animator_paused(camera, ANIMATOR_CURRENT);
+        (void)animator_set_paused(camera, ANIMATOR_CURRENT, true);
+    } else {
+        flight.was_paused = !director_playing(director);
+        director_pause(director);
+    }
     return true;
 }
 
@@ -50,7 +57,11 @@ render_lab_fly_stop(void) {
         return;
     }
     transform_set_local(flight.camera, flight.home);
-    (void)animator_set_paused(flight.camera, ANIMATOR_CURRENT, flight.was_paused);
+    if (handle_is_none(flight.director)) {
+        (void)animator_set_paused(flight.camera, ANIMATOR_CURRENT, flight.was_paused);
+    } else if (!flight.was_paused) {
+        director_play(flight.director);
+    }
     camera_cut(flight.camera);
     flight.flying = false;
 }

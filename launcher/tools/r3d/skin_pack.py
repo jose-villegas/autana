@@ -80,7 +80,7 @@ def entries(meshes, jobs, cache, offline, influences=skin_asset.DEFAULT_INFLUENC
         rig_source = (origin, 'skin', document['nodes'][node]['skin'])
         result.extend([(name, skeleton_asset.TYPE, skeleton, rig_source),
                        (skin_id(mesh_id), skin_asset.TYPE, skin, (settings.path, mesh_id, 'skin'))])
-        animator = getattr(job.object, 'animator', None)
+        animator = job.object.components.get("animator") if job.object is not None else None
         clips = list(dict.fromkeys([*settings.source.get('clips', []), *(animator.clips if animator else [])]))
         for clip in clips:
             animation = tracks_asset.find_animation(document, clip, origin)

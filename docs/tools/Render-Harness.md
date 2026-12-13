@@ -715,7 +715,7 @@ header of `render_compare.sh` has the details. For a direct
 |---|---|
 | Mean dE76 | Average CIE76 colour distance between corresponding pixels. |
 | Blurred dE76 | The same distance after blurring both images with a Gaussian σ of 6 render pixels, reducing sensitivity to small shifts. |
-| Mean FLIP<sup>[[164]](../Citations.md#andersson-2020)</sup> | Average LDR-FLIP error on gamma-decoded images at flip-evaluator's default viewing condition of 67 pixels per degree. |
+| Mean FLIP<sup>[[169]](../Citations.md#andersson-2020)</sup> | Average LDR-FLIP error on gamma-decoded images at flip-evaluator's default viewing condition of 67 pixels per degree. |
 | Luma SSIM<sup>[[9]](../Citations.md#wang-2004)</sup> | Wang et al. 2004 index on encoded Rec.709 luma with a data range of 1 and scikit-image's default 7×7 uniform window. The paper uses an 11×11 Gaussian window. |
 
 Zero is best for dE and FLIP. SSIM reaches 1 for identical luma. The p95 and

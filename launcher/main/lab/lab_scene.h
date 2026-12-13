@@ -18,6 +18,7 @@
 typedef struct {
     entity_t scene; /* ENTITY_NONE when the scene has not loaded */
     entity_t entity;
+    entity_t director;
     const char* clip; /* the clip a frame profile plays; NULL keeps the entity's current one */
     /* Optional, for a path no one animator plays, such as copies walking: puts
      * the whole scene at t_ms (below duration_ms) and holds it there until

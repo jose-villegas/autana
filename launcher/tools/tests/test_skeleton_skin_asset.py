@@ -285,8 +285,10 @@ class PackStep(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory)
             (path / 'rig.glb').write_bytes(data)
-            (path / 'rig.import.toml').write_text('[source]\npath="rig.glb"\ncredit="probe"\n[output]\nname="rig"\n')
-            (path / 'room.scene.toml').write_text('[[objects]]\nname="rig"\n[objects.mesh_renderer]\nmesh="rig.import.toml"\n')
+            (path / 'rig.import.toml').write_text('[source]\npath="rig.glb"\ncredit="probe"\n[geometry]\nlod=false\n[output]\nname="rig"\n')
+            (path / 'room.scene.toml').write_text(
+                '[[objects]]\nname="rig"\n[objects.skinned_renderer]\nmesh="rig.import.toml"\n'
+                '[objects.animator]\nclips=["move"]\n')
             for placed in (True, False):
                 with self.subTest(placed=placed):
                     if not placed:
@@ -301,7 +303,7 @@ class PackStep(unittest.TestCase):
                     self.assertEqual(decoded['armature'][1], to_engine(skeleton_asset.TYPE, source_skeleton))
                     self.assertEqual(decoded[mesh_id + '.skin'][1], to_engine(skin_asset.TYPE, source_skin))
                     self.assertEqual(decoded[mesh_id][1], to_engine(mesh_asset.TYPE, mesh))
-                    self.assertNotIn('move', decoded)
+                    self.assertEqual('move' in decoded, placed)
 
     def test_skin_pack_entries_use_the_import_mode_and_share_the_rig_read(self):
         import tempfile
@@ -323,7 +325,7 @@ class PackStep(unittest.TestCase):
                     path = write_import(root, source='[source]\npath = "rig.glb"\ncredit = "probe"\n',
                                         body=NO_LEVELS + f'[skin]\nlighting = "{mode}"\n')
                     settings = load_import_settings(path)
-                    job = SimpleNamespace(settings=settings, object=SimpleNamespace(animator=None))
+                    job = SimpleNamespace(settings=settings, object=None)
                     with mock.patch.object(skin_pack, 'load_rig', wraps=skin_pack.load_rig) as resolve:
                         additions = skin_pack.entries([('mesh', mesh_source, skin_probe.mesh_entry())],
                             {mesh_source.resolve(): (job, None, root)}, root, True)

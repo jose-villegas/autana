@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "asset/asset_store.h"
 #include "audio/audio_out_device.h"
 #include "console/console_verbs.h"
 #include "core/timing.h"
@@ -284,3 +285,4 @@ run_haptics_suite(void) {
 }
 
 SUITE_REGISTER(run_haptics_suite);
+SUITE_READS(run_haptics_suite, ASSET_ENGINE_PACK);

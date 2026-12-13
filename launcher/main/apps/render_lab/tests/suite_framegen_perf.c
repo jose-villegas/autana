@@ -30,9 +30,9 @@
 #include "render/context/render_context.h"
 #include "render/framegen/framegen.h"
 #include "render/r3d_stages.h"
-#include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
 #include "scene/camera/lens.h"
+#include "scene/director/director.h"
 #include "scene/scene_anim_stages.h"
 #include "scene/transform/transform.h"
 #include "testkit/cleanup.h"
@@ -97,7 +97,8 @@ release_fixture(void) {
 /* The view through the camera at `t_ms` along its path, as the scene draws it. */
 static render_view_t
 view_at(entity_t scene, entity_t camera, const lens_t* lens, uint32_t t_ms) {
-    TEST_ASSERT_TRUE(animator_seek(camera, ANIMATOR_CURRENT, t_ms));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, director_duration_ms(camera));
+    director_seek(camera, t_ms);
     const transformf_t pose = transform_world(camera);
     return lens_view(lens, &pose, (viewport_t){GFX_WIDTH, GFX_HEIGHT, lab_perf_quarters[0].quarter});
 }
@@ -188,8 +189,9 @@ enter_path(void) {
     TEST_ASSERT_FALSE(handle_is_none(path.camera));
     path.lens = camera_lens(entity_find(path.scene, name_hash(camera_name)));
     TEST_ASSERT_NOT_NULL(path.lens);
-    TEST_ASSERT_TRUE(animator_seek(path.camera, ANIMATOR_CURRENT, 0));
-    path.duration_ms = animator_clip_duration_ms(path.camera, animator_current_clip(path.camera));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, director_duration_ms(path.camera));
+    director_seek(path.camera, 0);
+    path.duration_ms = director_duration_ms(path.camera);
     TEST_ASSERT_GREATER_THAN_UINT32(FRAMEGEN_AHEAD_MS, path.duration_ms);
     return path;
 }
@@ -211,7 +213,8 @@ test_generated_frame_cost(void) {
     sum = (totals_t){0};
     for (int i = 0; i < FRAMEGEN_POSES; i++) {
         const uint32_t t_ms = (uint32_t)(((uint64_t)(duration_ms - FRAMEGEN_AHEAD_MS) * (uint64_t)i) / FRAMEGEN_POSES);
-        TEST_ASSERT_TRUE(animator_seek(camera, ANIMATOR_CURRENT, t_ms));
+        TEST_ASSERT_GREATER_THAN_UINT32(0, director_duration_ms(camera));
+        director_seek(camera, t_ms);
         const int64_t start = timing_now_us();
         (void)lab_test_frame_dt(0, false, NULL);
         sum.frame += timing_now_us() - start;
