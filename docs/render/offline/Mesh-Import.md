@@ -334,7 +334,10 @@ requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 7
 `geometry.openings = { metre = 1.0, choice = "auto", surround = true }` enables opening detection.
 Set `metre` to the positive number of source units per metre. The renderer needs a light bake and a camera region.
 
-Every pocket has a rim and a choice record. A card pays when it saves more source triangles than it draws.
+Within half the longer span in depth, the outer rim absorbs same-side outlines projected into its wall plane with 1 cm slack.
+Welded frames grow to their outer boundary before pricing, stopping at parts that reach the wall perimeter.
+
+Every surviving pocket has a rim and a choice record. A card pays when it saves more source triangles than it draws.
 Only cards pin their outline corners and wall-edge crossings during simplification, fitting and LOD.
 
 | `choice` | When a pocket gets a card |

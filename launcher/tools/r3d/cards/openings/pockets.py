@@ -25,6 +25,10 @@ SEED = 1
 # Start inward rays this far in front of the wall, in metres.
 START_OFFSET = 0.02
 COVERAGE_SAMPLES = 3
+# Allow one centimetre of rim registration error between wall bins.
+RIM_SLACK = 0.01
+# Limit related layers to half the longer opening span on either side.
+DEPTH_SHARE = 0.5
 
 
 @dataclass(frozen=True)
@@ -37,8 +41,16 @@ class Pocket:
     nearest_eye: np.ndarray | None = None
     front: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=int))
     outline: np.ndarray | None = None
+    supports: np.ndarray | None = None
+    excluded: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=int))
+
+    @property
+    def reach(self):
+        return DEPTH_SHARE * np.ptp(self.outline, axis=0).max()
 
     def __post_init__(self):
+        if self.supports is None:
+            object.__setattr__(self, "supports", self.rim.points)
         if self.outline is None:
             object.__setattr__(self, "outline", self.rim.polygons[0])
 
@@ -51,12 +63,67 @@ class Pocket:
         uv = self.outline
         return np.concatenate((uv.min(axis=0), uv.max(axis=0)))
 
-
     @cached_property
     def centre(self):
         plane = self.hole.plane
         u, v = self.box.reshape(2, 2).mean(axis=0)
         return u * plane.u + v * plane.v + (plane.d0 - self.card_depth) * plane.n
+
+
+def merge_pockets(detected):
+    """Follow containment to the outermost rim, retaining detection order among survivors."""
+    from shapely import Polygon
+    from r3d.cards.openings.walls import AZIMUTH_STEP
+
+    if len(detected) < 2:
+        return detected
+    planes = [p.hole.plane for p in detected]
+    shapes = [Polygon(p.outline) for p in detected]
+    walls = [p.outline @ np.array([wall.u, wall.v]) + wall.d0 * wall.n
+             for p, wall in zip(detected, planes, strict=True)]
+    normals = np.array([plane.n for plane in planes])
+    # Adjacent azimuth pools overlap up to two bin steps apart.
+    alignment = np.cos(2 * AZIMUTH_STEP)
+    parents = [set() for _ in detected]
+    for i, outer in enumerate(detected):
+        plane = planes[i]
+        boundary = shapes[i].buffer(RIM_SLACK * plane.unit)
+        for j in np.flatnonzero(normals @ plane.n >= alignment):
+            if i == j:
+                continue
+            inner = shapes[j]
+            if planes[j] is not plane:
+                if np.abs(plane.depth(walls[j])).max() > outer.reach:
+                    continue
+                inner = Polygon(plane.uv(walls[j]))
+            if boundary.covers(inner):
+                parents[j].add(i)
+
+    # Prefer the largest face, then the streetmost layer for equal outlines.
+    rank = [(shape.area, plane.d0, -i) for i, (shape, plane) in enumerate(zip(shapes, planes, strict=True))]
+    groups = {}
+    for i in range(len(detected)):
+        path = []
+        root = i
+        while parents[root] and root not in path:
+            path.append(root)
+            root = max(parents[root], key=rank.__getitem__)
+        if root in path:
+            root = max(path[path.index(root):], key=rank.__getitem__)
+        groups.setdefault(root, []).append(detected[i])
+
+    merged = []
+    for root, group in sorted(groups.items()):
+        outer = detected[root]
+        if len(group) > 1:
+            front = np.unique(np.concatenate([p.front for p in group]))
+            tris = np.setdiff1d(np.concatenate([p.tris for p in group]), front)
+            supports = np.concatenate([p.supports for p in group])
+            outer = replace(outer, front=front, tris=tris, supports=supports,
+                            has_glass=any(p.has_glass for p in group))
+        merged.append(outer)
+    return merged
+
 
 def _closed_pockets(holes: list[Hole], query: RayQuery) -> list[int]:
     """Trace inward rays in hole order to find closed, deep pockets."""
@@ -90,10 +157,22 @@ def _closed_pockets(holes: list[Hole], query: RayQuery) -> list[int]:
     return cards
 
 
-def pockets(src, holes: list[Hole], query: RayQuery, glass=()) -> list[Pocket]:
-    """Find every source triangle wholly inside each pocket's prism."""
+def prism_rows(pocket, depth, uv):
+    """Triangles wholly behind the card inside its projected outline."""
     from shapely import Polygon, covers, linestrings, prepare
 
+    lo, hi = pocket.box.reshape(2, 2)
+    candidates = np.flatnonzero(((depth > pocket.card_depth) & (depth < DEPTH * pocket.hole.plane.unit)).all(axis=1)
+                                & ((uv >= lo) & (uv <= hi)).all(axis=(1, 2)))
+    outer = Polygon(pocket.outline)
+    prepare(outer)
+    corners = uv[candidates]
+    boundaries = np.concatenate((corners, corners[:, :1]), axis=1)
+    return candidates[covers(outer, linestrings(boundaries))]
+
+
+def pockets(src, holes: list[Hole], query: RayQuery, glass=()) -> list[Pocket]:
+    """Find every source triangle wholly inside each pocket's prism."""
     result = []
     previous = None
     points = src.p[src.tri_v]
@@ -116,14 +195,7 @@ def pockets(src, holes: list[Hole], query: RayQuery, glass=()) -> list[Pocket]:
         depths = glass_depth[pane].mean(axis=1) if has_glass else rim.depths
         card = float(np.median(depths))
         pocket = Pocket(hole, card, np.empty(0, dtype=int), rim, has_glass)
-        lo, hi = pocket.box.reshape(2, 2)
-        candidates = np.flatnonzero(((depth > card) & (depth < DEPTH * plane.unit)).all(axis=1)
-                                    & ((uv >= lo) & (uv <= hi)).all(axis=(1, 2)))
-        outer = Polygon(rim.polygons[0])
-        prepare(outer)
-        corners = uv[candidates]
-        boundaries = np.concatenate((corners, corners[:, :1]), axis=1)
-        tris = candidates[covers(outer, linestrings(boundaries))]
+        tris = prism_rows(pocket, depth, uv)
         result.append(replace(pocket, tris=tris))
     log(f"openings pockets: {len(result)} pockets")
     return result

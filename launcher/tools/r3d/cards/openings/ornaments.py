@@ -59,6 +59,51 @@ def flattened(pocket, front, src):
     return replace(pocket, front=front, outline=outline, card_depth=float(depth[median]))
 
 
+def grow_assemblies(src, pockets, reserved, planes):
+    """Follow welded rim supports to the frame, leaving the surrounding wall in place."""
+    from shapely import area, polygons, union_all
+    from r3d.cards.openings.pockets import prism_rows
+
+    labels, _ = part_labels(src.p, src.tri_v, np.zeros(len(src.tri_v), dtype=int))
+    parts = grouped_indices(labels)
+    supports = [p.supports for p in pockets]
+    _, welded = weld_map(np.vstack([src.p, *supports]))
+    by_vertex = np.full(welded.max() + 1, -1, dtype=int)
+    by_vertex[welded[src.tri_v]] = labels[:, None]
+    blocked = set(labels[np.concatenate(reserved)]) if reserved else set()
+    points = src.p[src.tri_v]
+    for plane in planes:
+        wall = plane.uv(points[plane.tris])
+        lo, hi = wall.min(axis=(0, 1)), wall.max(axis=(0, 1))
+        border = ((wall == lo) | (wall == hi)).any(axis=(1, 2))
+        blocked.update(labels[plane.tris[border]])
+
+    start = len(src.p)
+    previous = None
+    grown = []
+    for pocket in pockets:
+        plane = pocket.hole.plane
+        end = start + len(pocket.supports)
+        seeds = set(by_vertex[welded[start:end]]) - blocked
+        start = end
+        rows = [parts[i] for i in seeds if i in parts and np.abs(plane.depth(points[parts[i]])).max() <= pocket.reach]
+        if rows:
+            if plane is not previous:
+                previous = plane
+                depth, uv = plane.depth(points), plane.uv(points)
+            frame = np.concatenate(rows)
+            faces = polygons(uv[frame])
+            footprint = union_all([Polygon(pocket.outline), *faces[area(faces) > 0]])
+            if footprint.geom_type == "Polygon":
+                outline = np.asarray(footprint.simplify(WELD_TOLERANCE).exterior.coords)[:-1]
+                front = np.union1d(frame, pocket.front)
+                pocket = replace(pocket, outline=outline, front=front)
+                behind = np.union1d(pocket.tris, prism_rows(pocket, depth, uv))
+                pocket = replace(pocket, tris=np.setdiff1d(behind, front))
+        grown.append(pocket)
+    return grown
+
+
 def cut_wall(src, cards, replaced):
     """Clip each wall face once against the union of its captures, retaining its winding and UVs."""
     from shapely import constrained_delaunay_triangles, dwithin, points as xy, union_all

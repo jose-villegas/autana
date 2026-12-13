@@ -81,7 +81,7 @@ def registration(test, pocket, shape, source, pixel):
     return degrees, error
 
 
-def fixture(*, panel=False, extra=None):
+def fixture(*, panel=False, extra=None, window=None):
     points, triangles, owners = [], [], []
 
     def quad(owner, corners):
@@ -93,22 +93,43 @@ def fixture(*, panel=False, extra=None):
     def rectangle(owner, x0, y0, x1, y1, z):
         quad(owner, [(x0, y0, z), (x1, y0, z), (x0, y1, z), (x1, y1, z)])
 
-    rectangle(WALL, -2, -2, -.5, 2, 0)
-    rectangle(WALL, .5, -2, 2, 2, 0)
-    rectangle(WALL, -.5, -2, .5, -.5, 0)
-    rectangle(WALL, -.5, .5, .5, 2, 0)
-    rectangle(SCREEN, -.5, -.5, -.25, .5, -.15)
-    near, far, side = -.25, -1.5, .55
-    rectangle(INTERIOR, -side, -side, side, side, far)
-    if not panel:
-        for x in (-side, side):
-            quad(INTERIOR, [(x, -side, near), (x, -side, far), (x, side, near), (x, side, far)])
-        for y in (-side, side):
-            quad(INTERIOR, [(-side, y, near), (-side, y, far), (side, y, near), (side, y, far)])
-    if extra == 'hidden':
-        quad(EXTRA, [(-.1, -.1, -2), (.1, -.1, -2), (0, .1, -2), (0, .1, -2.2)])
-    if extra == 'protruding':
-        quad(EXTRA, [(0, -.1, -.4), (0, .1, -.4), (1.2, -.1, .2), (1.2, .1, .2)])
+    if window:
+        # A facade around a separate flush sash or a second wall set back behind it.
+        flush = window == "sash"
+        extent = 1. if flush else 1.2
+        rectangle(WALL, -2, -2, -extent, 2, 0)
+        rectangle(WALL, extent, -2, 2, 2, 0)
+        rectangle(WALL, -extent, -2, extent, -extent, 0)
+        rectangle(WALL, -extent, extent, extent, 2, 0)
+        edge, z = (extent, -.01) if flush else (3., -.2)
+        xs = [-edge, -.8, -.1, .1, .8, edge]
+        ys = xs if flush else [-edge, -.8, .8, edge]
+        for i, (left, right) in enumerate(zip(xs, xs[1:])):
+            for j, (low, high) in enumerate(zip(ys, ys[1:])):
+                if i % 2 == 0 or j % 2 == 0:
+                    rectangle(SCREEN, left, low, right, high, z)
+                elif not flush:
+                    for bottom, top in ((low, 0.), (0., high)):
+                        rectangle(INTERIOR, left, bottom, right, top, -1.)
+        if flush:
+            rectangle(INTERIOR, -extent, -extent, extent, extent, -1.)
+    else:
+        rectangle(WALL, -2, -2, -.5, 2, 0)
+        rectangle(WALL, .5, -2, 2, 2, 0)
+        rectangle(WALL, -.5, -2, .5, -.5, 0)
+        rectangle(WALL, -.5, .5, .5, 2, 0)
+        rectangle(SCREEN, -.5, -.5, -.25, .5, -.15)
+        near, far, side = -.25, -1.5, .55
+        rectangle(INTERIOR, -side, -side, side, side, far)
+        if not panel:
+            for x in (-side, side):
+                quad(INTERIOR, [(x, -side, near), (x, -side, far), (x, side, near), (x, side, far)])
+            for y in (-side, side):
+                quad(INTERIOR, [(-side, y, near), (-side, y, far), (side, y, near), (side, y, far)])
+        if extra == 'hidden':
+            quad(EXTRA, [(-.1, -.1, -2), (.1, -.1, -2), (0, .1, -2), (0, .1, -2.2)])
+        if extra == 'protruding':
+            quad(EXTRA, [(0, -.1, -.4), (0, .1, -.4), (1.2, -.1, .2), (1.2, .1, .2)])
     return SimpleNamespace(p=np.array(points), tri_v=np.array(triangles), tri_o=np.array(owners),
                            tri_m=np.zeros(len(triangles), dtype=int), textures=[None])
 
@@ -129,6 +150,15 @@ def frontal_pocket(loops, mask_size, points):
 
 
 class DetectionTests(unittest.TestCase):
+    def test_duplicate_and_adjacent_rims(self):
+        from r3d.cards.openings.pockets import merge_pockets
+
+        square = np.array([[0., 0.], [1., 0.], [1., 1.], [0., 1.]])
+        pockets = [frontal_pocket((square + [shift, 0],), 4, square) for shift in (0, 0, 1)]
+        merged = merge_pockets(pockets)
+        self.assertEqual(len(merged), 2)
+        np.testing.assert_array_equal([p.outline for p in merged], [square, square + [1, 0]])
+
     def test_band_and_unit_have_no_owner(self):
         from r3d.cards.openings.ornaments import off_wall_parts, owned_parts
 
@@ -736,15 +766,16 @@ class PipelineTests(unittest.TestCase):
             load_geometry(dict(geometry, cards={'openings': {'metre': UNIT}}), steps)
 
     @staticmethod
-    def panel_fixture():
+    def panel_fixture(window=None):
         from tests.test_r3d_reference import sun_scene
 
-        source = fixture(panel=True)
-        vertices = np.array([[-.3, -.3, -.8], [.3, -.3, -.8], [0., .3, -.8]])
-        source.tri_v = np.vstack((source.tri_v, np.arange(len(source.p), len(source.p) + len(vertices))))
-        source.p = np.vstack((source.p, vertices))
-        source.tri_o = np.append(source.tri_o, EXTRA)
-        source.tri_m = np.append(source.tri_m, 0)
+        source = fixture(panel=True, window=window)
+        if not window:
+            vertices = np.array([[-.3, -.3, -.8], [.3, -.3, -.8], [0., .3, -.8]])
+            source.tri_v = np.vstack((source.tri_v, np.arange(len(source.p), len(source.p) + len(vertices))))
+            source.p = np.vstack((source.p, vertices))
+            source.tri_o = np.append(source.tri_o, EXTRA)
+            source.tri_m = np.append(source.tri_m, 0)
         source.tri_t = source.tri_v.copy()
         source.uv = np.zeros((len(source.p), 2))
         source.colors = None
@@ -766,6 +797,30 @@ class PipelineTests(unittest.TestCase):
         job.renderer = SimpleNamespace(visibility=None, face_samples=None, variant=SimpleNamespace(triangles=None))
         job.asset_name = 'fixture'
         return source, job, scene
+
+    @needs_llvm
+    def test_whole_window(self):
+        from r3d import mesh_bundle, mesh_import, reference_render
+
+        for window, extent in (("nested", 1.2), ("sash", 1.)):
+            with self.subTest(window=window):
+                source, job, scene = self.panel_fixture(window)
+                job.settings.openings = SimpleNamespace(choice="card")
+                rows = np.arange(len(source.tri_v))
+                with (patch.object(reference_render, "load_source", return_value=source),
+                      patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
+                      record_captures() as captured):
+                    shapes, freed = mesh_import.bake_openings(source, job, scene, UNIT, rows, (), ())
+                shape, = shapes
+                records = mesh_bundle.opening_records(shape)
+                print(window, len(records), len(captured), len(shape["tris"]), freed.sum(),
+                      sum(np.prod(image.shape[:2]) for _, _, image in captured))
+                self.assertEqual(len(records), 1)
+                self.assertEqual(len(shape["tris"]), 2)
+                (pocket, _, _), = captured
+                np.testing.assert_allclose(pocket.box, [-extent, -extent, extent, extent])
+                inside = (np.abs(source.p[source.tri_v, :2]) <= extent).all(axis=(1, 2))
+                np.testing.assert_array_equal(freed, inside & (source.tri_o != WALL))
 
     @needs_llvm
     def test_framed_choice_and_cut(self):

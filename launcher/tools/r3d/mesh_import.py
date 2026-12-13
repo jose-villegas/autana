@@ -301,8 +301,8 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     from r3d.cards.openings.holes import wall_holes
     from itertools import groupby
     from r3d.cards.openings.choice import chosen_cards
-    from r3d.cards.openings.ornaments import flattened, off_wall_parts, owned_parts
-    from r3d.cards.openings.pockets import pockets, unowned_rows, START_OFFSET
+    from r3d.cards.openings.ornaments import flattened, grow_assemblies, off_wall_parts, owned_parts
+    from r3d.cards.openings.pockets import merge_pockets, pockets, unowned_rows, START_OFFSET
     from r3d.poses import focal_px
     from r3d.cards.openings.street import nearest_opening_eye, street_eyes
     from r3d.cards.openings.walls import wall_planes
@@ -317,15 +317,17 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     holes = [hole for plane in wall_planes(src, unit) for hole in wall_holes(src, plane)]
     log(f"openings holes: {len(holes)} enclosed openings")
     if not holes:
+        log("openings: 0 detected, 0 merged, 0 surviving")
         return [], replaced
     src.alpha_test = AlphaTest(src, job.settings.alpha_keep)
     query = RayQuery(src.p, src.tri_v, hit_filter=camera_filter(src))
     detected = pockets(src, holes, query, glass)
     if not detected:
+        log("openings: 0 detected, 0 merged, 0 surviving")
         return [], replaced
     settings = getattr(job.settings, "openings", None)
     mode = getattr(settings, "choice", "auto")
-    excluded = {}
+    count = len(detected)
     points = src.p[src.tri_v]
     reserved = [np.flatnonzero(np.isin(source_rows, rows)) for rows in units or ()]
     for _, group in groupby(range(len(detected)), key=lambda i: id(detected[i].hole.plane)):
@@ -338,15 +340,19 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
             front = owned[local]
             detected[index] = flattened(detected[index], front, src)
             if len(front):
-                excluded[index] = source_rows[np.setdiff1d(proud, front)]
+                detected[index] = replace(detected[index], excluded=source_rows[np.setdiff1d(proud, front)])
+    planes = {id(p.hole.plane): p.hole.plane for p in detected}
+    detected = merge_pockets(detected)
+    detected = merge_pockets(grow_assemblies(src, detected, reserved, planes.values()))
+    log(f"openings: {count} detected, {count - len(detected)} merged, {len(detected)} surviving")
     if units:
         full = load_source(job.settings)
         corners = full.p[full.tri_v]
         for index, pocket in enumerate(detected):
             rows = unowned_rows(pocket, units, corners)
             if len(rows):
-                excluded[index] = np.union1d(excluded.get(index, np.empty(0, dtype=int)), rows)
-                detected[index] = replace(pocket, tris=pocket.tris[~np.isin(source_rows[pocket.tris], rows)])
+                detected[index] = replace(pocket, excluded=np.union1d(pocket.excluded, rows),
+                                          tris=pocket.tris[~np.isin(source_rows[pocket.tris], rows)])
     local_eyes = None
     if job.object is not None:
         placement = world_placement(scene, job.object)
@@ -388,11 +394,12 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     source = lit_source(job, scene, hide_cards=True, hidden_cards=hidden_cards, variant=reference_variant())
     captures = []
     for (index, _), pocket, pitch in zip(openings, captured, texels, strict=True):
-        triangles = np.setdiff1d(np.arange(len(source.tri_v)), excluded[index]) if index in excluded else None
+        excluded = np.setdiff1d(pocket.excluded, source_rows[np.union1d(pocket.front, pocket.tris)])
+        triangles = np.setdiff1d(np.arange(len(source.tri_v)), excluded) if len(excluded) else None
         plane = pocket.hole.plane
         near = pocket.card_depth
         if len(pocket.front):
-            near = plane.depth(points[pocket.front]).min() - START_OFFSET * plane.unit
+            near = min(near, plane.depth(points[pocket.front]).min() - START_OFFSET * plane.unit)
         image = capture_opaque(plane, pocket.loops, (near, np.inf),
                                pitch, source, job, scene, triangles=triangles)
         captures.append(image)
