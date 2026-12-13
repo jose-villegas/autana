@@ -8,12 +8,12 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from asset.asset_pack import NAME_BYTES
-from anim import tracks_asset
+from anim import scene_fields, tracks_asset
 from build.c_header import read_define, read_version
 from build.name_hash import NONE as HASH_NONE, name_hash
 from r3d.import_settings import (ANIM_WRAPS, BINDING_MODES, CONSTRAINT_SOURCES_MAX, DIRECTOR_WRAP_NAMES,
-                                 LIGHT_MODES, LOCAL_LIGHTS, WORLD_UP_OBJECT_TYPES, WORLD_UP_TYPES, SettingsError, color_fits, load_scene,
-                                 rotation_matrix)
+                                 LIGHT_MODES, LOCAL_LIGHTS, WORLD_UP_OBJECT_TYPES, WORLD_UP_TYPES, SettingsError, color_fits,
+                                 constraint_weight_fits, load_scene, rotation_matrix)
 from r3d import skin_pack
 from r3d.float32 import f32
 from r3d.mesh_asset import checked_struct
@@ -57,6 +57,7 @@ BINDS = {name: read_define(OWNER, "SCENE_ASSET_BIND_" + name.upper())
          for name in BINDING_MODES}
 WORLD_UP = {name: read_define(OWNER, "SCENE_ASSET_WORLD_UP_" + name.upper()) for name in WORLD_UP_TYPES}
 WORLD_UP_OBJECT_NONE = read_define(OWNER, "SCENE_ASSET_WORLD_UP_OBJECT_NONE")
+AIM_ROTATION_TOLERANCE = read_define(OWNER, "SCENE_ASSET_AIM_ROTATION_TOLERANCE")
 HINGE_AXIS_TOLERANCE = read_define(OWNER, "SCENE_ASSET_HINGE_AXIS_TOLERANCE")
 
 
@@ -294,21 +295,133 @@ def owned_tracks(scene, clips, owner, director, names):
             yield clip, track, target
 
 
-def check_writers(scene, clips):
-    """Refuse competing writers. An animator's alternative clips share its claims."""
+def constraint_claims(scene):
+    """The transform fields owned by constraints and the paths they read."""
+    parts = (("position_constraints", scene_fields.POSITION_CONSTRAINT, "position"),
+             ("aim_constraints", scene_fields.AIM_CONSTRAINT, "rotation"))
+    owners = {row["entity"] for part, _, _ in parts for row in scene[part]}
+    hinged = {row["entity"] for row in scene["hinges"]}
+    constrained = set()
+    source_counts = {}
+    protected = set()
+    entities = scene["entities"]
+    hashed = {row["name_hash"]: index for index, row in enumerate(entities)}
+    for part, component, field in parts:
+        for row in scene[part]:
+            owner = row["entity"]
+            if owner in hinged:
+                raise SceneError(f"{entities[owner]['name']}: constraint owner has a hinge")
+            source_counts[owner, component] = row["source_count"]
+            first = row["source_first"]
+            inputs = [entities[owner]["parent"]]
+            inputs.extend(hashed[source["target"]] for source in scene["sources"][first:first + row["source_count"]])
+            up = row.get("world_up_object", WORLD_UP_OBJECT_NONE)
+            if up != WORLD_UP_OBJECT_NONE:
+                inputs.append(up)
+            for target in inputs:
+                while target is not None and target not in protected:
+                    if target in hinged:
+                        raise SceneError(f"{entities[target]['name']}: constraint input has a hinge")
+                    if target in owners:
+                        raise SceneError(f"{entities[target]['name']}: constraint input is driven by a constraint")
+                    protected.add(target)
+                    target = entities[target]["parent"]
+            constrained.add((owner, scene_fields.TRANSFORM, field))
+    return constrained, owners | protected, source_counts, hinged
+
+
+def key_stride(track):
+    return tracks_asset.CUBIC_RUNS if track["interpolation"] == "CUBICSPLINE" else 1
+
+
+def key_values(track):
+    """The sampled key values, with cubic tangents skipped."""
+    runs = key_stride(track)
+    values = track["values"]
+    return values[runs // 2::runs] if runs > 1 else values
+
+
+def check_constraint_track(track, source_count, clip):
+    fields = [field for component, field in scene_fields.fields() if component == track["component"]]
+    if track["field"] not in fields[:scene_fields.CONSTRAINT_FIRST_SOURCE_FIELD + source_count]:
+        raise SceneError(f"clip {clip}: {track['name']} has no such constraint source")
+    if any(not constraint_weight_fits(value[0]) for value in key_values(track)):
+        raise SceneError(f"clip {clip}: {track['name']} has a weight key outside the allowed range")
+
+
+def scene_anim_targets(scene, component_parts):
+    """The animation components attached to each entity row."""
+    targets = [{scene_fields.TRANSFORM, scene_fields.ENTITY} for _ in scene["entities"]]
+    for component, parts in component_parts.items():
+        rows = set.intersection(*({row["entity"] for row in scene[part]} for part in parts))
+        for row in rows:
+            targets[row].add(component)
+    return targets
+
+
+def check_writers(scene, clips, durations):
+    """Refuse competing writers and invalid constraint tracks."""
+    constrained, protected, source_counts, hinged = constraint_claims(scene)
+    hinge_fields = {(row, scene_fields.TRANSFORM, field) for row in hinged for field in ("position", "rotation")}
     claimed = set()
-    skins = {row["entity"] for row in scene["skinned_renderers"]}
+    component_parts = {
+        scene_fields.CAMERA: ("cameras",),
+        scene_fields.ANIMATOR: ("skinned_renderers", "animators"),
+        scene_fields.POSITION_CONSTRAINT: ("position_constraints",),
+        scene_fields.AIM_CONSTRAINT: ("aim_constraints",),
+        scene_fields.HINGE: ("hinges",),
+    }
+    targets = scene_anim_targets(scene, component_parts)
+    fields = scene_fields.fields()
+    animator_clips = {entity: {name_hash(name) for name in names}
+                      for entity, director, names in clip_owners(scene)
+                      if director is None and scene_fields.ANIMATOR in targets[entity]}
     for owner, director, names in clip_owners(scene):
-        if director is None and owner in skins:
+        if director is None and owner in animator_clips:
             continue
         owned = set()
+        block_curves = {}
         for clip, track, target in owned_tracks(scene, clips, owner, director, names):
             if target is None:
                 raise SceneError(f"clip {clip}: unresolved track {track['path']!r}")
-            field = (target, track["component"], track["field"])
+            component = track["component"]
+            if component in scene_fields.DIRECTOR_ONLY and director is None:
+                raise SceneError(f"clip {clip}: {track['name']} needs a director")
+            name = track["field"]
+            value_type, step_only = fields.get((component, name), (None, False))
+            if track["type"] != value_type:
+                raise SceneError(f"clip {clip}: {track['name']} has an invalid field or value type")
+            if step_only and track["interpolation"] != "STEP":
+                raise SceneError(f"clip {clip}: {track['name']} requires step interpolation")
+            if component not in targets[target]:
+                parts = " and ".join(part.removesuffix("s") for part in component_parts[component])
+                raise SceneError(f"clip {clip}: {track['name']} needs a target with {parts}")
+            if component == scene_fields.ANIMATOR and name == tracks_asset.CLIP_FIELD:
+                for value in track["values"]:
+                    selected = scene_fields.decode_name(value)
+                    if selected not in animator_clips[target]:
+                        entity = scene["entities"][target]["name"]
+                        raise SceneError(f"clip {clip}: {track['name']} [{selected:08x}] is absent from {entity}'s clips")
+            field = (target, component, name)
+            if field in hinge_fields:
+                raise SceneError(f"clip {clip}: {track['name']} is written by a hinge")
+            if field in constrained:
+                raise SceneError(f"clip {clip}: {track['name']} is written by a constraint")
+            if director is None and component == scene_fields.TRANSFORM and target in protected:
+                raise SceneError(f"clip {clip}: {track['name']} writes a constraint input")
+            if (target, component) in source_counts:
+                check_constraint_track(track, source_counts[target, component], clip)
             if field in claimed or (director is not None and field in owned):
                 raise SceneError(f"clip {clip}: multiple writers for {scene['entities'][target]['name']}.{track['field']}")
+            if component in scene_fields.BLOCK_SAMPLED:
+                curves = block_curves.setdefault((clip, component), {})
+                curves[track["path"], name] = (track["name"], track["times"], track["values"])
             owned.add(field)
+        for (clip, _), curves in block_curves.items():
+            try:
+                tracks_asset.check_block_timing(curves, min(durations[clip], tracks_asset.DURATION_MAX - 1))
+            except tracks_asset.TracksError as error:
+                raise SceneError(f"clip {clip}: {error}") from error
         claimed.update(owned)
 
 
@@ -323,7 +436,7 @@ def check_clip_scales(scene, clips):
             if target not in parents:
                 continue
             target = entities[target]["name"]
-            runs = tracks_asset.CUBIC_RUNS if track["interpolation"] == "CUBICSPLINE" else 1
+            runs = key_stride(track)
             for index, value in enumerate(track["values"]):
                 if not scale_is_even(value):
                     time = track["times"][index // runs]
@@ -493,7 +606,7 @@ def decode_motion_rows(rows, out):
         raise SceneError("director: unused bindings")
     targets = {row["name_hash"] for row in entities}
     for target, weight in rows["sources"]:
-        if target not in targets or not 0 <= weight <= 1:
+        if target not in targets or not constraint_weight_fits(weight):
             raise SceneError("constraint source: invalid target or weight")
         out["sources"].append(dict(target=target, weight=weight))
     for part in ("position_constraints", "aim_constraints", "hinges"):
@@ -513,10 +626,13 @@ def decode_constraint(part, row, entity_count, total_sources):
     mode, count, first, reference, weight, *values = row
     if not 1 <= count <= CONSTRAINT_SOURCES_MAX or first + count > total_sources:
         raise SceneError(f"{part}: invalid sources range")
-    if not 0 <= weight <= 1 or not all(map(math.isfinite, values)):
-        raise SceneError(f"{part}: invalid weight or nonfinite vector or rotation")
+    invalid_values = f"{part}: invalid weight or nonfinite vector or rotation"
+    if not constraint_weight_fits(weight):
+        raise SceneError(invalid_values)
     fields = dict(source_count=count, source_first=first, weight=weight)
     if part == "position_constraints":
+        if not all(map(math.isfinite, values)):
+            raise SceneError(invalid_values)
         if mode not in BINDS.values() or reference:
             raise SceneError(f"{part}: invalid binding_mode or padding")
         return dict(**fields, binding_mode=mode, translation_offset=tuple(values))
@@ -527,11 +643,23 @@ def decode_constraint(part, row, entity_count, total_sources):
         raise SceneError(f"{part}: invalid world_up_object")
     aim = tuple(values[:TRANSFORM_AXES])
     up = tuple(values[TRANSFORM_AXES:2 * TRANSFORM_AXES])
-    if not any(aim) or not any(up):
-        raise SceneError(f"{part}: aim_vector and up_vector must be nonzero")
+    world_up = tuple(values[2 * TRANSFORM_AXES:3 * TRANSFORM_AXES])
+    rotation = tuple(values[3 * TRANSFORM_AXES:])
+    directions = [("aim_vector", aim), ("up_vector", up)]
+    if mode in (WORLD_UP["vector"], WORLD_UP["object_rotation_up"]):
+        directions.append(("world_up_vector", world_up))
+    for field, direction in directions:
+        if not all(map(math.isfinite, direction)) or not any(direction):
+            raise SceneError(f"{part}: {field} must be finite and nonzero")
+    if not all(map(math.isfinite, rotation)):
+        raise SceneError(invalid_values)
+    length_squared = 0.0
+    for value in rotation:
+        length_squared = f32(length_squared + f32(value * value))
+    if abs(f32(length_squared - 1)) > f32(AIM_ROTATION_TOLERANCE):
+        raise SceneError(f"{part}: rotation_offset must be a unit quaternion")
     return dict(**fields, world_up_type=mode, world_up_object=reference, aim_vector=aim, up_vector=up,
-                world_up_vector=tuple(values[2 * TRANSFORM_AXES:3 * TRANSFORM_AXES]),
-                rotation_offset=tuple(values[3 * TRANSFORM_AXES:]))
+                world_up_vector=world_up, rotation_offset=rotation)
 
 
 def decode_hinge(row):

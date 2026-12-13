@@ -10,6 +10,26 @@
 #include "core/memory.h"
 #include "scene/scene_internal.h"
 
+/* Field offsets describe the bindings; the director samples them without a target instance. */
+typedef struct {
+    float clip[ANIM_NAME_WIDTH], speed, blend_ms;
+} animator_fields_t;
+
+static const anim_field_t ANIMATOR_ANIM_FIELDS[] = {
+    [ANIMATOR_FIELD_CLIP] = ANIM_FIELD_STEP(animator_fields_t, clip, ANIM_VALUE_NAME),
+    [ANIMATOR_FIELD_SPEED] = ANIM_FIELD_STEP(animator_fields_t, speed, ANIM_VALUE_FLOAT),
+    [ANIMATOR_FIELD_BLEND_MS] = ANIM_FIELD_STEP(animator_fields_t, blend_ms, ANIM_VALUE_FLOAT),
+};
+
+const anim_component_fields_t ANIMATOR_FIELDS = {
+    ANIM_COMPONENT_ANIMATOR,
+    ANIMATOR_ANIM_FIELDS,
+    sizeof ANIMATOR_ANIM_FIELDS / sizeof ANIMATOR_ANIM_FIELDS[0],
+};
+
+_Static_assert(sizeof ANIMATOR_ANIM_FIELDS / sizeof ANIMATOR_ANIM_FIELDS[0] == ANIMATOR_FIELD_COUNT,
+               "animator declaration count");
+
 typedef struct {
     size_t clips, times, counts, tables, names, joints, fields, shown, frozen, total;
 } animator_layout_t;
@@ -72,7 +92,7 @@ claim_replacement(scene_claims_t* claims, const scene_anim_targets_t* targets, c
     if (a->root == ANIM_ROOT_SCENE) {
         for (int c = 0; c < count; c++) {
             anim_tracks_t tracks;
-            (void)anim_tracks_from_pack(scene->pack, ids[c], &tracks);
+            (void)anim_tracks_from_pack(scene->pack, ids[c], &tracks, NULL);
             const scene_failure_t result =
                 scene_animation_claim_clip(claims, targets, &tracks, ids[c], owner, owned, NULL);
             if (result.status != SCENE_OK) {
@@ -92,7 +112,7 @@ bind_animator_storage(scene_t* scene, scene_animator_t* a, const char* const* id
     asset_status_t result = ASSET_OK;
     for (int c = 0; c < a->layer.clip_count; c++) {
         scene_animator_clip_t* clip = &a->clips[c];
-        (void)anim_tracks_from_pack(scene->pack, ids[c], &clip->tracks);
+        (void)anim_tracks_from_pack(scene->pack, ids[c], &clip->tracks, NULL);
         char* name = (char*)block + l.names + (c * ASSET_NAME_MAX);
         /* The clip was opened from the pack, whose names fit ASSET_NAME_MAX. */
         const size_t length = strlen(ids[c]);
@@ -140,7 +160,7 @@ bind_clips(scene_t* scene, scene_animator_t* a, const char* const* ids, int coun
     scene_failure_t result = scene_failure_make(SCENE_OK, ASSET_OK, failed);
     if (needs_claims) {
         memset(writes, 0, scratch);
-        scene_claims_t claims = {.asset = &scene->asset, .writes = writes};
+        scene_claims_t claims = {.asset = &scene->asset, .writes = writes, .flags = scene->flags};
         result = claim_replacement(&claims, &targets, scene, a, ids, count, row, writes + scene->asset.entity_count);
     }
     if (result.status == SCENE_OK && !allocate_animator(a, count, curves)) {
@@ -160,8 +180,9 @@ bind_clips(scene_t* scene, scene_animator_t* a, const char* const* ids, int coun
 }
 
 asset_status_t
-scene_animator_read_clip(const asset_pack_t* pack, const char* id, uint8_t root, anim_tracks_t* out) {
-    const asset_status_t status = anim_tracks_from_pack(pack, id, out);
+scene_animator_read_clip(const asset_pack_t* pack, const char* id, uint8_t root, anim_tracks_t* out,
+                         anim_binding_t* rejected) {
+    const asset_status_t status = anim_tracks_from_pack(pack, id, out, rejected);
     return status == ASSET_OK && out->root != root ? ASSET_ERR_FORMAT : status;
 }
 
@@ -170,7 +191,7 @@ count_curves(const scene_t* scene, uint8_t root, const char* const* ids, int cou
     for (int c = 0; c < count; c++) {
         anim_tracks_t clip;
         *failed = ids[c];
-        const asset_status_t status = scene_animator_read_clip(scene->pack, ids[c], root, &clip);
+        const asset_status_t status = scene_animator_read_clip(scene->pack, ids[c], root, &clip, NULL);
         if (status != ASSET_OK) {
             return status;
         }
@@ -217,6 +238,9 @@ settled_playhead(entity_t entity, animator_slot_t slot) {
     scene_row_t row;
     scene_t* scene = scene_entity_row(entity, &row);
     scene_animator_t* a = scene == NULL ? NULL : animator_of(scene, row);
+    if (a != NULL && scene_animator_directed(a)) {
+        return NULL;
+    }
     if (a != NULL) {
         scene_animator_settle(a);
     }
@@ -236,8 +260,7 @@ pose_at_rest(scene_animator_t* a, scene_skinned_renderer_t* skin) {
     anim_pose_rest(&a->skeleton, &a->layer.shown);
     anim_pose_rest(&a->skeleton, &a->layer.frozen);
     if (skin->storage != NULL) {
-        anim_pose_model(&a->skeleton, &a->layer.shown, skin->model);
-        r3d_skin_palette(&skin->skin, skin->model, skin->bind.position_scale, skin->palette);
+        scene_skin_pose(skin, &a->skeleton, &a->layer.shown);
     }
 }
 
@@ -256,6 +279,9 @@ scene_animator_set_clips(scene_t* scene, scene_row_t row, const char* skeleton_i
     if (row >= scene->asset.entity_count || !clip_count_fits(count, skeleton_id)) {
         return scene_report(why, SCENE_ERR_ASSET, ASSET_ERR_BOUNDS, scene->root->id);
     }
+    if (replace && scene_animator_directed(&scene->animators[row])) {
+        return scene_report(why, SCENE_ERR_ASSET, ASSET_ERR_FORMAT, scene->asset.names[row].name);
+    }
     scene_animator_t a = {.root = skeleton_id == NULL ? ANIM_ROOT_SCENE : ANIM_ROOT_SKELETON, .wrap = ANIM_LOOP};
     asset_status_t status = skeleton_id == NULL ? ASSET_OK : anim_skeleton_open(scene->pack, skeleton_id, &a.skeleton);
     const char* failed = skeleton_id == NULL ? ids[0] : skeleton_id;
@@ -273,10 +299,7 @@ scene_animator_set_clips(scene_t* scene, scene_row_t row, const char* skeleton_i
     const scene_animator_t* old = &scene->animators[row];
     const scene_failure_t bound = bind_clips(scene, &a, ids, count, curves, row, failed, replace);
     if (bound.status != SCENE_OK) {
-        if (why != NULL) {
-            *why = bound;
-        }
-        return false;
+        return scene_report(why, bound.status, bound.asset, bound.what);
     }
     if (a.root == ANIM_ROOT_SKELETON) {
         pose_at_rest(&a, skin);
@@ -312,7 +335,8 @@ animator_play(entity_t entity, int clip, uint32_t blend_ms) {
         return false;
     }
     scene_animator_t* a = animator_of(scene, row);
-    if (a == NULL || clip < 0 || clip >= a->layer.clip_count || (a->root == ANIM_ROOT_SCENE && blend_ms != 0)) {
+    if (a == NULL || scene_animator_directed(a) || clip < 0 || clip >= a->layer.clip_count
+        || (a->root == ANIM_ROOT_SCENE && blend_ms != 0)) {
         return false;
     }
     scene_animator_settle(a);
@@ -410,7 +434,7 @@ animator_seek(entity_t entity, animator_slot_t slot, uint32_t t_ms) {
     }
     scene_animator_t* a = animator_of(scene, row);
     anim_slot_t* selected = a == NULL ? NULL : slot_of(a, slot);
-    if (selected == NULL || selected->clip == ANIM_LAYER_CLIP_NONE) {
+    if (selected == NULL || scene_animator_directed(a) || selected->clip == ANIM_LAYER_CLIP_NONE) {
         return false;
     }
     scene_animator_settle(a);
@@ -420,6 +444,7 @@ animator_seek(entity_t entity, animator_slot_t slot, uint32_t t_ms) {
     scene_draw_camera_cut(scene, row);
     anim_playhead_seek(&selected->playhead, &a->layer.clips[selected->clip], t_ms);
     a->dirty = true;
+    scene_drivers_settle_pending(scene);
     scene_animation_repose(scene, 0);
     return true;
 }

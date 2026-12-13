@@ -6,8 +6,11 @@
  */
 #pragma once
 
+#include <limits.h>
+
 #include "anim/anim_tracks.h"
 #include "anim/playback/anim_layer.h"
+#include "anim/pose/anim_pose.h"
 #include "asset/asset_store.h"
 #include "build/build_variant.h"
 #include "collections/mem.h"
@@ -26,7 +29,10 @@
 #include "render/texture/r3d_texture.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
+#include "scene/constraint/constraint.h"
 #include "scene/entity/entity.h"
+#include "scene/entity/entity_internal.h"
+#include "scene/hinge/hinge.h"
 #include "scene/light/light.h"
 #include "scene/scene.h"
 #include "scene/skin/skin.h"
@@ -52,26 +58,28 @@ typedef struct {
     float intensity;
 } scene_light_t;
 
-#define SCENE_FLAG_ENABLED         1U
-#define SCENE_FLAG_DIRTY           2U
-#define SCENE_FLAG_SKIN_DIRTY      4U
-#define SCENE_FLAG_CHANGED         (SCENE_FLAG_DIRTY | SCENE_FLAG_SKIN_DIRTY)
-#define SCENE_FLAG_ACTIVE          8U  /* enabled, and every ancestor enabled */
-#define SCENE_FLAG_MOVED           16U /* its world changed in this resolve */
+#define SCENE_FLAG_ENABLED             1U
+#define SCENE_FLAG_DIRTY               2U
+#define SCENE_FLAG_SKIN_DIRTY          4U
+#define SCENE_FLAG_CHANGED             (SCENE_FLAG_DIRTY | SCENE_FLAG_SKIN_DIRTY)
+#define SCENE_FLAG_ACTIVE              8U  /* enabled, and every ancestor enabled */
+#define SCENE_FLAG_MOVED               16U /* its world changed in this resolve */
 /* Its transform was set since its skin was last lit: a copy whose playing
  * clip paces it relights at its next pose, any other at once; a moved light
  * relights every skin at once. */
-#define SCENE_FLAG_RELIGHT         32U
-#define SCENE_FLAG_PLACED          (SCENE_FLAG_DIRTY | SCENE_FLAG_RELIGHT)
+#define SCENE_FLAG_RELIGHT             32U
+#define SCENE_FLAG_PENDING_PLACEMENT   64U /* placed since the last driver step */
+#define SCENE_FLAG_PLACED              (SCENE_FLAG_DIRTY | SCENE_FLAG_RELIGHT | SCENE_FLAG_PENDING_PLACEMENT)
+#define SCENE_FLAG_PROTECTED_TRANSFORM 128U
+#define SCENE_FLAG_MASK                                                                                                \
+    (SCENE_FLAG_ENABLED | SCENE_FLAG_CHANGED | SCENE_FLAG_ACTIVE | SCENE_FLAG_MOVED | SCENE_FLAG_PLACED                \
+     | SCENE_FLAG_PROTECTED_TRANSFORM)
+
+_Static_assert(SCENE_FLAG_MASK == (uint8_t)SCENE_FLAG_MASK, "scene flags fit in a byte");
+
 #define SCENE_WORLD_SLOT_NONE      0xFFFFU
 #define SCENE_LIGHT_FAILURE_ALBEDO "skin vertex colors required"
 #define SCENE_LIGHT_FAILURE_NORMAL "skin normal transform invalid"
-
-/* A row of one scene's columns: the SCNE entity index. Apps hold entity_t
- * handles; the world (entity.c) turns one into its scene and row. */
-typedef uint16_t scene_row_t;
-#define SCENE_ROW_NONE ((scene_row_t)0xFFFFU)
-#define SCENE_ROW_ROOT ((scene_row_t)0xFFFEU) /* the scene's root entity, outside its columns */
 
 #include "scene/scene_asset.h"
 
@@ -133,13 +141,84 @@ typedef struct {
     anim_bound_t* fields;
 } scene_animator_clip_t;
 
+enum {
+    ANIMATOR_FIELD_CLIP,
+    ANIMATOR_FIELD_SPEED,
+    ANIMATOR_FIELD_BLEND_MS,
+    ANIMATOR_FIELD_COUNT,
+};
+
+extern const anim_component_fields_t ANIMATOR_FIELDS;
+
+#define SCENE_WRITER_ANY_WRITER    false
+#define SCENE_WRITER_DIRECTOR_ONLY true
+
+/* The range every key of a component's scalar field must stay inside when a clip is claimed. */
+enum { SCENE_RANGE_ANY, SCENE_RANGE_LENS, SCENE_RANGE_WEIGHT };
+
+#define SCENE_COMPONENT_LIST(X)                                                                                        \
+    X(TRANSFORM, ANIM_POSE_TRANSFORM_FIELDS, ANIM_POSE_TRANSFORM_FIELD_COUNT, NONE, ANY_WRITER, FIELD, ANY)            \
+    X(LENS, LENS_FIELDS, LENS_FIELD_COUNT, TRANSFORM, ANY_WRITER, FIELD, LENS)                                         \
+    X(ANIMATOR, ANIMATOR_FIELDS, ANIMATOR_FIELD_COUNT, LENS, DIRECTOR_ONLY, BLOCK, ANY)                                \
+    X(CPOS, POSITION_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, ANIMATOR, DIRECTOR_ONLY, FIELD, WEIGHT)         \
+    X(CAIM, AIM_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, CPOS, DIRECTOR_ONLY, FIELD, WEIGHT)                  \
+    X(HNGE, HINGE_FIELDS, HINGE_FIELD_COUNT, CAIM, DIRECTOR_ONLY, FIELD, ANY)                                          \
+    X(ENTY, ENTITY_FIELDS, ENTITY_FIELD_COUNT, HNGE, DIRECTOR_ONLY, BLOCK, ANY)
+
+#define SCENE_COMPONENT_ID(name, table, count, prior, writer, sample, range) SCENE_COMPONENT_##name,
+
+enum { SCENE_COMPONENT_LIST(SCENE_COMPONENT_ID) SCENE_COMPONENT_COUNT };
+
+#define SCENE_COMPONENT_RANGE(name, table, count, prior, writer, sample, range)                                        \
+    SCENE_FIELD_BASE_##name = SCENE_FIELD_END_##prior, SCENE_FIELD_END_##name = SCENE_FIELD_BASE_##name + count,
+
+enum { SCENE_FIELD_END_NONE = 0, SCENE_COMPONENT_LIST(SCENE_COMPONENT_RANGE) };
+
+typedef uint32_t scene_field_mask_t;
+
+_Static_assert(SCENE_FIELD_END_ENTY <= sizeof(scene_field_mask_t) * CHAR_BIT,
+               "scene animation fields fit in the claim mask");
+
+static inline scene_field_mask_t
+scene_field_bit(int component, int field) {
+#define SCENE_COMPONENT_BIT(name, table, count, prior, writer, sample, range)                                          \
+    case SCENE_COMPONENT_##name: return (scene_field_mask_t)(1U << (SCENE_FIELD_BASE_##name + field));
+    switch (component) {
+        SCENE_COMPONENT_LIST(SCENE_COMPONENT_BIT)
+        default: return 0;
+    }
+}
+
+int scene_component_index(uint32_t tag);
+bool scene_component_director_only(int component);
+bool scene_component_block(int component);
+
+typedef struct {
+    anim_blocks_t blocks;
+    scene_row_t entity;
+} scene_director_driver_t;
+
+typedef struct {
+    size_t clip_keys, time_keys;
+    uint16_t drivers, enabled_tracks, field_count;
+} scene_director_blocks_t;
+
+typedef struct {
+    anim_block_curve_t curve;
+    scene_row_t row;
+} scene_director_enabled_t;
+
 typedef struct {
     entity_t entity;
     const anim_tracks_t* tracks;
     anim_playhead_t clock;
     uint32_t applied_ms;
     bool dirty;
-    uint16_t field_first, field_count;
+    uint16_t field_first, field_count, driver_count, enabled_count;
+    scene_director_driver_t* drivers;
+    scene_director_enabled_t* enabled;
+    uint32_t* times_ms;
+    uint8_t* slots;
 } scene_director_t;
 
 /* Temporary component references let the binder address scene columns directly. */
@@ -149,12 +228,28 @@ typedef struct {
     int count;
 } scene_anim_targets_t;
 
-typedef uint16_t scene_field_mask_t;
+enum { SCENE_CLAIM_DRIVEN = SCENE_FLAG_MASK + 1U, SCENE_HINGE_TRANSFORM = SCENE_CLAIM_DRIVEN << 1 };
+
+_Static_assert(((SCENE_CLAIM_DRIVEN | SCENE_HINGE_TRANSFORM) & SCENE_FLAG_MASK) == 0,
+               "claim-only bits are disjoint from scene flags");
 
 typedef struct {
     const scene_asset_t* asset;
     scene_field_mask_t* writes;
+    uint16_t* protected_rows;
+    const uint8_t* flags;
 } scene_claims_t;
+
+typedef struct {
+    scene_constraint_inputs_t inputs;
+    vec3f_t own;
+} scene_position_constraint_t;
+
+typedef struct {
+    scene_constraint_inputs_t inputs;
+    quatf_t own;
+    quatf_t local_aim_inverse;
+} scene_aim_constraint_t;
 
 enum { SCENE_ANIM_TIER_NEAR, SCENE_ANIM_TIER_MID, SCENE_ANIM_TIER_FAR };
 
@@ -167,12 +262,13 @@ typedef struct {
     int* counts;
     uint8_t root;
     anim_wrap_t wrap;
-    float drawn_radius_px; /* last draw's size when due; cleared each step so undrawn scenes use the far tier */
-    uint32_t owed_ms;      /* skipped time is charged at the next pose, before playback controls change */
-    uint32_t phase;        /* stable slot spreads copies' poses across frames */
-    int interval;          /* zero selects the first tier without a hysteresis history */
-    int tier;              /* retained inside the boundary band to avoid rate flicker */
-    bool dirty, posed;
+    float drawn_radius_px;    /* last draw's size when due; cleared each step so undrawn scenes use the far tier */
+    uint32_t owed_ms;         /* skipped time is charged at the next pose, before playback controls change */
+    uint32_t phase;           /* stable slot spreads copies' poses across frames */
+    int interval;             /* zero selects the first tier without a hysteresis history */
+    int tier;                 /* retained inside the boundary band to avoid rate flicker */
+    uint16_t director_driver; /* One-based index within the owning director. */
+    bool dirty, posed, director_pose_pending;
 } scene_animator_t;
 
 typedef struct {
@@ -196,6 +292,13 @@ typedef struct {
     bool bound, starved;
     skin_light_mode_t light_mode;
 } scene_skinned_renderer_t;
+
+/* Poses the skin's model joints from `pose`, then its palette from them. */
+static inline void
+scene_skin_pose(scene_skinned_renderer_t* skin, const anim_skeleton_t* skeleton, const anim_pose_t* pose) {
+    anim_pose_model(skeleton, pose, skin->model);
+    r3d_skin_palette(&skin->skin, skin->model, skin->bind.position_scale, skin->palette);
+}
 
 /* A scene's root entity and its load request. It exists from the request
  * until its release, before the scene's columns do and after a failure. */
@@ -254,6 +357,8 @@ struct scene {
     bool light_table_dirty;
     sh_probes_t owned_probes;
     const sh_probes_t* probes;
+    bool settle_pending;
+    bool settle_warned; /* a read before the first step has been logged once */
     bool skins_pending; /* a bound skin may be ACTIVE without its buffers */
     int starved_count;  /* skins and renderers whose memory did not fit; root->failure says which */
     scene_field_mask_t* writes;
@@ -263,6 +368,9 @@ struct scene {
     const asset_pack_t* pack;
     transformf_t* locals;
     scene_animator_t* animators;
+    scene_position_constraint_t* positions;
+    scene_aim_constraint_t* aims;
+    scene_hinge_t* hinges;
     scene_director_t* directors;
     anim_bound_t* director_fields;
     size_t block_bytes;
@@ -344,9 +452,10 @@ scene_row_t scene_row_parent(const scene_t* scene, scene_row_t row); /* SCENE_RO
 transformf_t scene_row_local(const scene_root_t* root, scene_row_t row);
 void scene_row_set_local(scene_root_t* root, scene_row_t row, transformf_t local);
 transformf_t scene_row_world(const scene_root_t* root, scene_row_t row);
-void scene_row_set_world(scene_root_t* root, scene_row_t row, transformf_t world);
+transformf_t scene_row_parent_world(const scene_root_t* root, scene_row_t row);
 mat4f_t scene_row_world_matrix(const scene_root_t* root, scene_row_t row);
 uint8_t scene_row_flags(const scene_root_t* root, scene_row_t row);
+void scene_row_set_world(scene_root_t* root, scene_row_t row, transformf_t world);
 void scene_row_set_enabled(scene_root_t* root, scene_row_t row, bool enabled);
 
 /* Numbers the entities with children and allocates their worlds; false when it could not. */
@@ -375,23 +484,54 @@ void scene_animation_checkpoint_capture(checkpoint_t* saved, scene_t* scene);
 void scene_animation_release(scene_t* scene);
 scene_anim_targets_t scene_anim_targets(const scene_asset_t* asset, const scene_t* scene, size_t prefix_bytes);
 bool scene_field_claim(scene_claims_t* claims, scene_row_t entity, scene_field_mask_t field);
+scene_failure_t scene_constraint_claim(scene_claims_t* claims);
+void scene_constraint_open(scene_t* scene);
+void scene_constraint_step(scene_t* scene, bool applied);
+bool scene_constraint_cut(scene_t* scene, const scene_director_t* director);
+/* Steps constraints and hinges, and consumes a fresh load's pending settle. */
+void scene_drivers_settle(scene_t* scene, bool applied);
+/* A mutator that reposes without stepping the drivers calls this first, so a fresh load is placed. */
+void scene_drivers_settle_pending(scene_t* scene);
+scene_failure_t scene_hinge_claim(scene_claims_t* claims);
+scene_failure_t scene_hinge_conflict(const scene_asset_t* asset, scene_row_t owner);
+void scene_hinge_open(scene_t* scene);
+void scene_hinge_step(scene_t* scene, bool applied);
+
+static inline bool
+scene_constraint_covers(const scene_claims_t* claims, scene_row_t row, int component) {
+    const uint16_t flags = claims->protected_rows != NULL ? claims->protected_rows[row]
+                           : claims->flags != NULL        ? claims->flags[row]
+                                                          : 0;
+    return component == SCENE_COMPONENT_TRANSFORM && (flags & SCENE_FLAG_PROTECTED_TRANSFORM) != 0;
+}
+
+static inline scene_row_t
+scene_asset_parent(const scene_asset_t* asset, scene_row_t row) {
+    const uint16_t parent = asset->parents[row];
+    return parent == SCENE_ASSET_PARENT_ROOT ? SCENE_ROW_NONE : parent;
+}
+
 scene_failure_t scene_animation_claim_clip(scene_claims_t* claims, const scene_anim_targets_t* targets,
                                            const anim_tracks_t* tracks, const char* clip, int self,
                                            scene_field_mask_t* owned, const scene_asset_director_t* director);
+scene_row_t scene_animation_placement_row(const scene_t* scene, const anim_bound_t* field);
 void scene_animation_apply_fields(scene_t* scene, const anim_bound_t* fields, int count,
                                   const anim_playhead_t* playhead, const anim_clip_t* clip);
-asset_status_t scene_animator_read_clip(const asset_pack_t* pack, const char* id, uint8_t root, anim_tracks_t* out);
+asset_status_t scene_animator_read_clip(const asset_pack_t* pack, const char* id, uint8_t root, anim_tracks_t* out,
+                                        anim_binding_t* rejected);
 bool scene_animator_set_clips(scene_t* scene, scene_row_t row, const char* skeleton_id, const char* const* ids,
                               int count, bool replace, scene_failure_t* why);
 scene_row_t scene_director_target(const scene_asset_t* asset, const scene_asset_director_t* director, const char* path);
+scene_failure_t scene_director_check_blocks(const scene_asset_t* asset, const scene_asset_director_t* director,
+                                            const anim_tracks_t* tracks, scene_director_blocks_t* blocks);
 scene_failure_t scene_director_bind(scene_t* scene);
-void scene_director_step(scene_t* scene, uint32_t dt_ms);
+bool scene_director_step(scene_t* scene, uint32_t dt_ms);
 /* An animator or light now exists on `entity`: adds it to `staged` once. A
  * skin needs its entity's skeleton animator, so its entity is staged already. */
 void scene_stage_add(scene_t* scene, scene_row_t entity);
-/* Settles the skins' buffers, then advances and skins. */
+/* Advances the timeline, settles skins, and poses the scene. */
 void scene_animation_step(scene_t* scene, uint32_t dt_ms);
-/* The same without settling: a seek re-poses what is shown and takes no buffers. */
+/* Updates poses and lighting after the timeline and skin activation settle. */
 void scene_animation_repose(scene_t* scene, uint32_t dt_ms);
 
 /* Whether `a` picks its pose tier, and so needs its drawn size, at the next
@@ -399,6 +539,11 @@ void scene_animation_repose(scene_t* scene, uint32_t dt_ms);
 static inline bool
 scene_animator_due(const scene_t* scene, const scene_animator_t* a) {
     return a->interval == 0 || (scene->animation_frame + a->phase) % (uint32_t)a->interval == 0;
+}
+
+static inline bool
+scene_animator_directed(const scene_animator_t* a) {
+    return a->director_driver != 0;
 }
 
 /* Whether `a` plays property clips: clips rooted at the scene, which write fields. */
@@ -441,8 +586,8 @@ void scene_skin_range(scene_t* scene, int first, int count);
 void scene_skin_contacts_find(scene_t* scene, scene_row_t entity);
 void scene_skin_mask_refresh(scene_t* scene, const scene_renderer_t* renderer);
 
+scene_failure_t scene_binding_failure(asset_status_t status, const anim_binding_t* binding);
 scene_failure_t scene_failure_make(scene_status_t status, asset_status_t asset, const char* what);
-scene_failure_t scene_failure_field(scene_status_t status, asset_status_t asset, const char* name, const char* field);
 /* Entity `entity`'s memory for `doing` did not fit when it became ACTIVE: it
  * is not drawn, and scene_failure() names it, until scene_unstarve() as it
  * stops being ACTIVE. */
