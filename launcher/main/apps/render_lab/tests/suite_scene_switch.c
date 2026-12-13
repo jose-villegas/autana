@@ -75,6 +75,16 @@ show_scene(const char* key) {
     TEST_ASSERT_EQUAL_STRING(key, render_lab.start_key);
 }
 
+/* The capybara-in-Sponza demo's runner casts its silhouette, not a blob. */
+static void
+test_capybara_sponza_runner_casts_its_silhouette(void) {
+    fixture();
+    show_scene("capybara-sponza");
+    const entity_t runner = lab_current(&render_lab)->path().entity;
+    TEST_ASSERT_FALSE(handle_is_none(runner));
+    TEST_ASSERT_EQUAL_INT(SCENE_CONTACT_SILHOUETTE, scene_contact_get(runner).shape);
+}
+
 /* Every scene, lap after lap: a switch gives back all the leaving scene took
  * from the app arena, its frame scratch included, so each lap ends with the
  * arena where the first ended, and leaving puts it back where entering found it. */
@@ -142,6 +152,7 @@ test_dynamic_resolution_toggle_follows_the_showing_scene(void) {
 #ifdef DEVICE_BUILD
 void
 run_render_lab_scene_switch_suite(void) {
+    RUN_TEST(test_capybara_sponza_runner_casts_its_silhouette);
     RUN_TEST(test_console_scene_requests_survive_expanded_frames);
     RUN_TEST(test_scene_switches_keep_the_arena_flat);
 #if TUNE_ENABLED

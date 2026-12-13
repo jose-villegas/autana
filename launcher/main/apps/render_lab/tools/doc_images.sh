@@ -128,8 +128,8 @@ run "$PYTHON" launcher/tools/docs/figures.py gif "$W/capybara-sponza-motion.avi"
     --fps "1000/$CAPYBARA_SPONZA_DT"
 
 # One still of the same run, early enough that the capybara is close and its
-# contact blob shows on the floor.
+# contact blob shows on the floor: the demo casts a silhouette, so ask for the blob.
 CAPYBARA_SPONZA_BLOB_FRAMES=30
 run "$W/render_lab_render" --quarter 1 --no-hud --scene capybara-sponza --frames "$CAPYBARA_SPONZA_BLOB_FRAMES" \
-    -o "$W/capybara-sponza-blob.bmp" 2> "$W/capybara-sponza-blob.log"
+    --contact-shape blob -o "$W/capybara-sponza-blob.bmp" 2> "$W/capybara-sponza-blob.log"
 run "$PYTHON" launcher/tools/docs/figures.py png "$W/capybara-sponza-blob.bmp" "$RENDER_OUT/contact-blob-atrium.png"

@@ -270,7 +270,7 @@ load_capybara(runner_t* runner) {
         fail("no capybara subject");
         return false;
     }
-    const scene_contact_t contact = {RUN_FLOOR_Y, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, false};
+    const scene_contact_t contact = {RUN_FLOOR_Y, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_SILHOUETTE, false};
     scene_set_contact(runner->entity, &contact);
     scene_set_probes(runner->root, scene_probes(sponza));
     runner->applied = (gait_pick_t){-1, 1.0F};
