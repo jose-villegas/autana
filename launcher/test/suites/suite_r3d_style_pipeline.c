@@ -207,8 +207,8 @@ test_clipped_and_mixed_clusters_keep_the_target_style(void) {
     static const uint8_t colors[6][3] = {{255, 0, 0},  {0, 255, 0},    {0, 0, 255},
                                          {32, 80, 96}, {128, 112, 48}, {224, 160, 144}};
     static const uint16_t triangles[2][3] = {{0, 1, 2}, {3, 4, 5}};
-    const r3d_lit_cluster_t cluster = {.vertex_count = 6, .triangle_count = 2, .double_sided = true};
-    const r3d_lit_mesh_t mesh = {
+    static const r3d_lit_cluster_t cluster = {.vertex_count = 6, .triangle_count = 2, .double_sided = true};
+    static const r3d_lit_mesh_t mesh = {
         .positions = positions, .colors = colors, .triangles = triangles, .clusters = &cluster};
     const r3d_lens_t lens = {.m = mat4f_identity(),
                              .project = {1.0F, -1.0F, 0.0F, 0.0F, 1.0F},

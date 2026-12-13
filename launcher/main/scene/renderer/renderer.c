@@ -89,6 +89,8 @@ renderer_reserve_lod(entity_t entity, size_t words) {
     return true;
 }
 
+static bool tint_row(scene_renderer_t* r);
+
 bool
 renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
     scene_t* scene;
@@ -118,6 +120,10 @@ renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
     r->resident_arrays = SCENE_RESIDENT_ALL; /* the caller's arrays, drawn where they are */
     if (!given) {
         r->mesh.texturing = cuts ? &block->texturing : NULL;
+    }
+    /* Out of memory, its triangles draw their materials untinted. */
+    if (cuts) {
+        (void)tint_row(r);
     }
     scene_renderer_bound(r);
     /* Another mesh's groups are not these bits': start it at its finest. */
@@ -240,19 +246,27 @@ copy_texels(r3d_mesh_textures_t* block) {
     return true;
 }
 
-/* Lights `block`'s materials in `mesh`'s hues (r3d_texture_tint.h), after
- * copy_texels(), as the tinted copies share the materials' texels. */
+static void*
+take_tints(size_t bytes) {
+    return scene_allocate(bytes, MEMORY_APP);
+}
+
+/* Where a scene's tints and tint rows live: the app's visit. */
+static const r3d_texture_tint_heap_t TINT_HEAP = {take_tints, memory_free};
+
+/* Gives renderer `r`'s mesh a tint row over its textures' tints, taken
+ * from the colours it draws now, as a mesh swap may bring others. A
+ * renderer holding more than one colour set draws copies in other light,
+ * which one row cannot follow: its triangles draw their materials. */
 static bool
-tint_texturing(r3d_mesh_textures_t* block, const r3d_lit_mesh_t* mesh) {
-    const size_t bytes = r3d_texture_tint_bytes(&block->texturing, mesh);
-    if (bytes == 0) {
-        return true;
-    }
-    block->tints = scene_allocate(bytes, MEMORY_APP);
-    if (block->tints == NULL) {
+tint_row(scene_renderer_t* r) {
+    memory_free(r->tint_row);
+    r->tint_row = NULL;
+    r->mesh.triangle_tint = NULL;
+    if (r->colour_sets == 1 && !r3d_texture_tint_row(&r->texturing->texturing, &r->mesh, TINT_HEAP, &r->tint_row)) {
         return false;
     }
-    r3d_texture_tint(&block->texturing, mesh, block->tints);
+    r->mesh.triangle_tint = r->tint_row;
     return true;
 }
 
@@ -293,7 +307,8 @@ open_texturing(scene_t* scene, int i, scene_failure_t* why) {
         return scene_report(why, SCENE_ERR_MEMORY, ASSET_OK, mesh_id);
     }
     status = r3d_mesh_textures_open(&uvs, scene->pack, mesh_id, &r->mesh, block);
-    if (status != ASSET_OK || !copy_texels(block) || !tint_texturing(block, &r->mesh)) {
+    /* After copy_texels(): the tints share the materials' texels. */
+    if (status != ASSET_OK || !copy_texels(block) || !r3d_mesh_textures_tint(block, &r->mesh, TINT_HEAP)) {
         memory_free(block->tints);
         memory_free(block->texels);
         memory_free(block);
@@ -326,6 +341,10 @@ renderer_set_textured(entity_t entity, bool on, scene_failure_t* why) {
     }
     /* Textures are lit by vertex colours: a flat-shaded mesh draws plain. */
     r->mesh.texturing = on && r->mesh.face_colors == NULL ? &block->texturing : NULL;
+    if (r->mesh.texturing != NULL && !tint_row(r)) {
+        r->mesh.texturing = NULL;
+        return scene_report(why, SCENE_ERR_MEMORY, ASSET_OK, mesh_id);
+    }
     r->changed = true;
     return scene_report(why, SCENE_OK, ASSET_OK, mesh_id);
 }
@@ -373,6 +392,9 @@ scene_renderer_open_cuts(scene_t* scene) {
             return why;
         }
         r->mesh.texturing = &r->texturing->texturing;
+        if (!tint_row(r)) {
+            return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, mesh_id);
+        }
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
@@ -380,6 +402,9 @@ scene_renderer_open_cuts(scene_t* scene) {
 void
 scene_renderer_texturing_free(scene_renderer_t* r) {
     r3d_mesh_textures_t* block = r->texturing;
+    memory_free(r->tint_row);
+    r->tint_row = NULL;
+    r->mesh.triangle_tint = NULL;
     if (r->texturing_owner) {
         memory_free(block->tints);
         memory_free(block->texels);

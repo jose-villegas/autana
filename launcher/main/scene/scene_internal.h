@@ -103,6 +103,7 @@ typedef struct {
     r3d_mesh_textures_t* texturing; /* its pack mesh's textures once opened, at load when they cut, or NULL */
     bool far_only;                  /* its view is drawn through another renderer's batch */
     bool texturing_owner;           /* the renderer that opened them: the scene holds one block per mesh id */
+    uint8_t* tint_row;              /* its mesh's triangle_tint, from its own colours, or NULL */
     /* Its static arrays are copied into PSRAM when it is first ACTIVE
      * (scene_mesh_take()); a renderer never shown takes none. */
     uint8_t resident_arrays; /* a bit per array it draws from a copy; SCENE_RESIDENT_ALL: nothing left to copy */

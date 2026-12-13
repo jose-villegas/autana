@@ -8,17 +8,12 @@
 #include "math/scalar/mathi.h"
 #include "render/r3d_span_internal.h"
 
-static int
-luma(int r, int g, int b) {
-    return ((R3D_TEXTURE_LUMA_R * r) + (R3D_TEXTURE_LUMA_G * g) + (R3D_TEXTURE_LUMA_B * b)) >> R3D_TEXTURE_LUMA_SHIFT;
-}
-
 /* Level l lights colour i as a vertex colour of the tint's hue and
  * luminance l * 255 / (LEVELS - 1) would: the tint, scaled to that
  * luminance, times the pattern. */
 static void
 build_colormap(r3d_texture_t* t, const uint8_t* palette, const uint8_t tint[3]) {
-    const int tint_luma = mathi_max(luma(tint[0], tint[1], tint[2]), 1);
+    const int tint_luma = mathi_max(r3d_texture_luma(tint[0], tint[1], tint[2]), 1);
     for (int l = 0; l < R3D_TEXTURE_LIGHT_LEVELS; l++) {
         for (int i = 0; i < r3d_texture_colours(t->format); i++) {
             int32_t channel[3];

@@ -1,50 +1,41 @@
 #include "render/texture/r3d_texture_tint.h"
 
-#include <stdbool.h>
-#include <stdint.h>
 #include <string.h>
 
 #include "math/scalar/mathi.h"
 
-/* Rounds of k-means after the seeds: enough for a few dozen groups' worth of
- * hues to settle; more moves no triangle a JND. */
+/* Rounds of k-means after the seeds: more moves no triangle a JND. */
 #define TINT_ROUNDS 8
 /* A chromaticity channel is the channel over the luminance, 1.0 at
  * 1 << CHROMA_FRAC. */
 #define CHROMA_FRAC 8
+/* Groups whose every chromaticity channel is this close merge: under an
+ * RGB565 red or blue step (1/32), so the copies would draw alike. */
+#define TINT_MERGE  4
 #define CORNERS     3
 #define CHANNELS    3
-#define LUMA_SHIFT  8
-#define LUMA_R      77
-#define LUMA_G      150
-#define LUMA_B      29
 
-/* What r3d_texture_tint() lays out in its block, in this order. */
+/* The grouping's scratch, given back once the tints are made. */
 typedef struct {
-    r3d_texture_t* tinted; /* every material's tints, material by material */
     int32_t (*centre)[CHANNELS];
-    int64_t (*sum)[CHANNELS + 1]; /* the channels' sums, then the triangles summed */
+    int32_t (*sum)[CHANNELS + 1]; /* the channels' sums, then the triangles summed */
     int32_t* bright;              /* each material's triangles that take a tint */
-    int32_t* seen;                /* each material's ones passed while seeding */
-    uint16_t* first;              /* each material's first tint in `tinted` */
-    uint8_t* tint;                /* each triangle's: 0 its material, else 1 + its tint */
-    size_t bytes;
-} layout_t;
+    int32_t* seen;                /* each material's passed while seeding */
+    uint16_t* first;              /* each material's first group; material_count + 1 */
+    bool* kept;                   /* each group's: made into a tint */
+} groups_t;
 
-static bool
-tints_material(const r3d_texture_t* material) {
-    return material->format == R3D_TEXTURE_INDEX4 && material->palette != NULL;
-}
-
-/* Triangle `tri` of cluster `c`'s material when it may take a tint, else -1. */
+/* Triangle `tri` of cluster `c`'s material, or -1 when it draws plain. */
 static int
 material_of(const r3d_mesh_texturing_t* t, int c, int tri) {
     const unsigned code = r3d_texture_triangle_code(t, tri);
-    if (code == R3D_TEXTURE_PLAIN) {
-        return -1;
-    }
-    const int m = t->cluster_material[c][code - 1U];
-    return tints_material(&t->materials[m]) ? m : -1;
+    return code == R3D_TEXTURE_PLAIN ? -1 : t->cluster_material[c][code - 1U];
+}
+
+/* Whether material `m` can take tints. */
+static bool
+tints_material(const r3d_mesh_texturing_t* t, int m) {
+    return m >= 0 && t->materials[m].format == R3D_TEXTURE_INDEX4 && t->materials[m].palette != NULL;
 }
 
 /* Triangle `tri`'s mean vertex colour as chromaticity, in `out`; false when
@@ -58,7 +49,7 @@ chroma_of(const r3d_lit_mesh_t* mesh, int tri, int32_t out[CHANNELS]) {
             s[k] += v[k];
         }
     }
-    const int32_t luma = ((LUMA_R * s[0]) + (LUMA_G * s[1]) + (LUMA_B * s[2])) >> LUMA_SHIFT;
+    const int32_t luma = r3d_texture_luma(s[0], s[1], s[2]);
     if (s[0] + s[1] + s[2] < CORNERS * R3D_TEXTURE_TINT_DARK || luma == 0) {
         return false;
     }
@@ -68,165 +59,269 @@ chroma_of(const r3d_lit_mesh_t* mesh, int tri, int32_t out[CHANNELS]) {
     return true;
 }
 
-/* Material `m`'s triangles that take a tint. */
 static int32_t
-bright_in(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, int m) {
-    int32_t n = 0;
-    int32_t chroma[CHANNELS];
-    for (int c = 0; c < mesh->cluster_count; c++) {
-        const r3d_lit_cluster_t* cluster = &mesh->clusters[c];
-        for (int tri = cluster->triangle_first; tri < cluster->triangle_first + cluster->triangle_count; tri++) {
-            n += material_of(t, c, tri) == m && chroma_of(mesh, tri, chroma);
+distance(const int32_t a[CHANNELS], const int32_t b[CHANNELS]) {
+    int32_t d = 0;
+    for (int i = 0; i < CHANNELS; i++) {
+        d += (a[i] - b[i]) * (a[i] - b[i]);
+    }
+    return d;
+}
+
+/* The group of `first`..`last` (exclusive) whose centre is nearest `chroma`. */
+static int
+nearest(const int32_t (*centre)[CHANNELS], int first, int last, const int32_t chroma[CHANNELS]) {
+    int best = first;
+    for (int k = first + 1; k < last; k++) {
+        if (distance(centre[k], chroma) < distance(centre[best], chroma)) {
+            best = k;
         }
     }
-    return n;
+    return best;
 }
 
-/* A material's tints: one a triangle, at most R3D_TEXTURE_TINTS. */
-static int
-tints_of(int32_t bright) {
-    return mathi_min((int)bright, R3D_TEXTURE_TINTS);
-}
+typedef void (*visit_fn)(void* context, int tri, int m, const int32_t chroma[CHANNELS]);
 
-/* The block's parts for `tints` tints over `t`'s materials and `mesh`'s
- * triangles, at `block` (NULL to size it). */
-static layout_t
-layout_of(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, int tints, uint8_t* block) {
-    layout_t l;
-    size_t at = 0;
-    l.tinted = (r3d_texture_t*)(void*)(block + at);
-    at += (size_t)tints * sizeof *l.tinted;
-    l.centre = (int32_t (*)[CHANNELS])(void*)(block + at);
-    at += (size_t)tints * sizeof *l.centre;
-    at = (at + _Alignof(int64_t) - 1U) & ~(size_t)(_Alignof(int64_t) - 1U);
-    l.sum = (int64_t (*)[CHANNELS + 1])(void*)(block + at);
-    at += (size_t)tints * sizeof *l.sum;
-    l.bright = (int32_t*)(void*)(block + at);
-    at += (size_t)t->material_count * sizeof *l.bright;
-    l.seen = (int32_t*)(void*)(block + at);
-    at += (size_t)t->material_count * sizeof *l.seen;
-    l.first = (uint16_t*)(void*)(block + at);
-    at += (size_t)t->material_count * sizeof *l.first;
-    l.tint = block + at;
-    at += (size_t)mesh->triangle_count;
-    l.bytes = at;
-    return l;
-}
-
-static int
-tint_count(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh) {
-    int tints = 0;
-    for (int m = 0; m < t->material_count; m++) {
-        if (tints_material(&t->materials[m])) {
-            tints += tints_of(bright_in(t, mesh, m));
-        }
-    }
-    return tints;
-}
-
-size_t
-r3d_texture_tint_bytes(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh) {
-    if (mesh->colors == NULL) {
-        return 0;
-    }
-    const int tints = tint_count(texturing, mesh);
-    return tints == 0 ? 0 : layout_of(texturing, mesh, tints, NULL).bytes;
-}
-
-/* Seeds each material's tints with its bright triangles spread evenly
- * through their order. */
+/* Calls `visit` with each of `mesh`'s lit triangles on a material that can
+ * take tints, its material and its chromaticity. */
 static void
-seed(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, const layout_t* l) {
-    int32_t chroma[CHANNELS];
+for_each_lit(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, visit_fn visit, void* context) {
     for (int c = 0; c < mesh->cluster_count; c++) {
         const r3d_lit_cluster_t* cluster = &mesh->clusters[c];
         for (int tri = cluster->triangle_first; tri < cluster->triangle_first + cluster->triangle_count; tri++) {
             const int m = material_of(t, c, tri);
-            if (m < 0 || !chroma_of(mesh, tri, chroma)) {
-                continue;
+            int32_t chroma[CHANNELS];
+            if (tints_material(t, m) && chroma_of(mesh, tri, chroma)) {
+                visit(context, tri, m, chroma);
             }
-            const int tints = tints_of(l->bright[m]);
-            for (int k = 0; k < tints; k++) {
-                if (l->seen[m] == (int32_t)(((int64_t)k * l->bright[m]) / tints)) {
-                    memcpy(l->centre[l->first[m] + k], chroma, sizeof chroma);
-                }
-            }
-            l->seen[m]++;
         }
     }
 }
 
-/* Gives each triangle its nearest tint and sums each tint's triangles. */
+/* Gives each lit triangle its nearest group and sums each group's. */
 static void
-assign(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, const layout_t* l, int tints) {
-    memset(l->sum, 0, (size_t)tints * sizeof *l->sum);
-    int32_t chroma[CHANNELS];
-    for (int c = 0; c < mesh->cluster_count; c++) {
-        const r3d_lit_cluster_t* cluster = &mesh->clusters[c];
-        for (int tri = cluster->triangle_first; tri < cluster->triangle_first + cluster->triangle_count; tri++) {
-            const int m = material_of(t, c, tri);
-            l->tint[tri] = 0;
-            if (m < 0 || !chroma_of(mesh, tri, chroma)) {
-                continue;
-            }
-            int best = 0;
-            int32_t best_d = INT32_MAX;
-            for (int k = 0; k < tints_of(l->bright[m]); k++) {
-                const int32_t* at = l->centre[l->first[m] + k];
-                int32_t d = 0;
-                for (int i = 0; i < CHANNELS; i++) {
-                    d += (chroma[i] - at[i]) * (chroma[i] - at[i]);
-                }
-                if (d < best_d) {
-                    best_d = d;
-                    best = k;
-                }
-            }
-            l->tint[tri] = (uint8_t)(best + 1);
-            int64_t* s = l->sum[l->first[m] + best];
-            for (int i = 0; i < CHANNELS; i++) {
-                s[i] += chroma[i];
-            }
-            s[CHANNELS]++;
-        }
+sum_nearest(void* context, int tri, int m, const int32_t chroma[CHANNELS]) {
+    (void)tri;
+    const groups_t* g = context;
+    const int k = nearest(g->centre, g->first[m], g->first[m + 1], chroma);
+    for (int i = 0; i < CHANNELS; i++) {
+        g->sum[k][i] += chroma[i];
     }
+    g->sum[k][CHANNELS]++;
 }
 
-void
-r3d_texture_tint(r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh, void* block) {
-    const int tints = tint_count(texturing, mesh);
-    const layout_t l = layout_of(texturing, mesh, tints, block);
-    int at = 0;
-    for (int m = 0; m < texturing->material_count; m++) {
-        l.bright[m] = tints_material(&texturing->materials[m]) ? bright_in(texturing, mesh, m) : 0;
-        l.seen[m] = 0;
-        l.first[m] = (uint16_t)at;
-        at += tints_of(l.bright[m]);
+static void
+assign(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, groups_t* g) {
+    memset(g->sum, 0, (size_t)g->first[t->material_count] * sizeof *g->sum);
+    for_each_lit(t, mesh, sum_nearest, g);
+}
+
+/* Groups `mesh`'s lit triangles material by material in `g`: seeded with
+ * triangles spread evenly through their order, then k-means. */
+static void
+seed(void* context, int tri, int m, const int32_t chroma[CHANNELS]) {
+    (void)tri;
+    const groups_t* g = context;
+    const int groups = g->first[m + 1] - g->first[m];
+    for (int k = 0; k < groups; k++) {
+        if (g->seen[m] == (int32_t)(((int64_t)k * g->bright[m]) / groups)) {
+            memcpy(g->centre[g->first[m] + k], chroma, sizeof(int32_t[CHANNELS]));
+        }
     }
-    seed(texturing, mesh, &l);
+    g->seen[m]++;
+}
+
+static void
+group(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, groups_t* g) {
+    for_each_lit(t, mesh, seed, g);
     for (int round = 0; round < TINT_ROUNDS; round++) {
-        assign(texturing, mesh, &l, tints);
-        for (int k = 0; k < tints; k++) {
-            if (l.sum[k][CHANNELS] > 0) {
-                for (int i = 0; i < CHANNELS; i++) {
-                    l.centre[k][i] = (int32_t)(l.sum[k][i] / l.sum[k][CHANNELS]);
-                }
+        assign(t, mesh, g);
+        for (int k = 0; k < g->first[t->material_count]; k++) {
+            for (int i = 0; g->sum[k][CHANNELS] > 0 && i < CHANNELS; i++) {
+                g->centre[k][i] = g->sum[k][i] / g->sum[k][CHANNELS];
             }
         }
     }
-    assign(texturing, mesh, &l, tints);
-    for (int m = 0; m < texturing->material_count; m++) {
-        for (int k = 0; k < tints_of(l.bright[m]); k++) {
-            r3d_texture_t* copy = &l.tinted[l.first[m] + k];
-            *copy = texturing->materials[m];
-            const int32_t* c = l.centre[l.first[m] + k];
-            const int32_t top = mathi_max(mathi_max(c[0], c[1]), mathi_max(c[2], 1));
-            const uint8_t hue[CHANNELS] = {(uint8_t)((c[0] * UINT8_MAX) / top), (uint8_t)((c[1] * UINT8_MAX) / top),
-                                           (uint8_t)((c[2] * UINT8_MAX) / top)};
-            r3d_texture_light(copy, hue);
+    assign(t, mesh, g);
+}
+
+/* Keeps each group that holds a triangle and is not within TINT_MERGE of a
+ * kept one of its material; the count kept. */
+static int
+keep(const r3d_mesh_texturing_t* t, const groups_t* g) {
+    int kept = 0;
+    for (int m = 0; m < t->material_count; m++) {
+        for (int k = g->first[m]; k < g->first[m + 1]; k++) {
+            g->kept[k] = g->sum[k][CHANNELS] > 0;
+            for (int j = g->first[m]; g->kept[k] && j < k; j++) {
+                bool near = g->kept[j];
+                for (int i = 0; near && i < CHANNELS; i++) {
+                    near = mathi_abs(g->centre[k][i] - g->centre[j][i]) <= TINT_MERGE;
+                }
+                g->kept[k] = !near;
+            }
+            kept += g->kept[k];
         }
     }
-    texturing->tinted = l.tinted;
-    texturing->tint_first = l.first;
-    texturing->triangle_tint = l.tint;
+    return kept;
+}
+
+/* The grouping's scratch for `groups` groups over `materials` materials. */
+static size_t
+scratch_bytes(int materials, int groups) {
+    return ((size_t)groups * (sizeof(int32_t[CHANNELS]) + sizeof(int32_t[CHANNELS + 1]) + sizeof(bool)))
+           + ((size_t)materials * 2U * sizeof(int32_t)) + ((size_t)(materials + 1) * sizeof(uint16_t));
+}
+
+static groups_t
+scratch_at(uint8_t* at, int materials, int groups) {
+    groups_t g;
+    g.centre = (int32_t (*)[CHANNELS])(void*)at;
+    at += (size_t)groups * sizeof *g.centre;
+    g.sum = (int32_t (*)[CHANNELS + 1])(void*)at;
+    at += (size_t)groups * sizeof *g.sum;
+    g.bright = (int32_t*)(void*)at;
+    at += (size_t)materials * sizeof *g.bright;
+    g.seen = (int32_t*)(void*)at;
+    at += (size_t)materials * sizeof *g.seen;
+    g.first = (uint16_t*)(void*)at;
+    at += (size_t)(materials + 1) * sizeof *g.first;
+    g.kept = (bool*)(void*)at;
+    return g;
+}
+
+/* Lit triangles each material holds, in `bright`; their sum. */
+static void
+count(void* context, int tri, int m, const int32_t chroma[CHANNELS]) {
+    (void)tri;
+    (void)chroma;
+    ((int32_t*)context)[m]++;
+}
+
+static int32_t
+count_bright(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, int32_t* bright) {
+    memset(bright, 0, (size_t)t->material_count * sizeof *bright);
+    for_each_lit(t, mesh, count, bright);
+    int32_t all = 0;
+    for (int m = 0; m < t->material_count; m++) {
+        all += bright[m];
+    }
+    return all;
+}
+
+/* The tints' block: its header, the copies, their chromaticities, then
+ * each material's first. */
+static size_t
+tints_bytes(int materials, int tints) {
+    const size_t head = mathi_size_ceil(sizeof(r3d_texture_tints_t), _Alignof(r3d_texture_t));
+    return head + ((size_t)tints * (sizeof(r3d_texture_t) + sizeof(int16_t[CHANNELS])))
+           + ((size_t)(materials + 1) * sizeof(uint16_t));
+}
+
+/* Makes the kept groups of `g` into tints in `block`. */
+static r3d_texture_tints_t*
+make_tints(const r3d_mesh_texturing_t* t, const groups_t* g, int tints, uint8_t* block) {
+    r3d_texture_tints_t* out = (r3d_texture_tints_t*)(void*)block;
+    uint8_t* at = block + mathi_size_ceil(sizeof *out, _Alignof(r3d_texture_t));
+    r3d_texture_t* tinted = (r3d_texture_t*)(void*)at;
+    at += (size_t)tints * sizeof *tinted;
+    int16_t (*chroma)[CHANNELS] = (int16_t (*)[CHANNELS])(void*)at;
+    at += (size_t)tints * sizeof *chroma;
+    uint16_t* first = (uint16_t*)(void*)at;
+    int n = 0;
+    for (int m = 0; m < t->material_count; m++) {
+        first[m] = (uint16_t)n;
+        for (int k = g->first[m]; k < g->first[m + 1]; k++) {
+            if (!g->kept[k]) {
+                continue;
+            }
+            const int32_t* c = g->centre[k];
+            const int32_t top = mathi_max(mathi_max(c[0], c[1]), mathi_max(c[2], 1));
+            uint8_t hue[CHANNELS];
+            for (int i = 0; i < CHANNELS; i++) {
+                hue[i] = (uint8_t)((c[i] * UINT8_MAX) / top);
+                chroma[n][i] = (int16_t)c[i];
+            }
+            tinted[n] = t->materials[m];
+            r3d_texture_light(&tinted[n], hue);
+            n++;
+        }
+    }
+    first[t->material_count] = (uint16_t)n;
+    *out = (r3d_texture_tints_t){.tinted = tinted, .chroma = chroma, .first = first};
+    return out;
+}
+
+bool
+r3d_mesh_textures_tint(r3d_mesh_textures_t* block, const r3d_lit_mesh_t* mesh, r3d_texture_tint_heap_t heap) {
+    r3d_mesh_texturing_t* t = &block->texturing;
+    t->tints = NULL;
+    block->tints = NULL;
+    const int materials = t->material_count;
+    if (mesh->colors == NULL || materials > (UINT16_MAX / R3D_TEXTURE_TINTS) - 1) {
+        return true;
+    }
+    uint8_t* scratch = heap.take(scratch_bytes(materials, materials * R3D_TEXTURE_TINTS));
+    if (scratch == NULL) {
+        return false;
+    }
+    groups_t g = scratch_at(scratch, materials, materials * R3D_TEXTURE_TINTS);
+    if (count_bright(t, mesh, g.bright) == 0) {
+        heap.give(scratch);
+        return true;
+    }
+    int groups = 0;
+    for (int m = 0; m < materials; m++) {
+        g.first[m] = (uint16_t)groups;
+        g.seen[m] = 0;
+        groups += mathi_min((int)g.bright[m], R3D_TEXTURE_TINTS);
+    }
+    g.first[materials] = (uint16_t)groups;
+    group(t, mesh, &g);
+    const int tints = keep(t, &g);
+    block->tints = heap.take(tints_bytes(materials, tints));
+    if (block->tints != NULL) {
+        t->tints = make_tints(t, &g, tints, block->tints);
+    }
+    heap.give(scratch);
+    return block->tints != NULL;
+}
+
+typedef struct {
+    const r3d_texture_tints_t* tints;
+    uint8_t* row;
+} row_t;
+
+/* Gives triangle `tri` its nearest tint of its material's, if it has any. */
+static void
+pick(void* context, int tri, int m, const int32_t chroma[CHANNELS]) {
+    const row_t* r = context;
+    int32_t best_d = INT32_MAX;
+    for (int k = r->tints->first[m]; k < r->tints->first[m + 1]; k++) {
+        const int32_t centre[CHANNELS] = {r->tints->chroma[k][0], r->tints->chroma[k][1], r->tints->chroma[k][2]};
+        const int32_t d = distance(centre, chroma);
+        if (d < best_d) {
+            best_d = d;
+            r->row[tri] = (uint8_t)(1 + k - r->tints->first[m]);
+        }
+    }
+}
+
+bool
+r3d_texture_tint_row(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh, r3d_texture_tint_heap_t heap,
+                     uint8_t** row) {
+    *row = NULL;
+    const r3d_texture_tints_t* tints = texturing->tints;
+    if (tints == NULL || mesh->colors == NULL) {
+        return true;
+    }
+    uint8_t* out = heap.take((size_t)mesh->triangle_count);
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, (size_t)mesh->triangle_count);
+    row_t r = {tints, out};
+    for_each_lit(texturing, mesh, pick, &r);
+    *row = out;
+    return true;
 }

@@ -157,13 +157,18 @@ typedef struct r3d_mesh_texturing {
     int material_count;
     /* The counts of the mesh it was made for, and of its UVs. */
     uint32_t vertex_count, cluster_count, triangle_count, uv_count;
-    /* Each material lit in its triangles' hues (r3d_texture_tint.h): material
-     * m's tints from tinted[tint_first[m]], and each triangle's, 0 for its
-     * material, else 1 + its tint. NULL: every triangle draws its material. */
-    const r3d_texture_t* tinted;
-    const uint16_t* tint_first;
-    const uint8_t* triangle_tint;
+    /* Its materials lit in the mesh's hues (r3d_texture_tint.h), or NULL. */
+    const struct r3d_texture_tints* tints;
 } r3d_mesh_texturing_t;
+
+/* A mesh's materials lit in its vertex light's hues: material m's tints are
+ * tinted[first[m]] up to tinted[first[m + 1]], each with the chromaticity a
+ * triangle's nearest picks (r3d_texture_tint.h). */
+typedef struct r3d_texture_tints {
+    const r3d_texture_t* tinted;
+    const int16_t (*chroma)[3];
+    const uint16_t* first; /* material_count + 1 */
+} r3d_texture_tints_t;
 
 /* A mesh's texturing is an LUVS pack entry beside its LMSH
  * (docs/assets/formats/LUVS.md): the UVs, each cluster's chart 1 shift,
@@ -222,7 +227,7 @@ asset_status_t r3d_texture_texturing_from_asset(const asset_view_t* uvs, const a
 typedef struct r3d_mesh_textures {
     r3d_mesh_texturing_t texturing;
     uint8_t* texels;
-    void* tints; /* the owner's r3d_texture_tint() block, NULL without one */
+    void* tints; /* the block texturing.tints points into, or NULL */
     r3d_texture_t materials[];
 } r3d_mesh_textures_t;
 
@@ -249,15 +254,24 @@ r3d_texture_chart_material(const r3d_mesh_texturing_t* texturing, int cluster, i
     return &texturing->materials[texturing->cluster_material[cluster][chart]];
 }
 
-/* What triangle `triangle`, on chart `chart` of its cluster `cluster`, draws
- * with: its material, or that material lit in the triangle's tint. */
+/* What triangle `triangle` of `mesh`, on chart `chart` of its cluster
+ * `cluster`, draws with: its material, or that material lit in the
+ * triangle's tint (mesh->triangle_tint). */
 static inline const r3d_texture_t*
-r3d_texture_triangle_material(const r3d_mesh_texturing_t* texturing, int cluster, int chart, int triangle) {
-    const unsigned tint = texturing->triangle_tint == NULL ? 0U : texturing->triangle_tint[triangle];
-    if (tint == 0U) {
+r3d_texture_triangle_material(const r3d_lit_mesh_t* mesh, int cluster, int chart, int triangle) {
+    const r3d_mesh_texturing_t* texturing = mesh->texturing;
+    const unsigned tint = mesh->triangle_tint == NULL ? 0U : mesh->triangle_tint[triangle];
+    if (tint == 0U || texturing->tints == NULL) {
         return r3d_texture_chart_material(texturing, cluster, chart);
     }
-    return &texturing->tinted[texturing->tint_first[texturing->cluster_material[cluster][chart]] + tint - 1U];
+    const r3d_texture_tints_t* tints = texturing->tints;
+    return &tints->tinted[tints->first[texturing->cluster_material[cluster][chart]] + tint - 1U];
+}
+
+/* Luminance of an RGB colour, in its channels' units. */
+static inline int
+r3d_texture_luma(int r, int g, int b) {
+    return ((R3D_TEXTURE_LUMA_R * r) + (R3D_TEXTURE_LUMA_G * g) + (R3D_TEXTURE_LUMA_B * b)) >> R3D_TEXTURE_LUMA_SHIFT;
 }
 
 /* Vertex `vertex`'s UV in level-0 texels of chart `chart` of its cluster
