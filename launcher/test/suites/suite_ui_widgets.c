@@ -24,6 +24,7 @@
 #ifdef DEVICE_BUILD
 #include "esp_log.h"
 #endif
+#include "asset/asset_store.h"
 #include "draw/draw.h"
 #include "draw/draw_font_roles.h"
 #include "gfx/gfx.h"
@@ -1979,7 +1980,7 @@ run_ui_widgets_suite(void) {
 }
 
 SUITE_REGISTER(run_ui_widgets_suite);
-SUITE_READS(run_ui_widgets_suite, SAND_PACK);
+SUITE_READS(run_ui_widgets_suite, SAND_PACK, ASSET_ENGINE_PACK);
 
 static void
 paint_menu_band(int row0, int row1, gfx_color_t* target) {

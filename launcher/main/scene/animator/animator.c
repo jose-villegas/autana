@@ -75,7 +75,7 @@ claim_replacement(scene_claims_t* claims, const scene_anim_targets_t* targets, c
                   const scene_animator_t* a, const char* const* ids, int count, scene_row_t owner,
                   scene_field_mask_t* owned) {
     const scene_animator_t* old = &scene->animators[owner];
-    if (old->storage != NULL && old->root == ANIM_ROOT_SCENE) {
+    if (scene_animator_has_property_clips(old)) {
         for (int c = 0; c < old->layer.clip_count; c++) {
             const scene_animator_clip_t* clip = &old->clips[c];
             const scene_failure_t result =
@@ -145,42 +145,36 @@ bind_animator_storage(scene_t* scene, scene_animator_t* a, const char* const* id
 static scene_failure_t
 bind_clips(scene_t* scene, scene_animator_t* a, const char* const* ids, int count, int curves, scene_row_t row,
            const char* failed, bool replace) {
-    const scene_animator_t* old = &scene->animators[row];
     const bool property = a->root == ANIM_ROOT_SCENE;
-    const bool needs_claims = replace && (property || (old->storage != NULL && old->root == ANIM_ROOT_SCENE));
+    const bool needs_claims = replace && (property || scene_animator_has_property_clips(&scene->animators[row]));
+    const size_t bytes = scene->asset.entity_count * sizeof *scene->writes;
+    const size_t scratch = needs_claims ? 2 * bytes : 0;
     scene_anim_targets_t targets = {0};
     if (property || needs_claims) {
-        targets = scene_anim_targets(&scene->asset, scene);
+        targets = scene_anim_targets(&scene->asset, scene, scratch);
         if (targets.block == NULL) {
             return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, failed);
         }
     }
-    const size_t bytes = scene->asset.entity_count * sizeof *scene->writes;
-    scene_field_mask_t* writes = needs_claims ? memory_alloc(2 * bytes, MEMORY_APP) : NULL;
+    scene_field_mask_t* writes = targets.block;
     scene_failure_t result = scene_failure_make(SCENE_OK, ASSET_OK, failed);
     if (needs_claims) {
-        if (writes == NULL) {
-            memory_free(targets.block);
-            return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, failed);
-        }
-        memset(writes, 0, 2 * bytes);
+        memset(writes, 0, scratch);
         scene_claims_t claims = {.asset = &scene->asset, .writes = writes, .flags = scene->flags};
         result = claim_replacement(&claims, &targets, scene, a, ids, count, row, writes + scene->asset.entity_count);
     }
+    if (result.status == SCENE_OK && !allocate_animator(a, count, curves)) {
+        result = scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, failed);
+    }
     if (result.status == SCENE_OK) {
-        if (!allocate_animator(a, count, curves)) {
-            result = scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, failed);
-        } else {
-            const asset_status_t status = bind_animator_storage(scene, a, ids, curves, row, &failed, &targets);
-            if (status != ASSET_OK) {
-                scene_free_kept(a->storage);
-                result = scene_failure_make(SCENE_ERR_ASSET, status, failed);
-            } else if (needs_claims) {
-                memcpy(scene->writes, writes, bytes);
-            }
+        const asset_status_t status = bind_animator_storage(scene, a, ids, curves, row, &failed, &targets);
+        if (status != ASSET_OK) {
+            scene_free_kept(a->storage);
+            result = scene_failure_make(SCENE_ERR_ASSET, status, failed);
+        } else if (needs_claims) {
+            memcpy(scene->writes, writes, bytes);
         }
     }
-    memory_free(writes);
     memory_free(targets.block);
     return result;
 }
@@ -306,10 +300,7 @@ scene_animator_set_clips(scene_t* scene, scene_row_t row, const char* skeleton_i
     const scene_animator_t* old = &scene->animators[row];
     const scene_failure_t bound = bind_clips(scene, &a, ids, count, curves, row, failed, replace);
     if (bound.status != SCENE_OK) {
-        if (why != NULL) {
-            *why = bound;
-        }
-        return false;
+        return scene_report(why, bound.status, bound.asset, bound.what);
     }
     if (a.root == ANIM_ROOT_SKELETON) {
         pose_at_rest(&a, skin);

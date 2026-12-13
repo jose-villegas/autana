@@ -2,6 +2,7 @@
 drops only the scene's indirect table and occlusion."""
 
 import collections
+import re
 import pathlib
 import shutil
 import subprocess
@@ -21,6 +22,14 @@ APP_SCRIPT = ROOT / "launcher/tools/render/doc_images_demo.sh"
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")
 class DocImageFailureTest(unittest.TestCase):
+    def test_every_step_that_logs_its_output_goes_through_run(self):
+        """run's "failed (exit N)" line then lands in the step's log, the one
+        render_doc_images.sh prints when the stage fails."""
+        commands = APP_SCRIPT.read_text().replace("\\\n", " ").splitlines()
+        logged = [line.strip() for line in commands if re.search(r'>>? *"[^"]*\.log"', line)]
+        self.assertTrue(logged)
+        self.assertEqual([line for line in logged if not re.match(r'(\w+=\S+ )*run |\w+=\$\(run ', line)], [])
+
     def test_scene_poses_equal_track_host_for_the_video_frame_count(self):
         from anim import track_host
         from anim_probe import write_camera_clip
@@ -90,7 +99,9 @@ class DocImageFailureTest(unittest.TestCase):
     def test_tables_use_the_callers_scene_and_object(self):
         sys.path.insert(0, str(ROOT / "launcher/tools/render"))
         import doc_tables
-        values = (1, 2, 3, 4, 5)
+        from render.render_compare import ReferenceStats
+
+        values = ReferenceStats(mean_delta_e=1, p95_delta_e=2)
         def scores(path):
             return {name: values for name in ("frames mean", "two bounces", "direct light only",
                     "intensity 1", "intensity 2", "intensity 3", "albedo boost 2",
@@ -117,7 +128,10 @@ class DocImageFailureTest(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "launcher/tools/render"))
         import bake_charts
         import doc_tables
-        values = (1.0, 2.0, 0.5, 3.0, 0.75)
+        from render.render_compare import ReferenceStats
+
+        values = ReferenceStats(mean_delta_e=1.0, p95_delta_e=2.0, ssim_luma=0.5,
+                                edge_delta_e=3.0, interior_delta_e=0.75)
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory)
             # Every comparison log scores the same, whatever row write_tables asks it for.

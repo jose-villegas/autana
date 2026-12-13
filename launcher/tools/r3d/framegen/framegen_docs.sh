@@ -56,7 +56,7 @@ for scene in $SCENES; do
     for size in $SIZES; do
         extra=""
         if [ "$scene/$size" = "$LEAD/$SHOWN_SIZE" ]; then
-            extra="--still $IMAGES/framegen-bistro-holes.png --clip $IMAGES/framegen-bistro.gif --sheet $IMAGES/framegen-bistro-sheet.png"
+            extra="--still $IMAGES/framegen-bistro-holes.png --clip $IMAGES/framegen-bistro.gif --sheet $IMAGES/framegen-bistro-sheet.png --cracks $IMAGES/framegen-bistro-cracks.png"
         elif [ "$scene/$size" = "$SECOND/$SHOWN_SIZE" ]; then
             extra="--still $IMAGES/framegen-sponza-holes.png"
         fi

@@ -10,6 +10,11 @@ import re
 
 
 MATH_HEADERS = "launcher/packages/math/include/math"
+STDINT_LIMITS = {name: value for bits in (8, 16, 32, 64) for name, value in (
+    (f"UINT{bits}_MAX", (1 << bits) - 1),
+    (f"INT{bits}_MAX", (1 << (bits - 1)) - 1),
+    (f"INT{bits}_MIN", -(1 << (bits - 1))),
+)}
 # A string or char literal is kept, so a comment marker inside one is not taken for a comment.
 COMMENT = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|/\*.*?\*/|//[^\n]*', re.S)
 INTEGER_DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+([^\n]+)$", re.M)
@@ -47,8 +52,11 @@ def integer_defines(sources):
     def fold(node, seen):
         if isinstance(node, ast.Constant) and type(node.value) is int:
             return node.value
-        if isinstance(node, ast.Name) and node.id in expressions and node.id not in seen:
-            return value(node.id, seen | {node.id})
+        if isinstance(node, ast.Name):
+            if node.id in STDINT_LIMITS:
+                return STDINT_LIMITS[node.id]
+            if node.id in expressions and node.id not in seen:
+                return value(node.id, seen | {node.id})
         if isinstance(node, ast.BinOp) and type(node.op) in OPERATORS:
             return OPERATORS[type(node.op)](fold(node.left, seen), fold(node.right, seen))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):

@@ -72,12 +72,11 @@ def measure(src, carved, level, impostor, scene, view):
 
 def compare(src, scene, job, name, object_id, sides, view):
     carved, level = carved_object(src, object_id)
-    camera = scene.camera.components["camera"]
     centre, _ = shape_sphere(carved)
     placement = view.placement
     world = centre if placement is None else place(centre[None], placement.matrix, placement.position)[0]
     # Eyes that never fall below the prototype's centre need only the upper half of the octahedron.
-    hemi = bool(np.asarray(camera.region)[0][UP_AXIS] >= world[UP_AXIS])
+    hemi = bool(np.asarray(scene.region)[0][UP_AXIS] >= world[UP_AXIS])
     keep_alpha, seed = job.settings.alpha_keep, job.settings.seed
     methods = []
     crossed = make_impostor(src, carved, keep_alpha, seed)
@@ -117,7 +116,7 @@ def main(argv=None):
         parser.error('--object must name a mesh renderer')
     if not args.match and not args.material:
         parser.error('give a --match or a --material')
-    if scene.camera is None or scene.camera.components["camera"].region is None:
+    if scene.camera is None or scene.region is None:
         parser.error('the scene camera needs a region')
     sides = tuple(int(side) for side in args.sides.split(','))
     src = load_source(job.settings)

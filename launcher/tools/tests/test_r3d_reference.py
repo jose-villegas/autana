@@ -382,7 +382,7 @@ class ReferenceSetTests(unittest.TestCase):
         background = SimpleNamespace(background=0x123456)
         scene.camera = SimpleNamespace(components={"camera": background})
         inputs = ReferenceInputs(settings=job.settings, bake=job.bake, lights=scene.lights, indirect=None,
-                                 tonemap_white=scene.tonemap_white, camera=background, samples=4, denoise=False,
+                                 tonemap_white=scene.tonemap_white, camera=background, region=None, samples=4, denoise=False,
                                  probes=None)
         shifts = ([0.], [.5], [-.5, 1.])
         with tempfile.TemporaryDirectory() as directory:
@@ -439,8 +439,8 @@ class BounceReferenceTests(unittest.TestCase):
 
     def test_render_poses_reports_each_pose_in_order_and_returns_the_peak_pss(self):
         from unittest.mock import patch
-        from r3d import process_budget as budget
         from r3d import reference_render as reference
+        from r3d import worker_pool as budget
         done = []
         with patch.object(reference, 'write_pose') as write, patch.object(budget, 'pss_bytes', side_effect=[20, 30, 10]):
             peak = reference.render_poses(None, None, None, ['a', 'b', 'c'], 8, 8, 1., 1, '.', done=done.append)

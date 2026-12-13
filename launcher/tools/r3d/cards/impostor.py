@@ -273,10 +273,9 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
     is the cut at a model-space tolerance, and a height projects the copy's sphere so that `view.tolerance` pixels of
     the measured picture span that tolerance. `view.panel_scale` is the panel's pixels per measured pixel, in which
     each row states the impostor's card deviation as parallax at the copy's nearest point."""
-    camera_object = getattr(scene, "camera", None)
-    camera = camera_object.components["camera"] if camera_object is not None else None
-    if camera is None or camera.region is None:
+    if scene is None or scene.region is None:
         return None, []
+    camera = scene.camera.components["camera"]
     centre, radius = shape_sphere(carved)
     if not radius:
         return None, []
@@ -300,7 +299,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
         source_centre = place(centre[None], copy.linear, copy.position)[0]
         world_centre = (source_centre if view.placement is None else
                         place(source_centre[None], view.placement.matrix, view.placement.position)[0])
-        eyes = sweep_eyes(world_centre, distances, camera.region)
+        eyes = sweep_eyes(world_centre, distances, scene.region)
         if not any(len(view) for view in eyes):
             continue
         keep = src.tri_o != object_id

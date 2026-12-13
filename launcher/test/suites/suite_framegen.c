@@ -138,6 +138,139 @@ test_a_warp_to_a_moved_camera_puts_the_card_where_a_draw_does(void) {
     TEST_ASSERT_EQUAL_INT(holes, framegen_fill(&r->raster, &target));
 }
 
+/* A step toward the rig, a few percent of the way to the wall: the wall and
+ * the card grow by that much, so their pixels land a little over a pixel
+ * apart. */
+#define APPROACH 9.0F
+
+/* A surface the camera nears grows under the warp; its pixels still cover it,
+ * with no crack line the fill would take from the frame before. */
+static void
+test_a_warp_toward_a_surface_leaves_no_crack(void) {
+    raster_rig_t* r = open_rig();
+    const render_view_t drawn = render_view_fixture(&raster_rig_camera, &r->raster, 0);
+    fixture_camera_t moved = raster_rig_camera;
+    moved.eye.z += APPROACH;
+    const render_view_t now = render_view_fixture(&moved, &r->raster, 0);
+    (void)raster_draw(&r->raster, &drawn);
+    framegen_warp(&r->raster, &drawn, &now, &target);
+    TEST_ASSERT_EQUAL_INT(0, framegen_fill(&r->raster, &target));
+}
+
+/* A landed depth word in the hand-made target; the sky's is 1. */
+#define LANDED_DEPTH 1000U
+/* Crack lines on rows 0, either side of the fill's seam and the last, each
+ * LINE_LENGTH long, the next LINE_STEP columns on: no two touch. */
+#define LINE_FIRST   2
+#define LINE_LENGTH  6
+#define LINE_STEP    8
+/* A crack along row CROSS_ROW over columns [CROSS_FIRST, CROSS_END), crossing
+ * one down column CROSS_COLUMN over rows [CROSS_TOP, CROSS_BOTTOM). */
+#define CROSS_ROW    10
+#define CROSS_FIRST  40
+#define CROSS_END    50
+#define CROSS_COLUMN 45
+#define CROSS_TOP    5
+#define CROSS_BOTTOM 15
+/* A disocclusion at (STAIR_X, STAIR_Y): STAIR_ROWS rows, its right edge
+ * stepping a pixel left a row below its first two, each row two or more wide. */
+#define STAIR_X      60
+#define STAIR_Y      40
+#define STAIR_ROWS   5
+/* A 2x2 hole across the fill's seam, from this column: no pixel of it is a
+ * crack, as each half judges the other's row as warped. */
+#define SEAM_HOLE_X  70
+#define SEAM_HOLE    2
+
+static int
+stair_end(int row) {
+    return STAIR_ROWS + 3 - (row > 2 ? row : 2);
+}
+
+/* Empties `length` target pixels of row `y` from column `x`. */
+static void
+dig(int x, int y, int length) {
+    for (int i = 0; i < length; i++) {
+        target.depth[(y * W) + x + i] = R3D_DEPTH_EMPTY;
+    }
+}
+
+/* `length` pixels of row `y` from column `x` kept the drawn frame's pixel. */
+static void
+assert_drawn(int x, int y, int length) {
+    for (int i = 0; i < length; i++) {
+        TEST_ASSERT_EQUAL_UINT16(0U, target.colour[(y * W) + x + i]);
+    }
+}
+
+/* The pixel at (x, y) took the target's pixel at (x + dx, y + dy) as warped. */
+static void
+assert_took(const uint16_t* warped, int x, int y, int dx, int dy) {
+    TEST_ASSERT_EQUAL_UINT16(warped[((y + dy) * W) + x + dx], target.colour[(y * W) + x]);
+}
+
+/* The rows the crack lines lie on, the l-th from column LINE_FIRST + l * LINE_STEP. */
+static const int line_rows[] = {0, (H / 2) - 1, H / 2, H - 1};
+#define LINES ((int)(sizeof line_rows / sizeof line_rows[0]))
+
+/* Digs the crack lines, the crossing, the hole across the seam and the
+ * staircase; returns the pixels that keep the drawn frame's. */
+static int
+dig_holes(void) {
+    for (int l = 0; l < LINES; l++) {
+        dig(LINE_FIRST + (l * LINE_STEP), line_rows[l], LINE_LENGTH);
+    }
+    dig(CROSS_FIRST, CROSS_ROW, CROSS_END - CROSS_FIRST);
+    for (int y = CROSS_TOP; y < CROSS_BOTTOM; y++) {
+        dig(CROSS_COLUMN, y, 1);
+    }
+    dig(SEAM_HOLE_X, (H / 2) - 1, SEAM_HOLE);
+    dig(SEAM_HOLE_X, H / 2, SEAM_HOLE);
+    int kept = (2 * LINE_LENGTH) + (SEAM_HOLE * SEAM_HOLE);
+    for (int row = 1; row <= STAIR_ROWS; row++) {
+        dig(STAIR_X + 1, STAIR_Y + row, stair_end(row) - 1);
+        kept += stair_end(row) - 1;
+    }
+    return kept;
+}
+
+/* The fill closes a one-pixel crack from the landed pixel after or below it,
+ * judged as warped on either side of its seam, and where two cracks cross
+ * from the one below and after; the picture's first and last rows, a hole
+ * across the seam and a disocclusion's staircase edge keep the drawn frame's
+ * pixel. */
+static void
+test_the_fill_closes_cracks_and_keeps_the_drawn_frame_elsewhere(void) {
+    raster_rig_t* r = open_rig();
+    gfx_color_t* drawn = raster_color(&r->raster);
+    uint16_t* warped = malloc(sizeof(uint16_t) * W * H);
+    TEST_ASSERT_NOT_NULL(warped);
+    for (int i = 0; i < W * H; i++) {
+        drawn[i] = 0U;
+        target.colour[i] = warped[i] = (uint16_t)(i + 1);
+        target.depth[i] = LANDED_DEPTH;
+    }
+    const int kept = dig_holes();
+    TEST_ASSERT_EQUAL_INT(kept, framegen_fill(&r->raster, &target));
+    assert_drawn(LINE_FIRST, 0, LINE_LENGTH);
+    assert_drawn(LINE_FIRST + ((LINES - 1) * LINE_STEP), H - 1, LINE_LENGTH);
+    for (int x = 0; x < LINE_LENGTH; x++) {
+        assert_took(warped, LINE_FIRST + LINE_STEP + x, (H / 2) - 1, 0, 1);
+        assert_took(warped, LINE_FIRST + (2 * LINE_STEP) + x, H / 2, 0, 1);
+    }
+    assert_drawn(SEAM_HOLE_X, (H / 2) - 1, SEAM_HOLE);
+    assert_drawn(SEAM_HOLE_X, H / 2, SEAM_HOLE);
+    assert_took(warped, CROSS_COLUMN, CROSS_ROW, 1, 1);
+    assert_took(warped, CROSS_COLUMN - 1, CROSS_ROW, 0, 1);
+    assert_took(warped, CROSS_COLUMN + 1, CROSS_ROW, 0, 1);
+    assert_took(warped, CROSS_COLUMN, CROSS_ROW - 1, 1, 0);
+    assert_took(warped, CROSS_COLUMN, CROSS_ROW + 1, 1, 0);
+    for (int row = 1; row <= STAIR_ROWS; row++) {
+        assert_drawn(STAIR_X + 1, STAIR_Y + row, stair_end(row) - 1);
+    }
+    free(warped);
+}
+
 /* The fill completes the target where nothing landed from the drawn frame,
  * which stays in the raster as it was drawn. */
 static void
@@ -343,6 +476,8 @@ run_framegen_suite(void) {
     RUN_TEST(test_a_warp_to_the_drawn_view_gives_the_frame_back);
     RUN_TEST(test_a_warp_to_a_moved_camera_puts_the_card_where_a_draw_does);
     RUN_TEST(test_the_fill_completes_the_target_and_keeps_the_drawn_frame);
+    RUN_TEST(test_a_warp_toward_a_surface_leaves_no_crack);
+    RUN_TEST(test_the_fill_closes_cracks_and_keeps_the_drawn_frame_elsewhere);
     RUN_TEST(test_a_generated_frame_composes_from_its_own_picture);
     RUN_TEST(test_a_frame_drawn_after_generation_is_turned_off_recomposes_every_row);
     RUN_TEST(test_dynamic_resolution_prices_a_drawn_frame_at_one_shown_frame);

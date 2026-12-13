@@ -1306,7 +1306,7 @@ def main(argv=None):
             from r3d.fit.geometry_views import select
 
             camera = scene.camera.components["camera"]
-            geometry["geometry_views"] = select(source, carved, camera.region, camera.near_z,
+            geometry["geometry_views"] = select(source, carved, scene.region, camera.near_z,
                                                  job.settings.fit.probes.spacing)
         fit_start = fitted
         cost = None if args.cost_model is None else load_cost(args.cost_model)[0]

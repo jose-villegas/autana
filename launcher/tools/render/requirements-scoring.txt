@@ -1,0 +1,2 @@
+flip-evaluator==1.7
+scikit-image==0.26.0

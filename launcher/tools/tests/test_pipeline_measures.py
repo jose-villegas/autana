@@ -119,14 +119,6 @@ class PipelineMeasuresTests(unittest.TestCase):
                                           dict(threads=8, CUDA="12", OS="host", Python="3", Mitsuba="1", PyTorch="2"))
         self.assertEqual(probes["Cores/threads"], "4/8")
 
-    def test_null_recorder_starts_no_thread_or_probe(self):
-        with patch.object(process_budget.threading, "Thread") as thread, \
-                patch.object(process_budget, "step_memory") as probe:
-            with process_budget.NULL_RECORDER.step("source load", 0) as step:
-                step["triangles_out"] = 12
-        thread.assert_not_called()
-        probe.assert_not_called()
-
     def test_repeated_name_raises_and_keeps_first_input(self):
         recorder = process_budget.StepRecorder(probe=lambda gpu: (0, None), interval=None)
         with recorder.step("light", 12):

@@ -72,12 +72,12 @@ class SharedOwnerTests(unittest.TestCase):
         self.assertEqual(query.call_count, 1)
 
     def test_material_views_use_the_scene_camera_region_and_near_plane(self):
-        lens = NS(region=((-1., -1., -1.), (1., 1., 1.)), near_z=0.25)
-        scene = NS(camera=NS(components={'camera': lens}))
+        lens = NS(near_z=0.25)
+        scene = NS(camera=NS(components={'camera': lens}), region=((-1., -1., -1.), (1., 1., 1.)))
         settings = NS(fit=NS(probes=None))
         with patch.object(emit.probes, 'select') as select:
             emit.material_views(self.source, 0, settings, scene, query=CLEAR)
-        self.assertEqual(select.call_args.args[2:4], (lens.region, lens.near_z))
+        self.assertEqual(select.call_args.args[2:4], (scene.region, lens.near_z))
 
     @needs_llvm
     def test_camera_filter_combines_hidden_and_alpha(self):

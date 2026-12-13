@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import numpy as np
 from r3d.closest_point import ClosestPointQuery
 from r3d.mapped_file import read_mapped, write_mapped
-from r3d.process_budget import worker_pool
+from r3d.worker_pool import worker_pool
 from r3d.geometry import bounds_diagonal, directed_distance, grouped_indices, triangle_areas
 from r3d.objects.object_error import main_materials, nearest_source, part_labels, part_names
 from r3d.objects.view_raster import mask_iou, polygon_mask

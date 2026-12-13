@@ -21,7 +21,7 @@ from r3d.mapped_file import read_mapped, write_mapped
 from r3d.meshopt import load_library
 from r3d.objects.detail import SourceSurface, level
 from r3d.objects.view_raster import coverage_width, mask_iou, outline_fill, outline_spill, outline_thickness, polygon_depth
-from r3d.process_budget import worker_pool
+from r3d.worker_pool import worker_pool
 
 # The finest floor reserves more detail for each individual piece.
 FLOOR_SHARE = 0.05

@@ -28,7 +28,6 @@ hysteresis_px = 4.0
 [texture]
 divide_px = 16
 affine_bend = 1.0
-affine_level = 1
 far_level = 4
 
 [small_fill]
