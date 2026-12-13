@@ -34,6 +34,11 @@ build_colormap(r3d_texture_t* t, const uint8_t* palette, const uint8_t tint[3]) 
     }
 }
 
+void
+r3d_texture_light(r3d_texture_t* texture, const uint8_t tint[3]) {
+    build_colormap(texture, texture->palette, tint);
+}
+
 asset_status_t
 r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture) {
     memset(texture, 0, sizeof *texture);
@@ -72,7 +77,8 @@ r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture) {
     texture->format = (uint8_t)format;
     texture->size_log2 = (uint8_t)size_log2;
     texture->levels = (uint8_t)levels;
-    build_colormap(texture, data + palette_off, data + R3D_TEXTURE_AT_TINT);
+    texture->palette = data + palette_off;
+    build_colormap(texture, texture->palette, data + R3D_TEXTURE_AT_TINT);
     return ASSET_OK;
 }
 
@@ -261,6 +267,7 @@ asset_status_t
 r3d_mesh_textures_open(const asset_view_t* uvs, const asset_pack_t* pack, const char* mesh_id,
                        const r3d_lit_mesh_t* mesh, r3d_mesh_textures_t* block) {
     block->texels = NULL;
+    block->tints = NULL;
     return r3d_texture_texturing_from_asset(uvs, pack, mesh_id, mesh, block->materials,
                                             r3d_texture_uvs_material_count(uvs), &block->texturing);
 }

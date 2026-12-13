@@ -2511,7 +2511,10 @@ rig_pixels_differing(int scale, render_texture_settings_t a, render_texture_sett
                                           (uint32_t)quad->vertex_count,
                                           (uint32_t)quad->cluster_count,
                                           (uint32_t)quad->triangle_count,
-                                          (uint32_t)quad->vertex_count};
+                                          (uint32_t)quad->vertex_count,
+                                          NULL,
+                                          NULL,
+                                          NULL};
     r->quad[0].mesh.texturing = &t->texturing;
     const size_t pixels = (size_t)RIG_W * RIG_H;
     gfx_color_t* drawn[2];

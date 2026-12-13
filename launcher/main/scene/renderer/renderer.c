@@ -5,6 +5,7 @@
 
 #include "core/memory.h"
 #include "render/texture/r3d_texture.h"
+#include "render/texture/r3d_texture_tint.h"
 #include "scene/scene_internal.h"
 
 static bool renderer_cuts(const scene_renderer_t* r);
@@ -239,6 +240,22 @@ copy_texels(r3d_mesh_textures_t* block) {
     return true;
 }
 
+/* Lights `block`'s materials in `mesh`'s hues (r3d_texture_tint.h), after
+ * copy_texels(), as the tinted copies share the materials' texels. */
+static bool
+tint_texturing(r3d_mesh_textures_t* block, const r3d_lit_mesh_t* mesh) {
+    const size_t bytes = r3d_texture_tint_bytes(&block->texturing, mesh);
+    if (bytes == 0) {
+        return true;
+    }
+    block->tints = scene_allocate(bytes, MEMORY_APP);
+    if (block->tints == NULL) {
+        return false;
+    }
+    r3d_texture_tint(&block->texturing, mesh, block->tints);
+    return true;
+}
+
 /* The textures another renderer of `scene` opened for renderer `i`'s pack mesh, or NULL. */
 static r3d_mesh_textures_t*
 shared_texturing(const scene_t* scene, int i) {
@@ -276,7 +293,8 @@ open_texturing(scene_t* scene, int i, scene_failure_t* why) {
         return scene_report(why, SCENE_ERR_MEMORY, ASSET_OK, mesh_id);
     }
     status = r3d_mesh_textures_open(&uvs, scene->pack, mesh_id, &r->mesh, block);
-    if (status != ASSET_OK || !copy_texels(block)) {
+    if (status != ASSET_OK || !copy_texels(block) || !tint_texturing(block, &r->mesh)) {
+        memory_free(block->tints);
         memory_free(block->texels);
         memory_free(block);
         return scene_report(why, status != ASSET_OK ? SCENE_ERR_ASSET : SCENE_ERR_MEMORY, status, mesh_id);
@@ -363,6 +381,7 @@ void
 scene_renderer_texturing_free(scene_renderer_t* r) {
     r3d_mesh_textures_t* block = r->texturing;
     if (r->texturing_owner) {
+        memory_free(block->tints);
         memory_free(block->texels);
         memory_free(block);
     }

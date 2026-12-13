@@ -1259,7 +1259,7 @@ draw_textured_whole(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* con
     const int cluster = (int)(c - mesh->clusters);
     const r3d_lit_cluster_t* back = area2 >= 0 && shows_back(mesh, c) ? c : NULL;
     const uint16_t* tri = mesh->triangles[t];
-    const r3d_texture_t* texture = r3d_texture_chart_material(mesh->texturing, cluster, chart);
+    const r3d_texture_t* texture = r3d_texture_triangle_material(mesh->texturing, cluster, chart, t);
     r3d_span_vertex_t* const s = work->clip.projected;
     vec2f_t* const uv = work->clip.uv;
     for (int k = 0; k < 3; k++) {
@@ -1282,7 +1282,7 @@ draw_textured_cut(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, int t, con
     if (n < R3D_SPAN_CORNERS) {
         return;
     }
-    const r3d_texture_t* texture = r3d_texture_chart_material(mesh->texturing, cluster, chart);
+    const r3d_texture_t* texture = r3d_texture_triangle_material(mesh->texturing, cluster, chart, t);
     const clip_vertex_t* poly = work->clip.poly;
     const r3d_span_vertex_t* s = work->clip.projected;
     for (int i = 1; i + 1 < n; i++) {

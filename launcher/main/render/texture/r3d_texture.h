@@ -62,6 +62,7 @@ typedef struct {
     uint8_t format;                                /* R3D_TEXTURE_INDEX4 or R3D_TEXTURE_MASK1 */
     uint8_t size_log2;                             /* level 0's side */
     uint8_t levels;                                /* level 0 and its mips, each half the last */
+    const uint8_t* palette;                        /* the asset's, while it stays open; NULL when not known */
     /* Panel RGB565 of each colour's albedo at each light level: a span
      * reads one a pixel. A streamer may point `texels` elsewhere: the span
      * fill reads them only through this struct, at a triangle's set-up. */
@@ -72,6 +73,10 @@ typedef struct {
  * outlive the texture, after checking the header and every level against
  * the entry. On failure `texture` is zeroed. */
 asset_status_t r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture);
+
+/* Rebuilds `texture`'s colormap from its palette, lit in the hue `tint` as
+ * the asset's own tint lights it at open. Needs its palette. */
+void r3d_texture_light(r3d_texture_t* texture, const uint8_t tint[3]);
 
 /* The same for the entry named `id` in `pack`. */
 asset_status_t r3d_texture_open(const asset_pack_t* pack, const char* id, r3d_texture_t* texture);
@@ -152,6 +157,12 @@ typedef struct r3d_mesh_texturing {
     int material_count;
     /* The counts of the mesh it was made for, and of its UVs. */
     uint32_t vertex_count, cluster_count, triangle_count, uv_count;
+    /* Each material lit in its triangles' hues (r3d_texture_tint.h): material
+     * m's tints from tinted[tint_first[m]], and each triangle's, 0 for its
+     * material, else 1 + its tint. NULL: every triangle draws its material. */
+    const r3d_texture_t* tinted;
+    const uint16_t* tint_first;
+    const uint8_t* triangle_tint;
 } r3d_mesh_texturing_t;
 
 /* A mesh's texturing is an LUVS pack entry beside its LMSH
@@ -211,6 +222,7 @@ asset_status_t r3d_texture_texturing_from_asset(const asset_view_t* uvs, const a
 typedef struct r3d_mesh_textures {
     r3d_mesh_texturing_t texturing;
     uint8_t* texels;
+    void* tints; /* the owner's r3d_texture_tint() block, NULL without one */
     r3d_texture_t materials[];
 } r3d_mesh_textures_t;
 
@@ -235,6 +247,17 @@ r3d_texture_triangle_code(const r3d_mesh_texturing_t* texturing, int triangle) {
 static inline const r3d_texture_t*
 r3d_texture_chart_material(const r3d_mesh_texturing_t* texturing, int cluster, int chart) {
     return &texturing->materials[texturing->cluster_material[cluster][chart]];
+}
+
+/* What triangle `triangle`, on chart `chart` of its cluster `cluster`, draws
+ * with: its material, or that material lit in the triangle's tint. */
+static inline const r3d_texture_t*
+r3d_texture_triangle_material(const r3d_mesh_texturing_t* texturing, int cluster, int chart, int triangle) {
+    const unsigned tint = texturing->triangle_tint == NULL ? 0U : texturing->triangle_tint[triangle];
+    if (tint == 0U) {
+        return r3d_texture_chart_material(texturing, cluster, chart);
+    }
+    return &texturing->tinted[texturing->tint_first[texturing->cluster_material[cluster][chart]] + tint - 1U];
 }
 
 /* Vertex `vertex`'s UV in level-0 texels of chart `chart` of its cluster
