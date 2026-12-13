@@ -25,8 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # The base branch's history, so check can see which images the branch changes.
-          fetch-depth: 0
+          # The merge commit and its first parent, the base's tip: the branch's
+          # changes, so check can see which images it adds or changes.
+          fetch-depth: 2
       - uses: ./.github/actions/host-tools
 
       - name: Install the pinned markdown-it and MathJax
@@ -39,7 +40,6 @@ jobs:
       - name: Check the PR description
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-          BASE_REF: ${{ github.base_ref }}
         run: |
           printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
-          python3 scripts/pr/pr_body.py check "$RUNNER_TEMP/pr-body.md" --base "origin/$BASE_REF"
+          python3 scripts/pr/pr_body.py check "$RUNNER_TEMP/pr-body.md" --base HEAD^1

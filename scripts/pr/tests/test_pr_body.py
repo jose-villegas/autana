@@ -165,6 +165,27 @@ class ImageTests(unittest.TestCase):
             shown = text.replace('panel.', 'panel.\n\n![a](https://example.com/a.png)')
             self.assertEqual(pr_body.check(shown, base='base'), [])
 
+    def test_an_image_github_does_not_draw_does_not_count(self):
+        with Repo({'docs/shots/a.png': 'old\n'}, {'docs/shots/a.png': 'new\n'}):
+            for hidden in ('<!-- ![a](u) -->', '```\n![a](u)\n```'):
+                problems = pr_body.check(f'Redraws.\n\n{hidden}\n\nTicket: cvpg\n', base='base')
+                self.assertTrue(any(p.startswith('images:') for p in problems), hidden)
+            for drawn in ('![a][shot]\n\n[shot]: u', '<details><summary>Shot</summary>\n\n![a](u)\n</details>'):
+                self.assertEqual(pr_body.check(f'Redraws.\n\n{drawn}\n\nTicket: cvpg\n', base='base'), [], drawn)
+
+    def test_upper_case_and_renamed_into_images_count(self):
+        with Repo({'notes/a.txt': 'shot\n' * 20}, {'docs/B.PNG': 'new\n'},
+                  renames=[('notes/a.txt', 'docs/a.png')]):
+            _, files = pr_body.changed_files('base')
+        self.assertEqual(sorted(pr_body.image_changes(files)), [(None, 'docs/B.PNG'), (None, 'docs/a.png')])
+
+    def test_images_past_the_limit_fold_into_details(self):
+        new = {f'docs/{i}.png': f'{i}\n' for i in range(pr_body.MAX_IMAGES + 2)}
+        with Repo({'a.c': 'x\n'}, new), mock.patch.object(pr_body, 'repo_slug', return_value=SLUG):
+            body = pr_body.scaffold('change', 'cvpg', 'base', None)
+        self.assertEqual(body.count('!['), pr_body.MAX_IMAGES)
+        self.assertIn('<details><summary>2 more changed images</summary>', body)
+
     def test_without_a_base_images_are_not_asked_for(self):
         with Repo({'docs/shots/a.png': 'old\n'}, {'docs/shots/a.png': 'new\n'}):
             self.assertEqual(pr_body.check('Redraws the panel.\n\nTicket: cvpg\n'), [])
@@ -176,6 +197,17 @@ class ProseTests(unittest.TestCase):
                 '![alt text](u)\n\n<details><summary>Runs</summary>\n\nmany words here\n</details>\n\n'
                 '<!-- a comment -->\n\nTicket: cvpg\n')
         self.assertEqual(pr_body.prose_words(body), 3)
+
+    def test_shapes_github_folds_or_draws_as_code_are_not_prose(self):
+        shapes = {
+            'details open': '<details open><summary>Runs</summary>\n\nfour words in here\n</details>',
+            'nested details': '<details>\n<details>inner words</details>\nouter tail words\n</details>',
+            'tilde fence': '~~~\nx y z\n~~~',
+            'long fence': '````md\n```\nx y z\n```\n````',
+            'pipe-less table': 'a b | c d\n--- | ---\ne f | g h',
+        }
+        for name, shape in shapes.items():
+            self.assertEqual(pr_body.prose_words(f'One.\n\n{shape}\n\nTicket: cvpg\n'), 1, name)
 
     def test_prose_over_the_limit_fails(self):
         long = ' '.join(['word'] * (pr_body.MAX_PROSE_WORDS + 1))

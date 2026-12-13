@@ -19,7 +19,7 @@ python scripts/pr/pr_body.py check body.md && gh pr create --body-file body.md
 - **Rows:** changed files are grouped by top-level directory, and the largest groups are split into subdirectories while the table stays within `MAX_ROWS` rows (set in `scripts/pr/pr_body.py`).
 - **Lines:** every kind ends its table with the added, removed and net line counts against the merge base of `--base` (default `origin/main`).
 - **Ticket:** `--ticket <id>`, else the first segment of the branch name (`feature/ks4hn-hash` → `ks4hn`) that `bd show` finds. Without either, `new` stops and asks for `--ticket`.
-- **Images:** each image the branch adds or changes (`.png`, `.jpg`, `.gif`, `.webp`) is shown, a changed one as a `Before | After` row from the merge base and `HEAD`, up to `MAX_IMAGES`. The links point at the commits on GitHub, so they show once the branch is pushed. Move each next to the sentence it illustrates.
+- **Images:** each image the branch adds or changes (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, any case) is shown, a changed one as a `Before | After` row from the merge base and `HEAD`; past `MAX_IMAGES` the rest are listed in a `<details>` block. The links point at the commits on GitHub, so they show once the branch is pushed. Move each next to the sentence it illustrates.
 - **Unfilled parts** stay as HTML comments starting with `fill`, which GitHub renders as nothing; a leftover `block` comment also fails `check`.
 
 `check` fails on what GitHub would show broken, or too long to read in a minute:
@@ -27,8 +27,8 @@ python scripts/pr/pr_body.py check body.md && gh pr create --body-file body.md
 | Fails on | Found by |
 |---|---|
 | a marker left in | `pr_body.py` |
-| more than `MAX_PROSE_WORDS` words outside tables, code, images and `<details>` | `pr_body.py` |
-| with `--base`, a branch that adds or changes an image but shows none | `pr_body.py` |
+| more than `MAX_PROSE_WORDS` words outside tables, code, images, comments and `<details>` (half a minute of reading) | `pr_body.py` |
+| a branch that adds or changes an image since `--base` (default `origin/main`) but draws none outside comments and code | `pr_body.py` |
 | a Ticket line it rejects | [`scripts/gates/check-pr-ticket.sh`](../../scripts/gates/check-pr-ticket.sh) |
 | a code fence that never closes, so the rest shows as code | [`check-math.mjs`](Math-Formulas.md) |
 | a formula GitHub's MathJax cannot render | [`check-math.mjs`](Math-Formulas.md) |

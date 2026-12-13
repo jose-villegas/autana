@@ -15,8 +15,8 @@ cannot say is left as a `<!-- fill -->` marker.
 `check` passes when no marker is left, the prose stays within MAX_PROSE_WORDS,
 the Ticket line passes scripts/gates/check-pr-ticket.sh, every code fence
 closes and every formula renders under scripts/gates/check-math.mjs, and every
-mermaid block renders under scripts/gates/check-mermaid.mjs. With --base, a
-branch that adds or changes an image must show one. CI runs it on the
+mermaid block renders under scripts/gates/check-mermaid.mjs, and a branch that
+adds or changes an image since --base (default origin/main) shows one. CI runs it on the
 description as GitHub holds it.
 """
 import argparse
@@ -37,14 +37,19 @@ KINDS = ('change', 'move', 'perf', 'docs')
 # Above this many rows a table stops being read at a glance, so changed files
 # are grouped by ever shorter directory prefixes until the rows fit.
 MAX_ROWS = 8
-# A description is read in under a minute: its paragraph and a few bullets fit
-# in this many words. Tables, code, images, comments and <details> do not count.
+# A description is read in under a minute. Its prose gets half of that, at about
+# 240 words a minute; its tables and images get the other half. Code, comments
+# and <details> are not read on the way through, so they do not count.
 MAX_PROSE_WORDS = 120
-# Changed images past this many are named, not shown, so the page stays short.
+# Changed images past this many are folded into a list, so the page stays short.
 MAX_IMAGES = 4
 IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg', '.gif', '.webp')
-IMAGE = re.compile(r'!\[[^\]]*\]\([^)]+\)|<img\b', re.I)
-NOT_PROSE = re.compile(r'<!--.*?-->|<details>.*?</details>|```.*?```', re.S | re.I)
+IMAGE = re.compile(r'!\[[^\]]*\](\([^)]+\)|\[[^\]]*\])|<img\b', re.I)
+COMMENT = re.compile(r'<!--.*?-->', re.S)
+# A fence closes on the same character, at least as many times.
+FENCE = re.compile(r'^ {0,3}((`|~)\2{2,}).*?^ {0,3}\1\2*[ \t]*$', re.S | re.M)
+DETAILS_TAG = re.compile(r'<(/?)details\b[^>]*>', re.I)
+TABLE_RULE = re.compile(r'^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$')
 FILL = '<!-- fill -->'
 MARKER = re.compile(r'<!-- (fill|block)\b')
 BLOCK_LINE = re.compile(r'^<!-- block\b.*-->$', re.M)
@@ -57,12 +62,18 @@ def git(*args):
 
 
 def changed_files(base):
-    """(added, deleted, old path, new path) per file between the merge base and HEAD."""
+    """(added, deleted, old path, new path, status letter) per file between the
+    merge base and HEAD. --raw gives the status, --numstat the counts, in the
+    same order."""
     merge_base = git('merge-base', base, 'HEAD').strip()
-    fields = git('diff', '--numstat', '-z', '-M', merge_base, 'HEAD').split('\0')
-    files = []
+    fields = git('diff', '--raw', '--numstat', '-z', '-M', merge_base, 'HEAD').split('\0')
+    statuses = []
     index = 0
-    while index < len(fields) - 1:
+    while fields[index].startswith(':'):
+        statuses.append(fields[index].split()[-1][0])
+        index += 3 if statuses[-1] == 'R' else 2
+    files = []
+    for status in statuses:
         added, deleted, path = fields[index].split('\t')
         index += 1
         if path:
@@ -70,7 +81,8 @@ def changed_files(base):
         else:
             old, new = fields[index], fields[index + 1]
             index += 2
-        files.append((0 if added == '-' else int(added), 0 if deleted == '-' else int(deleted), old, new))
+        files.append((0 if added == '-' else int(added), 0 if deleted == '-' else int(deleted),
+                      old, new, status))
     return merge_base, files
 
 
@@ -127,7 +139,7 @@ def change_table(files):
 def move_table(files):
     moved = [f for f in files if f[2] != f[3]]
     pairs = {}
-    for _, _, old, new in moved:
+    for _, _, old, new, _ in moved:
         key = (str(PurePosixPath(old).parent), str(PurePosixPath(new).parent))
         pairs.setdefault(key, []).append((old, new))
     rows = ['| From | To |', '|---|---|']
@@ -150,7 +162,7 @@ def size(rev, path):
 
 def docs_table(merge_base, files):
     rows = ['| File | Before | After |', '|---|---|---|']
-    for _, _, old, new in files:
+    for _, _, old, new, _ in files:
         if new.endswith('.md'):
             label = f'`{new}`' if old == new else f'`{new}` (was `{old}`)'
             rows.append(f'| {label} | {size(merge_base, old)} | {size("HEAD", new)} |')
@@ -167,23 +179,14 @@ def perf_table(perf_dir):
         '', '| Goal | Old | New |', '|---|---:|---:|', f'| {FILL} | {FILL} | {FILL} |']
 
 
-def changed_images(base):
-    """(merge base, [(old path or None, new path)]) for each image the branch adds or changes."""
-    merge_base = git('merge-base', base, 'HEAD').strip()
-    pathspecs = [f'*{suffix}' for suffix in IMAGE_SUFFIXES]
-    fields = git('diff', '--name-status', '-z', '-M', '--diff-filter=AMR', merge_base, 'HEAD',
-                 '--', *pathspecs).split('\0')
-    images = []
-    index = 0
-    while index < len(fields) - 1:
-        status = fields[index]
-        if status.startswith('R'):
-            images.append((fields[index + 1], fields[index + 2]))
-            index += 3
-        else:
-            images.append((None if status == 'A' else fields[index + 1], fields[index + 1]))
-            index += 2
-    return merge_base, images
+def is_image(path):
+    return path.lower().endswith(IMAGE_SUFFIXES)
+
+
+def image_changes(files):
+    """(old path or None, new path) for each image the files add or change."""
+    return [(old if status != 'A' and is_image(old) else None, new)
+            for _, _, old, new, status in files if status in 'AMR' and is_image(new)]
 
 
 def repo_slug():
@@ -192,8 +195,8 @@ def repo_slug():
     return re.sub(r'\.git$', '', re.split(r'github\.com[:/]', url)[-1])
 
 
-def image_block(base):
-    merge_base, images = changed_images(base)
+def image_block(merge_base, files):
+    images = image_changes(files)
     if not images:
         return []
     slug = repo_slug()
@@ -202,15 +205,18 @@ def image_block(base):
     def shown(rev, path):
         return f'![{PurePosixPath(path).name}](https://github.com/{slug}/blob/{rev}/{path}?raw=true)'
 
-    changed = [(old, new) for old, new in images[:MAX_IMAGES] if old]
-    sections = [[shown(head, new)] for old, new in images[:MAX_IMAGES] if not old]
-    if changed:
-        sections.insert(0, ['| Before | After |', '|---|---|'] + [
-            f'| {shown(merge_base, old)} | {shown(head, new)} |' for old, new in changed])
-    rest = images[MAX_IMAGES:]
+    first, rest = images[:MAX_IMAGES], images[MAX_IMAGES:]
+    changed = [(old, new) for old, new in first if old]
+    blocks = [['| Before | After |', '|---|---|'] + [
+        f'| {shown(merge_base, old)} | {shown(head, new)} |' for old, new in changed]] if changed else []
+    blocks += [[shown(head, new)] for old, new in first if not old]
     if rest:
-        sections.append([f'{len(rest)} more changed images: ' + ', '.join(f'`{new}`' for _, new in rest)])
-    return [line for index, section in enumerate(sections) for line in [''] * bool(index) + section]
+        blocks.append([f'<details><summary>{len(rest)} more changed images</summary>', '',
+                       ', '.join(f'`{new}`' for _, new in rest), '', '</details>'])
+    lines = []
+    for block in blocks:
+        lines += ([''] if lines else []) + block
+    return lines
 
 
 def ticket_from_branch():
@@ -244,7 +250,7 @@ def scaffold(kind, ticket, base, perf_dir):
     else:
         block = change_table(files)
     block += ['', lines_row(files)]
-    images = image_block(base)
+    images = image_block(merge_base, files)
     if images:
         block += [''] + images
     body = TEMPLATE.read_text(encoding='utf-8')
@@ -263,13 +269,37 @@ def run_gate(command, body, label):
     return [f'{label}: {(result.stdout + result.stderr).strip()}']
 
 
+def without_details(text):
+    """text with every <details> block cut out, nested ones whole."""
+    kept, depth, start = [], 0, 0
+    for tag in DETAILS_TAG.finditer(text):
+        if not tag.group(1):
+            if depth == 0:
+                kept.append(text[start:tag.start()])
+            depth += 1
+        elif depth:
+            depth -= 1
+            if depth == 0:
+                start = tag.end()
+    if depth == 0:
+        kept.append(text[start:])
+    return ''.join(kept)
+
+
+def shown_text(body):
+    """What GitHub draws as text: no comments and no code."""
+    return FENCE.sub('', COMMENT.sub('', body))
+
+
 def prose_words(body):
     """Words a reader must read: lines outside tables, code, images, comments and <details>."""
     words = 0
-    for line in NOT_PROSE.sub('', body).splitlines():
-        line = line.strip()
-        if line and not line.startswith(('|', 'Ticket:')) and not IMAGE.fullmatch(line):
-            words += len(line.split())
+    for block in re.split(r'\n\s*\n', without_details(shown_text(body))):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if any('|' in line and TABLE_RULE.match(line) for line in lines):
+            continue
+        words += sum(len(line.split()) for line in lines
+                     if not line.startswith(('|', 'Ticket:')) and not IMAGE.fullmatch(line))
     return words
 
 
@@ -282,7 +312,7 @@ def check(body, base=None):
     if words > MAX_PROSE_WORDS:
         problems.append(f'prose: {words} words outside tables, code, images and <details> '
                         f'(limit {MAX_PROSE_WORDS}); fold evidence into a <details> block')
-    if base and changed_images(base)[1] and not IMAGE.search(body):
+    if base and image_changes(changed_files(base)[1]) and not IMAGE.search(shown_text(body)):
         problems.append('images: the branch adds or changes images but the description shows none; '
                         '`pr_body.py new` writes their before/after table')
     problems += run_gate(['sh', str(TICKET_GATE)], body, 'ticket')
@@ -303,7 +333,8 @@ def main(argv=None):
     new.add_argument('--out', '-o', type=Path, help='write the description here as UTF-8; default: stdout')
     checked = commands.add_parser('check', help='fail on markers, a bad Ticket line, too much prose, missing images, an unclosed fence or a broken formula or diagram')
     checked.add_argument('body', type=Path)
-    checked.add_argument('--base', help='also require an image when the branch changes one since this ref')
+    checked.add_argument('--base', default='origin/main',
+                         help='require an image when the branch adds or changes one since its merge base with this (default origin/main)')
     args = parser.parse_args(argv)
 
     if args.command == 'check':
