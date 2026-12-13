@@ -96,7 +96,7 @@ resolve_block_slots(const scene_asset_t* asset, scene_row_t entity, const anim_b
     const char* entity_name = asset->names[entity].name;
     for (int key = 0; key < curve->count; key++) {
         name_hash_t hash;
-        (void)anim_name_decode(curve->values + key * ANIM_NAME_WIDTH, &hash);
+        (void)anim_name_decode(curve->values + (key * ANIM_NAME_WIDTH), &hash);
         const uint8_t slot = block_clip_slot(asset, animator, hash);
         if (slot == ANIM_LAYER_CLIP_NONE) {
             scene_failure_t failure = scene_binding_failure(ASSET_ERR_FORMAT, binding);

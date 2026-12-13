@@ -51,7 +51,7 @@ scene_component_block(int component) {
 static void
 attach_component(anim_target_t* targets, anim_component_ref_t* refs, int row, int component,
                  const anim_component_fields_t* fields, void* base) {
-    refs[row * SCENE_COMPONENT_COUNT + component] = (anim_component_ref_t){fields, base};
+    refs[(row * SCENE_COMPONENT_COUNT) + component] = (anim_component_ref_t){fields, base};
     if (targets[row].component_count <= component) {
         targets[row].component_count = component + 1;
     }
