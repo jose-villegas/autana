@@ -331,7 +331,7 @@ requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 7
 
 #### openings
 
-`geometry.openings = { metre = 1.0, choice = "auto", surround = true }` enables opening detection.
+`geometry.openings = { metre = 1.0, choice = "auto", surround = true, ornaments = false }` enables opening detection.
 Set `metre` to the positive number of source units per metre. The renderer needs a light bake and a camera region.
 
 Within half the longer span in depth, the outer rim absorbs same-side outlines projected into its wall plane with 1 cm slack.
@@ -374,17 +374,17 @@ An opening card stores a flat picture from rays traced during the bake.
 
 | | |
 |---|---|
-| Plane | Use the area median depth of owned ornaments. Plain openings use the median depth of alpha-dropped glass or, without glass, the rim. |
+| Plane | Choose the least parallax among the median glass or rim depth, the wall and the frontmost owned point. Ties follow that order. |
 | Freeing | A card takes its ornaments and prism triangles for which cards block every probe ray reaching a sample. |
 | Capture | Orthographic rays average shaded hits on every surface, filling misses with the picture's mean hit colour. |
 | Texel size | One camera pixel per texel at the nearest probe with a clear ray into the rim, clamped to the bounds in `capture.py`. If no ray is clear, the nearest probe sets the size. |
 | Pages | The cards share mip-padded INDEX4 pages, each with a single palette. |
-| Outline | A plain card follows the rim. A framed card encloses the rim and ornament footprints in a box. The outline determines the capture, wall cut and locks. |
+| Outline | The card follows the outer boundary of the opening and its owned parts. The outline determines the capture, wall cut and locks. |
 
-An opening owns a connected part in front of the wall if its projection meets only that rim and no row belongs
-to another stand-in unit. A band crossing openings stays in the fit.
+With `ornaments = true`, the capture includes projecting mouldings and relief that returns to the wall.
+A connected part must meet only that opening and belong to no other stand-in unit. A band crossing openings stays in the fit.
 
-Framed captures start just ahead of the ornaments and include the wall inside the outline.
+Capture rays start ahead of the card and all its owned geometry.
 Training and held-out views draw the fixed card with its captured texture.
 
 A unit owned by another stand-in is eligible for freeing and capture only when

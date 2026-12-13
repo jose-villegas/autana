@@ -6,7 +6,7 @@ import numpy as np
 from shapely import Polygon, STRtree, convex_hull, intersects_xy, multipoints
 
 from r3d.cards.openings.walls import LAYER
-from r3d.geometry import WELD_TOLERANCE, face_normals, grouped_indices, part_labels, weld_map
+from r3d.geometry import WELD_TOLERANCE, grouped_indices, part_labels, weld_map
 
 # A wall face within its plane bin cannot also be an ornament.
 WALL_LAYER = LAYER
@@ -15,9 +15,10 @@ REACH = 1.0
 
 
 def off_wall_parts(src, plane):
-    """Connected triangles wholly in the layer in front of the wall."""
-    proud = -plane.depth(src.p)
-    rows = np.flatnonzero(((proud > WALL_LAYER * plane.unit) & (proud <= REACH * plane.unit))[src.tri_v].all(axis=1))
+    """Proud geometry including relief that returns to the wall."""
+    proud = -plane.depth(src.p)[src.tri_v]
+    rows = np.flatnonzero((proud.min(axis=1) >= -WELD_TOLERANCE) & (proud.max(axis=1) > WALL_LAYER * plane.unit)
+                          & (proud.max(axis=1) <= REACH * plane.unit))
     if not len(rows):
         return []
     labels, _ = part_labels(src.p, src.tri_v[rows], np.zeros(len(rows), dtype=int))
@@ -26,7 +27,7 @@ def off_wall_parts(src, plane):
 
 def owned_parts(parts, pockets, plane, points, units):
     """Only an entire part meeting one opening and no reserved unit can move to a card."""
-    rims = STRtree([Polygon(p.rim.polygons[0], p.rim.polygons[1:]) for p in pockets])
+    rims = STRtree([Polygon(p.outline) for p in pockets])
     reserved = np.zeros(len(points), dtype=bool)
     for unit in units:
         reserved[unit] = True
@@ -41,27 +42,23 @@ def owned_parts(parts, pockets, plane, points, units):
     return {i: np.concatenate(rows) if rows else np.empty(0, dtype=int) for i, rows in enumerate(owned)}
 
 
-def flattened(pocket, front, src):
-    """Enclose the ornament footprint and put its picture at the area median."""
-    outer = pocket.rim.polygons[0]
+def flattened(pocket, front, uv):
+    """Fill the outer boundary of a frame or relief joined to the current opening."""
+    from shapely import area, polygons, union_all
+
     if not len(front):
-        return replace(pocket, front=front, outline=outer)
-    plane = pocket.hole.plane
-    faces = src.tri_v[front]
-    points = src.p[faces]
-    uv = np.vstack((outer, plane.uv(points).reshape(-1, 2)))
-    lo, hi = uv.min(axis=0), uv.max(axis=0)
-    outline = np.array([lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]])
-    _, area = face_normals(src.p, faces)
-    depth = plane.depth(points).mean(axis=1)
-    order = np.argsort(depth)
-    median = order[np.searchsorted(np.cumsum(area[order]), area.sum() / 2)]
-    return replace(pocket, front=front, outline=outline, card_depth=float(depth[median]))
+        return pocket
+    faces = polygons(uv[front])
+    footprint = union_all([Polygon(pocket.outline), *faces[area(faces) > 0]])
+    if footprint.geom_type != "Polygon":
+        return pocket
+    outline = np.asarray(footprint.simplify(WELD_TOLERANCE).exterior.coords)[:-1]
+    owned = np.union1d(front, pocket.front)
+    return replace(pocket, outline=outline, front=owned, tris=np.setdiff1d(pocket.tris, owned))
 
 
 def grow_assemblies(src, pockets, reserved, planes):
     """Follow welded rim supports to the frame, leaving the surrounding wall in place."""
-    from shapely import area, polygons, union_all
     from r3d.cards.openings.pockets import prism_rows
 
     labels, _ = part_labels(src.p, src.tri_v, np.zeros(len(src.tri_v), dtype=int))
@@ -91,15 +88,9 @@ def grow_assemblies(src, pockets, reserved, planes):
             if plane is not previous:
                 previous = plane
                 depth, uv = plane.depth(points), plane.uv(points)
-            frame = np.concatenate(rows)
-            faces = polygons(uv[frame])
-            footprint = union_all([Polygon(pocket.outline), *faces[area(faces) > 0]])
-            if footprint.geom_type == "Polygon":
-                outline = np.asarray(footprint.simplify(WELD_TOLERANCE).exterior.coords)[:-1]
-                front = np.union1d(frame, pocket.front)
-                pocket = replace(pocket, outline=outline, front=front)
-                behind = np.union1d(pocket.tris, prism_rows(pocket, depth, uv))
-                pocket = replace(pocket, tris=np.setdiff1d(behind, front))
+            pocket = flattened(pocket, np.concatenate(rows), uv)
+            behind = np.union1d(pocket.tris, prism_rows(pocket, depth, uv))
+            pocket = replace(pocket, tris=np.setdiff1d(behind, pocket.front))
         grown.append(pocket)
     return grown
 

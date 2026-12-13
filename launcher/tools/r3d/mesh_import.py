@@ -330,20 +330,23 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     count = len(detected)
     points = src.p[src.tri_v]
     reserved = [np.flatnonzero(np.isin(source_rows, rows)) for rows in units or ()]
-    for _, group in groupby(range(len(detected)), key=lambda i: id(detected[i].hole.plane)):
-        indices = list(group)
-        plane = detected[indices[0]].hole.plane
-        parts = off_wall_parts(src, plane)
-        owned = owned_parts(parts, [detected[i] for i in indices], plane, points, reserved)
-        proud = np.concatenate(parts) if parts else np.empty(0, dtype=int)
-        for local, index in enumerate(indices):
-            front = owned[local]
-            detected[index] = flattened(detected[index], front, src)
-            if len(front):
-                detected[index] = replace(detected[index], excluded=source_rows[np.setdiff1d(proud, front)])
     planes = {id(p.hole.plane): p.hole.plane for p in detected}
     detected = merge_pockets(detected)
     detected = merge_pockets(grow_assemblies(src, detected, reserved, planes.values()))
+    if getattr(settings, "ornaments", False):
+        for _, group in groupby(range(len(detected)), key=lambda i: id(detected[i].hole.plane)):
+            indices = list(group)
+            plane = detected[indices[0]].hole.plane
+            parts = off_wall_parts(src, plane)
+            if not parts:
+                continue
+            owned = owned_parts(parts, [detected[i] for i in indices], plane, points, reserved)
+            proud = source_rows[np.concatenate(parts)]
+            uv = plane.uv(points)
+            for local, index in enumerate(indices):
+                pocket = flattened(detected[index], owned[local], uv)
+                detected[index] = replace(pocket, excluded=proud)
+        detected = merge_pockets(detected)
     log(f"openings: {count} detected, {count - len(detected)} merged, {len(detected)} surviving")
     if units:
         full = load_source(job.settings)
@@ -397,9 +400,8 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
         excluded = np.setdiff1d(pocket.excluded, source_rows[np.union1d(pocket.front, pocket.tris)])
         triangles = np.setdiff1d(np.arange(len(source.tri_v)), excluded) if len(excluded) else None
         plane = pocket.hole.plane
-        near = pocket.card_depth
-        if len(pocket.front):
-            near = min(near, plane.depth(points[pocket.front]).min() - START_OFFSET * plane.unit)
+        owned = np.union1d(pocket.front, pocket.tris)
+        near = min(pocket.card_depth, plane.depth(points[owned]).min()) - START_OFFSET * plane.unit
         image = capture_opaque(plane, pocket.loops, (near, np.inf),
                                pitch, source, job, scene, triangles=triangles)
         captures.append(image)

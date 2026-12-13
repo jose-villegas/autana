@@ -230,6 +230,9 @@ def unowned_rows(pocket, units, points):
 
 def verify_coverage(source, cards, eyes, rows, samples):
     """A row is covered if every eye ray reaching one of its samples hits a card first."""
+    from r3d.geometry import face_normals
+
+    normals, _ = face_normals(cards.positions, cards.tris)
     samples = samples.reshape(-1, samples.shape[-1])
     covered = np.ones(len(rows), dtype=bool)
     traced = 0
@@ -244,6 +247,12 @@ def verify_coverage(source, cards, eyes, rows, samples):
         reached = hit & (tri == rows[owner])
         traced += np.count_nonzero(reached)
         if reached.any():
-            blocked = cards.blocked(origins[reached], directions[reached], depth[reached])
+            # Only the front image represents a source surface coincident with its card.
+            rays = directions[reached]
+            hit, distance, face = cards.first_hits(origins[reached], rays)
+            gap = depth[reached] - distance
+            coincident = hit & (np.abs(gap) <= STEP)
+            blocked = hit & (gap > STEP)
+            blocked[coincident] = np.einsum("ij,ij->i", normals[face[coincident]], rays[coincident]) < 0
             covered[owner[reached][~blocked]] = False
     return covered, traced

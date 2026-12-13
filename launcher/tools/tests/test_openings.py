@@ -95,7 +95,7 @@ def fixture(*, panel=False, extra=None, window=None):
 
     if window:
         # A facade around a separate flush sash or a second wall set back behind it.
-        flush = window == "sash"
+        flush = window in ("sash", "moulding")
         extent = 1. if flush else 1.2
         rectangle(WALL, -2, -2, -extent, 2, 0)
         rectangle(WALL, extent, -2, 2, 2, 0)
@@ -113,6 +113,14 @@ def fixture(*, panel=False, extra=None, window=None):
                         rectangle(INTERIOR, left, bottom, right, top, -1.)
         if flush:
             rectangle(INTERIOR, -extent, -extent, extent, extent, -1.)
+        if window == "moulding":
+            # A proud ring overlaps the sash, with a relief returning to the wall.
+            cuts = [-1.1, -.9, .9, 1.1]
+            for i, (left, right) in enumerate(zip(cuts, cuts[1:])):
+                for j, (low, high) in enumerate(zip(cuts, cuts[1:])):
+                    if i != 1 or j != 1:
+                        rectangle(EXTRA, left, low, right, high, .1)
+            quad(EXTRA, [(-.9, -.9, .1), (.9, -.9, .1), (-.9, -.9, 0.), (.9, -.9, 0.)])
     else:
         rectangle(WALL, -2, -2, -.5, 2, 0)
         rectangle(WALL, .5, -2, 2, 2, 0)
@@ -339,8 +347,8 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(captured), 3)
         pocket, _, _ = next(row for row in captured if row[0].has_glass)
         plane = pocket.hole.plane
-        glass = source.tri_o == source.object_names.index("W1_glass")
-        self.assertAlmostEqual(pocket.card_depth, np.median(plane.depth(source.p[source.tri_v[glass]])))
+        # The glass stays a candidate, but the visible contents favour the frontmost owned surface.
+        self.assertAlmostEqual(pocket.card_depth, plane.depth(source.p[source.tri_v[list(W1_FREED)]]).min())
         kept = {geometry.src.object_names[index] for index in geometry.src.tri_o}
         self.assertNotIn("W1_panel", kept, "a flat panel behind the glass survived")
         self.assertIn("W1_frame", kept)
@@ -752,7 +760,8 @@ class PipelineTests(unittest.TestCase):
         steps = SimpleNamespace(alpha_keep=None, simplify=None)
         load_geometry({'openings': {'metre': UNIT}}, steps)
         self.assertEqual(steps.openings.metre, UNIT)
-        for key, value in (("choice", "bad"), ("surround", 1)):
+        self.assertFalse(steps.openings.ornaments)
+        for key, value in (("choice", "bad"), ("surround", 1), ("ornaments", 1)):
             with self.subTest(key=key), self.assertRaises(SettingsError):
                 load_geometry({"openings": {"metre": UNIT, key: value}}, steps)
         load_geometry({"openings": {"metre": UNIT, "choice": "fit", "surround": False}}, steps)
@@ -799,13 +808,31 @@ class PipelineTests(unittest.TestCase):
         return source, job, scene
 
     @needs_llvm
+    def test_front_plane_minimizes_protruding_panel_shift(self):
+        from dataclasses import replace
+        from r3d.cards.openings.choice import chosen_cards
+        from r3d.ray_query import RayQuery
+
+        square = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
+        depth = -.15
+        points = np.column_stack((np.vstack((square, [0., 0.])), np.full(len(square) + 1, -depth)))
+        edges = np.arange(len(square))
+        source = SimpleNamespace(p=points, tri_v=np.column_stack((edges, np.roll(edges, -1), np.full_like(edges, len(square)))))
+        pocket = replace(frontal_pocket((square,), 4, points), front=edges)
+        query = RayQuery(source.p, source.tri_v)
+        kept, _, _, choices = chosen_cards(source, [pocket], query, STREET_EYES, 1, 100., "card")
+        self.assertAlmostEqual(kept[0][1].card_depth, depth)
+        self.assertAlmostEqual(choices[0].parallax_px, 0.)
+
+    @needs_llvm
     def test_whole_window(self):
         from r3d import mesh_bundle, mesh_import, reference_render
 
-        for window, extent in (("nested", 1.2), ("sash", 1.)):
-            with self.subTest(window=window):
+        for window, extent, ornaments in (("nested", 1.2, False), ("sash", 1., False),
+                                          ("moulding", 1., False), ("moulding", 1.1, True)):
+            with self.subTest(window=window, ornaments=ornaments):
                 source, job, scene = self.panel_fixture(window)
-                job.settings.openings = SimpleNamespace(choice="card")
+                job.settings.openings = SimpleNamespace(choice="card", ornaments=ornaments)
                 rows = np.arange(len(source.tri_v))
                 with (patch.object(reference_render, "load_source", return_value=source),
                       patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
@@ -820,6 +847,8 @@ class PipelineTests(unittest.TestCase):
                 (pocket, _, _), = captured
                 np.testing.assert_allclose(pocket.box, [-extent, -extent, extent, extent])
                 inside = (np.abs(source.p[source.tri_v, :2]) <= extent).all(axis=(1, 2))
+                if not ornaments:
+                    inside &= source.tri_o != EXTRA
                 np.testing.assert_array_equal(freed, inside & (source.tri_o != WALL))
 
     @needs_llvm
@@ -854,7 +883,7 @@ class PipelineTests(unittest.TestCase):
                 source.materials["jamb"] = {"Kd": (1., 0., 0.)}
                 source.textures.append(None)
                 source.tri_m = np.r_[source.tri_m, np.full(len(faces), source.names.index("jamb"))]
-                load_geometry({"openings": {"metre": UNIT, "choice": mode}}, job.settings)
+                load_geometry({"openings": {"metre": UNIT, "choice": mode, "ornaments": True}}, job.settings)
                 with (patch.object(mesh_import, "load_source", return_value=source),
                       patch("r3d.cards.openings.walls.wall_planes", return_value=planes),
                       patch.object(reference_render, "load_source", return_value=source),
@@ -880,7 +909,7 @@ class PipelineTests(unittest.TestCase):
                                            eye, np.array([0., 0., -1.]), 1)
                         depths = [probe_depth(query, *rays).reshape(panel) for query in (before, after)]
                         self.assertEqual(see_through_count(*depths), 0)
-                    outline = box(-.6, -.6, .5, .6)
+                    outline = box(-.6, -.6, -.4, .6).union(box(-.5, -.5, .5, .5))
                     for tri in geometry.positions[geometry.tris[geometry.tri_mat == WALL]]:
                         if np.allclose(tri[:, 2], 0):
                             self.assertAlmostEqual(Polygon(tri[:, :2]).intersection(outline).area, 0.)

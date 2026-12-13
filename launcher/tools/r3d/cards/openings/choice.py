@@ -16,6 +16,8 @@ PARALLAX_LIMIT = 2.0
 PARALLAX_PERCENTILE = 95
 # Sample near each extremity without tracing ambiguous shared edges.
 CORNER_INSET = 0.1
+# Preserve the rim or glazing on a tie, then prefer the wall over moving the card.
+RIM, WALL, FRONT = "rim", "wall", "front"
 
 
 class Choice(NamedTuple):
@@ -25,14 +27,14 @@ class Choice(NamedTuple):
     card: bool
 
 
-def flat_parallax(pocket, rows, eyes, query, focal_px):
+def flat_parallax(pocket, rows, eyes, query, focal_px, depths):
     """Measure pixel displacement on the image plane looking along each clear sight line."""
     corners = query.positions[query.tris[rows]]
     samples = corners + CORNER_INSET * (corners.mean(axis=1, keepdims=True) - corners)
     plane = pocket.hole.plane
     points = samples.reshape(-1, len(plane.n))
-    flat = points + (plane.depth(points) - pocket.card_depth)[:, None] * plane.n
-    shifts = []
+    offsets = plane.depth(points)
+    shifts = {name: [] for name in depths}
     for start, count in chunks(len(eyes) * len(points), LAUNCH):
         eye, sample = np.divmod(np.arange(start, start + count), len(points))
         origins = eyes[eye]
@@ -42,11 +44,15 @@ def flat_parallax(pocket, rows, eyes, query, focal_px):
         visible = hit & (tri == rows[sample // samples.shape[1]])
         if visible.any():
             sight = rays[visible]
-            image = flat[sample[visible]] - origins[visible]
-            depth = np.einsum("ij,ij->i", image, sight)
-            lateral = np.linalg.norm(np.cross(image, sight), axis=1)
-            shifts.append(focal_px * lateral / np.maximum(depth, STEP))
-    return float(np.percentile(np.concatenate(shifts), PARALLAX_PERCENTILE)) if shifts else 0.
+            ids = sample[visible]
+            for name, depth in depths.items():
+                flat = points[ids] + (offsets[ids] - depth)[:, None] * plane.n
+                image = flat - origins[visible]
+                along = np.einsum("ij,ij->i", image, sight)
+                lateral = np.linalg.norm(np.cross(image, sight), axis=1)
+                shifts[name].append(focal_px * lateral / np.maximum(along, STEP))
+    return {name: float(np.percentile(np.concatenate(values), PARALLAX_PERCENTILE)) if values else 0.
+            for name, values in shifts.items()}
 
 
 def chosen_cards(src, detected, source, eyes, seed, focal_px, choice):
@@ -54,8 +60,18 @@ def chosen_cards(src, detected, source, eyes, seed, focal_px, choice):
     from r3d.cards.openings.emit import rim_mesh
 
     choices = [None] * len(detected)
-    active = list(enumerate(detected))
-    meshes = [rim_mesh(pocket) for pocket in detected]
+    active, meshes, parallax = [], [], []
+    for index, pocket in enumerate(detected):
+        rows = np.union1d(pocket.front, pocket.tris)
+        front = pocket.hole.plane.depth(src.p[src.tri_v[rows]]).min() if len(rows) else pocket.card_depth
+        depths = {RIM: pocket.card_depth, WALL: 0., FRONT: front}
+        shifts = flat_parallax(pocket, rows, eyes, source, focal_px, depths)
+        pick = min(shifts, key=shifts.get)
+        parallax.append((len(rows), shifts[pick]))
+        log(f"openings plane {index}: {shifts} px, picked {pick}")
+        pocket = replace(pocket, card_depth=depths[pick])
+        active.append((index, pocket))
+        meshes.append(rim_mesh(pocket))
     all_rows = np.unique(np.concatenate([p.tris for p in detected]))
     corners = src.p[src.tri_v[all_rows]]
     weights = uniform_barycentric(np.random.default_rng(seed), (len(corners), COVERAGE_SAMPLES))
@@ -81,7 +97,9 @@ def chosen_cards(src, detected, source, eyes, seed, focal_px, choice):
             cost = len(mesh[2])
             front = pocket.front[~freed[pocket.front]]
             saved = np.union1d(front, tris)
-            shift = flat_parallax(pocket, saved, eyes, source, focal_px)
+            count, shift = parallax[index]
+            if len(saved) != count:
+                shift = flat_parallax(pocket, saved, eyes, source, focal_px, {RIM: pocket.card_depth})[RIM]
             card = len(saved) > cost and (choice == "card" or (choice == "auto" and shift <= PARALLAX_LIMIT))
             choices[index] = Choice(len(saved), cost, shift, card)
             if card:

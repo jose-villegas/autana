@@ -312,12 +312,13 @@ def load_geometry(table, steps):
     if "openings" in table:
         where = "geometry.openings"
         values = table["openings"]
-        check_keys(values, ("metre",), where, optional=("choice", "surround"))
+        check_keys(values, ("metre",), where, optional=("choice", "surround", "ornaments"))
         steps.openings = SimpleNamespace(metre=number(values["metre"], f"{where}.metre"))
         if "choice" in values:
             if values["choice"] not in ("auto", "fit", "card"):
                 raise SettingsError(f"{where}.choice must be auto, fit or card")
             steps.openings.choice = values["choice"]
+        steps.openings.ornaments = boolean(values.get("ornaments", False), f"{where}.ornaments")
         if "surround" in values:
             steps.openings.surround = boolean(values["surround"], f"{where}.surround")
         if steps.openings.metre <= 0:
