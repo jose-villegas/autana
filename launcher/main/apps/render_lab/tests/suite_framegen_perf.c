@@ -108,11 +108,10 @@ typedef struct {
     int64_t clear, offscreen, same_view;
 } totals_t;
 
-/* The test's sums; static, so the deep frame draw below has the stack to itself. */
+/* The test's sums and a pose's views; static, so the timed frames allocate
+ * nothing and keep the stack. */
 static totals_t sum;
 
-/* A pose's views; static like `sum`, so the timed frames allocate nothing
- * and the deep frame draw keeps the stack. */
 static struct {
     render_view_t now, next, away;
 } pose_views;
