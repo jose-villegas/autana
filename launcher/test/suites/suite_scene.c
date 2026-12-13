@@ -9706,8 +9706,8 @@ make_twin_pack(texture_kind_t kind) {
 }
 
 /* Whether every pixel drawn plain in the pure channel `pure` (0 red, 1
- * green, 2 blue) and textured with that channel lit has no other channel,
- * and at least one is: a textured quad in its own light's hue. */
+ * green, 2 blue) has no other channel now, and one still has that channel
+ * lit: a textured quad in its own light's hue. */
 static bool
 textured_in_its_lights_hue(const uint16_t* plain, int pure) {
     int lit = 0;
@@ -9716,13 +9716,13 @@ textured_in_its_lights_hue(const uint16_t* plain, int pure) {
         const uint16_t now = rgb565_swap(rendered_picture()[i]);
         const unsigned before[3] = {rgb565_r5(was), rgb565_g6(was), rgb565_b5(was)};
         const unsigned after[3] = {rgb565_r5(now), rgb565_g6(now), rgb565_b5(now)};
-        if (before[pure] == 0 || before[(pure + 1) % 3] != 0 || before[(pure + 2) % 3] != 0 || after[pure] == 0) {
+        if (before[pure] == 0 || before[(pure + 1) % 3] != 0 || before[(pure + 2) % 3] != 0) {
             continue;
         }
         if (after[(pure + 1) % 3] != 0 || after[(pure + 2) % 3] != 0) {
             return false;
         }
-        lit++;
+        lit += after[pure] != 0;
     }
     return lit > 0;
 }
