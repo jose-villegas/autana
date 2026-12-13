@@ -1,5 +1,6 @@
 #include "render/partial/render_partial.h"
 
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 
@@ -90,29 +91,19 @@ box_rect(const r3d_lens_t* lens, box3f_t box, recti_t* out) {
  * tiles; the picture's edge may cut the last. */
 static recti_t
 whole_tiles(recti_t rect, int width, int height) {
-    const int x0 = mathi_max(rect.x, 0) / RASTER_TILE * RASTER_TILE;
-    const int y0 = mathi_max(rect.y, 0) / RASTER_TILE * RASTER_TILE;
-    const int x1 = mathi_min(recti_right(rect), width);
-    const int y1 = mathi_min(recti_bottom(rect), height);
-    if (x0 >= x1 || y0 >= y1) {
-        return recti_empty();
-    }
-    return recti_from_edges(x0, y0, mathi_min(mathi_ceil_div(x1, RASTER_TILE) * RASTER_TILE, width),
-                            mathi_min(mathi_ceil_div(y1, RASTER_TILE) * RASTER_TILE, height));
+    const recti_t tiles = raster_tiles_touched(rect, width, height);
+    return recti_intersect(
+        (recti_t){tiles.x * RASTER_TILE, tiles.y * RASTER_TILE, tiles.w * RASTER_TILE, tiles.h * RASTER_TILE},
+        (recti_t){0, 0, width, height});
 }
 
-/* Whether a and b overlap or share an edge: drawn as one they cost no more. */
-static bool
-rects_meet(recti_t a, recti_t b) {
-    return a.x <= recti_right(b) && b.x <= recti_right(a) && a.y <= recti_bottom(b) && b.y <= recti_bottom(a);
-}
-
-/* `rect` added to `rects`, merged with each it meets; past RASTER_RECTS_MAX
- * the last is merged into it. Returns the count. */
+/* `rect` added to `rects`, merged with each it touches; past
+ * RASTER_RECTS_MAX merged into the one whose union with it grows least.
+ * Returns the count. */
 static int
 add_rect(recti_t* rects, int count, recti_t rect) {
     for (int i = 0; i < count;) {
-        if (rects_meet(rects[i], rect)) {
+        if (recti_touches(rects[i], rect)) {
             rect = recti_union(rect, rects[i]);
             rects[i] = rects[--count];
             i = 0;
@@ -121,7 +112,16 @@ add_rect(recti_t* rects, int count, recti_t rect) {
         }
     }
     if (count == RASTER_RECTS_MAX) {
-        return add_rect(rects, count - 1, recti_union(rect, rects[count - 1]));
+        int least = 0;
+        int least_growth = INT_MAX;
+        for (int i = 0; i < count; i++) {
+            const int growth = recti_area(recti_union(rects[i], rect)) - recti_area(rects[i]);
+            least = growth < least_growth ? i : least;
+            least_growth = mathi_min(growth, least_growth);
+        }
+        const recti_t merged = recti_union(rect, rects[least]);
+        rects[least] = rects[count - 1];
+        return add_rect(rects, count - 1, merged);
     }
     rects[count] = rect;
     return count + 1;

@@ -11,44 +11,51 @@
 
 void
 render_settle_forget(render_settle_t* s) {
-    const int tiles = s->columns * s->rows;
-    if (tiles > 0) {
-        memset(s->quiet, 0, (size_t)tiles);
-        memset(s->refined, 0, (size_t)tiles * sizeof(*s->refined));
-    }
+    s->blank = true;
 }
 
 void
 render_settle_release(render_settle_t* s) {
-    memory_free(s->quiet);
-    s->quiet = NULL;
+    memory_free(s->live_at);
+    s->live_at = NULL;
     s->refined = NULL;
     s->columns = 0;
     s->rows = 0;
     s->capacity = 0;
 }
 
-/* Holds a grid of `columns` x `rows` tiles, forgetting every tile when the grid changes. */
+/* Holds a grid of `columns` x `rows` tiles, blank when the grid changes. */
 static bool
 fit_grid(render_settle_t* s, int columns, int rows) {
     if (columns == s->columns && rows == s->rows) {
-        return s->quiet != NULL;
+        return s->live_at != NULL;
     }
     const int tiles = columns * rows;
     if (tiles > s->capacity) {
         render_settle_release(s);
-        uint8_t* block = memory_alloc((size_t)tiles * (sizeof(*s->quiet) + sizeof(*s->refined)), MEMORY_PSRAM);
+        uint8_t* block = memory_alloc((size_t)tiles * (sizeof(*s->live_at) + sizeof(*s->refined)), MEMORY_PSRAM);
         if (block == NULL) {
             return false;
         }
-        s->quiet = block;
-        s->refined = (bool*)(block + tiles);
+        s->live_at = (uint16_t*)block;
+        s->refined = (bool*)(block + ((size_t)tiles * sizeof(*s->live_at)));
         s->capacity = tiles;
     }
     s->columns = columns;
     s->rows = rows;
-    render_settle_forget(s);
+    s->blank = true;
     return true;
+}
+
+/* Marks the tiles of `tiles` (tile columns and rows) live this frame. */
+static void
+touch(render_settle_t* s, recti_t tiles) {
+    for (int y = tiles.y; y < recti_bottom(tiles); y++) {
+        for (int x = tiles.x; x < recti_right(tiles); x++) {
+            s->live_at[(y * s->columns) + x] = s->frame;
+            s->refined[(y * s->columns) + x] = false;
+        }
+    }
 }
 
 bool
@@ -57,30 +64,25 @@ render_settle_age(render_settle_t* s, int width, int height, const recti_t* live
         || !fit_grid(s, mathi_ceil_div(width, RASTER_TILE), mathi_ceil_div(height, RASTER_TILE))) {
         return false;
     }
-    const int tiles = s->columns * s->rows;
-    for (int i = 0; i < tiles; i++) {
-        s->quiet[i] += s->quiet[i] < RENDER_SETTLE_HOLD_MAX;
+    if (s->blank) { /* as if live the frame before: this one is their first quiet frame */
+        s->blank = false;
+        touch(s, (recti_t){0, 0, s->columns, s->rows});
     }
+    s->frame++;
     for (int k = 0; k < count; k++) {
-        const recti_t rect = recti_intersect(live[k], (recti_t){0, 0, width, height});
-        if (recti_is_empty(rect)) {
-            continue;
-        }
-        const int x_end = mathi_ceil_div(recti_right(rect), RASTER_TILE);
-        const int y_end = mathi_ceil_div(recti_bottom(rect), RASTER_TILE);
-        for (int y = rect.y / RASTER_TILE; y < y_end; y++) {
-            for (int x = rect.x / RASTER_TILE; x < x_end; x++) {
-                s->quiet[(y * s->columns) + x] = 0;
-                s->refined[(y * s->columns) + x] = false;
-            }
-        }
+        touch(s, raster_tiles_touched(live[k], width, height));
     }
     return true;
 }
 
+int
+render_settle_quiet(const render_settle_t* s, int tile) {
+    return mathi_min((uint16_t)(s->frame - s->live_at[tile]), RENDER_SETTLE_HOLD_MAX);
+}
+
 static bool
 due(const render_settle_t* s, int tile, int hold) {
-    return !s->refined[tile] && s->quiet[tile] >= hold;
+    return !s->refined[tile] && render_settle_quiet(s, tile) >= hold;
 }
 
 /* A refined tile may be drawn again to join due ones in one rect. */
@@ -134,7 +136,7 @@ next_due_row(const render_settle_t* s, int edge, int direction, int x0, int x1, 
 
 recti_t
 render_settle_next(const render_settle_t* s, int width, int height, render_settle_settings_t settings) {
-    if (settings.frame_us <= 0 || s->quiet == NULL || s->columns != mathi_ceil_div(width, RASTER_TILE)
+    if (settings.frame_us <= 0 || s->live_at == NULL || s->blank || s->columns != mathi_ceil_div(width, RASTER_TILE)
         || s->rows != mathi_ceil_div(height, RASTER_TILE)) {
         return recti_empty();
     }
@@ -184,23 +186,20 @@ render_settle_next(const render_settle_t* s, int width, int height, render_settl
 
 void
 render_settle_done(render_settle_t* s, int width, int height, recti_t rect, int32_t cost_us) {
-    if (recti_is_empty(rect) || s->quiet == NULL) {
+    const recti_t tiles = raster_tiles_touched(rect, width, height);
+    if (recti_is_empty(tiles) || s->live_at == NULL) {
         return;
     }
     const recti_t picture = {0, 0, width, height};
-    int tiles = 0;
-    for (int y = rect.y / RASTER_TILE; y < mathi_ceil_div(recti_bottom(rect), RASTER_TILE); y++) {
-        for (int x = rect.x / RASTER_TILE; x < mathi_ceil_div(recti_right(rect), RASTER_TILE); x++) {
+    for (int y = tiles.y; y < recti_bottom(tiles); y++) {
+        for (int x = tiles.x; x < recti_right(tiles); x++) {
             const recti_t tile =
                 recti_intersect((recti_t){x * RASTER_TILE, y * RASTER_TILE, RASTER_TILE, RASTER_TILE}, picture);
-            if (y < s->rows && x < s->columns && recti_area(recti_intersect(rect, tile)) == recti_area(tile)) {
-                s->refined[(y * s->columns) + x] = true;
-            }
-            tiles++;
+            s->refined[(y * s->columns) + x] |= recti_area(recti_intersect(rect, tile)) == recti_area(tile);
         }
     }
     const int64_t one_us = INT64_C(1) << RENDER_SETTLE_COST_FRAC_BITS;
-    const int64_t measured = (int64_t)mathi_max(cost_us, 0) * one_us / tiles;
+    const int64_t measured = (int64_t)mathi_max(cost_us, 0) * one_us / recti_area(tiles);
     const int64_t sample = measured < one_us ? one_us : measured;
     const int64_t learned = s->tile_us == 0 ? sample : smooth_step_i64(s->tile_us, sample, SMOOTH_RTT_DIVISOR);
     s->tile_us = learned > INT32_MAX ? INT32_MAX : (int32_t)learned;
@@ -208,6 +207,9 @@ render_settle_done(render_settle_t* s, int width, int height, recti_t rect, int3
 
 int
 render_settle_refined(const render_settle_t* s) {
+    if (s->blank) {
+        return 0;
+    }
     int refined = 0;
     for (int i = 0; i < s->columns * s->rows; i++) {
         refined += s->refined[i];

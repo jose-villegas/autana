@@ -78,6 +78,17 @@ enum {
         TEST_ASSERT_FALSE(P##_contains((P##_t){P##_R.x, P##_R.y, C(RECT_ZERO), P##_R.h}, P##_R.x, P##_R.y));           \
     }                                                                                                                  \
                                                                                                                        \
+    static void test_##P##_touches_overlapping_and_edge_sharing_rects_only(void) {                                     \
+        const P##_t beside = {P##_right(P##_R), P##_R.y, P##_R.w, P##_R.h};                                            \
+        const P##_t corner = {P##_right(P##_R), P##_bottom(P##_R), P##_R.w, P##_R.h};                                  \
+        const P##_t apart = {P##_right(P##_R) + C(RECT_STEP), P##_R.y, P##_R.w, P##_R.h};                              \
+        TEST_ASSERT_TRUE(P##_touches(P##_R, P##_R));                                                                   \
+        TEST_ASSERT_TRUE(P##_touches(P##_R, beside));                                                                  \
+        TEST_ASSERT_TRUE(P##_touches(corner, P##_R));                                                                  \
+        TEST_ASSERT_FALSE(P##_touches(P##_R, apart));                                                                  \
+        TEST_ASSERT_FALSE(P##_touches(apart, P##_R));                                                                  \
+    }                                                                                                                  \
+                                                                                                                       \
     static void test_##P##_intersect_keeps_the_overlap(void) {                                                         \
         const P##_t other = {P##_R.x + C(RECT_OVERLAP_OFFSET), P##_R.y - C(RECT_STEP), P##_R.w, P##_R.h};              \
         const P##_t want = P##_from_edges(other.x, P##_R.y, P##_right(P##_R), P##_bottom(other));                      \
@@ -149,6 +160,7 @@ suite_recti(void) {
     RUN_TEST(test_rectf_right_and_bottom_are_exclusive);
     RUN_TEST(test_rectf_from_edges_round_trips_and_crossed_edges_are_empty);
     RUN_TEST(test_rectf_contains_holds_the_left_and_top_edges_only);
+    RUN_TEST(test_rectf_touches_overlapping_and_edge_sharing_rects_only);
     RUN_TEST(test_rectf_intersect_keeps_the_overlap);
     RUN_TEST(test_rectf_intersect_of_disjoint_or_touching_rects_is_empty);
     RUN_TEST(test_rectf_union_covers_both_and_skips_an_empty_one);
@@ -158,6 +170,7 @@ suite_recti(void) {
     RUN_TEST(test_recti_right_and_bottom_are_exclusive);
     RUN_TEST(test_recti_from_edges_round_trips_and_crossed_edges_are_empty);
     RUN_TEST(test_recti_contains_holds_the_left_and_top_edges_only);
+    RUN_TEST(test_recti_touches_overlapping_and_edge_sharing_rects_only);
     RUN_TEST(test_recti_intersect_keeps_the_overlap);
     RUN_TEST(test_recti_intersect_of_disjoint_or_touching_rects_is_empty);
     RUN_TEST(test_recti_union_covers_both_and_skips_an_empty_one);
@@ -167,6 +180,7 @@ suite_recti(void) {
     RUN_TEST(test_rects_right_and_bottom_are_exclusive);
     RUN_TEST(test_rects_from_edges_round_trips_and_crossed_edges_are_empty);
     RUN_TEST(test_rects_contains_holds_the_left_and_top_edges_only);
+    RUN_TEST(test_rects_touches_overlapping_and_edge_sharing_rects_only);
     RUN_TEST(test_rects_intersect_keeps_the_overlap);
     RUN_TEST(test_rects_intersect_of_disjoint_or_touching_rects_is_empty);
     RUN_TEST(test_rects_union_covers_both_and_skips_an_empty_one);
@@ -176,6 +190,7 @@ suite_recti(void) {
     RUN_TEST(test_rectx_right_and_bottom_are_exclusive);
     RUN_TEST(test_rectx_from_edges_round_trips_and_crossed_edges_are_empty);
     RUN_TEST(test_rectx_contains_holds_the_left_and_top_edges_only);
+    RUN_TEST(test_rectx_touches_overlapping_and_edge_sharing_rects_only);
     RUN_TEST(test_rectx_intersect_keeps_the_overlap);
     RUN_TEST(test_rectx_intersect_of_disjoint_or_touching_rects_is_empty);
     RUN_TEST(test_rectx_union_covers_both_and_skips_an_empty_one);

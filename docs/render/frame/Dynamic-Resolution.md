@@ -166,7 +166,7 @@ The caller hands the whole frame's target; the cost a policy holds is the part t
 
 While the camera holds still, with frame generation on or off, frames are drawn as [partial redraw](Partial-Redraw.md) draws them, at the top step and without being priced: the first redraws every row, later ones only the tiles that changed. A held frame that costs more than the budget hands size selection back to the policy until the view changes.
 
-Handed back, the view is still held. Each frame is drawn at the policy's step as partial redraw draws it and [settles](Settle.md); the first at a new step redraws every row. Its live draw and its live rows' share of the compose teach the policy, so cheap held frames take it back up to the top.
+Handed back, the view is still held. Each frame is drawn at the policy's step as partial redraw draws it and [settles](Settle.md); the first at a new step redraws every row. Under `RENDER_STEPPED` a partial frame's live draw and its live rows' share of the compose teach the controller, so cheap held frames take it back up to the top; a whole one teaches nothing, as at the top. Under `RENDER_PREDICTED` the model chooses each step from the last frame's triangles but learns from none: its features are a whole frame's.
 
 So each stop pays one whole frame at the top step, which is not judged: it says what a full redraw costs, not a held frame.
 

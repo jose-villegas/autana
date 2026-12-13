@@ -138,6 +138,7 @@ render_context_drop_scratch(render_context_t* c) {
     c->scratch_bytes = 0;
     c->raster.scratch = NULL;
     render_partial_forget(&c->partial); /* the picture went with it */
+    render_settle_release(&c->settle);
 }
 
 static void
@@ -627,7 +628,8 @@ choose_predicted(render_context_t* c, int triangles, int64_t now_us) {
 
 /* A held camera handed back to the policy draws at the policy's step: the
  * predictor chooses it from the last frame's triangles, as a held frame takes
- * no census. True when this frame takes that path. */
+ * no census. A partial draw still culls the whole view, so they are a whole
+ * frame's. True when this frame takes that path. */
 static bool
 aim_handed_back(render_context_t* c, bool held) {
     c->handed_back = held && c->policy != RENDER_FIXED && c->still_over;
@@ -699,7 +701,6 @@ settle_finish(render_context_t* c, render_rows_t live, int live_rect_count, bool
     render_settle_done(&c->settle, r->width, r->height, rect, cost_us);
     c->frame.settle_us = cost_us;
     c->frame.settled_rows = rect.h;
-    c->settle_live_rows = mathi_max(live.end - live.first, 0);
     const bool beside = live_rect_count < RASTER_RECTS_MAX;
     if (beside) {
         c->drawn_rects[live_rect_count] = rect;
@@ -732,9 +733,12 @@ draw_fixed_and_settle(render_context_t* c, const render_view_t* view, bool held)
     const render_rows_t live = !drawn      ? (render_rows_t){0, 0}
                                : every_row ? (render_rows_t){0, r->height}
                                            : (render_rows_t){r->first_row, r->end_row};
+    c->settle_live_rows = mathi_max(live.end - live.first, 0);
     const bool picks_levels = r->picks_levels;
     const int live_rect_count = drawn && !every_row ? r->rect_count : 0;
     if (every_row) {
+        /* Every tile live: none is due (hold_frames >= RENDER_SETTLE_HOLD_MIN >= 1),
+         * so settle_finish() never puts a refined rect beside this one. */
         c->drawn_rects[0] = (recti_t){0, 0, r->width, r->height};
     }
     if (!settle_aim(c, held, c->drawn_rects, every_row ? 1 : live_rect_count)) {
@@ -887,19 +891,12 @@ judged_upscale_us(const render_context_t* c) {
     return (int32_t)((int64_t)c->frame.upscale_us * mathi_min(c->settle_live_rows, composed) / composed);
 }
 
-/* What a frame the policy drew cost, taught to it. */
-static void
-price(render_context_t* c, int32_t cost_us) {
-    if (c->policy == RENDER_STEPPED) {
-        (void)resolution_control_update(&c->control, &c->ladder, cost_us);
-    } else if (c->policy == RENDER_PREDICTED) {
-        resolution_predict_measured(&c->predict, &c->ladder, c->frame.stats.triangles, cost_us);
-    }
-}
-
 /* A fixed-path frame's compose: only the rows it drew. A judged held frame
- * over the budget hands the held camera back to the policy; a handed-back
- * one's live cost is the policy's, its settled rows' not. */
+ * over the budget hands the held camera back to the policy. A handed-back
+ * partial frame teaches the stepped controller its live cost, its settled
+ * rows' not. A whole one, the first at a new step, says what a full redraw
+ * costs, not a held frame, as at the top. The predictor's features are a
+ * whole frame's: it chooses for handed-back frames but learns from none. */
 static void
 compose_fixed(render_context_t* c, uint16_t* destination, uint8_t* seams, resolution_step_t size) {
     compose_rows(c, size);
@@ -911,8 +908,9 @@ compose_fixed(render_context_t* c, uint16_t* destination, uint8_t* seams, resolu
     if (c->still_judged) {
         c->still_over = c->frame.draw_us + judged_upscale_us(c) > c->ladder.budget_us;
     }
-    if (c->handed_back && !c->frame.unchanged) {
-        price(c, c->frame.draw_us + judged_upscale_us(c));
+    if (c->handed_back && c->policy == RENDER_STEPPED && !c->frame.unchanged
+        && c->settle_live_rows < c->raster.height) {
+        (void)resolution_control_update(&c->control, &c->ladder, c->frame.draw_us + judged_upscale_us(c));
     }
 }
 
@@ -958,7 +956,11 @@ render_context_compose(render_context_t* c, uint16_t* destination, uint16_t* hal
         return expanded;
     }
     const int32_t cost_us = c->frame.draw_us + c->frame.upscale_us;
-    price(c, cost_us);
+    if (c->policy == RENDER_STEPPED) {
+        (void)resolution_control_update(&c->control, &c->ladder, cost_us);
+    } else if (c->policy == RENDER_PREDICTED) {
+        resolution_predict_measured(&c->predict, &c->ladder, c->frame.stats.triangles, cost_us);
+    }
     c->drawn_us = cost_us; /* after pricing: this frame was drawn as the last one decided */
     return expanded;
 }

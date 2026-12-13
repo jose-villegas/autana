@@ -123,14 +123,16 @@ test_quiet_saturates_and_live_rects_reset_their_tiles(void) {
     for (int y = 0; y < TILE_ROWS; y++) {
         for (int x = 0; x < TILE_COLUMNS; x++) {
             const bool touched = x == 1 && (y == 1 || y == 2);
-            TEST_ASSERT_EQUAL_INT(touched ? 0 : RENDER_SETTLE_HOLD_MAX, s->quiet[(y * TILE_COLUMNS) + x]);
+            TEST_ASSERT_EQUAL_INT(touched ? 0 : RENDER_SETTLE_HOLD_MAX, render_settle_quiet(s, (y * TILE_COLUMNS) + x));
             TEST_ASSERT_EQUAL(!touched, s->refined[(y * TILE_COLUMNS) + x]);
         }
     }
     const int32_t learned_cost = s->tile_us;
     render_settle_forget(s);
     TEST_ASSERT_EQUAL_INT(0, render_settle_refined(s));
-    TEST_ASSERT_EQUAL_INT(0, s->quiet[0]);
+    age_quiet(s, 1);
+    TEST_ASSERT_EQUAL_INT(0, render_settle_refined(s));
+    TEST_ASSERT_EQUAL_INT(1, render_settle_quiet(s, 0));
     TEST_ASSERT_EQUAL_INT32(learned_cost, s->tile_us);
     render_settle_release(&grid);
 }
@@ -179,6 +181,26 @@ test_cost_learns_and_a_rect_grows_within_its_budget(void) {
     assert_rect(TILES(0, middle - 1, TILE_COLUMNS, middle + 2), three);
     const recti_t most = render_settle_next(s, W, H, (render_settle_settings_t){W * H * ROW_COST, HOLD});
     assert_rect(TILES(0, 1, TILE_COLUMNS, TILE_ROWS - 1), most);
+    render_settle_release(&grid);
+}
+
+/* A picture taller than RENDER_SETTLE_RUNS tile rows, its tiles all due at
+ * once, refines in at most RENDER_SETTLE_RUNS frames even at a budget too
+ * small for any tile. */
+static void
+test_a_tall_picture_refines_within_its_runs(void) {
+    enum { TALL = RASTER_TILE * ((2 * RENDER_SETTLE_RUNS) + 1) };
+
+    render_settle_t* s = fresh_grid();
+    TEST_ASSERT_TRUE(render_settle_age(s, W, TALL, NULL, 0));
+    int frames = 0;
+    for (recti_t rect = render_settle_next(s, W, TALL, (render_settle_settings_t){1, 1}); !recti_is_empty(rect);
+         rect = render_settle_next(s, W, TALL, (render_settle_settings_t){1, 1})) {
+        render_settle_done(s, W, TALL, rect, ROW_COST * rect.h);
+        frames++;
+    }
+    TEST_ASSERT_EQUAL_INT(s->columns * s->rows, render_settle_refined(s));
+    TEST_ASSERT_LESS_OR_EQUAL_INT(RENDER_SETTLE_RUNS, frames);
     render_settle_release(&grid);
 }
 
@@ -678,6 +700,35 @@ test_an_idling_box_leaves_every_other_tile_settled(void) {
     assert_partial_redraw_tiles(false);
 }
 
+/* With RASTER_RECTS_MAX live rects, a refined rect has no room beside them:
+ * the frame composes every column of the rows both span. */
+static void
+test_a_refine_beside_full_live_rects_composes_every_column(void) {
+    /* Rig units between points: each a rect of its own at the rig camera. */
+    static const float POINT_X = 120.0F;
+    static const float POINT_Y = 60.0F;
+    raster_rig_t* r = fixture(RENDER_SETTLE_FRAME_US_MAX, false, false);
+    set_view(raster_rig_camera.eye.x, raster_rig_camera.eye.z);
+    box3f_t points[RASTER_RECTS_MAX];
+    for (int k = 0; k < RASTER_RECTS_MAX; k++) {
+        points[k] =
+            box3f_from_point((vec3f_t){(float)((k % 2 * 2) - 1) * POINT_X, (float)((k / 2 * 2) - 1) * POINT_Y, 0});
+    }
+    (void)frame(r, NULL, -1);
+    render_context_frame_t out = {0};
+    for (int i = 0; i < HOLD && out.settled_rows == 0; i++) {
+        out = frame(r, points, RASTER_RECTS_MAX);
+    }
+    TEST_ASSERT_EQUAL_INT(RASTER_RECTS_MAX, f->c[LIVE].raster.rect_count);
+    TEST_ASSERT_GREATER_THAN_INT(0, out.settled_rows);
+    TEST_ASSERT_EQUAL_INT(0, f->c[0].raster.rect_count);
+    recti_t rects[RASTER_RECTS_MAX];
+    TEST_ASSERT_EQUAL_INT(1, render_context_rects(&f->c[0], rects));
+    TEST_ASSERT_EQUAL_INT(0, rects[0].x);
+    TEST_ASSERT_EQUAL_INT(f->c[0].raster.destination_width, rects[0].w);
+    TEST_ASSERT_LESS_OR_EQUAL_INT(f->c[0].settle_rect.y, rects[0].y);
+}
+
 static void
 test_changed_rows_stay_live_and_partial_redraw_survives_settling(void) {
     for (int levels = 0; levels <= 1; levels++) {
@@ -901,6 +952,7 @@ test_a_held_view_handed_back_keeps_partial_redraw_and_settle(void) {
     TEST_ASSERT_TRUE(c->still_over);
     int width = c->raster.width;
     int partial = 0;
+    int steps_changed = 0;
     for (int i = 0; i < HOLD + RENDER_SETTLE_RUNS; i++) {
         clock_fake_set(over_us + ((i + 1) * HANDED_BACK_TICK));
         idle_frame(r, i);
@@ -909,11 +961,48 @@ test_a_held_view_handed_back_keeps_partial_redraw_and_settle(void) {
             TEST_ASSERT_GREATER_THAN_INT(0, c->raster.rect_count);
             partial++;
         }
+        steps_changed += c->raster.width != width;
         width = c->raster.width;
     }
     TEST_ASSERT_GREATER_THAN_INT(HOLD, partial);
+    /* Down once for the frame over budget, up once on cheap partial frames: a
+     * whole frame at the top teaches nothing, so it never steps back down. */
+    TEST_ASSERT_LESS_OR_EQUAL_INT(2, steps_changed);
+    TEST_ASSERT_EQUAL_INT(W, c->raster.width);
     TEST_ASSERT_TRUE(c->still_over); /* still the policy's */
     TEST_ASSERT_GREATER_THAN_INT(0, render_settle_refined(&c->settle));
+}
+
+/* Handed back under the predictor, a held view's frames are partial: the
+ * model, whose features are a whole frame's, learns nothing from them. */
+static void
+test_a_handed_back_view_teaches_the_predictor_nothing(void) {
+    static const resolution_step_t steps[] = {{W, H}, {W / 2, H / 2}};
+    /* Every step fits, at a price a measured frame would move the model off. */
+    static const resolution_model_t priced_model = {.base_us = ROW_COST};
+    raster_rig_t* r = fixture(RENDER_SETTLE_FRAME_US_MAX, false, false);
+    render_context_t* c = &f->c[0];
+    const resolution_config_t config = resolution_config(steps, 2, 2, RENDER_SETTLE_FRAME_US_MAX);
+    render_context_set_dynamic_resolution(c, &config, &priced_model, 1);
+    clock_fake_set(HANDED_BACK_TICK);
+    idle_frame(r, 0);
+    clock_fake_set(2 * HANDED_BACK_TICK);
+    idle_frame(r, 1);
+    const int64_t now_us = 3 * HANDED_BACK_TICK;
+    const int64_t over_us = now_us + config.budget_us + 1;
+    const int64_t over_budget[] = {now_us, now_us, over_us, over_us, over_us};
+    clock_fake_script(over_budget, sizeof over_budget / sizeof over_budget[0]);
+    idle_frame(r, 2);
+    TEST_ASSERT_TRUE(c->still_over);
+    const float scale = c->predict.scale;
+    const float offset_us = c->predict.offset_us;
+    for (int i = 0; i < HOLD + RENDER_SETTLE_RUNS; i++) {
+        clock_fake_set(over_us + ((i + 1) * HANDED_BACK_TICK));
+        idle_frame(r, i);
+    }
+    TEST_ASSERT_TRUE(c->still_over);
+    TEST_ASSERT_EQUAL_FLOAT(scale, c->predict.scale);
+    TEST_ASSERT_EQUAL_FLOAT(offset_us, c->predict.offset_us);
 }
 #endif
 
@@ -923,6 +1012,7 @@ run_render_settle_suite(void) {
     RUN_TEST(test_quiet_saturates_and_live_rects_reset_their_tiles);
     RUN_TEST(test_rects_go_around_a_live_box);
     RUN_TEST(test_cost_learns_and_a_rect_grows_within_its_budget);
+    RUN_TEST(test_a_tall_picture_refines_within_its_runs);
     RUN_TEST(test_short_and_uneven_sizes_cover_each_tile);
     RUN_TEST(test_a_held_picture_samples_one_tile_row_before_spending_a_large_budget);
     RUN_TEST(test_a_tiny_budget_refines_one_tile_row_each_frame);
@@ -934,6 +1024,7 @@ run_render_settle_suite(void) {
     RUN_TEST(test_live_pick_round_advances_only_when_picks_run);
     RUN_TEST(test_moving_after_settle_takes_the_next_spread_pick);
     RUN_TEST(test_an_idling_box_leaves_every_other_tile_settled);
+    RUN_TEST(test_a_refine_beside_full_live_rects_composes_every_column);
     RUN_TEST(test_changed_rows_stay_live_and_partial_redraw_survives_settling);
     RUN_TEST(test_full_live_redraw_refines_no_tile);
     RUN_TEST(test_a_moved_camera_cancels_and_restarts_the_hold);
@@ -942,6 +1033,7 @@ run_render_settle_suite(void) {
 #ifndef ESP_PLATFORM
     RUN_TEST(test_dynamic_resolution_settles_at_the_top_without_pricing_refinement);
     RUN_TEST(test_a_held_view_handed_back_keeps_partial_redraw_and_settle);
+    RUN_TEST(test_a_handed_back_view_teaches_the_predictor_nothing);
 #endif
 }
 

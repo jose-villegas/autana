@@ -12,6 +12,7 @@
 
 #include "gfx/target/gfx_target.h"
 #include "math/geometry/recti.h"
+#include "math/scalar/mathi.h"
 #include "render/batch/r3d_batch.h"
 #include "render/r3d_instance.h"
 #include "render/raster_attachment.h"
@@ -28,6 +29,19 @@
 #define RASTER_TILE      8
 /* The most rects one draw redraws; render/partial merges past them. */
 #define RASTER_RECTS_MAX 4
+
+/* The RASTER_TILE tiles a pixel `rect` touches inside a `width` x `height`
+ * picture, as tile columns and rows; empty when it touches none. */
+static inline recti_t
+raster_tiles_touched(recti_t rect, int width, int height) {
+    const recti_t inside = recti_intersect(rect, (recti_t){0, 0, width, height});
+    if (recti_is_empty(inside)) {
+        return recti_empty();
+    }
+    return recti_from_edges(inside.x / RASTER_TILE, inside.y / RASTER_TILE,
+                            mathi_ceil_div(recti_right(inside), RASTER_TILE),
+                            mathi_ceil_div(recti_bottom(inside), RASTER_TILE));
+}
 
 struct sh_probes;
 struct r3d_span_target;

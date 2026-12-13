@@ -110,7 +110,7 @@ typedef struct {
     framegen_target_t framegen;
     render_settle_t settle;
     render_settings_t settle_settings;
-    int settle_live_rows;     /* a settling frame's live rows, the share of its compose a held frame is judged on */
+    int settle_live_rows;     /* a fixed frame's live rows: the share of a settling compose a held frame is judged on */
     render_partial_t partial; /* render/partial: rows redrawn on a still camera */
     recti_t drawn_rects[RASTER_RECTS_MAX]; /* raster.rects': the rects a partial draw redraws */
     recti_t settle_rect;                   /* raster.rects' while settle refines: its tiles */
@@ -120,7 +120,7 @@ typedef struct {
     bool fixed_drawn;  /* the last drawn frame took the fixed path: no policy, or a held camera's */
     bool still_judged; /* this frame is a held camera's over a kept picture of its size: its cost is judged */
     bool still_over;   /* a judged frame cost more than the budget: the policy sizes frames until the view changes */
-    bool handed_back;  /* this frame is a held camera's at the policy's step: partial, settled and priced */
+    bool handed_back;  /* this frame is a held camera's at the policy's step: partial and settled */
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     /* Whether the last frame's debug view drew a second view, and from where. */
     bool observed;

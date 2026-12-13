@@ -63,7 +63,7 @@ A box's rect is its eight corners projected through the frame's lens, plus
 `RENDER_PARTIAL_MARGIN` pixels each side for a vertex snapped to the next
 pixel and a small fill's spill, grown out to whole `RASTER_TILE` tiles, the
 grid the depth tiles view shows. Rects that overlap or touch merge; past
-`RASTER_RECTS_MAX` a new rect merges into the last one. The frame's rows span them.
+`RASTER_RECTS_MAX` a new rect merges into the one whose union with it grows least. The frame's rows span them.
 
 ```mermaid
 flowchart LR
@@ -75,7 +75,8 @@ flowchart LR
 The draw splits the frame's rows between the two cores and, in each core's
 rows, draws and clears only inside each rect: spans, lines, contact shadows
 and the post pass are clipped to the rect's columns. Cull and transform run
-once for the frame. The upscale rewrites the destination rows the rects
+once for the frame; each rect walks the frame's triangles again, so a
+triangle's setup is paid once per rect its rows cross. The upscale rewrites the destination rows the rects
 reach, every column of them; the columns outside the rects come out as they
 were.
 

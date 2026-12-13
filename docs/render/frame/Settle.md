@@ -52,8 +52,13 @@ Each frame refines one rect:
 | Budget | each grown row is paid for in tiles at the learned cost; with no cost yet, only the least height |
 | Least height | `1 / RENDER_SETTLE_RUNS` of the tile rows, drawn even over the budget |
 
-So a held picture with nothing live refines in at most `RENDER_SETTLE_RUNS`
-frames once due.
+So a held picture whose tiles all fall due at once refines in at most
+`RENDER_SETTLE_RUNS` frames. Due tiles scattered among refined and live ones
+can take a frame per run.
+
+Each tile keeps the held frame a live rect last touched it, so a frame writes
+only the tiles it draws live or refines; forgetting writes nothing until the
+next held frame.
 
 | Setting | Meaning |
 |---|---|

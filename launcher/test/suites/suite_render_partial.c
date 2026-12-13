@@ -224,6 +224,37 @@ test_changes_apart_redraw_apart(void) {
     TEST_ASSERT_GREATER_OR_EQUAL_INT(W / 2, rects[right_one].x);
 }
 
+/* More changes apart than RASTER_RECTS_MAX: the extra one merges into a
+ * rect, and every changed place is still redrawn as a whole draw has it. */
+static void
+test_more_changes_apart_than_rects_merge_and_redraw_all(void) {
+    enum { CHANGES = RASTER_RECTS_MAX + 1 };
+
+    raster_rig_t* r = open_pair(true);
+    const render_view_t view = render_view_fixture_at(&raster_rig_camera, (viewport_t){W, H, 0});
+    (void)frame(r, &view, NULL, -1);
+    const vec3f_t centre = box3f_centre(card_box(r));
+    box3f_t changed[CHANGES];
+    for (int k = 0; k < CHANGES; k++) {
+        /* Points on a grid three across, CARD_APART * 0.8 apart, half that up and down: each its own rect. */
+        const vec3f_t at = {(float)((k % 3) - 1) * CARD_APART * 0.8F, (float)((k / 3 * 2) - 1) * CARD_APART * 0.4F, 0};
+        changed[k] = box3f_from_point(vec3f_add(centre, at));
+    }
+    const raster_t* raster = &pair->context[0].raster;
+    (void)frame(r, &view, &changed[RASTER_RECTS_MAX], 1);
+    TEST_ASSERT_EQUAL_INT(1, raster->rect_count);
+    const recti_t last = raster->rects[0];
+    (void)frame(r, &view, changed, RASTER_RECTS_MAX);
+    TEST_ASSERT_EQUAL_INT(RASTER_RECTS_MAX, raster->rect_count);
+    (void)frame(r, &view, changed, CHANGES);
+    TEST_ASSERT_EQUAL_INT(RASTER_RECTS_MAX, raster->rect_count);
+    bool held = false;
+    for (int i = 0; i < raster->rect_count; i++) {
+        held |= recti_area(recti_intersect(raster->rects[i], last)) == recti_area(last);
+    }
+    TEST_ASSERT_TRUE(held);
+}
+
 /* A camera that moved, unknown changes, or more boxes than fit: every row,
  * the same picture. */
 static void
@@ -546,6 +577,7 @@ run_render_partial_suite(void) {
     RUN_TEST(test_a_moving_card_redraws_only_its_rows_and_matches_a_full_redraw);
     RUN_TEST(test_a_slide_redraws_only_its_tiles);
     RUN_TEST(test_changes_apart_redraw_apart);
+    RUN_TEST(test_more_changes_apart_than_rects_merge_and_redraw_all);
     RUN_TEST(test_a_new_view_or_unknown_changes_redraw_every_row);
     RUN_TEST(test_off_redraws_every_row);
     RUN_TEST(test_a_draw_composed_nowhere_or_elsewhere_recomposes_every_row);
