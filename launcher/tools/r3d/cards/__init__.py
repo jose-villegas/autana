@@ -19,6 +19,9 @@ CANDIDATE_MIN_SAMPLES = 20
 CARD_RADIUS = 90.0
 # Maximum planes selected per material.
 CARD_LIMIT = 256
+# Matched masked parts share storage but each copy draws. Limit recovery so fixed
+# cards leave room for object floors and shared-error refinement.
+CARD_FALLBACK_SHARE = 0.10
 # Score multiplier for projected area just outside the slab.
 W_PENALTY = 10.0
 # Per-card score floor in squared slab half-depths.

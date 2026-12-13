@@ -14,7 +14,7 @@ from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import mesh_import
-from r3d.cards import CARD_MATCH_EXCLUDE_UNITS, CARD_MAX_SIDE, CARD_SPILL_MAX, decide, emit
+from r3d.cards import CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MAX_SIDE, CARD_SPILL_MAX, decide, emit
 from r3d.cards.units import UNIT_BARS_MIN, find_units
 from r3d.import_settings import SettingsError, albedo_jobs
 from r3d.light import triangle_mask
@@ -276,6 +276,16 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(report['covered'], report['held_out']['recall'])
         self.assertEqual(report['spill'], 1 - report['held_out']['precision'])
 
+    @staticmethod
+    def quad_fit(source, settings, group, *, seen_area=1.):
+        objects = list(group.units) if group.unit else np.unique(source.tri_o[group.triangles]).tolist()
+        match, _ = emit.fit_match(source, group, objects)
+        faces = len(emit.QUAD_TRIANGLES)
+        shape = dict(tris=emit.QUAD_TRIANGLES, labels=np.full(faces, group.material), rule=dict(match=match))
+        report = dict(covered=1., covered_area=1., seen_area=seen_area, opaque_area=1., epsilon=settings.cards.epsilon,
+                      silhouette=1., spill=0., objects_kept=objects, triangles=faces, group='leaf')
+        return shape, report
+
     def mixed_leaves(self, *, material_passes, unit_passes, barred=False):
         span = BAR_COUNT * BAR_PITCH
         settings, count = self.source_fixture(masked=not barred, wall=True, offsets=(0., 2 * span),
@@ -295,12 +305,7 @@ class ThinUnitTests(unittest.TestCase):
         def make(group):
             unit = group.unit is not None
             tried.append('unit' if unit else 'material')
-            objects = list(group.units) if unit else np.unique(source.tri_o[group.triangles]).tolist()
-            match, _ = emit.fit_match(source, group, objects)
-            faces = len(emit.QUAD_TRIANGLES)
-            shape = dict(tris=emit.QUAD_TRIANGLES, labels=np.full(faces, group.material), rule=dict(match=match))
-            report = dict(covered=1., covered_area=1., seen_area=1., opaque_area=1., epsilon=settings.cards.epsilon,
-                          silhouette=1., spill=0., objects_kept=objects, triangles=faces, group='leaf')
+            shape, report = self.quad_fit(source, settings, group)
             passed = unit_passes if unit else material_passes
             return (shape if passed else None), report
 
@@ -331,6 +336,51 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(tried, ['material', 'unit'])
         self.assertTrue(claimed.all())
         self.assertEqual(dropped, [])
+
+    def fallback_cards(self, share, *, wall=True):
+        heights = (1., 1., 2., 3.)
+        offsets = np.arange(len(heights)) * 2 * BAR_COUNT * BAR_PITCH
+        settings, count = self.source_fixture(masked=True, wall=wall, offsets=offsets)
+        settings.cards.never = ['leaf']
+        source = load_source(settings)
+        source.tri_m[count:] = source.names.index('solid')
+        for rows, scale in zip(np.split(source.tri_v[:count], len(heights)), heights):
+            source.p[np.unique(rows), 1] *= scale
+
+        seen = {(0, 1): 12, (2,): 8, (3,): 10}
+
+        def make(group):
+            return self.quad_fit(source, settings, group, seen_area=seen[tuple(group.units)])
+
+        job, = albedo_jobs(settings)
+        job.renderer.variant.triangles = round(share / CARD_FALLBACK_SHARE)
+        with contextlib.redirect_stderr(io.StringIO()) as capture:
+            cards = decide.carded(source, settings, {}, make, budget=job.renderer.variant.triangles)
+            with patch.object(mesh_import, 'load_source', return_value=source), \
+                    patch.object(emit, 'carded', return_value=cards), \
+                    patch.object(mesh_import, 'shade_cards'):
+                mesh_import.bake_geometry(job, None)
+        accepted, reports = cards
+        summary = [line for line in capture.getvalue().splitlines()
+                   if 'fallback share=' in line or 'dropped visible masked parts' in line]
+        return [tuple(group.units) for group, _, _ in accepted], reports['leaf'], summary
+
+    def test_fallback_share_ranks_training_area_per_drawn_triangle(self):
+        accepted, report, summary = self.fallback_cards(4)
+        self.assertEqual(accepted, [(3,), (2,)])
+        self.assertEqual((report['drawn'], report['triangles'], report['objects_kept']), (4, 4, [2, 3]))
+        self.assertEqual(summary, ['cards: fallback share=4 spent=4 accepted=2 dropped=1 (4 source triangles)',
+                                   'cards: leaf: dropped visible masked parts=2, triangles=4'])
+
+    def test_fallback_share_fits_all_groups(self):
+        accepted, report, summary = self.fallback_cards(8)
+        self.assertCountEqual(accepted, [(0, 1), (2,), (3,)])
+        self.assertEqual((report['drawn'], report['triangles'], report['copies']), (8, 6, 4))
+        self.assertEqual(summary, ['cards: fallback share=8 spent=8 accepted=3 dropped=0 (0 source triangles)'])
+
+    def test_fallback_share_cannot_silently_erase_a_visible_object(self):
+        with self.assertRaisesRegex(SettingsError, '^source objects emitted zero triangles: leaf_object$'):
+            self.fallback_cards(1, wall=False)
 
     @needs_llvm
     def test_subpixel_stripes_fit_without_spill_rejection(self):

@@ -5,8 +5,8 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from r3d import log
-from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_OBJECTS, CARD_MATCH_UNIT, CARD_MATCH_EXCLUDE_UNITS,
-                       CARD_RING_SILHOUETTE_MIN, CARD_SEE_THROUGH_MIN,
+from r3d.cards import (CARD_COVERED_MIN, CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_OBJECTS,
+                       CARD_MATCH_UNIT, CARD_RING_SILHOUETTE_MIN, CARD_SEE_THROUGH_MIN,
                        CARD_SILHOUETTE_MIN, CARD_SPILL_MAX)
 from r3d.import_settings import SettingsError, seal_camera
 from r3d.cards.bake import QUAD_TRIANGLES
@@ -270,14 +270,13 @@ def unit_triangle_cap(unit, budget, source_total):
 
 def carded(src, settings, rules, make, *, budget=None, units=None):
     """Accepted (group, shape, report) rows and one report per candidate material."""
-    accepted, by_material = [], {}
+    accepted, by_material, pending = [], {}, []
     if budget is None:
         variants = getattr(settings, 'variants', ())
         budget = variants[0].triangles if len(variants) == 1 else None
 
     def consider(group):
         shape, report = make(group)
-        forced = group.share is None and group.unit is None
         passed = shape is not None and fit_passes(report)
         if group.unit is not None:
             cap = unit_triangle_cap(group.unit, budget, len(src.tri_v))
@@ -287,6 +286,15 @@ def carded(src, settings, rules, make, *, budget=None, units=None):
                 passed, rejection = False, 'triangle cap'
             report = dict(report, kind='unit', triangle_cap=cap, candidate_triangles=candidate_triangles,
                           rejection=rejection)
+            if passed and not group.unit.is_row and budget is not None:
+                drawn = candidate_triangles * len(group.copies)
+                pending.append((report['seen_area'] / drawn, drawn, group, shape, report))
+                return
+        record(group, shape if passed else None, report)
+
+    def record(group, shape, report):
+        forced = group.share is None and group.unit is None
+        passed = shape is not None
         prototypes = 0
         if passed:
             if group.unit is None and len(group.copies) > 1:
@@ -325,6 +333,19 @@ def carded(src, settings, rules, make, *, budget=None, units=None):
                     if not copy.unit.is_row and not claimed[copy.unit.triangles].any()}
         for group in unit_candidates(src, fallback):
             consider(group)
+    if budget is not None:
+        share = int(budget * CARD_FALLBACK_SHARE)
+        spent = dropped = source_triangles = 0
+        for _, drawn, group, shape, report in sorted(pending, key=lambda row: row[0], reverse=True):
+            if spent + drawn <= share:
+                spent += drawn
+            else:
+                shape = None
+                dropped += 1
+                source_triangles += sum(len(copy.unit.triangles) for copy in group.units.values())
+            record(group, shape, report)
+        log(f"cards: fallback share={share} spent={spent} accepted={len(pending) - dropped} "
+            f"dropped={dropped} ({source_triangles} source triangles)")
     return accepted, {name: material_report(rows) for name, rows in by_material.items()}
 
 
