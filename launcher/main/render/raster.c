@@ -405,7 +405,7 @@ aim_region(r3d_span_target_t* target, const gfx_target_t* picture, int first, in
 
 /* Draws the slice's batch items, then its curves, into the target as aimed.
  * The curves leave the target set for them, so each region sets it again. */
-static void
+static inline __attribute__((always_inline)) void
 draw_region(const slice_t* s, r3d_span_target_t* target) {
     const raster_t* r = s->raster;
     const raster_buffers_t* b = s->buffers;
@@ -453,15 +453,11 @@ draw_slice(void* ctx) {
     target->hidden = hidden->report != NULL ? hidden : NULL;
 #endif
     /* Each of the draw's rects in the slice's rows, or none: every column of them. */
-    const int end = s->first + s->count;
-    if (work->rect_count == 0) {
-        if (aim_region(target, &b->picture, s->first, end, (recti_t){0, s->first, s->raster->width, s->count})) {
-            draw_region(s, target);
-        }
-        return;
-    }
-    for (int i = 0; i < work->rect_count; i++) {
-        if (aim_region(target, &b->picture, s->first, end, work->rects[i])) {
+    const recti_t every = {0, s->first, s->raster->width, s->count};
+    const recti_t* rects = work->rect_count == 0 ? &every : work->rects;
+    const int count = work->rect_count == 0 ? 1 : work->rect_count;
+    for (int i = 0; i < count; i++) {
+        if (aim_region(target, &b->picture, s->first, s->first + s->count, rects[i])) {
             draw_region(s, target);
         }
     }

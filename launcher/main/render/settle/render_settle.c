@@ -134,6 +134,33 @@ next_due_row(const render_settle_t* s, int edge, int direction, int x0, int x1, 
     return -1;
 }
 
+/* The columns of row `y` around `seed` to refine: its open run, trimmed to
+ * due tiles at each end. */
+static void
+row_span(const render_settle_t* s, int y, int seed, int hold, int* x0, int* x1) {
+    const int row = y * s->columns;
+    *x0 = seed;
+    *x1 = seed + 1;
+    while (*x0 > 0 && open(s, row + *x0 - 1, hold)) {
+        (*x0)--;
+    }
+    while (*x1 < s->columns && open(s, row + *x1, hold)) {
+        (*x1)++;
+    }
+    while (!due(s, row + *x0, hold)) {
+        (*x0)++;
+    }
+    while (!due(s, row + *x1 - 1, hold)) {
+        (*x1)--;
+    }
+}
+
+/* Whether rows y0..y1 across `columns` fit: the least height, or the budget. */
+static bool
+fits(int y0, int y1, int columns, int least_rows, int64_t budget_tiles) {
+    return y1 - y0 <= least_rows || (int64_t)(y1 - y0) * columns <= budget_tiles;
+}
+
 recti_t
 render_settle_next(const render_settle_t* s, int width, int height, render_settle_settings_t settings) {
     if (settings.frame_us <= 0 || s->live_at == NULL || s->blank || s->columns != mathi_ceil_div(width, RASTER_TILE)
@@ -145,41 +172,24 @@ render_settle_next(const render_settle_t* s, int width, int height, render_settl
     if (seed < 0) {
         return recti_empty();
     }
-    const int y = seed / s->columns;
-    int x0 = seed % s->columns;
-    int x1 = x0 + 1;
-    while (x0 > 0 && open(s, (y * s->columns) + x0 - 1, hold)) {
-        x0--;
-    }
-    while (x1 < s->columns && open(s, (y * s->columns) + x1, hold)) {
-        x1++;
-    }
-    while (!due(s, (y * s->columns) + x0, hold)) {
-        x0++;
-    }
-    while (!due(s, (y * s->columns) + x1 - 1, hold)) {
-        x1--;
-    }
+    int x0;
+    int x1;
+    row_span(s, seed / s->columns, seed % s->columns, hold, &x0, &x1);
     /* With no cost measured a rect samples it at the least height. */
     const int least_rows = mathi_ceil_div(s->rows, RENDER_SETTLE_RUNS);
     const int64_t budget_tiles =
         s->tile_us == 0 ? 0 : ((int64_t)settings.frame_us << RENDER_SETTLE_COST_FRAC_BITS) / s->tile_us;
-    int y0 = y;
-    int y1 = y + 1;
-    bool grew;
-    do {
-        grew = false;
+    int y0 = seed / s->columns;
+    int y1 = y0 + 1;
+    for (bool grew = true; grew;) {
         const int above = next_due_row(s, y0 - 1, -1, x0, x1, hold);
-        if (above >= 0 && (y1 - above <= least_rows || (int64_t)(y1 - above) * (x1 - x0) <= budget_tiles)) {
-            y0 = above;
-            grew = true;
-        }
         const int below = next_due_row(s, y1, 1, x0, x1, hold);
-        if (below >= 0 && (below + 1 - y0 <= least_rows || (int64_t)(below + 1 - y0) * (x1 - x0) <= budget_tiles)) {
-            y1 = below + 1;
-            grew = true;
-        }
-    } while (grew);
+        const bool up = above >= 0 && fits(above, y1, x1 - x0, least_rows, budget_tiles);
+        y0 = up ? above : y0;
+        const bool down = below >= 0 && fits(y0, below + 1, x1 - x0, least_rows, budget_tiles);
+        y1 = down ? below + 1 : y1;
+        grew = up || down;
+    }
     return recti_intersect(recti_from_edges(x0 * RASTER_TILE, y0 * RASTER_TILE, x1 * RASTER_TILE, y1 * RASTER_TILE),
                            (recti_t){0, 0, width, height});
 }
