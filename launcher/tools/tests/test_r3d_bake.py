@@ -280,6 +280,12 @@ class ColourSeamTests(unittest.TestCase):
         self.assertEqual(len({tuple(c) for c in self.merged([(100, 100, 100), (113, 100, 100)])}), 2)
         self.assertEqual(len({tuple(c) for c in self.merged([(100, 100, 100), (100, 107, 100)])}), 2)
 
+    def test_a_two_sided_colour_merges_only_when_both_sides_are_within_the_tolerance(self):
+        # A two-sided vertex carries its front RGB then its back RGB; the tolerance is per RGB.
+        front, near, far = (100, 100, 100), (112, 106, 88), (113, 100, 100)
+        self.assertEqual(len({tuple(c) for c in self.merged([front + front, near + near])}), 1)
+        self.assertEqual(len({tuple(c) for c in self.merged([front + front, near + far])}), 2)
+
     def test_colours_at_different_positions_stay_apart_however_close(self):
         q = np.arange(6).reshape(2, 3)
         rgb = np.array([(50.0, 50.0, 50.0), (55.0, 50.0, 50.0)])
