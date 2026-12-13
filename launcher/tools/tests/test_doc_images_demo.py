@@ -260,7 +260,8 @@ class DocImageFailureTest(unittest.TestCase):
             root = pathlib.Path(directory)
             tools = root / "launcher/tools/r3d"
             tools.mkdir(parents=True)
-            (tools / "mesh_import.py").write_text('printf "%s\n" "$@" > import.argv\n')
+            (root / "launcher/tools/render").mkdir()
+            (root / "launcher/tools/render/scratch_bake.py").write_text('printf "%s\n" "$@" > import.argv\n')
             (tools / "build_pack.py").write_text('printf "%s\n" "$@" > pack.argv\n')
             host = root / "host.sh"
             host.write_text('printf "%s\n" "$@" > render.argv\nprintf "%s\n" "$AUTANA_ASSET_DIR" > assets.env\n')
@@ -273,11 +274,8 @@ class DocImageFailureTest(unittest.TestCase):
                 function + 'bake_and_render gallery.scene.toml scratch gallery.paint painting\n'
             done = subprocess.run(["sh", "-c", script], cwd=root, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
-            # The scratch folder sits inside the repository, where the importer
-            # writes only into a folder it is given.
-            imported = (root / "import.argv").read_text().splitlines()
-            self.assertEqual(imported[0], "gallery.scene.toml")
-            self.assertEqual(imported[imported.index("--out") + 1], "scratch")
+            self.assertEqual((root / "import.argv").read_text().splitlines(),
+                             ["gallery.scene.toml", "painting", "scratch"])
             self.assertEqual((root / "pack.argv").read_text().splitlines(),
                              ["-o", "scratch/assets", "gallery.scene.toml", "--replace", "gallery.paint=scratch/gallery.paint.bundle"])
             args = (root / "render.argv").read_text().splitlines()
@@ -288,13 +286,13 @@ class DocImageFailureTest(unittest.TestCase):
     def test_every_scratch_bake_gets_a_scene_with_its_import_and_animations_beside_it(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            # The stand-in for R3D_PYTHON: as mesh_import.py it checks the scene it is
+            # The stand-in for R3D_PYTHON: as scratch_bake.py it checks the scene it is
             # given ($2) has its import beside it and reaches every animation it names;
             # anything else (physical_scene.py) runs.
             stand_in = root / "r3d_python.sh"
             stand_in.write_text(
                 '#!/bin/sh\n'
-                'case "$1" in *mesh_import.py) ;; *) exec "$REAL_PYTHON" "$@" ;; esac\n'
+                'case "$1" in *scratch_bake.py) ;; *) exec "$REAL_PYTHON" "$@" ;; esac\n'
                 'folder=$(dirname "$2")\n'
                 f'test -f "$folder/{DEMO_IMPORT.name}" || {{ echo "no import beside $2"; exit 7; }}\n'
                 'for clip in $(sed -n \'s/.*timeline = "\\([^"]*\\)".*/\\1/p\' "$2"); do\n'
@@ -387,6 +385,69 @@ class PhysicalSceneTests(unittest.TestCase):
                 DEMO_IMPORT.read_text(encoding="utf-8"), encoding="utf-8")
             loaded = load_scene(copy)
             self.assertIsNotNone(flight_camera(loaded))
+
+
+class ScratchBakeTests(unittest.TestCase):
+    """The demo's scratch bakes take what launcher/bakes.lock holds from it and bake only the rest."""
+    # The fitted object render_doc_images.sh gives the demo.
+    OBJECT = re.search(r"^DEMO_OBJECT=(\S+)$", (ROOT / "launcher/tools/render/render_doc_images.sh").read_text(),
+                       re.MULTILINE).group(1)
+
+    def test_the_demo_never_bakes_with_mesh_import_itself(self):
+        self.assertNotIn("mesh_import.py", APP_SCRIPT.read_text())
+
+    def bake_with_lock(self, out, locked):
+        from bake import bake
+        from render import scratch_bake
+
+        item = bake.locked_bake(DEMO_SCENE, self.OBJECT, "mesh")
+        start = out / "start.bundle"
+        start.write_bytes(b"start")
+        lock = {item.key: {"sha256": "0" * 64}} if locked else {}
+        with mock.patch.object(bake, "read_lock", return_value=lock), \
+                mock.patch.object(bake, "fetch", return_value=start) as fetch, \
+                mock.patch("r3d.lod.levels_stage.levels", return_value=b"levelled") as levels, \
+                mock.patch.object(scratch_bake.mesh_import, "bake") as baked:
+            key = scratch_bake.scratch_bake(DEMO_SCENE, self.OBJECT, out / "bake")
+        return item, key, fetch, levels, baked
+
+    def test_a_locked_start_is_fetched_and_given_levels_not_baked_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = pathlib.Path(directory)
+            item, key, fetch, levels, baked = self.bake_with_lock(out, locked=True)
+            self.assertEqual(key, item.key)
+            baked.assert_not_called()
+            fetch.assert_called_once_with(item)
+            self.assertEqual((out / "bake" / f"{item.job.asset_name}.bundle").read_bytes(), b"levelled")
+            self.assertEqual(levels.call_args.args[0], b"start")
+
+    def test_a_start_the_lock_does_not_hold_is_baked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            item, key, fetch, levels, baked = self.bake_with_lock(pathlib.Path(directory), locked=False)
+            self.assertIsNone(key)
+            baked.assert_called_once_with(item.job, item.scene, pathlib.Path(directory) / "bake")
+            fetch.assert_not_called()
+            levels.assert_not_called()
+
+    def test_a_look_studys_scene_copy_outside_the_repository_is_a_bake_the_lock_does_not_hold(self):
+        from bake import bake
+        from render import physical_scene
+        with tempfile.TemporaryDirectory() as directory:
+            copy = pathlib.Path(directory)
+            shutil.copy(DEMO_IMPORT, copy)
+            try:
+                (copy / "source").symlink_to(DEMO_SCENE.parent / "source", target_is_directory=True)
+            except OSError as error:
+                self.skipTest(f"no symlinks here: {error}")
+            scene = copy / DEMO_SCENE.name
+            scene.write_text(physical_scene.physical_scene(
+                DEMO_SCENE.read_text(encoding="utf-8"), DEMO_SCENE.parent, physical_scene.LOOKS["smooth"]),
+                encoding="utf-8")
+            item = bake.locked_bake(scene, self.OBJECT, "mesh")
+            committed = bake.locked_bake(DEMO_SCENE, self.OBJECT, "mesh")
+            self.assertEqual(item.job.asset_name, committed.job.asset_name)
+            self.assertNotEqual(item.key, committed.key)
+            self.assertNotIn(item.key, bake.read_lock())
 
 
 if __name__ == "__main__":
