@@ -23,6 +23,9 @@ then the brick detail and small-triangle shading on the textured wall.
 The finest cut is fixed for each mesh, so refined bands agree at their edges.
 Settle leaves the live LOD bits, pick round, budget steering and counts intact.
 Changed rows redraw at the live cut and reset the bands they touch.
+A frame that also refines a band composes the live
+[tiles](Partial-Redraw.md#tiles) and the band, a rect of every column, beside
+them; with no room for one more rect, every column of the rows they span.
 
 The raster is split into `RENDER_SETTLE_BANDS` horizontal bands. Band `b`
 covers rows `[b * height / BANDS, (b + 1) * height / BANDS)`.

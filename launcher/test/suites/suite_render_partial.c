@@ -27,10 +27,12 @@
 #include "render/raster.h"
 #include "render/resolution/resolution.h"
 
-#define W         96
-#define H         64
-#define CARD      1 /* the rig quad the tests move */
-#define FAR_EYE_Z -740.0F
+#define W          96
+#define H          64
+#define CARD       1 /* the rig quad the tests move */
+#define FAR_EYE_Z  -740.0F
+/* Rig units either side of the card that leave a change there apart from one on the other side. */
+#define CARD_APART 150.0F
 
 /* The card's two faces, red against the white wall, so every move shows. */
 static const uint16_t card_colors[2] = {RGB565_RED_MASK, RGB565_RED_MASK};
@@ -142,6 +144,83 @@ test_a_moving_card_redraws_only_its_rows_and_matches_a_full_redraw(void) {
             TEST_ASSERT_LESS_THAN_INT(H, rows(&f)); /* a slide keeps the depth scale */
         }
     }
+}
+
+/* Whether `rect` is whole RASTER_TILE tiles of a W x H picture, but where its edge cuts one. */
+static bool
+whole_tiles(recti_t rect) {
+    const bool right = recti_right(rect) % RASTER_TILE == 0 || recti_right(rect) == W;
+    const bool bottom = recti_bottom(rect) % RASTER_TILE == 0 || recti_bottom(rect) == H;
+    return rect.x % RASTER_TILE == 0 && rect.y % RASTER_TILE == 0 && right && bottom;
+}
+
+static bool
+rects_hold(const recti_t* rects, int count, int x, int y) {
+    for (int i = 0; i < count; i++) {
+        if (recti_contains(rects[i], x, y)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A slid card redraws only whole tiles: a mark on every pixel of the kept
+ * picture stays outside its rects, and inside them the picture is the full
+ * redraw's. */
+static void
+test_a_slide_redraws_only_its_tiles(void) {
+    raster_rig_t* r = open_pair(true);
+    const render_view_t view = render_view_fixture_at(&raster_rig_camera, (viewport_t){W, H, 0});
+    place_card(r, card_path[0]);
+    (void)frame(r, &view, NULL, -1);
+    const box3f_t was = card_box(r);
+    place_card(r, card_path[1]);
+    const box3f_t changed = box3f_union(was, card_box(r));
+    uint16_t* kept = raster_color(&pair->context[0].raster);
+    for (int i = 0; i < W * H; i++) {
+        kept[i] = RGB565_GREEN_MASK;
+    }
+    render_context_set_changed(&pair->context[0], &changed, 1);
+    for (int k = 0; k < 2; k++) {
+        TEST_ASSERT_TRUE(render_context_draw(&pair->context[k], r->instance, RASTER_RIG_QUADS, &view, 0));
+        (void)render_context_compose(&pair->context[k], pair->destination[k], NULL, NULL);
+    }
+    const raster_t* raster = &pair->context[0].raster;
+    const recti_t* rects = raster->rects;
+    const int count = raster->rect_count;
+    TEST_ASSERT_GREATER_THAN_INT(0, count);
+    int area = 0;
+    for (int i = 0; i < count; i++) {
+        TEST_ASSERT_TRUE(whole_tiles(rects[i]));
+        area += recti_area(rects[i]);
+    }
+    TEST_ASSERT_LESS_THAN_INT(W * rows(&pair->context[0].frame), area);
+    const uint16_t* full = raster_color(&pair->context[1].raster);
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            const uint16_t expected = rects_hold(rects, count, x, y) ? full[(y * W) + x] : RGB565_GREEN_MASK;
+            TEST_ASSERT_EQUAL_HEX16(expected, kept[(y * W) + x]);
+        }
+    }
+}
+
+/* Changes either side of the card: two rects, one each side of the middle. */
+static void
+test_changes_apart_redraw_apart(void) {
+    raster_rig_t* r = open_pair(true);
+    const render_view_t view = render_view_fixture_at(&raster_rig_camera, (viewport_t){W, H, 0});
+    (void)frame(r, &view, NULL, -1);
+    const box3f_t card = card_box(r);
+    const vec3f_t apart = {CARD_APART, 0.0F, 0.0F};
+    const box3f_t changed[] = {{vec3f_sub(card.lo, apart), vec3f_sub(card.hi, apart)},
+                               {vec3f_add(card.lo, apart), vec3f_add(card.hi, apart)}};
+    (void)frame(r, &view, changed, 2);
+    const raster_t* raster = &pair->context[0].raster;
+    TEST_ASSERT_EQUAL_INT(2, raster->rect_count);
+    const recti_t* rects = raster->rects;
+    const int right_one = rects[0].x < rects[1].x ? 1 : 0;
+    TEST_ASSERT_LESS_OR_EQUAL_INT(W / 2, recti_right(rects[1 - right_one]));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(W / 2, rects[right_one].x);
 }
 
 /* A camera that moved, unknown changes, or more boxes than fit: every row,
@@ -463,6 +542,8 @@ test_generation_resumes_on_a_held_view_handed_back(void) {
 void
 run_render_partial_suite(void) {
     RUN_TEST(test_a_moving_card_redraws_only_its_rows_and_matches_a_full_redraw);
+    RUN_TEST(test_a_slide_redraws_only_its_tiles);
+    RUN_TEST(test_changes_apart_redraw_apart);
     RUN_TEST(test_a_new_view_or_unknown_changes_redraw_every_row);
     RUN_TEST(test_off_redraws_every_row);
     RUN_TEST(test_a_draw_composed_nowhere_or_elsewhere_recomposes_every_row);

@@ -400,7 +400,8 @@ walk_rows(const r3d_span_target_t* target, const r3d_span_texture_setup_t* su, r
           const r3d_span_vertex_t* v1, const r3d_span_vertex_t* v2, bool long_on_left, walk_t walk) {
     const int end = recti_bottom(box);
     const int split = mathi_clamp(r3d_span_first_centre(v1->y), box.y, end);
-    const int last_column = target->rows.attachment[GFX_ATTACHMENT_COLOR].width - 1;
+    const int first_column = r3d_span_first_column(target);
+    const int last_column = r3d_span_end_column(target) - 1;
     r3d_span_walk_edge_t long_edge = r3d_span_walk_edge_at(v0, v2, box.y);
     r3d_span_walk_edge_t short_edge =
         box.y < split ? r3d_span_walk_edge_at(v0, v1, box.y) : r3d_span_walk_edge_at(v1, v2, box.y);
@@ -410,7 +411,7 @@ walk_rows(const r3d_span_target_t* target, const r3d_span_texture_setup_t* su, r
         }
         const r3d_span_walk_edge_t* left = long_on_left ? &long_edge : &short_edge;
         const r3d_span_walk_edge_t* right = long_on_left ? &short_edge : &long_edge;
-        const int first = mathi_max(left->q, 0);
+        const int first = mathi_max(left->q, first_column);
         const int last = mathi_min(right->q - 1, last_column);
         if (first <= last) {
             walk_span(target, su, y, first, last, walk);

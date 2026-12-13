@@ -4146,7 +4146,7 @@ expanded_picture(void) {
     TEST_ASSERT_NOT_NULL(half.half_pixels);
     TEST_ASSERT_TRUE(half.half_pixels != half.pixels);
     TEST_ASSERT_TRUE(scene_compose(16, 0, &half));
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     TEST_ASSERT_TRUE(gfx_frame_expanded());
     for (int y = 0; y < GFX_HEIGHT; y++) {
         gfx_read_panel_row(y, fx.pixels + (size_t)y * GFX_WIDTH);
@@ -4200,7 +4200,7 @@ test_blended_expand_blends_within_seams_and_doubles_across_them(void) {
     const gfx_color_t* line = half + HALF_WIDTH;
 
     memset(seams, 0, GFX_SEAM_BYTES(HALF_WIDTH, HALF_HEIGHT));
-    gfx_expand_frame(true, 0, GFX_HEIGHT);
+    gfx_expand_frame(true, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     gfx_read_panel_row(2, row);
     TEST_ASSERT_EQUAL_HEX16(line[0], row[0]);
     TEST_ASSERT_EQUAL_HEX16(line[HALF_WIDTH - 1], row[GFX_WIDTH - 1]);
@@ -4210,7 +4210,7 @@ test_blended_expand_blends_within_seams_and_doubles_across_them(void) {
     }
 
     memset(seams, UINT8_MAX, GFX_SEAM_BYTES(HALF_WIDTH, HALF_HEIGHT));
-    gfx_expand_frame(true, 0, GFX_HEIGHT);
+    gfx_expand_frame(true, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     gfx_read_panel_row(2, row);
     for (int x = 0; x < GFX_WIDTH; x++) {
         TEST_ASSERT_EQUAL_HEX16(line[x / 2], row[x]);
@@ -4222,7 +4222,7 @@ test_blended_expand_blends_within_seams_and_doubles_across_them(void) {
         for (size_t i = 0; i < GFX_SEAM_BYTES(HALF_WIDTH, HALF_HEIGHT); i++) {
             seams[i] = (uint8_t)rand();
         }
-        gfx_expand_frame(true, 0, GFX_HEIGHT);
+        gfx_expand_frame(true, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
         check_scattered_seams(2, line, seams + GFX_SEAM_PITCH(HALF_WIDTH), row);
         check_scattered_seams(3, line, seams + GFX_SEAM_PITCH(HALF_WIDTH), row);
     }
@@ -4246,12 +4246,29 @@ test_a_framebuffer_painted_over_after_compose_shows_the_scene_next_frame(void) {
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), gfx_framebuffer()[centre]);
 }
 
+/* An expanded frame marks its rects dirty, not the rows between them. */
+static void
+test_an_expanded_frame_marks_only_its_rects(void) {
+    expanded_fixture();
+    TEST_ASSERT_NOT_NULL(gfx_half_picture());
+    gfx_present_begin();
+    gfx_present_wait();
+    TEST_ASSERT_FALSE(gfx_region_dirty(0, 0, GFX_WIDTH, GFX_HEIGHT));
+    const int side = GFX_DIRTY_STRIP_HEIGHT;
+    const recti_t corners[] = {{0, 0, side, side}, {GFX_WIDTH - side, 0, side, side}};
+    gfx_expand_frame(false, corners, 2);
+    TEST_ASSERT_TRUE(gfx_region_dirty(0, 0, 1, 1));
+    TEST_ASSERT_TRUE(gfx_region_dirty(GFX_WIDTH - 1, 0, 1, 1));
+    TEST_ASSERT_FALSE(gfx_region_dirty(GFX_WIDTH / 2, 0, 1, 1));
+    TEST_ASSERT_FALSE(gfx_region_dirty(0, GFX_HEIGHT - 1, 1, 1));
+}
+
 static void
 test_expanded_frame_lifecycle_and_raw_draw_guard(void) {
     expanded_fixture();
     gfx_color_t* half = gfx_half_picture();
     half[0] = 0x1234;
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     TEST_ASSERT_TRUE(gfx_frame_expanded());
     TEST_ASSERT_TRUE(gfx_region_dirty(0, 0, GFX_WIDTH, GFX_HEIGHT));
     const unsigned trips = gfx_fb_guard_trips_for_test();
@@ -4264,11 +4281,11 @@ test_expanded_frame_lifecycle_and_raw_draw_guard(void) {
     TEST_ASSERT_TRUE(gfx_frame_expanded());
     gfx_present_wait();
     TEST_ASSERT_FALSE(gfx_frame_expanded());
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     gfx_mode_exit();
     TEST_ASSERT_FALSE(gfx_frame_expanded());
     TEST_ASSERT_NOT_NULL(gfx_half_picture());
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     gfx_reset_for_test();
     TEST_ASSERT_FALSE(gfx_frame_expanded());
     TEST_ASSERT_TRUE(gfx_init());
@@ -4304,7 +4321,7 @@ check_half_composed(render_context_t* c, int quarter, const scene_target_t* targ
     TEST_ASSERT_TRUE(raster_fits_half_picture(&c->raster));
     raster_upscale(&c->raster, fx.held, GFX_WIDTH / 2, GFX_HEIGHT / 2);
     TEST_ASSERT_TRUE(scene_compose(0, quarter, target));
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     for (int y = 0; y < GFX_HEIGHT; y++) {
         gfx_read_panel_row(y, fx.pixels + (size_t)y * GFX_WIDTH);
         for (int x = 0; x < GFX_WIDTH; x++) {
@@ -4492,7 +4509,7 @@ static void
 test_expanded_overlay_resets_and_restores_clip(void) {
     expanded_fixture();
     TEST_ASSERT_NOT_NULL(gfx_half_picture());
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     const recti_t narrow = {GFX_WIDTH / 4, GFX_HEIGHT / 4, GFX_WIDTH / 4, GFX_HEIGHT / 4};
     draw_set_clip(narrow.x, narrow.y, narrow.w, narrow.h);
     gfx_set_frame_overlay(clip_overlay);
@@ -4520,7 +4537,7 @@ test_ui_replay_over_expanded_scene_matches_full_frame(void) {
             scene_render(0, 0, GFX_WIDTH, GFX_HEIGHT);
             const scene_target_t half = {gfx_framebuffer(), GFX_WIDTH, GFX_HEIGHT, gfx_half_picture(), NULL};
             TEST_ASSERT_TRUE(scene_compose(0, 0, &half));
-            gfx_expand_frame(false, 0, GFX_HEIGHT);
+            gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
             gfx_set_frame_overlay(ui_replay_band);
             const unsigned trips = gfx_fb_guard_trips_for_test();
             ui_init();
@@ -4598,7 +4615,7 @@ test_expanded_frame_without_ui_does_not_replay_the_previous_hud(void) {
     scene_render(0, 0, GFX_WIDTH, GFX_HEIGHT);
     const scene_target_t half = {gfx_framebuffer(), GFX_WIDTH, GFX_HEIGHT, gfx_half_picture(), NULL};
     TEST_ASSERT_TRUE(scene_compose(0, 0, &half));
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     gfx_set_frame_overlay(ui_replay_band);
     ui_init();
     build_expanded_ui(UI_TEXT_OUTLINED);
@@ -4606,7 +4623,7 @@ test_expanded_frame_without_ui_does_not_replay_the_previous_hud(void) {
     scene_render(0, 0, GFX_WIDTH, GFX_HEIGHT);
     ui_clear_band_overlay();
     TEST_ASSERT_TRUE(scene_compose(0, 0, &half));
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     for (int y = 0; y < GFX_HEIGHT; y++) {
         gfx_read_panel_row(y, fx.pixels + (size_t)y * GFX_WIDTH);
     }
@@ -9904,6 +9921,7 @@ run_scene_suite(void) {
     RUN_TEST(test_shell_expanded_pass_replays_build_mark_without_raw_writes);
     RUN_TEST(test_paused_or_empty_expanded_scene_retains_its_picture);
     RUN_TEST(test_expanded_scene_in_separate_picture_matches_upscale);
+    RUN_TEST(test_an_expanded_frame_marks_only_its_rects);
     RUN_TEST(test_expanded_frame_lifecycle_and_raw_draw_guard);
     RUN_TEST(test_a_framebuffer_painted_over_after_compose_shows_the_scene_next_frame);
     RUN_TEST(test_blended_expand_blends_within_seams_and_doubles_across_them);

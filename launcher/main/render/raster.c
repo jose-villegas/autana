@@ -202,7 +202,9 @@ typedef struct {
     r3d_curve_draw_list_t curves;
     raster_curve_storage_t temporary_curves;
     render_texture_settings_t texture;
-    int first_row, end_row; /* the rows this draw redraws */
+    int first_row, end_row;          /* the rows this draw redraws */
+    recti_t rects[RASTER_RECTS_MAX]; /* within them, the rects it redraws; none: every column */
+    int rect_count;
     /* A census since the last draw changed the curve tolerance, a cut or the depth scale. Not a
      * bool: a new scratch holds any byte, and a nonzero one only redraws. */
     uint8_t census_changed;
@@ -361,31 +363,59 @@ set_hidden_entry(const slice_t* s, int k) {
 }
 #endif
 
+/* Clears the target's window, its columns only, in every attachment that
+ * clears: the first batch of a picture starts from it. */
 static void
-draw_slice(void* ctx) {
-    const slice_t* s = ctx;
+clear_region(const raster_t* r, const r3d_span_target_t* target) {
+    const int first = r3d_span_first_column(target);
+    const size_t columns = (size_t)(r3d_span_end_column(target) - first);
+    for (int i = 0; i < target->rows.count; i++) {
+        const raster_attachment_t* a = attachment_at(r, i);
+        if (a->clear == NULL) {
+            continue;
+        }
+        const image_t* image = &target->rows.attachment[i];
+        if (columns == (size_t)image->width) {
+            /* A window's rows are whole, so its buffer is one run. */
+            a->clear(a, r, image->pixels, columns * (size_t)image->height);
+            continue;
+        }
+        const size_t offset = (size_t)first * IMAGE_PITCH(a->format, 1);
+        for (int y = 0; y < image->height; y++) {
+            a->clear(a, r, (char*)image_row(image, y) + offset, columns);
+        }
+    }
+}
+
+/* Aims `target` at the part of `rect` in rows [first, end) of `picture`, as
+ * a row window with the rect's columns as margins; false when they share no
+ * row. */
+static bool
+aim_region(r3d_span_target_t* target, const gfx_target_t* picture, int first, int end, recti_t rect) {
+    const int top = mathi_max(first, rect.y);
+    const int bottom = mathi_min(end, recti_bottom(rect));
+    if (top >= bottom) {
+        return false;
+    }
+    gfx_target_window(&target->rows, picture, top, bottom);
+    target->margin_left = (int16_t)rect.x;
+    target->margin_right = (int16_t)(picture->attachment[0].width - recti_right(rect));
+    return true;
+}
+
+/* Draws the slice's batch items, then its curves, into the target as aimed.
+ * The curves leave the target set for them, so each region sets it again. */
+static void
+draw_region(const slice_t* s, r3d_span_target_t* target) {
     const raster_t* r = s->raster;
     const raster_buffers_t* b = s->buffers;
-    r3d_span_target_t* target = s->target;
-    FRAME_LAP("r3d.draw.clear");
-    gfx_target_window(&target->rows, &b->picture, s->first, s->first + s->count);
-    target->small_fill = &((const draw_work_t*)b->draw)->small_fill;
     const draw_work_t* work = b->draw;
+    target->small_fill = &work->small_fill;
     target->skip_hidden = work->skip_hidden;
     r3d_span_set_texture(target, &work->texture);
-#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-    const r3d_hidden_slice_t* hidden = &work->hidden[s->work_index];
-    target->hidden = hidden->report != NULL ? hidden : NULL;
-#endif
-
+    FRAME_LAP("r3d.draw.clear");
     if (s->clear) {
-        const size_t pixels = (size_t)s->count * (size_t)r->width;
-        for (int i = 0; i < target->rows.count; i++) {
-            const raster_attachment_t* a = attachment_at(r, i);
-            if (a->clear != NULL) {
-                a->clear(a, r, target->rows.attachment[i].pixels, pixels);
-            }
-        }
+        clear_region(r, target);
     }
     FRAME_LAP("r3d.draw.cluster");
     for (int k = 0; k < s->batch->count; k++) {
@@ -410,6 +440,31 @@ draw_slice(void* ctx) {
     }
     FRAME_LAP_END();
     curve_slice(s);
+}
+
+static void
+draw_slice(void* ctx) {
+    const slice_t* s = ctx;
+    const raster_buffers_t* b = s->buffers;
+    r3d_span_target_t* target = s->target;
+    const draw_work_t* work = b->draw;
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    const r3d_hidden_slice_t* hidden = &work->hidden[s->work_index];
+    target->hidden = hidden->report != NULL ? hidden : NULL;
+#endif
+    /* Each of the draw's rects in the slice's rows, or none: every column of them. */
+    const int end = s->first + s->count;
+    if (work->rect_count == 0) {
+        if (aim_region(target, &b->picture, s->first, end, (recti_t){0, s->first, s->raster->width, s->count})) {
+            draw_region(s, target);
+        }
+        return;
+    }
+    for (int i = 0; i < work->rect_count; i++) {
+        if (aim_region(target, &b->picture, s->first, end, work->rects[i])) {
+            draw_region(s, target);
+        }
+    }
 }
 
 /* An upscale job's rows: its own type, so the draw's slice_t stays small. */
@@ -1356,7 +1411,7 @@ scratch_draw(const raster_t* raster) {
 bool
 raster_drew_every_row(const raster_t* raster) {
     const draw_work_t* work = scratch_draw(raster);
-    return work->first_row == 0 && work->end_row == raster->height;
+    return work->first_row == 0 && work->end_row == raster->height && work->rect_count == 0;
 }
 
 /* Splits the rows this draw redraws between the two cores' slices and sets
@@ -1545,12 +1600,18 @@ draw_post(const raster_t* raster, const render_view_t* view, draw_work_t* work) 
         r3d_lens_set_depth_near(lens, *work->buffers.depth_near);
         r3d_span_target_t* target = &work->targets[0];
         memset(target, 0, sizeof *target);
-        gfx_target_window(&target->rows, &work->buffers.picture, work->first_row, work->end_row);
         void* scratch = NULL;
         if (raster->post->scratch_bytes != 0) {
             scratch = (void*)mathi_size_ceil(raster_geometry_end(work), _Alignof(max_align_t));
         }
-        raster->post->draw(target, lens, scratch, raster->post->user);
+        /* Each of the draw's rects, or none: every column of its rows. */
+        const recti_t rows = {0, work->first_row, raster->width, work->end_row - work->first_row};
+        for (int i = 0; i < mathi_max(work->rect_count, 1); i++) {
+            const recti_t rect = work->rect_count == 0 ? rows : work->rects[i];
+            if (aim_region(target, &work->buffers.picture, work->first_row, work->end_row, rect)) {
+                raster->post->draw(target, lens, scratch, raster->post->user);
+            }
+        }
         FRAME_COST_END(post_from, R3D_STAGE_DRAW_NAME);
     }
 }
@@ -1603,6 +1664,21 @@ begin_hidden_frame(const raster_t* raster, draw_work_t* work) {
 }
 #endif
 
+/* The draw's rects: the raster's, inside the picture and the draw's rows,
+ * when it redraws some rows; none (every column) otherwise. Not inlined: a
+ * leaf off the draw chain. */
+static __attribute__((noinline)) void
+set_work_rects(const raster_t* raster, draw_work_t* work, bool some_rows) {
+    const recti_t rows = {0, work->first_row, raster->width, work->end_row - work->first_row};
+    work->rect_count = 0;
+    for (int i = 0; some_rows && i < mathi_min(raster->rect_count, RASTER_RECTS_MAX); i++) {
+        const recti_t rect = recti_intersect(raster->rects[i], rows);
+        if (!recti_is_empty(rect)) {
+            work->rects[work->rect_count++] = rect;
+        }
+    }
+}
+
 /* Draws the census list from `work`, as census() takes it. Inlining keeps
  * the draw chain to one entry's stack frame. */
 static inline __attribute__((always_inline)) void
@@ -1615,6 +1691,7 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
     work->census_changed = false; /* this draw brings every kept row up to date */
     work->first_row = some_rows ? mathi_max(raster->first_row, 0) : 0;
     work->end_row = some_rows ? mathi_min(raster->end_row, raster->height) : raster->height;
+    set_work_rects(raster, work, some_rows);
     for (int i = 0; i < raster->attachment_count; i++) {
         const raster_attachment_t* a = raster->attachments[i];
         if (a->begin != NULL) {
@@ -1757,21 +1834,35 @@ raster_upscale(raster_t* raster, uint16_t* destination, int width, int height) {
     raster_upscale_picture(raster, NULL, destination, NULL, width, height);
 }
 
+/* The destination run [first, end) of `count` whose map entries fall in source
+ * [from - 1, to + 1): a filtered pixel reads its source's neighbours. */
+static void
+destination_run(const uint16_t* map, int count, int from, int to, int* first, int* end) {
+    int i = 0;
+    while (i < count && map[i] < from - 1) {
+        i++;
+    }
+    *first = i;
+    while (i < count && map[i] < to + 1) {
+        i++;
+    }
+    *end = i;
+}
+
 void
 raster_destination_rows(const raster_t* raster, int height, int* first, int* end) {
-    /* A filtered row reads its source row's neighbours: one more each side. */
-    const int from = raster->first_row - 1;
-    const int to = raster->end_row + 1;
-    const uint16_t* rows = raster->upscale.rows;
-    int y = 0;
-    while (y < height && rows[y] < from) {
-        y++;
-    }
-    *first = y;
-    while (y < height && rows[y] < to) {
-        y++;
-    }
-    *end = y;
+    destination_run(raster->upscale.rows, height, raster->first_row, raster->end_row, first, end);
+}
+
+recti_t
+raster_destination_rect(const raster_t* raster, int width, int height, recti_t rect) {
+    int x0;
+    int x1;
+    int y0;
+    int y1;
+    destination_run(raster->upscale.columns, width, rect.x, recti_right(rect), &x0, &x1);
+    destination_run(raster->upscale.rows, height, rect.y, recti_bottom(rect), &y0, &y1);
+    return recti_from_edges(x0, y0, x1, y1);
 }
 
 void

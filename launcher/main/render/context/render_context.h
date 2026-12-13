@@ -112,9 +112,13 @@ typedef struct {
     render_settings_t settle_settings;
     int settle_live_rows;     /* a settling frame's live rows, the share of its compose a held frame is judged on */
     render_partial_t partial; /* render/partial: rows redrawn on a still camera */
-    bool fixed_drawn;         /* the last drawn frame took the fixed path: no policy, or a held camera's */
-    bool still_judged;        /* this frame is a held camera's over a kept picture of its size: its cost is judged */
-    bool still_over;          /* a judged frame cost more than the budget: the policy draws until the view changes */
+    recti_t drawn_rects[RASTER_RECTS_MAX]; /* raster.rects': the rects a partial draw redraws */
+    /* Within the frame's rows, the destination rects its compose rewrote; none: every column. */
+    recti_t composed_rects[RASTER_RECTS_MAX];
+    int composed_rect_count;
+    bool fixed_drawn;  /* the last drawn frame took the fixed path: no policy, or a held camera's */
+    bool still_judged; /* this frame is a held camera's over a kept picture of its size: its cost is judged */
+    bool still_over;   /* a judged frame cost more than the budget: the policy draws until the view changes */
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     /* Whether the last frame's debug view drew a second view, and from where. */
     bool observed;
@@ -255,6 +259,9 @@ render_context_frame_t render_context_frame(const render_context_t* context);
  * render_context_frame(), without copying the whole frame onto a deep stack. */
 int render_context_rows_first(const render_context_t* context);
 int render_context_rows_end(const render_context_t* context);
+/* The destination rects the last compose rewrote, within those rows, into
+ * `rects`; returns their count, none when it rewrote no row. */
+int render_context_rects(const render_context_t* context, recti_t rects[RASTER_RECTS_MAX]);
 
 /* Whether the debug view draws lines over the composed picture: a caller
  * then composes at full size, not into a half picture. */

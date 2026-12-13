@@ -9,9 +9,9 @@
 #include "render/r3d_project.h"
 #include "render/raster_internal.h"
 
-/* Rows each side of a box's own, for a vertex snapped to the next row and a
- * small fill's spill past its box. */
-#define RENDER_PARTIAL_ROW_MARGIN 2
+/* Pixels each side of a box's own, for a vertex snapped to the next pixel and
+ * a small fill's spill past its box. */
+#define RENDER_PARTIAL_MARGIN 2
 
 void
 render_partial_set_changed(render_partial_t* partial, const box3f_t* boxes, int count) {
@@ -57,10 +57,12 @@ can_draw_over(const render_partial_t* p, const raster_t* raster, const render_vi
            && raster_color(raster) == p->picture;
 }
 
-/* Rows [first, end) `box` covers in the raster, or false when a corner is
- * at or behind the near plane. */
+/* The raster pixels `box` covers, its margin included, or false when a
+ * corner is at or behind the near plane. */
 static bool
-box_rows(const r3d_lens_t* lens, box3f_t box, int* first, int* end) {
+box_rect(const r3d_lens_t* lens, box3f_t box, recti_t* out) {
+    float left = INFINITY;
+    float right = -INFINITY;
     float top = INFINITY;
     float bottom = -INFINITY;
     for (int k = 0; k < BOX3_CORNERS; k++) {
@@ -68,19 +70,68 @@ box_rows(const r3d_lens_t* lens, box3f_t box, int* first, int* end) {
         if (!(l.z > lens->project.near_z)) {
             return false;
         }
+        const float x = lens->project.cx + (lens->project.fx * l.x / l.z);
         const float y = lens->project.cy + (lens->project.fy * -l.y / l.z);
+        left = mathf_min(left, x);
+        right = mathf_max(right, x);
         top = mathf_min(top, y);
         bottom = mathf_max(bottom, y);
     }
     /* Held in an int's range before the cast: a corner near the eye's plane projects far. */
-    *first = (int)floorf(mathf_max(top, -R3D_PIXEL_LIMIT)) - RENDER_PARTIAL_ROW_MARGIN;
-    *end = (int)floorf(mathf_min(bottom, R3D_PIXEL_LIMIT)) + 1 + RENDER_PARTIAL_ROW_MARGIN;
+    const int x0 = (int)floorf(mathf_max(left, -R3D_PIXEL_LIMIT)) - RENDER_PARTIAL_MARGIN;
+    const int y0 = (int)floorf(mathf_max(top, -R3D_PIXEL_LIMIT)) - RENDER_PARTIAL_MARGIN;
+    const int x1 = (int)floorf(mathf_min(right, R3D_PIXEL_LIMIT)) + 1 + RENDER_PARTIAL_MARGIN;
+    const int y1 = (int)floorf(mathf_min(bottom, R3D_PIXEL_LIMIT)) + 1 + RENDER_PARTIAL_MARGIN;
+    *out = recti_from_edges(x0, y0, x1, y1);
     return true;
 }
 
+/* `rect` inside a `width` x `height` picture, grown out to whole RASTER_TILE
+ * tiles; the picture's edge may cut the last. */
+static recti_t
+whole_tiles(recti_t rect, int width, int height) {
+    const int x0 = mathi_max(rect.x, 0) / RASTER_TILE * RASTER_TILE;
+    const int y0 = mathi_max(rect.y, 0) / RASTER_TILE * RASTER_TILE;
+    const int x1 = mathi_min(recti_right(rect), width);
+    const int y1 = mathi_min(recti_bottom(rect), height);
+    if (x0 >= x1 || y0 >= y1) {
+        return recti_empty();
+    }
+    return recti_from_edges(x0, y0, mathi_min(mathi_ceil_div(x1, RASTER_TILE) * RASTER_TILE, width),
+                            mathi_min(mathi_ceil_div(y1, RASTER_TILE) * RASTER_TILE, height));
+}
+
+/* Whether a and b overlap or share an edge: drawn as one they cost no more. */
+static bool
+rects_meet(recti_t a, recti_t b) {
+    return a.x <= recti_right(b) && b.x <= recti_right(a) && a.y <= recti_bottom(b) && b.y <= recti_bottom(a);
+}
+
+/* `rect` added to `rects`, merged with each it meets; past RASTER_RECTS_MAX
+ * the last is merged into it. Returns the count. */
+static int
+add_rect(recti_t* rects, int count, recti_t rect) {
+    for (int i = 0; i < count;) {
+        if (rects_meet(rects[i], rect)) {
+            rect = recti_union(rect, rects[i]);
+            rects[i] = rects[--count];
+            i = 0;
+        } else {
+            i++;
+        }
+    }
+    if (count == RASTER_RECTS_MAX) {
+        return add_rect(rects, count - 1, recti_union(rect, rects[count - 1]));
+    }
+    rects[count] = rect;
+    return count + 1;
+}
+
 render_rows_t
-render_partial_rows(render_partial_t* p, const raster_t* raster, const render_view_t* view) {
+render_partial_rows(render_partial_t* p, const raster_t* raster, const render_view_t* view, recti_t* rects,
+                    int* rect_count) {
     const render_rows_t every = {0, raster->height};
+    *rect_count = 0;
     if (!can_draw_over(p, raster, view)) {
         p->still_frames = 0;
         return every;
@@ -90,14 +141,18 @@ render_partial_rows(render_partial_t* p, const raster_t* raster, const render_vi
     int first = raster->height;
     int end = 0;
     for (int i = 0; i < p->changed_count; i++) {
-        int box_first;
-        int box_end;
-        if (!box_rows(&lens, p->changed[i], &box_first, &box_end)) {
+        recti_t box;
+        if (!box_rect(&lens, p->changed[i], &box)) {
+            *rect_count = 0;
             p->still_frames = 0;
             return every;
         }
-        first = mathi_min(first, mathi_max(box_first, 0));
-        end = mathi_max(end, mathi_min(box_end, raster->height));
+        const recti_t tiles = whole_tiles(box, raster->width, raster->height);
+        if (!recti_is_empty(tiles)) {
+            *rect_count = add_rect(rects, *rect_count, tiles);
+            first = mathi_min(first, tiles.y);
+            end = mathi_max(end, recti_bottom(tiles));
+        }
     }
     if (first < end) {
         p->still_frames = 0;

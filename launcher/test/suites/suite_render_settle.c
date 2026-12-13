@@ -554,14 +554,18 @@ slide(raster_rig_t* r, int i) {
 static void
 assert_partial_redraw_bands(bool levels) {
     const raster_t* raster = &f->c[LIVE].raster;
-    bool partial_band = false;
+    /* Live rows are whole RASTER_TILE rows: where they meet a refined band, both encodings border. */
+    TEST_ASSERT_EQUAL_INT(0, raster->first_row % RASTER_TILE);
+    bool seam = false;
+    bool was_live = false;
     int live_bands = 0;
     int refined_bands = 0;
     for (int b = 0; b < RENDER_SETTLE_BANDS; b++) {
         const int first = b * H / RENDER_SETTLE_BANDS;
         const int end = (b + 1) * H / RENDER_SETTLE_BANDS;
         const bool draws_live = first < raster->end_row && end > raster->first_row;
-        partial_band |= draws_live && (raster->first_row > first || raster->end_row < end);
+        seam |= b > 0 && draws_live != was_live;
+        was_live = draws_live;
         live_bands += draws_live;
         refined_bands += !draws_live;
         TEST_ASSERT_EQUAL(!draws_live, f->c[0].settle.refined[b]);
@@ -569,7 +573,7 @@ assert_partial_redraw_bands(bool levels) {
                                  (end - first) * W * sizeof(uint16_t));
     }
     if (levels) {
-        TEST_ASSERT_TRUE(partial_band);
+        TEST_ASSERT_TRUE(seam);
     }
     TEST_ASSERT_GREATER_THAN_INT(0, live_bands);
     TEST_ASSERT_GREATER_THAN_INT(0, refined_bands);
