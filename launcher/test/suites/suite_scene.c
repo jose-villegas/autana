@@ -6617,6 +6617,40 @@ test_contact_footprint_and_partial_redraw(void) {
     }
 }
 
+/* A skinned mover stepping sideways with a silhouette shadow: each frame its
+ * shadow lands elsewhere, and the tiles a partial frame redraws hold it too, so
+ * the picture is a whole draw's. */
+static void
+test_a_stepping_silhouette_shadow_redraws_inside_its_tiles(void) {
+    enum { STEPS = 4 };
+
+    static const float SHADOW_STEP = 0.25F;
+    static const float SHADOW_GROUND_Y = -2.0F; /* below the mover: its shadow reaches past its own box */
+
+    fixture_with_skin(&SKIN_OPTIONS);
+    show("test_pair");
+    const entity_t root = load("test_skin");
+    const entity_t mover = entity_find(root, name_hash("red"));
+    scene_t* scene = columns(root);
+    scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(mover))];
+    turn_entity(mover, vec3f_unit_x(), MATH_PI / 4);
+    const scene_contact_t contact = {SHADOW_GROUND_Y, 1, SCENE_CONTACT_SILHOUETTE, false};
+    scene_set_contact(mover, &contact);
+    settle_the_picture();
+    TEST_ASSERT_NOT_NULL(skin_of(mover)->contact_mask.coverage);
+    for (int step = 1; step <= STEPS; step++) {
+        const box3f_t was = scene_contact_bounds(scene, r, vec3f_unit_y());
+        transformf_t at = transform_local(mover);
+        at.position.x += SHADOW_STEP;
+        transform_set_local(mover, at);
+        frame_over_the_last();
+        TEST_ASSERT_NOT_EQUAL_FLOAT(was.lo.x, scene_contact_bounds(scene, r, vec3f_unit_y()).lo.x);
+        TEST_ASSERT_EQUAL_FLOAT(SHADOW_GROUND_Y, render_context_main()->partial.changed[0].lo.y);
+        TEST_ASSERT_GREATER_THAN_INT(0, render_context_main()->raster.rect_count);
+        assert_the_picture_is_the_whole_draw();
+    }
+}
+
 static void
 test_forgetting_another_scene_keeps_the_contact_draw_hook(void) {
     fixture();
@@ -9843,6 +9877,7 @@ run_scene_suite(void) {
     RUN_TEST(test_contact_receiver_light_and_bounds);
     RUN_TEST(test_contact_receiver_direction_invalidates_mover_shadow);
     RUN_TEST(test_contact_footprint_and_partial_redraw);
+    RUN_TEST(test_a_stepping_silhouette_shadow_redraws_inside_its_tiles);
     RUN_TEST(test_authored_skin_modes_animation_and_ambient);
     RUN_TEST(test_authored_light_preserves_static_mesh_colors);
     RUN_TEST(test_authored_tonemap_changes_skin_colors_in_both_attachment_orders);
