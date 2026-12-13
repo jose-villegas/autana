@@ -6,7 +6,11 @@ position = [0.0, 1.0, 10.0]
 half_fov_short_tan = 0.5
 near_z = 0.5
 background = 0x9CC0E6
-path = { animation = "swing.anim.toml", node = "camera" }
+[objects.director]
+timeline = "swing"
+wrap = "loop"
+play = true
+bind = { camera = "camera" }
 
 [[objects]]
 name = "still"

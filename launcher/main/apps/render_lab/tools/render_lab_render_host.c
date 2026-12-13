@@ -28,6 +28,7 @@
 #include "render_counts.h"
 #include "render_host.h"
 #include "scene/animator/animator.h"
+#include "scene/director/director.h"
 #include "scene/scene.h"
 #include "scene/scene_shell.h"
 #include "scene/transform/transform.h"
@@ -442,10 +443,8 @@ dump_raster(int index) {
 /* --perf-poses: the pose frame `index` replays. */
 static void
 seek_perf_pose(int index) {
-    const lab_path_t path = lab_current(&render_lab)->path();
-    const uint32_t duration_ms = animator_clip_duration_ms(path.entity, animator_current_clip(path.entity));
-    if (duration_ms == 0
-        || !animator_seek(path.entity, ANIMATOR_CURRENT, stress_pose_ms(perf_poses, duration_ms, index))) {
+    const uint32_t duration_ms = lab_path_duration_ms(&render_lab);
+    if (duration_ms == 0 || !lab_seek_path(&render_lab, stress_pose_ms(perf_poses, duration_ms, index))) {
         (void)fprintf(stderr, "render_lab_render_host: --perf-poses: the camera's clip did not seek\n");
         exit(EXIT_FAILURE);
     }

@@ -26,7 +26,7 @@ def report_job(root):
         stream.write(f'simplify = {{ dense_edge = {SIDE}, seal_seams = false, colour_deviation = 1.0 }}\n'
                      f'[[variants]]\nname = "mesh"\ntriangles = {len(t)}\nceiling = {len(t)}\n')
     job = albedo_jobs(card_settings(settings_path))[0]
-    job.object = SimpleNamespace(name='fitted_full', kind='mesh_renderer')
+    job.object = SimpleNamespace(name='fitted_full', components={'mesh_renderer': None})
     job.bake = object()
     return job
 
@@ -77,7 +77,7 @@ class CardsReportTests(unittest.TestCase):
             for seed in SEEDS:
                 job.settings.seed = seed
                 with patch.object(cards_report, 'REPO', tmp_path), patch.object(cards_report, 'load_scene',
-                                  return_value=SimpleNamespace(renderers=[job])):
+                                  return_value=SimpleNamespace(renderers=[job], camera=None)):
                     assert cards_report.main([str(scene), '--object', job.object.name, '--docs']) == 0
                 with (data / 'leaves-fitted-full-cards.csv').open(newline='') as stream:
                     reader = csv.DictReader(stream)

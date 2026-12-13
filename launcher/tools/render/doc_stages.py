@@ -268,10 +268,10 @@ time: statistics.median(row) for time, row in values.items()
 
 def flight_poses(scene, size, every_ms):
     """Sample the board's replay with the capture spacing and scoring viewport."""
-    camera = flight_camera(scene)
-    if camera is None:
+    camera_flight = flight_camera(scene)
+    if camera_flight is None:
         raise SettingsError(f"{scene.path}: no camera on a path for the doc stage to fly")
-    return path_poses(camera, size, every_ms)
+    return path_poses(camera_flight, size, every_ms)
 
 
 def capture_viewport(path, expected):
@@ -485,10 +485,11 @@ class Keeper:
         from bake.produce import held_out_set, read_references, reference_folder
         from r3d.process_budget import PREPARE_BYTES
 
-        key = bake.held_out_key(job, scene, self.tools, self.poses)
+        camera_flight = flight_camera(scene)
+        key = bake.held_out_key(job, scene, self.tools, self.poses, camera_flight=camera_flight)
         folder = reference_folder(self.cache, key)
         read_references(folder)
-        return self.keep(folder, held_out_set, job, scene, self.cache, self.tools, self.poses,
+        return self.keep(folder, held_out_set, job, scene, self.cache, self.tools, self.poses, camera_flight,
                          read_result=Path,
                          estimates=PREPARE_BYTES, priority=True)
 

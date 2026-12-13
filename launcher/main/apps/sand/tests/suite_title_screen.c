@@ -17,6 +17,7 @@
 
 #include "apps/sand/ui/sand_theme.h"
 #include "apps/sand/ui/title_screen.h"
+#include "asset/asset_store.h"
 
 static void
 layout_for(bool landscape, title_screen_layout_t* lay) {
@@ -248,3 +249,4 @@ run_title_screen_suite(void) {
 }
 
 SUITE_REGISTER(run_title_screen_suite);
+SUITE_READS(run_title_screen_suite, ASSET_ENGINE_PACK);

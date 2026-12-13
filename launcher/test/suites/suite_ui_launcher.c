@@ -6,6 +6,7 @@
  * checks the apps a real image registers: every name fits its tile.
  */
 
+#include "asset/asset_store.h"
 #include "suites.h"
 
 #ifndef DEVICE_BUILD
@@ -321,3 +322,4 @@ run_ui_launcher_suite(void) {
 #endif
 
 SUITE_REGISTER(run_ui_launcher_suite);
+SUITE_READS(run_ui_launcher_suite, ASSET_ENGINE_PACK);

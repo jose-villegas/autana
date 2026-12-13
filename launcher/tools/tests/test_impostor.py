@@ -70,6 +70,22 @@ def carved_of(src, obj):
     return dict(copies=[(Instance(str(obj), np.eye(3), np.zeros(3), False, 0.0), None)])
 
 
+class OctahedralCliTests(unittest.TestCase):
+    def test_comparison_requires_a_camera_region(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from r3d.cards.octahedral import compare
+
+        job = SimpleNamespace(object=SimpleNamespace(name="mesh", components={"mesh_renderer": None}))
+        camera = SimpleNamespace(components={"camera": SimpleNamespace()})
+        scene = SimpleNamespace(renderers=[job], camera=camera, region=None)
+        with patch.object(compare, "load_scene", return_value=scene), redirect_stderr(StringIO()) as errors:
+            with self.assertRaises(SystemExit) as raised:
+                compare.main(["scene.scene.toml", "--object", "mesh", "--match", "prototype", "--csv", "views.csv"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("the scene camera needs a region", errors.getvalue())
+
+
 @needs_llvm
 class ImpostorTests(unittest.TestCase):
     def setUp(self):
@@ -120,9 +136,9 @@ class ImpostorTests(unittest.TestCase):
         carved['positions'] = positions
         if impostor is None:
             impostor = make_impostor(src, carved, settings.alpha_keep, settings.seed)
-        camera = SimpleNamespace(half_fov_short_tan=SWEEP_LENS, near_z=SWEEP_NEAR,
-                                 region=((SIDE / 2, SIDE / 2, SIDE), (SIDE / 2, SIDE / 2, 128 * SIDE)))
-        scene = SimpleNamespace(camera=SimpleNamespace(component=camera))
+        camera = SimpleNamespace(half_fov_short_tan=SWEEP_LENS, near_z=SWEEP_NEAR)
+        region = ((SIDE / 2, SIDE / 2, SIDE), (SIDE / 2, SIDE / 2, 128 * SIDE))
+        scene = SimpleNamespace(camera=SimpleNamespace(components={"camera": camera}), region=region)
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
         level = coarse or (positions, triangles)
         levels = levels or (lambda tolerance: level)
@@ -359,8 +375,8 @@ class ImpostorTests(unittest.TestCase):
 
         path = self.repeated_source(**source)
         job, = albedo_jobs(load_import_settings(path))
-        camera = SimpleNamespace(half_fov_short_tan=0.5, near_z=0.1, region=region)
-        scene = SimpleNamespace(camera=SimpleNamespace(component=camera), region=region)
+        camera = SimpleNamespace(half_fov_short_tan=0.5, near_z=0.1)
+        scene = SimpleNamespace(camera=SimpleNamespace(components={"camera": camera}), region=region)
         geometry = mesh_import.bake_geometry(job, scene, carve=True)
         return job, scene, geometry
 

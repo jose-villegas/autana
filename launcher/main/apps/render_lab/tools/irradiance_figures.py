@@ -64,11 +64,11 @@ def render(binary, scene, output, *flags, view="probes", assets=None):
 
 def split_probes(job, scene, total):
     """Replay the bake's direct lights and return two SHPR records in engine coordinates."""
-    settings, camera = job.settings, scene.camera.component
+    settings, camera = job.settings, scene.camera.components["camera"]
     source = sh.load_source(settings)
     alpha = sh.AlphaTest(source, settings.alpha_keep) if settings.alpha_keep is not None else None
     query = sh.RayQuery(source.p, source.tri_v, hit_filter=alpha)
-    points, cell, origin, step, dims = sh.grid(source, camera, sh.load(scene.path).spacing, settings.seed)
+    points, cell, origin, step, dims = sh.grid(source, scene, sh.load(scene.path).spacing, settings.seed)
     moved, state = sh.classify(query, sh.face_normals(source.p, source.tri_v)[0], points, cell, camera.near_z)
     outside = state != 'inside'
     coefficients = np.zeros((len(points), shpr.COEFFICIENTS, shpr.CHANNELS))

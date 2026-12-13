@@ -24,6 +24,7 @@
 #include "apps/sand/ui/palette_screen.h"
 #include "apps/sand/ui/sand_icons.h"
 #include "apps/sand/ui/title_screen.h"
+#include "asset/asset_store.h"
 
 /* Landscape (448x368 logical) - this app's shipping orientation, and what
  * suite_brush_screen.c/suite_palette.c already assert every rect below
@@ -184,4 +185,4 @@ run_sand_command_list_budget_suite(void) {
 }
 
 SUITE_REGISTER(run_sand_command_list_budget_suite);
-SUITE_READS(run_sand_command_list_budget_suite, SAND_PACK);
+SUITE_READS(run_sand_command_list_budget_suite, SAND_PACK, ASSET_ENGINE_PACK);

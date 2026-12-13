@@ -17,6 +17,7 @@
 #include "apps/sand/material.h"
 #include "apps/sand/sand_ui.h"
 #include "apps/sand/ui/brush_screen.h"
+#include "asset/asset_store.h"
 #include "draw/draw_font_roles.h"
 #include "input/input.h"
 #include "ui/ui.h"
@@ -337,3 +338,4 @@ run_brush_screen_suite(void) {
 }
 
 SUITE_REGISTER(run_brush_screen_suite);
+SUITE_READS(run_brush_screen_suite, ASSET_ENGINE_PACK);

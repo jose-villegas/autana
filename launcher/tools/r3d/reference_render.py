@@ -243,14 +243,17 @@ def occlusion_map(source, job, pose, width, height, lens, samples):
     return factor.reshape(shape).mean(axis=2), covered.reshape(shape).mean(axis=2)
 
 
-def device_picture(linear, covered, tonemap_white, background):
-    """The 8-bit picture the device shows: the tone-mapped mesh over the scene's
-    background colour in proportion to what each pixel leaves uncovered, then
-    RGB565-quantised."""
-    lit = to_srgb8(linear, tonemap_white).astype(float)
+def covered_picture(foreground, covered, background):
+    """Composite 8-bit foreground colours over the background by pixel coverage."""
     colour = np.array([background >> 16, (background >> 8) & 255, background & 255], dtype=float)
-    lit = lit * covered[..., None] + colour * (1.0 - covered[..., None])
-    return expand_565(np.round(lit).astype(np.uint8))
+    lit = foreground * covered[..., None] + colour * (1.0 - covered[..., None])
+    return np.round(lit).astype(np.uint8)
+
+
+def device_picture(linear, covered, tonemap_white, background):
+    """The tone-mapped mesh over the scene background, quantised to RGB565."""
+    foreground = to_srgb8(linear, tonemap_white).astype(float)
+    return expand_565(covered_picture(foreground, covered, background))
 
 
 def source_for(scene, name=None, lit=True, hide_cards=False, hidden_cards=None):
@@ -408,15 +411,14 @@ def write_pose(source, job, scene, width, height, lens, samples, out, normals, o
     np.save(out / ("%04d.linear.npy" % index), linear)
     if normals:
         np.save(out / ("%04d.normal.npy" % index), normal.astype(np.float32))
+    background = scene.camera.components["camera"].background
     if occlusion:
         factor, share = occlusion_map(source, job, pose, width, height, lens, samples)
         np.save(out / ("%04d.occlusion.npy" % index), factor.astype(np.float32))
-        background = scene.camera.component.background
-        shade = np.round(255 * factor)[..., None] * np.ones(3)
-        colour = np.array([background >> 16, (background >> 8) & 255, background & 255], dtype=float)
-        shown = shade * share[..., None] + colour * (1.0 - share[..., None])
-        Image.fromarray(np.round(shown).astype(np.uint8)).save(out / ("%04d.occlusion.png" % index))
-    picture = device_picture(linear, covered, scene.tonemap_white, scene.camera.component.background)
+        shade = np.round(np.iinfo(np.uint8).max * factor)[..., None]
+        shown = covered_picture(shade, share, background)
+        Image.fromarray(shown).save(out / ("%04d.occlusion.png" % index))
+    picture = device_picture(linear, covered, scene.tonemap_white, background)
     Image.fromarray(picture).save(out / ("%04d.png" % index))
 
 
@@ -504,7 +506,7 @@ def main(argv=None):
     for index, pose in enumerate(poses):
         linear, covered = path.trace(pose, width, height, lens, near, args.spp, args.seed, args.max_depth)
         np.save(out / ("%04d.linear.npy" % index), linear)
-        picture = device_picture(linear, covered, scene.tonemap_white, scene.camera.component.background)
+        picture = device_picture(linear, covered, scene.tonemap_white, scene.camera.components["camera"].background)
         Image.fromarray(picture).save(out / ("%04d.png" % index))
     return 0
 

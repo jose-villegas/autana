@@ -46,7 +46,7 @@ dozen pixels across and down. Filled from the frame before, a crack shows
 that frame's pixel at the same spot, not the surface, and the lines read as a
 grid on a near wall.
 
-Splatting each pixel at its projected size closes them<sup>[[165]](../../Citations.md#shade-1998)</sup>.
+Splatting each pixel at its projected size closes them<sup>[[170]](../../Citations.md#shade-1998)</sup>.
 Widening the splats in the warp cost the board's warp a third, so the fill
 closes the cracks with the pixel a wider splat would give. A hole between
 two landed pixels on its row takes the one after it. Else a hole between two

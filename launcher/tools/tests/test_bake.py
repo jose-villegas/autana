@@ -39,7 +39,7 @@ sys.path.insert(0, str(TOOLS / "tests"))
 from bake import bake, produce  # noqa: E402
 import http_get  # noqa: E402
 from r3d import build_pack  # noqa: E402
-from r3d.import_settings import load_scene  # noqa: E402
+from r3d.import_settings import flight_camera, load_scene  # noqa: E402
 from test_r3d_import import (FIT, HEAD, PROBES, REGION, SIMPLIFY, VARIANT, VARIANT_OUTPUT, camera, renderer, sun_object,  # noqa: E402
                              write_import, write_scene)
 from anim_probe import build_sampler_once  # noqa: E402
@@ -646,9 +646,9 @@ class StageTests(unittest.TestCase):
         raised.renderer.variant.ceiling = (job.renderer.variant.ceiling or job.renderer.variant.triangles) + 1
         moved = copy.deepcopy(scene)
         moved.region = ((-1, -1, -1), (1, 1, 1))
-        moved.camera.component.region = moved.region
+        self.assertNotEqual(keys["reference"], bake.stage_keys(job, moved, TOOL_KEYS, starts)["reference"])
         nearer = copy.deepcopy(scene)
-        nearer.camera.component.near_z /= 2
+        nearer.camera.components["camera"].near_z /= 2
         for field, variant, camera_scene in (("ceiling", raised, scene), ("region", job, moved),
                                                 ("near_z", job, nearer)):
             with self.subTest(field=field):
@@ -665,8 +665,11 @@ class StageTests(unittest.TestCase):
         starts = AnyStart()
         before = bake.stage_keys(job, scene, TOOL_KEYS, starts)
         digest = bake.digest
-        # Hold the far skins' start and the fit's seal fixed while varying the levels stage's region.
-        with mock.patch.object(bake, "mesh_recipe", return_value=bake.mesh_recipe(job, scene, TOOL_KEYS)), \
+        from r3d.reference_set import reference_inputs
+
+        # Only the levels stage should see the changed region.
+        with mock.patch("r3d.reference_set.reference_inputs", return_value=reference_inputs(job, scene)), \
+                mock.patch.object(bake, "mesh_recipe", return_value=bake.mesh_recipe(job, scene, TOOL_KEYS)), \
                 mock.patch.object(bake, "digest", side_effect=lambda recipe: before["fit"]
                                   if recipe[0] == "fit" else digest(recipe)):
             after = bake.stage_keys(job, moved, TOOL_KEYS, starts)
@@ -1026,10 +1029,12 @@ class PosesTests(FittedBakeCase):
         for stage in ("mesh", "reference", "fit"):
             files = bake.stage_files(stage)
             self.assertFalse(excluded & {tool_path(path) for path in files})
-            native = bake.native_inputs(files)
+            # A header read only for its defines is keyed by them, as data; what the stage compiles is keyed by content.
+            compiled = [path for path, key in bake.native_inputs(files).items()
+                        if (bake.REPO / path).is_file() and key == bake.c_content(bake.REPO / path)]
             self.assertFalse(any(path.startswith(("launcher/main/anim/", "launcher/main/asset/",
                                                  "launcher/packages/math/"))
-                                 or path == "launcher/tools/anim/track_host.c" for path in native))
+                                 or path == "launcher/tools/anim/track_host.c" for path in compiled))
 
     def test_second_module_declares_bake_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1114,20 +1119,23 @@ class PosesTests(FittedBakeCase):
 
         scene = load_scene(TOOLS.parent / "demo/bistro/bistro.scene.toml")
         job = next(job for job in scene.renderers if job.renderer.fit is not None)
-        camera = scene.camera.component
-        clip = tracks_asset.bake(camera.path.animation)
+        _, (animation, _) = flight_camera(scene)
+        clip = tracks_asset.bake(animation)
+        encoded = clip
         rows = [(float(index),) * 6 for index in range(6)]
 
         def sample(animation, node, every_ms, width, height, lens, near):
             return width, height, lens, near, rows[:]
 
         with mock.patch("r3d.poses.sample_camera_rows", side_effect=sample), mock.patch.object(
-            tracks_asset, "bake", side_effect=[clip, clip + b"changed", clip + b"held out"]
+            tracks_asset, "bake", side_effect=lambda _: encoded
         ):
             before = bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())
             scored = bake.held_out_key(job, scene, TOOL_KEYS)
+            encoded = clip + b"changed"
             rows[0] = (10.0,) * 6
             self.assertEqual(bake.held_out_key(job, scene, TOOL_KEYS), scored, "the time-zero pose is not scored")
+            encoded = clip + b"held out"
             rows[5] = (11.0,) * 6
             self.assertNotEqual(bake.held_out_key(job, scene, TOOL_KEYS), scored)
             after = bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())
@@ -1142,11 +1150,11 @@ class PosesTests(FittedBakeCase):
         self.job.renderer.visibility = None
         self.job.settings.simplify.seal_seams = False
         unsealed = self.keys()
-        self.scene.camera.component.near_z += 1.0
+        self.scene.camera.components["camera"].near_z += 1.0
         self.assertEqual(unsealed["start"], self.keys()["start"], "an unsealed start without visibility reads no camera")
         self.job.settings.simplify.seal_seams = True
         sealed = self.keys()
-        self.scene.camera.component.near_z += 1.0
+        self.scene.camera.components["camera"].near_z += 1.0
         self.assertNotEqual(sealed["start"], self.keys()["start"], "the probes stand by the camera's near plane")
         sealed = self.keys()
         write_camera_clip(self.root, reach=2.0)
@@ -1156,8 +1164,11 @@ class PosesTests(FittedBakeCase):
         self.job.bake = None
         self.job.settings.simplify.seal_seams = True
         before = bake.mesh_recipe(self.job, self.scene, TOOL_KEYS)
-        self.scene.camera.component.near_z += 1.0
-        self.assertNotEqual(before, bake.mesh_recipe(self.job, self.scene, TOOL_KEYS),
+        self.scene.region = ((-1, -1, -1), (1, 1, 1))
+        moved = bake.mesh_recipe(self.job, self.scene, TOOL_KEYS)
+        self.assertNotEqual(before, moved)
+        self.scene.camera.components["camera"].near_z += 1.0
+        self.assertNotEqual(moved, bake.mesh_recipe(self.job, self.scene, TOOL_KEYS),
                             "the seal's probes stand by the camera whether the mesh is lit or not")
 
     def test_a_double_sided_mesh_is_keyed_by_the_camera_region_alone(self):
@@ -1174,7 +1185,7 @@ class PosesTests(FittedBakeCase):
             self.scene.region = (low, tuple(value + 1.0 for value in high))
 
         def move_lens():
-            self.scene.camera.component.near_z += 1.0
+            self.scene.camera.components["camera"].near_z += 1.0
 
         self.scene.region = ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
         self.job.settings.double_sided = set()
@@ -1195,7 +1206,8 @@ class PosesTests(FittedBakeCase):
                     load_scene(self.scene_path)
 
     def test_missing_clip_is_not_a_sampler_failure(self):
-        self.scene.camera.component.path.animation.unlink()
+        _, (animation, _) = flight_camera(self.scene)
+        animation.unlink()
         with self.assertRaises((FileNotFoundError, bake.SettingsError)):
             self.held_out(bake.Poses())
 

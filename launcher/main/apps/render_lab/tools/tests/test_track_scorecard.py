@@ -355,7 +355,7 @@ class HeldOutTests(unittest.TestCase):
         from bake.bake import RowsUnavailable, SettingsError
         from held_out_reference import appearance, measure_held_out
 
-        scene = SimpleNamespace(camera=SimpleNamespace(component=SimpleNamespace(background=0xFFFFFF)))
+        scene = SimpleNamespace(camera=SimpleNamespace(components={"camera": SimpleNamespace(background=0xFFFFFF)}))
         fit = SimpleNamespace(scene=scene)
         sets = [(name, pathlib.Path(name + ".txt"), pathlib.Path(name)) for name in ("probe", "path")]
         with (patch("held_out_reference.fit_rasterizer_reason", return_value=None),
@@ -386,7 +386,7 @@ class HeldOutTests(unittest.TestCase):
         from r3d.reference_set import HELD_OUT, PROBE_HELD_OUT, PROBE_TRAINING, pack_references
 
         sets = SimpleNamespace(held_out=(PROBE_HELD_OUT,), training=(PROBE_TRAINING,))
-        for camera in (None, "flythrough"):
+        for camera in (None, ("flythrough", ("camera.anim.toml", "camera"))):
             with self.subTest(camera=camera), tempfile.TemporaryDirectory() as folder:
                 root = pathlib.Path(folder)
                 cached, path = root / "cache", root / "path"
@@ -412,7 +412,7 @@ class HeldOutTests(unittest.TestCase):
                 self.assertEqual((work / PROBE_HELD_OUT[1] / "0.png").read_bytes(), b"probe image")
                 self.assertEqual(traced.call_count, 2 if camera else 0)
                 if camera:
-                    self.assertEqual(traced.call_args.args, (fit.job, fit.scene, None))
+                    traced.assert_called_with(fit.job, fit.scene, None, camera_flight=camera)
 
 
 class SourceSampleCacheTests(unittest.TestCase):
