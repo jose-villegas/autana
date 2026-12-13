@@ -70,8 +70,8 @@ struct raster {
      * whatever size the picture is drawn at. A second view of the frame
      * leaves it off and draws the levels the frame picked. */
     bool picks_levels;
-    /* Selects the finest cut for a settle band. The lod quality fields tell
-     * render_settle_refines() whether a band can improve. */
+    /* Selects the finest cut for settle's refined tiles. The lod quality fields
+     * tell render_settle_refines() whether a tile can improve. */
     bool finest_levels;
     int destination_width, destination_height;
     camera_present_t present;

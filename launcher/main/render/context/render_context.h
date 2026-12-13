@@ -113,6 +113,7 @@ typedef struct {
     int settle_live_rows;     /* a settling frame's live rows, the share of its compose a held frame is judged on */
     render_partial_t partial; /* render/partial: rows redrawn on a still camera */
     recti_t drawn_rects[RASTER_RECTS_MAX]; /* raster.rects': the rects a partial draw redraws */
+    recti_t settle_rect;                   /* raster.rects' while settle refines: its tiles */
     /* Within the frame's rows, the destination rects its compose rewrote; none: every column. */
     recti_t composed_rects[RASTER_RECTS_MAX];
     int composed_rect_count;

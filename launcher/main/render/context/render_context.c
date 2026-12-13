@@ -150,6 +150,7 @@ void
 render_context_release(render_context_t* c) {
     render_context_drop_scratch(c);
     framegen_target_free(&c->framegen);
+    render_settle_release(&c->settle);
     free_view_state(c);
     const memory_take_fn take = c->take;
     *c = RENDER_CONTEXT_DEFAULT;
@@ -656,50 +657,55 @@ draw_timed(render_context_t* c, const render_view_t* view) {
     c->frame.draw_us = (int32_t)(timing_now_us() - began_us);
 }
 
-/* Select refined rows, keeping the settings temporary off the draw's stack chain. */
+/* Selects the tiles to refine, keeping the settings temporary off the draw's
+ * stack chain. `live` holds the `count` rects this frame drew live. */
 static __attribute__((noinline)) bool
-settle_aim(render_context_t* c, bool held, render_rows_t live) {
+settle_aim(render_context_t* c, bool held, const recti_t* live, int count) {
     raster_t* r = &c->raster;
     if (!held || c->drawn_settings.settle.frame_us <= 0 || !render_settle_refines(&c->drawn_settings)) {
         render_settle_forget(&c->settle);
         return false;
     }
-    render_settle_age(&c->settle, r->height, live);
-    const render_rows_t rows = render_settle_next(&c->settle, r->height, c->drawn_settings.settle);
-    if (rows.first == rows.end) {
+    if (!render_settle_age(&c->settle, r->width, r->height, live, count)) {
+        return false;
+    }
+    const recti_t rect = render_settle_next(&c->settle, r->width, r->height, c->drawn_settings.settle);
+    if (recti_is_empty(rect)) {
         return false;
     }
     c->settle_settings = render_settle_quality(&c->drawn_settings);
     r->settings = &c->settle_settings;
     r->picks_levels = false;
     r->finest_levels = true;
-    r->first_row = rows.first;
-    r->end_row = rows.end;
-    r->rect_count = 0;
+    c->settle_rect = rect;
+    r->rects = &c->settle_rect;
+    r->rect_count = 1;
+    r->first_row = rect.y;
+    r->end_row = recti_bottom(rect);
     return true;
 }
 
-/* Account for the refined rows and restore live settings. raster_draw() writes
- * work->first_row and work->end_row, leaving the raster's own row bounds intact. */
+/* Accounts for the refined tiles and restores live settings: the frame's
+ * rects are the live ones, still in drawn_rects, and the refined one beside
+ * them when it fits; else every column of the rows they span. */
 static __attribute__((noinline)) void
 settle_finish(render_context_t* c, render_rows_t live, int live_rect_count, bool picks_levels, int32_t cost_us) {
     raster_t* r = &c->raster;
     r->settings = &c->drawn_settings;
     r->picks_levels = picks_levels;
     r->finest_levels = false;
-    render_rows_t rows =
-        raster_drew_every_row(r) ? (render_rows_t){0, r->height} : (render_rows_t){r->first_row, r->end_row};
-    render_settle_done(&c->settle, r->height, rows, cost_us);
+    r->rects = c->drawn_rects;
+    const recti_t rect = c->settle_rect;
+    render_settle_done(&c->settle, r->width, r->height, rect, cost_us);
     c->frame.settle_us = cost_us;
-    c->frame.settled_rows = rows.end - rows.first;
+    c->frame.settled_rows = rect.h;
     c->settle_live_rows = mathi_max(live.end - live.first, 0);
-    /* The live rects, still in drawn_rects, and the refined band beside them when it fits; else every
-     * column of the rows. */
-    const bool beside = live_rect_count > 0 && live_rect_count < RASTER_RECTS_MAX && rows.first < rows.end;
+    const bool beside = live_rect_count < RASTER_RECTS_MAX;
     if (beside) {
-        c->drawn_rects[live_rect_count] = (recti_t){0, rows.first, r->width, rows.end - rows.first};
+        c->drawn_rects[live_rect_count] = rect;
     }
     r->rect_count = beside ? live_rect_count + 1 : 0;
+    render_rows_t rows = {rect.y, recti_bottom(rect)};
     if (live.first < live.end) {
         rows.first = mathi_min(rows.first, live.first);
         rows.end = mathi_max(rows.end, live.end);
@@ -722,12 +728,16 @@ draw_fixed_and_settle(render_context_t* c, const render_view_t* view, bool held)
     }
     c->frame.draw_us = (int32_t)(timing_now_us() - began_us);
     r->pick_round += drawn;
-    const render_rows_t live = !drawn                     ? (render_rows_t){0, 0}
-                               : raster_drew_every_row(r) ? (render_rows_t){0, r->height}
-                                                          : (render_rows_t){r->first_row, r->end_row};
+    const bool every_row = drawn && raster_drew_every_row(r);
+    const render_rows_t live = !drawn      ? (render_rows_t){0, 0}
+                               : every_row ? (render_rows_t){0, r->height}
+                                           : (render_rows_t){r->first_row, r->end_row};
     const bool picks_levels = r->picks_levels;
-    const int live_rect_count = drawn ? r->rect_count : 0;
-    if (!settle_aim(c, held, live)) {
+    const int live_rect_count = drawn && !every_row ? r->rect_count : 0;
+    if (every_row) {
+        c->drawn_rects[0] = (recti_t){0, 0, r->width, r->height};
+    }
+    if (!settle_aim(c, held, c->drawn_rects, every_row ? 1 : live_rect_count)) {
         return drawn;
     }
     const int64_t refine_began_us = timing_now_us();

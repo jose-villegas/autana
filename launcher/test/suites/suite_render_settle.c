@@ -33,7 +33,6 @@
 #define TEX_BOTH_TRIANGLES    (1U | (1U << R3D_TEXTURE_UVS_CODE_BITS))
 #define CONTEXTS              3
 #define LIVE                  2
-#define BAND_HEIGHT           (H / RENDER_SETTLE_BANDS)
 #define CARD_GROUPS           1
 #define CARD_FINE_TRIANGLES   2
 #define CARD_COARSE_TRIANGLES 1
@@ -55,101 +54,153 @@
 #define CURVE_RADIUS          1
 #define RUN_FRAMES            4
 
+/* The picture's tile grid, and the rect of tiles [x0, x1) x [y0, y1). */
+#define TILE_COLUMNS          (W / RASTER_TILE)
+#define TILE_ROWS             (H / RASTER_TILE)
+#define TILES(x0_, y0_, x1_, y1_)                                                                                      \
+    ((recti_t){(x0_) * RASTER_TILE, (y0_) * RASTER_TILE, ((x1_) - (x0_)) * RASTER_TILE, ((y1_) - (y0_)) * RASTER_TILE})
+/* A held box's tiles, inside the grid's middle. */
+#define BOX_X0 5
+#define BOX_X1 7
+#define BOX_Y0 3
+#define BOX_Y1 5
+
+/* Unit-test state, off the stack: one tile grid at a time, released by the cleanup. */
+static render_settle_t grid;
+
+static render_settle_t*
+fresh_grid(void) {
+    render_settle_release(&grid);
+    grid = (render_settle_t){0};
+    return &grid;
+}
+
 static void
-test_middle_out_and_one_band_despite_a_tiny_budget(void) {
-    render_settle_t s = {0};
+assert_rect(recti_t expected, recti_t actual) {
+    TEST_ASSERT_EQUAL_INT(expected.x, actual.x);
+    TEST_ASSERT_EQUAL_INT(expected.y, actual.y);
+    TEST_ASSERT_EQUAL_INT(expected.w, actual.w);
+    TEST_ASSERT_EQUAL_INT(expected.h, actual.h);
+}
+
+static void
+age_quiet(render_settle_t* s, int frames) {
+    for (int i = 0; i < frames; i++) {
+        TEST_ASSERT_TRUE(render_settle_age(s, W, H, NULL, 0));
+    }
+}
+
+/* Nothing refines before the hold; then one whole tile row a frame, middle
+ * out, each drawn despite a budget too small for any. */
+static void
+test_middle_out_and_one_tile_row_despite_a_tiny_budget(void) {
+    render_settle_t* s = fresh_grid();
     const render_settle_settings_t settings = {1, HOLD};
     for (int i = 0; i < HOLD; i++) {
-        TEST_ASSERT_EQUAL_INT(0, render_settle_next(&s, H, settings).end);
-        render_settle_age(&s, H, (render_rows_t){0, 0});
+        TEST_ASSERT_TRUE(recti_is_empty(render_settle_next(s, W, H, settings)));
+        age_quiet(s, 1);
     }
-    for (int i = 0; i < RENDER_SETTLE_BANDS; i++) {
-        const int band = (RENDER_SETTLE_BANDS / 2) + (i % 2 == 0 ? i / 2 : -(i + 1) / 2);
-        const render_rows_t rows = render_settle_next(&s, H, settings);
-        TEST_ASSERT_EQUAL_INT(band * H / RENDER_SETTLE_BANDS, rows.first);
-        TEST_ASSERT_EQUAL_INT((band + 1) * H / RENDER_SETTLE_BANDS, rows.end);
-        render_settle_done(&s, H, rows, ROW_COST * (rows.end - rows.first));
+    for (int i = 0; i < TILE_ROWS; i++) {
+        const int row = (TILE_ROWS / 2) + (i % 2 == 0 ? i / 2 : -(i + 1) / 2);
+        const recti_t rect = render_settle_next(s, W, H, settings);
+        assert_rect(TILES(0, row, TILE_COLUMNS, row + 1), rect);
+        render_settle_done(s, W, H, rect, ROW_COST * rect.h);
     }
-    TEST_ASSERT_EQUAL_INT(0, render_settle_next(&s, H, settings).end);
+    TEST_ASSERT_TRUE(recti_is_empty(render_settle_next(s, W, H, settings)));
+    TEST_ASSERT_EQUAL_INT(TILE_COLUMNS * TILE_ROWS, render_settle_refined(s));
+    render_settle_release(&grid);
 }
 
+/* Quiet frames saturate; a live rect resets and unrefines exactly the tiles
+ * it touches, and forgetting keeps the learned cost. */
 static void
-test_quiet_saturates_and_drawn_rows_reset_intersected_bands(void) {
-    render_settle_t s = {0};
-    for (int i = 0; i < RENDER_SETTLE_HOLD_MAX + HOLD; i++) {
-        render_settle_age(&s, H, (render_rows_t){0, 0});
-    }
-    render_settle_done(&s, H, (render_rows_t){0, H}, H * ROW_COST);
-    render_settle_age(&s, H, (render_rows_t){1, 3});
-    for (int i = 0; i < RENDER_SETTLE_BANDS; i++) {
-        TEST_ASSERT_EQUAL_INT(i < 2 ? 0 : RENDER_SETTLE_HOLD_MAX, s.quiet[i]);
-        TEST_ASSERT_EQUAL(i >= 2, s.refined[i]);
-    }
-    const int64_t learned_cost = s.row_us;
-    render_settle_forget(&s);
-    const render_settle_t empty = {0};
-    TEST_ASSERT_EQUAL_MEMORY(empty.quiet, s.quiet, sizeof s.quiet);
-    TEST_ASSERT_EQUAL_MEMORY(empty.refined, s.refined, sizeof s.refined);
-    TEST_ASSERT_EQUAL_INT64(learned_cost, s.row_us);
-}
-
-static void
-test_cost_learns_and_a_run_stops_at_a_band_that_is_not_quiet(void) {
-    render_settle_t s = {0};
-    for (int i = 0; i < HOLD; i++) {
-        render_settle_age(&s, H, (render_rows_t){0, 0});
-    }
-    const render_rows_t first = {0, BAND_HEIGHT};
-    render_settle_done(&s, H, first, BAND_HEIGHT * ROW_COST);
-    const int64_t initial_cost = s.row_us;
-    render_settle_done(&s, H, first, BAND_HEIGHT * (ROW_COST + 1));
-    TEST_ASSERT_GREATER_THAN_INT64(initial_cost, s.row_us);
-    render_settle_age(&s, H, (render_rows_t){H / 2 + BAND_HEIGHT, H / 2 + 2 * BAND_HEIGHT});
-    const render_rows_t rows = render_settle_next(&s, H, (render_settle_settings_t){8 * (ROW_COST + 1), HOLD});
-    TEST_ASSERT_EQUAL_INT(8, rows.end - rows.first);
-    TEST_ASSERT_EQUAL_INT(H / 2 + BAND_HEIGHT, rows.end);
-}
-
-static void
-test_band_edges_and_growth_below_the_first_due_band(void) {
-    render_settle_t s = {0};
-    for (int i = 0; i < HOLD; i++) {
-        render_settle_age(&s, H, (render_rows_t){0, 0});
-    }
-    const int middle = H / 2;
-    const render_rows_t above = {middle - BAND_HEIGHT, middle};
-    render_settle_age(&s, H, above);
-    TEST_ASSERT_EQUAL_INT(0, s.quiet[RENDER_SETTLE_BANDS / 2 - 1]);
-    TEST_ASSERT_EQUAL_INT(HOLD + 1, s.quiet[RENDER_SETTLE_BANDS / 2]);
-
-    render_settle_done(&s, H, (render_rows_t){middle, middle + BAND_HEIGHT - 1}, (BAND_HEIGHT - 1) * ROW_COST);
-    TEST_ASSERT_FALSE(s.refined[RENDER_SETTLE_BANDS / 2]);
-
-    const int two_bands = 2 * BAND_HEIGHT;
-    const render_settle_settings_t short_budget = {(two_bands - 1) * ROW_COST, HOLD};
-    const render_rows_t short_run = render_settle_next(&s, H, short_budget);
-    TEST_ASSERT_EQUAL_INT(middle, short_run.first);
-    TEST_ASSERT_EQUAL_INT(middle + BAND_HEIGHT, short_run.end);
-
-    const render_rows_t grown = render_settle_next(&s, H, (render_settle_settings_t){two_bands * ROW_COST, HOLD});
-    TEST_ASSERT_EQUAL_INT(middle, grown.first);
-    TEST_ASSERT_EQUAL_INT(middle + two_bands, grown.end);
-}
-
-static void
-test_short_and_uneven_heights_cover_each_row(void) {
-    const int heights[] = {1, 17, 65};
-    for (size_t k = 0; k < sizeof heights / sizeof heights[0]; k++) {
-        render_settle_t s = {0};
-        render_settle_age(&s, heights[k], (render_rows_t){0, 0});
-        int total = 0;
-        for (int i = 0; i < RENDER_SETTLE_BANDS; i++) {
-            const render_rows_t rows = render_settle_next(&s, heights[k], (render_settle_settings_t){1, 1});
-            total += rows.end - rows.first;
-            render_settle_done(&s, heights[k], rows, ROW_COST);
+test_quiet_saturates_and_live_rects_reset_their_tiles(void) {
+    render_settle_t* s = fresh_grid();
+    age_quiet(s, RENDER_SETTLE_HOLD_MAX + HOLD);
+    render_settle_done(s, W, H, (recti_t){0, 0, W, H}, H * ROW_COST);
+    const recti_t live = {RASTER_TILE + 1, RASTER_TILE + 1, 2, RASTER_TILE};
+    TEST_ASSERT_TRUE(render_settle_age(s, W, H, &live, 1));
+    for (int y = 0; y < TILE_ROWS; y++) {
+        for (int x = 0; x < TILE_COLUMNS; x++) {
+            const bool touched = x == 1 && (y == 1 || y == 2);
+            TEST_ASSERT_EQUAL_INT(touched ? 0 : RENDER_SETTLE_HOLD_MAX, s->quiet[(y * TILE_COLUMNS) + x]);
+            TEST_ASSERT_EQUAL(!touched, s->refined[(y * TILE_COLUMNS) + x]);
         }
-        TEST_ASSERT_EQUAL_INT(heights[k], total);
     }
+    const int32_t learned_cost = s->tile_us;
+    render_settle_forget(s);
+    TEST_ASSERT_EQUAL_INT(0, render_settle_refined(s));
+    TEST_ASSERT_EQUAL_INT(0, s->quiet[0]);
+    TEST_ASSERT_EQUAL_INT32(learned_cost, s->tile_us);
+    render_settle_release(&grid);
+}
+
+/* Beside a held box, each rect keeps to the tiles that are due: the box's
+ * rows split in two, and every other tile refines. */
+static void
+test_rects_go_around_a_live_box(void) {
+    render_settle_t* s = fresh_grid();
+    const recti_t box = TILES(BOX_X0, BOX_Y0, BOX_X1, BOX_Y1);
+    const render_settle_settings_t settings = {1, HOLD};
+    for (int i = 0; i < HOLD; i++) {
+        TEST_ASSERT_TRUE(render_settle_age(s, W, H, &box, 1));
+    }
+    const recti_t first = render_settle_next(s, W, H, settings);
+    assert_rect(TILES(0, TILE_ROWS / 2, BOX_X0, TILE_ROWS / 2 + 1), first);
+    int frames = 0;
+    for (recti_t rect = first; !recti_is_empty(rect); rect = render_settle_next(s, W, H, settings)) {
+        TEST_ASSERT_TRUE(recti_is_empty(recti_intersect(rect, box)));
+        render_settle_done(s, W, H, rect, ROW_COST * rect.h);
+        TEST_ASSERT_TRUE(render_settle_age(s, W, H, &box, 1));
+        frames++;
+    }
+    TEST_ASSERT_EQUAL_INT((TILE_COLUMNS * TILE_ROWS) - ((BOX_X1 - BOX_X0) * (BOX_Y1 - BOX_Y0)),
+                          render_settle_refined(s));
+    TEST_ASSERT_LESS_OR_EQUAL_INT(RENDER_SETTLE_RUNS, frames);
+    render_settle_release(&grid);
+}
+
+/* A measured cost grows a rect over due rows, across refined ones, until the
+ * budget or a live tile stops it. */
+static void
+test_cost_learns_and_a_rect_grows_within_its_budget(void) {
+    render_settle_t* s = fresh_grid();
+    age_quiet(s, HOLD);
+    const recti_t row = TILES(0, 0, TILE_COLUMNS, 1);
+    render_settle_done(s, W, H, row, TILE_COLUMNS * ROW_COST);
+    const int32_t initial_cost = s->tile_us;
+    render_settle_done(s, W, H, row, TILE_COLUMNS * (ROW_COST + 1));
+    TEST_ASSERT_GREATER_THAN_INT32(initial_cost, s->tile_us);
+    s->tile_us = ROW_COST << RENDER_SETTLE_COST_FRAC_BITS;
+    const recti_t live = TILES(0, TILE_ROWS - 1, 1, TILE_ROWS);
+    TEST_ASSERT_TRUE(render_settle_age(s, W, H, &live, 1));
+    const int middle = TILE_ROWS / 2;
+    const recti_t three = render_settle_next(s, W, H, (render_settle_settings_t){3 * TILE_COLUMNS * ROW_COST, HOLD});
+    assert_rect(TILES(0, middle - 1, TILE_COLUMNS, middle + 2), three);
+    const recti_t most = render_settle_next(s, W, H, (render_settle_settings_t){W * H * ROW_COST, HOLD});
+    assert_rect(TILES(0, 1, TILE_COLUMNS, TILE_ROWS - 1), most);
+    render_settle_release(&grid);
+}
+
+/* Pictures that are not whole tiles refine every pixel. */
+static void
+test_short_and_uneven_sizes_cover_each_tile(void) {
+    const int sizes[][2] = {{1, 1}, {17, 9}, {13, 65}};
+    for (size_t k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
+        render_settle_t* s = fresh_grid();
+        const int width = sizes[k][0];
+        const int height = sizes[k][1];
+        TEST_ASSERT_TRUE(render_settle_age(s, width, height, NULL, 0));
+        int area = 0;
+        for (recti_t rect = render_settle_next(s, width, height, (render_settle_settings_t){1, 1});
+             !recti_is_empty(rect); rect = render_settle_next(s, width, height, (render_settle_settings_t){1, 1})) {
+            area += recti_area(rect);
+            render_settle_done(s, width, height, rect, ROW_COST);
+        }
+        TEST_ASSERT_EQUAL_INT(width * height, area);
+        TEST_ASSERT_EQUAL_INT(s->columns * s->rows, render_settle_refined(s));
+    }
+    render_settle_release(&grid);
 }
 
 typedef struct {
@@ -186,6 +237,7 @@ cleanup(void) {
 #ifndef ESP_PLATFORM
     clock_fake_reset();
 #endif
+    render_settle_release(&grid);
     if (f != NULL) {
         for (int k = 0; k < CONTEXTS; k++) {
             render_context_release(&f->c[k]);
@@ -304,11 +356,11 @@ fixture(int budget, bool levels, bool coarse_near) {
 
 static void
 pin_learned(void) {
-    /* A held frame plans its rows from the cost a band taught it, measured in
+    /* A held frame plans its tiles from the cost a rect taught it, measured in
      * wall time, which QEMU or a busy board stretches: plan at a known one.
-     * An unmeasured cost stays 0, so a band that taught nothing still fails. */
-    if (f->c[0].settle.row_us != 0) {
-        f->c[0].settle.row_us = ROW_COST << RENDER_SETTLE_COST_FRAC_BITS;
+     * An unmeasured cost stays 0, so a rect that taught nothing still fails. */
+    if (f->c[0].settle.tile_us != 0) {
+        f->c[0].settle.tile_us = ROW_COST << RENDER_SETTLE_COST_FRAC_BITS;
     }
     /* QEMU or a busy board moves each context's learned core split: hold
      * the settled one's apart from the live one's, as timing can. */
@@ -360,20 +412,20 @@ settle_held(int budget, bool levels, bool coarse_near) {
         assert_picture(LIVE);
     }
     const float live_near = raster_depth_near(&f->c[LIVE].raster);
-    int card_bands = 0;
+    int card_rows = 0;
     bool clamped = false;
     if (levels) {
         TEST_ASSERT_TRUE(r3d_lod_any(f->lod[LIVE], CARD_GROUPS));
         const float finest_near = raster_depth_near(&f->c[1].raster);
         TEST_ASSERT_TRUE(coarse_near ? finest_near > live_near : finest_near < live_near);
     }
-    const int rounds = budget == 1 ? RENDER_SETTLE_BANDS : 2;
+    const int rounds = budget == 1 ? TILE_ROWS : 2;
     for (int i = 0; i < rounds; i++) {
         const render_context_frame_t out = frame(r, NULL, 0);
         TEST_ASSERT_FALSE(out.unchanged);
-        const int band = RENDER_SETTLE_BANDS / 2 + (i % 2 == 0 ? i / 2 : -(i + 1) / 2);
-        const int first = band * H / RENDER_SETTLE_BANDS;
-        const int end = (band + 1) * H / RENDER_SETTLE_BANDS;
+        const int row = TILE_ROWS / 2 + (i % 2 == 0 ? i / 2 : -(i + 1) / 2);
+        const int first = row * RASTER_TILE;
+        const int end = (row + 1) * RASTER_TILE;
         TEST_ASSERT_EQUAL_INT(budget != 1 && i == 1 ? H : end - first, out.settled_rows);
         if (budget == 1 || i == 0) {
             TEST_ASSERT_EQUAL_INT(first, f->c[0].raster.first_row);
@@ -387,13 +439,13 @@ settle_held(int budget, bool levels, bool coarse_near) {
         if (levels && budget == 1) {
             const size_t bytes = (end - first) * W * sizeof(uint16_t);
             const int offset = first * W;
-            card_bands += memcmp(f->picture[1] + offset, f->picture[LIVE] + offset, bytes) != 0;
+            card_rows += memcmp(f->picture[1] + offset, f->picture[LIVE] + offset, bytes) != 0;
             clamped |= assert_band_depth(first, end, live_near);
         }
         TEST_ASSERT_TRUE(render_settings_equal(&f->c[0].drawn_settings, &f->c[0].partial.settings));
     }
     if (levels && budget == 1) {
-        TEST_ASSERT_GREATER_THAN_INT(1, card_bands);
+        TEST_ASSERT_GREATER_THAN_INT(1, card_rows);
         TEST_ASSERT_EQUAL(!coarse_near, clamped);
     }
     assert_picture(1);
@@ -405,12 +457,12 @@ settle_held(int budget, bool levels, bool coarse_near) {
 }
 
 static void
-test_a_held_picture_samples_one_band_before_spending_a_large_budget(void) {
+test_a_held_picture_samples_one_tile_row_before_spending_a_large_budget(void) {
     settle_held(RENDER_SETTLE_FRAME_US_MAX, false, false);
 }
 
 static void
-test_a_tiny_budget_refines_one_band_each_frame(void) {
+test_a_tiny_budget_refines_one_tile_row_each_frame(void) {
     settle_held(1, false, false);
 }
 
@@ -420,12 +472,12 @@ test_held_lod_refines_to_the_full_finest_picture(void) {
 }
 
 static void
-test_each_lod_band_matches_the_same_finest_picture(void) {
+test_each_lod_tile_row_matches_the_same_finest_picture(void) {
     settle_held(1, true, false);
 }
 
 static void
-test_lod_bands_keep_the_nearer_live_fit(void) {
+test_lod_tile_rows_keep_the_nearer_live_fit(void) {
     settle_held(1, true, true);
 }
 
@@ -461,7 +513,7 @@ test_lod_settle_leaves_live_picks_and_steering_untouched(void) {
     raster_rig_t* r = fixture(1, true, false);
     (void)frame(r, NULL, -1);
     TEST_ASSERT_TRUE(r3d_lod_any(f->lod[0], CARD_GROUPS));
-    for (int i = 0; i < HOLD + RENDER_SETTLE_BANDS; i++) {
+    for (int i = 0; i < HOLD + RENDER_SETTLE_RUNS; i++) {
         assert_live_lod();
         (void)frame(r, NULL, 0);
     }
@@ -486,7 +538,7 @@ test_live_pick_round_advances_only_when_picks_run(void) {
                 const render_context_frame_t out = frame(r, NULL, i == 0 ? -1 : 0);
                 const bool settle = partial && budgets[b] > 0 && i == HOLD;
                 TEST_ASSERT_EQUAL_UINT32(before + (i == 0 || !partial), f->c[0].raster.pick_round);
-                TEST_ASSERT_EQUAL_INT(settle ? BAND_HEIGHT : 0, out.settled_rows);
+                TEST_ASSERT_EQUAL_INT(settle ? RASTER_TILE : 0, out.settled_rows);
                 TEST_ASSERT_EQUAL(partial && i > 0 && !settle, out.unchanged);
             }
             cleanup();
@@ -514,7 +566,7 @@ test_moving_after_settle_takes_the_next_spread_pick(void) {
     (void)frame(r, NULL, -1);
     const uint32_t held_cut = f->lod[0][0];
     TEST_ASSERT_TRUE(r3d_lod_any(f->lod[0], CARD_GROUPS));
-    for (int i = 0; i < HOLD + RENDER_SETTLE_BANDS; i++) {
+    for (int i = 0; i < HOLD + RENDER_SETTLE_RUNS; i++) {
         (void)frame(r, NULL, 0);
     }
     assert_picture(1);
@@ -551,32 +603,44 @@ slide(raster_rig_t* r, int i) {
     return box3f_union(was, r3d_lit_mesh_world_bounds(&r->quad[CARD].mesh, &r->model[CARD]));
 }
 
-static void
-assert_partial_redraw_bands(bool levels) {
+/* Whether tile (x, y) meets one of the live reference's rects. */
+static bool
+tile_live(int x, int y) {
     const raster_t* raster = &f->c[LIVE].raster;
-    /* Live rows are whole RASTER_TILE rows: where they meet a refined band, both encodings border. */
-    TEST_ASSERT_EQUAL_INT(0, raster->first_row % RASTER_TILE);
+    const recti_t tile = TILES(x, y, x + 1, y + 1);
+    for (int k = 0; k < raster->rect_count; k++) {
+        if (!recti_is_empty(recti_intersect(tile, raster->rects[k]))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Each tile is the live picture's where the live reference redrew it, else
+ * the refined one's, and some live tile borders a refined one. */
+static void
+assert_partial_redraw_tiles(bool levels) {
+    TEST_ASSERT_GREATER_THAN_INT(0, f->c[LIVE].raster.rect_count);
     bool seam = false;
-    bool was_live = false;
-    int live_bands = 0;
-    int refined_bands = 0;
-    for (int b = 0; b < RENDER_SETTLE_BANDS; b++) {
-        const int first = b * H / RENDER_SETTLE_BANDS;
-        const int end = (b + 1) * H / RENDER_SETTLE_BANDS;
-        const bool draws_live = first < raster->end_row && end > raster->first_row;
-        seam |= b > 0 && draws_live != was_live;
-        was_live = draws_live;
-        live_bands += draws_live;
-        refined_bands += !draws_live;
-        TEST_ASSERT_EQUAL(!draws_live, f->c[0].settle.refined[b]);
-        TEST_ASSERT_EQUAL_MEMORY(&f->picture[draws_live ? LIVE : 1][first * W], &f->picture[0][first * W],
-                                 (end - first) * W * sizeof(uint16_t));
+    int live_tiles = 0;
+    for (int y = 0; y < TILE_ROWS; y++) {
+        for (int x = 0; x < TILE_COLUMNS; x++) {
+            const bool draws_live = tile_live(x, y);
+            seam |= (x > 0 && draws_live != tile_live(x - 1, y)) || (y > 0 && draws_live != tile_live(x, y - 1));
+            live_tiles += draws_live;
+            TEST_ASSERT_EQUAL(!draws_live, f->c[0].settle.refined[(y * TILE_COLUMNS) + x]);
+            const uint16_t* expected = f->picture[draws_live ? LIVE : 1];
+            for (int row = y * RASTER_TILE; row < (y + 1) * RASTER_TILE; row++) {
+                const int at = (row * W) + (x * RASTER_TILE);
+                TEST_ASSERT_EQUAL_MEMORY(&expected[at], &f->picture[0][at], RASTER_TILE * sizeof(uint16_t));
+            }
+        }
     }
     if (levels) {
         TEST_ASSERT_TRUE(seam);
     }
-    TEST_ASSERT_GREATER_THAN_INT(0, live_bands);
-    TEST_ASSERT_GREATER_THAN_INT(0, refined_bands);
+    TEST_ASSERT_GREATER_THAN_INT(0, live_tiles);
+    TEST_ASSERT_LESS_THAN_INT(TILE_COLUMNS * TILE_ROWS, live_tiles);
 }
 
 /* Not inlined: its frame stays off the chain of the test above settle_held. Slide the card for frame `i`
@@ -597,14 +661,28 @@ assert_a_slide_redraws_only_changed_rows(raster_rig_t* r, int i, bool levels) {
         assert_picture(LIVE);
         TEST_ASSERT_EQUAL_MEMORY(raster_depth(&f->c[LIVE].raster), raster_depth(&f->c[0].raster), sizeof f->picture[0]);
     }
-    assert_partial_redraw_bands(levels);
+    assert_partial_redraw_tiles(levels);
+}
+
+/* A card idling on a still camera, from the first frame: within the hold and
+ * RENDER_SETTLE_RUNS frames every tile it leaves alone refines, those in its
+ * rows included, and its own tiles stay live. */
+static void
+test_an_idling_box_leaves_every_other_tile_settled(void) {
+    raster_rig_t* r = fixture(RENDER_SETTLE_FRAME_US_MAX, false, false);
+    (void)frame(r, NULL, -1);
+    for (int i = 0; i < HOLD + RENDER_SETTLE_RUNS; i++) {
+        const box3f_t changed = slide(r, i);
+        (void)frame(r, &changed, 1);
+    }
+    assert_partial_redraw_tiles(false);
 }
 
 static void
 test_changed_rows_stay_live_and_partial_redraw_survives_settling(void) {
     for (int levels = 0; levels <= 1; levels++) {
         raster_rig_t* r = settle_held(RENDER_SETTLE_FRAME_US_MAX, levels != 0, false);
-        for (int i = 0; i < HOLD + RENDER_SETTLE_BANDS; i++) {
+        for (int i = 0; i < HOLD + RENDER_SETTLE_RUNS; i++) {
             assert_a_slide_redraws_only_changed_rows(r, i, levels != 0);
         }
         cleanup();
@@ -612,13 +690,13 @@ test_changed_rows_stay_live_and_partial_redraw_survives_settling(void) {
 }
 
 static void
-test_full_live_redraw_refines_no_band(void) {
+test_full_live_redraw_refines_no_tile(void) {
     raster_rig_t* r = fixture(1, false, false);
     (void)frame(r, NULL, -1);
     for (int i = 1; i < HOLD; i++) {
         TEST_ASSERT_EQUAL_INT(0, frame(r, NULL, 0).settled_rows);
     }
-    TEST_ASSERT_EQUAL_INT(BAND_HEIGHT, frame(r, NULL, 0).settled_rows);
+    TEST_ASSERT_EQUAL_INT(RASTER_TILE, frame(r, NULL, 0).settled_rows);
     const render_context_frame_t out = frame(r, &change_at_eye, 1);
     TEST_ASSERT_EQUAL_INT(0, out.rows_first);
     TEST_ASSERT_EQUAL_INT(H, out.rows_end);
@@ -635,8 +713,8 @@ test_a_moved_camera_cancels_and_restarts_the_hold(void) {
             TEST_ASSERT_EQUAL_INT(0, frame(r, NULL, 0).settled_rows);
             assert_picture(LIVE);
         }
-        TEST_ASSERT_EQUAL_INT(BAND_HEIGHT, frame(r, NULL, 0).settled_rows);
-        TEST_ASSERT_TRUE(f->c[0].settle.refined[RENDER_SETTLE_BANDS / 2]);
+        TEST_ASSERT_EQUAL_INT(RASTER_TILE, frame(r, NULL, 0).settled_rows);
+        TEST_ASSERT_TRUE(f->c[0].settle.refined[(TILE_ROWS / 2) * TILE_COLUMNS]);
         TEST_ASSERT_FALSE(f->c[0].settle.refined[0]);
         if (fully_settled) {
             TEST_ASSERT_EQUAL_INT(H, frame(r, NULL, 0).settled_rows);
@@ -670,22 +748,22 @@ curve_on_card(raster_rig_t* r) {
 }
 
 /* A held camera over a scene whose runner still moves (its rows change every
- * frame) settles once: no frame redraws every row, and once the quiet bands
+ * frame) settles once: no frame redraws every row, and once the quiet tiles
  * are refined no frame refines again. */
 static void
 assert_hold_settles_once(raster_rig_t* r) {
     static const box3f_t runner = {{-40.0F, 30.0F, -100.0F}, {-40.0F, 40.0F, -100.0F}};
     int last_refine = -1;
-    for (int i = 0; i < HOLD + (2 * RENDER_SETTLE_BANDS); i++) {
+    for (int i = 0; i < HOLD + (2 * RENDER_SETTLE_RUNS); i++) {
         const render_context_frame_t out = frame(r, &runner, 1);
         if (i > 0) {
-            TEST_ASSERT_FALSE(out.rows_first == 0 && out.rows_end == H);
+            TEST_ASSERT_FALSE(raster_drew_every_row(&f->c[0].raster));
         }
         last_refine = out.settled_rows > 0 ? i : last_refine;
     }
     TEST_ASSERT_GREATER_OR_EQUAL_INT(HOLD - 1, last_refine);
-    TEST_ASSERT_LESS_THAN_INT(HOLD + RENDER_SETTLE_BANDS, last_refine);
-    TEST_ASSERT_TRUE(f->c[0].settle.refined[RENDER_SETTLE_BANDS - 1]);
+    TEST_ASSERT_LESS_THAN_INT(HOLD + RENDER_SETTLE_RUNS, last_refine);
+    TEST_ASSERT_TRUE(f->c[0].settle.refined[(TILE_COLUMNS * TILE_ROWS) - 1]);
 }
 
 /* A run (the camera moving), its end (held while the runner idles) and the
@@ -715,7 +793,7 @@ test_disabled_and_already_refined_settings_never_settle(void) {
     assert_picture(1);
     f->settings.settle.frame_us = 0;
     render_context_set_settings(&f->c[0], &f->settings);
-    for (int i = 0; i < HOLD + RENDER_SETTLE_BANDS; i++) {
+    for (int i = 0; i < HOLD + RENDER_SETTLE_RUNS; i++) {
         TEST_ASSERT_EQUAL_INT(0, frame(r, NULL, 0).settled_rows);
     }
     assert_picture(LIVE);
@@ -728,7 +806,7 @@ test_disabled_and_already_refined_settings_never_settle(void) {
     assert_picture(1);
     f->settings = render_settle_quality(&f->settings);
     render_context_set_settings(&f->c[0], &f->settings);
-    for (int i = 0; i < HOLD + RENDER_SETTLE_BANDS; i++) {
+    for (int i = 0; i < HOLD + RENDER_SETTLE_RUNS; i++) {
         TEST_ASSERT_EQUAL_INT(0, frame(r, NULL, 0).settled_rows);
     }
     assert_picture(1);
@@ -787,92 +865,83 @@ test_dynamic_resolution_settles_at_the_top_without_pricing_refinement(void) {
     TEST_ASSERT_TRUE(c->still_over);
 }
 
-/* Frames a held view handed back to dynamic resolution has to reach the top
- * step and settle in, and the fake clock's step between two of them. */
-#define HANDED_BACK_FRAMES (HOLD + RENDER_SETTLE_BANDS)
-#define HANDED_BACK_TICK   1
+/* The fake clock's step between two frames. */
+#define HANDED_BACK_TICK 1
 
-/* Context [0] alone draws and composes frame `i` at fake time `now_us`, the
- * card idling: slid to one side or the other. */
-static render_context_frame_t
-idle_frame(raster_rig_t* r, int i, int64_t now_us) {
+/* Context [0] alone draws and composes frame `i` at the fake clock, the card
+ * idling: slid to one side or the other. */
+static void
+idle_frame(raster_rig_t* r, int i) {
     const box3f_t changed = slide(r, i);
-    clock_fake_set(now_us);
     render_context_set_changed(&f->c[0], &changed, 1);
     TEST_ASSERT_TRUE(render_context_draw(&f->c[0], r->instance, RASTER_RIG_QUADS, &f->view, 0));
     (void)render_context_compose(&f->c[0], f->picture[0], NULL, NULL);
-    return render_context_frame(&f->c[0]);
 }
 
-/* A held frame over the budget hands the view back to the policy. With the
- * card idling on, the policy's cheap frames take it back to the top step,
- * and every band the card leaves quiet refines, under either policy. */
+/* A held frame over the budget hands the view back to dynamic resolution;
+ * with the card idling on, the view still redraws only the card's tiles and
+ * the quiet ones refine. */
 static void
-test_a_held_view_handed_back_reaches_the_top_and_settles(void) {
+test_a_held_view_handed_back_keeps_partial_redraw_and_settle(void) {
     static const resolution_step_t steps[] = {{W, H}, {W / 2, H / 2}};
-    static const resolution_model_t free_model = {0}; /* every step fits */
-    for (int predicted = 0; predicted <= 1; predicted++) {
-        raster_rig_t* r = fixture(RENDER_SETTLE_FRAME_US_MAX, false, false);
-        resolution_config_t config = resolution_config(steps, 2, 2, RENDER_SETTLE_FRAME_US_MAX);
-        config.up_hold_us = HANDED_BACK_TICK; /* the predictor steps finer once the next step has fitted at all */
-        render_context_t* c = &f->c[0];
-        render_context_set_dynamic_resolution(c, &config, predicted ? &free_model : NULL, 1);
-        int64_t now_us = HANDED_BACK_TICK;
-        TEST_ASSERT_EQUAL_INT(W / 2, idle_frame(r, 0, now_us).width);
-        now_us += HANDED_BACK_TICK;
-        TEST_ASSERT_EQUAL_INT(W, idle_frame(r, 1, now_us).width); /* held: the top */
-        now_us += HANDED_BACK_TICK;
-        const int64_t over_us = now_us + config.budget_us + 1;
-        /* Presentation, live draw, then compose. */
-        const int64_t over_budget[] = {now_us, now_us, over_us, over_us, over_us};
-        const box3f_t changed = slide(r, 2);
-        clock_fake_script(over_budget, sizeof over_budget / sizeof over_budget[0]);
-        render_context_set_changed(c, &changed, 1);
-        TEST_ASSERT_TRUE(render_context_draw(c, r->instance, RASTER_RIG_QUADS, &f->view, 0));
-        (void)render_context_compose(c, f->picture[0], NULL, NULL);
-        TEST_ASSERT_TRUE(c->still_over);
-        now_us = over_us;
-        for (int i = 0; i < HANDED_BACK_FRAMES; i++) {
-            now_us += HANDED_BACK_TICK;
-            (void)idle_frame(r, i + 1, now_us);
+    raster_rig_t* r = fixture(RENDER_SETTLE_FRAME_US_MAX, false, false);
+    render_context_t* c = &f->c[0];
+    const resolution_config_t config = resolution_config(steps, 2, 2, RENDER_SETTLE_FRAME_US_MAX);
+    render_context_set_dynamic_resolution(c, &config, NULL, 1);
+    clock_fake_set(HANDED_BACK_TICK);
+    idle_frame(r, 0);
+    clock_fake_set(2 * HANDED_BACK_TICK);
+    idle_frame(r, 1); /* held: the top, whole, not judged */
+    const int64_t now_us = 3 * HANDED_BACK_TICK;
+    const int64_t over_us = now_us + config.budget_us + 1;
+    /* Presentation, live draw, then compose. */
+    const int64_t over_budget[] = {now_us, now_us, over_us, over_us, over_us};
+    clock_fake_script(over_budget, sizeof over_budget / sizeof over_budget[0]);
+    idle_frame(r, 2);
+    TEST_ASSERT_TRUE(c->still_over);
+    int width = c->raster.width;
+    int partial = 0;
+    for (int i = 0; i < HOLD + RENDER_SETTLE_RUNS; i++) {
+        clock_fake_set(over_us + ((i + 1) * HANDED_BACK_TICK));
+        idle_frame(r, i);
+        /* The first frame at a step the policy chose redraws every row. */
+        if (c->raster.width == width) {
+            TEST_ASSERT_GREATER_THAN_INT(0, c->raster.rect_count);
+            partial++;
         }
-        TEST_ASSERT_TRUE(c->still_over); /* still the policy's */
-        TEST_ASSERT_EQUAL_INT(W, c->raster.width);
-        TEST_ASSERT_EQUAL_INT(0, render_settle_next(&c->settle, H, f->settings.settle).end);
-        int refined = 0;
-        for (int b = 0; b < RENDER_SETTLE_BANDS; b++) {
-            refined += c->settle.refined[b];
-        }
-        TEST_ASSERT_GREATER_THAN_INT(0, refined);
-        cleanup();
+        width = c->raster.width;
     }
+    TEST_ASSERT_GREATER_THAN_INT(HOLD, partial);
+    TEST_ASSERT_TRUE(c->still_over); /* still the policy's */
+    TEST_ASSERT_GREATER_THAN_INT(0, render_settle_refined(&c->settle));
 }
 #endif
 
 void
 run_render_settle_suite(void) {
-    RUN_TEST(test_middle_out_and_one_band_despite_a_tiny_budget);
-    RUN_TEST(test_quiet_saturates_and_drawn_rows_reset_intersected_bands);
-    RUN_TEST(test_cost_learns_and_a_run_stops_at_a_band_that_is_not_quiet);
-    RUN_TEST(test_band_edges_and_growth_below_the_first_due_band);
-    RUN_TEST(test_short_and_uneven_heights_cover_each_row);
-    RUN_TEST(test_a_held_picture_samples_one_band_before_spending_a_large_budget);
-    RUN_TEST(test_a_tiny_budget_refines_one_band_each_frame);
+    RUN_TEST(test_middle_out_and_one_tile_row_despite_a_tiny_budget);
+    RUN_TEST(test_quiet_saturates_and_live_rects_reset_their_tiles);
+    RUN_TEST(test_rects_go_around_a_live_box);
+    RUN_TEST(test_cost_learns_and_a_rect_grows_within_its_budget);
+    RUN_TEST(test_short_and_uneven_sizes_cover_each_tile);
+    RUN_TEST(test_a_held_picture_samples_one_tile_row_before_spending_a_large_budget);
+    RUN_TEST(test_a_tiny_budget_refines_one_tile_row_each_frame);
     RUN_TEST(test_held_lod_refines_to_the_full_finest_picture);
-    RUN_TEST(test_each_lod_band_matches_the_same_finest_picture);
-    RUN_TEST(test_lod_bands_keep_the_nearer_live_fit);
+    RUN_TEST(test_each_lod_tile_row_matches_the_same_finest_picture);
+    RUN_TEST(test_lod_tile_rows_keep_the_nearer_live_fit);
     RUN_TEST(test_lod_settle_leaves_live_picks_and_steering_untouched);
     RUN_TEST(test_refines_coarse_or_blended_settings_with_refined_textures);
     RUN_TEST(test_live_pick_round_advances_only_when_picks_run);
     RUN_TEST(test_moving_after_settle_takes_the_next_spread_pick);
+    RUN_TEST(test_an_idling_box_leaves_every_other_tile_settled);
     RUN_TEST(test_changed_rows_stay_live_and_partial_redraw_survives_settling);
-    RUN_TEST(test_full_live_redraw_refines_no_band);
+    RUN_TEST(test_full_live_redraw_refines_no_tile);
     RUN_TEST(test_a_moved_camera_cancels_and_restarts_the_hold);
     RUN_TEST(test_disabled_and_already_refined_settings_never_settle);
     RUN_TEST(test_curves_settle_once_through_a_run_its_end_and_a_wrap);
 #ifndef ESP_PLATFORM
     RUN_TEST(test_dynamic_resolution_settles_at_the_top_without_pricing_refinement);
-    RUN_TEST(test_a_held_view_handed_back_reaches_the_top_and_settles);
+    RUN_TEST(test_a_held_view_handed_back_keeps_partial_redraw_and_settle);
 #endif
 }
 

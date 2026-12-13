@@ -105,8 +105,8 @@ stress-small-off|--quarter 1 --no-hud --scene stress-small-off --frames 2|448x36
 stress-stack-skip|--quarter 1 --no-hud --scene stress-stack-skip --frames 2|448x368|nopin
 stress-sliver-skip|--quarter 1 --no-hud --scene stress-sliver-skip --frames 2|448x368|nopin
 "
-# One initial draw, the default hold to the first band,
-# then RENDER_SETTLE_BANDS minus one frames for the remaining bands.
+# One initial draw, the default hold to the first run,
+# then RENDER_SETTLE_RUNS minus one frames for the remaining runs.
 scene_renders="$scene_renders
 stress-settle|--quarter 1 --no-hud --scene stress-settle --frames 38|448x368|nopin
 stress-carved-blend|--quarter 1 --no-hud --scene stress-carved-blend --frames 2|448x368|nopin
