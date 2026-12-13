@@ -9501,6 +9501,27 @@ test_textures_draw_the_quad_other_than_plain(void) {
     TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
 }
 
+/* The red quad's light is pure red, its material's tint grey: where the
+ * texture draws, the quad stays red, as its light is, not the tint's grey. */
+static void
+test_a_textured_quad_keeps_its_lights_hue_over_a_grey_tint(void) {
+    entity_t red;
+    show_textured_pair(&red);
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
+    int lit = 0;
+    for (int i = 0; i < SIZE * SIZE; i++) {
+        const uint16_t plain = rgb565_swap(fx.held[i]);
+        const uint16_t textured = rgb565_swap(rendered_picture()[i]);
+        if (rgb565_r5(plain) != 0 && rgb565_g6(plain) == 0 && rgb565_b5(plain) == 0 && rgb565_r5(textured) != 0) {
+            TEST_ASSERT_EQUAL_UINT(0, rgb565_g6(textured));
+            TEST_ASSERT_EQUAL_UINT(0, rgb565_b5(textured));
+            lit++;
+        }
+    }
+    TEST_ASSERT_GREATER_THAN(0, lit);
+}
+
 /* A renderer whose pack mesh has an LUVS sibling has textures before any is
  * opened and after; one without, and an entity with no renderer, have none. */
 static void
@@ -9790,6 +9811,7 @@ run_scene_suite(void) {
     scene_unload_all();
     const memory_take_fn lender = scene_set_take(NULL);
     RUN_TEST(test_textures_draw_the_quad_other_than_plain);
+    RUN_TEST(test_a_textured_quad_keeps_its_lights_hue_over_a_grey_tint);
     RUN_TEST(test_has_textures_reads_the_pack_mesh);
     RUN_TEST(test_a_mesh_of_other_counts_is_not_drawn_with_the_old_meshs_textures);
     RUN_TEST(test_a_mesh_of_the_same_counts_opens_its_textures_again_after_the_swap);
