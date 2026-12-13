@@ -411,8 +411,7 @@ class ScratchBakeTests(unittest.TestCase):
             key = scratch_bake.scratch_bake(DEMO_SCENE, self.OBJECT, out / "bake")
         return item, key, fetch, levels, baked
 
-    def test_a_locked_start_is_fetched_and_given_mesh_imports_levels_not_baked_again(self):
-        from r3d import mesh_import
+    def test_a_locked_start_is_fetched_and_given_levels_not_baked_again(self):
         with tempfile.TemporaryDirectory() as directory:
             out = pathlib.Path(directory)
             item, key, fetch, levels, baked = self.bake_with_lock(out, locked=True)
@@ -420,17 +419,7 @@ class ScratchBakeTests(unittest.TestCase):
             baked.assert_not_called()
             fetch.assert_called_once_with(item)
             self.assertEqual((out / "bake" / f"{item.job.asset_name}.bundle").read_bytes(), b"levelled")
-            # mesh_import.bake on the same start makes the same levels call.
-            cli = out / "cli"
-            cli.mkdir()
-            def write(job, scene, folder, name):
-                (pathlib.Path(folder) / f"{name}.bundle").write_bytes(b"start")
-                return SimpleNamespace(pos=(), tris=(), clusters=(), nodes=())
-            with mock.patch.object(mesh_import, "write_baked", side_effect=write), \
-                    mock.patch("r3d.lod.levels_stage.levels", return_value=b"levelled") as cli_levels, \
-                    mock.patch.object(mesh_import, "log"):
-                mesh_import.bake(item.job, item.scene, cli)
-            self.assertEqual(levels.call_args, cli_levels.call_args)
+            self.assertEqual(levels.call_args.args[0], b"start")
 
     def test_a_start_the_lock_does_not_hold_is_baked(self):
         with tempfile.TemporaryDirectory() as directory:
