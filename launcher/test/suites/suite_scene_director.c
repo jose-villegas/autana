@@ -2204,19 +2204,30 @@ test_scene_writers_refuse_bad_lens_keys(void) {
     }
 }
 
+static const float HINGE_DEFAULT_ANGLE = 0.5F;
+
+/* A scene whose camera holds a hinge at its default angle, loaded and not yet stepped. */
+static entity_t
+hinged_load(test_pack_t* writer, asset_pack_t* pack) {
+    uint8_t* entry = fixture(writer, 0, 0, 0, 1, false, CAMERA_NAME, POSITION, DURATION);
+    test_pack_put_floats(part_row(entry, SCENE_ASSET_HINGES) + SCENE_ASSET_HINGE_AT_ANGLE, &HINGE_DEFAULT_ANGLE, 1);
+    open_pack(writer, pack);
+    return load(pack);
+}
+
+static quatf_t
+hinged_rotation(void) {
+    return quatf_from_axis_angle(vec3f_unit_z(), HINGE_DEFAULT_ANGLE);
+}
+
 static void
 test_hinge_holds_default_angle(void) {
     test_pack_t writer;
-    uint8_t* entry = fixture(&writer, 0, 0, 0, 1, false, CAMERA_NAME, POSITION, DURATION);
-    const float angle = 0.5F;
-    test_pack_put_floats(part_row(entry, SCENE_ASSET_HINGES) + SCENE_ASSET_HINGE_AT_ANGLE, &angle, 1);
     asset_pack_t pack;
-    open_pack(&writer, &pack);
-    const entity_t root = load(&pack);
-    scene_t* scene = columns(root);
+    scene_t* scene = columns(hinged_load(&writer, &pack));
     const quatf_t own = quatf_identity();
     TEST_ASSERT_EQUAL_MEMORY(&own, &scene->locals[CAMERA].rotation, sizeof own);
-    const quatf_t expected = quatf_from_axis_angle(vec3f_unit_z(), angle);
+    const quatf_t expected = hinged_rotation();
     for (int i = 0; i < 2; i++) {
         scene_animation_step(scene, STEP_MAX);
         const quatf_t actual = scene->locals[CAMERA].rotation;
@@ -2228,14 +2239,10 @@ test_hinge_holds_default_angle(void) {
 static void
 test_animator_seek_settles_a_fresh_load(void) {
     test_pack_t writer;
-    uint8_t* entry = fixture(&writer, 0, 0, 0, 1, false, CAMERA_NAME, POSITION, DURATION);
-    const float angle = 0.5F;
-    test_pack_put_floats(part_row(entry, SCENE_ASSET_HINGES) + SCENE_ASSET_HINGE_AT_ANGLE, &angle, 1);
     asset_pack_t pack;
-    open_pack(&writer, &pack);
-    const entity_t root = load(&pack);
+    const entity_t root = hinged_load(&writer, &pack);
     TEST_ASSERT_TRUE(animator_seek(entity_find(root, name_hash("red")), ANIMATOR_CURRENT, 0));
-    const quatf_t expected = quatf_from_axis_angle(vec3f_unit_z(), angle);
+    const quatf_t expected = hinged_rotation();
     const quatf_t actual = columns(root)->locals[CAMERA].rotation;
     TEST_ASSERT_EQUAL_MEMORY(&expected, &actual, sizeof actual);
 }
