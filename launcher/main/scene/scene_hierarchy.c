@@ -125,6 +125,9 @@ list_active_renderers(scene_t* scene) {
 
 void
 scene_resolve(scene_t* scene) {
+#if BUILD_VARIANT_SELFTEST_OR_HOST
+    assert(!scene->settle_pending);
+#endif
     scene_skins_settle(scene);
     if (scene->active_renderers_stale) {
         list_active_renderers(scene);
@@ -215,6 +218,9 @@ scene_row_local(const scene_root_t* root, scene_row_t row) {
 
 transformf_t
 scene_row_world(const scene_root_t* root, scene_row_t row) {
+#if BUILD_VARIANT_SELFTEST_OR_HOST
+    assert(root->scene == NULL || !root->scene->settle_pending);
+#endif
     transformf_t world = scene_row_local(root, row);
     if (row == SCENE_ROW_ROOT) {
         return world;
@@ -233,6 +239,9 @@ scene_row_parent_world(const scene_root_t* root, scene_row_t row) {
 
 mat4f_t
 scene_row_world_matrix(const scene_root_t* root, scene_row_t row) {
+#if BUILD_VARIANT_SELFTEST_OR_HOST
+    assert(root->scene == NULL || !root->scene->settle_pending);
+#endif
     const transformf_t local = scene_row_local(root, row);
     mat4f_t world = transformf_compute_matrix(&local);
     if (row == SCENE_ROW_ROOT) {

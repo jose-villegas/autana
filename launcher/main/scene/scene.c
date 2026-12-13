@@ -718,13 +718,17 @@ check_writers(const scene_asset_t* asset, const asset_pack_t* pack, director_loa
     return result;
 }
 
+static bool
+has_drivers(const scene_asset_t* asset) {
+    return asset->position_constraint_count != 0 || asset->aim_constraint_count != 0 || asset->hinge_count != 0;
+}
+
 /* Director clips, field claims and binding targets share one load-time allocation. */
 static scene_failure_t
 prepare_writers(const scene_asset_t* asset, const asset_pack_t* pack, const char* id, director_load_t* directors,
                 scene_field_mask_t** writes, uint16_t** protected_rows) {
     const int first = next_property_animator(asset, 0);
-    const bool driven =
-        asset->position_constraint_count != 0 || asset->aim_constraint_count != 0 || asset->hinge_count != 0;
+    const bool driven = has_drivers(asset);
     if (first == asset->animator_count && asset->director_count == 0 && !driven) {
         return scene_failure_make(SCENE_OK, ASSET_OK, id);
     }
@@ -825,12 +829,10 @@ open_scene(scene_root_t* record, const asset_pack_t* pack) {
     if (done.status == SCENE_OK) {
         scene_constraint_open(scene);
         scene_hinge_open(scene);
+        scene->settle_pending = has_drivers(&scene->asset);
         if (scene->asset.director_count != 0) {
             done = scene_director_bind(scene);
         }
-    }
-    if (done.status == SCENE_OK) {
-        scene_drivers_settle(scene, true);
     }
     if (done.status != SCENE_OK) {
         record->scene = NULL;

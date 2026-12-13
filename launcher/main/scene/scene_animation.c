@@ -532,6 +532,8 @@ scene_animation_repose(scene_t* scene, uint32_t dt_ms) {
 
 void
 scene_drivers_settle(scene_t* scene, bool applied) {
+    applied = applied || scene->settle_pending;
+    scene->settle_pending = false;
     scene_constraint_step(scene, applied);
     scene_hinge_step(scene, applied);
     for (int row = 0; row < scene->asset.entity_count; row++) {

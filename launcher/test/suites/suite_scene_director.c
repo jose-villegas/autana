@@ -936,7 +936,8 @@ assert_position_blend(float own, float target, float weight, float expected) {
     transforms[ANCHOR].position = (vec3f_t){target, 0, 0};
     asset_pack_t pack;
     open_pack(&writer, &pack);
-    const scene_t* scene = columns(load(&pack));
+    scene_t* scene = columns(load(&pack));
+    scene_animation_step(scene, 0);
     TEST_ASSERT_EQUAL_FLOAT(expected, scene->locals[CAMERA].position.x);
 }
 
@@ -965,7 +966,8 @@ test_constraint_weight_zero_restores_the_own_position(void) {
     asset_pack_t pack;
     open_pack(&writer, &pack);
     const entity_t root = load(&pack);
-    const scene_t* scene = columns(root);
+    scene_t* scene = columns(root);
+    scene_animation_step(scene, 0);
     const vec3f_t own = scene->asset.transforms[ANCHOR].position;
     TEST_ASSERT_FALSE(vec3f_equal(own, scene->locals[ANCHOR].position));
     director_seek(director_owner(root), DURATION);
@@ -992,7 +994,8 @@ test_constraint_normalises_source_weights(void) {
         transforms[SUBJECT].position = (vec3f_t){3, 0, 0};
         asset_pack_t pack;
         open_pack(&writer, &pack);
-        const scene_t* scene = columns(load(&pack));
+        scene_t* scene = columns(load(&pack));
+        scene_animation_step(scene, 0);
         const vec3f_t expected = i == 0 ? transforms[CAMERA].position : (vec3f_t){2, 0, 0};
         TEST_ASSERT_EQUAL_MEMORY(&expected, &scene->locals[CAMERA].position, sizeof expected);
         release_fixture();
@@ -1020,6 +1023,7 @@ test_position_uses_ordered_sources_and_clamps_weight(void) {
     asset_pack_t pack;
     open_pack(&writer, &pack);
     scene_t* scene = columns(load(&pack));
+    scene_animation_step(scene, 0);
     TEST_ASSERT_FLOAT_WITHIN(0.00001F, 16.0F / 3.0F, scene->locals[CAMERA].position.x);
 
     scene_constraint_weights_t* weights = &scene->positions[0].inputs.weights;
@@ -1119,7 +1123,8 @@ test_aim_coincident_weighted_sources_keep_own_rotation(void) {
     transforms[CAMERA].linear = (mat3f_t){{{1, 0, 0}, {0, 0, -1}, {0, 1, 0}}};
     asset_pack_t pack;
     open_pack(&writer, &pack);
-    const scene_t* scene = columns(load(&pack));
+    scene_t* scene = columns(load(&pack));
+    scene_animation_step(scene, 0);
     const quatf_t own = scene->aims[0].own;
     TEST_ASSERT_EQUAL_MEMORY(&own, &scene->locals[CAMERA].rotation, sizeof own);
 }
@@ -1163,6 +1168,7 @@ test_position_source_app_move_without_director(void) {
     open_pack(&writer, &pack);
     const entity_t root = load(&pack);
     scene_t* scene = columns(root);
+    scene_animation_step(scene, 0);
     const entity_t source = scene_row_entity(scene, SUBJECT);
     transformf_t moved = transform_local(source);
     moved.position = (vec3f_t){4, 2, 1};
@@ -1325,6 +1331,7 @@ test_parent_frame_maps_position_and_aim_locals(void) {
     asset_pack_t pack;
     open_pack(&writer, &pack);
     scene_t* scene = columns(load(&pack));
+    scene_animation_step(scene, 0);
     assert_constraint_vector(vec3f_one(), scene->locals[MARKER].position);
     transformf_t world = scene_row_world(scene->root, MARKER);
     assert_constraint_vector(vec3f_forward(), quatf_rotate(world.rotation, vec3f_forward()));
@@ -1474,7 +1481,8 @@ test_aim_cutoff_uses_relative_direction(void) {
         transforms[ANCHOR].position = (vec3f_t){cases[i].origin, cases[i].separation, 0};
         asset_pack_t pack;
         open_pack(&writer, &pack);
-        const scene_t* scene = columns(load(&pack));
+        scene_t* scene = columns(load(&pack));
+        scene_animation_step(scene, 0);
         const vec3f_t expected = cases[i].aims ? vec3f_up() : vec3f_forward();
         assert_constraint_vector(expected, quatf_rotate(scene->locals[CAMERA].rotation, vec3f_forward()));
         release_fixture();
@@ -1529,6 +1537,7 @@ test_aim_parallel_or_coincident_up_stays_finite(void) {
         asset_pack_t pack;
         open_pack(&writer, &pack);
         scene_t* scene = columns(load(&pack));
+        scene_animation_step(scene, 0);
         assert_constraint_vector(vec3f_up(), quatf_rotate(scene->locals[CAMERA].rotation, vec3f_forward()));
         if (mode == SCENE_ASSET_WORLD_UP_OBJECT_UP) {
             const entity_t up = scene_row_entity(scene, MARKER);
@@ -2201,11 +2210,14 @@ test_hinge_holds_default_angle(void) {
     asset_pack_t pack;
     open_pack(&writer, &pack);
     const entity_t root = load(&pack);
+    scene_t* scene = columns(root);
+    const quatf_t own = quatf_identity();
+    TEST_ASSERT_EQUAL_MEMORY(&own, &scene->locals[CAMERA].rotation, sizeof own);
     const quatf_t expected = quatf_from_axis_angle(vec3f_unit_z(), angle);
     for (int i = 0; i < 2; i++) {
-        const quatf_t actual = columns(root)->locals[CAMERA].rotation;
+        scene_animation_step(scene, STEP_MAX);
+        const quatf_t actual = scene->locals[CAMERA].rotation;
         TEST_ASSERT_EQUAL_MEMORY(&expected, &actual, sizeof actual);
-        scene_animation_step(columns(root), STEP_MAX);
     }
 }
 
@@ -2773,6 +2785,7 @@ test_hinge_seek_rebuilds_ancestor_pose(void) {
     open_pack(&writer, &pack);
     const entity_t root = load(&pack);
     scene_t* scene = columns(root);
+    scene_animation_step(scene, 0);
     transformf_t child = scene->locals[VIS_CHILD];
     transformf_set_position(&child, vec3f_unit_x());
     scene_row_set_local(scene->root, VIS_CHILD, child);
@@ -3060,6 +3073,7 @@ test_paused_constraint_leaves_owner_clean(void) {
         open_pack(&writer, &pack);
         const entity_t root = load(&pack);
         scene_t* scene = columns(root);
+        scene_animation_step(scene, 0);
         const float initial = timed ? 1.0F : 0.0F;
         TEST_ASSERT_EQUAL_FLOAT(initial, scene->locals[CAMERA].position.x);
         for (int frame = 0; frame < 3; frame++) {
