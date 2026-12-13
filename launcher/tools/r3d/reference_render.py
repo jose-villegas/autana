@@ -275,11 +275,18 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, varian
     settings = job.settings
     selecting_cards = hide_cards and hidden_cards is None and settings.cards is not None
     source = load_source(settings, np.float64 if lit or selecting_cards else np.float32)
-    rules = {}
-    if selecting_cards and settings.meshes:
-        _, _, rules = card_emit.card_rules(source, settings, carve=True)
     renderer_variant = getattr(getattr(job, 'renderer', None), 'variant', None)
     budget = getattr(renderer_variant, 'triangles', None)
+    rules = {}
+    if selecting_cards and settings.simplify and budget is not None and budget < len(source.tri_v):
+        from r3d.obj import alpha_tested
+        from r3d.source.selection import select_source
+
+        plan = select_source(job, scene, source, alpha_tested(source.textures), carve=True)
+        hidden_cards = [shape['rule']['match'] for _, shape, _ in plan.accepted]
+        del plan
+    elif selecting_cards and settings.meshes:
+        _, _, rules = card_emit.card_rules(source, settings, carve=True)
     source.camera_hidden = (camera_hidden(source, settings, scene, hidden_cards, rules=rules, budget=budget)
                             if hide_cards else np.zeros(len(source.tri_v), bool))
     source.alpha_test = AlphaTest(source, settings.alpha_keep) if settings.alpha_keep is not None else None

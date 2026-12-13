@@ -207,7 +207,7 @@ class MeshPolicyTests(unittest.TestCase):
                                 tonemap_white=1, indirect=SimpleNamespace(intensity=1))
         query = Open()
         with patch.object(mesh_import, 'load_source', return_value=src), \
-             patch.object(mesh_import, 'RayQuery', return_value=query) as rays, \
+             patch.object(mesh_import.selection, 'RayQuery', return_value=query) as rays, \
              watched_simplify() as run, \
              patch.object(mesh_import, 'shade_placed', wraps=mesh_import.shade_placed) as shade:
             result = mesh_import.bake_geometry(job, scene, carve=True)
@@ -225,8 +225,8 @@ class MeshPolicyTests(unittest.TestCase):
         src.tri_v = np.concatenate([t, t[::-1, ::-1] + len(p)])
         visible = np.repeat([True, False], len(t))
         with patch.object(mesh_import, 'load_source', return_value=src), \
-             patch.object(mesh_import, 'RayQuery', return_value=query), \
-             patch.object(mesh_import, 'visible_triangles', return_value=visible), \
+             patch.object(mesh_import.selection, 'RayQuery', return_value=query), \
+             patch.object(mesh_import.selection, 'visible_triangles', return_value=visible), \
              watched_simplify() as run:
             result = mesh_import.bake_geometry(job, scene, carve=True)
         self.assertEqual(run.call_count, 1)

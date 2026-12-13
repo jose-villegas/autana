@@ -13,14 +13,16 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from r3d import mesh_import
+from r3d import mesh_import, reference_render
 from r3d.cards import CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MAX_SIDE, CARD_SPILL_MAX, decide, emit
 from r3d.cards.units import UNIT_BARS_MIN, find_units
 from r3d.import_settings import SettingsError, albedo_jobs
 from r3d.light import triangle_mask
 from r3d.mesh_source import load_source
 from r3d.reference_render import camera_hidden
+from r3d.reference_set import reference_inputs
 from r3d.texture import texture_asset
+from r3d.thin import AGGREGATE_PIECES_MIN
 from r3d.views.probes import FACE_LENS, ProbeViews
 from tests import soup
 from tests.r3d_env import needs_llvm
@@ -336,6 +338,70 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(tried, ['material', 'unit'])
         self.assertTrue(claimed.all())
         self.assertEqual(dropped, [])
+
+    def foliage_and_bars(self):
+        leaves = 2 * AGGREGATE_PIECES_MIN
+        masked_leaves = bars = 2
+        span = BAR_COUNT * BAR_PITCH
+        offsets = np.r_[np.linspace(0, span / 2, leaves + masked_leaves), (2 + np.arange(bars) * 2) * span]
+        settings, count = self.source_fixture(masked=True, offsets=offsets)
+        settings.cards.never = ['leaf']
+        settings.simplify = SimpleNamespace(dense_edge=2 * span, colour_deviation=1., seal_seams=False)
+        source = load_source(settings)
+        faces = len(emit.QUAD_TRIANGLES)
+        kept = leaves * faces
+        source.uv[np.unique(source.tri_t[:kept])] = [0.5 / BAR_COUNT, 0.5]
+        source.uv[np.unique(source.tri_t[kept:count])] = [0., 0.5]
+        source.tri_o[count - bars * faces:count] = source.tri_o[-1]
+        for rows in np.split(source.tri_v[count - bars * faces:count], bars):
+            ids = np.unique(rows)
+            source.p[ids, 0] = offsets[-bars] + (source.p[ids, 0] - offsets[-bars]) * BAR_WIDTH / span
+        np.testing.assert_array_equal(np.flatnonzero(decide.alpha_dropped(source, settings.alpha_keep)),
+                                      np.arange(kept, count))
+        job, = albedo_jobs(settings)
+        job.renderer.variant.triangles = round((masked_leaves + bars) * faces / CARD_FALLBACK_SHARE)
+        return job, source, kept, masked_leaves, np.arange(count - bars * faces, count)
+
+    def test_fallback_leaves_dense_aggregates_to_thinning_but_cards_sparse_bars(self):
+        job, source, kept, masked_leaves, railing_rows = self.foliage_and_bars()
+        fitted = []
+
+        def make(src, group, *_args, **_kwargs):
+            fitted.extend(copy.unit.triangles for copy in group.units.values())
+            return self.quad_fit(src, job.settings, group)
+
+        with contextlib.redirect_stderr(io.StringIO()) as capture, \
+                patch.object(mesh_import, 'load_source', return_value=source), \
+                patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
+                patch.object(emit, 'make_shape', side_effect=make), \
+                patch.object(mesh_import.selection, 'thin', wraps=mesh_import.selection.thin) as thin, \
+                patch.object(mesh_import, 'simplify', side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            mesh_import.bake_geometry(job, None)
+        np.testing.assert_array_equal(np.sort(np.concatenate(fitted)), railing_rows)
+        skipped = masked_leaves * len(emit.QUAD_TRIANGLES)
+        self.assertIn(f'cards: fallback skips {masked_leaves} units ({skipped} source triangles) '
+                      'in thinned aggregates', capture.getvalue().splitlines())
+        share = thin.call_args.args[3]
+        np.testing.assert_array_equal(share[:kept], job.renderer.variant.triangles / len(share))
+        self.assertEqual(share[-1], 1)
+
+    def test_reference_hides_fallback_cards_at_the_visible_thinning_ratio(self):
+        job, source, kept, _, railing_rows = self.foliage_and_bars()
+        job.renderer.visibility = SimpleNamespace(rounds=1)
+        job.renderer.fit = SimpleNamespace(samples=1, denoise=False)
+        scene = SimpleNamespace(lights=[], indirect=None, tonemap_white=1., region=None,
+                                camera=SimpleNamespace(components={"camera": SimpleNamespace()}))
+        inputs = reference_inputs(job, scene)
+        seen = np.arange(kept + 1)
+        for count in (len(seen), job.renderer.variant.triangles):
+            with self.subTest(visible=count), patch.object(reference_render, 'load_source', return_value=source), \
+                    patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
+                    patch.object(emit, 'make_shape', side_effect=lambda src, group, *a, **kw:
+                                 self.quad_fit(src, job.settings, group)), patch.object(mesh_import.selection, 'RayQuery'), \
+                    patch.object(mesh_import.selection, 'visible_triangles', return_value=seen < count):
+                result = reference_render.lit_source(inputs.job(), inputs.scene(), lit=False, hide_cards=True)
+                expected = railing_rows if count > job.renderer.variant.triangles else np.arange(kept, railing_rows[-1] + 1)
+                np.testing.assert_array_equal(np.flatnonzero(result.camera_hidden), expected)
 
     def fallback_cards(self, share, *, wall=True):
         heights = (1., 1., 2., 3.)

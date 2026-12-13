@@ -397,11 +397,13 @@ def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE
                 labels=labels)
 
 
-def carded(src, settings, scene, rules, *, budget=None, units=None):
+def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, recorder=NULL_RECORDER):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
-    query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+    with recorder.step("cards", len(src.tri_v), summed=True) as step:
+        query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+        step["triangles_out"] = 0
 
     material_probes = {}
 
@@ -412,6 +414,10 @@ def carded(src, settings, scene, rules, *, budget=None, units=None):
                           views=material_probes[group.material], query=query)
 
     options = {} if budget is None and units is None else dict(budget=budget, units=units)
+    if recorder is not NULL_RECORDER:
+        options["recorder"] = recorder
+    if thinning is not None:
+        options['thinning'] = thinning
     return decide.carded(src, settings, rules, make, **options)
 
 

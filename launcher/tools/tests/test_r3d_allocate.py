@@ -760,8 +760,8 @@ class SharedErrorTests(unittest.TestCase):
         renderer = SimpleNamespace(visibility=True, variant=SimpleNamespace(triangles=len(self.tris)))
         job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
         with patch.object(mesh_import, "load_source", return_value=source), \
-                patch.object(mesh_import, "RayQuery"), \
-                patch.object(mesh_import, "visible_triangles", return_value=seen), \
+                patch.object(mesh_import.selection, "RayQuery"), \
+                patch.object(mesh_import.selection, "visible_triangles", return_value=seen), \
                 patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)), \
                 patch.object(owner, "allocate", wraps=owner.allocate) as allocate:
             mesh_import.bake_geometry(job, None)

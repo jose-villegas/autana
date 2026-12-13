@@ -15,6 +15,7 @@ from r3d.cards.units import ThinUnit, find_units
 from r3d.geometry import grouped_indices
 from r3d.light import alpha_visible_materials, triangle_mask
 from r3d.obj import alpha_tested
+from r3d.worker_pool import NULL_RECORDER
 from r3d.objects.budget import prototype_groups
 from r3d.objects.instances import Instance, match_instances, source_objects
 
@@ -107,7 +108,7 @@ def check_masked_parts(src, settings, scene, units, masked_objects, claimed, *, 
     camera = seal_camera(scene)
     if camera is not None:
         from r3d.light import AlphaTest
-        from r3d.lod.seen_triangles import seen_triangles
+        from r3d.views.probes import seen_triangles
 
         double = np.array([name in settings.double_sided for name in src.names])[src.tri_m]
         for rows in missing:
@@ -268,7 +269,7 @@ def unit_triangle_cap(unit, budget, source_total):
     return max(len(QUAD_TRIANGLES) * side_splits(width) * side_splits(height), cap)
 
 
-def carded(src, settings, rules, make, *, budget=None, units=None):
+def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None, recorder=NULL_RECORDER):
     """Accepted (group, shape, report) rows and one report per candidate material."""
     accepted, by_material, pending = [], {}, []
     if budget is None:
@@ -315,37 +316,48 @@ def carded(src, settings, rules, make, *, budget=None, units=None):
         if passed:
             accepted.append((group, shape, report))
 
-    units = source_units(src, settings.alpha_keep) if units is None else units
-    copies = list(unit_copies(src, units))
-    for copy in copies:
-        log(f"cards: unit {src.object_names[copy.owner]}[{copy.ordinal}]: "
-            f"bars={copy.unit.bars} planar={copy.unit.planar}")
-    barred = {i: copy for i, copy in enumerate(copies) if copy.unit.is_row}
-    for group in unit_candidates(src, barred):
-        consider(group)
-    reserved = [copy for group, _, _ in accepted for copy in group.units.values()]
-    for group in candidates(src, settings, rules, reserved=reserved):
-        consider(group)
-    if any(not unit.is_row for unit in units):
-        matches = (shape['rule']['match'] for group, shape, _ in accepted if group.unit is None)
-        claimed = replaced_triangles(src, matches, units=units)
-        fallback = {i: copy for i, copy in enumerate(copies)
-                    if not copy.unit.is_row and not claimed[copy.unit.triangles].any()}
+    fallback = {}
+    with recorder.step("cards", 0, summed=True):
+        units = source_units(src, settings.alpha_keep) if units is None else units
+        copies = list(unit_copies(src, units))
+        for copy in copies:
+            log(f"cards: unit {src.object_names[copy.owner]}[{copy.ordinal}]: "
+                f"bars={copy.unit.bars} planar={copy.unit.planar}")
+        barred = {i: copy for i, copy in enumerate(copies) if copy.unit.is_row}
+        for group in unit_candidates(src, barred):
+            consider(group)
+        reserved = [copy for group, _, _ in accepted for copy in group.units.values()]
+        for group in candidates(src, settings, rules, reserved=reserved):
+            consider(group)
+        if any(not unit.is_row for unit in units):
+            matches = (shape['rule']['match'] for group, shape, _ in accepted if group.unit is None)
+            claimed = replaced_triangles(src, matches, units=units)
+            fallback = {i: copy for i, copy in enumerate(copies)
+                        if not copy.unit.is_row and not claimed[copy.unit.triangles].any()}
+    aggregates = thinning(accepted) if fallback and thinning is not None else set()
+    with recorder.step("cards", 0, summed=True) as step:
+        skipped = [i for i, copy in fallback.items()
+                   if any((copy.owner, material) in aggregates for material in src.tri_m[copy.unit.triangles])]
+        triangles = 0
+        for i in skipped:
+            triangles += len(fallback.pop(i).unit.triangles)
+        log(f"cards: fallback skips {len(skipped)} units ({triangles} source triangles) in thinned aggregates")
         for group in unit_candidates(src, fallback):
             consider(group)
-    if budget is not None:
-        share = int(budget * CARD_FALLBACK_SHARE)
-        spent = dropped = source_triangles = 0
-        for _, drawn, group, shape, report in sorted(pending, key=lambda row: row[0], reverse=True):
-            if spent + drawn <= share:
-                spent += drawn
-            else:
-                shape = None
-                dropped += 1
-                source_triangles += sum(len(copy.unit.triangles) for copy in group.units.values())
-            record(group, shape, report)
-        log(f"cards: fallback share={share} spent={spent} accepted={len(pending) - dropped} "
-            f"dropped={dropped} ({source_triangles} source triangles)")
+        if budget is not None:
+            share = int(budget * CARD_FALLBACK_SHARE)
+            spent = dropped = source_triangles = 0
+            for _, drawn, group, shape, report in sorted(pending, key=lambda row: row[0], reverse=True):
+                if spent + drawn <= share:
+                    spent += drawn
+                else:
+                    shape = None
+                    dropped += 1
+                    source_triangles += sum(len(copy.unit.triangles) for copy in group.units.values())
+                record(group, shape, report)
+            log(f"cards: fallback share={share} spent={spent} accepted={len(pending) - dropped} "
+                f"dropped={dropped} ({source_triangles} source triangles)")
+        step["triangles_out"] = sum(report['drawn'] for _, _, report in accepted)
     return accepted, {name: material_report(rows) for name, rows in by_material.items()}
 
 

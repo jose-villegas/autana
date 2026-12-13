@@ -26,7 +26,7 @@ def unlit_bake_geometry(job, scene, query, path_light_for=lambda *rest: None, **
     job = SimpleNamespace(settings=job.settings, renderer=job.renderer,
                           bake=SimpleNamespace(ray_offset=0.0, ao=None, indirect=None))
     scene = SimpleNamespace(lights=[], indirect=SimpleNamespace(intensity=1.0), tonemap_white=1.0, **scene)
-    with mock.patch.object(mesh_import, "RayQuery", side_effect=ray_query), \
+    with mock.patch.object(mesh_import.selection, "RayQuery", side_effect=ray_query), \
             mock.patch.object(mesh_import, "shade_lit", side_effect=shade_lit), \
             mock.patch.object(mesh_import, "light", side_effect=lambda p, *rest, **kw: np.ones((len(p), 3))), \
             mock.patch.object(mesh_import, "path_light_for", side_effect=path_light_for):

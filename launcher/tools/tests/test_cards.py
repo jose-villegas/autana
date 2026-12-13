@@ -572,8 +572,8 @@ class CardTests(unittest.TestCase):
         def allocated(*_args, allocation, **_options):
             fixed.append(allocation.fixed)
             raise InterruptedError('allocation reached')
-        with patch.object(mesh_import, 'visible_triangles', side_effect=(rest, shown_leaves)), \
-                patch.object(mesh_import, 'thin_keep', wraps=mesh_import.thin_keep) as thin_keep, \
+        with patch.object(mesh_import.selection, 'visible_triangles', side_effect=(rest, shown_leaves)), \
+                patch.object(mesh_import.selection, 'thin_keep', wraps=mesh_import.selection.thin_keep) as thin_keep, \
                 patch.object(mesh_import, 'simplify', side_effect=allocated), \
                 self.assertRaisesRegex(InterruptedError, 'allocation reached'):
             mesh_import.bake_geometry(job, None)

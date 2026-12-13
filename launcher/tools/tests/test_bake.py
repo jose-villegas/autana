@@ -570,8 +570,8 @@ class StageTests(unittest.TestCase):
     def test_cards_code_keys_mesh_and_reference_stages(self):
         expected = {"r3d/cards/choose.py": "probe_weights", "r3d/cards/bake.py": "bake_pixels",
                     "r3d/cards/emit.py": "make_shape", "r3d/cards/decide.py": "carded",
-                    "r3d/cards/pages.py": "pack_pages"}
-        for stage in ("mesh", "reference"):
+                    "r3d/cards/pages.py": "pack_pages", "r3d/thin.py": "dense_aggregates"}
+        for stage in ("mesh", "reference", "reference_pose"):
             self.assertTrue(set(expected) <= self.names(stage), stage)
             units, _ = bake.stage_units(stage)
             reached = {(tool_path(unit.path), name) for unit in units for name in unit.names}

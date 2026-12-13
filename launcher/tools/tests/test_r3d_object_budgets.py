@@ -82,10 +82,10 @@ class ObjectBudgetTests(unittest.TestCase):
             return result
         original_mask = mesh_source.drop_masked
         with patch.object(importer, 'load_source', return_value=src), \
-                patch.object(importer, 'RayQuery'), \
+                patch.object(importer.selection, 'RayQuery'), \
                 patch.object(importer, 'path_light_for', return_value=None), \
                 patch.object(mesh_source, 'drop_masked', side_effect=mask), \
-                patch.object(importer, 'visible_triangles', side_effect=visible), \
+                patch.object(importer.selection, 'visible_triangles', side_effect=visible), \
                 patch.object(importer, 'densify', side_effect=dense), \
                 patch.object(owner, 'repair', side_effect=repair), \
                 patch.object(importer, 'shade_unlit', side_effect=lambda src, mat, p, t, double: (p, np.full_like(p, 100), t)):

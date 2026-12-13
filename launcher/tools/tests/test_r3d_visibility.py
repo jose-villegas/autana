@@ -140,8 +140,8 @@ class ImportWiringTests(unittest.TestCase):
                                    variant=SimpleNamespace(triangles=budget or len(tris)))
         job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
-                mock.patch.object(mesh_import, "RayQuery"), \
-                mock.patch.object(mesh_import, "visible_triangles", return_value=seen), \
+                mock.patch.object(mesh_import.selection, "RayQuery"), \
+                mock.patch.object(mesh_import.selection, "visible_triangles", return_value=seen), \
                 mock.patch.object(mesh_import, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
             return mesh_import.bake_geometry(job, None)
 
@@ -233,8 +233,8 @@ class ImportWiringTests(unittest.TestCase):
     def test_the_import_step_uses_the_camera_region(self):
         scene = SimpleNamespace(region=((-1, -1, -1), (1, 1, 1)))
         visibility = SimpleNamespace(rounds=2)
-        with mock.patch.object(mesh_import, "visible_from_region") as region:
-            mesh_import.visible_triangles(visibility, scene, "positions", "triangles", "double", "query", 7, 0.5)
+        with mock.patch.object(mesh_import.selection, "visible_from_region") as region:
+            mesh_import.selection.visible_triangles(visibility, scene, "positions", "triangles", "double", "query", 7, 0.5)
         region.assert_called_once_with("positions", "triangles", "double", "query", 2, 7, *scene.region, unit=0.5)
 
 

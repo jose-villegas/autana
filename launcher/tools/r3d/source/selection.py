@@ -1,0 +1,306 @@
+"""Select card replacements and the geometry left for thinning in mesh and reference bakes."""
+
+from types import SimpleNamespace
+
+import numpy as np
+
+from r3d import log
+from r3d.cards import decide as card_decide, emit as card_emit
+from r3d.curves.thin_parts import thin_parts_at
+from r3d.geometry import closed_shells, edge_uses, face_normals, grouped_indices, weld_keeping
+from r3d.import_settings import SettingsError, far_skin_region, thinned_triangles
+from r3d.light import mean_area, visible_from_region
+from r3d.lit_mesh import POSITION_SCALE
+from r3d.mesh_source import with_triangles
+from r3d.objects.carve import free_repeats
+from r3d.objects.stacked_copies import stacked_copies
+from r3d.ray_query import RayQuery
+from r3d.repair import seal_tolerance
+from r3d.source import midsurface
+from r3d.thin import pieces, thin, thin_keep
+from r3d.worker_pool import NULL_RECORDER
+
+# A nearly right-angle edge separates the sides of a narrow hem from the skins.
+SKIN_EDGE_COS = 0.03
+# A skin accounts for a substantial share even when the two sides differ in area.
+MIN_SKIN_AREA_SHARE = 1 / 3
+
+
+def far_skins(p, tris, piece, towards):
+    """(far, near) triangle masks for the closed shells in `piece` (-1 elsewhere).
+
+    Across each smooth welded edge, both faces belong to the same skin. A shell with two dominant components
+    takes the one facing `towards` more strongly as near, leaving smaller components as hem. On a shell with
+    no dominant pair, only the far mask is set, by each component's facing."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    _, welded = weld_keeping(p, tris)
+    normals, area = face_normals(p, tris)
+    facing = np.einsum("ij,ij->i", normals, towards - p[tris].mean(axis=1))
+    far, near = np.zeros(len(tris), dtype=bool), np.zeros(len(tris), dtype=bool)
+    for shell, rows in grouped_indices(piece).items():
+        if shell < 0:
+            continue
+        _, slot, uses = edge_uses(welded[rows])
+        shared = np.flatnonzero(uses[slot] == 2)
+        pair = (shared[np.argsort(slot[shared], kind="stable")] % len(rows)).reshape(-1, 2)
+        a, b = pair.T
+        smooth = np.einsum("ij,ij->i", normals[rows[a]], normals[rows[b]]) > SKIN_EDGE_COS
+        graph = coo_matrix((np.ones(smooth.sum()), (a[smooth], b[smooth])), shape=(len(rows),) * 2)
+        _, component = connected_components(graph, directed=False)
+        size = np.bincount(component, weights=area[rows])
+        score = np.bincount(component, weights=area[rows] * facing[rows])
+        main = np.flatnonzero(size > MIN_SKIN_AREA_SHARE * size.sum())
+        if len(main) == 2:
+            front, back = main[np.argsort(score[main] / size[main])[::-1]]
+            near[rows] = component == front
+            far[rows] = component == back
+        else:
+            far[rows] = score[component] < 0
+    return far, near
+
+
+def visible_triangles(visibility, scene, p, tri_v, double, intersector, seed, unit):
+    """Which source triangles the camera can see from its region; `unit` is the loaded source's mean triangle area,
+    so dropping faces (cards, masks) changes no other face's tries."""
+    return visible_from_region(p, tri_v, double, intersector, visibility.rounds, seed, *scene.region, unit=unit)
+
+
+def thin_meshes(src, selected, thin, seed):
+    """Thin shared shapes once, mapping their local face choices to every copy."""
+    from r3d.objects.instances import match_instances, source_objects
+
+    keep = np.ones(len(src.tri_v), dtype=bool)
+    if thin is None:
+        return keep
+    names = tuple(str(i) for i in range(len(src.object_names)))
+    objects = source_objects(src.p, src.tri_v, src.tri_m, src.tri_o, names)
+    shapes = match_instances([obj for obj in objects if int(obj.name) in selected])
+    rng = np.random.default_rng(seed)
+    materials = [i for i, name in enumerate(src.names) if name == thin.material]
+    for shape in shapes:
+        retained = ~np.isin(shape.materials, materials) | (rng.random(len(shape.triangles)) < thin.keep)
+        for instance in shape.instances:
+            rows = np.flatnonzero(src.tri_o == int(instance.object_name))
+            keep[rows[np.asarray(instance.triangle_order, dtype=int)]] = retained
+    return keep
+
+
+def thin_choice(src, tri_v, tri_m, settings, floor, seen, selected, aggregates, cut):
+    """(per triangle, the share thinning keeps; its piece): the thin rule's material, and with
+    simplify on, every dense aggregate of a cut-out material at the simplify ratio (the budget over the triangles seen).
+    Carved objects are left to their own thinning."""
+    names = {settings.thin.material} if settings.thin else set()
+    if cut is None:
+        cut = np.zeros(len(src.names), dtype=bool)
+    candidates = np.isin(tri_m, [i for i, name in enumerate(src.names) if cut[i] or name in names])
+    piece = np.full(len(tri_v), -1)
+    if np.any(candidates):
+        piece[candidates] = pieces(src.p, tri_v[candidates], tri_m[candidates])
+    ratio = floor / max(seen, 1) if settings.simplify else 1
+    return thin_keep(tri_m, src.tri_o, piece, settings.thin, cut, ratio, src.names,
+                     positions=src.p, triangles=tri_v, skip=selected, aggregates=aggregates), piece
+
+
+class StandInOwnership:
+    """Exclusive replacements indexed by the triangle rows of the full source."""
+
+    def __init__(self, triangles):
+        self.owners = np.zeros(triangles, dtype=np.intp)
+        self.labels = [None]
+
+    @property
+    def claimed(self):
+        return self.owners != 0
+
+    def claim(self, rows, label):
+        existing = self.owners[rows]
+        overlap = np.flatnonzero(existing)
+        if len(overlap):
+            at = overlap[0]
+            raise SettingsError(f"source triangle {rows[at]} already owned by {self.labels[existing[at]]}; "
+                                f"{label} also claims it")
+        self.owners[rows] = len(self.labels)
+        self.labels.append(label)
+
+
+def rest_geometry(job, scene, src, plan, *, carve, recorder):
+    """Prepare the alpha-kept mesh once, after rows and material cards have claimed their triangles."""
+    settings, renderer = job.settings, job.renderer
+    kept_src, keep, selected = plan.kept, plan.keep, plan.selected
+    units, ownership, cut = plan.units, plan.ownership, plan.cut
+    visibility_unit = mean_area(src.p, src.tri_v)
+    position_scale = POSITION_SCALE if settings.position_scale is None else settings.position_scale
+    tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
+    rest_rows = plan.rows
+    carded = ownership.claimed
+    selected_cards = carded[keep]
+    drawn_elsewhere = np.setdiff1d(src.tri_o[carded], kept_src.tri_o[~selected_cards])
+    light_only = None
+    if selected_cards.any():
+        light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
+        rest_rows = rest_rows[~selected_cards]
+        tri_v, tri_t, tri_m = tri_v[~selected_cards], tri_t[~selected_cards], tri_m[~selected_cards]
+        kept_src = with_triangles(kept_src, tri_v, tri_t, tri_m, tri_o=kept_src.tri_o[~selected_cards])
+    rest_bars = None
+    if settings.curves and settings.cards is not None and units:
+        rest_bars = card_decide.barred_triangles(src, units)
+    src = with_triangles(kept_src, tri_v, tri_t, tri_m)
+    # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn
+    # from both sides: the skin the camera region faces moves onto it, the far skin and the rim where the two meet
+    # leave the geometry, and the far skin stays what the sheet shows from behind.
+    listed = np.isin(tri_m, [index for index, name in enumerate(src.names) if name in settings.double_sided])
+    region = far_skin_region(settings, scene) if listed.any() else None
+    shell = np.zeros(len(tri_v), dtype=bool)
+    if region is not None:
+        piece = closed_shells(src.p, tri_v)
+        shell = np.isin(piece, piece[listed & (piece >= 0)])
+    if shell.any():
+        with recorder.step("midsurface", len(tri_v)) as step:
+            fabric_piece = np.where(shell, piece, -1)
+            far, near = far_skins(src.p, tri_v, fabric_piece, np.mean(region, axis=0))
+            sheet = midsurface.collapse(src.p, tri_v, far, fabric_piece, RayQuery, near=near)
+            far_rows = np.flatnonzero(sheet.far)
+            rim = int((~sheet.drawn & ~sheet.far).sum())
+            shells = np.unique(piece[shell])
+            kept = len(np.setdiff1d(shells, piece[sheet.sheet]))
+            log(f"midsurface: {int(shell.sum())} triangles of the {len(shells)} closed shells of "
+                f"{', '.join(sorted({src.names[m] for m in tri_m[shell]}))}: {len(far_rows)} far skin and {rim} rim "
+                f"dropped, the rest moved halfway to the far skin; {kept} shells keep both skins")
+            src = with_triangles(src, tri_v, tri_t, tri_m, p=sheet.points)
+            # A glTF source colours its points: the moved ones take their source point's colour.
+            src.colors = None if src.colors is None else src.colors[sheet.source]
+            far_src = with_triangles(src, tri_v[far_rows], tri_t[far_rows], tri_m[far_rows])
+            sheet_rows = np.flatnonzero(sheet.sheet)
+            src.far_skin = SimpleNamespace(src=far_src, skin=midsurface.FarSkin(
+                RayQuery(src.p, far_src.tri_v) if len(far_rows) else None, src.p[far_src.tri_v], piece[far_rows],
+                src.p[sheet.tri_v[sheet_rows]], piece[sheet_rows], sheet.thickness[sheet_rows]))
+            keep = sheet.drawn
+            rest_rows = rest_rows[keep]
+            tri_v, tri_t, tri_m = sheet.tri_v[keep], tri_t[keep], tri_m[keep]
+            src.tri_o = src.tri_o[keep]
+            src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
+            step["triangles_out"] = len(tri_v)
+    with recorder.step("stacked copies", len(tri_v)) as step:
+        # The same surface placed twice ties with itself in depth: one copy stays and draws it.
+        copies = stacked_copies(src.p, tri_v, src.tri_o, seal_tolerance(position_scale))
+        copy_objects = np.unique(src.tri_o[copies.drop])
+        for obj in copy_objects:
+            log(f"stacked copies: {src.object_names[obj]} ({int((src.tri_o[copies.drop] == obj).sum())} faces) "
+                f"lies on {src.object_names[copies.kept_by[int(obj)]]}")
+        if copies.drop.any():
+            keep = ~copies.drop
+            rest_rows = rest_rows[keep]
+            tri_v, tri_m = tri_v[keep], tri_m[keep]
+            tri_t = None if tri_t is None else tri_t[keep]
+            src.tri_o = src.tri_o[keep]
+            src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
+        step["triangles_out"] = len(tri_v)
+    curve_parts = []
+    if settings.curves:
+        skip_curves = thinned_triangles(settings.thin, tri_m, src.names)
+        if rest_bars is not None:
+            # Opaque bars left in the rest geometry stay together instead of becoming individual curves.
+            skip_curves |= rest_bars[rest_rows]
+        curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, owned=skip_curves)
+    excluded = np.zeros(len(tri_v), dtype=bool)
+    for part in curve_parts:
+        ownership.claim(rest_rows[part.triangles], 'curve')
+        excluded[part.triangles] = True
+    drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(src.tri_o[excluded], src.tri_o[~excluded]))
+    if selected:
+        remaining = set(src.tri_o.tolist())
+        selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
+    if carve and settings.simplify and scene is not None:
+        masked = np.flatnonzero(cut)
+        selected = selected | free_repeats(src.p, tri_v, tri_m, src.tri_o, src.object_names, selected, position_scale, masked)
+    carved_keep = thin_meshes(src, selected, settings.thin, settings.seed) if selected else None
+    with recorder.step("visibility", len(tri_v)) as step:
+        intersector = None
+        visibility = renderer.visibility
+        if visibility or job.bake:
+            intersector = RayQuery(src.p, tri_v) if len(tri_v) else None
+        # Visibility is the drawn geometry's own; light also meets the replaced material.
+        light_src = src if light_only is None else with_triangles(src, *(np.concatenate([a, b]) for a, b in
+                                                                         zip((tri_v, tri_t, tri_m), light_only)))
+        occluder = intersector if light_only is None or not job.bake else RayQuery(src.p, light_src.tri_v)
+        double_names = settings.double_sided
+        seen = np.ones(len(tri_v), dtype=bool)
+        if visibility and len(tri_v):
+            double = np.array([src.names[material] in double_names for material in tri_m])
+            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, settings.seed,
+                                     visibility_unit)
+        visibility_culled = set(np.setdiff1d(src.tri_o, src.tri_o[seen]).tolist()) if visibility else set()
+        step["triangles_out"] = int(seen.sum())
+    aggregates = set() if units and settings.simplify else None
+    with recorder.step("thin", int(seen.sum())) as step:
+        points, held = src.p, np.zeros(len(tri_v), dtype=bool)
+        seen_for_thinning = int(seen.sum())
+        # Keep the source's share in the thinning ratio when cards take its place.
+        if settings.simplify and light_only is not None and len(light_only[0]):
+            card_faces, _, card_materials = light_only
+            if visibility:
+                card_double = np.isin(card_materials, [i for i, name in enumerate(src.names) if name in double_names])
+                query = occluder if job.bake else RayQuery(src.p, light_src.tri_v)
+                card_seen = visible_triangles(visibility, scene, src.p, card_faces, card_double, query,
+                                              settings.seed, visibility_unit)
+                seen_for_thinning += int(card_seen.sum())
+            else:
+                seen_for_thinning += len(card_faces)
+        floor = renderer.variant.triangles if settings.simplify else None
+        keep, piece = thin_choice(src, tri_v, tri_m, settings, floor, seen_for_thinning, selected, aggregates, cut)
+        if np.any(keep < 1):
+            kept, points, tri_v = thin(src.p, tri_v, piece, keep, np.random.default_rng(settings.seed))
+            seen &= kept
+            held = keep < 1
+        if selected:
+            carved = np.isin(src.tri_o, list(selected))
+            seen[carved] = carved_keep[carved]
+        seen &= ~excluded
+        if curve_parts and not seen.any():
+            raise ValueError(f"{job.asset_name}: every shown triangle is thin; its curves need a mesh to belong to")
+        step["triangles_out"] = int(seen.sum())
+    return SimpleNamespace(src=src, light_src=light_src, occluder=occluder, selected=selected, curve_parts=curve_parts,
+                           drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
+                           points=points, shown=(tri_v[seen], tri_m[seen], src.tri_o[seen], held[seen]),
+                           aggregates=aggregates)
+
+
+def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER):
+    """Select replacements against the full source, retaining any geometry prepared for fallback decisions."""
+    settings = job.settings
+    kept, keep, selected = card_emit.card_rules(src, settings, carve=carve, recorder=recorder)
+    dropped = card_decide.alpha_dropped(src, settings.alpha_keep)
+    units = []
+    if settings.cards is not None or dropped.any():
+        units = card_decide.source_units(src, settings.alpha_keep, dropped=dropped)
+    plan = SimpleNamespace(kept=kept, keep=keep, rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
+                           dropped=dropped, units=units, ownership=StandInOwnership(len(src.tri_v)),
+                           masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
+    if settings.cards is None:
+        return plan
+
+    def claim(accepted):
+        matches = (shape['rule']['match'] for _, shape, _ in accepted)
+        masks = card_decide.matched_triangles(src, matches, units=units)
+        for (group, _, report), mask in zip(accepted, masks, strict=True):
+            kind = 'unit card' if group.unit is not None else 'material card'
+            label = report.get('group', src.names[group.material])
+            plan.ownership.claim(np.flatnonzero(mask), f"{kind} {label}")
+
+    claimed = 0
+
+    def thinning(accepted):
+        # Fallback units are entirely alpha-dropped, so their cards cannot change the rest or its visibility.
+        nonlocal claimed
+        claim(accepted)
+        claimed = len(accepted)
+        plan.rest = rest_geometry(job, scene, src, plan, carve=carve, recorder=recorder)
+        return plan.rest.aggregates
+
+    plan.accepted, plan.reports = card_emit.carded(
+        src, settings, scene, selected, budget=job.renderer.variant.triangles, units=units,
+        thinning=thinning if settings.simplify else None, recorder=recorder)
+    claim(plan.accepted[claimed:])
+    return plan

@@ -180,8 +180,8 @@ class PipelineMeasuresTests(unittest.TestCase):
         recorder = process_budget.StepRecorder(probe=lambda gpu: (100, None), interval=None)
         with patch.object(mesh_import, "load_source", return_value=source), \
                 patch.object(mesh_source, "drop_masked", return_value=(source.tri_v[:3], source.tri_t[:3], source.tri_m[:3], np.array([True, True, True, False]))), \
-                patch.object(mesh_import, "RayQuery"), \
-                patch.object(mesh_import, "visible_triangles", return_value=np.array([True, True, False])), \
+                patch.object(mesh_import.selection, "RayQuery"), \
+                patch.object(mesh_import.selection, "visible_triangles", return_value=np.array([True, True, False])), \
                 patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)):
             geometry = mesh_import.bake_geometry(job, None, recorder=recorder)
         mesh = NS(tris=geometry.tris, lod=None, groups=None)

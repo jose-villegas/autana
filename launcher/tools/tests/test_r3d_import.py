@@ -822,8 +822,9 @@ class AuthoredImportTests(unittest.TestCase):
         self.assertEqual(len(mesh.tris), 12)
 
     def test_an_albedo_bake_runs_no_step(self):
-        steps = ((mesh_source, "drop_masked"), *((mesh_import, name) for name in (
-            "visible_from_region", "light", "simplify", "densify", "face_colours", "merge_matching_colours")))
+        steps = ((mesh_source, "drop_masked"), (mesh_import.selection, "visible_from_region"),
+                 *((mesh_import, name) for name in (
+                     "light", "simplify", "densify", "face_colours", "merge_matching_colours")))
         for scene in (None, renderer()):
             with self.subTest(scene=bool(scene)), tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
                 for module, name in steps:
@@ -966,8 +967,8 @@ class BakeStepTests(unittest.TestCase):
         source = triangle_source(np.zeros((3, 3)))
         seen = []
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
-                mock.patch.object(mesh_import, "RayQuery"), \
-                mock.patch.object(mesh_import, "visible_triangles", side_effect=lambda v, *rest: seen.append(v) or np.array([True])), \
+                mock.patch.object(mesh_import.selection, "RayQuery"), \
+                mock.patch.object(mesh_import.selection, "visible_triangles", side_effect=lambda v, *rest: seen.append(v) or np.array([True])), \
                 mock.patch.object(mesh_import, "shade_unlit",
                                   return_value=(np.zeros((3, 3)), np.zeros((3, 3)), np.array([[0, 1, 2]]))):
             for visibility in (own, None):
@@ -986,7 +987,7 @@ class BakeStepTests(unittest.TestCase):
             with mock.patch.object(mesh_import, "load_source", return_value=source), \
                     mock.patch.object(mesh_import, "shade_unlit",
                                       side_effect=lambda src, m, points, tris, d: (points, np.zeros_like(points), tris)), \
-                    mock.patch.object(mesh_import, "thin_keep", wraps=mesh_import.thin_keep) as thin, \
+                    mock.patch.object(mesh_import.selection, "thin_keep", wraps=mesh_import.selection.thin_keep) as thin, \
                     mock.patch.object(mesh_import, "simplify", wraps=mesh_import.simplify) as simplify:
                 for fit, available in ((None, 8), (None, None), (SimpleNamespace(), 8)):
                     with self.subTest(fit=fit, available=available):
