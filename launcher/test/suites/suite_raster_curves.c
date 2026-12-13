@@ -702,15 +702,24 @@ test_curve_only_changes_invalidate_rows_on_pick_frames(void) {
     TEST_ASSERT_EQUAL_UINT(3, r3d_path_hits("curve.segments_setup"));
 }
 
-static void
-test_curve_tolerance_changes_invalidate_rows_and_match_a_fresh_draw(void) {
-    static const float tolerances[] = {0.0F, R3D_CURVE_MIN_WIDTH_PX};
+/* One thin line across the picture, drawn under `settings` (the default but for a
+ * fixed depth scale) once the caller aims the raster. */
+static scene_t*
+one_line(render_settings_t* settings) {
     static const curve_line_t line = {-LINE_HALF, -LINE_HALF / 2, LINE_HALF, LINE_HALF / 2, LINE_Z, THIN, RED};
     scene_t* s = scene_open();
     part_lines(&s->curve[0], &line, 1);
     place(s, 0, &s->curve[0], NULL);
-    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
-    settings.depth_fit = false;
+    *settings = RENDER_SETTINGS_DEFAULT;
+    settings->depth_fit = false;
+    return s;
+}
+
+static void
+test_curve_tolerance_changes_invalidate_rows_and_match_a_fresh_draw(void) {
+    static const float tolerances[] = {0.0F, R3D_CURVE_MIN_WIDTH_PX};
+    render_settings_t settings;
+    scene_t* s = one_line(&settings);
     test_block = malloc(2 * PIXELS * sizeof(uint16_t));
     TEST_ASSERT_NOT_NULL(test_block);
     uint16_t* before = test_block;
@@ -754,12 +763,8 @@ test_curve_tolerance_changes_invalidate_rows_and_match_a_fresh_draw(void) {
  * every row, or each refine would flip the whole picture and back. */
 static void
 test_curve_refined_rows_leave_the_kept_rows_alone(void) {
-    static const curve_line_t line = {-LINE_HALF, -LINE_HALF / 2, LINE_HALF, LINE_HALF / 2, LINE_Z, THIN, RED};
-    scene_t* s = scene_open();
-    part_lines(&s->curve[0], &line, 1);
-    place(s, 0, &s->curve[0], NULL);
-    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
-    settings.depth_fit = false;
+    render_settings_t settings;
+    scene_t* s = one_line(&settings);
     settings.lod.tolerance_px = R3D_CURVE_MIN_WIDTH_PX;
     scene_raster(s, 1, false);
     s->raster.settings = &settings;
