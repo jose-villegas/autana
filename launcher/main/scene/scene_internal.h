@@ -10,6 +10,7 @@
 
 #include "anim/anim_tracks.h"
 #include "anim/playback/anim_layer.h"
+#include "anim/pose/anim_pose.h"
 #include "asset/asset_store.h"
 #include "build/build_variant.h"
 #include "collections/mem.h"
@@ -276,6 +277,13 @@ typedef struct {
     bool bound, starved;
     skin_light_mode_t light_mode;
 } scene_skinned_renderer_t;
+
+/* Poses the skin's model joints from `pose`, then its palette from them. */
+static inline void
+scene_skin_pose(scene_skinned_renderer_t* skin, const anim_skeleton_t* skeleton, const anim_pose_t* pose) {
+    anim_pose_model(skeleton, pose, skin->model);
+    r3d_skin_palette(&skin->skin, skin->model, skin->bind.position_scale, skin->palette);
+}
 
 /* A scene's root entity and its load request. It exists from the request
  * until its release, before the scene's columns do and after a failure. */

@@ -167,7 +167,8 @@ instantiate(const scene_asset_t* asset, const director_load_t* load) {
         scene_director_driver_t* drivers = (scene_director_driver_t*)(void*)(block + drivers_at);
         uint32_t* times_ms = (uint32_t*)(void*)(block + times_at);
         uint8_t* slots = block + slots_at;
-        uint16_t copied = 0, field_first = 0;
+        uint16_t copied = 0;
+        uint16_t field_first = 0;
         for (int d = 0; d < asset->director_count; d++) {
             const scene_asset_director_t* row = &asset->directors[d];
             const director_clip_t* source = &load->clips[d];
