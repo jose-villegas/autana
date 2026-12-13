@@ -435,10 +435,15 @@ keys = [{ t = 0.0, v = 0.0 }, { t = 0.5, v = 1.0 }]
 ### Editing components
 
 `launcher/tools/scene/scene_edit.py read SCENE.scene.toml` returns each
-object's name, parent, transform, components and edit locks. A director also
-gets `keys`: the absolute path of the `.keys.toml` its timeline plays, or null
-for a `.glb` or `.fbx` clip. Locks use a component or `component.field` key,
-such as `transform` for baked renderers, lights and cameras.
+object's name, parent, transform, components and edit locks. Locks use a
+component or `component.field` key, such as `transform` for baked renderers, lights and cameras.
+
+A director also gets `keys_file`: the absolute path of the `.keys.toml` its
+timeline plays, or null for a `.glb` or `.fbx` clip. It is read only: `set` and
+`add-component` refuse it.
+
+The path is not checked to exist. A timeline whose `.anim.toml` does not read
+refuses the read, as the bake refuses it.
 
 | Command after `scene_edit.py` | Effect |
 |---|---|

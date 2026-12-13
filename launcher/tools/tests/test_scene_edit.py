@@ -319,14 +319,29 @@ class KeysEditTests(unittest.TestCase):
 
     def test_read_gives_a_director_its_timelines_keys_file(self):
         objects = self.read_objects()
-        self.assertEqual(objects["walker"]["components"]["director"]["keys"], str(self.keys.resolve()))
-        self.assertIsNone(objects["flyer"]["components"]["director"]["keys"], "a .glb clip has no keys file")
+        self.assertEqual(objects["walker"]["components"]["director"]["keys_file"], str(self.keys.resolve()))
+        self.assertIsNone(objects["flyer"]["components"]["director"]["keys_file"], "a .glb clip has no keys file")
+
+    def test_keys_file_is_never_written_back(self):
+        before = self.scene.read_bytes()
+        code, _, _ = run("set", self.scene, "--set", 'walker.director.keys_file="x.keys.toml"')
+        self.assertEqual(code, 1)
+        code, _, _ = run("add-component", self.scene, "still", "director", "--set", 'director.timeline="walk"',
+                         "--set", 'director.bind={ camera = "still" }', "--set", 'director.keys_file="x.keys.toml"')
+        self.assertEqual(code, 1)
+        self.assertEqual(self.scene.read_bytes(), before)
+
+    def test_a_timeline_that_does_not_read_refuses_the_read(self):
+        (self.folder / "walk.anim.toml").write_text('source = "walk.keys.toml"\n')
+        code, _, err = run("read", self.scene)
+        self.assertEqual(code, 1)
+        self.assertIn("walk.anim.toml", err)
 
     def test_a_keys_source_counts_in_any_case(self):
         upper = self.folder / "Walk.KEYS.TOML"
         self.keys.rename(upper)
         (self.folder / "walk.anim.toml").write_text('source = "Walk.KEYS.TOML"\nanimation = "walk"\n')
-        self.assertEqual(self.read_objects()["walker"]["components"]["director"]["keys"], str(upper.resolve()))
+        self.assertEqual(self.read_objects()["walker"]["components"]["director"]["keys_file"], str(upper.resolve()))
 
     def test_read_keys_lists_the_keys_as_authored(self):
         code, out, _ = run("read-keys", self.keys)
