@@ -260,7 +260,8 @@ class DocImageFailureTest(unittest.TestCase):
             root = pathlib.Path(directory)
             tools = root / "launcher/tools/r3d"
             tools.mkdir(parents=True)
-            (tools / "mesh_import.py").write_text('printf "%s\n" "$@" > import.argv\n')
+            (root / "launcher/tools/render").mkdir()
+            (root / "launcher/tools/render/scratch_bake.py").write_text('printf "%s\n" "$@" > import.argv\n')
             (tools / "build_pack.py").write_text('printf "%s\n" "$@" > pack.argv\n')
             host = root / "host.sh"
             host.write_text('printf "%s\n" "$@" > render.argv\nprintf "%s\n" "$AUTANA_ASSET_DIR" > assets.env\n')
@@ -273,11 +274,8 @@ class DocImageFailureTest(unittest.TestCase):
                 function + 'bake_and_render gallery.scene.toml scratch gallery.paint painting\n'
             done = subprocess.run(["sh", "-c", script], cwd=root, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
-            # The scratch folder sits inside the repository, where the importer
-            # writes only into a folder it is given.
-            imported = (root / "import.argv").read_text().splitlines()
-            self.assertEqual(imported[0], "gallery.scene.toml")
-            self.assertEqual(imported[imported.index("--out") + 1], "scratch")
+            self.assertEqual((root / "import.argv").read_text().splitlines(),
+                             ["gallery.scene.toml", "painting", "scratch"])
             self.assertEqual((root / "pack.argv").read_text().splitlines(),
                              ["-o", "scratch/assets", "gallery.scene.toml", "--replace", "gallery.paint=scratch/gallery.paint.bundle"])
             args = (root / "render.argv").read_text().splitlines()
@@ -288,13 +286,13 @@ class DocImageFailureTest(unittest.TestCase):
     def test_every_scratch_bake_gets_a_scene_with_its_import_and_animations_beside_it(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            # The stand-in for R3D_PYTHON: as mesh_import.py it checks the scene it is
+            # The stand-in for R3D_PYTHON: as scratch_bake.py it checks the scene it is
             # given ($2) has its import beside it and reaches every animation it names;
             # anything else (physical_scene.py) runs.
             stand_in = root / "r3d_python.sh"
             stand_in.write_text(
                 '#!/bin/sh\n'
-                'case "$1" in *mesh_import.py) ;; *) exec "$REAL_PYTHON" "$@" ;; esac\n'
+                'case "$1" in *scratch_bake.py) ;; *) exec "$REAL_PYTHON" "$@" ;; esac\n'
                 'folder=$(dirname "$2")\n'
                 f'test -f "$folder/{DEMO_IMPORT.name}" || {{ echo "no import beside $2"; exit 7; }}\n'
                 'for clip in $(sed -n \'s/.*timeline = "\\([^"]*\\)".*/\\1/p\' "$2"); do\n'
@@ -391,7 +389,9 @@ class PhysicalSceneTests(unittest.TestCase):
 
 class ScratchBakeTests(unittest.TestCase):
     """The demo's scratch bakes take what launcher/bakes.lock holds from it and bake only the rest."""
-    OBJECT = "atrium_fitted_full"
+    # The fitted object render_doc_images.sh gives the demo.
+    OBJECT = re.search(r"^DEMO_OBJECT=(\S+)$", (ROOT / "launcher/tools/render/render_doc_images.sh").read_text(),
+                       re.MULTILINE).group(1)
 
     def test_the_demo_never_bakes_with_mesh_import_itself(self):
         self.assertNotIn("mesh_import.py", APP_SCRIPT.read_text())
