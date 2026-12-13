@@ -127,6 +127,64 @@ class ScaffoldTests(unittest.TestCase):
         self.assertIn('| `sand/step` | 50 | n/a | n/a | not measured |', body)
 
 
+SLUG = 'owner/repo'
+
+
+def raw(rev, path):
+    return f'https://github.com/{SLUG}/blob/{rev}/{path}?raw=true'
+
+
+class ImageTests(unittest.TestCase):
+    def test_a_changed_image_shows_before_and_after(self):
+        with Repo({'docs/shots/a.png': 'old\n'}, {'docs/shots/a.png': 'new\n'}), \
+                mock.patch.object(pr_body, 'repo_slug', return_value=SLUG):
+            body = pr_body.scaffold('change', 'cvpg', 'base', None)
+            base = pr_body.git('rev-parse', 'base').strip()
+            head = pr_body.git('rev-parse', 'HEAD').strip()
+        self.assertIn('| Before | After |', body)
+        self.assertIn(f'| ![a.png]({raw(base, "docs/shots/a.png")}) | ![a.png]({raw(head, "docs/shots/a.png")}) |', body)
+
+    def test_an_added_image_shows_alone(self):
+        with Repo({'a.c': 'x\n'}, {'docs/shots/b.png': 'new\n'}), \
+                mock.patch.object(pr_body, 'repo_slug', return_value=SLUG):
+            body = pr_body.scaffold('change', 'cvpg', 'base', None)
+            head = pr_body.git('rev-parse', 'HEAD').strip()
+        self.assertIn(f'![b.png]({raw(head, "docs/shots/b.png")})', body)
+        self.assertNotIn('\n| Before | After |', body)
+
+    def test_a_branch_without_images_adds_none(self):
+        with Repo({'a.c': 'x\n'}, {'a.c': 'y\n'}):
+            body = pr_body.scaffold('change', 'cvpg', 'base', None)
+        self.assertNotIn('![', body)
+
+    def test_changed_images_without_one_in_the_body_fail(self):
+        text = 'Redraws the panel.\n\nTicket: cvpg\n'
+        with Repo({'docs/shots/a.png': 'old\n'}, {'docs/shots/a.png': 'new\n'}):
+            problems = pr_body.check(text, base='base')
+            self.assertTrue(any(p.startswith('images:') for p in problems), problems)
+            shown = text.replace('panel.', 'panel.\n\n![a](https://example.com/a.png)')
+            self.assertEqual(pr_body.check(shown, base='base'), [])
+
+    def test_without_a_base_images_are_not_asked_for(self):
+        with Repo({'docs/shots/a.png': 'old\n'}, {'docs/shots/a.png': 'new\n'}):
+            self.assertEqual(pr_body.check('Redraws the panel.\n\nTicket: cvpg\n'), [])
+
+
+class ProseTests(unittest.TestCase):
+    def test_tables_code_images_and_details_are_not_prose(self):
+        body = ('One two three.\n\n| a b c | d e f |\n|---|---|\n\n```sh\nx y z\n```\n\n'
+                '![alt text](u)\n\n<details><summary>Runs</summary>\n\nmany words here\n</details>\n\n'
+                '<!-- a comment -->\n\nTicket: cvpg\n')
+        self.assertEqual(pr_body.prose_words(body), 3)
+
+    def test_prose_over_the_limit_fails(self):
+        long = ' '.join(['word'] * (pr_body.MAX_PROSE_WORDS + 1))
+        problems = pr_body.check(f'{long}\n\nTicket: cvpg\n')
+        self.assertTrue(any(p.startswith('prose:') for p in problems), problems)
+        folded = f'Short.\n\n<details><summary>Evidence</summary>\n\n{long}\n</details>\n\nTicket: cvpg\n'
+        self.assertEqual(pr_body.check(folded), [])
+
+
 class TicketTests(unittest.TestCase):
     def test_branch_segment_the_backlog_knows(self):
         known = {'ks4hn': '[{"id": "autana-ks4hn"}]'}
@@ -153,7 +211,7 @@ class CheckTests(unittest.TestCase):
 
     def test_template_as_is_fails_on_every_marker_and_the_ticket(self):
         problems = pr_body.check(pr_body.TEMPLATE.read_text(encoding='utf-8'))
-        self.assertEqual(sum('unfilled marker' in p for p in problems), 4)
+        self.assertEqual(sum('unfilled marker' in p for p in problems), 5)
         self.assertTrue(any(p.startswith('ticket:') for p in problems))
 
     @unittest.skipUnless(mermaid_runs(), 'no mermaid-cli to render with')

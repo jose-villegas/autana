@@ -1,6 +1,6 @@
 # Pull request descriptions
 
-A description is read in under a minute: a paragraph saying what changes and why, one table, a diagram only when there is a sequence or dependency, and a last line `Ticket: <id>` naming the backlog ticket. [`.github/pull_request_template.md`](../../.github/pull_request_template.md) holds that layout, and the GitHub form opens with it.
+A description is read in under a minute: a paragraph saying what changes and why, one table, a screenshot of anything a person sees change, a diagram only when there is a sequence or dependency, and a last line `Ticket: <id>` naming the backlog ticket. Evidence a reviewer may want but a reader does not, such as run ids, sweeps and mutant results, goes in a `<details>` block. [`.github/pull_request_template.md`](../../.github/pull_request_template.md) holds that layout, and the GitHub form opens with it.
 
 `scripts/pr/pr_body.py new` prints the template with its table filled from the branch, so only the paragraph, the table cells and the diagram are left to write:
 
@@ -19,13 +19,16 @@ python scripts/pr/pr_body.py check body.md && gh pr create --body-file body.md
 - **Rows:** changed files are grouped by top-level directory, and the largest groups are split into subdirectories while the table stays within `MAX_ROWS` rows (set in `scripts/pr/pr_body.py`).
 - **Lines:** every kind ends its table with the added, removed and net line counts against the merge base of `--base` (default `origin/main`).
 - **Ticket:** `--ticket <id>`, else the first segment of the branch name (`feature/ks4hn-hash` → `ks4hn`) that `bd show` finds. Without either, `new` stops and asks for `--ticket`.
+- **Images:** each image the branch adds or changes (`.png`, `.jpg`, `.gif`, `.webp`) is shown, a changed one as a `Before | After` row from the merge base and `HEAD`, up to `MAX_IMAGES`. The links point at the commits on GitHub, so they show once the branch is pushed. Move each next to the sentence it illustrates.
 - **Unfilled parts** stay as HTML comments starting with `fill`, which GitHub renders as nothing; a leftover `block` comment also fails `check`.
 
-`check` fails on what GitHub would show broken:
+`check` fails on what GitHub would show broken, or too long to read in a minute:
 
 | Fails on | Found by |
 |---|---|
 | a marker left in | `pr_body.py` |
+| more than `MAX_PROSE_WORDS` words outside tables, code, images and `<details>` | `pr_body.py` |
+| with `--base`, a branch that adds or changes an image but shows none | `pr_body.py` |
 | a Ticket line it rejects | [`scripts/gates/check-pr-ticket.sh`](../../scripts/gates/check-pr-ticket.sh) |
 | a code fence that never closes, so the rest shows as code | [`check-math.mjs`](Math-Formulas.md) |
 | a formula GitHub's MathJax cannot render | [`check-math.mjs`](Math-Formulas.md) |
