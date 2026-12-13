@@ -264,12 +264,12 @@ typedef struct {
 } framegen_goal_t;
 
 static const framegen_goal_t goals[] = {
-    {"capybara-sponza", "plain", {36610, 52570}},
-    {"capybara-sponza", "framegen", {32240, 52480}},
-    {"capybara-sponza", "dynres", {37670, 47450}},
-    {"capybara-sponza", "framegen-dynres", {31760, 47710}},
-    {"capybara-sponza", "framegen-dynres-3q", {28320, 44720}},
-    {"capybara-sponza", "framegen-dynres-half", {25980, 44680}},
+    {"capybara-sponza", "plain", {47660, 66330}},
+    {"capybara-sponza", "framegen", {39780, 66120}},
+    {"capybara-sponza", "dynres", {42330, 52410}},
+    {"capybara-sponza", "framegen-dynres", {34640, 52180}},
+    {"capybara-sponza", "framegen-dynres-3q", {31120, 52200}},
+    {"capybara-sponza", "framegen-dynres-half", {30820, 52180}},
 };
 
 /* The current scenario's goals in the current mode; zero when unpegged. */

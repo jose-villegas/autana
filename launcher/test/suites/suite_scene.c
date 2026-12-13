@@ -6155,7 +6155,7 @@ test_contact_light_choice_and_shadow_invalidation(void) {
     scene_lights_prepare(scene);
     TEST_ASSERT_TRUE(render_context_main()->partial.kept);
     scene_contact_t contact = {0};
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(entity, &contact);
     contact.warp = true;
     scene_set_contact(entity, &contact);
@@ -6195,7 +6195,7 @@ test_disabled_contact_skips_silhouette_and_warp_work(void) {
     scene_animation_repose(scene, 0);
     TEST_ASSERT_NULL(skin->contact_joints);
     TEST_ASSERT_NULL(skin->contact_mask.coverage);
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(entity, &contact);
     contact = (scene_contact_t){0, 0, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(entity, &contact);
@@ -6213,13 +6213,13 @@ test_contact_joints_allocate_only_for_silhouette(void) {
     scene_skinned_renderer_t* skin = skin_of(entity);
     TEST_ASSERT_NULL(skin->contact_joints);
     scene_contact_t contact = {0};
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(entity, &contact);
     TEST_ASSERT_NULL(skin->contact_joints);
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_FEET, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_FEET, contact.warp};
     scene_set_contact(entity, &contact);
     TEST_ASSERT_NULL(skin->contact_joints);
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_SILHOUETTE, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_SILHOUETTE, contact.warp};
     scene_set_contact(entity, &contact);
     frame(0);
     TEST_ASSERT_NOT_NULL(skin->contact_joints);
@@ -6398,7 +6398,7 @@ test_feet_follow_pose_without_height_fade(void) {
     scene_t* scene = columns(root);
     scene_skins_settle(scene);
     scene_contact_t contact = {0};
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_FEET, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_FEET, contact.warp};
     scene_set_contact(entity, &contact);
     scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(entity))];
     scene_skinned_renderer_t* skin = skin_of(entity);
@@ -6424,7 +6424,7 @@ test_feet_follow_pose_without_height_fade(void) {
             TEST_ASSERT_EQUAL_FLOAT(0, blobs[i].centre.y);
             TEST_ASSERT_EQUAL_FLOAT(radius, blobs[i].u.x);
             TEST_ASSERT_EQUAL_FLOAT(radius, blobs[i].v.z);
-            TEST_ASSERT_EQUAL_FLOAT(SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, blobs[i].strength);
+            TEST_ASSERT_EQUAL_FLOAT(SCENE_CONTACT_STRENGTH_DEFAULT, blobs[i].strength);
             TEST_ASSERT_TRUE(bounds.lo.x <= joint.x - radius && bounds.hi.x >= joint.x + radius);
             TEST_ASSERT_TRUE(bounds.lo.z <= joint.z - radius && bounds.hi.z >= joint.z + radius);
         }
@@ -6438,7 +6438,7 @@ test_feet_follow_pose_without_height_fade(void) {
         const vec3f_t joint = mat4f_apply(&skin->model[skin->contacts.joints[i]], vec3f_zero());
         r->world_bounds = (box3f_t){{joint.x - radius, 0, joint.z - radius}, {joint.x + radius, 0, joint.z + radius}};
         contact_blob_t blob;
-        contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+        contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
         scene_set_contact(entity, &contact);
         TEST_ASSERT_TRUE(scene_contact_blob(scene, r, light, &blob));
         TEST_ASSERT_EQUAL_MEMORY(&blob, &blobs[i], sizeof blob);
@@ -6540,8 +6540,8 @@ test_contact_receiver_light_and_bounds(void) {
     TEST_ASSERT_TRUE(light_set_intensity(sun, 1));
     TEST_ASSERT_TRUE(light_set_intensity(mover, 2));
     turn_entity(sun, vec3f_unit_z(), MATH_PI / 3);
-    set_contact_shape(mover, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, false);
-    set_contact_shape(mover, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, true);
+    set_contact_shape(mover, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, false);
+    set_contact_shape(mover, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, true);
     frame(0);
     scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(mover))];
     const vec3f_t want = scene_light_brightest_direction(receiver);
@@ -6551,7 +6551,7 @@ test_contact_receiver_light_and_bounds(void) {
     r->world_bounds = (box3f_t){{-1, 0, -1}, {1, 2, 1}};
     static const scene_contact_shape_t shapes[] = {SCENE_CONTACT_BLOB, SCENE_CONTACT_SILHOUETTE};
     for (size_t shape = 0; shape < sizeof shapes / sizeof shapes[0]; shape++) {
-        set_contact_shape(mover, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, shapes[shape], true);
+        set_contact_shape(mover, SCENE_CONTACT_STRENGTH_DEFAULT, shapes[shape], true);
         frame(0);
         assert_blob_faces_away(scene, r, want, want);
     }
@@ -6588,7 +6588,7 @@ test_contact_receiver_direction_invalidates_mover_shadow(void) {
     scene_t* receiver = columns(receiver_root);
     TEST_ASSERT_TRUE(light_set_intensity(sun, 1));
     scene_contact_t contact = {0};
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(mover, &contact);
     contact.warp = true;
     scene_set_contact(mover, &contact);
@@ -6628,7 +6628,7 @@ test_contact_footprint_and_partial_redraw(void) {
     mesh.nodes = &node;
     TEST_ASSERT_TRUE(renderer_set_mesh(mover, &mesh));
     scene_contact_t contact = {0};
-    contact = (scene_contact_t){GROUND_Y, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    contact = (scene_contact_t){GROUND_Y, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(mover, &contact);
     settle_the_picture();
     for (int step = 1; step <= MOVER_STEPS; step++) {
@@ -6648,7 +6648,7 @@ test_forgetting_another_scene_keeps_the_contact_draw_hook(void) {
     const entity_t root = show("test_pair");
     const entity_t renderer = entity_find(root, name_hash("red"));
     scene_contact_t contact = {0};
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(renderer, &contact);
     frame(0);
     const struct raster_post* post = render_context_main()->raster.post;
@@ -6658,7 +6658,7 @@ test_forgetting_another_scene_keeps_the_contact_draw_hook(void) {
     TEST_ASSERT_EQUAL_PTR(post, render_context_main()->raster.post);
     const scene_t* scene = columns(root);
     const int index = scene_renderer_index(scene, row_of(renderer));
-    TEST_ASSERT_EQUAL_FLOAT(SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, scene->renderers[index].contact.strength);
+    TEST_ASSERT_EQUAL_FLOAT(SCENE_CONTACT_STRENGTH_DEFAULT, scene->renderers[index].contact.strength);
 }
 
 static void

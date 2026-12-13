@@ -10,6 +10,7 @@
 #include "unity.h"
 
 #include "app/app_arena.h"
+#include "apps/render_lab/capybara_sponza/scene_capybara_sponza.h"
 #include "apps/render_lab/herd/scene_herd.h"
 #include "apps/render_lab/render_lab.h"
 #include "apps/render_lab/render_lab_dynres.h"
@@ -25,6 +26,7 @@ static lab_test_t saved;
 static void
 release_fixture(void) {
     (void)render_lab_textures_set_on(false);
+    (void)scene_capybara_sponza_contact_set_percent(CAPYBARA_SPONZA_CONTACT_PERCENT_DEFAULT);
 #if TUNE_ENABLED
     (void)render_lab_dynres_set_on(false);
 #endif
@@ -73,6 +75,24 @@ show_scene(const char* key) {
     lab_test_frame(false, NULL);
     lab_test_frame(false, NULL);
     TEST_ASSERT_EQUAL_STRING(key, render_lab.start_key);
+}
+
+/* The capybara-in-Sponza demo's runner casts its silhouette, not a blob, as
+ * dark as capybara_sponza.contact_strength says, and follows a change live. */
+static void
+test_capybara_sponza_runner_casts_its_silhouette(void) {
+    fixture();
+    show_scene("capybara-sponza");
+    const entity_t runner = lab_current(&render_lab)->path().entity;
+    TEST_ASSERT_FALSE(handle_is_none(runner));
+    TEST_ASSERT_EQUAL_INT(SCENE_CONTACT_SILHOUETTE, scene_contact_get(runner).shape);
+    TEST_ASSERT_TRUE(scene_contact_masked(runner));
+    TEST_ASSERT_EQUAL_FLOAT((float)CAPYBARA_SPONZA_CONTACT_PERCENT_DEFAULT
+                                / (float)CAPYBARA_SPONZA_CONTACT_PERCENT_FULL,
+                            scene_contact_get(runner).strength);
+    TEST_ASSERT_TRUE(scene_capybara_sponza_contact_set_percent(CAPYBARA_SPONZA_CONTACT_PERCENT_FULL));
+    lab_test_frame(false, NULL);
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, scene_contact_get(runner).strength);
 }
 
 /* Every scene, lap after lap: a switch gives back all the leaving scene took
@@ -142,6 +162,7 @@ test_dynamic_resolution_toggle_follows_the_showing_scene(void) {
 #ifdef DEVICE_BUILD
 void
 run_render_lab_scene_switch_suite(void) {
+    RUN_TEST(test_capybara_sponza_runner_casts_its_silhouette);
     RUN_TEST(test_console_scene_requests_survive_expanded_frames);
     RUN_TEST(test_scene_switches_keep_the_arena_flat);
 #if TUNE_ENABLED
