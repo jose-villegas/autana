@@ -136,12 +136,13 @@ fixture_with_sources(test_pack_t* pack, int directors, int positions, int aims, 
     suite_set_test_cleanup(release_fixture);
     TEST_ASSERT_NOT_NULL(bytes);
     const uint16_t role_count = source_count != 0 || hinges > 1 ? CONSTRAINT_ROLE_COUNT : ROLE_COUNT;
-    const uint16_t counts[SCENE_ASSET_PART_COUNT] = {[SCENE_ASSET_DIRECTORS] = directors,
-                                                     [SCENE_ASSET_DIRECTOR_BINDINGS] = directors * role_count,
-                                                     [SCENE_ASSET_POSITION_CONSTRAINTS] = positions,
-                                                     [SCENE_ASSET_AIM_CONSTRAINTS] = aims,
-                                                     [SCENE_ASSET_CONSTRAINT_SOURCES] = source_count,
-                                                     [SCENE_ASSET_HINGES] = hinges};
+    uint16_t* counts = suite_test_calloc(SCENE_ASSET_PART_COUNT, sizeof *counts);
+    counts[SCENE_ASSET_DIRECTORS] = directors;
+    counts[SCENE_ASSET_DIRECTOR_BINDINGS] = directors * role_count;
+    counts[SCENE_ASSET_POSITION_CONSTRAINTS] = positions;
+    counts[SCENE_ASSET_AIM_CONSTRAINTS] = aims;
+    counts[SCENE_ASSET_CONSTRAINT_SOURCES] = source_count;
+    counts[SCENE_ASSET_HINGES] = hinges;
     static const size_t sizes[SCENE_ASSET_PART_COUNT] = {
         [SCENE_ASSET_DIRECTORS] = sizeof(scene_asset_director_t),
         [SCENE_ASSET_DIRECTOR_BINDINGS] = sizeof(scene_asset_director_binding_t),
@@ -152,8 +153,9 @@ fixture_with_sources(test_pack_t* pack, int directors, int positions, int aims, 
     uint8_t* entry = scene_test_director_entry(pack, bytes, CAPACITY, counts, sizes, property);
     uint8_t* clip = test_pack_add(pack, CLIP, ANIM_TRACKS_ASSET, CLIP_BYTES);
     test_tracks_header(clip, TRACKS, duration);
-    const test_track_t tracks[] = {
-        {path, field, ANIM_COMPONENT_TRANSFORM, ANIM_VALUE_VEC3, TIMES, CAMERA_VALUES, KEYS, ANIM_LINEAR},
+    const test_track_t camera = {path, field,      ANIM_COMPONENT_TRANSFORM, ANIM_VALUE_VEC3, TIMES, CAMERA_VALUES,
+                                 KEYS, ANIM_LINEAR};
+    static const test_track_t tracks[] = {
         {"red", POSITION, ANIM_COMPONENT_TRANSFORM, ANIM_VALUE_VEC3, TIMES, SUBJECT_VALUES, KEYS, ANIM_LINEAR},
         {CAMERA_NAME, "half_fov_short_tan", ANIM_COMPONENT_CAMERA, ANIM_VALUE_FLOAT, TIMES, FOV_VALUES, KEYS,
          ANIM_LINEAR},
@@ -164,8 +166,9 @@ fixture_with_sources(test_pack_t* pack, int directors, int positions, int aims, 
     static const float times[] = {0.0F, 1.0F};
     static const float values[] = {3,    0, -10, 6, 0, -10, 1, 0, 0, 4, 0, 0, 0.5F, 0.75F, 0.25F,
                                    0.5F, 0, 0,   0, 1, 0,   0, 1, 0, 1, 1, 1, 2,    2,     2};
-    for (int i = 0; i < TRACKS; i++) {
-        test_track_row(clip, i, &tracks[i]);
+    test_track_row(clip, 0, &camera);
+    for (int i = 1; i < TRACKS; i++) {
+        test_track_row(clip, i, &tracks[i - 1]);
     }
     test_pack_put_floats(clip + TIMES, times, KEYS);
     test_pack_put_floats(clip + CAMERA_VALUES, values, sizeof values / sizeof *values);
@@ -2336,7 +2339,7 @@ enabled_fixture(test_pack_t* pack, bool hinge, bool constraint, bool lights_only
                                                      [SCENE_ASSET_HINGES] = hinge,
                                                      [SCENE_ASSET_POSITION_CONSTRAINTS] = constraint,
                                                      [SCENE_ASSET_CONSTRAINT_SOURCES] = constraint};
-    const size_t sizes[SCENE_ASSET_PART_COUNT] = {
+    static const size_t sizes[SCENE_ASSET_PART_COUNT] = {
         [SCENE_ASSET_DIRECTORS] = sizeof(scene_asset_director_t),
         [SCENE_ASSET_DIRECTOR_BINDINGS] = sizeof(scene_asset_director_binding_t),
         [SCENE_ASSET_HINGES] = sizeof(scene_asset_hinge_t),

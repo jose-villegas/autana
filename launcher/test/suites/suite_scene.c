@@ -614,13 +614,14 @@ make_scene_entry_with_skin(uint8_t* entry, const scene_spec_t* s, const skin_fix
                                                      clips,
                                                      1,
                                                      s->entity_count};
-    const size_t sizes[SCENE_ASSET_PART_COUNT] = {
+    static const size_t sizes[SCENE_ASSET_PART_COUNT] = {
         sizeof(scene_asset_name_t),     sizeof(scene_asset_transform_t),
         sizeof(scene_asset_renderer_t), sizeof(scene_asset_camera_t),
         sizeof(scene_asset_light_t),    sizeof(scene_asset_skinned_renderer_t),
         sizeof(scene_asset_animator_t), ASSET_NAME_MAX,
         sizeof(scene_asset_settings_t), sizeof(uint16_t)};
-    uint32_t offsets[SCENE_ASSET_PART_COUNT];
+    uint32_t* offsets = malloc(SCENE_ASSET_PART_COUNT * sizeof *offsets);
+    TEST_ASSERT_NOT_NULL(offsets);
     (void)put_scene_header(entry, counts, sizes, offsets);
     for (int i = 0; i < s->entity_count; i++) {
         put_name(entry + offsets[SCENE_ASSET_NAMES] + sizeof(scene_asset_name_t) * i, s->entities[i].name);
@@ -677,6 +678,7 @@ make_scene_entry_with_skin(uint8_t* entry, const scene_spec_t* s, const skin_fix
                                              .tonemap_white =
                                                  skins != 0 ? options->tonemap_white : SCENE_TONEMAP_WHITE_NONE};
     memcpy(entry + offsets[SCENE_ASSET_SETTINGS], &settings, sizeof settings);
+    free(offsets);
 }
 
 static void
@@ -791,26 +793,30 @@ scene_test_director_entry(test_pack_t* pack, uint8_t* bytes, size_t capacity, co
                                                                {"parent", IDENTITY},
                                                                {"child", IDENTITY}},
                                                   .cameras = {{VIS_CAMERA, CLEAR_RGB, ""}}};
-    scene_spec_t spec = {.id = SCENE_TEST_DIRECTOR_ID,
-                         .skinned = !property,
-                         .entity_count = constrained || counts[SCENE_ASSET_HINGES] > 1 ? 4 : 3,
-                         .renderer_count = !property,
-                         .camera_count = 1,
-                         .entities = {{"red", IDENTITY},
-                                      {"camera", CAMERA_AT(0)},
-                                      {constrained || counts[SCENE_ASSET_HINGES] > 1 ? "anchor" : "child", IDENTITY},
-                                      {"marker", IDENTITY}},
-                         .cameras = {{1, CLEAR_RGB, property ? "flight" : ""}}};
-    if (visibility) {
-        spec = VISIBILITY_SCENE;
-        if (property) {
-            spec.skinned = 0;
-            spec.renderer_count = 0;
+    static const scene_spec_t BASE_SCENE = {
+        .id = SCENE_TEST_DIRECTOR_ID,
+        .entity_count = 3,
+        .renderer_count = 1,
+        .skinned = 1,
+        .camera_count = 1,
+        .entities = {{"red", IDENTITY}, {"camera", CAMERA_AT(0)}, {"child", IDENTITY}, {"marker", IDENTITY}},
+        .cameras = {{1, CLEAR_RGB, ""}}};
+    scene_spec_t* spec = suite_test_calloc(1, sizeof *spec);
+    *spec = visibility ? VISIBILITY_SCENE : BASE_SCENE;
+    if (!visibility && (constrained || counts[SCENE_ASSET_HINGES] > 1)) {
+        spec->entities[spec->entity_count - 1].name = "anchor";
+        spec->entity_count++;
+    }
+    if (property) {
+        spec->skinned = 0;
+        spec->renderer_count = 0;
+        if (!visibility) {
+            spec->cameras[0].clip = "flight";
         }
     }
     const skin_fixture_options_t options = {.default_clip = property || visibility ? 0 : 1,
                                             .timeline_clips = !property};
-    const uint32_t base_size = scene_entry_size(&spec) + (options.timeline_clips ? spec.skinned * ASSET_NAME_MAX : 0);
+    const uint32_t base_size = scene_entry_size(spec) + (options.timeline_clips ? spec->skinned * ASSET_NAME_MAX : 0);
     uint32_t end = base_size;
     for (int part = SCENE_ASSET_DIRECTORS; part < SCENE_ASSET_PART_COUNT; part++) {
         end += (uint32_t)(counts[part] * sizes[part]);
@@ -824,8 +830,8 @@ scene_test_director_entry(test_pack_t* pack, uint8_t* bytes, size_t capacity, co
     }
     make_quad_entry(test_pack_add(pack, "red", R3D_LIT_MESH_ASSET, QUAD_BYTES), 255, 0, 0, 1);
     make_clip_entry(test_pack_add(pack, "flight", ANIM_TRACKS_ASSET, FLIGHT_BYTES), ANIM_VALUE_VEC3, 2);
-    uint8_t* entry = test_pack_add(pack, spec.id, SCENE_ASSET, end);
-    make_scene_entry_with_skin(entry, &spec, &options);
+    uint8_t* entry = test_pack_add(pack, spec->id, SCENE_ASSET, end);
+    make_scene_entry_with_skin(entry, spec, &options);
     uint32_t offset = base_size;
     for (int part = SCENE_ASSET_DIRECTORS; part < SCENE_ASSET_PART_COUNT; part++) {
         test_pack_put16(entry + SCENE_ASSET_AT_COUNTS + part * sizeof(uint16_t), counts[part]);
@@ -834,7 +840,7 @@ scene_test_director_entry(test_pack_t* pack, uint8_t* bytes, size_t capacity, co
     }
     const uint32_t static_bytes = base_size;
     uint8_t* still = test_pack_add(pack, SCENE_TEST_STATIC_ID, SCENE_ASSET, static_bytes);
-    make_scene_entry_with_skin(still, &spec, &options);
+    make_scene_entry_with_skin(still, spec, &options);
     return entry;
 }
 
