@@ -1,9 +1,9 @@
 """Allocate drawn and stored triangles by a shared shape error."""
 
 import math
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache, cached_property
 from multiprocessing import get_all_start_methods, get_context, set_forkserver_preload
 from pathlib import Path
@@ -94,15 +94,29 @@ class Piece:
     measure: Callable | None = None
     fixed: int = 0
     constant: bool = False
+    rim: np.ndarray | None = None
+    vertex_lock: np.ndarray | None = None
+
+    @cached_property
+    def _locked(self):
+        # Keep a separate running minimum so an unlocked floor trial cannot cheapen a finer sample.
+        return replace(self, rim=None, vertex_lock=self.rim)
+
+    def at_error(self, error, share):
+        """Use the locked curve strictly below the floor selected by this trial."""
+        return self._locked if self.rim is not None and error < cap(self, share) else self
 
     def _candidate(self, error):
         if self.constant:
             return self.positions, self.triangles, len(self.triangles)
         if self.measure is None:
             source = self._surface
-            triangles = level(source.positions, self.triangles, error, source=source)
+            triangles = level(source.positions, self.triangles, error, source=source, vertex_lock=self.vertex_lock)
             return self.positions, triangles, max(len(triangles), self.minimum)
-        positions, triangles, _ = self.measure(error)
+        if self.vertex_lock is None:
+            positions, triangles, _ = self.measure(error)
+        else:
+            positions, triangles, _ = self.measure(error, rim=self.vertex_lock)
         return positions, triangles, len(triangles) - self.fixed
 
     def count(self, error):
@@ -363,13 +377,15 @@ def piece_error(piece, error, share=FLOOR_SHARE) -> float:
 def piece_count(piece, error, share=FLOOR_SHARE) -> int:
     """Count a piece at its capped error, excluding faces charged separately."""
     error = piece_error(piece, error, share)
+    piece = piece.at_error(error, share)
     _measure((piece,), (error,))
     errors, counts = piece._measured_curve
     return counts[bisect_right(errors, error) - 1]
 
 
-def sample_error(piece, error) -> float:
+def sample_error(piece, error, share=FLOOR_SHARE) -> float:
     """Finest measured error that reaches the count available at an already capped error."""
+    piece = piece.at_error(error, share)
     _measure((piece,), (error,))
     errors, counts = piece._measured_curve
     count = counts[bisect_right(errors, error) - 1]
@@ -393,15 +409,24 @@ def _refine(pieces, below, best):
     for piece in pieces:
         if below.counts[piece.name] == best.counts[piece.name]:
             continue
-        errors, counts = piece._measured_curve
-        high = bisect_right(errors, piece_error(piece, best.error, best.floor_share)) - 1
+        limit = piece_error(piece, best.error, best.floor_share)
+        finer = piece.at_error(below.error, best.floor_share)
+        errors, counts = finer._measured_curve
+        if finer is not piece.at_error(limit, best.floor_share):
+            # The upper endpoint belongs to the free curve. Refine up to it on the locked side.
+            high = bisect_left(errors, limit)
+            b = limit
+        else:
+            high = bisect_right(errors, limit) - 1
+            b = errors[high]
         if high <= 0:
             continue
-        a, b = errors[high - 1:high + 1]
+        a = errors[high - 1]
+        _measure((finer,), (a,))
         middle = math.sqrt(a * b) if a else b / 2
         if not a < middle < b:
             continue
-        count, matches = piece._sample(middle)
+        count, matches = finer._sample(middle)
         count = min(counts[high - 1], count) if matches else counts[high - 1]
         errors.insert(high, middle)
         counts.insert(high, count)
@@ -462,6 +487,9 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
             high = max(caps, default=0.0)
             _measure(pieces, caps, pool)
             floors = trial(high, share)
+            log(f"  floors need {floors[1]} drawn and {floors[2]} stored triangles at share {share:g} "
+                f"including {fixed[0]} drawn and {fixed[1]} stored fixed "
+                f"(drawn reserve {floor_drawn}, stored reserve {floor_stored})")
             if within(floors[1] - fixed[0], floors[2] - fixed[1], floor_drawn, floor_stored):
                 break
         else:

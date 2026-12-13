@@ -301,7 +301,7 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     from r3d.cards.openings.holes import wall_holes
     from itertools import groupby
     from r3d.cards.openings.choice import chosen_cards
-    from r3d.cards.openings.ornaments import flattened, off_wall_parts, owned_parts, surround_corners
+    from r3d.cards.openings.ornaments import flattened, off_wall_parts, owned_parts
     from r3d.cards.openings.pockets import pockets, unowned_rows, START_OFFSET
     from r3d.poses import focal_px
     from r3d.cards.openings.street import nearest_opening_eye, street_eyes
@@ -366,10 +366,6 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     records = [{mesh_bundle.OPENING_RIM: dict(polygons=[loop.tolist() for loop in pocket.rim.polygons],
                                             points=pocket.rim.points.tolist()),
                 "choice": choice._asdict()} for pocket, choice in zip(detected, choices, strict=True)]
-    if getattr(settings, "surround", True):
-        for pocket, record, choice in zip(detected, records, choices, strict=True):
-            if not choice.card:
-                record["corners"] = surround_corners(pocket, src).tolist()
     if not openings:
         return [{mesh_bundle.OPENINGS: records, "tris": ()}], replaced
 
@@ -381,11 +377,9 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
         pocket = replace(pocket, nearest_eye=eye)
         captured.append(pocket)
         texels.append(texel_size(pocket, size, camera.half_fov_short_tan))
-        if len(pocket.front):
-            plane = pocket.hole.plane
-            wall = pocket.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
-            records[index][mesh_bundle.OPENING_RIM] = dict(polygons=[loop.tolist() for loop in pocket.loops],
-                                                          points=wall.tolist())
+        plane = pocket.hole.plane
+        wall = pocket.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
+        records[index][mesh_bundle.OPENING_RIM] = dict(polygons=[pocket.outline.tolist()], points=wall.tolist())
         records[index].update({
             "front_triangles": source_rows[pocket.front].tolist(),
             "source_triangles": source_rows[pocket.tris].tolist(),
@@ -406,7 +400,7 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     shape["name"] += f".{job.asset_name}"
     shape["rule"]["match"] = None
     shape[mesh_bundle.OPENINGS] = records
-    shape["wall_cuts"] = [p for p in captured if len(p.front)]
+    shape["wall_cuts"] = [(p, records[i][mesh_bundle.OPENING_RIM]) for i, p in openings if len(p.front)]
     placement = Instance(int(src.tri_o[0]), np.eye(3), np.zeros(3), False, 0.)
     shape["copies"] = [(placement, (shape["positions"], rgb, shape["tris"], shape["materials"]))]
     log(f"openings capture: {len(captured)} cards, {sum(image.shape[0] * image.shape[1] for image in captures)} texels")
@@ -705,15 +699,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             rgb = np.clip(np.round(rgb), 0, 255).astype(np.int64)
             tri_double = np.isin(tri_mat, [index for index, name in enumerate(src.names) if name in double_names]).astype(np.int64)
         step["triangles_out"] = len(tris)
-    if opening_shapes:
-        ticks = np.rint(positions * position_scale)
-        for index, record in enumerate(mesh_bundle.opening_records(opening_shapes[0])):
-            corners = record.get("corners")
-            count = 0
-            if corners:
-                pinned = rim_locks(ticks, np.rint(np.asarray(corners) * position_scale))
-                count = int(pinned[tris].any(axis=1).sum())
-            log(f"openings surround {index}: {count} triangles held")
     geometry = SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris,
                                tri_double=tri_double, tri_mat=tri_mat, scale=scale, bounce=bounce,
                                mesh_report=mesh_report, curves=curves, skirts=deferred_skirts, rim=rim)

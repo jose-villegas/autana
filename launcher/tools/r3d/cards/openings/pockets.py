@@ -44,7 +44,7 @@ class Pocket:
 
     @property
     def loops(self):
-        return (self.outline, *self.rim.polygons[1:])
+        return (self.outline,)
 
     @cached_property
     def box(self):
@@ -145,8 +145,7 @@ def unowned_rows(pocket, units, points):
     from shapely import Polygon, convex_hull, covers, multipoints, prepare
 
     plane = pocket.hole.plane
-    outer, *islands = pocket.loops
-    rim = Polygon(outer, islands)
+    rim = Polygon(pocket.outline, pocket.rim.polygons[1:])
     prepare(rim)
     unowned = []
     for unit in units:

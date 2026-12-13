@@ -143,7 +143,7 @@ card selection, with `geometry.cards` tuning its decisions.
 | Option | Keys | What it does | Default | Cost (bake / frame) | Option link |
 |---|---|---|---|---|---|
 | `geometry.cards` | `never`, `always`, `epsilon`, `area_cost` | Selects cut-out materials for billboard clouds. | Automatic with `alpha_mask`. | Probe selection and mask tracing / cut-out quads. | [cards](#cards) |
-| `geometry.openings` | `metre`, `choice`, `surround` | Locks enclosed openings and selects lit cards. | Off. | Pocket detection and capture / opaque rim meshes. | [openings](#openings) |
+| `geometry.openings` | `metre`, `choice`, `surround` | Selects lit cards and locks their outlines. | Off. | Pocket detection and capture / opaque rim meshes. | [openings](#openings) |
 | `geometry.alpha_mask` | `keep_alpha` | Drops alpha-tested triangles that are mostly transparent. | Off. | Seconds / fewer triangles. | [alpha_mask](#alpha_mask) |
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
 | `geometry.curves` | Boolean | Extracts long thin connected parts as lit curves before simplifying the start; requires a start triangle budget. | `false` | Surface sampling and lighting / ribbons. | [curves](#curves) |
@@ -335,19 +335,19 @@ requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 7
 Set `metre` to the positive number of source units per metre. The renderer needs a light bake and a camera region.
 
 Every pocket has a rim and a choice record. A card pays when it saves more source triangles than it draws.
-Both arms lock the opening boundary through simplification, fitting and LOD.
+Only cards pin their outline corners and wall-edge crossings during simplification, fitting and LOD.
 
 | `choice` | When a pocket gets a card |
 | --- | --- |
 | `"auto"` (default) | The card pays and its parallax fits the pixel limit in `cards/openings/choice.py`. |
-| `"fit"` | Never. The fit keeps the pocket and locks its hole rim. |
+| `"fit"` | Never. The fit keeps the pocket as geometry. |
 | `"card"` | Whenever the card pays. |
 
 Parallax is the 95th percentile of the pixel shift from each visible source sample to its normal projection
 on the card. Only clear probe rays count. An unseen pocket scores zero.
 
-`surround` defaults to true. It pins vertices where the frame or reveal exceeds the shading crease angle.
-Edges between corners remain free. Set it to false to measure the fit with boundary locks alone.
+The card and its capture cover the outer outline, including any islands.
+The importer accepts `surround` without adding locks on frames or reveals.
 
 Coverage and texel sizing use outdoor probes in the camera region, falling back
 to its centre if none qualify. The camera path is for evaluation only.
@@ -382,7 +382,7 @@ An opening owns a connected part in front of the wall if its projection meets on
 to another stand-in unit. A band crossing openings stays in the fit.
 
 Framed captures start just ahead of the ornaments and include the wall inside the outline.
-The fit omits the covered wall and treats the opaque card as an occluder.
+Training and held-out views draw the fixed card with its captured texture.
 
 A unit owned by another stand-in is eligible for freeing and capture only when
 all its triangles lie behind the card and inside the rim.
@@ -496,6 +496,9 @@ prototype mesh once, including mirrored and sidedness variants.
 | `FLOOR_BUDGET_SHARE` | Piece floors may take up to 75% of each budget left after fixed triangles. |
 | `REFINE_SLACK` | Refinement stops within 1% of a budget. |
 | `REFINE_STEPS` | At most eight rounds of extra measurements. |
+
+The importer measures outline limits and floor counts with opening rim locks released.
+Both counting and collapse keep those locks below the floor error of the piece and release them at or above it.
 
 The importer chooses the smallest grid share whose floors fit both floor budgets.
 It adds geometric midpoints only for pieces whose count changes across the

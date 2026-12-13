@@ -5,15 +5,15 @@ from functools import cached_property
 import numpy as np
 
 from r3d.geometry import bounds_diagonal, nearest_triangles, triangle_search
-from r3d.meshopt import simplify_to_error, vertex_locks
+from r3d.meshopt import merge_vertex_locks, simplify_to_error, vertex_locks
 
 MAX_ERROR_SHRINK = 0.5
 
 
-def level(positions, triangles, error, *, source=None):
+def level(positions, triangles, error, *, source=None, vertex_lock=None):
     """The fewest triangles meshoptimizer keeps within a measured surface error."""
     source = SourceSurface(positions, triangles) if source is None else source
-    locks = source.flap_locks
+    locks = merge_vertex_locks(positions, vertex_lock, source.flap_locks)
 
     def run(asked):
         kept = simplify_to_error(positions, triangles, asked, vertex_lock=locks)

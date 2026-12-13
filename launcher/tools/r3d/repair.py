@@ -29,7 +29,7 @@ def weld_borders(points, triangles, pairs, held, *, collapse_edges=False):
     pairs = same[np.asarray(pairs, dtype=int).reshape(-1, 2)]
     apart = pairs[pairs[:, 0] != pairs[:, 1]]
     if not len(apart):
-        return points, held, 0, 0
+        return points, np.zeros_like(held), 0, 0
     nodes, local = np.unique(apart, return_inverse=True)
     a, b = local.reshape(-1, 2).T
     graph = coo_matrix((np.ones(len(a)), (a, b)), shape=(len(nodes),) * 2)
@@ -66,7 +66,7 @@ def weld_borders(points, triangles, pairs, held, *, collapse_edges=False):
         rejected = incident[folded]
         stuck[vertex_groups[rejected[moving[rejected]]]] = True
         snapped[:] = points
-    locked = held | ((vertex_groups >= 0) & stuck[vertex_groups])
+    locked = (vertex_groups >= 0) & stuck[vertex_groups]
     return snapped, locked, int(np.count_nonzero(~stuck[position_groups[apart[:, 0]]])), int(stuck.sum())
 
 

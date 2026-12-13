@@ -140,9 +140,10 @@ def rim_ticks(rows, position_scale):
     """The bundle's source rim positions in mesh output ticks, or None without openings."""
     records = [record for row in rows for record in opening_records(row)]
     records.extend(getattr(rows, "rims", ()))
-    points = [record[OPENING_RIM]["points"] for record in records]
-    points.extend(record["corners"] for record in records if record.get("corners"))
-    return np.rint(np.concatenate(points) * position_scale).astype(np.int64) if points else None
+    points = [record[OPENING_RIM]["points"] for record in records if "source_triangles" in record]
+    if not points:
+        return None
+    return np.unique(np.rint(np.concatenate(points) * position_scale).astype(np.int64), axis=0)
 
 
 def rim_locks(ticks, rim_ticks):

@@ -248,9 +248,9 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(len(recess_records), 1)
             self.assertNotIn("source_triangles", recess_records[0])
         with self.subTest("pins"):
-            self.assertTrue(((pins[:, 0] >= low * job.settings.position_scale)
+            self.assertFalse(((pins[:, 0] >= low * job.settings.position_scale)
                               & (pins[:, 0] <= high * job.settings.position_scale)).any(),
-                             "empty recess failed to lock its rim")
+                             "empty recess locked its rim")
         np.testing.assert_array_equal(geometry.src.tri_v[np.isin(geometry.src.tri_o, recess)],
                                       source.tri_v[np.isin(source.tri_o, recess)])
 
@@ -381,11 +381,11 @@ class PipelineTests(unittest.TestCase):
         vertices = 0
         for (pocket, pixel, image), stored in zip(captured, mesh_bundle.opening_records(shape), strict=True):
             plane = pocket.hole.plane
-            size = sum(map(len, pocket.rim.polygons))
+            size = len(pocket.outline)
             within = ((shape["tris"] >= vertices) & (shape["tris"] < vertices + size)).all(axis=1)
             card = dict(positions=shape["positions"][vertices:vertices + size], tris=shape["tris"][within] - vertices)
             vertices += size
-            self.assertEqual(stored[mesh_bundle.OPENING_RIM]["points"], pocket.rim.points.tolist())
+            np.testing.assert_allclose(plane.uv(np.asarray(stored[mesh_bundle.OPENING_RIM]["points"])), pocket.outline)
             degrees, error = registration(self, pocket, card, source, pixel)
             print(f"opening normal error {degrees:.2f} degrees, outline error {error:.2f} px")
             lo, hi = pocket.box.reshape(2, 2)
@@ -473,20 +473,56 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("Arrays are not equal", str(red.exception))
         print(f"oblique rim rejected: {errors} texels disagree with frontal coverage")
 
-    def test_card_keeps_an_island_and_every_rim_vertex(self):
+    def test_quad_card_captures_islands(self):
+        from r3d.cards.openings.capture import rim_mask
         from r3d.cards.openings.emit import rim_mesh
         from r3d.geometry import face_normals
 
-        outer = np.array([[-2., -2.], [0., -2.], [2., -2.], [2., 2.], [-2., 2.]])
+        outer = np.array([[-2., -2.], [2., -2.], [2., 2.], [-2., 2.]])
         island = np.array([[-1., -1.], [-1., 1.], [1., 1.], [1., -1.]])
         pocket = frontal_pocket((outer, island), 4, np.empty((0, 3)))
         plane = pocket.hole.plane
         points, _, triangles = rim_mesh(pocket)
-        np.testing.assert_array_equal(plane.uv(points), np.concatenate(pocket.rim.polygons))
+
+        print(f"island card {len(triangles)} triangles")
+        self.assertEqual(len(triangles), 2)
+        self.assertTrue(rim_mask(pocket.loops, 4, 4).all())
+        np.testing.assert_array_equal(plane.uv(points), outer)
         self.assertEqual(len(np.unique(triangles)), len(points))
         normals, areas = face_normals(points, triangles)
         np.testing.assert_array_equal(normals, np.broadcast_to(plane.n, normals.shape))
-        self.assertEqual(areas.sum(), 12.)
+        self.assertEqual(areas.sum(), 16.)
+
+    def test_wall_cut_shares_one_ring(self):
+        from dataclasses import replace
+        from r3d.cards.openings.ornaments import cut_wall
+        from r3d.geometry import open_edges
+        from scipy.spatial import cKDTree
+
+        wall = np.array([[-3., -3., 0.], [3., -3., 0.], [3., 3., 0.], [-3., 3., 0.]])
+        faces = np.array([[0, 1, 2], [0, 2, 3]])
+        source = SimpleNamespace(p=wall, tri_v=faces, tri_o=np.arange(len(faces)), tri_m=np.zeros(len(faces)),
+                                 uv=wall[:, :2], tri_t=faces, colors=wall)
+        outline = np.array([[-2., -1.], [2., -1.], [2., 1.], [-2., 1.]])
+        pocket = frontal_pocket((outline,), 4, wall)
+        plane = replace(pocket.hole.plane, tris=source.tri_o)
+        pocket = replace(pocket, hole=replace(pocket.hole, plane=plane))
+        rim = dict(points=[])
+        cut, _ = cut_wall(source, [(pocket, rim)], np.zeros(len(faces), dtype=bool))
+        edges, _ = open_edges(cut.tri_v)
+        ring = edges[np.abs(cut.p[edges]).max(axis=(1, 2)) < np.abs(wall).max()]
+        ids, degree = np.unique(ring, return_counts=True)
+        expected = np.array([[-2, -1], [-1, -1], [2, -1], [2, 1], [1, 1], [-2, 1]])
+        print(f"cut border {len(ids)} vertices, {len(ring)} edges")
+        self.assertEqual(len(ids), len(expected))
+        self.assertEqual(len(rim["points"]), len(expected))
+        np.testing.assert_array_equal(degree, 2)
+        distance, order = cKDTree(cut.p[ids, :2]).query(expected)
+        np.testing.assert_allclose(distance, 0., atol=np.finfo(float).eps * len(ids))
+        self.assertEqual({frozenset(edge) for edge in ring},
+                         {frozenset(edge) for edge in zip(ids[order], np.roll(ids[order], 1))})
+        np.testing.assert_allclose(cut.uv[cut.tri_t], cut.p[cut.tri_v, :2])
+        np.testing.assert_allclose(cut.colors, cut.p)
 
     def test_capture_averages_back_wall_furniture_and_misses(self):
         from dataclasses import replace
@@ -522,7 +558,7 @@ class PipelineTests(unittest.TestCase):
 
         scene = self.scene()
         job, = scene.renderers
-        load_geometry({"openings": {"metre": UNIT, "choice": "fit", "surround": False}, "alpha_mask": {"keep_alpha": .5},
+        load_geometry({"openings": {"metre": UNIT, "choice": "card", "surround": False}, "alpha_mask": {"keep_alpha": .5},
                        "simplify": {"dense_edge": .35, "seal_seams": True, "colour_deviation": 1.},
                        "meshlet_triangles": 32, "lod": False, "morph": False}, job.settings)
         job.renderer.variant.triangles = RIM_TEST_TRIANGLE_BUDGET
@@ -560,12 +596,12 @@ class PipelineTests(unittest.TestCase):
             np.testing.assert_array_equal(cKDTree(mesh.pos).query(rim)[0], 0.)
             rebaked, rows = mesh_bundle.decode(levels(data, path.stem, True, cluster_size))
             self.assertEqual(copies, rows)
-            self.assertEqual(copies.rims, rows.rims)
-            self.assertFalse(copies)
+            self.assertTrue(copies)
             from shapely import Polygon, intersects_xy
 
             # This fixture faces +Z, so wall U points along -X.
-            centres = [Polygon(r[mesh_bundle.OPENING_RIM]["polygons"][0]).centroid for r in rows.rims]
+            centres = [Polygon(r[mesh_bundle.OPENING_RIM]["polygons"][0]).centroid
+                       for row in rows for r in mesh_bundle.opening_records(row) if r["choice"]["card"]]
             mesh = lit_mesh.read_rest_mesh(rebaked, rows)
             cuts = lit_mesh.object_cuts(mesh)
             self.assertGreater(len(cuts), 1)
@@ -613,6 +649,67 @@ class PipelineTests(unittest.TestCase):
             else:
                 self.assertGreater(drift, FIT_DRIFT_MIN, "unlocked fit must move the rim")
             print(f"fit with {len(lock)} pins: rim drift {drift:.6f} m")
+
+    def test_fixed_card_in_fit_views(self):
+        from tests.test_r3d_appearance import GPU, draw, grid_mesh
+        if not GPU:
+            self.skipTest("the fit rasteriser requires CUDA and nvdiffrast")
+        from r3d.appearance_simplify import FitMesh, Renderer, delta_e_total, optimise, projection
+        from r3d.fit.copies import CutPage, PlacedCopies, joined
+        from r3d.fit.seal import split_t_junctions
+        from r3d.geometry import compact, edge_uses, face_normals
+        from r3d.lit_mesh import POSITION_SCALE
+
+        # A square aperture four cells across, with room for three edge hops on each side.
+        cells, half, opening = 16, 1., .25
+        wall, faces = grid_mesh(cells, half)
+        wall, faces = compact(wall, faces[np.abs(wall[faces].mean(axis=1)).max(axis=1) > opening])
+        mesh = FitMesh(wall, np.full_like(wall, .5), faces, np.zeros(len(faces), bool),
+                       POSITION_SCALE, np.arange(len(wall)))
+        quad, tris = grid_mesh(1, opening)
+        palette = np.array([[1., 0., 0.], [0., 1., 0.]], dtype=np.float32)
+        indices = np.array([[0, 1], [1, 0]], dtype=np.uint8)
+        uv = (quad[:, :2] / opening + 1.) * len(indices) / 2
+        page = CutPage(np.arange(len(tris)), uv[tris], indices, palette, False)
+        card = FitMesh(quad, np.ones_like(quad), tris, np.zeros(len(tris), bool), POSITION_SCALE,
+                       np.arange(len(quad)), cut_pages=(page,))
+        copies = PlacedCopies(None, (), occluders=card)
+        scene = joined(mesh, card)
+        size = (128, 128)
+        matrix = projection(np.array([0., 0., 2.]), np.array([0., 0., -1.]), *size, .55, .05)
+        render = Renderer(scene.tris, scene.double, scene.vertex_point, size, "cuda", cut_pages=scene.cut_pages)
+        views = [(matrix, draw(render, scene.points, scene.rgb, matrix))]
+
+        edges, slots, uses = edge_uses(faces)
+        slots = slots.reshape(-1, len(faces)).T
+        near = (uses == 1) & (np.abs(wall[edges]).max(axis=(1, 2)) == opening)
+        hops = 3
+        for _ in range(hops):
+            rings = near[slots].any(axis=1)
+            near[slots[rings]] = True
+        _, area = face_normals(wall, faces)
+        pinned = np.flatnonzero((np.abs(wall[:, :2]) == opening).all(axis=1))
+        # A visible colour error (one dE) detects a missing or untinted capture.
+        visible_error = 1.
+        for fixed in (None, copies):
+            points, rgb, history, _ = optimise(mesh, views, size, steps=SMOKE_STEPS, batch=1, lr_position=.01,
+                                              lr_colour=0., laplacian=0., seam_margin=0., copies=fixed, pinned=pinned)
+            # Flat labels follow both children through the fit's seam splits.
+            fitted = mesh._replace(points=points, rgb=rgb)
+            split, _ = split_t_junctions(fitted._replace(flat=True, rgb=rings[:, None]))
+            added = [(np.count_nonzero(split.rgb == group) - mask.sum()) / area[mask].sum()
+                     for group, mask in ((True, rings), (False, ~rings))]
+            print(f"fixed card {fixed is not None}: initial dE {history[0]:.4f}, added/m2 {added}")
+            if fixed is None:
+                self.assertGreater(history[0], visible_error)
+                continue
+            self.assertLess(history[0], visible_error)
+            other = projection(np.array([.2, 0., 2.]), np.array([0., 0., -1.]), *size, .55, .05)
+            held = [(other, draw(render, scene.points, scene.rgb, other))]
+            total, pixels = delta_e_total(joined(fitted, card), held, size, (0., 0., 0.))
+            self.assertLess(total / pixels, visible_error)
+            # Allow one extra split across the three rings.
+            self.assertLessEqual(added[0], added[1] + 1 / area[rings].sum())
 
     def test_setting_enables_with_positive_metres_and_defaults_off(self):
         from r3d.import_settings import SettingsError, load_geometry
@@ -676,13 +773,10 @@ class PipelineTests(unittest.TestCase):
         from r3d.import_settings import load_geometry
         from r3d.fit.copies import fixed_occluders
         from shapely import Polygon, box
-        from r3d.cards.openings.rims import rim_locks
         from r3d.cards.openings.walls import wall_planes
         from r3d.leaks import probe_depth, see_through_count
-        from r3d.meshopt import simplify_with_update
         from r3d.poses import camera_rays
         from r3d.ray_query import RayQuery
-        from scipy.spatial import cKDTree
 
         for mode, depth, expected in (("auto", .02, True), ("auto", .9, False),
                                       ("fit", .02, False), ("card", .9, True)):
@@ -738,19 +832,7 @@ class PipelineTests(unittest.TestCase):
                 else:
                     self.assertNotIn("source_triangles", record)
                     self.assertEqual(fixed_occluders([], [shape]), [])
-                    corners = jamb[[0, 2]]
-                    np.testing.assert_allclose(record["corners"], corners)
-                    locked = rim_locks(np.rint(jamb * geometry.scale.get("position_scale", mesh_import.POSITION_SCALE)),
-                                       geometry.rim)
-                    for pins in (None, locked):
-                        coarse, _, _, _ = simplify_with_update(jamb, np.zeros_like(jamb), faces, 1, 0.,
-                                                                vertex_lock=pins)
-                        drift = cKDTree(coarse).query(corners)[0].max()
-                        print(f"jamb corner drift {drift:.6f} m, locked={pins is not None}")
-                        if pins is None:
-                            self.assertGreater(drift, FIT_DRIFT_MIN)
-                        else:
-                            self.assertLess(drift, FIT_DRIFT_MIN)
+                    self.assertIsNone(geometry.rim)
 
     @needs_llvm
     def test_triangle_seen_past_wall_edge_stays(self):

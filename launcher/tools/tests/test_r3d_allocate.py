@@ -85,6 +85,65 @@ def plaque(cells, relief, waves=3):
     return points, faces
 
 class CurveTests(unittest.TestCase):
+    def test_wall_rim_releases_at_the_outline_floor(self):
+        from scipy.spatial import cKDTree
+        from r3d.geometry import open_edges
+        from r3d.lit_mesh import POSITION_SCALE
+        from tests.test_openings import outline_samples
+
+        # A raised reveal around a circular cut in a square grid.
+        half, radius, depth, deviation = 8, 5, 2, 1.
+        y, x = np.mgrid[-half:half + 1, -half:half + 1]
+        points = np.column_stack((x.ravel(), y.ravel(), np.zeros(x.size)))
+        grid = np.arange(x.size).reshape(x.shape)
+        a, b = grid[:-1, :-1].ravel(), grid[1:, :-1].ravel()
+        faces = np.vstack((np.stack((a, a + 1, b), 1), np.stack((b, a + 1, b + 1), 1)))
+        faces = faces[np.linalg.norm(points[faces].mean(axis=1), axis=1) > radius]
+
+        def border(p, t):
+            edges, _ = open_edges(t)
+            return edges[np.abs(p[edges, :2]).max(axis=(1, 2)) < half]
+
+        rim = border(points, faces)
+        points[np.unique(rim), 2] = depth
+        ticks = points[np.unique(rim)] * POSITION_SCALE
+        labels = np.zeros(len(faces), dtype=int)
+        options = simplify.REST_OPTIONS | simplify.REGULARIZE | simplify.PERMISSIVE
+        used, collapse = simplify._prepare_pass(points, points * 0, faces, labels, deviation, options, None, labels)
+        locked, free = [owner.Piece("wall", collapse.points, collapse.triangles, 1, partial(collapse.run, held=mask))
+                        for mask in (np.isin(used, rim), None)]
+        share = owner.MAX_FLOOR_SHARE
+        floor = owner.cap(free, share)
+        count = owner.piece_count(free, floor, share)
+        held = owner.piece_count(locked, floor, share)
+        print(f"wall floors locked {held}, unlocked {count}, limits {locked.outline_limit}, {floor}")
+        self.assertGreater(held, count)
+        self.assertLess(locked.outline_limit, floor)
+
+        for error in (np.nextafter(floor, 0.), floor):
+            def allocate(pieces, *args):
+                piece, = pieces
+                self.assertEqual(piece.outline_limit, floor)
+                target = owner.piece_count(piece, error, share)
+                return owner.SharedError(error, {piece.name: target}, share)
+
+            report = {}
+            with patch.object(owner, "allocate", allocate):
+                p, _, t, _ = simplify.simplify(points, points * 0, faces, labels, len(faces),
+                                              colour_deviation=deviation, locked_ticks=ticks,
+                                              allocation=simplify.Allocation(report=report))
+            output = np.rint(p * POSITION_SCALE)
+            if error < floor:
+                np.testing.assert_array_equal(cKDTree(output[np.unique(t)]).query(ticks)[0], 0.)
+                self.assertEqual(report["released_rims"], [])
+            else:
+                self.assertEqual(len(t), count)
+                source = outline_samples(points[rim] * POSITION_SCALE)
+                gap = cKDTree(source).query(outline_samples(output[border(p, t)]))[0].max()
+                print(f"wall floor gap {gap:.6f} ticks")
+                self.assertEqual(report["released_rims"], [dict(objects=["0"], source_triangles=len(faces),
+                                 output_triangles=count, floor_error=floor, rim_ticks=len(ticks))])
+
     def test_shared_error_matches_uncached_counts_with_one_search_per_piece(self):
         p, t = sphere(rings=SPHERE_RINGS)
         prototype = owner.Piece("prototype", p, t, 2)
@@ -532,7 +591,8 @@ class SharedErrorTests(unittest.TestCase):
         large.__dict__["_measured_curve"] = ([0, threshold / 2, threshold * 2, .05 * large.diagonal], [112, 100, 60, 40])
         other.__dict__["_measured_curve"] = ([0], [1])
 
-        def measure(positions, triangles, error, *, source=None):
+        def measure(positions, triangles, error, *, source=None, vertex_lock=None):
+            self.assertIsNone(vertex_lock)
             self.assertEqual(len(triangles), len(self.tris))
             return triangles[:80 if error >= np.nextafter(threshold, 0) else 100]
 

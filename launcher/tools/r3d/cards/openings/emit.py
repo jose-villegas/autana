@@ -21,11 +21,10 @@ def rim_mesh(pocket):
     """Inward axes give counterclockwise UV triangles inward normals."""
     from shapely import Polygon, constrained_delaunay_triangles
 
-    uv = np.concatenate(pocket.loops)
-    outer, *holes = pocket.loops
+    uv = pocket.outline
     by_uv = {tuple(point): index for index, point in enumerate(uv)}
     triangles = []
-    for triangle in constrained_delaunay_triangles(Polygon(outer, holes)).geoms:
+    for triangle in constrained_delaunay_triangles(Polygon(uv)).geoms:
         ring = list(triangle.exterior.coords)[:-1]
         if triangle.exterior.is_ccw:
             ring.reverse()
