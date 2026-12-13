@@ -389,5 +389,51 @@ class PhysicalSceneTests(unittest.TestCase):
             self.assertIsNotNone(flight_camera(loaded))
 
 
+class ScratchBakeTests(unittest.TestCase):
+    """The demo's scratch bakes take what launcher/bakes.lock holds from it and bake only the rest."""
+
+    def test_the_demo_bakes_only_through_scratch_bake(self):
+        self.assertNotIn("mesh_import.py", APP_SCRIPT.read_text())
+        self.assertIn("scratch_bake.py", APP_SCRIPT.read_text())
+
+    def bake_with_lock(self, out, locked):
+        from bake import bake
+        from render import scratch_bake
+
+        item = scratch_bake.mesh_bake(DEMO_SCENE, self.mesh())
+        start = out / "start.bundle"
+        start.write_bytes(b"start")
+        lock = {item.key: {"sha256": "0" * 64}} if locked else {}
+        with mock.patch.object(bake, "read_lock", return_value=lock), \
+                mock.patch.object(bake, "fetch", return_value=start) as fetch, \
+                mock.patch("r3d.lod.levels_stage.levels", return_value=b"levelled") as levels, \
+                mock.patch.object(scratch_bake.mesh_import, "bake") as baked:
+            key = scratch_bake.scratch_bake(DEMO_SCENE, self.mesh(), out / "bake")
+        return item, key, fetch, levels, baked
+
+    @staticmethod
+    def mesh():
+        from r3d.import_settings import load_scene
+        return next(job.asset_name for job in load_scene(DEMO_SCENE).renderers if job.object.name == "atrium_fitted_full")
+
+    def test_a_locked_start_is_fetched_and_given_levels_not_baked_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = pathlib.Path(directory)
+            item, key, fetch, levels, baked = self.bake_with_lock(out, locked=True)
+            self.assertEqual(key, item.key)
+            baked.assert_not_called()
+            fetch.assert_called_once_with(item)
+            self.assertEqual(levels.call_args.args[0], b"start")
+            self.assertEqual((out / "bake" / f"{self.mesh()}.bundle").read_bytes(), b"levelled")
+
+    def test_a_start_the_lock_does_not_hold_is_baked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            item, key, fetch, levels, baked = self.bake_with_lock(pathlib.Path(directory), locked=False)
+            self.assertIsNone(key)
+            baked.assert_called_once_with(item.job, item.scene, pathlib.Path(directory) / "bake")
+            fetch.assert_not_called()
+            levels.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
