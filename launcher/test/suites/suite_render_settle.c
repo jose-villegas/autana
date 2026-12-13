@@ -253,7 +253,7 @@ texture_wall(r3d_lit_mesh_t* mesh) {
             f->texture.colormap[light][color] = color % 2 == 0 ? RGB565_RED_MASK : RGB565_GREEN_MASK;
         }
     }
-    f->texturing = (r3d_mesh_texturing_t){uvs, material, shift, codes, &f->texture, 1, 4, 1, 2, 4, NULL};
+    f->texturing = (r3d_mesh_texturing_t){uvs, material, shift, codes, &f->texture, 1, 4, 1, 2, 4};
     mesh->texturing = &f->texturing;
 }
 

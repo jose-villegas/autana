@@ -2,6 +2,7 @@
 #include "render/curve/r3d_curve_draw.h"
 #include "render/curve/r3d_curve_lod.h"
 #include "render/texture/r3d_span_textured_internal.h"
+#include "render/texture/r3d_texture_tint.h"
 
 #include "render/path/r3d_path.h"
 #include "render/r3d_span_internal.h"

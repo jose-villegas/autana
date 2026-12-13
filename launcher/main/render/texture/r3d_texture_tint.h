@@ -7,13 +7,14 @@
  * their mean vertex colour, up to R3D_TEXTURE_TINTS groups (k-means). Groups
  * left empty or within TINT_MERGE of another merge, so a material in one
  * hue keeps one tint. Each group gets a copy of the material, its colormap
- * lit in the group's hue: the mesh's tints (r3d_texture_tints_t). A mesh
- * then gets a tint row, each triangle's nearest tint, which the pipeline
- * reads at triangle set-up; the span fill is unchanged. A triangle darker
- * than R3D_TEXTURE_TINT_DARK keeps its material: its hue is noise.
+ * lit in the group's hue, and each triangle its nearest group: a row the
+ * pipeline reads at triangle set-up. The span fill is unchanged. A
+ * triangle darker than R3D_TEXTURE_TINT_DARK keeps its material: its hue
+ * is noise.
  *
- * The tints belong to the textures; a row belongs to the vertex colours it
- * was taken from, so each renderer sharing the textures takes its own.
+ * The tints are a fact of the textures and the vertex colours together, so
+ * a mesh holds its own (r3d_lit_mesh_t.tints), made from the colours it
+ * draws: renderers sharing textures in other light each take theirs.
  */
 #pragma once
 
@@ -35,16 +36,33 @@ typedef struct {
     void (*give)(void* block);
 } r3d_texture_tint_heap_t;
 
-/* Makes `block`'s tints from `mesh`'s vertex colours into block->tints,
- * pointed at by block->texturing.tints. None when the mesh has no vertex
- * colours or no lit triangle on an INDEX4 material with a palette: true
- * with block->tints NULL. False when the heap refuses. Integer arithmetic,
- * so a host replay picks what the board picked. */
-bool r3d_mesh_textures_tint(r3d_mesh_textures_t* block, const r3d_lit_mesh_t* mesh, r3d_texture_tint_heap_t heap);
+/* A mesh's tints, in one block from the heap: material m's are tinted[first[m]]
+ * up to tinted[first[m + 1]]; row[t] is triangle t's, 0 for its material,
+ * else 1 + its tint of its material's. */
+typedef struct r3d_texture_tints {
+    const r3d_texture_t* tinted;
+    const uint16_t* first; /* material_count + 1 */
+    const uint8_t* row;    /* one a triangle */
+} r3d_texture_tints_t;
 
-/* Takes `mesh`'s tint row over `texturing`'s tints into `*row`, one byte a
- * triangle: 0 for its material, else 1 + its nearest tint of the
- * material's. `*row` is NULL when `texturing` has no tints or the mesh no
- * vertex colours. False when the heap refuses. */
-bool r3d_texture_tint_row(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh,
-                          r3d_texture_tint_heap_t heap, uint8_t** row);
+/* Makes `mesh`'s tints over `texturing` into `*out`, one block the heap
+ * gives back whole. None, true with `*out` NULL, when the mesh has no
+ * vertex colours or no lit triangle on an INDEX4 material with a palette.
+ * False when the heap refuses. The tints share the materials' texels and
+ * palettes, which must outlive them. Integer arithmetic, so a host replay
+ * picks what the board picked. */
+bool r3d_texture_tints_make(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh,
+                            r3d_texture_tint_heap_t heap, r3d_texture_tints_t** out);
+
+/* What triangle `triangle` of `mesh`, on chart `chart` of its cluster
+ * `cluster`, draws with: its material, or that material in its tint. */
+static inline const r3d_texture_t*
+r3d_texture_triangle_material(const r3d_lit_mesh_t* mesh, int cluster, int chart, int triangle) {
+    const r3d_mesh_texturing_t* texturing = mesh->texturing;
+    const r3d_texture_tints_t* tints = mesh->tints;
+    const unsigned tint = tints == NULL ? 0U : tints->row[triangle];
+    if (tint == 0U) {
+        return r3d_texture_chart_material(texturing, cluster, chart);
+    }
+    return &tints->tinted[tints->first[texturing->cluster_material[cluster][chart]] + tint - 1U];
+}

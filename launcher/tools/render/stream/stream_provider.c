@@ -63,8 +63,8 @@ typedef struct {
     size_t texture_bytes;
     void* far_textures;
     size_t far_texture_bytes;
-    uint8_t* tint_row; /* the mesh's and the far mesh's triangle_tint, or NULL */
-    uint8_t* far_tint_row;
+    r3d_texture_tints_t* tints; /* the mesh's and the far mesh's tints, or NULL */
+    r3d_texture_tints_t* far_tints;
     void* curve_rows; /* a built mesh's curves, copied from their CURVES record */
     size_t curve_row_bytes;
     void* curve_block; /* the mesh's knot errors (and a built mesh's run boxes) */
@@ -136,15 +136,6 @@ refuse(const char* format, ...) {
     return false;
 }
 
-/* Frees a textures block reserve() made, with the tints it holds. */
-static void
-free_textures(void* textures) {
-    if (textures != NULL) {
-        free(((r3d_mesh_textures_t*)textures)->tints);
-    }
-    free(textures);
-}
-
 static void
 free_meshes(void) {
     for (int i = 0; i < stream.mesh_count; i++) {
@@ -156,10 +147,10 @@ free_meshes(void) {
         free(own->curve_block);
         free(own->palette);
         free(own->source);
-        free_textures(own->textures);
-        free_textures(own->far_textures);
-        free(own->tint_row);
-        free(own->far_tint_row);
+        free(own->textures);
+        free(own->far_textures);
+        free(own->tints);
+        free(own->far_tints);
     }
     free(stream.meshes);
     free(stream.draws);
@@ -497,7 +488,7 @@ where_entry(frame_record_where_t where, asset_entry_t* entry, size_t bytes) {
 
 static bool open_mesh_texturing(r3d_lit_mesh_t* mesh, void** textures, size_t* bytes, const asset_pack_t* pack,
                                 const char* mesh_id);
-static bool tint_mesh(r3d_lit_mesh_t* mesh, uint8_t** row, uint32_t sets);
+static bool tint_mesh(r3d_lit_mesh_t* mesh, r3d_texture_tints_t** tints, uint32_t sets);
 
 /* The colour sets a batch's copies name: one past the highest. */
 static uint32_t
@@ -523,7 +514,7 @@ open_batch_far(stream_mesh_t* m, const scene_asset_t* asset, const scene_asset_f
     }
     if (r3d_texture_open_uvs(pack, name, &uvs) == ASSET_OK && uvs.data != NULL
         && (!open_mesh_texturing(&m->far, &m->own.far_textures, &m->own.far_texture_bytes, pack, name)
-            || !tint_mesh(&m->far, &m->own.far_tint_row, sets))) {
+            || !tint_mesh(&m->far, &m->own.far_tints, sets))) {
         return false;
     }
     m->batch.far = &m->far;
@@ -789,35 +780,29 @@ take_tints(size_t bytes) {
     return malloc(bytes);
 }
 
-/* Where the replay's tints and tint rows live, made as the scene makes
- * them (renderer.c). */
+/* Where the replay's tints live, made as the scene makes them (renderer.c). */
 static const r3d_texture_tint_heap_t TINT_HEAP = {take_tints, free};
 
-/* Gives `mesh` its tint row in `*row` over its textures' tints, from its
- * colours as now opened; none for a mesh drawn in `sets` colour sets, as
- * the scene gives none (renderer.c). */
+/* Gives `mesh` its tints in `*tints`, from its colours as now opened; none
+ * for a mesh drawn in `sets` colour sets, as the scene gives none
+ * (renderer.c). */
 static bool
-tint_mesh(r3d_lit_mesh_t* mesh, uint8_t** row, uint32_t sets) {
-    free(*row);
-    *row = NULL;
-    if (sets == 1 && !r3d_texture_tint_row(mesh->texturing, mesh, TINT_HEAP, row)) {
-        return refuse("no memory for a tint row");
+tint_mesh(r3d_lit_mesh_t* mesh, r3d_texture_tints_t** tints, uint32_t sets) {
+    free(*tints);
+    *tints = NULL;
+    if (sets == 1 && !r3d_texture_tints_make(mesh->texturing, mesh, TINT_HEAP, tints)) {
+        return refuse("no memory for tints");
     }
-    mesh->triangle_tint = *row;
+    mesh->tints = *tints;
     return true;
 }
 
-/* Gives `mesh` its pack textures, opened into `*textures` once until the
- * mesh changes, with their tints. */
+/* Gives `mesh` its pack textures, opened into `*textures` once until the mesh changes. */
 static bool
 open_mesh_texturing(r3d_lit_mesh_t* mesh, void** textures, size_t* bytes, const asset_pack_t* pack,
                     const char* mesh_id) {
     r3d_mesh_textures_t* block = *textures;
     if (block == NULL || block->texturing.material_count == 0) {
-        if (block != NULL) {
-            free(block->tints);
-            block->tints = NULL;
-        }
         asset_view_t uvs;
         if (r3d_texture_open_uvs(pack, mesh_id, &uvs) != ASSET_OK || uvs.data == NULL) {
             return refuse("cannot open UVs for mesh %s", mesh_id);
@@ -829,9 +814,6 @@ open_mesh_texturing(r3d_lit_mesh_t* mesh, void** textures, size_t* bytes, const 
         block = *textures;
         if (r3d_mesh_textures_open(&uvs, pack, mesh_id, mesh, block) != ASSET_OK) {
             return refuse("invalid texturing for mesh %s", mesh_id);
-        }
-        if (!r3d_mesh_textures_tint(block, mesh, TINT_HEAP)) {
-            return refuse("no memory for tints of mesh %s", mesh_id);
         }
     }
     mesh->texturing = &block->texturing;
@@ -871,7 +853,7 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
         return false;
     }
     const uint32_t sets = row->kind == FRAME_RECORD_BATCH ? mathi_max((int)batch_colour_sets(&m->batch), 1) : 1U;
-    if (row->textured && !tint_mesh(&m->mesh, &m->own.tint_row, sets)) {
+    if (row->textured && !tint_mesh(&m->mesh, &m->own.tints, sets)) {
         return false;
     }
     if (row->kind > FRAME_RECORD_BUILT) {

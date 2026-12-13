@@ -9688,9 +9688,9 @@ test_a_mesh_drawn_with_its_own_textures_keeps_them(void) {
     TEST_ASSERT_EQUAL_PTR(&callers, renderer_mesh(red)->texturing);
 }
 
-/* The pair scene with both quads the cut "red", in place of the fixture's pack. */
+/* The pair scene with both quads "red", textured by `kind`, in place of the fixture's pack. */
 static void
-make_twin_cut_pack(void) {
+make_twin_pack(texture_kind_t kind) {
     scene_spec_t* twins = malloc(sizeof *twins);
     TEST_ASSERT_NOT_NULL(twins);
     *twins = SCENES[0];
@@ -9701,8 +9701,66 @@ make_twin_cut_pack(void) {
     free(twins);
     make_textured_luvs(
         test_pack_add(&pack, "red" R3D_TEXTURE_UVS_NAME_SUFFIX, R3D_TEXTURE_UVS_ASSET, TEXTURED_LUVS_BYTES));
-    add_red_material(&pack, TEXTURE_CUT);
+    add_red_material(&pack, kind);
     TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, test_pack_finish(&pack)));
+}
+
+/* Whether every pixel drawn plain in the pure channel `pure` (0 red, 1
+ * green, 2 blue) and textured with that channel lit has no other channel,
+ * and at least one is: a textured quad in its own light's hue. */
+static bool
+textured_in_its_lights_hue(const uint16_t* plain, int pure) {
+    int lit = 0;
+    for (int i = 0; i < SIZE * SIZE; i++) {
+        const uint16_t was = rgb565_swap(plain[i]);
+        const uint16_t now = rgb565_swap(rendered_picture()[i]);
+        const unsigned before[3] = {rgb565_r5(was), rgb565_g6(was), rgb565_b5(was)};
+        const unsigned after[3] = {rgb565_r5(now), rgb565_g6(now), rgb565_b5(now)};
+        if (before[pure] == 0 || before[(pure + 1) % 3] != 0 || before[(pure + 2) % 3] != 0 || after[pure] == 0) {
+            continue;
+        }
+        if (after[(pure + 1) % 3] != 0 || after[(pure + 2) % 3] != 0) {
+            return false;
+        }
+        lit++;
+    }
+    return lit > 0;
+}
+
+/* Two renderers of one textured mesh, one red-lit and one given blue
+ * light, turned textured blue first or red first: each draws its own hue. */
+static void
+check_renderers_of_one_textured_mesh_draw_their_own_hue(bool blue_first) {
+    fixture();
+    make_twin_pack(TEXTURE_PATTERN);
+    const entity_t scene = show("test_pair");
+    const entity_t red = entity_find(scene, name_hash("red"));
+    const entity_t blue = entity_find(scene, name_hash("green"));
+    r3d_lit_mesh_t* lit = suite_test_calloc(1, sizeof *lit);
+    *lit = *renderer_mesh(blue);
+    uint8_t (*colours)[3] = suite_test_calloc((size_t)lit->vertex_count, sizeof *colours);
+    for (int v = 0; v < lit->vertex_count; v++) {
+        colours[v][2] = UINT8_MAX;
+    }
+    lit->colors = (const uint8_t (*)[3])colours;
+    TEST_ASSERT_TRUE(renderer_set_mesh(blue, lit));
+    render_textured_pair();
+    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+    TEST_ASSERT_TRUE(renderer_set_textured(blue_first ? blue : red, true, NULL));
+    TEST_ASSERT_TRUE(renderer_set_textured(blue_first ? red : blue, true, NULL));
+    render_textured_pair();
+    TEST_ASSERT_TRUE(textured_in_its_lights_hue(fx.held, 0));
+    TEST_ASSERT_TRUE(textured_in_its_lights_hue(fx.held, 2));
+}
+
+static void
+test_renderers_of_one_textured_mesh_red_first_draw_their_own_hue(void) {
+    check_renderers_of_one_textured_mesh_draw_their_own_hue(false);
+}
+
+static void
+test_renderers_of_one_textured_mesh_blue_first_draw_their_own_hue(void) {
+    check_renderers_of_one_textured_mesh_draw_their_own_hue(true);
 }
 
 /* Renderers of one cut mesh share its textures, opened once and open for
@@ -9711,7 +9769,7 @@ make_twin_cut_pack(void) {
 static void
 test_renderers_of_one_cut_mesh_share_its_textures_for_the_scenes_life(void) {
     fixture();
-    make_twin_cut_pack();
+    make_twin_pack(TEXTURE_CUT);
     const entity_t scene = show("test_pair");
     const entity_t first = entity_find(scene, name_hash("red"));
     const entity_t second = entity_find(scene, name_hash("green"));
@@ -9822,6 +9880,8 @@ run_scene_suite(void) {
     RUN_TEST(test_a_textured_mesh_set_back_draws_plain_until_asked_again);
     RUN_TEST(test_a_mesh_drawn_with_its_own_textures_keeps_them);
     RUN_TEST(test_renderers_of_one_cut_mesh_share_its_textures_for_the_scenes_life);
+    RUN_TEST(test_renderers_of_one_textured_mesh_red_first_draw_their_own_hue);
+    RUN_TEST(test_renderers_of_one_textured_mesh_blue_first_draw_their_own_hue);
     RUN_TEST(test_every_copy_of_a_batch_draws_its_renderers_cut);
     RUN_TEST(test_a_scene_with_a_flat_shaded_mesh_whose_textures_cut_fails_to_load);
     RUN_TEST(test_static_mesh_arrays_are_resident_and_equal_the_pack);

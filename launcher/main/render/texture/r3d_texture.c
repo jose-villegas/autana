@@ -262,7 +262,6 @@ asset_status_t
 r3d_mesh_textures_open(const asset_view_t* uvs, const asset_pack_t* pack, const char* mesh_id,
                        const r3d_lit_mesh_t* mesh, r3d_mesh_textures_t* block) {
     block->texels = NULL;
-    block->tints = NULL;
     return r3d_texture_texturing_from_asset(uvs, pack, mesh_id, mesh, block->materials,
                                             r3d_texture_uvs_material_count(uvs), &block->texturing);
 }
