@@ -232,8 +232,8 @@ run "$PYTHON" launcher/tools/render/render_compare.py --out "$W/bake-fidelity-fu
     --bake simplifier "$W/start.avi" --bake fitted "$W/committed-smooth.avi" \
     --reference-sheet "$RENDER/bake-fidelity-full-sheet.png" > "$W/bake-fidelity-full-sheet.log"
 
-"$R3D_PYTHON" "launcher/tools/render/doc_tables.py" "$W" "$TABLES" "$ID" "$FULL"
+run "$R3D_PYTHON" "launcher/tools/render/doc_tables.py" "$W" "$TABLES" "$ID" "$FULL"
 # The same numbers as charts: ${ID}-fidelity.png, ${ID}-indirect.png, ${ID}-indirect-look.png.
-"$R3D_PYTHON" launcher/tools/render/bake_charts.py "$TABLES" "$RENDER" "$ID"
+run "$R3D_PYTHON" launcher/tools/render/bake_charts.py "$TABLES" "$RENDER" "$ID"
 
-"$R3D_PYTHON" "launcher/tools/render/doc_import_examples.py" "$SCENE" "$FULL" "$HOST" "$W" "$RENDER" "$FIDELITY_FRAMES" "$FIDELITY_DT" > "$W/import-examples.log" 2>&1
+run "$R3D_PYTHON" "launcher/tools/render/doc_import_examples.py" "$SCENE" "$FULL" "$HOST" "$W" "$RENDER" "$FIDELITY_FRAMES" "$FIDELITY_DT" > "$W/import-examples.log" 2>&1

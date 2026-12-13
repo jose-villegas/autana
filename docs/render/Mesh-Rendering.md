@@ -53,8 +53,12 @@ ignores the pose's scale and keeps its roll. Poses follow
 [math/linear's conventions](../math/Conventions.md#conventions).
 
 Mesh instances share one depth buffer. With hidden-cluster skipping, the raster
-sorts them by nearest root-box depth, including depth behind the eye. Otherwise
-it draws in census order. Packed batch copies follow the instances.
+orders instances by the second nearest of their kept cluster boxes (the
+nearest when fewer than three are kept), so one near box cannot pull an
+instance forward.
+
+Backdrops follow foreground instances, then packed batch copies. Without
+skipping, instances draw in census order.
 
 `r3d_lens_place()` composes an instance's model matrix with the lens
 `r3d_lens_init()` built, so culling, the vertex transform and near clipping

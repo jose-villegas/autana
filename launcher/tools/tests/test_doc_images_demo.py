@@ -2,6 +2,7 @@
 drops only the scene's indirect table and occlusion."""
 
 import collections
+import re
 import pathlib
 import shutil
 import subprocess
@@ -21,6 +22,14 @@ APP_SCRIPT = ROOT / "launcher/tools/render/doc_images_demo.sh"
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")
 class DocImageFailureTest(unittest.TestCase):
+    def test_every_step_that_logs_its_output_goes_through_run(self):
+        """run's "failed (exit N)" line then lands in the step's log, the one
+        render_doc_images.sh prints when the stage fails."""
+        commands = APP_SCRIPT.read_text().replace("\\\n", " ").splitlines()
+        logged = [line.strip() for line in commands if re.search(r'>>? *"[^"]*\.log"', line)]
+        self.assertTrue(logged)
+        self.assertEqual([line for line in logged if not re.match(r'(\w+=\S+ )*run |\w+=\$\(run ', line)], [])
+
     def test_scene_poses_equal_track_host_for_the_video_frame_count(self):
         from anim import track_host
         from anim_probe import write_camera_clip
