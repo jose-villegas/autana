@@ -34,6 +34,7 @@ indirect suite_render_lab_frame_profile.c:test_real_time_frame_profile>frame_pro
 indirect suite_framegen_perf.c:test_mode>frame_profile_play : suite_framegen_perf.c:shown_frame
 indirect suite_render_lab_frame_profile.c:send : render_lab_console
 indirect render_lab_test.c:replay_path_seeks_itself : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path
+indirect suite_scene_switch.c:test_capybara_sponza_runner_casts_its_silhouette : scene_capybara_sponza_path
 
 indirect suite_capybara_perf.c:report_stage : suite_capybara_perf.c:skin_slice suite_capybara_perf.c:animate_slice suite_capybara_perf.c:step
 indirect suite_capybara_perf.c:test_animation_and_frame_cost suite_capybara_perf.c:test_console_gallop_blends_and_skins suite_scene_switch.c:show_scene suite_scene_switch.c:test_dynamic_resolution_toggle_follows_the_showing_scene suite_water_perf.c:test_water_tour_stages : render_lab_console
