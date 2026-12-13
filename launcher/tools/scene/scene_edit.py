@@ -19,7 +19,7 @@ import tomllib
 import tomlkit
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from anim import keys_file  # noqa: E402
+from anim import keys_file, tracks_asset  # noqa: E402
 from bake import bake  # noqa: E402
 from gltf.gltf_read import KEYS_SUFFIX  # noqa: E402
 from r3d import import_settings  # noqa: E402
@@ -53,16 +53,26 @@ def load(path):
 
 
 def placements(path):
-    """The authored objects, with shared defaults and edit locks."""
+    """The authored objects, with shared defaults and edit locks; a director with the keys file its timeline plays."""
     scene = load(path)
     tables = tomllib.loads(read_text(path))["objects"]
     return [
         dict(name=item.name, parent=item.parent, transform={field: getattr(item, field) for field in FIELDS},
-             components={name: (import_settings.COMPONENT_DEFAULTS[name] | table[name])
+             components={name: (import_settings.COMPONENT_DEFAULTS[name] | table[name]
+                                | (dict(keys=timeline_keys(item.components[name])) if name == "director" else {}))
                          for name in item.components},
              locked=locked_fields(item))
         for item, table in zip(scene.objects, tables)
     ]
+
+
+def timeline_keys(director):
+    """The .keys.toml a director's timeline plays, as an absolute path; None for a clip from a .glb or .fbx."""
+    try:
+        source, _ = tracks_asset.load_source(director.animation)
+    except tracks_asset.TracksError as error:
+        raise Refused(str(error)) from error
+    return str(source.resolve()) if is_keys_file(source) else None
 
 
 def parse_assignment(text, *, scoped=False):

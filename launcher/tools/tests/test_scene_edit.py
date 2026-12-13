@@ -317,6 +317,17 @@ class KeysEditTests(unittest.TestCase):
         self.assertNotIn("director", objects["still"]["components"])
         self.assertNotIn("director", objects["mesh"]["components"])
 
+    def test_read_gives_a_director_its_timelines_keys_file(self):
+        objects = self.read_objects()
+        self.assertEqual(objects["walker"]["components"]["director"]["keys"], str(self.keys.resolve()))
+        self.assertIsNone(objects["flyer"]["components"]["director"]["keys"], "a .glb clip has no keys file")
+
+    def test_a_keys_source_counts_in_any_case(self):
+        upper = self.folder / "Walk.KEYS.TOML"
+        self.keys.rename(upper)
+        (self.folder / "walk.anim.toml").write_text('source = "Walk.KEYS.TOML"\nanimation = "walk"\n')
+        self.assertEqual(self.read_objects()["walker"]["components"]["director"]["keys"], str(upper.resolve()))
+
     def test_read_keys_lists_the_keys_as_authored(self):
         code, out, _ = run("read-keys", self.keys)
         self.assertEqual(code, 0)
