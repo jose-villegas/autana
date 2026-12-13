@@ -50,6 +50,7 @@ COMMENT = re.compile(r'<!--.*?-->', re.S)
 FENCE = re.compile(r'^ {0,3}((`|~)\2{2,}).*?^ {0,3}\1\2*[ \t]*$', re.S | re.M)
 DETAILS_TAG = re.compile(r'<(/?)details\b[^>]*>', re.I)
 TABLE_RULE = re.compile(r'^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$')
+LINK_DEFINITION = re.compile(r'^\[[^\]]+\]:\s*\S+')
 FILL = '<!-- fill -->'
 MARKER = re.compile(r'<!-- (fill|block)\b')
 BLOCK_LINE = re.compile(r'^<!-- block\b.*-->$', re.M)
@@ -137,7 +138,7 @@ def change_table(files):
 
 
 def move_table(files):
-    moved = [f for f in files if f[2] != f[3]]
+    moved = [f for f in files if f[4] == 'R']
     pairs = {}
     for _, _, old, new, _ in moved:
         key = (str(PurePosixPath(old).parent), str(PurePosixPath(new).parent))
@@ -148,7 +149,7 @@ def move_table(files):
             rows.append(f'| `{members[0][0]}` | `{members[0][1]}` |')
         else:
             rows.append(f'| `{old_dir}/` ({len(members)} files) | `{new_dir}/` |')
-    rest = [f for f in files if f[2] == f[3]]
+    rest = [f for f in files if f[4] != 'R']
     return rows + ([''] + change_table(rest) if rest else [])
 
 
@@ -296,10 +297,15 @@ def prose_words(body):
     words = 0
     for block in re.split(r'\n\s*\n', without_details(shown_text(body))):
         lines = [line.strip() for line in block.splitlines() if line.strip()]
-        if any('|' in line and TABLE_RULE.match(line) for line in lines):
-            continue
+        # A table may follow a paragraph with no blank line: it starts at the
+        # header just above its rule, and the lines before that stay prose.
+        rule = next((index for index, line in enumerate(lines)
+                     if '|' in line and TABLE_RULE.match(line)), None)
+        if rule is not None:
+            lines = lines[:max(rule - 1, 0)]
         words += sum(len(line.split()) for line in lines
-                     if not line.startswith(('|', 'Ticket:')) and not IMAGE.fullmatch(line))
+                     if not line.startswith(('|', 'Ticket:')) and not IMAGE.fullmatch(line)
+                     and not LINK_DEFINITION.match(line))
     return words
 
 

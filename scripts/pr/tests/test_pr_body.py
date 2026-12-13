@@ -205,9 +205,14 @@ class ProseTests(unittest.TestCase):
             'tilde fence': '~~~\nx y z\n~~~',
             'long fence': '````md\n```\nx y z\n```\n````',
             'pipe-less table': 'a b | c d\n--- | ---\ne f | g h',
+            'reference definition': '![shot][s]\n\n[s]: https://example.com/s.png',
         }
         for name, shape in shapes.items():
             self.assertEqual(pr_body.prose_words(f'One.\n\n{shape}\n\nTicket: cvpg\n'), 1, name)
+
+    def test_a_paragraph_glued_to_a_table_is_prose(self):
+        body = 'One two three.\n| a b | c d |\n|---|---|\n| e f | g h |\n\nTicket: cvpg\n'
+        self.assertEqual(pr_body.prose_words(body), 3)
 
     def test_prose_over_the_limit_fails(self):
         long = ' '.join(['word'] * (pr_body.MAX_PROSE_WORDS + 1))
