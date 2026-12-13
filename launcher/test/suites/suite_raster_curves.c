@@ -70,7 +70,6 @@ typedef struct {
     r3d_curve_t* curves; /* an LCRV entry's rows and, right after them, its knots; or NULL */
 } part_t;
 
-/* A two-knot curve: a line from (x0, y0) to (x1, y1) in the plane z. */
 #define PARTS 5
 
 typedef struct {
