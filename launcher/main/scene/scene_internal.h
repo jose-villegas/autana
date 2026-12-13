@@ -153,22 +153,23 @@ extern const anim_component_fields_t ANIMATOR_FIELDS;
 #define SCENE_WRITER_ANY_WRITER    false
 #define SCENE_WRITER_DIRECTOR_ONLY true
 
-#define SCENE_COMPONENT_LIST(X)                                                                                        \
-    X(TRANSFORM, ANIM_POSE_TRANSFORM_FIELDS, ANIM_POSE_TRANSFORM_FIELD_COUNT, NONE, ANY_WRITER, FIELD, NULL)           \
-    X(LENS, LENS_FIELDS, LENS_FIELD_COUNT, TRANSFORM, ANY_WRITER, FIELD, lens_value_fits)                              \
-    X(ANIMATOR, ANIMATOR_FIELDS, ANIMATOR_FIELD_COUNT, LENS, DIRECTOR_ONLY, BLOCK, NULL)                               \
-    X(CPOS, POSITION_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, ANIMATOR, DIRECTOR_ONLY, FIELD,                 \
-      scene_constraint_weight_fits)                                                                                    \
-    X(CAIM, AIM_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, CPOS, DIRECTOR_ONLY, FIELD,                          \
-      scene_constraint_weight_fits)                                                                                    \
-    X(HNGE, HINGE_FIELDS, HINGE_FIELD_COUNT, CAIM, DIRECTOR_ONLY, FIELD, NULL)                                         \
-    X(ENTY, ENTITY_FIELDS, ENTITY_FIELD_COUNT, HNGE, DIRECTOR_ONLY, BLOCK, NULL)
+/* The range every key of a component's scalar field must stay inside when a clip is claimed. */
+enum { SCENE_RANGE_ANY, SCENE_RANGE_LENS, SCENE_RANGE_WEIGHT };
 
-#define SCENE_COMPONENT_ID(name, table, count, prior, writer, sample, fits) SCENE_COMPONENT_##name,
+#define SCENE_COMPONENT_LIST(X)                                                                                        \
+    X(TRANSFORM, ANIM_POSE_TRANSFORM_FIELDS, ANIM_POSE_TRANSFORM_FIELD_COUNT, NONE, ANY_WRITER, FIELD, ANY)            \
+    X(LENS, LENS_FIELDS, LENS_FIELD_COUNT, TRANSFORM, ANY_WRITER, FIELD, LENS)                                         \
+    X(ANIMATOR, ANIMATOR_FIELDS, ANIMATOR_FIELD_COUNT, LENS, DIRECTOR_ONLY, BLOCK, ANY)                                \
+    X(CPOS, POSITION_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, ANIMATOR, DIRECTOR_ONLY, FIELD, WEIGHT)         \
+    X(CAIM, AIM_CONSTRAINT_FIELDS, CONSTRAINT_WEIGHT_FIELD_COUNT, CPOS, DIRECTOR_ONLY, FIELD, WEIGHT)                  \
+    X(HNGE, HINGE_FIELDS, HINGE_FIELD_COUNT, CAIM, DIRECTOR_ONLY, FIELD, ANY)                                          \
+    X(ENTY, ENTITY_FIELDS, ENTITY_FIELD_COUNT, HNGE, DIRECTOR_ONLY, BLOCK, ANY)
+
+#define SCENE_COMPONENT_ID(name, table, count, prior, writer, sample, range) SCENE_COMPONENT_##name,
 
 enum { SCENE_COMPONENT_LIST(SCENE_COMPONENT_ID) SCENE_COMPONENT_COUNT };
 
-#define SCENE_COMPONENT_RANGE(name, table, count, prior, writer, sample, fits)                                         \
+#define SCENE_COMPONENT_RANGE(name, table, count, prior, writer, sample, range)                                        \
     SCENE_FIELD_BASE_##name = SCENE_FIELD_END_##prior, SCENE_FIELD_END_##name = SCENE_FIELD_BASE_##name + count,
 
 enum { SCENE_FIELD_END_NONE = 0, SCENE_COMPONENT_LIST(SCENE_COMPONENT_RANGE) };
@@ -180,7 +181,7 @@ _Static_assert(SCENE_FIELD_END_ENTY <= sizeof(scene_field_mask_t) * CHAR_BIT,
 
 static inline scene_field_mask_t
 scene_field_bit(int component, int field) {
-#define SCENE_COMPONENT_BIT(name, table, count, prior, writer, sample, fits)                                           \
+#define SCENE_COMPONENT_BIT(name, table, count, prior, writer, sample, range)                                          \
     case SCENE_COMPONENT_##name: return (scene_field_mask_t)(1U << (SCENE_FIELD_BASE_##name + field));
     switch (component) {
         SCENE_COMPONENT_LIST(SCENE_COMPONENT_BIT)

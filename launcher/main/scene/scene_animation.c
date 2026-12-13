@@ -15,7 +15,7 @@
 #include "scene/scene_anim_stages.h"
 #include "scene/scene_internal.h"
 
-#define SCENE_COMPONENT_TABLE(name, table, count, prior, writer, sample, fits) [SCENE_COMPONENT_##name] = &table,
+#define SCENE_COMPONENT_TABLE(name, table, count, prior, writer, sample, range) [SCENE_COMPONENT_##name] = &table,
 static const anim_component_fields_t* const SCENE_COMPONENTS[SCENE_COMPONENT_COUNT] = {
     SCENE_COMPONENT_LIST(SCENE_COMPONENT_TABLE)};
 
@@ -31,7 +31,7 @@ scene_component_index(uint32_t tag) {
 
 bool
 scene_component_director_only(int component) {
-#define SCENE_COMPONENT_WRITER(name, table, count, prior, writer, sample, fits)                                        \
+#define SCENE_COMPONENT_WRITER(name, table, count, prior, writer, sample, range)                                       \
     [SCENE_COMPONENT_##name] = SCENE_WRITER_##writer,
     static const bool director_only[SCENE_COMPONENT_COUNT] = {SCENE_COMPONENT_LIST(SCENE_COMPONENT_WRITER)};
     return director_only[component];
@@ -39,7 +39,7 @@ scene_component_director_only(int component) {
 
 #define SCENE_SAMPLE_FIELD false
 #define SCENE_SAMPLE_BLOCK true
-#define SCENE_COMPONENT_SAMPLE(name, table, count, prior, writer, sample, fits)                                        \
+#define SCENE_COMPONENT_SAMPLE(name, table, count, prior, writer, sample, range)                                       \
     [SCENE_COMPONENT_##name] = SCENE_SAMPLE_##sample,
 
 bool
@@ -273,11 +273,20 @@ scene_field_claim(scene_claims_t* claims, scene_row_t entity, scene_field_mask_t
 }
 
 static bool
-scalar_keys_fit(const anim_track_t* curve, bool (*fits)(float)) {
-    for (int key = 0; key < curve->count; key++) {
+range_fits(int range, float value) {
+    return range == SCENE_RANGE_LENS ? lens_value_fits(value) : scene_constraint_weight_fits(value);
+}
+
+static bool
+keys_fit(const anim_track_t* curve, int component) {
+#define SCENE_COMPONENT_KEY_RANGE(name, table, count, prior, writer, sample, range)                                    \
+    [SCENE_COMPONENT_##name] = SCENE_RANGE_##range,
+    static const uint8_t ranges[SCENE_COMPONENT_COUNT] = {SCENE_COMPONENT_LIST(SCENE_COMPONENT_KEY_RANGE)};
+    const int range = ranges[component];
+    for (int key = 0; range != SCENE_RANGE_ANY && key < curve->count; key++) {
         float value[ANIM_WIDTH_MAX];
         anim_track_sample(curve, curve->times[key], value);
-        if (!fits(value[0])) {
+        if (!range_fits(range, value[0])) {
             return false;
         }
     }
@@ -287,14 +296,11 @@ scalar_keys_fit(const anim_track_t* curve, bool (*fits)(float)) {
 static bool
 claim_field(scene_claims_t* claims, const anim_binding_t* binding, anim_binding_location_t location,
             scene_field_mask_t* owned, const scene_asset_director_t* director) {
-#define SCENE_COMPONENT_FITS(name, table, count, prior, writer, sample, fits) [SCENE_COMPONENT_##name] = fits,
-    static bool (*const fits_keys[SCENE_COMPONENT_COUNT])(float) = {SCENE_COMPONENT_LIST(SCENE_COMPONENT_FITS)};
-    bool (*const fits)(float) = fits_keys[location.component];
     const scene_field_mask_t bit = scene_field_bit(location.component, location.field);
     const scene_row_t entity = location.target;
     if ((scene_component_director_only(location.component) && director == NULL)
         || (owned != NULL && scene_constraint_covers(claims, entity, location.component))
-        || (fits != NULL && !scalar_keys_fit(&binding->curve, fits))
+        || !keys_fit(&binding->curve, location.component)
         || ((owned == NULL || !(owned[entity] & bit)) && !scene_field_claim(claims, entity, bit))) {
         return false;
     }
