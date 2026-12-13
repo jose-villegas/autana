@@ -10,7 +10,7 @@ RGB565 channel halved.
 
 Call [`scene_set_contact(renderer, &contact)`](../../../launcher/main/scene/scene.h)
 with a `scene_contact_t` giving a shape, ground height, strength and optional warp.
-Zero strength disables the shadow. `SCENE_CONTACT_BLOB_STRENGTH_DEFAULT` is 0.75.
+Zero strength disables the shadow. `SCENE_CONTACT_STRENGTH_DEFAULT` is 0.75.
 
 | Shape | Footprint | Preparation |
 |---|---|---|

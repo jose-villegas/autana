@@ -258,6 +258,18 @@ load_sponza(void) {
     return true;
 }
 
+/* The runner's silhouette on the floor, as dark as render_lab.contact_strength
+ * says; set only on a change, since a set redraws the whole picture. */
+static void
+apply_contact(const runner_t* runner) {
+    const float strength = render_lab_contact_strength();
+    if (scene_contact_get(runner->entity).strength == strength) {
+        return;
+    }
+    const scene_contact_t contact = {RUN_FLOOR_Y, strength, SCENE_CONTACT_SILHOUETTE, false};
+    scene_set_contact(runner->entity, &contact);
+}
+
 static bool
 load_capybara(runner_t* runner) {
     runner->root = lab_scene_load(TAG, failure, sizeof failure, CAPYBARA_SCENE, CAPYBARA_SCENE);
@@ -270,8 +282,7 @@ load_capybara(runner_t* runner) {
         fail("no capybara subject");
         return false;
     }
-    const scene_contact_t contact = {RUN_FLOOR_Y, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_SILHOUETTE, false};
-    scene_set_contact(runner->entity, &contact);
+    apply_contact(runner);
     scene_set_probes(runner->root, scene_probes(sponza));
     runner->applied = (gait_pick_t){-1, 1.0F};
     return true;
@@ -324,6 +335,11 @@ static void
 scene_capybara_sponza_frame(uint32_t dt_ms) {
     (void)dt_ms;
     apply_settings();
+    if (ready()) {
+        for (int i = 0; i < RUNNER_COUNT; i++) {
+            apply_contact(&runners[i]);
+        }
+    }
 }
 
 static const char*
