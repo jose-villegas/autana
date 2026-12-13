@@ -461,6 +461,7 @@ starts a little round from its face, turns slowly toward its back as it runs,
 never reaching it, and comes back as it stops. With frame generation on, a
 generated frame shows the capybara where the last drawn frame put it.
 The capybara uses SILHOUETTE contact coverage with warp off.
+Its darkness is the tunable `capybara_sponza.contact_strength`, in percent of full; it starts at 10.
 
 ![Capybara in Sponza: the capybara's run down the atrium, rest to rest, under a third-person camera](../../../../../docs/images/overview/render-lab-capybara-sponza.gif)
 
