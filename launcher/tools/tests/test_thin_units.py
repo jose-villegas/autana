@@ -13,7 +13,8 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from r3d import mesh_import, reference_render
+from asset.asset_pack import PackError
+from r3d import mesh_bundle, mesh_import, reference_render
 from r3d.cards import CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MAX_SIDE, CARD_SPILL_MAX, decide, emit
 from r3d.cards.units import UNIT_BARS_MIN, find_units
 from r3d.import_settings import SettingsError, albedo_jobs
@@ -443,6 +444,64 @@ class ThinUnitTests(unittest.TestCase):
         self.assertCountEqual(accepted, [(0, 1), (2,), (3,)])
         self.assertEqual((report['drawn'], report['triangles'], report['copies']), (8, 6, 4))
         self.assertEqual(summary, ['cards: fallback share=8 spent=8 accepted=3 dropped=0 (0 source triangles)'])
+
+    def unit_scene(self, pairs, *, bad_position=False):
+        offsets = np.arange(2 * pairs) * 2 * BAR_COUNT * BAR_PITCH
+        settings, count = self.source_fixture(masked=True, offsets=offsets)
+        settings.cards.never = ['leaf']
+        source = load_source(settings)
+        for index, pair in enumerate(np.split(source.tri_v[:count], pairs)):
+            front, back = np.split(pair, 2)
+            for faces in (front, back):
+                vertices = np.unique(faces)
+                source.p[vertices[-1], 0] -= BAR_PITCH
+                source.p[vertices, 1] *= index + 1
+            back[:] = back[:, ::-1]
+
+        def fit(src, group, *_args, **_kwargs):
+            shape, report = self.quad_fit(src, settings, group)
+            first = group.copies[0]
+            corners = src.p[np.unique(src.tri_v[group.triangles])] - first.position
+            mask = np.ones((STRIPE_TEXELS, STRIPE_TEXELS), bool)
+            card = emit.masked_shape(src.names[group.material], group.material, [corners], [np.ones_like(corners)],
+                                     [mask], [dict(n=[0., 0., 1.])], side=None)
+            if bad_position:
+                first.position[0] = np.nan
+            return card | shape, report
+
+        job, = albedo_jobs(settings)
+        job.renderer.variant.triangles = round(count / CARD_FALLBACK_SHARE)
+        with patch.object(mesh_import, 'load_source', return_value=source), patch.object(emit, 'RayQuery'), \
+                patch.object(emit, 'material_views', return_value=(None, None)), patch.object(emit, 'make_shape', fit):
+            return job, mesh_import.bake_geometry(job, None, carve=True)
+
+    def test_many_mirrored_unit_pairs_write_stable_distinct_prototypes(self):
+        pairs = 32
+        job, geometry = self.unit_scene(pairs)
+        self.assertEqual(len(geometry.shapes), pairs)
+        for shape in geometry.shapes:
+            self.assertEqual([copy.mirrored for copy, _ in shape['copies']], [False, True])
+        orders = []
+        with tempfile.TemporaryDirectory() as directory:
+            for _ in range(2):
+                mesh_import.write_baked(job, None, directory, job.asset_name, geometry)
+                _, rows = mesh_bundle.decode(mesh_bundle.start_file(job, directory).read_bytes())
+                self.assertEqual({row['source'] for row in rows}, {'leaf_object'})
+                self.assertEqual(len({row['name'] for row in rows}), 2 * pairs)
+                self.assertEqual(len({row['mesh'] for row in rows}), 2 * pairs)
+                orders.append({tuple(row['position']): (row['mesh'], row['name']) for row in rows})
+                geometry.shapes.reverse()
+        self.assertEqual(*orders)
+
+    def test_card_stage_names_duplicate_across_groups(self):
+        with patch.object(mesh_bundle, 'copy_name', side_effect=['collision', 'other', 'collision', 'last']), \
+                self.assertRaisesRegex(PackError, 'duplicate.*collision.*leaf_object'):
+            self.unit_scene(2)
+
+    def test_card_stage_names_nonfinite_placement(self):
+        with patch.object(mesh_bundle, 'copy_name', return_value='invalid'), \
+                self.assertRaisesRegex(PackError, 'non-finite transform.*invalid.*leaf_object'):
+            self.unit_scene(1, bad_position=True)
 
     def test_fallback_share_cannot_silently_erase_a_visible_object(self):
         with self.assertRaisesRegex(SettingsError, '^source objects emitted zero triangles: leaf_object$'):

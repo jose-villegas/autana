@@ -213,7 +213,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         step["triangles_out"] = len(src.tri_v)
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
     cut = alpha_tested(src.textures) if settings.simplify else None
-    plan = selection.select_source(job, scene, src, cut, carve=carve, recorder=recorder)
+    copy_names = set()
+    plan = selection.select_source(job, scene, src, cut, carve=carve, recorder=recorder, copy_names=copy_names)
     source, source_rows, ownership = plan.kept, plan.rows, plan.ownership
     source_owners = np.unique(src.tri_o) if settings.simplify else ()
     masked_objects = plan.masked_objects
@@ -238,6 +239,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     drawn_elsewhere, copy_objects = rest.drawn_elsewhere, rest.copy_objects
     visibility_culled = rest.visibility_culled
     double_names = settings.double_sided
+    double_sided = tuple(i for i, name in enumerate(src.names) if name in double_names)
     shown_v, shown_m, shown_o, shown_h = rest.shown
     boxes = []
     mesh_report = dict(masked_objects=[src.object_names[obj] for obj in masked_objects], box_objects=boxes,
@@ -254,8 +256,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             if job.bake:
                 curve = light_curve(curve, src, part, occluder, scene.lights, job.bake.ray_offset, bounce,
                                     ao=job.bake.ao, bounce_intensity=scene.indirect.intensity,
-                                    double_sided=np.isin(src.tri_m[part.triangles],
-                                                          [i for i, name in enumerate(src.names) if name in double_names]))
+                                    double_sided=np.isin(src.tri_m[part.triangles], double_sided))
             else:
                 curve = light_curve(curve, src, part, None, [], 0)
             curves.append(curve)
@@ -317,7 +318,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
             steps = settings.simplify
             allocation = Allocation(
                 tri_o=owners, object_names=src.object_names, material_names=src.names, selection=selected,
-                double_sided=tuple(i for i, name in enumerate(src.names) if name in double_names),
+                double_sided=double_sided,
                 ceiling=ceiling, fixed=card_triangles,
                 split_rate=allocate.SPLIT_RATE if getattr(renderer, "fit", None) is not None else 0.0,
                 shade=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m, occluder, bounce, **kw))
@@ -333,7 +334,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                 allocation=allocation, colour_deviation=steps.colour_deviation, seal_seams=steps.seal_seams, **scale)
             deferred_skirts = allocation.skirts
             rgb = np.clip(np.round(rgb), 0, 255).astype(np.int64)
-            tri_double = np.isin(tri_mat, [index for index, name in enumerate(src.names) if name in double_names]).astype(np.int64)
+            tri_double = np.isin(tri_mat, double_sided).astype(np.int64)
         step["triangles_out"] = len(tris)
     geometry = SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris,
                                tri_double=tri_double, tri_mat=tri_mat, scale=scale, bounce=bounce,
@@ -356,15 +357,13 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         view = SwitchView(full_query, size, panel_scale, tolerance, hysteresis, placement)
         for shape in shapes:
             row, stored, drawn = bake_far_level(original_src, job, scene, geometry, shape, view, sweep_details, recorder)
+            for copies in prototype_groups(shape, double_sided).values():
+                mesh_bundle.prototype_rows(job, src, shape, copies, copy_names=copy_names)
             rows.append(row)
             far_stored += stored
             far_drawn += drawn
     for group, card_shape, _ in accepted_cards:
-        placed_group = group
-        if group.unit is not None:
-            copies = tuple(replace(copy, object_name=str(group.owner(copy))) for copy in group.copies)
-            placed_group = replace(group, copies=copies)
-        shade_cards(src, job, scene, placed_group, card_shape, occluder, bounce)
+        shade_cards(src, job, scene, group.placed(), card_shape, occluder, bounce)
         shapes = [] if shapes is None else shapes
         shapes.append(card_shape)
     if card_report is not None:
@@ -439,7 +438,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
         for group in groups.values():
             first = geometry.src.object_names[int(group[0][0].object_name)]
             mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first,
-                                           sibling=mesh_bundle.FAR_SUFFIX)
+                                           mirrored=group[0][0].mirrored, sibling=mesh_bundle.FAR_SUFFIX)
             level_bytes += sum(len(data) for _, _, data in shape_products(job, shape, mesh_id, meshes[id(group[0][0])]))
         stored -= finest * len(groups)
         drawn = len(copies) * (triangles - finest)
@@ -602,33 +601,20 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
     meshes = shape.get('level_meshes', {})
     far_lit = {} if impostor is None else {id(instance): lit for instance, lit in impostor.shape['copies']}
     entries, rows = [], []
-    for (mirrored, _), copies in sorted(groups.items(), key=lambda group: group[0][0]):
+    for copies in sorted(groups.values(), key=lambda group: group[0][0].mirrored):
         first, _ = copies[0]
-        first_name = geometry.src.object_names[int(first.object_name)]
-        suffix = mesh_bundle.FAR_SUFFIX if impostor is not None else ""
-        mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first_name, sibling=suffix)
-        reflect = np.diag([-1 if mirrored else 1, 1, 1])
-        cards_only = shape.get('cards_only', False)
-        if not cards_only:
+        mesh_id, reflect, placed = mesh_bundle.prototype_rows(job, geometry.src, shape, copies, asset_name=name)
+        rows.extend(placed)
+        if not shape.get('cards_only', False):
             built = meshes.get(id(first))
             if built is None:
                 built = shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder)
             entries.extend(shape_products(job, shape, mesh_id, built))
         if impostor is not None:
-            far = mesh_id + suffix
+            far = mesh_id + mesh_bundle.FAR_SUFFIX
             far_copies = [(instance, far_lit[id(instance)]) for instance, _ in copies]
             built = shape_mesh(job, scene, geometry, impostor.shape, far_copies, reflect, double_sided, recorder)
             entries.extend(shape_products(job, impostor.shape, far, built))
-        for index, (instance, _) in enumerate(copies):
-            row = dict(name=mesh_bundle.copy_name(job.object.name if job.object else name, mesh_id, index),
-                       mesh=far if cards_only else mesh_id,
-                       matrix=(instance.linear @ reflect).tolist(), position=instance.position.tolist(),
-                       colour_set=index, owner=job.object.name if job.object else name,
-                       match=shape["rule"]["match"], first=first_name,
-                       source=geometry.src.object_names[int(instance.object_name)])
-            if impostor is not None and not cards_only:
-                row.update(far=far, far_error=impostor.error)
-            rows.append(row)
     return entries, rows
 
 

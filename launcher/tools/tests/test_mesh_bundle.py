@@ -174,6 +174,18 @@ class MeshBundleTests(unittest.TestCase):
         self.assertEqual(mesh_bundle.HEADER.unpack_from(raw)[3], mesh_bundle.HEADER.size + len(copies) * stride)
         self.assertEqual(mesh_bundle.decode_manifest(mesh_bundle.encode_manifest(copies)), copies)
 
+    def test_manifest_errors_identify_copy_and_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, copies = mesh_bundle.decode(bundle_fixture(directory)[0])
+        first, second, *_ = copies
+        for reason, changes in [('duplicate', dict(name=first['name'])),
+                                ('non-finite transform', dict(position=[0., float('inf'), 0.]))]:
+            bad = dict(second | changes, source='second_object')
+            with self.subTest(reason=reason), self.assertRaises(PackError) as error:
+                mesh_bundle.encode_manifest([first, bad])
+            for detail in (reason, bad['name'], bad['source']):
+                self.assertIn(detail, str(error.exception))
+
     def test_manifest_v2_round_trips_with_and_without_far_and_refuses_v1(self):
         with tempfile.TemporaryDirectory() as directory:
             _, copies = mesh_bundle.decode(bundle_fixture(directory)[0])

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from r3d import log
+from r3d import log, mesh_bundle
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.curves.thin_parts import thin_parts_at
 from r3d.geometry import closed_shells, edge_uses, face_normals, grouped_indices, weld_keeping
@@ -267,7 +267,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                            aggregates=aggregates)
 
 
-def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER):
+def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_names=None):
     """Select replacements against the full source, retaining any geometry prepared for fallback decisions."""
     settings = job.settings
     kept, keep, selected = card_emit.card_rules(src, settings, carve=carve, recorder=recorder)
@@ -284,10 +284,13 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER):
     def claim(accepted):
         matches = (shape['rule']['match'] for _, shape, _ in accepted)
         masks = card_decide.matched_triangles(src, matches, units=units)
-        for (group, _, report), mask in zip(accepted, masks, strict=True):
+        for (group, shape, report), mask in zip(accepted, masks, strict=True):
             kind = 'unit card' if group.unit is not None else 'material card'
             label = report.get('group', src.names[group.material])
             plan.ownership.claim(np.flatnonzero(mask), f"{kind} {label}")
+            if copy_names is not None:
+                for copies in group.placed().prototypes().values():
+                    mesh_bundle.prototype_rows(job, src, shape, copies, copy_names=copy_names)
 
     claimed = 0
 

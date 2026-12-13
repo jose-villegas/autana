@@ -45,6 +45,18 @@ class CardGroup:
         """A group with only the copies belonging to the selected source object IDs."""
         return replace(self, copies=tuple(copy for copy in self.copies if int(copy.object_name) in objects))
 
+    def placed(self) -> "CardGroup":
+        """Bundle placements use source object IDs in place of unit indices."""
+        if self.unit is None:
+            return self
+        copies = tuple(replace(copy, object_name=str(self.owner(copy))) for copy in self.copies)
+        return replace(self, copies=copies, units=None)
+
+    def prototypes(self):
+        # MASK1 cards use the same sidedness for every placement.
+        lit = None, None, None, (self.material,)
+        return prototype_groups({'copies': [(copy, lit) for copy in self.copies]}, (self.material,))
+
 
 def see_through_share(src, ids, keep_alpha, seed):
     """The share of surface samples on triangles `ids` that the alpha test cuts: leaves cut tight around each
@@ -300,9 +312,7 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
         if passed:
             if group.unit is None and len(group.copies) > 1:
                 group = group.keeping(report['objects_kept'])
-            # MASK1 cards use the same sidedness for every placement.
-            lit = None, None, shape['tris'], shape['labels']
-            prototypes = len(prototype_groups({'copies': [(copy, lit) for copy in group.copies]}, (group.material,)))
+            prototypes = len(group.prototypes())
         report = dict(report, see_through=group.share, forced=forced, accepted=passed,
                       objects_kept=report.get('objects_kept', []) if passed else [],
                       match=shape['rule']['match'] if passed else None,
