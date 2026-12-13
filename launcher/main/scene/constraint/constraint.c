@@ -133,47 +133,54 @@ weight_at(const scene_constraint_inputs_t* inputs, int field) {
     return mathf_clamp(inputs->weights.values[field], SCENE_CONSTRAINT_WEIGHT_MIN, SCENE_CONSTRAINT_WEIGHT_MAX);
 }
 
+/* Position constraints follow an offset. Aim constraints sum directions from the driven entity. */
 static bool
-weighted_position(const scene_t* scene, const scene_constraint_inputs_t* inputs, int count, vec3f_t offset,
-                  rig_bind_t bind, vec3f_t from, vec3f_t* result) {
-    float weights[SCENE_CONSTRAINT_SOURCES_MAX];
+weighted_position(const scene_t* scene, const scene_constraint_inputs_t* inputs, int count,
+                  const scene_asset_position_constraint_t* position, const vec3f_t* from, vec3f_t* result) {
     float sum = 0.0F;
     for (int i = 0; i < count; i++) {
-        weights[i] = weight_at(inputs, CONSTRAINT_FIRST_SOURCE_FIELD + i);
-        sum += weights[i];
+        sum += weight_at(inputs, CONSTRAINT_FIRST_SOURCE_FIELD + i);
     }
     if (sum == 0.0F) {
         return false;
     }
     *result = vec3f_zero();
     for (int i = 0; i < count; i++) {
-        if (weights[i] > 0.0F) {
+        const float weight = weight_at(inputs, CONSTRAINT_FIRST_SOURCE_FIELD + i);
+        if (weight > 0.0F) {
             const transformf_t target = scene_row_world(scene->root, inputs->targets[i]);
-            const vec3f_t point = vec3f_sub(rig_follow_position(&target, offset, bind), from);
-            *result = vec3f_add(*result, vec3f_scale(point, weights[i] / sum));
+            const vec3f_t point = position != NULL ? rig_follow_position(&target, position->translation_offset,
+                                                                         (rig_bind_t)position->binding_mode)
+                                                   : vec3f_sub(target.position, *from);
+            *result = vec3f_add(*result, vec3f_scale(point, weight / sum));
         }
     }
     return true;
 }
 
-/* Not inlined, so scene_constraint_step's frame stays small under the aim chain. */
-static __attribute__((noinline)) void
+/* Keep the parent transform out of the weighted source walk. */
+static __attribute__((noinline)) bool
+local_position(const scene_t* scene, scene_row_t entity, vec3f_t* target) {
+    const transformf_t frame = scene_row_parent_world(scene->root, entity);
+    if (fabsf(frame.scale.x) >= FLT_MIN && fabsf(frame.scale.y) >= FLT_MIN && fabsf(frame.scale.z) >= FLT_MIN) {
+        *target = transformf_inverse_point(&frame, *target);
+        return true;
+    }
+    return false;
+}
+
+static void
 apply_position(scene_t* scene, const scene_asset_position_constraint_t* row, const scene_position_constraint_t* c) {
     transformf_t* local = &scene->locals[row->entity];
     const float weight = weight_at(&c->inputs, CONSTRAINT_WEIGHT_FIELD);
     vec3f_t next = c->own;
     vec3f_t target;
-    if (weight > 0.0F
-        && weighted_position(scene, &c->inputs, row->source_count, row->translation_offset,
-                             (rig_bind_t)row->binding_mode, vec3f_zero(), &target)) {
-        const transformf_t frame = scene_row_parent_world(scene->root, row->entity);
-        if (fabsf(frame.scale.x) >= FLT_MIN && fabsf(frame.scale.y) >= FLT_MIN && fabsf(frame.scale.z) >= FLT_MIN) {
-            const vec3f_t mapped = transformf_inverse_point(&frame, target);
-            const vec3f_t blended =
-                weight == 1.0F ? mapped : vec3f_add(vec3f_scale(c->own, 1.0F - weight), vec3f_scale(mapped, weight));
-            if (isfinite(blended.x) && isfinite(blended.y) && isfinite(blended.z)) {
-                next = blended;
-            }
+    if (weight > 0.0F && weighted_position(scene, &c->inputs, row->source_count, row, NULL, &target)
+        && local_position(scene, row->entity, &target)) {
+        const vec3f_t blended =
+            weight == 1.0F ? target : vec3f_add(vec3f_scale(c->own, 1.0F - weight), vec3f_scale(target, weight));
+        if (isfinite(blended.x) && isfinite(blended.y) && isfinite(blended.z)) {
+            next = blended;
         }
     }
     if (memcmp(&local->position, &next, sizeof next) != 0) {
@@ -182,14 +189,28 @@ apply_position(scene_t* scene, const scene_asset_position_constraint_t* row, con
     }
 }
 
-static vec3f_t
+/* Keep the full world transforms off the stack during the aim maths. */
+static __attribute__((noinline)) vec3f_t
+world_position(const scene_t* scene, scene_row_t entity) {
+    return scene_row_world(scene->root, entity).position;
+}
+
+static __attribute__((noinline)) quatf_t
+parent_rotation(const scene_t* scene, scene_row_t entity) {
+    return scene_row_parent_world(scene->root, entity).rotation;
+}
+
+static __attribute__((noinline)) vec3f_t
 world_up(const scene_t* scene, const scene_asset_aim_constraint_t* row, vec3f_t from) {
     switch (row->world_up_type) {
         case SCENE_ASSET_WORLD_UP_VECTOR: return row->world_up_vector;
         case SCENE_ASSET_WORLD_UP_OBJECT_UP:
-            return vec3f_sub(scene_row_world(scene->root, row->world_up_object).position, from);
-        case SCENE_ASSET_WORLD_UP_OBJECT_ROTATION_UP:
-            return quatf_rotate(scene_row_world(scene->root, row->world_up_object).rotation, row->world_up_vector);
+        case SCENE_ASSET_WORLD_UP_OBJECT_ROTATION_UP: {
+            const transformf_t object = scene_row_world(scene->root, row->world_up_object);
+            return row->world_up_type == SCENE_ASSET_WORLD_UP_OBJECT_UP
+                       ? vec3f_sub(object.position, from)
+                       : quatf_rotate(object.rotation, row->world_up_vector);
+        }
         default: return vec3f_up();
     }
 }
@@ -206,20 +227,21 @@ aim_world_rotation(const scene_asset_aim_constraint_t* row, const scene_aim_cons
 
 /* A leaf, not inlined: its maths frame never sits under a scene walk. */
 static __attribute__((noinline)) quatf_t
-aimed_rotation(const scene_asset_aim_constraint_t* row, const scene_aim_constraint_t* c, quatf_t frame,
-               vec3f_t direction, vec3f_t up, float weight) {
-    const quatf_t own = quatf_mul(frame, c->own);
-    const quatf_t aimed = aim_world_rotation(row, c, direction, up, own);
+aimed_rotation(const scene_asset_aim_constraint_t* row, const scene_aim_constraint_t* c, const quatf_t* frame,
+               const vec3f_t* direction, const vec3f_t* up, float weight) {
+    const quatf_t own = quatf_mul(*frame, c->own);
+    const quatf_t aimed = aim_world_rotation(row, c, *direction, *up, own);
     const quatf_t offset = quatf_mul(aimed, row->rotation_offset);
-    return quatf_nlerp(c->own, quatf_mul(quatf_conjugate(frame), offset), weight);
+    return quatf_nlerp(c->own, quatf_mul(quatf_conjugate(*frame), offset), weight);
 }
 
-/* Not inlined, so apply_aim stays small under weighted_position's chain; reads the scene, then the leaf. */
+/* Keep the aim vectors off the weighted source walk's stack. */
 static __attribute__((noinline)) quatf_t
 aimed_local(const scene_t* scene, const scene_asset_aim_constraint_t* row, const scene_aim_constraint_t* c,
-            vec3f_t from, vec3f_t direction, float weight) {
-    const quatf_t frame = scene_row_parent_world(scene->root, row->entity).rotation;
-    return aimed_rotation(row, c, frame, direction, world_up(scene, row, from), weight);
+            const vec3f_t* from, const vec3f_t* direction, float weight) {
+    const quatf_t frame = parent_rotation(scene, row->entity);
+    const vec3f_t up = world_up(scene, row, *from);
+    return aimed_rotation(row, c, &frame, direction, &up, weight);
 }
 
 static void
@@ -227,11 +249,11 @@ apply_aim(scene_t* scene, const scene_asset_aim_constraint_t* row, const scene_a
     const float weight = weight_at(&c->inputs, CONSTRAINT_WEIGHT_FIELD);
     quatf_t next = c->own;
     if (weight > 0.0F) {
-        const vec3f_t from = scene_row_world(scene->root, row->entity).position;
+        const vec3f_t from = world_position(scene, row->entity);
         vec3f_t direction;
-        if (weighted_position(scene, &c->inputs, row->source_count, vec3f_zero(), RIG_BIND_WORLD, from, &direction)
+        if (weighted_position(scene, &c->inputs, row->source_count, NULL, &from, &direction)
             && vec3f_dot(direction, direction) > AIM_DISTANCE_SQUARED_MIN) {
-            next = aimed_local(scene, row, c, from, direction, weight);
+            next = aimed_local(scene, row, c, &from, &direction, weight);
         }
     }
     transformf_t* local = &scene->locals[row->entity];

@@ -236,13 +236,14 @@ transformf_t
 scene_row_world(const scene_root_t* root, scene_row_t row) {
     check_placed(root->scene);
     transformf_t world = scene_row_local(root, row);
-    if (row == SCENE_ROW_ROOT) {
-        return world;
+    if (row != SCENE_ROW_ROOT) {
+        do {
+            row = parent_of(root->scene, row);
+            const transformf_t* parent = row == SCENE_ROW_NONE ? &root->local : &root->scene->locals[row];
+            world = transformf_compose(parent, &world);
+        } while (row != SCENE_ROW_NONE);
     }
-    for (scene_row_t e = parent_of(root->scene, row); e != SCENE_ROW_NONE; e = parent_of(root->scene, e)) {
-        world = transformf_compose(&root->scene->locals[e], &world);
-    }
-    return transformf_compose(&root->local, &world);
+    return world;
 }
 
 transformf_t
