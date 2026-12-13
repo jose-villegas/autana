@@ -456,6 +456,7 @@ skeleton_for(const scene_asset_t* asset, scene_row_t entity) {
     return NULL;
 }
 
+/* Not inlined, so open_scene's frame stays small under the director block check. */
 static __attribute__((noinline)) scene_failure_t
 open_animator(scene_t* scene, const scene_asset_animator_t* row) {
     if (row->clip_count > ANIM_LAYER_CLIP_NONE) {
@@ -488,6 +489,7 @@ open_animator(scene_t* scene, const scene_asset_animator_t* row) {
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
 
+/* Not inlined, so open_scene's frame stays small under the director block check. */
 static __attribute__((noinline)) scene_failure_t
 open_skins(scene_t* scene) {
     for (int i = 0; i < scene->asset.skinned_renderer_count; i++) {
@@ -505,6 +507,7 @@ open_skins(scene_t* scene) {
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
 
+/* Not inlined, so open_scene's frame stays small under the director block check. */
 static __attribute__((noinline)) scene_failure_t
 open_probes(scene_t* scene, const asset_pack_t* pack) {
     if (strlen(scene->root->id) + sizeof SH_PROBES_NAME_SUFFIX > ASSET_NAME_MAX) {

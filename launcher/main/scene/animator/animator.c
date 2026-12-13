@@ -444,6 +444,7 @@ animator_seek(entity_t entity, animator_slot_t slot, uint32_t t_ms) {
     scene_draw_camera_cut(scene, row);
     anim_playhead_seek(&selected->playhead, &a->layer.clips[selected->clip], t_ms);
     a->dirty = true;
+    scene_drivers_settle_pending(scene);
     scene_animation_repose(scene, 0);
     return true;
 }

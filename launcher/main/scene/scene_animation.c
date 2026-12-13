@@ -274,7 +274,11 @@ scene_field_claim(scene_claims_t* claims, scene_row_t entity, scene_field_mask_t
 
 static bool
 range_fits(int range, float value) {
-    return range == SCENE_RANGE_LENS ? lens_value_fits(value) : scene_constraint_weight_fits(value);
+    switch (range) {
+        case SCENE_RANGE_LENS: return lens_value_fits(value);
+        case SCENE_RANGE_WEIGHT: return scene_constraint_weight_fits(value);
+        default: assert(false); return true;
+    }
 }
 
 static bool
@@ -544,6 +548,13 @@ scene_drivers_settle(scene_t* scene, bool applied) {
     scene_hinge_step(scene, applied);
     for (int row = 0; row < scene->asset.entity_count; row++) {
         scene->flags[row] &= (uint8_t)~SCENE_FLAG_PENDING_PLACEMENT;
+    }
+}
+
+void
+scene_drivers_settle_pending(scene_t* scene) {
+    if (scene->settle_pending) {
+        scene_drivers_settle(scene, false);
     }
 }
 

@@ -98,6 +98,9 @@ The director system steps each director in SCNE row order before repose.
 Every director applies time zero at load, then plays according to its own
 clock and wrap mode. A seek applies the addressed frame immediately.
 
+Constraints and hinges place their entities on the scene's first step or seek,
+not inside the load, so a driven scene's world transforms are placed from then.
+
 Seeks and loop wraps mark a cut when the director drives the active camera.
 Bindings stay within the loaded scene. The
 [director API](Scene-Components.md#what-an-app-calls) takes the director's entity.

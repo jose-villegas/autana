@@ -487,7 +487,10 @@ scene_failure_t scene_constraint_claim(scene_claims_t* claims);
 void scene_constraint_open(scene_t* scene);
 void scene_constraint_step(scene_t* scene, bool applied);
 bool scene_constraint_cut(scene_t* scene, const scene_director_t* director);
+/* Steps constraints and hinges, and consumes a fresh load's pending settle. */
 void scene_drivers_settle(scene_t* scene, bool applied);
+/* A mutator that reposes without stepping the drivers calls this first, so a fresh load is placed. */
+void scene_drivers_settle_pending(scene_t* scene);
 scene_failure_t scene_hinge_claim(scene_claims_t* claims);
 scene_failure_t scene_hinge_conflict(const scene_asset_t* asset, scene_row_t owner);
 void scene_hinge_open(scene_t* scene);

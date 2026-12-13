@@ -2224,6 +2224,22 @@ test_hinge_holds_default_angle(void) {
     }
 }
 
+/* A seek on a fresh load places the driven scene, as its first step would. */
+static void
+test_animator_seek_settles_a_fresh_load(void) {
+    test_pack_t writer;
+    uint8_t* entry = fixture(&writer, 0, 0, 0, 1, false, CAMERA_NAME, POSITION, DURATION);
+    const float angle = 0.5F;
+    test_pack_put_floats(part_row(entry, SCENE_ASSET_HINGES) + SCENE_ASSET_HINGE_AT_ANGLE, &angle, 1);
+    asset_pack_t pack;
+    open_pack(&writer, &pack);
+    const entity_t root = load(&pack);
+    TEST_ASSERT_TRUE(animator_seek(entity_find(root, name_hash("red")), ANIMATOR_CURRENT, 0));
+    const quatf_t expected = quatf_from_axis_angle(vec3f_unit_z(), angle);
+    const quatf_t actual = columns(root)->locals[CAMERA].rotation;
+    TEST_ASSERT_EQUAL_MEMORY(&expected, &actual, sizeof actual);
+}
+
 static void
 test_hinge_seek_equals_play(void) {
     enum { WING = ANCHOR + 1, FLAP_TRACKS = 3, FLAP_VALUE_BYTES = KEYS * sizeof(float), FLAP_SAMPLE = DURATION / 2 };
@@ -3853,6 +3869,7 @@ suite_scene_director(void) {
     RUN_TEST(test_director_refuses_duplicate_tracks);
     RUN_TEST(test_scene_writers_refuse_bad_lens_keys);
     RUN_TEST(test_hinge_holds_default_angle);
+    RUN_TEST(test_animator_seek_settles_a_fresh_load);
     RUN_TEST(test_hinge_seek_equals_play);
     RUN_TEST(test_hinge_refuses_transform_writers);
     RUN_TEST(test_enabled_seek_equals_play);
