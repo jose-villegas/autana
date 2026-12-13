@@ -118,7 +118,8 @@ typedef struct {
     int composed_rect_count;
     bool fixed_drawn;  /* the last drawn frame took the fixed path: no policy, or a held camera's */
     bool still_judged; /* this frame is a held camera's over a kept picture of its size: its cost is judged */
-    bool still_over;   /* a judged frame cost more than the budget: the policy draws until the view changes */
+    bool still_over;   /* a judged frame cost more than the budget: the policy sizes frames until the view changes */
+    bool handed_back;  /* this frame is a held camera's at the policy's step: partial, settled and priced */
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     /* Whether the last frame's debug view drew a second view, and from where. */
     bool observed;

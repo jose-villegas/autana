@@ -786,6 +786,67 @@ test_dynamic_resolution_settles_at_the_top_without_pricing_refinement(void) {
     TEST_ASSERT_EQUAL_INT(0, over.settle_us);
     TEST_ASSERT_TRUE(c->still_over);
 }
+
+/* Frames a held view handed back to dynamic resolution has to reach the top
+ * step and settle in, and the fake clock's step between two of them. */
+#define HANDED_BACK_FRAMES (HOLD + RENDER_SETTLE_BANDS)
+#define HANDED_BACK_TICK   1
+
+/* Context [0] alone draws and composes frame `i` at fake time `now_us`, the
+ * card idling: slid to one side or the other. */
+static render_context_frame_t
+idle_frame(raster_rig_t* r, int i, int64_t now_us) {
+    const box3f_t changed = slide(r, i);
+    clock_fake_set(now_us);
+    render_context_set_changed(&f->c[0], &changed, 1);
+    TEST_ASSERT_TRUE(render_context_draw(&f->c[0], r->instance, RASTER_RIG_QUADS, &f->view, 0));
+    (void)render_context_compose(&f->c[0], f->picture[0], NULL, NULL);
+    return render_context_frame(&f->c[0]);
+}
+
+/* A held frame over the budget hands the view back to the policy. With the
+ * card idling on, the policy's cheap frames take it back to the top step,
+ * and every band the card leaves quiet refines, under either policy. */
+static void
+test_a_held_view_handed_back_reaches_the_top_and_settles(void) {
+    static const resolution_step_t steps[] = {{W, H}, {W / 2, H / 2}};
+    static const resolution_model_t free_model = {0}; /* every step fits */
+    for (int predicted = 0; predicted <= 1; predicted++) {
+        raster_rig_t* r = fixture(RENDER_SETTLE_FRAME_US_MAX, false, false);
+        resolution_config_t config = resolution_config(steps, 2, 2, RENDER_SETTLE_FRAME_US_MAX);
+        config.up_hold_us = HANDED_BACK_TICK; /* the predictor steps finer once the next step has fitted at all */
+        render_context_t* c = &f->c[0];
+        render_context_set_dynamic_resolution(c, &config, predicted ? &free_model : NULL, 1);
+        int64_t now_us = HANDED_BACK_TICK;
+        TEST_ASSERT_EQUAL_INT(W / 2, idle_frame(r, 0, now_us).width);
+        now_us += HANDED_BACK_TICK;
+        TEST_ASSERT_EQUAL_INT(W, idle_frame(r, 1, now_us).width); /* held: the top */
+        now_us += HANDED_BACK_TICK;
+        const int64_t over_us = now_us + config.budget_us + 1;
+        /* Presentation, live draw, then compose. */
+        const int64_t over_budget[] = {now_us, now_us, over_us, over_us, over_us};
+        const box3f_t changed = slide(r, 2);
+        clock_fake_script(over_budget, sizeof over_budget / sizeof over_budget[0]);
+        render_context_set_changed(c, &changed, 1);
+        TEST_ASSERT_TRUE(render_context_draw(c, r->instance, RASTER_RIG_QUADS, &f->view, 0));
+        (void)render_context_compose(c, f->picture[0], NULL, NULL);
+        TEST_ASSERT_TRUE(c->still_over);
+        now_us = over_us;
+        for (int i = 0; i < HANDED_BACK_FRAMES; i++) {
+            now_us += HANDED_BACK_TICK;
+            (void)idle_frame(r, i + 1, now_us);
+        }
+        TEST_ASSERT_TRUE(c->still_over); /* still the policy's */
+        TEST_ASSERT_EQUAL_INT(W, c->raster.width);
+        TEST_ASSERT_EQUAL_INT(0, render_settle_next(&c->settle, H, f->settings.settle).end);
+        int refined = 0;
+        for (int b = 0; b < RENDER_SETTLE_BANDS; b++) {
+            refined += c->settle.refined[b];
+        }
+        TEST_ASSERT_GREATER_THAN_INT(0, refined);
+        cleanup();
+    }
+}
 #endif
 
 void
@@ -811,6 +872,7 @@ run_render_settle_suite(void) {
     RUN_TEST(test_curves_settle_once_through_a_run_its_end_and_a_wrap);
 #ifndef ESP_PLATFORM
     RUN_TEST(test_dynamic_resolution_settles_at_the_top_without_pricing_refinement);
+    RUN_TEST(test_a_held_view_handed_back_reaches_the_top_and_settles);
 #endif
 }
 

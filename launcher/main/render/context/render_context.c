@@ -430,13 +430,13 @@ generation_pays(const render_context_t* c) {
 }
 
 /* Whether this frame is drawn as a held one: a view partial redraw holds
- * (render_partial_still()) and, under dynamic resolution, not handed back to
- * the policy (still_over). Such a frame is never generated. Before
- * aim_raster() it reads the raster as the last frame left it; a stale match
- * only draws a frame that could have been warped. */
+ * (render_partial_still()), at the top step under dynamic resolution or, once
+ * handed back (still_over), at the policy's. Such a frame is never generated.
+ * Before aim_raster() it reads the raster as the last frame left it; a stale
+ * match only draws a frame that could have been warped. */
 static bool
 drawn_held(const render_context_t* c, const render_view_t* view) {
-    return render_partial_still(&c->partial, &c->raster, view) && (c->policy == RENDER_FIXED || !c->still_over);
+    return render_partial_still(&c->partial, &c->raster, view);
 }
 
 /* Whether this frame can be warped from the kept one: generation on, a drawn
@@ -527,10 +527,11 @@ draw_partial(render_context_t* c, const render_view_t* view) {
         c->frame.unchanged = !census_changed(c, view);
         return !c->frame.unchanged;
     }
-    const bool every_row = rows.first == 0 && rows.end == r->height;
+    /* Rects narrower than the picture keep its other columns, even across every row. */
+    const bool every_row = rect_count == 0;
     r->first_row = every_row ? 0 : rows.first;
     r->end_row = every_row ? 0 : rows.end;
-    r->rect_count = every_row ? 0 : rect_count;
+    r->rect_count = rect_count;
     c->frame.stats = raster_draw(r, view);
     if (raster_drew_every_row(r)) {
         r->first_row = 0;
@@ -553,6 +554,7 @@ begin_draw(render_context_t* c) {
     }
     c->frame.predicted_us = 0;
     c->still_judged = false;
+    c->handed_back = false;
 }
 
 /* Aims the raster at this frame's instances, size and destination. */
@@ -590,15 +592,16 @@ aim_raster(render_context_t* c, const r3d_instance_t* instances, int count, cons
 }
 
 /* Under dynamic resolution a held camera draws as partial redraw does, at
- * the top step, until one such frame costs more than the budget; then the
- * policy draws until the view changes. True when this frame takes that path. */
+ * the top step, until one such frame costs more than the budget; then at the
+ * policy's step (aim_handed_back()) until the view changes. True when this
+ * frame takes the top-step path. */
 static bool
 aim_still(render_context_t* c, const render_view_t* view, bool held) {
     raster_t* r = &c->raster;
     if (!render_partial_same_view(&c->partial, view)) {
         c->still_over = false;
     }
-    if (c->policy == RENDER_FIXED || !held) {
+    if (c->policy == RENDER_FIXED || !held || c->still_over) {
         return false;
     }
     const resolution_step_t top = c->ladder.steps[c->ladder.top];
@@ -607,6 +610,30 @@ aim_still(render_context_t* c, const render_view_t* view, bool held) {
     c->still_judged = r->width == c->partial.width && r->height == c->partial.height;
     c->chose_at_us = 0; /* the hold is not time the predictor's choice settled in */
     return true;
+}
+
+/* The predictor's step for a frame of `triangles` at `now_us`, the raster sized to it. */
+static void
+choose_predicted(render_context_t* c, int triangles, int64_t now_us) {
+    raster_t* r = &c->raster;
+    const int32_t elapsed_us = c->chose_at_us == 0 ? 0 : (int32_t)(now_us - c->chose_at_us);
+    c->chose_at_us = now_us;
+    const int chosen = resolution_predict_choose(&c->predict, &c->ladder, triangles, elapsed_us);
+    c->frame.predicted_us = (int32_t)c->predict.chosen_us;
+    r->width = c->ladder.steps[chosen].width;
+    r->height = raster_present_size(c->ladder.steps[chosen], r->present).height;
+}
+
+/* A held camera handed back to the policy draws at the policy's step: the
+ * predictor chooses it from the last frame's triangles, as a held frame takes
+ * no census. True when this frame takes that path. */
+static bool
+aim_handed_back(render_context_t* c, bool held) {
+    c->handed_back = held && c->policy != RENDER_FIXED && c->still_over;
+    if (c->handed_back && c->policy == RENDER_PREDICTED) {
+        choose_predicted(c, c->frame.stats.triangles, timing_now_us());
+    }
+    return c->handed_back;
 }
 
 /* The draw the resolution policy times, choosing the size first when it predicts. */
@@ -619,12 +646,7 @@ draw_timed(render_context_t* c, const render_view_t* view) {
     if (c->policy == RENDER_PREDICTED) {
         /* Culled once: the census prices the frame and the draw reuses its list. */
         c->frame.stats = raster_census(r, view);
-        const int32_t elapsed_us = c->chose_at_us == 0 ? 0 : (int32_t)(began_us - c->chose_at_us);
-        c->chose_at_us = began_us;
-        const int chosen = resolution_predict_choose(&c->predict, &c->ladder, c->frame.stats.triangles, elapsed_us);
-        c->frame.predicted_us = (int32_t)c->predict.chosen_us;
-        r->width = c->ladder.steps[chosen].width;
-        r->height = raster_present_size(c->ladder.steps[chosen], r->present).height;
+        choose_predicted(c, c->frame.stats.triangles, began_us);
         c->frame.width = r->width;
         c->frame.height = r->height;
         c->frame.stats.segments_dropped = raster_draw_culled(r, view);
@@ -765,6 +787,7 @@ render_context_draw(render_context_t* c, const r3d_instance_t* instances, int co
     aim_raster(c, instances, count, view, clear);
     const bool held = drawn_held(c, view);
     const bool still = aim_still(c, view, held);
+    const bool handed_back = aim_handed_back(c, held);
     if (!fit_scratch(c)) {
         return false;
     }
@@ -776,11 +799,12 @@ render_context_draw(render_context_t* c, const r3d_instance_t* instances, int co
     r->rect_count = 0;
     /* Generation times its drawn frames, but a held view is not generated. */
     const bool fixed = c->policy == RENDER_FIXED && (!c->generating || held);
-    c->fixed_drawn = fixed || still;
+    c->fixed_drawn = fixed || still || handed_back;
     if (c->fixed_drawn) {
         if (!draw_fixed_and_settle(c, view, held)) {
             return true;
         }
+        c->priced = handed_back;
     } else {
         draw_timed(c, view);
         r->pick_round++;
@@ -853,8 +877,19 @@ judged_upscale_us(const render_context_t* c) {
     return (int32_t)((int64_t)c->frame.upscale_us * mathi_min(c->settle_live_rows, composed) / composed);
 }
 
+/* What a frame the policy drew cost, taught to it. */
+static void
+price(render_context_t* c, int32_t cost_us) {
+    if (c->policy == RENDER_STEPPED) {
+        (void)resolution_control_update(&c->control, &c->ladder, cost_us);
+    } else if (c->policy == RENDER_PREDICTED) {
+        resolution_predict_measured(&c->predict, &c->ladder, c->frame.stats.triangles, cost_us);
+    }
+}
+
 /* A fixed-path frame's compose: only the rows it drew. A judged held frame
- * over the budget hands the held camera back to the policy. */
+ * over the budget hands the held camera back to the policy; a handed-back
+ * one's live cost is the policy's, its settled rows' not. */
 static void
 compose_fixed(render_context_t* c, uint16_t* destination, uint8_t* seams, resolution_step_t size) {
     compose_rows(c, size);
@@ -865,6 +900,9 @@ compose_fixed(render_context_t* c, uint16_t* destination, uint8_t* seams, resolu
     c->frame.upscale_us = (int32_t)(timing_now_us() - began_us);
     if (c->still_judged) {
         c->still_over = c->frame.draw_us + judged_upscale_us(c) > c->ladder.budget_us;
+    }
+    if (c->handed_back && !c->frame.unchanged) {
+        price(c, c->frame.draw_us + judged_upscale_us(c));
     }
 }
 
@@ -910,11 +948,7 @@ render_context_compose(render_context_t* c, uint16_t* destination, uint16_t* hal
         return expanded;
     }
     const int32_t cost_us = c->frame.draw_us + c->frame.upscale_us;
-    if (c->policy == RENDER_STEPPED) {
-        (void)resolution_control_update(&c->control, &c->ladder, cost_us);
-    } else if (c->policy == RENDER_PREDICTED) {
-        resolution_predict_measured(&c->predict, &c->ladder, c->frame.stats.triangles, cost_us);
-    }
+    price(c, cost_us);
     c->drawn_us = cost_us; /* after pricing: this frame was drawn as the last one decided */
     return expanded;
 }

@@ -41,7 +41,7 @@ and where it is now. A negative count means anything may have changed.
 | A debug view | it painted its own colours over the picture |
 | The last frame was generated | its picture was warped, not drawn; a held view is never generated ([Frame-Generation.md](Frame-Generation.md#when-it-pays)) |
 | The first held frame under dynamic resolution, at a step below the top | it is drawn at the top step ([Dynamic-Resolution.md](Dynamic-Resolution.md#a-held-camera)) |
-| Dynamic resolution after a held frame over budget, until the view changes | the policy chooses each frame's size again |
+| A held view handed back to dynamic resolution, at a step the policy just changed | the kept picture is of another size |
 | More than `RENDER_PARTIAL_CHANGES_MAX` boxes, or a negative count | the changes are not known |
 | A box corner at or behind the near plane | its tiles cannot be bounded |
 | The draw refitted its depth scale | kept rows hold depth at the old scale |

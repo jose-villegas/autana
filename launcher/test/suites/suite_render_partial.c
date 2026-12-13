@@ -4,8 +4,9 @@
  * the card moves, holds, or the camera moves, and the two pictures and
  * composed destinations stay identical while the partial one recomposes
  * fewer rows. Under dynamic resolution a still camera redraws only the
- * changed rows at the top size, unpriced, until such a frame costs more than
- * the budget. Every mesh is built inside the test.
+ * changed tiles at the top size, unpriced, until such a frame costs more than
+ * the budget; then at the policy's step, priced. Every mesh is built inside
+ * the test.
  */
 
 #include <stdbool.h>
@@ -402,8 +403,6 @@ open_over_budget(bool generating) {
     return r;
 }
 
-/* A partial frame at the top that costs more than the budget hands the still
- * camera back to dynamic resolution: the next frame is the controller's. */
 /* Keep the camera fixture off the draw chain. */
 static __attribute__((noinline)) const render_view_t*
 shifted_dynres_view(void) {
@@ -414,6 +413,9 @@ shifted_dynres_view(void) {
     return view;
 }
 
+/* A partial frame at the top that costs more than the budget hands the still
+ * camera back to dynamic resolution: the frames are the controller's, priced,
+ * the first whole at its step and the rest only the card's tiles. */
 static void
 test_dynres_still_view_over_budget_returns_to_the_controller(void) {
     raster_rig_t* r = open_over_budget(false);
@@ -424,7 +426,10 @@ test_dynres_still_view_over_budget_returns_to_the_controller(void) {
     TEST_ASSERT_EQUAL_INT(H, rows(f));
     for (int i = 0; i < DYNRES_HANDED_BACK; i++) {
         changed = slide_card(r, (float)(i % 2 + 1) * 6.0F);
-        TEST_ASSERT_EQUAL_INT(W / 2, dynres_frame(r, view, &changed, 1)->width); /* held, still the policy's */
+        f = dynres_frame(r, view, &changed, 1);
+        TEST_ASSERT_EQUAL_INT(W / 2, f->width);                              /* held, still the policy's */
+        TEST_ASSERT_GREATER_THAN_INT(0, pair->context[0].raster.rect_count); /* only the card's tiles */
+        TEST_ASSERT_TRUE(pair->context[0].priced);
     }
     const render_view_t* next = shifted_dynres_view();
     TEST_ASSERT_EQUAL_INT(W / 2, dynres_frame(r, next, NULL, -1)->width); /* a new view: the policy's */
@@ -518,25 +523,22 @@ test_generation_under_dynres_draws_a_held_view_partially_at_the_top(void) {
     }
 }
 
-/* A held view over budget is handed back to the policy with generation on
- * as without it: its frames are generated again, and the drawn ones are the
- * policy's, every row at its step, until the view changes; a generated
- * frame, which forgets the kept picture, does not end the hand-back. */
+/* A held view handed back to the policy with generation on is drawn, not
+ * warped: after the first frame at the policy's step, only the card's tiles,
+ * the picture a whole redraw gives. */
 static void
-test_generation_resumes_on_a_held_view_handed_back(void) {
+test_a_held_view_handed_back_is_drawn_partially(void) {
     raster_rig_t* r = open_over_budget(true);
     const render_view_t* view = &r->view;
-    int generated = 0;
     for (int i = 0; i < GENERATING_HELD_FRAMES; i++) {
         const box3f_t changed = slide_card(r, (float)(i % 2 + 1) * 6.0F);
         const render_context_frame_t f = *dynres_frame(r, view, &changed, 1);
-        generated += f.generated;
-        if (!f.generated) { /* a generated frame reports the drawn one's size */
-            TEST_ASSERT_EQUAL_INT(W / 2, f.width);
-            TEST_ASSERT_EQUAL_INT(H, rows(&f));
+        TEST_ASSERT_FALSE(f.generated);
+        TEST_ASSERT_EQUAL_INT(W / 2, f.width);
+        if (i > 0) {
+            TEST_ASSERT_GREATER_THAN_INT(0, pair->context[0].raster.rect_count);
         }
     }
-    TEST_ASSERT_GREATER_THAN_INT(0, generated);
 }
 
 void
@@ -553,7 +555,7 @@ run_render_partial_suite(void) {
     RUN_TEST(test_dynres_hold_does_not_count_toward_a_finer_step);
     RUN_TEST(test_generation_draws_a_held_view_partially);
     RUN_TEST(test_generation_under_dynres_draws_a_held_view_partially_at_the_top);
-    RUN_TEST(test_generation_resumes_on_a_held_view_handed_back);
+    RUN_TEST(test_a_held_view_handed_back_is_drawn_partially);
 }
 
 SUITE_REGISTER(run_render_partial_suite);
