@@ -20,10 +20,12 @@
 #define FRAMEGEN_STAGE_FILL_NAME "framegen.fill"
 
 /* The warp's own picture at the raster's size, in PSRAM: the warped colour,
- * and the depth its splats test, R3D_DEPTH_EMPTY where nothing landed. */
+ * and the depth its splats test, R3D_DEPTH_EMPTY where nothing landed; and
+ * the fill's own rows, on chip. */
 typedef struct {
     uint16_t* colour;
     uint16_t* depth;
+    uint16_t* fill_rows;
     int width, height;
 } framegen_target_t;
 
@@ -39,6 +41,7 @@ void framegen_warp(const raster_t* raster, const render_view_t* drawn, const ren
                    framegen_target_t* out);
 
 /* Completes the generated frame in `target`, so its picture composes as a
- * drawn frame does: the drawn frame's pixel where nothing landed. `raster`
- * keeps the drawn frame. Returns the pixels nothing landed on. */
+ * drawn frame does: a one-pixel crack between two landed pixels takes the
+ * one after it, and any other hole the drawn frame's pixel. `raster` keeps
+ * the drawn frame. Returns the pixels the drawn frame filled. */
 int framegen_fill(const raster_t* raster, const framegen_target_t* target);
