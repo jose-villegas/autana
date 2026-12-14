@@ -1564,16 +1564,17 @@ def button(args):
     return code
 
 
-def docs(args):
+def docs_search_module():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs"))
-    import docs_search
-    return docs_search.main(args, root=resolve_project(), prog="autana docs")
+    return importlib.import_module("docs_search")
+
+
+def docs(args):
+    return docs_search_module().main(args, root=resolve_project(), prog="autana docs")
 
 
 def docs_arguments():
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs"))
-    import docs_search
-    return docs_search.arguments("autana docs")
+    return docs_search_module().arguments("autana docs")
 
 
 def apps(args):
@@ -2032,7 +2033,7 @@ COMMAND_GROUPS = (
             ("coredump --core FILE [--elf PATH]", "decode a saved dump; no board"),
             ("coredump --erase", "clear the dump so the next crash's is told apart; resets the board"),)),
         one("mic", mic, ("record <ms> -o PATH", "record microphone PCM and codec state"), "mic record <ms> [--settle ms] [--at offset reg value | --at offset tone hz duration_ms gain]... -o take.wav [--json]",
-            "record microphone PCM and codec state; --at offsets are ms from take start; negative offsets fall in settling", arguments=mic_arguments),
+            "record microphone PCM and codec state", arguments=mic_arguments),
         one("codec", codec, ("<reg> [value]", "read or write one codec register"), "codec <reg> [value]",
             "development builds: read, or write then read back, one codec register (hex or decimal)"),
         Command("screenshot", screenshot, ("[-o PATH]", "the panel as a PNG plus a JSON state snapshot"), (
@@ -2101,9 +2102,9 @@ COMMAND_GROUPS = (
     ("docs", "Docs", (
         Command("docs", docs, ("[--ask] <question...>", "search the docs; --ask for a short answer from the local chat model"), (
             ("docs <question...>", "the three best sections, excerpted with their path:line, then five more to read on"),
-            ("docs --section <path:line>", "one section whole, or path#heading words; --deep adds subsections"),
-            ("docs --outline <path>", "a document's headings, with lines and sizes"),
-            ("docs --ask <question...>", "a short answer from the local chat model")), docs_arguments),
+            ("docs --section <path:line> [--deep]", "one section; see the options below"),
+            ("docs --outline <path>", "a document's headings"),
+            ("docs --ask <question...>", "the local chat model's answer")), docs_arguments),
     )),
 )
 
