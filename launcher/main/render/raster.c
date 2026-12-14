@@ -453,11 +453,10 @@ draw_slice(void* ctx) {
     target->hidden = hidden->report != NULL ? hidden : NULL;
 #endif
     /* Each of the draw's rects in the slice's rows, or none: every column of them. */
-    const recti_t every = {0, s->first, s->raster->width, s->count};
-    const recti_t* rects = work->rect_count == 0 ? &every : work->rects;
-    const int count = work->rect_count == 0 ? 1 : work->rect_count;
-    for (int i = 0; i < count; i++) {
-        if (aim_region(target, &b->picture, s->first, s->first + s->count, rects[i])) {
+    for (int i = 0; i < mathi_max(work->rect_count, 1); i++) {
+        const recti_t rect =
+            work->rect_count == 0 ? (recti_t){0, s->first, s->raster->width, s->count} : work->rects[i];
+        if (aim_region(target, &b->picture, s->first, s->first + s->count, rect)) {
             draw_region(s, target);
         }
     }
