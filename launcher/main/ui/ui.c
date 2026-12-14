@@ -782,6 +782,8 @@ typedef struct {
     uint16_t bin_at;    /* its entry in the bin, while this frame's */
 } ui_band_shown_t;
 
+_Static_assert(UI_BAND_BIN_MAX <= UINT16_MAX, "bin_at holds a bin index");
+
 /* The kept characters of a frame's monospace texts; past it, a changed text marks its whole rect. */
 #define UI_BAND_TEXT_MAX    1024
 #define UI_BAND_TEXT_UNKEPT UINT16_MAX
