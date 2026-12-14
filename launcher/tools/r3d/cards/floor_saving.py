@@ -1,6 +1,6 @@
 """Drawn floor triangles a card frees from the geometry it replaces."""
 
-from r3d.objects.allocate import FLOOR_SHARE, FLOOR_SHARES, Piece, drawn_floor
+from r3d.objects.allocate import FLOOR_SHARE, Piece, drawn_floor
 
 
 def floor_saving(whole: Piece, rest: Piece | None, share: float) -> int:
@@ -14,16 +14,19 @@ def floor_saving(whole: Piece, rest: Piece | None, share: float) -> int:
 def settle_cards(choose, allocate):
     """Return the choice from choose(share) and the SharedError from allocate(choice).
 
-    Reprice at each new allocation share. The allocator draws from the finite FLOOR_SHARES grid, so a share
-    must repeat. A stable share repeats immediately. On a cycle keep the first pair priced at the repeated share.
+    Choices must support comparison with ==. Reprice at each new share and allocate again only if the choice
+    changes. Shares come from the finite FLOOR_SHARES grid. On a repeat, return the first pair priced there.
     """
     share = FLOOR_SHARE
     results = {}
-    for _ in FLOOR_SHARES:
-        choice = choose(share)
+    choice = choose(share)
+    while True:
         allocation = allocate(choice)
         results[share] = choice, allocation
         share = allocation.floor_share
         if share in results:
-            break
-    return results[share]
+            return results[share]
+        repriced = choose(share)
+        if repriced == choice:
+            return choice, allocation
+        choice = repriced

@@ -4,6 +4,7 @@ import math
 import pathlib
 import sys
 import unittest
+from unittest.mock import Mock, call
 
 import numpy as np
 
@@ -70,6 +71,15 @@ class FloorSavingTest(unittest.TestCase):
         result = SharedError(0.0, {})
         self.assertEqual(settle_cards(calls.append, lambda choice: result), (None, result))
         self.assertEqual(calls, [FLOOR_SHARE])
+
+    def test_changed_share_with_equal_choices_allocates_once(self):
+        choose = Mock(side_effect=[[], []])
+        result = SharedError(0.0, {}, MAX_FLOOR_SHARE)
+        budget = Mock(return_value=result)
+
+        self.assertEqual(settle_cards(choose, budget), ([], result))
+        self.assertEqual(choose.call_args_list, [call(FLOOR_SHARE), call(MAX_FLOOR_SHARE)])
+        budget.assert_called_once_with([])
 
     def test_repeated_share_keeps_its_first_choice_and_allocation(self):
         shares = iter((MAX_FLOOR_SHARE, FLOOR_SHARE))
