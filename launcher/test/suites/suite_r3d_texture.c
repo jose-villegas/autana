@@ -2868,6 +2868,7 @@ test_a_mesh_cuts_when_its_luvs_names_a_mask1_material(void) {
 typedef struct {
     r3d_lit_mesh_t mesh;
     r3d_mesh_texturing_t* texturing;
+    r3d_texture_t* material; /* the texturing's one */
     const r3d_texture_tints_t* tints;
 } tint_case_t;
 
@@ -2906,6 +2907,7 @@ tint_case_open(tint_case_t* c, const uint8_t (*colours)[3], int count) {
                                            .triangle_code = codes,
                                            .materials = material,
                                            .material_count = 1};
+    c->material = material;
     c->tints = NULL;
 }
 
@@ -3020,6 +3022,17 @@ test_a_mesh_without_vertex_colours_takes_no_tints(void) {
     TEST_ASSERT_EQUAL_size_t(0, r3d_texture_tints_scratch_bytes(c.texturing, &c.mesh));
 }
 
+/* A mesh whose materials have no palette to light takes no scratch. */
+static void
+test_a_mesh_without_an_index4_palette_takes_no_scratch(void) {
+    const uint8_t colours[1][3] = {{200, 40, 40}};
+    tint_case_t c;
+    tint_case_open(&c, colours, 1);
+    TEST_ASSERT_NOT_EQUAL(0, r3d_texture_tints_scratch_bytes(c.texturing, &c.mesh));
+    c.material->palette = NULL;
+    TEST_ASSERT_EQUAL_size_t(0, r3d_texture_tints_scratch_bytes(c.texturing, &c.mesh));
+}
+
 void
 run_r3d_texture_suite(void) {
     RUN_TEST(test_textured_covers_what_plain_covers);
@@ -3117,6 +3130,7 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_a_material_takes_at_most_its_tints);
     RUN_TEST(test_a_dark_triangle_keeps_its_material);
     RUN_TEST(test_a_mesh_without_vertex_colours_takes_no_tints);
+    RUN_TEST(test_a_mesh_without_an_index4_palette_takes_no_scratch);
 }
 
 SUITE_REGISTER(run_r3d_texture_suite);

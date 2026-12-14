@@ -283,10 +283,15 @@ make_tints(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, const grou
 size_t
 r3d_texture_tints_scratch_bytes(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh) {
     const int materials = t->material_count;
-    if (mesh->colors == NULL || materials == 0 || materials > (UINT16_MAX / R3D_TEXTURE_TINTS) - 1) {
+    if (mesh->colors == NULL || materials > (UINT16_MAX / R3D_TEXTURE_TINTS) - 1) {
         return 0;
     }
-    return scratch_bytes(materials, materials * R3D_TEXTURE_TINTS);
+    for (int m = 0; m < materials; m++) {
+        if (tints_material(t, m)) {
+            return scratch_bytes(materials, materials * R3D_TEXTURE_TINTS);
+        }
+    }
+    return 0;
 }
 
 size_t

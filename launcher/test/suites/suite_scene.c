@@ -9574,6 +9574,32 @@ test_a_textured_quad_keeps_its_lights_hue_over_a_grey_tint(void) {
     TEST_ASSERT_GREATER_THAN(0, lit);
 }
 
+/* Out of memory for its tints, textures still turn on and the quad draws
+ * its material: each allocation the textures take fails in turn, and the
+ * first that leaves the textures on without tints draws the pattern. */
+static void
+test_textures_without_memory_for_tints_draw_the_material(void) {
+    enum { ALLOCATION_LIMIT = 8 };
+
+    entity_t red;
+    show_textured_pair(&red);
+    bool untinted = false;
+    for (int allocation = 0; allocation < ALLOCATION_LIMIT && !untinted; allocation++) {
+        scene_fail_allocation_after = allocation;
+        const bool on = renderer_set_textured(red, true, NULL);
+        scene_fail_allocation_after = -1;
+        untinted = on && renderer_mesh(red)->tints == NULL;
+        if (untinted) {
+            render_textured_pair();
+            TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+        }
+        TEST_ASSERT_TRUE(renderer_set_textured(red, false, NULL));
+    }
+    TEST_ASSERT_TRUE(untinted);
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    TEST_ASSERT_NOT_NULL(renderer_mesh(red)->tints);
+}
+
 /* A renderer whose pack mesh has an LUVS sibling has textures before any is
  * opened and after; one without, and an entity with no renderer, have none. */
 static void
@@ -9922,6 +9948,7 @@ run_scene_suite(void) {
     const memory_take_fn lender = scene_set_take(NULL);
     RUN_TEST(test_textures_draw_the_quad_other_than_plain);
     RUN_TEST(test_a_textured_quad_keeps_its_lights_hue_over_a_grey_tint);
+    RUN_TEST(test_textures_without_memory_for_tints_draw_the_material);
     RUN_TEST(test_has_textures_reads_the_pack_mesh);
     RUN_TEST(test_a_mesh_of_other_counts_is_not_drawn_with_the_old_meshs_textures);
     RUN_TEST(test_a_mesh_of_the_same_counts_opens_its_textures_again_after_the_swap);
