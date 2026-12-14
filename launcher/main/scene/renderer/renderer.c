@@ -258,19 +258,6 @@ tint_scratch(scene_t* scene, size_t bytes) {
     return scene->tint_scratch;
 }
 
-/* Makes renderer `r`'s tints in the app heap; out of memory, none. */
-static void
-make_tints(scene_t* scene, scene_renderer_t* r) {
-    const r3d_mesh_texturing_t* t = &r->texturing->texturing;
-    const size_t scratch_bytes = r3d_texture_tints_scratch_bytes(t, &r->mesh);
-    void* scratch = scratch_bytes == 0 ? NULL : tint_scratch(scene, scratch_bytes);
-    const size_t bytes = scratch == NULL ? 0 : r3d_texture_tints_group(t, &r->mesh, scratch);
-    void* block = bytes == 0 ? NULL : scene_allocate(bytes, MEMORY_APP);
-    if (block != NULL) {
-        r->tints = r3d_texture_tints_make(t, &r->mesh, scratch, block);
-    }
-}
-
 /* Gives renderer `r`'s mesh its tints (r3d_texture_tint.h), made from the
  * colours it draws now, as a mesh swap may bring others. The colours'
  * address is the key: tints made for it are kept, and colours rewritten in
@@ -283,8 +270,13 @@ tint_mesh(scene_t* scene, scene_renderer_t* r) {
     if (r->tints == NULL || r->tints_colors != r->mesh.colors) {
         memory_free(r->tints);
         r->tints = NULL;
-        if (r->colour_sets == 1) {
-            make_tints(scene, r);
+        const r3d_mesh_texturing_t* t = &r->texturing->texturing;
+        const size_t scratch_bytes = r->colour_sets == 1 ? r3d_texture_tints_scratch_bytes(t, &r->mesh) : 0;
+        void* scratch = scratch_bytes == 0 ? NULL : tint_scratch(scene, scratch_bytes);
+        const size_t bytes = scratch == NULL ? 0 : r3d_texture_tints_group(t, &r->mesh, scratch);
+        void* block = bytes == 0 ? NULL : scene_allocate(bytes, MEMORY_APP);
+        if (block != NULL) {
+            r->tints = r3d_texture_tints_make(t, &r->mesh, scratch, block);
         }
         r->tints_colors = r->mesh.colors;
     }

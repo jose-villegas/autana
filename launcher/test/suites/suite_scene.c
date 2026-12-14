@@ -7808,12 +7808,13 @@ test_first_light_storage_rollback_and_lit_skin_allocation_failure(void) {
     scene_skinned_renderer_t* a = skin_of(red);
     scene_skinned_renderer_t* b = skin_of(green);
     const size_t free_before = memory_free_bytes(MEMORY_INTERNAL);
+    scene_t* saved = suite_test_calloc(1, sizeof *saved); /* off the stack: the chain under the fixture is deep */
     for (int allocation = 0; allocation < 3; allocation++) {
-        const scene_t saved = *columns(scene);
+        *saved = *columns(scene);
         const uint8_t flags = columns(scene)->flags[row_of(light)];
         scene_fail_allocation_after = allocation;
         TEST_ASSERT_FALSE(light_set_intensity(light, 1));
-        TEST_ASSERT_EQUAL_MEMORY(&saved, columns(scene), sizeof saved);
+        TEST_ASSERT_EQUAL_MEMORY(saved, columns(scene), sizeof *saved);
         TEST_ASSERT_EQUAL_UINT8(flags, columns(scene)->flags[row_of(light)]);
         TEST_ASSERT_EQUAL_INT(SCENE_LIGHT_NONE, columns(scene)->lights[row_of(light)].kind);
         TEST_ASSERT_NULL(a->light_storage);
