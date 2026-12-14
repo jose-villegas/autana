@@ -994,6 +994,13 @@ render_context_rects(const render_context_t* c, recti_t rects[RASTER_RECTS_MAX])
     return c->composed_rect_count;
 }
 
+void
+render_context_compose_none(render_context_t* c) {
+    c->frame.rows_first = 0;
+    c->frame.rows_end = 0;
+    c->composed_rect_count = 0;
+}
+
 bool
 render_context_has_overlay(const render_context_t* c) {
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST

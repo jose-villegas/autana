@@ -264,6 +264,9 @@ int render_context_rows_end(const render_context_t* context);
 /* The destination rects the last compose rewrote, within those rows, into
  * `rects`; returns their count, none when it rewrote no row. */
 int render_context_rects(const render_context_t* context, recti_t rects[RASTER_RECTS_MAX]);
+/* A frame that composes nothing (a paused scene, or one that drew nothing):
+ * the last compose rewrote no row, and nothing goes to the panel for it. */
+void render_context_compose_none(render_context_t* context);
 
 /* Whether the debug view draws lines over the composed picture: a caller
  * then composes at full size, not into a half picture. */

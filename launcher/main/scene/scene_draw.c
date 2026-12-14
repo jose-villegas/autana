@@ -561,6 +561,7 @@ scene_compose(uint32_t dt_ms, int quarter, const scene_target_t* target) {
         expanded = false;
     }
     if (paused) {
+        render_context_compose_none(render_context_main());
         return expanded;
     }
     if (!stepped) {
@@ -569,6 +570,8 @@ scene_compose(uint32_t dt_ms, int quarter, const scene_target_t* target) {
     if (rendered) {
         expanded =
             render_context_compose(render_context_main(), target->pixels, target->half_pixels, target->half_seams);
+    } else {
+        render_context_compose_none(render_context_main());
     }
     rendered = false;
     stepped = false;
