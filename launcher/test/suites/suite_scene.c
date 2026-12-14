@@ -7807,8 +7807,8 @@ test_first_light_storage_rollback_and_lit_skin_allocation_failure(void) {
     const entity_t light = entity_find(scene, name_hash("camera"));
     scene_skinned_renderer_t* a = skin_of(red);
     scene_skinned_renderer_t* b = skin_of(green);
-    const size_t free_before = memory_free_bytes(MEMORY_INTERNAL);
     scene_t* saved = suite_test_calloc(1, sizeof *saved); /* off the stack: the chain under the fixture is deep */
+    const size_t free_before = memory_free_bytes(MEMORY_INTERNAL);
     for (int allocation = 0; allocation < 3; allocation++) {
         *saved = *columns(scene);
         const uint8_t flags = columns(scene)->flags[row_of(light)];
