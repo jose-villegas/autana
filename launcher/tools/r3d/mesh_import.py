@@ -297,12 +297,12 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
 def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units=None):
     """Capture opening cards and return the source-local replacement mask. Units use full-source row indices."""
     from r3d.cards.openings.capture import capture_opaque, texel_size
-    from r3d.cards.openings.emit import opening_shape
+    from r3d.cards.openings.emit import opening_shape, rim_mesh
     from r3d.cards.openings.holes import wall_holes
     from itertools import groupby
     from r3d.cards.openings.choice import chosen_cards
     from r3d.cards.openings.ornaments import flattened, grow_assemblies, off_wall_parts, owned_parts
-    from r3d.cards.openings.pockets import merge_pockets, pockets, unowned_rows, START_OFFSET
+    from r3d.cards.openings.pockets import merge_pockets, pockets, prism_rows, unowned_rows, START_OFFSET
     from r3d.poses import focal_px
     from r3d.cards.openings.street import nearest_opening_eye, street_eyes
     from r3d.cards.openings.walls import wall_planes
@@ -342,10 +342,12 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
                 continue
             owned = owned_parts(parts, [detected[i] for i in indices], plane, points, reserved)
             proud = source_rows[np.concatenate(parts)]
-            uv = plane.uv(points)
+            uv, depths = plane.uv(points), plane.depth(points)
             for local, index in enumerate(indices):
                 pocket = flattened(detected[index], owned[local], uv)
-                detected[index] = replace(pocket, excluded=proud)
+                rows = prism_rows(pocket, depths, uv)
+                detected[index] = replace(pocket, excluded=proud,
+                                          tris=np.setdiff1d(np.union1d(rows, pocket.tris), pocket.front))
         detected = merge_pockets(detected)
     log(f"openings: {count} detected, {count - len(detected)} merged, {len(detected)} surviving")
     if units:
@@ -379,16 +381,20 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
         return [{mesh_bundle.OPENINGS: records, "tris": ()}], replaced
 
     captured, texels = [], []
-    for index, pocket in openings:
+    for slot, (index, pocket) in enumerate(openings):
         eye = nearest_opening_eye(pocket, eyes, query)
         if eye is None:
             eye = eyes[np.argmin(np.linalg.norm(eyes - pocket.centre, axis=1))]
-        pocket = replace(pocket, nearest_eye=eye)
+        plane = pocket.hole.plane
+        probes = eyes[pocket.visible_eyes] if len(pocket.visible_eyes) else eyes
+        pocket = replace(pocket, nearest_eye=eye).behind_wall(probes, points[plane.tris].reshape(-1, 3))
+        meshes[slot] = rim_mesh(pocket)
         captured.append(pocket)
         texels.append(texel_size(pocket, size, camera.half_fov_short_tan))
-        plane = pocket.hole.plane
         wall = pocket.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
         records[index][mesh_bundle.OPENING_RIM] = dict(polygons=[pocket.outline.tolist()], points=wall.tolist())
+        records[index]["corners"] = (wall - pocket.card_depth * plane.n).tolist()
+        records[index]["choice"]["visible_eyes"] = pocket.visible_eyes.tolist()
         records[index].update({
             "front_triangles": source_rows[pocket.front].tolist(),
             "source_triangles": source_rows[pocket.tris].tolist(),
@@ -401,7 +407,7 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
         triangles = np.setdiff1d(np.arange(len(source.tri_v)), excluded) if len(excluded) else None
         plane = pocket.hole.plane
         owned = np.union1d(pocket.front, pocket.tris)
-        near = min(pocket.card_depth, plane.depth(points[owned]).min()) - START_OFFSET * plane.unit
+        near = min(0., pocket.card_depth, plane.depth(points[owned]).min()) - START_OFFSET * plane.unit
         image = capture_opaque(plane, pocket.loops, (near, np.inf),
                                pitch, source, job, scene, triangles=triangles)
         captures.append(image)
@@ -409,7 +415,7 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     shape["name"] += f".{job.asset_name}"
     shape["rule"]["match"] = None
     shape[mesh_bundle.OPENINGS] = records
-    shape["wall_cuts"] = [(p, records[i][mesh_bundle.OPENING_RIM]) for i, p in openings if len(p.front)]
+    shape["wall_cuts"] = [(p, records[i][mesh_bundle.OPENING_RIM]) for i, p in openings]
     placement = Instance(int(src.tri_o[0]), np.eye(3), np.zeros(3), False, 0.)
     shape["copies"] = [(placement, (shape["positions"], rgb, shape["tris"], shape["materials"]))]
     log(f"openings capture: {len(captured)} cards, {sum(image.shape[0] * image.shape[1] for image in captures)} texels")

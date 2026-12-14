@@ -28,7 +28,7 @@ SMOKE_STEPS = 8
 FIT_DRIFT_MIN = 1e-4
 RIM_TEST_TRIANGLE_BUDGET = 1520
 W1_FREED = (*range(84, 98), 118, 119, 130, 131, 142, 143)
-ARCH_FREED = (*range(212, 220), 240, 241, 252, 253, 264, 265)
+ARCH_FREED = (*range(210, 220), 240, 241, 252, 253, 264, 265)
 
 
 @contextmanager
@@ -75,7 +75,7 @@ def registration(test, pocket, shape, source, pixel):
     edges, shares = np.unique(edges, axis=0, return_counts=True)
     raster = outline_samples(plane.uv(shape["positions"][edges[shares == 1]]) / pixel)
     rim = np.concatenate([outline_samples(np.stack((uv, np.roll(uv, 1, axis=0)), axis=1) / pixel)
-                          for uv in pocket.rim.polygons])
+                          for uv in pocket.loops])
     error = max(cKDTree(rim).query(raster)[0].max(), cKDTree(raster).query(rim)[0].max())
     test.assertLessEqual(error, REGISTRATION_PIXELS, f"card outline error {error:.2f} px")
     return degrees, error
@@ -166,6 +166,24 @@ class DetectionTests(unittest.TestCase):
         merged = merge_pockets(pockets)
         self.assertEqual(len(merged), 2)
         np.testing.assert_array_equal([p.outline for p in merged], [square, square + [1, 0]])
+
+    def test_same_rectangle_with_different_rim_samples(self):
+        from r3d.cards.openings.pockets import merge_pockets
+
+        elbow = np.array([[0., 0.], [2., 0.], [2., 1.], [1., 1.], [1., 2.], [0., 2.]])
+        pockets = [frontal_pocket((loop,), 4, np.empty((0, 3))) for loop in (elbow, 2 - elbow)]
+        self.assertEqual(len(merge_pockets(pockets)), 1)
+
+    def test_same_rim_on_reversed_wall(self):
+        from dataclasses import replace
+        from r3d.cards.openings.pockets import merge_pockets
+
+        square = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
+        pocket = frontal_pocket((square,), 4, np.empty((0, 3)))
+        plane = pocket.hole.plane
+        reverse = replace(plane, u=-plane.u, n=-plane.n)
+        other = replace(pocket, hole=replace(pocket.hole, plane=reverse))
+        self.assertEqual(len(merge_pockets([pocket, other])), 1)
 
     def test_band_and_unit_have_no_owner(self):
         from r3d.cards.openings.ornaments import off_wall_parts, owned_parts
@@ -345,10 +363,12 @@ class PipelineTests(unittest.TestCase):
               patch.object(mesh_import, "switch_inputs", return_value=(panel, 1., 1.))):
             geometry = mesh_import.bake_geometry(job, scene, carve=True)
         self.assertEqual(len(captured), 3)
+        from r3d.cards.emit import QUAD_TRIANGLES
+        self.assertEqual(len(geometry.shapes[0]["tris"]), len(captured) * len(QUAD_TRIANGLES))
         pocket, _, _ = next(row for row in captured if row[0].has_glass)
         plane = pocket.hole.plane
-        # The glass stays a candidate, but the visible contents favour the frontmost owned surface.
-        self.assertAlmostEqual(pocket.card_depth, plane.depth(source.p[source.tri_v[list(W1_FREED)]]).min())
+        self.assertGreater(pocket.card_depth, 0.)
+        self.assertLess(pocket.card_depth, plane.depth(source.p[source.tri_v[list(W1_FREED)]]).min())
         kept = {geometry.src.object_names[index] for index in geometry.src.tri_o}
         self.assertNotIn("W1_panel", kept, "a flat panel behind the glass survived")
         self.assertIn("W1_frame", kept)
@@ -356,7 +376,14 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             folder = pathlib.Path(work)
             mesh_import.write_baked(job, scene, folder, job.asset_name, geometry)
-            entries, copies = mesh_bundle.decode(mesh_bundle.start_file(job, folder).read_bytes())
+            from r3d.cards.openings.report import report_opening_leaks
+            from r3d.fit.copies import placed_copy_cuts
+
+            bundle = mesh_bundle.start_file(job, folder)
+            entries, copies = mesh_bundle.decode(bundle.read_bytes())
+            self.assertEqual(report_opening_leaks(job, scene, bundle), dict.fromkeys(range(len(captured)), 0))
+            placed = placed_copy_cuts(bundle, flat=False)
+            self.assertLess(np.ptp(placed.cards.points, axis=0)[0], np.ptp(placed.occluders.points, axis=0)[0])
         copy, = copies
         records = mesh_bundle.opening_records(copy)
         self.assertEqual(len(records), len(captured))
@@ -394,9 +421,13 @@ class PipelineTests(unittest.TestCase):
             mesh_import.bake_geometry(job, scene, carve=True)
         self.assertTrue(captured)
         for pocket, pixel, image in captured:
-            expected = np.linalg.norm(eye - pocket.centre) / focal_px(*panel, camera.half_fov_short_tan)
+            from r3d.cards.openings.capture import MAX_TEXELS
+
+            span = np.ptp(pocket.loops[0], axis=0)
+            expected = max(np.linalg.norm(eye - pocket.centre) / focal_px(*panel, camera.half_fov_short_tan),
+                           np.nextafter(span.max() / MAX_TEXELS, np.inf))
+            np.testing.assert_array_equal(pocket.nearest_eye, eye)
             self.assertAlmostEqual(pixel, expected, msg="the nearest probe must size the opening")
-            span = np.ptp(pocket.box.reshape(2, 2), axis=0)
             np.testing.assert_array_equal(image.shape[:2][::-1], np.ceil(span / expected))
 
     @needs_llvm
@@ -423,10 +454,11 @@ class PipelineTests(unittest.TestCase):
             within = ((shape["tris"] >= vertices) & (shape["tris"] < vertices + size)).all(axis=1)
             card = dict(positions=shape["positions"][vertices:vertices + size], tris=shape["tris"][within] - vertices)
             vertices += size
-            np.testing.assert_allclose(plane.uv(np.asarray(stored[mesh_bundle.OPENING_RIM]["points"])), pocket.outline)
+            np.testing.assert_allclose(plane.uv(np.asarray(stored["corners"])), pocket.outline)
+            self.assertGreater(pocket.lip, 0.)
             degrees, error = registration(self, pocket, card, source, pixel)
             print(f"opening normal error {degrees:.2f} degrees, outline error {error:.2f} px")
-            lo, hi = pocket.box.reshape(2, 2)
+            lo, hi = pocket.loops[0].min(axis=0), pocket.loops[0].max(axis=0)
             axes = np.array([plane.u, plane.v])
             offset = (plane.d0 - pocket.card_depth) * plane.n
             centre = (lo + hi) / 2 @ axes + offset
@@ -437,10 +469,10 @@ class PipelineTests(unittest.TestCase):
                 registration(self, pocket, card | {"positions": tilted}, source, pixel)
             print(f"tilted card rejected: {red.exception}")
             if len(pocket.rim.polygons[0]) > 4:
-                box = np.array([[hi[0], lo[1]], lo, hi, [lo[0], hi[1]]]) @ axes + offset
+                box = np.array([[hi[0], lo[1]], lo, hi, [lo[0], hi[1]]]) @ axes + offset + plane.u * pixel * 2
                 with self.assertRaisesRegex(AssertionError, "card outline error") as red:
                     registration(self, pocket, dict(positions=box, tris=QUAD_TRIANGLES), source, pixel)
-                print(f"bounding quad rejected: {red.exception}")
+                print(f"shifted quad rejected: {red.exception}")
 
             panel = (896, 736)
             lens = scene.camera.component.half_fov_short_tan
@@ -453,7 +485,7 @@ class PipelineTests(unittest.TestCase):
             distance = (offset @ plane.n - origins @ plane.n) / (directions @ plane.n)
             uv = plane.uv(origins + directions * distance[:, None])
             covered = np.zeros(len(uv), dtype=bool)
-            for loop in pocket.rim.polygons:
+            for loop in pocket.loops:
                 covered ^= polygon(loop).contains_points(uv)
             reference = np.where(covered, distance, np.inf).reshape(panel[::-1])
             depth = probe_depth(RayQuery(positions, card["tris"]), origins, directions)
@@ -518,6 +550,14 @@ class PipelineTests(unittest.TestCase):
 
         outer = np.array([[-2., -2.], [2., -2.], [2., 2.], [-2., 2.]])
         island = np.array([[-1., -1.], [-1., 1.], [1., 1.], [1., -1.]])
+        elbow = np.array([[-2., -2.], [2., -2.], [2., 0.], [0., 0.], [0., 2.], [-2., 2.]])
+        for loops in ((elbow,), (elbow, island)):
+            with self.subTest(rings=len(loops)):
+                card = frontal_pocket(loops, 4, np.empty((0, 3)))
+                self.assertEqual(len(rim_mesh(card)[2]), 2)
+        diamond = np.array([[0., -2.], [2., 0.], [0., 2.], [-2., 0.]])
+        rotated = frontal_pocket((diamond,), 4, np.empty((0, 3)))
+        self.assertEqual(set(map(tuple, rotated.outline)), set(map(tuple, diamond)))
         pocket = frontal_pocket((outer, island), 4, np.empty((0, 3)))
         plane = pocket.hole.plane
         points, _, triangles = rim_mesh(pocket)
@@ -531,11 +571,52 @@ class PipelineTests(unittest.TestCase):
         np.testing.assert_array_equal(normals, np.broadcast_to(plane.n, normals.shape))
         self.assertEqual(areas.sum(), 16.)
 
-    def test_wall_cut_shares_one_ring(self):
+    @needs_llvm
+    def test_wall_cut_at_piece_floor(self):
+        from r3d import mesh_bundle, simplify
+        from r3d.cards.openings.emit import rim_mesh
+        from r3d.cards.openings.report import opening_leaks
+        from r3d.cards.openings.rims import rim_ticks
+        from r3d.lit_mesh import POSITION_SCALE
+        from r3d.objects import allocate
+        from r3d.ray_query import RayQuery
+
+        def floor(pieces, *args):
+            piece, = pieces
+            share = allocate.FLOOR_SHARE
+            error = allocate.cap(piece, share)
+            print("floor", error)
+            return allocate.SharedError(error, {piece.name: allocate.piece_count(piece, error, share)}, share)
+
+        pocket, source = self.cut_fixture()
         from dataclasses import replace
         from r3d.cards.openings.ornaments import cut_wall
-        from r3d.geometry import open_edges
-        from scipy.spatial import cKDTree
+        # A tessellated facade with a recessed card.
+        source.p, source.tri_v, _ = simplify.densify(source.p, source.tri_v, source.tri_m, 1.)
+        source.tri_o = np.arange(len(source.tri_v))
+        source.tri_m = np.zeros(len(source.tri_v), dtype=int)
+        source.uv = source.p[:, :2]
+        source.colors = source.p
+        source.tri_t = source.tri_v
+        plane = replace(pocket.hole.plane, tris=source.tri_o)
+        pocket = replace(pocket, hole=replace(pocket.hole, plane=plane), card_depth=.55)
+        eyes = np.array([[3., 0., 2.], [-3., 0., 2.]])
+        points, _, triangles = rim_mesh(pocket.behind_wall(eyes, source.p))
+        rim = dict(points=rim_mesh(replace(pocket, card_depth=0.))[0].tolist())
+        record = {mesh_bundle.OPENING_RIM: rim, "source_triangles": []}
+        cut, _ = cut_wall(source, [(pocket, rim)], np.zeros(len(source.tri_v), dtype=bool))
+        with patch.object(allocate, "allocate", floor):
+            pos, _, faces, _ = simplify.simplify(
+                cut.p, cut.colors, cut.tri_v, cut.tri_m.astype(int), len(cut.tri_v), colour_deviation=1.,
+                locked_ticks=rim_ticks([record], POSITION_SCALE), allocation=simplify.Allocation())
+        after = RayQuery(np.vstack((pos, points)), np.vstack((faces, triangles + len(pos))))
+        leaks = opening_leaks(RayQuery(source.p, source.tri_v), after, eyes, [record], 1.)
+        print("floor wall", len(faces), "card", len(triangles), "leaks", leaks)
+        self.assertEqual(leaks, {0: 0})
+
+    @staticmethod
+    def cut_fixture():
+        from dataclasses import replace
 
         wall = np.array([[-3., -3., 0.], [3., -3., 0.], [3., 3., 0.], [-3., 3., 0.]])
         faces = np.array([[0, 1, 2], [0, 2, 3]])
@@ -545,6 +626,15 @@ class PipelineTests(unittest.TestCase):
         pocket = frontal_pocket((outline,), 4, wall)
         plane = replace(pocket.hole.plane, tris=source.tri_o)
         pocket = replace(pocket, hole=replace(pocket.hole, plane=plane))
+        return pocket, source
+
+    def test_wall_cut_shares_one_ring(self):
+        from r3d.cards.openings.ornaments import cut_wall
+        from r3d.geometry import open_edges
+        from scipy.spatial import cKDTree
+
+        pocket, source = self.cut_fixture()
+        wall, faces = source.p, source.tri_v
         rim = dict(points=[])
         cut, _ = cut_wall(source, [(pocket, rim)], np.zeros(len(faces), dtype=bool))
         edges, _ = open_edges(cut.tri_v)

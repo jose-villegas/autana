@@ -50,17 +50,14 @@ def street_eyes(query: RayQuery, normals: np.ndarray, holes: list[Hole], camera,
 
 def nearest_opening_eye(pocket, eyes, query):
     """The nearest eye in front of the wall with a clear ray into the rim."""
-    from r3d.cards.openings.capture import rim_mask, texel_grid
+    from r3d.cards.openings.capture import texel_grid
 
     plane = pocket.hole.plane
     front = eyes[plane.depth(eyes) < 0]
     if not len(front):
         return None
-    lo, hi = pocket.box.reshape(2, 2)
-    uv = lo + texel_grid(SIGHT_GRID, SIGHT_GRID) * (hi - lo)
-    targets = uv[rim_mask(pocket.loops, SIGHT_GRID, SIGHT_GRID).ravel()]
-    if not len(targets):
-        return None
+    corners = pocket.outline
+    targets = corners[0] + texel_grid(SIGHT_GRID, SIGHT_GRID) @ (corners[[1, -1]] - corners[0])
     offset = (plane.d0 - pocket.card_depth) * plane.n
     targets = targets @ np.array([plane.u, plane.v]) + offset
     order = np.argsort(np.linalg.norm(front - pocket.centre, axis=1), kind="stable")

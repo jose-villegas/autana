@@ -16,27 +16,32 @@ def opening_leaks(before, after, eyes, records, lens):
     from r3d import mesh_bundle
     from r3d.cards.openings.rims import polygon
     from r3d.leaks import OPENING, probe_depth, see_through_count
-    from r3d.poses import camera_rays
+    from r3d.poses import camera_basis, camera_rays
     from r3d.ray_query import LAUNCH
 
     counts = {}
     side = LEAK_SIDE
+    # All probes share the lens and pixel centres.
+    _, unit = camera_rays(side, side, lens, np.zeros(3), (0., 0., -1.), 1)
+    unit[:, -1] *= -1
     for index, record in enumerate(records):
         if "source_triangles" not in record:
             continue
-        rim = np.asarray(record[mesh_bundle.OPENING_RIM]["points"])
+        rim = np.asarray(record.get("corners", record[mesh_bundle.OPENING_RIM]["points"]))
         centre = rim.mean(axis=0)
         # Intersect rays in the rim plane even when part of the border lies behind a grazing eye.
         _, _, axes = np.linalg.svd(rim - centre, full_matrices=False)
         normal = axes[-1]
         outline = polygon((rim - centre) @ axes[:2].T)
         counts[index] = 0
-        for start, count in chunks(len(eyes), LAUNCH // (side * side)):
+        visible = record.get("choice", {}).get("visible_eyes")
+        probes = eyes if visible is None else eyes[visible]
+        for start, count in chunks(len(probes), LAUNCH // (side * side)):
             rays, regions = [], []
-            for eye in eyes[start:start + count]:
+            for eye in probes[start:start + count]:
                 if np.array_equal(centre, eye):
                     continue
-                origin, direction = camera_rays(side, side, lens, eye, centre - eye, 1)
+                direction = unit @ np.asarray(camera_basis(centre - eye))
                 along = direction @ normal
                 distance = np.divide((centre - eye) @ normal, along, out=np.zeros_like(along), where=along != 0)
                 hit = eye - centre + direction * distance[:, None]
@@ -44,7 +49,7 @@ def opening_leaks(before, after, eyes, records, lens):
                 region = ndimage.binary_dilation(inside.reshape(side, side), iterations=OPENING)
                 pixels = np.flatnonzero(region)
                 if len(pixels):
-                    rays.append((origin[pixels], direction[pixels]))
+                    rays.append((np.broadcast_to(eye, (len(pixels), len(eye))), direction[pixels]))
                     regions.append(pixels)
             if not rays:
                 continue

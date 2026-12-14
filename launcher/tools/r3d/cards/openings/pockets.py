@@ -29,6 +29,8 @@ COVERAGE_SAMPLES = 3
 RIM_SLACK = 0.01
 # Limit related layers to half the longer opening span on either side.
 DEPTH_SHARE = 0.5
+# Rotate the capture only when it saves at least a tenth of the wall-aligned area.
+ROTATED_AREA_RATIO = 0.9
 
 
 @dataclass(frozen=True)
@@ -40,8 +42,10 @@ class Pocket:
     has_glass: bool
     nearest_eye: np.ndarray | None = None
     front: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=int))
-    outline: np.ndarray | None = None
+    footprint: np.ndarray | None = None
     supports: np.ndarray | None = None
+    lip: float = 0.
+    visible_eyes: np.ndarray | None = None
     excluded: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=int))
 
     @property
@@ -51,12 +55,42 @@ class Pocket:
     def __post_init__(self):
         if self.supports is None:
             object.__setattr__(self, "supports", self.rim.points)
-        if self.outline is None:
-            object.__setattr__(self, "outline", self.rim.polygons[0])
 
-    @property
+    @cached_property
+    def outline(self):
+        from shapely import Polygon
+
+        uv = self.rim.polygons[0] if self.footprint is None else self.footprint
+        lo, hi = uv.min(axis=0), uv.max(axis=0)
+        rotated = Polygon(uv).minimum_rotated_rectangle
+        if rotated.area < ROTATED_AREA_RATIO * np.prod(hi - lo):
+            ring = rotated.exterior
+            return np.asarray(ring.coords if ring.is_ccw else ring.reverse().coords)[:-1]
+        return np.array([lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]])
+
+    def behind_wall(self, eyes, wall):
+        """Cover the floor drift and the most oblique probe's shift behind the cut."""
+        from r3d.fit.gbuffer import IN_FRONT
+        from r3d.objects.allocate import FLOOR_SHARE
+
+        plane = self.hole.plane
+        distance = -plane.depth(eyes)
+        front = distance > STEP
+        if not front.any():
+            return self
+        depth = IN_FRONT * distance[front].min()
+        drift = FLOOR_SHARE * np.linalg.norm(np.ptp(wall, axis=0))
+        axes = self.outline[[1, -1]] - self.outline[0]
+        axes /= np.linalg.norm(axes, axis=1, keepdims=True)
+        delta = (plane.uv(eyes[front])[:, None] - self.outline) @ axes.T
+        slope = (np.abs(delta) / distance[front, None, None]).max()
+        return replace(self, card_depth=depth, lip=drift + depth * slope)
+
+    @cached_property
     def loops(self):
-        return (self.outline,)
+        edges = self.outline - np.roll(self.outline, 1, axis=0)
+        outward = edges / np.linalg.norm(edges, axis=1, keepdims=True)
+        return (self.outline + self.lip * (outward - np.roll(outward, -1, axis=0)),)
 
     @cached_property
     def box(self):
@@ -88,14 +122,19 @@ def merge_pockets(detected):
     for i, outer in enumerate(detected):
         plane = planes[i]
         boundary = shapes[i].buffer(RIM_SLACK * plane.unit)
-        for j in np.flatnonzero(normals @ plane.n >= alignment):
+        facing = normals @ plane.n
+        for j in np.flatnonzero(np.abs(facing) >= alignment):
             if i == j:
                 continue
             inner = shapes[j]
             if planes[j] is not plane:
-                if np.abs(plane.depth(walls[j])).max() > outer.reach:
+                # The reverse skin can only duplicate the same cut, never a separate recess.
+                limit = outer.reach if facing[j] > 0 else RIM_SLACK * plane.unit
+                if np.abs(plane.depth(walls[j])).max() > limit:
                     continue
                 inner = Polygon(plane.uv(walls[j]))
+                if facing[j] < 0 and not inner.buffer(limit).covers(shapes[i]):
+                    continue
             if boundary.covers(inner):
                 parents[j].add(i)
 
@@ -159,16 +198,12 @@ def _closed_pockets(holes: list[Hole], query: RayQuery) -> list[int]:
 
 def prism_rows(pocket, depth, uv):
     """Triangles wholly behind the card inside its projected outline."""
-    from shapely import Polygon, covers, linestrings, prepare
+    from shapely import Polygon, intersects_xy
 
     lo, hi = pocket.box.reshape(2, 2)
     candidates = np.flatnonzero(((depth > pocket.card_depth) & (depth < DEPTH * pocket.hole.plane.unit)).all(axis=1)
                                 & ((uv >= lo) & (uv <= hi)).all(axis=(1, 2)))
-    outer = Polygon(pocket.outline)
-    prepare(outer)
-    corners = uv[candidates]
-    boundaries = np.concatenate((corners, corners[:, :1]), axis=1)
-    return candidates[covers(outer, linestrings(boundaries))]
+    return candidates[intersects_xy(Polygon(pocket.outline), uv[candidates, :, 0], uv[candidates, :, 1]).all(axis=1)]
 
 
 def pockets(src, holes: list[Hole], query: RayQuery, glass=()) -> list[Pocket]:
@@ -217,7 +252,7 @@ def unowned_rows(pocket, units, points):
     from shapely import Polygon, convex_hull, covers, multipoints, prepare
 
     plane = pocket.hole.plane
-    rim = Polygon(pocket.outline, pocket.rim.polygons[1:])
+    rim = Polygon(pocket.outline)
     prepare(rim)
     unowned = []
     for unit in units:
@@ -228,8 +263,9 @@ def unowned_rows(pocket, units, points):
     return np.concatenate(unowned) if unowned else np.empty(0, dtype=int)
 
 
-def verify_coverage(source, cards, eyes, rows, samples):
+def verify_coverage(source, cards, eyes, rows, samples, visible):
     """A row is covered if every eye ray reaching one of its samples hits a card first."""
+    from r3d.cards.emit import QUAD_TRIANGLES
     from r3d.geometry import face_normals
 
     normals, _ = face_normals(cards.positions, cards.tris)
@@ -254,5 +290,6 @@ def verify_coverage(source, cards, eyes, rows, samples):
             coincident = hit & (np.abs(gap) <= STEP)
             blocked = hit & (gap > STEP)
             blocked[coincident] = np.einsum("ij,ij->i", normals[face[coincident]], rays[coincident]) < 0
+            visible[face[blocked] // len(QUAD_TRIANGLES), eye[reached][blocked]] = True
             covered[owner[reached][~blocked]] = False
     return covered, traced

@@ -54,7 +54,7 @@ def flattened(pocket, front, uv):
         return pocket
     outline = np.asarray(footprint.simplify(WELD_TOLERANCE).exterior.coords)[:-1]
     owned = np.union1d(front, pocket.front)
-    return replace(pocket, outline=outline, front=owned, tris=np.setdiff1d(pocket.tris, owned))
+    return replace(pocket, footprint=outline, front=owned, tris=np.setdiff1d(pocket.tris, owned))
 
 
 def grow_assemblies(src, pockets, reserved, planes):
@@ -108,6 +108,9 @@ def cut_wall(src, cards, replaced):
         wall = remap[plane.tris[~replaced[plane.tris]]]
         uv = plane.uv(src.p[src.tri_v[wall]])
         lo, hi = pocket.box.reshape(2, 2)
+        vertices = np.unique(src.tri_v[wall])
+        border = dwithin(polygon.boundary, xy(plane.uv(src.p[vertices])), WELD_TOLERANCE)
+        rim["points"].extend(src.p[vertices[border]].tolist())
         near = ((uv.max(axis=1) > lo) & (uv.min(axis=1) < hi)).all(axis=1)
         for row, face in zip(wall[near], uv[near], strict=True):
             if Polygon(face).intersection(polygon).area:

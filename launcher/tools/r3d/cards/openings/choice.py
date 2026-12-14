@@ -27,7 +27,7 @@ class Choice(NamedTuple):
     card: bool
 
 
-def flat_parallax(pocket, rows, eyes, query, focal_px, depths):
+def flat_parallax(pocket, rows, eyes, query, focal_px, depths, seen=None):
     """Measure pixel displacement on the image plane looking along each clear sight line."""
     corners = query.positions[query.tris[rows]]
     samples = corners + CORNER_INSET * (corners.mean(axis=1, keepdims=True) - corners)
@@ -43,6 +43,8 @@ def flat_parallax(pocket, rows, eyes, query, focal_px, depths):
         hit, _, tri = query.first_hits(origins, rays)
         visible = hit & (tri == rows[sample // samples.shape[1]])
         if visible.any():
+            if seen is not None:
+                seen[eye[visible]] = True
             sight = rays[visible]
             ids = sample[visible]
             for name, depth in depths.items():
@@ -61,11 +63,12 @@ def chosen_cards(src, detected, source, eyes, seed, focal_px, choice):
 
     choices = [None] * len(detected)
     active, meshes, parallax = [], [], []
+    seen = np.zeros((len(detected), len(eyes)), dtype=bool)
     for index, pocket in enumerate(detected):
         rows = np.union1d(pocket.front, pocket.tris)
         front = pocket.hole.plane.depth(src.p[src.tri_v[rows]]).min() if len(rows) else pocket.card_depth
         depths = {RIM: pocket.card_depth, WALL: 0., FRONT: front}
-        shifts = flat_parallax(pocket, rows, eyes, source, focal_px, depths)
+        shifts = flat_parallax(pocket, rows, eyes, source, focal_px, depths, seen[index])
         pick = min(shifts, key=shifts.get)
         parallax.append((len(rows), shifts[pick]))
         log(f"openings plane {index}: {shifts} px, picked {pick}")
@@ -84,15 +87,16 @@ def chosen_cards(src, detected, source, eyes, seed, focal_px, choice):
         cards = [meshes[index] for index in indices]
         rows = np.unique(np.concatenate([pocket.tris for pocket in candidates]))
         covered = np.zeros(len(src.tri_v), dtype=bool)
+        visible = seen[list(indices)]
         covered[rows], reached = verify_coverage(source, card_query(cards), eyes, rows,
-                                                samples[np.searchsorted(all_rows, rows)])
+                                                samples[np.searchsorted(all_rows, rows)], visible)
         rays = len(eyes) * len(rows) * COVERAGE_SAMPLES
         traced += (rays, reached)
         log(f"openings coverage round {round_index}: {len(eyes)} eyes, {len(rows) * COVERAGE_SAMPLES} samples, "
             f"{rays} source rays and {reached} card rays traced")
         freed = np.zeros(len(src.tri_v), dtype=bool)
         survivors, kept, kept_meshes = [], [], []
-        for (index, pocket), mesh in zip(active, cards, strict=True):
+        for (index, pocket), mesh, mask in zip(active, cards, visible, strict=True):
             tris = pocket.tris[covered[pocket.tris] & ~freed[pocket.tris]]
             cost = len(mesh[2])
             front = pocket.front[~freed[pocket.front]]
@@ -105,7 +109,7 @@ def chosen_cards(src, detected, source, eyes, seed, focal_px, choice):
             if card:
                 freed[front] = True
                 survivors.append((index, pocket))
-                kept.append((index, replace(pocket, tris=tris, front=front)))
+                kept.append((index, replace(pocket, tris=tris, front=front, visible_eyes=np.flatnonzero(mask))))
                 kept_meshes.append(mesh)
                 freed[tris] = True
         log(f"openings round {round_index}: {len(kept)} of {len(active)} cards kept, "

@@ -203,6 +203,18 @@ def placed_copy_cuts(bundle, flat):
     other = _placed_occluders(entries, [row for row in fixed if not mesh_bundle.opening_records(row)], flat)
     occluders = joined(cards, other)
     openings = tuple(row for row in rows if mesh_bundle.opening_records(row))
+    # The lip occludes the drawn rest, but only the aperture belongs to the copy gate.
+    corners = [record.get("corners") for row in openings for record in mesh_bundle.opening_records(row)
+               if "source_triangles" in record]
+    if cards is not None and corners and all(corners):
+        from r3d.cards.openings.emit import RIM_TRIANGLES, RIM_UVS
+
+        points = np.concatenate(corners)
+        starts = np.arange(len(corners)) * len(RIM_UVS)
+        faces = np.concatenate([RIM_TRIANGLES + start for start in starts])
+        cards = cards._replace(points=points,
+                               tris=faces, vertex_point=np.arange(len(points)), double=np.ones(len(faces), bool),
+                               cut_pages=())
     if getattr(rows, "rims", ()):
         openings += ({mesh_bundle.OPENINGS: rows.rims},)
     rows = drawn_copies(entries, rows)

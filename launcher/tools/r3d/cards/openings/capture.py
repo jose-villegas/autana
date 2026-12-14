@@ -25,7 +25,7 @@ def texel_grid(width, height, samples=1):
 def texel_size(pocket: Pocket, size: tuple[int, int], lens: float) -> float:
     """One camera pixel at the card from the nearest probe eye that sees the opening."""
     pitch = np.linalg.norm(pocket.nearest_eye - pocket.centre) / focal_px(*size, lens)
-    span = np.ptp(pocket.box.reshape(2, 2), axis=0).max()
+    span = np.linalg.norm(pocket.loops[0][[1, -1]] - pocket.loops[0][0], axis=1).max()
     minimum = np.nextafter(span / MAX_TEXELS, np.inf)
     return float(np.clip(pitch, minimum, span / MIN_TEXELS))
 
@@ -64,23 +64,20 @@ def _slab_source(source, reach, triangles):
 
 
 def _capture_samples(plane, polygon, depth_range, texel, source, job, scene, triangles):
-    span = np.ptp(polygon[0], axis=0)
+    corners = polygon[0]
+    axes = corners[[1, -1]] - corners[0]
+    span = np.linalg.norm(axes, axis=1)
     width, height = np.maximum(1, np.ceil(span / texel)).astype(int)
-    uv = polygon[0].min(axis=0) + texel_grid(width, height, SUPERSAMPLES) * span
+    uv = corners[0] + texel_grid(width, height, SUPERSAMPLES) @ axes
     near, far = depth_range
     origins = uv @ np.array([plane.u, plane.v]) + (plane.d0 - near) * plane.n
     directions = np.broadcast_to(-plane.n, origins.shape)
-    inside = np.flatnonzero(rim_mask(polygon, width, height, SUPERSAMPLES))
     if triangles is not None or np.isfinite(far):
         source = _slab_source(source, far - near, triangles)
-    linear, covered, *_ = shade_rays(source, job, scene, origins[inside], directions[inside])
+    linear, covered, *_ = shade_rays(source, job, scene, origins, directions)
     layout = (height, SUPERSAMPLES, width, SUPERSAMPLES)
-    valid = covered.astype(bool)
-    hit_indices = inside[valid]
-    hits = np.zeros(len(uv), dtype=bool)
-    hits[hit_indices] = True
-    samples = np.zeros((len(uv), linear.shape[-1]))
-    samples[hit_indices] = linear[valid]
+    hits = covered.astype(bool)
+    samples = np.where(hits[:, None], linear, 0.)
     return samples.reshape(*layout, -1), hits.reshape(layout)
 
 

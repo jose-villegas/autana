@@ -1,11 +1,10 @@
-"""Pack opaque opening pictures and emit their exact rim polygons."""
+"""Pack opaque opening pictures and emit one quad per opening."""
 
 import numpy as np
 
 from r3d import log
 from r3d.cards import CARD_MIP_LEVELS
-from r3d.cards.emit import page_uvs
-from r3d.cards.openings.capture import rim_mask
+from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES, page_uvs
 from r3d.cards.pages import pack_pages, padded_side
 from r3d.light import to_srgb8
 from r3d.lit_mesh import both_sides
@@ -15,35 +14,24 @@ from render.colour_maths import lab
 SHAPE_NAME = "opening"
 # One shape and material let the openings share transform batches.
 TEXTURED_MATERIAL = 0
+# A perimeter walks the upper edge in reverse, and the wall UV frame faces inward.
+RIM_UVS = QUAD_CORNERS[[0, 1, 3, 2]]
+RIM_TRIANGLES = np.array([0, 3, 1, 2])[QUAD_TRIANGLES]
 
 
 def rim_mesh(pocket):
     """Inward axes give counterclockwise UV triangles inward normals."""
-    from shapely import Polygon, constrained_delaunay_triangles
-
-    uv = pocket.outline
-    by_uv = {tuple(point): index for index, point in enumerate(uv)}
-    triangles = []
-    for triangle in constrained_delaunay_triangles(Polygon(uv)).geoms:
-        ring = list(triangle.exterior.coords)[:-1]
-        if triangle.exterior.is_ccw:
-            ring.reverse()
-        triangles.append([by_uv[point] for point in ring])
-    tris = np.asarray(triangles, dtype=int)
-    if np.unique(tris).size != len(uv):
-        raise ValueError("opening triangulation did not retain every rim vertex")
+    uv, = pocket.loops
     plane = pocket.hole.plane
     points = uv @ np.array([plane.u, plane.v]) + (plane.d0 - pocket.card_depth) * plane.n
-    lo, hi = pocket.box.reshape(2, 2)
-    return points, (uv - lo) / (hi - lo), tris
+    return points, RIM_UVS, RIM_TRIANGLES
 
 
 def opening_shape(pockets, captures, meshes, *, tonemap_white):
     """Put all cards in one shape, with one INDEX4 palette per page."""
     rgb = [to_srgb8(image, tonemap_white) for image in captures]
-    inside = [rim_mask(pocket.loops, *image.shape[:2][::-1]) for pocket, image in zip(pockets, rgb, strict=True)]
-    means = [np.rint(image[mask].mean(axis=0) if mask.any() else image.mean(axis=(0, 1))).astype(int)
-             for image, mask in zip(rgb, inside, strict=True)]
+    inside = [np.ones(image.shape[:2], dtype=bool) for image in rgb]
+    means = [np.rint(image.mean(axis=(0, 1))).astype(int) for image in rgb]
     # The shelf packer's size ordering keeps the page count fixed when equal-sized cards are grouped by colour.
     mean_lab = lab(np, np.asarray(means) / texture_asset.BYTE_MAX)
     order = sorted(range(len(means)), key=lambda index: tuple(mean_lab[index]))
@@ -62,8 +50,7 @@ def opening_shape(pockets, captures, meshes, *, tonemap_white):
                     x - padding:x - padding + padded_side(w, padding)] = np.pad(
                         ratio, ((padding, padded_side(h, padding) - h - padding),
                                 (padding, padded_side(w, padding) - w - padding), (0, 0)), mode="edge")
-        # A narrow polygon can miss every base texel centre.
-        texture = texture_asset.opaque_page(mask if mask.any() else ~mask, pattern, CARD_MIP_LEVELS)
+        texture = texture_asset.opaque_page(mask, pattern, CARD_MIP_LEVELS)
         textures.append(texture)
         indices, palette = np.asarray(texture.levels[0]), np.asarray(texture.palette)
         errors = []
@@ -72,9 +59,9 @@ def opening_shape(pockets, captures, meshes, *, tonemap_white):
             light = texture_asset.display_luma(means[i])
             restored = np.minimum(palette[indices[y:y + h, x:x + w]] * light / texture_asset.ONE,
                                   texture_asset.BYTE_MAX)
-            expected = lab(np, rgb[i][inside[i]] / texture_asset.BYTE_MAX)
-            quantized = lab(np, restored[inside[i]] / texture_asset.BYTE_MAX)
-            errors.extend(np.linalg.norm(expected - quantized, axis=-1))
+            expected = lab(np, rgb[i] / texture_asset.BYTE_MAX)
+            quantized = lab(np, restored / texture_asset.BYTE_MAX)
+            errors.extend(np.linalg.norm(expected - quantized, axis=-1).ravel())
         log(f"openings page {page}: mean dE76 {np.mean(errors) if errors else 0.:.3f} ({len(errors)} texels)")
     positions, uvs, triangles = zip(*meshes, strict=True)
     sizes = [len(card) for card in positions]
