@@ -35,9 +35,6 @@ void scene_render(uint32_t dt_ms, int quarter, int width, int height);
 bool scene_render_with_setup(uint32_t dt_ms, int quarter, int width, int height, bool (*before_draw)(void));
 #endif
 bool scene_compose(uint32_t dt_ms, int quarter, const scene_target_t* target);
-/* Whether the last scene_compose() composed a picture: a paused or unchanged
- * scene composes none, and the last one's rects are not this frame's. */
-bool scene_composed(void);
 
 /* The two above on the panel's pictures and orientation. Compose marks an
  * exact-half picture for expansion, otherwise the full framebuffer dirty;
