@@ -1360,14 +1360,18 @@ def capture_screenshot(out, view):
     return call_device(command)
 
 
+def record_arguments():
+    import argparse
+    parser = argparse.ArgumentParser(prog="autana record")
+    parser.add_argument("-o", "--out", metavar="PATH", help="write the records here; stdout when omitted")
+    parser.add_argument("--seconds", type=float, metavar="S", help="stop after S seconds, reading no stdin")
+    return parser
+
+
 def record(args):
     """FRAMEREC START and the frame record stream, see device.py's own
     `record` subcommand; it holds the lock and the port until it ends."""
-    import argparse
-    parser = argparse.ArgumentParser(prog="autana record")
-    parser.add_argument("-o", "--out")
-    parser.add_argument("--seconds", type=float)
-    parsed = parser.parse_args(args)
+    parsed = record_arguments().parse_args(args)
     if refused_as_busy():
         return EXIT_BUSY
     command = device_command("record")
@@ -1378,14 +1382,18 @@ def record(args):
     return call_device(command)
 
 
-def video(args):
-    """Capture live panel presents under the device lock."""
+def video_arguments():
     import argparse
     parser = argparse.ArgumentParser(prog="autana video")
-    parser.add_argument("-o", "--out", required=True)
-    parser.add_argument("--fps", type=int)
-    parser.add_argument("--seconds", type=float)
-    parsed = parser.parse_args(args)
+    parser.add_argument("-o", "--out", required=True, metavar="PATH", help="the MP4; frames.csv lands beside it")
+    parser.add_argument("--fps", type=int, metavar="N", help="frames per second to capture")
+    parser.add_argument("--seconds", type=float, metavar="S", help="stop after S seconds")
+    return parser
+
+
+def video(args):
+    """Capture live panel presents under the device lock."""
+    parsed = video_arguments().parse_args(args)
     if refused_as_busy():
         return EXIT_BUSY
     command = device_command("video") + ["--out", parsed.out]
@@ -1396,19 +1404,23 @@ def video(args):
     return call_device(command)
 
 
-def mic(args):
+def mic_arguments():
     import argparse
     parser = argparse.ArgumentParser(prog="autana mic")
     parser.add_argument("action", choices=("record",))
     parser.add_argument("ms", type=int)
-    parser.add_argument("--settle", type=int)
-    parser.add_argument("--at", nargs="+", action="append",
-                             help="offset ms from take start; negative offsets fall in settling; "
-                                  "followed by reg value or tone hz duration_ms gain",
-                             type=lambda word: word if word == "tone" else int(word, 0), default=[])
-    parser.add_argument("-o", "--out", required=True)
-    parser.add_argument("--json", action="store_true")
-    parsed = parser.parse_args(args)
+    parser.add_argument("--settle", type=int, metavar="MS", help="settling before the take starts")
+    parser.add_argument("--at", nargs="+", action="append", metavar="WORD",
+                        help="offset ms from take start; negative offsets fall in settling; "
+                             "followed by reg value or tone hz duration_ms gain",
+                        type=lambda word: word if word == "tone" else int(word, 0), default=[])
+    parser.add_argument("-o", "--out", required=True, metavar="PATH", help="the WAV to write")
+    parser.add_argument("--json", action="store_true", help="the take's summary as JSON")
+    return parser
+
+
+def mic(args):
+    parsed = mic_arguments().parse_args(args)
     if refused_as_busy():
         return EXIT_BUSY
     command = device_command("mic-record") + [str(parsed.ms), "--out", parsed.out]
@@ -1555,7 +1567,13 @@ def button(args):
 def docs(args):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs"))
     import docs_search
-    return docs_search.main(args, root=resolve_project())
+    return docs_search.main(args, root=resolve_project(), prog="autana docs")
+
+
+def docs_arguments():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs"))
+    import docs_search
+    return docs_search.arguments("autana docs")
 
 
 def apps(args):
@@ -1898,13 +1916,30 @@ def console(_args=None):
 
 
 # A command: its name, its handler, the (arguments, what it does) entry the
-# bare `autana help` gives it after its name, and the usages its own help
-# gives in full.
-Command = namedtuple("Command", "name handler brief usages")
+# bare `autana help` gives it after its name, the usages its own help gives
+# in full, and, for a handler that parses with argparse, the function that
+# builds that parser, whose options its help lists too.
+Command = namedtuple("Command", "name handler brief usages arguments", defaults=(None,))
 
 
-def one(name, handler, brief, usage, what):
-    return Command(name, handler, brief, ((usage, what),))
+def one(name, handler, brief, usage, what, arguments=None):
+    return Command(name, handler, brief, ((usage, what),), arguments)
+
+
+def option_rows(parser):
+    """(option, help) for each option `parser` takes, as argparse would
+    spell it, -h left out."""
+    pairs = []
+    for action in parser._actions:
+        if not action.option_strings or "-h" in action.option_strings:
+            continue
+        value = "" if action.nargs == 0 else (
+            "{" + ",".join(action.choices) + "}" if action.choices
+            else action.metavar or action.dest.upper())
+        if action.nargs == "+":
+            value += "..."
+        pairs.append((", ".join(action.option_strings) + (f" {value}" if value else ""), action.help or ""))
+    return pairs
 
 
 def alias(old, new, handler):
@@ -1997,16 +2032,16 @@ COMMAND_GROUPS = (
             ("coredump --core FILE [--elf PATH]", "decode a saved dump; no board"),
             ("coredump --erase", "clear the dump so the next crash's is told apart; resets the board"),)),
         one("mic", mic, ("record <ms> -o PATH", "record microphone PCM and codec state"), "mic record <ms> [--settle ms] [--at offset reg value | --at offset tone hz duration_ms gain]... -o take.wav [--json]",
-            "record microphone PCM and codec state; --at offsets are ms from take start; negative offsets fall in settling"),
+            "record microphone PCM and codec state; --at offsets are ms from take start; negative offsets fall in settling", arguments=mic_arguments),
         one("codec", codec, ("<reg> [value]", "read or write one codec register"), "codec <reg> [value]",
             "development builds: read, or write then read back, one codec register (hex or decimal)"),
         Command("screenshot", screenshot, ("[-o PATH]", "the panel as a PNG plus a JSON state snapshot"), (
             ("screenshot [--as-shown|--framebuffer] [-o PATH]", "PATH.png plus a PATH.json state snapshot; landscape by default"),
             ("screenshot --frames N -o PATH", "N frames as PATH-00 on: the loop is frozen and stepped a frame between captures, then resumed"),)),
         one("video", video, ("-o PATH", "the live panel as an H.264 MP4"), "video -o PATH [--fps N] [--seconds S]",
-            "live panel windows to an H.264 MP4 plus frames.csv; stdin lines go to the board; development builds"),
+            "live panel windows to an H.264 MP4 plus frames.csv; stdin lines go to the board; development builds", arguments=video_arguments),
         one("record", record, ("[-o PATH]", "each frame's render input as records"), "record [-o PATH] [--seconds S]",
-            "each frame's render input as records (FRAMEREC), to PATH or stdout; console lines from stdin go to the board, so FREEZE, STEP and RESUME pause and step it, and it stops when stdin ends; with --seconds it reads no stdin and stops after S seconds; development builds"),
+            "each frame's render input as records (FRAMEREC), to PATH or stdout; console lines from stdin go to the board, so FREEZE, STEP and RESUME pause and step it, and it stops when stdin ends; with --seconds it reads no stdin and stops after S seconds; development builds", arguments=record_arguments),
         one("time", board_time, ("[--read]", "set the board's clock from the host, or read it"), "time [--read] [--json]",
             "synchronize the wall clock to the host; --read only queries it; development builds"),
         Command("battery", battery, ("[--log]", "voltage, charge state and the battery history"), (
@@ -2068,7 +2103,7 @@ COMMAND_GROUPS = (
             ("docs <question...>", "the three best sections, excerpted with their path:line, then five more to read on"),
             ("docs --section <path:line>", "one section whole, or path#heading words; --deep adds subsections"),
             ("docs --outline <path>", "a document's headings, with lines and sizes"),
-            ("docs --ask <question...>", "a short answer from the local chat model"))),
+            ("docs --ask <question...>", "a short answer from the local chat model")), docs_arguments),
     )),
 )
 
@@ -2186,6 +2221,10 @@ def help_text(args, prefix="autana "):
                 continue
         lines += help_layout.section(f"{title.lower()} ({key})",
                                      [usage for command in commands for usage in command.usages])
+        for command in commands:
+            if command.arguments:
+                lines += ["", *help_layout.section(f"{command.name} options",
+                                                   option_rows(command.arguments()))]
         lines.append("")
     if not lines:
         return "\n".join(help_layout.wrap(f"no command or group '{topic}'; groups: " + ", ".join(

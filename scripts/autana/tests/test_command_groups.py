@@ -70,7 +70,8 @@ class CommandGroupTests(unittest.TestCase):
                     with self.subTest(command=command.name):
                         usage, what = command.usages[0]
                         self.assertEqual(
-                            autana.one(command.name, command.handler, command.brief, usage, what),
+                            autana.one(command.name, command.handler, command.brief, usage, what,
+                                       command.arguments),
                             command)
 
     def test_tone_is_a_test_command_without_a_debug_alias(self):
