@@ -436,6 +436,11 @@ gfx_dirty_leaves_add(gfx_dirty_leaves_t* to, const gfx_dirty_leaves_t* from, rec
     dirty_leaves_add(to, from, area);
 }
 
+void
+gfx_dirty_leaves_cover(gfx_dirty_leaves_t* to, recti_t area) {
+    dirty_leaves_cover(to, area);
+}
+
 bool
 gfx_dirty_leaves_take(gfx_dirty_leaves_t* left, recti_t area, recti_t* out) {
     return dirty_leaves_take(left, area, out);

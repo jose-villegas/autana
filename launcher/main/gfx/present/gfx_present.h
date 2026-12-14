@@ -114,6 +114,9 @@ void gfx_dirty_leaves(gfx_dirty_leaves_t* out);
 /* Adds to `to` the leaves of `from` that `area` touches. */
 void gfx_dirty_leaves_add(gfx_dirty_leaves_t* to, const gfx_dirty_leaves_t* from, recti_t area);
 
+/* Adds to `to` every leaf `area` touches. */
+void gfx_dirty_leaves_cover(gfx_dirty_leaves_t* to, recti_t area);
+
 /* Takes one rect of `left`'s leaves inside `area` off it, clipped to
  * `area`; false once none is left there. The rects taken never overlap
  * and together cover every leaf `area` touches. */

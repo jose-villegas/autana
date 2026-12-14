@@ -4,6 +4,7 @@
  * ui_begin() and microui.
  */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1202,6 +1203,57 @@ test_fresh_places_sharing_a_row_replay_as_a_whole_repaint(void) {
     assert_replay_matches_a_whole_repaint_given(REPLAY_OVERLAP, 0, STEP_FRESH_OVERLAPPING, true);
 }
 
+/* A UI that changes every frame over the stripe backdrop: a button stepping
+ * right, its label the step, over the stripe said fresh or not. */
+#define MOVING_STEP_PX 17
+static const recti_t MOVING_BUTTON = {20, 40, 120, 40};
+
+static void
+moving_button_frame(int step) {
+    const input_t idle = {0};
+    char label[8];
+    (void)snprintf(label, sizeof label, "%d", step);
+    ui_begin(&idle);
+    ui_screen();
+    (void)ui_button(
+        (recti_t){MOVING_BUTTON.x + (step * MOVING_STEP_PX), MOVING_BUTTON.y, MOVING_BUTTON.w, MOVING_BUTTON.h}, label);
+    (void)ui_end_over(paint_stripe_backdrop, stripe_fresh_given());
+}
+
+/* A changed UI goes back over its old ink and its new, and where the
+ * backdrop drew: it leaves what a whole repaint leaves, and sends nothing
+ * the button and the stripe never reached. */
+static void
+assert_a_changed_ui_repaints_only_its_ink(bool says_fresh) {
+    stripe_says_fresh = says_fresh;
+    face_fixture();
+    stripe_phase = 0;
+    gfx_color_t* changed = face_frame;
+    moving_button_frame(0);
+    gfx_present();
+    for (int step = 1; step < STRIPE_FRAMES; step++) {
+        step_backdrop(STEP_STRIPE);
+        moving_button_frame(step);
+        const recti_t stripe = stripe_rect();
+        TEST_ASSERT_FALSE_MESSAGE(gfx_region_dirty(0, recti_bottom(stripe) + GFX_DIRTY_STRIP_HEIGHT, GFX_WIDTH,
+                                                   GFX_HEIGHT - recti_bottom(stripe) - GFX_DIRTY_STRIP_HEIGHT),
+                                  "a changed UI marks only what its ink and the backdrop reached");
+        memcpy(changed, gfx_framebuffer(), GFX_FRAMEBUFFER_BYTES);
+        ui_invalidate();
+        moving_button_frame(step);
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(gfx_framebuffer(), changed, GFX_FRAMEBUFFER_BYTES,
+                                         "a changed UI leaves what a whole repaint leaves");
+        gfx_present();
+    }
+    face_fixture_end();
+}
+
+static void
+test_a_changed_ui_repaints_only_its_ink(void) {
+    assert_a_changed_ui_repaints_only_its_ink(false);
+    assert_a_changed_ui_repaints_only_its_ink(true);
+}
+
 /* Places that touch along an edge share no pixel and stay; one more than
  * the list holds, or one sharing a pixel, overflows it; an empty one is no
  * place. */
@@ -1951,6 +2003,7 @@ run_ui_widgets_suite(void) {
     RUN_TEST(test_dirt_beside_a_window_replays_its_face_as_a_whole_repaint);
     RUN_TEST(test_fresh_places_past_the_max_replay_as_a_whole_repaint);
     RUN_TEST(test_fresh_places_sharing_a_row_replay_as_a_whole_repaint);
+    RUN_TEST(test_a_changed_ui_repaints_only_its_ink);
     RUN_TEST(test_the_fresh_list_keeps_disjoint_places_only);
     RUN_TEST(test_closing_the_list_restores_the_pixels_under_it);
     RUN_TEST(test_ui_end_in_band_mode_is_replayed_over_each_band);

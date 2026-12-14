@@ -54,6 +54,12 @@
 
 static uint32_t ui_band_fallbacks;
 
+/* The leaves the last ui_end_over() paint's commands covered, while that
+ * paint is what the framebuffer holds (ink_known): where a changed UI has
+ * ink to take away. */
+static gfx_dirty_leaves_t ink_last;
+static bool ink_known;
+
 #if CONFIG_LAUNCHER_DEVELOPMENT
 static const char* TAG = "ui";
 
@@ -626,6 +632,7 @@ ui_end(uint32_t background_rgb) {
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
     finish_band_stats();
 #endif
+    ink_known = false; /* this paint's ink is not tracked */
     ui_band_fallbacks = 0;
     /* No framebuffer to paint: the bands replay it as gfx sends them. */
     if (gfx_frame_expanded() || gfx_mode_current()->layout == GFX_LAYOUT_BANDS) {
@@ -679,11 +686,45 @@ backdrop_under_replay(int n, ui_backdrop_fn paint_backdrop, const gfx_dirty_leav
     }
 }
 
-/* A backdrop is shared by every canvas, so once the UI itself has changed
- * it is painted whole and every canvas goes over it. A UI that is unchanged
- * and only drawn under (the backdrop animating) is replayed over just the
- * places the backdrop painted fresh, or, without them, over the dirt that
- * left, the backdrop first put back under it. */
+/* The leaves the frame's commands cover, clipped as they draw. */
+static void
+ink_of_frame(int n, gfx_dirty_leaves_t* ink) {
+    *ink = (gfx_dirty_leaves_t){0};
+    for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
+        recti_t clip = GFX_SCREEN_RECT;
+        mu_Command* cmd = NULL;
+        mu_Rect r;
+        while (next_clipped_command(ui_ctx.root_list.items[i], &cmd, &clip)) {
+            if (cmd->type != MU_COMMAND_CLIP && command_rect(cmd, &r)) {
+                gfx_dirty_leaves_cover(ink, recti_intersect(clip, ui_recti_from_mu(r)));
+            }
+        }
+    }
+}
+
+/* A changed UI's area: its last ink and its new, which the backdrop goes back
+ * over whole, and wherever the backdrop drew this frame. */
+static void
+changed_area(const gfx_dirty_leaves_t* ink, const ui_fresh_t* fresh, gfx_dirty_leaves_t* area) {
+    *area = ink_last;
+    gfx_dirty_leaves_add(area, ink, GFX_SCREEN_RECT);
+    if (fresh == NULL) {
+        gfx_dirty_leaves_t dirt;
+        gfx_dirty_leaves(&dirt);
+        gfx_dirty_leaves_add(area, &dirt, GFX_SCREEN_RECT);
+        return;
+    }
+    for (int i = 0; i < fresh->count; i++) {
+        gfx_dirty_leaves_cover(area, fresh->rects[i]);
+    }
+}
+
+/* A UI that is unchanged and only drawn under (the backdrop animating) is
+ * replayed over just the places the backdrop painted fresh, or, without
+ * them, over the dirt that left, the backdrop first put back under it. Once
+ * the UI itself has changed, the backdrop goes back over its old ink and its
+ * new, and the UI is replayed there; with no last paint to go by it is
+ * painted whole and every canvas goes over it. */
 bool
 ui_end_over(ui_backdrop_fn paint_backdrop, const ui_fresh_t* fresh) {
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
@@ -707,16 +748,29 @@ ui_end_over(ui_backdrop_fn paint_backdrop, const ui_fresh_t* fresh) {
      * where the area reaches it; above it, a canvas the area misses keeps
      * its pixels. */
     replay_area_t area = {.fresh = fresh != NULL && !fresh->overflow ? fresh : NULL};
-    if (changed) {
+    gfx_dirty_leaves_t ink;
+    ink_of_frame(n, &ink);
+    const bool whole = changed && (ui_invalidated || !ink_known);
+    if (whole) {
         paint_backdrop(GFX_SCREEN_RECT);
+    } else if (changed) {
+        changed_area(&ink, area.fresh, &area.dirt);
+        area.fresh = NULL;
+        area.left = area.dirt;
+        recti_t under;
+        while (gfx_dirty_leaves_take(&area.left, GFX_SCREEN_RECT, &under)) {
+            paint_backdrop(under);
+        }
     } else if (area.fresh == NULL) {
         gfx_dirty_leaves(&area.dirt);
         backdrop_under_replay(n, paint_backdrop, &area.dirt);
     }
     for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
-        repaint[i] = changed || canvas_in_area(ui_ctx.root_list.items[i], &area);
+        repaint[i] = whole || canvas_in_area(ui_ctx.root_list.items[i], &area);
     }
-    const bool drew = repaint_marked_canvases(n, repaint, UI_NO_BACKGROUND, changed ? NULL : &area);
+    const bool drew = repaint_marked_canvases(n, repaint, UI_NO_BACKGROUND, whole ? NULL : &area);
+    ink_last = ink;
+    ink_known = true;
 
     ui_invalidated = false;
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
