@@ -26,18 +26,20 @@ fill_target(scene_target_t* target) {
                                overlay || !blended ? NULL : gfx_half_seams()};
 }
 
-/* What follows a compose: the rows it rewrote expanded to the screen or, with
+/* What follows a compose: the rects it rewrote expanded to the screen or, with
  * no expansion but a framebuffer, handed to the UI to paint over. Not
  * inlined, for the same reason. */
 static __attribute__((noinline)) void
 finish_compose(bool expanded, const scene_target_t* target) {
-    const int first = render_context_rows_first(render_context_main());
-    const int end = render_context_rows_end(render_context_main());
+    recti_t rects[RASTER_RECTS_MAX];
+    const int count = render_context_rects(render_context_main(), rects);
     if (expanded) {
         const bool blended = render_context_upscale_filter(render_context_main()) == UPSCALE_FILTER_SURFACE;
-        gfx_expand_frame(blended, first, end);
+        gfx_expand_frame(blended, rects, count);
     } else if (target->pixels != NULL) {
-        gfx_mark_dirty(0, first, GFX_WIDTH, end - first);
+        for (int i = 0; i < count; i++) {
+            gfx_mark_dirty(rects[i].x, rects[i].y, rects[i].w, rects[i].h);
+        }
         render_context_overlay(render_context_main(), GFX_WIDTH, GFX_HEIGHT);
         /* The UI paints over this framebuffer: the next compose writes every row. */
         (void)render_context_compose(render_context_main(), NULL, NULL, NULL);

@@ -344,9 +344,11 @@ test_the_two_slice_draw_equals_a_whole_picture_draw(void) {
         color[i] = CLEAR;
         depth[i] = R3D_DEPTH_EMPTY;
     }
-    r3d_span_target_t target = r3d_span_target(color, depth, SIZE, 0, SIZE);
+    /* Static: the test's frame stays within the main task's reserve over the draw chain. */
+    static r3d_span_target_t target;
+    target = r3d_span_target(color, depth, SIZE, 0, SIZE);
     target.clear = CLEAR;
-    r3d_lens_t lens;
+    static r3d_lens_t lens;
     raster_lens(&s->raster, &s->view, s->curve[0].quad.mesh.position_scale, &lens);
     r3d_lens_set_depth_near(&lens, raster_depth_near(&s->raster));
     const r3d_curve_set_t set = r3d_lit_mesh_curves(&s->curve[0].quad.mesh);

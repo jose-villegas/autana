@@ -85,8 +85,10 @@ Radial footprints use a homogeneous ellipse test without a per-pixel divide.
 SILHOUETTE maps each ground intersection to a mask byte with one reciprocal.
 The raster visits rows inside the near-clipped projected footprint.
 
-Fill resolves the footprint bounds and the warp light. Partial redraw
-covers both the previous and current bounds, including light-direction changes.
+Fill resolves the footprint bounds and the warp light, for every shape. A
+renderer's changed box takes in its footprint, so partial redraw's
+[tiles](Partial-Redraw.md#tiles) cover the previous and current shadow,
+including light-direction changes.
 
 ## Cost and goals
 

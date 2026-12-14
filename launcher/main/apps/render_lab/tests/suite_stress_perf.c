@@ -390,7 +390,7 @@ test_stress_stages(void) {
     samples->sampled[STRESS_PERF_STAGES] = STRESS_FLAP_STAGE_NAME;
     const render_settings_t* settings = render_context_settings(render_context_main());
     const int draws =
-        params->hold_camera ? settings->settle.hold_frames + RENDER_SETTLE_BANDS : FRAME_PROFILE_REPLAY_DRAWS;
+        params->hold_camera ? settings->settle.hold_frames + RENDER_SETTLE_RUNS : FRAME_PROFILE_REPLAY_DRAWS;
     frame_laps_core_t* lap_window = NULL;
 #if FRAME_LAPS_ENABLED
     frame_laps_take_forget();

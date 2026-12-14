@@ -103,14 +103,13 @@ r3d_span_plane_anchor(int first_row, int end_row) {
     return mathi_clamp(first_row, -margin, end_row + margin);
 }
 
-/* The part of `centres` inside `target`'s window: its full width, its own
- * rows. Runs once per triangle, so a miss is left as a size at or below zero
+/* The part of `centres` inside `target`'s window. Runs once per triangle, so a miss is left as a size at or below zero
  * (recti_is_empty reads it as empty) rather than clamped to zero. */
 static inline recti_t
 r3d_span_window_box(const r3d_span_target_t* target, recti_t centres) {
-    const int left = mathi_max(centres.x, 0);
+    const int left = mathi_max(centres.x, r3d_span_first_column(target));
     const int top = mathi_max(centres.y, target->rows.first_row);
-    const recti_t box = {left, top, mathi_min(recti_right(centres), target->rows.attachment[0].width) - left,
+    const recti_t box = {left, top, mathi_min(recti_right(centres), r3d_span_end_column(target)) - left,
                          mathi_min(recti_bottom(centres), gfx_target_end_row(&target->rows)) - top};
     return box;
 }

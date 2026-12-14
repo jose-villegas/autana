@@ -3,9 +3,6 @@
 
 #include "render/raster.h"
 
-/* The tile a hierarchical depth test would cull by. */
-#define RASTER_SHOW_TILE 8
-
 raster_attachment_t raster_depth_view(void* state);
 raster_attachment_t raster_depth_tiles_view(void* state);
 

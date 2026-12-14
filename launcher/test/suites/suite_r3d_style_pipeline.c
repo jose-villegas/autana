@@ -249,7 +249,7 @@ test_clipped_and_mixed_clusters_keep_the_target_style(void) {
                 }
                 r3d_span_triangle(expected, front, front + 1, front + 2);
             }
-            work->clip.pending_draw_window = &actual->rows;
+            work->clip.pending_draw_window = actual;
             draw_triangles(&mesh, &lens, &cluster, cluster.triangle_first, cluster.triangle_first + (mixed ? 2 : 1),
                            transformed, actual, 0U, work, false);
             TEST_ASSERT_EQUAL_MEMORY(pixels, pixels + TEST_PIXELS * 2, TEST_PIXELS * 2 * sizeof(*pixels));
@@ -878,7 +878,7 @@ test_a_clipped_sliver_fan_keeps_its_face_colour_and_depth_limit(void) {
     lens.depth_near = lens.project.near_z * clipped_inverse_depth;
     r3d_span_writer_t writer;
     r3d_span_target_t target = scene_target(0, SCENE_H, &writer);
-    work->clip.pending_draw_window = &target.rows;
+    work->clip.pending_draw_window = &target;
     build_rebuild_planes(&lens, work);
     clip_vertex_t raw[R3D_SPAN_CORNERS];
     for (int i = 0; i < R3D_SPAN_CORNERS; i++) {

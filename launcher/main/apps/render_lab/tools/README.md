@@ -252,7 +252,7 @@ the presets vary the copies' geometry, layout and colour modes.
 | `stress-stack-skip` | ![Stress stack skip: planes one behind another, hidden clusters skipped](../../../../../docs/images/overview/render-lab-stress-stack-skip.png) | `stress-stack`, its camera skipping clusters behind drawn depth as Bistro's does | the hidden-cluster test and the fills of a view that skips |
 | `stress-occlusion-order` | ![Cull view from above, with the wall green and skipped clusters purple](../../../../../docs/images/overview/render-lab-stress-occlusion-order.png) | a near wall and a tessellated plane behind it, with both root bounds enclosing the held eye | the near wall's depth lets the raster skip clusters in the far instance |
 | `stress-sliver-skip` | ![Stress sliver skip: one coarse sphere, its outline slivers capped](../../../../../docs/images/overview/render-lab-stress-sliver-skip.png) | one coarse sphere, its camera skipping clusters behind drawn depth | the capped row walk: outline slivers whose saturated depth plane is held at their vertex limit |
-| `stress-settle` | ![Live and settled comparison](../../../../../docs/images/render/settle.png) | a held wall of tessellated textured planes | quiet-band refinement, with partial redraw enabled by the preset |
+| `stress-settle` | ![Live and settled comparison](../../../../../docs/images/render/settle.png) | a held wall of tessellated textured planes | quiet-tile refinement, with partial redraw enabled by the preset |
 | `stress-carved-blend` | ![Stress carved blend: bumpy balls close up, changing level through dither masks](../../../../../docs/images/overview/render-lab-stress-carved-blend.png) | `stress-carved-near` with `lod.blend` on | the dithered blend's masked fill as a group moves between levels |
 
 ![Butterfly wing motion](../../../../../docs/images/overview/render-lab-butterflies.gif)
@@ -338,7 +338,7 @@ python launcher/main/apps/render_lab/tools/stress_goals.py --unpegged stress-uni
 
 Each pose draws one counted frame and one warm frame before measurement.
 Swinging presets measure `FRAME_PROFILE_REPLAY_DRAWS` frames; held presets
-measure the default settle hold plus `RENDER_SETTLE_BANDS` frames.
+measure the default settle hold plus `RENDER_SETTLE_RUNS` frames.
 
 The settle preset pauses its camera and samples the same pose throughout.
 Its `render.partial_redraw` setting enables kept rows even in the perf suite.
@@ -549,7 +549,7 @@ engine page shows the [presentation GIFs](../../../../../docs/render/frame/Dynam
 
 `--view shaded|depth|tiles|meshlets|cull|overdraw` selects the declared context view.
 Depth and tiles show a lit-mesh scene's depth buffer, or that depth
-reduced to `RASTER_SHOW_TILE` squares. The depth is `raster_draw()`'s
+reduced to `RASTER_TILE` squares. The depth is `raster_draw()`'s
 own buffer, unchanged; `raster_show()` only colours it and takes each
 tile's farthest depth, so the views are what the renderer holds at the
 moment it upscales the frame. Near is bright and far dark, stretched over the

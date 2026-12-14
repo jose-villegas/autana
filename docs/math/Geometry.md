@@ -19,6 +19,7 @@ width or height is empty. Queries clamp result sizes to zero.
 | `P_intersect(a, b)` | shared area, with nonnegative extents | $`l = \max(a_x,b_x),\ t = \max(a_y,b_y)`$<br>$`r = \min(a_x+a_w,b_x+b_w),\ b = \min(a_y+a_h,b_y+b_h)`$<br>$`\mathrm{from\_edges}(l,t,r,b)`$ |
 | `P_union(a, b)` | smallest rectangle holding both; empty inputs add nothing; two empty inputs give zero size at a's corner | $`l = \min(a_x,b_x),\ t = \min(a_y,b_y)`$<br>$`r = \max(a_x+a_w,b_x+b_w),\ b = \max(a_y+a_h,b_y+b_h)`$<br>$`\mathrm{from\_edges}(l,t,r,b)`$ for nonempty inputs |
 | `P_contains(r, px, py)` | includes left and top, excludes right and bottom | $`r_x \le px < r_x+r_w \land r_y \le py < r_y+r_h`$ |
+| `P_touches(a, b)` | overlap or a shared edge or corner | $`a_x \le b_x+b_w \land b_x \le a_x+a_w`$, and the same in $`y`$ |
 
 ![Two pixel rectangles with their shaded intersection, dashed union, included left and top edge pixels, excluded right and bottom pixels, and a separate empty crossed-edge example](../images/math/rect-queries.png)
 

@@ -1300,7 +1300,7 @@ test_ui_end_in_band_mode_is_replayed_over_each_band(void) {
  * no rows of its own. */
 static void
 expanded_text_frame(const char* text) {
-    gfx_expand_frame(false, 0, 0);
+    gfx_expand_frame(false, NULL, 0);
     const input_t idle = {0};
     ui_begin(&idle);
     if (ui_begin_screen(ui_context(), "Hud", MU_OPT_NOTITLE | MU_OPT_NOFRAME)) {
