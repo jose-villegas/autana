@@ -138,6 +138,7 @@ render_context_drop_scratch(render_context_t* c) {
     c->scratch_bytes = 0;
     c->raster.scratch = NULL;
     render_partial_forget(&c->partial); /* the picture went with it */
+    c->composed_again = NULL;
     render_settle_release(&c->settle);
 }
 
@@ -175,6 +176,7 @@ forget_costs(render_context_t* c) {
 void
 render_context_forget(render_context_t* c) {
     render_partial_forget(&c->partial);
+    c->composed_again = NULL;
     raster_split_forget(&c->split);
     c->raster.pick_round = 0; /* the first frame picks every instance */
     c->kept = false;

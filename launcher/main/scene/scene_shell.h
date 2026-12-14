@@ -45,25 +45,21 @@ void scene_shell_compose(uint32_t dt_ms);
 /* Composes a frame already drawn through the main context; true for the half picture. */
 bool scene_shell_compose_drawn(void);
 
-/* A UI over a picture composed into the framebuffer paints over it, so by
- * default the next compose writes every row. One that keeps it instead puts
- * the picture back under itself (a backdrop, ui_end_over()) and says so with
- * scene_shell_keep_picture(): the next compose writes only what changed. */
-/* Whether this frame composed its picture into the framebuffer, with no
- * debug lines over it: scene_shell_backdrop() can put it back. */
-bool scene_shell_backdrop_ready(void);
-/* The full-width rows this frame's compose rewrote, every pixel of them the
- * picture again; empty unless the backdrop is ready. */
-recti_t scene_shell_composed_rows(void);
-/* Puts the composed picture back over `area`, but for the rows this frame's
- * compose wrote, and marks it drawn. */
+/* A UI over the framebuffer's picture paints over it: the next compose
+ * writes every row, unless the UI puts the picture back under its changes
+ * (ui_end_over_places() with scene_shell_backdrop()) and keeps it. */
+
+/* Whether this frame's picture is in the full framebuffer, with no debug
+ * lines over it, to be put back; `composed` the full rows this frame's
+ * compose wrote, already the picture (none when it composed nothing). */
+bool scene_shell_backdrop_ready(recti_t* composed);
+/* Puts the picture back over `area`, but for the composed rows, marking it
+ * drawn. Only when the backdrop is ready. */
 void scene_shell_backdrop(recti_t area);
-/* The framebuffer holds this frame's picture wherever this frame's UI did not
- * paint through scene_shell_backdrop() last: the next compose writes only
- * what changed. */
+/* The framebuffer holds this frame's picture under what the UI painted: the
+ * next compose writes only what changed. Nothing unless the backdrop is
+ * ready. */
 void scene_shell_keep_picture(void);
-/* The framebuffer no longer holds the picture (a full redraw): the next
- * compose writes every row. */
 void scene_shell_forget_picture(void);
 
 /* Allocates the world's entity table, kept for the run; does nothing once it
