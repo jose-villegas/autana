@@ -1039,10 +1039,88 @@ class PipelineTests(unittest.TestCase):
         job.asset_name = 'fixture'
         return source, job, scene
 
+    @staticmethod
+    def capture_openings(*args, **kwargs):
+        from r3d.mesh_import import detect_openings
+        from r3d.objects.allocate import FLOOR_SHARE
+
+        price, place = detect_openings(*args, **kwargs)
+        choice = price(FLOOR_SHARE)
+        shapes, capture = place(choice)
+        if capture:
+            capture()
+        return shapes, choice.owned
+
+    def settled_panel(self, drop):
+        from r3d import mesh_import, reference_render
+        from r3d.cards.openings import capture, choice, emit
+        from r3d.import_settings import load_geometry
+        from r3d.objects import allocate
+        from test_r3d_detail import sphere
+
+        source, job, scene = self.panel_fixture("paired")
+        # A separate curved object pushes the allocation past the starting share.
+        points, faces = sphere()
+        source.tri_v = np.vstack((source.tri_v, faces + len(source.p)))
+        source.p = np.vstack((source.p, points + [4., 0., 0.]))
+        source.tri_t = source.tri_v.copy()
+        source.uv = np.zeros((len(source.p), 2))
+        sphere_id = len(source.object_names)
+        source.tri_o = np.r_[source.tri_o, np.full(len(faces), sphere_id)]
+        source.object_names.append("sphere")
+        source.tri_m = np.r_[source.tri_m, np.zeros(len(faces), dtype=int)]
+        load_geometry({"openings": {"metre": UNIT, "choice": "card"},
+                       "simplify": {"dense_edge": 1., "seal_seams": False, "colour_deviation": 1.}}, job.settings)
+        # Reserve enough for the wall and sphere at the second floor share.
+        panel_budget = 900
+        job.renderer.variant.triangles = panel_budget
+        shares, allocations, curved = [], [], []
+        saving = choice.floor_saving
+        budget = allocate.allocate
+
+        def price(whole, rest, share):
+            shares.append(share)
+            return 0 if drop and share > allocate.FLOOR_SHARE else saving(whole, rest, share)
+
+        def measure(pieces, drawn, stored, fixed, costs, splits):
+            result = budget(pieces, drawn, stored, fixed, costs, splits)
+            if costs is None:  # Measured overrun retries belong to the same preparation.
+                allocations.append(result.floor_share)
+                curved.append(next(piece for piece in pieces if piece.name == str(sphere_id)))
+            return result
+
+        with (patch.object(reference_render, "load_source", return_value=source),
+              patch.object(mesh_import, "load_source", return_value=source),
+              patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
+              patch.object(choice, "floor_saving", side_effect=price),
+              patch.object(choice, "verify_coverage", wraps=choice.verify_coverage) as coverage,
+              patch.object(capture, "capture_opaque", wraps=capture.capture_opaque) as captures,
+              patch.object(emit, "pack_pages", wraps=emit.pack_pages) as pages,
+              patch.object(allocate, "allocate", side_effect=measure)):
+            geometry = mesh_import.bake_geometry(job, scene)
+        self.assertGreater(allocations[0], allocate.FLOOR_SHARE)
+        self.assertIn(allocations[0], shares)
+        self.assertEqual(len(allocations), 2 if drop else 1)
+        self.assertEqual(coverage.call_count, 1)
+        self.assertIs(curved[0], curved[-1])
+        self.assertEqual(captures.call_count, int(not drop))
+        self.assertEqual(pages.call_count, int(not drop))
+        shape, = geometry.shapes
+        self.assertEqual(bool(len(shape["tris"])), not drop)
+
+    @needs_llvm
+    def test_settled_share_drops_opening(self):
+        self.settled_panel(True)
+
+    @needs_llvm
+    def test_settled_share_keeps_opening_without_reallocation(self):
+        self.settled_panel(False)
+
     @needs_llvm
     def test_card_must_lower_the_drawn_floor(self):
         from dataclasses import replace
-        from r3d.cards.openings.choice import chosen_cards
+        from r3d.cards.openings.choice import opening_candidates
+        from r3d.objects.allocate import FLOOR_SHARE
         from r3d.ray_query import RayQuery
         from test_card_floor_saving import plate
         from test_r3d_detail import sphere
@@ -1054,9 +1132,11 @@ class PipelineTests(unittest.TestCase):
                 front = np.flatnonzero(points[faces].mean(axis=1)[:, 0] < points[:, 0].mean())
                 source = SimpleNamespace(p=points, tri_v=faces, tri_o=np.zeros(len(faces), dtype=int))
                 pocket = replace(frontal_pocket((square,), len(square), points), front=front)
-                kept, _, _, choices = chosen_cards(source, [pocket], RayQuery(points, faces), STREET_EYES,
-                                                    1, 100., "card")
-                result, = choices
+                price = opening_candidates(source, [pocket], RayQuery(points, faces), STREET_EYES, 1, 100., "card")
+                choice = price(FLOOR_SHARE)
+                kept = choice.kept
+                result, = choice.prices
+                np.testing.assert_array_equal(np.flatnonzero(choice.owned), front if pays else [])
                 self.assertEqual(result.saved, len(front))
                 self.assertGreater(result.saved, result.cost)
                 self.assertEqual(bool(kept), pays)
@@ -1068,7 +1148,8 @@ class PipelineTests(unittest.TestCase):
     @needs_llvm
     def test_front_plane_minimizes_protruding_panel_shift(self):
         from dataclasses import replace
-        from r3d.cards.openings.choice import chosen_cards
+        from r3d.cards.openings.choice import opening_candidates
+        from r3d.objects.allocate import FLOOR_SHARE
         from r3d.ray_query import RayQuery
 
         square = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
@@ -1079,9 +1160,9 @@ class PipelineTests(unittest.TestCase):
                                  tri_v=np.column_stack((edges, np.roll(edges, -1), np.full_like(edges, len(square)))))
         pocket = replace(frontal_pocket((square,), 4, points), front=edges)
         query = RayQuery(source.p, source.tri_v)
-        kept, _, _, choices = chosen_cards(source, [pocket], query, STREET_EYES, 1, 100., "card")
-        self.assertAlmostEqual(kept[0][1].card_depth, depth)
-        self.assertAlmostEqual(choices[0].parallax_px, 0.)
+        choice = opening_candidates(source, [pocket], query, STREET_EYES, 1, 100., "card")(FLOOR_SHARE)
+        self.assertAlmostEqual(choice.kept[0][1].card_depth, depth)
+        self.assertAlmostEqual(choice.prices[0].parallax_px, 0.)
 
     @needs_llvm
     def test_shutter_across_wall(self):
@@ -1216,7 +1297,7 @@ class PipelineTests(unittest.TestCase):
                 with (patch.object(reference_render, "load_source", return_value=source),
                       patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
                       record_captures() as captured):
-                    shapes, freed = mesh_import.bake_openings(source, job, scene, UNIT, rows, (), ())
+                    shapes, freed = self.capture_openings(source, job, scene, UNIT, rows, (), ())
                 shape, = shapes
                 records = mesh_bundle.opening_records(shape)
                 print(window, len(records), len(captured), len(shape["tris"]), freed.sum(),
@@ -1360,7 +1441,7 @@ class PipelineTests(unittest.TestCase):
               patch('r3d.cards.openings.street.street_eyes', return_value=STREET_EYES),
               patch.object(mesh_import, 'switch_inputs', return_value=((24, 24), 1., 1.)),
               record_captures() as captured):
-            _, freed = mesh_import.bake_openings(source, job, scene, UNIT, rows, (), (), units=[crossing, behind])
+            _, freed = self.capture_openings(source, job, scene, UNIT, rows, (), (), units=[crossing, behind])
         with self.subTest("crossing geometry"):
             self.assertFalse(freed[crossing].any(), "the crossing unit lost its back triangle")
         with self.subTest("interior geometry"):

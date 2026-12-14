@@ -1492,7 +1492,9 @@ class AppearanceFitTests(unittest.TestCase):
 
     def test_opening_card_against_nudged_wall(self):
         from dataclasses import replace
-        from r3d.cards.openings.choice import chosen_cards
+        from r3d.cards.openings.choice import opening_candidates
+        from r3d.cards.openings.emit import rim_mesh
+        from r3d.objects.allocate import FLOOR_SHARE
         from r3d.appearance_simplify import optimise
         from r3d.fit.copies import PlacedCopies, check_hidden_copies, hidden_copy_pixels
         from r3d.fit.stage import FRONT_WEIGHT
@@ -1517,8 +1519,9 @@ class AppearanceFitTests(unittest.TestCase):
         eyes = np.array([[half, 0., 1.], [half, 0., .03]])
         size, lens, near = (64, 48), .62, .005
         query = RayQuery(source.p, source.tri_v)
-        _, meshes, _, choices = chosen_cards(source, [pocket], query, eyes, 1, focal_px(*size, lens), "card")
-        (points, _, tris), = meshes
+        price = opening_candidates(source, [pocket], query, eyes, 1, focal_px(*size, lens), "card")
+        choice = price(FLOOR_SHARE)
+        points, _, tris = rim_mesh(choice.kept[0][1])
         np.testing.assert_array_equal(points[:, 2], 0.)
         card = self.card(0.)._replace(points=points, tris=tris, vertex_point=np.arange(len(points)),
                                       double=np.ones(len(tris), bool), rgb=np.ones_like(points))
@@ -1536,7 +1539,7 @@ class AppearanceFitTests(unittest.TestCase):
                                   lr_colour=0., laplacian=0., seam_margin=0., copies=fixed, source=source,
                                   carved=np.zeros_like(carved), front_weight=FRONT_WEIGHT)
             corrected, = hidden_copy_pixels(source, carved, (moved._replace(points=points),), poses, occluders=card)
-        print(f"wall drift {nudge}: {start} -> {fitted} -> {corrected}, parallax {choices[0].parallax_px} px")
+        print(f"wall drift {nudge}: {start} -> {fitted} -> {corrected}, parallax {choice.prices[0].parallax_px} px")
         check_hidden_copies(start, corrected)
 
     def test_hidden_copy_pixels_count_where_a_mesh_stands_in_front_of_a_copy(self):

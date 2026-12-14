@@ -1,6 +1,7 @@
 """Price a flat capture against the source visible from the region."""
 
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
+from functools import cache, partial
 from typing import NamedTuple
 
 import numpy as np
@@ -9,7 +10,7 @@ from r3d import log
 from r3d.cards.floor_saving import floor_saving
 from r3d.cards.openings.pockets import COVERAGE_SAMPLES, card_query, verify_coverage
 from r3d.geometry import compact, grouped_indices, weld_map
-from r3d.objects.allocate import FLOOR_SHARE, Piece
+from r3d.objects.allocate import Piece
 from r3d.ray_query import LAUNCH, STEP, chunks
 from r3d.surface_samples import uniform_barycentric
 
@@ -61,34 +62,22 @@ def flat_parallax(pocket, rows, eyes, query, focal_px, depths, seen=None):
             for name, values in shifts.items()}
 
 
-def _floor_savings(src, groups, pieces, owned, removed):
-    """Add each card back to the common remainder to measure its marginal cost in every touched group."""
-    rests = {}
-    for saved in owned:
-        saving = 0
-        for group, local in grouped_indices(groups[saved]).items():
-            if group not in rests:
-                rows = pieces[group]
-                left = rows[~removed[rows]]
-                rest = Piece(str(group), *compact(src.p, src.tri_v[left]), 1) if len(left) else None
-                rests[group] = left, rest
-            left, rest = rests[group]
-            rows = np.union1d(left, saved[local])
-            whole = Piece(str(group), *compact(src.p, src.tri_v[rows]), 1)
-            # Openings precede the budget search, so price at its starting share.
-            saving += floor_saving(whole, rest, FLOOR_SHARE)
-        yield saving
+@dataclass(frozen=True)
+class OpeningChoice:
+    indices: tuple[int, ...]
+    kept: list = field(compare=False)
+    owned: np.ndarray = field(compare=False)
+    prices: list = field(compare=False)
 
 
-def chosen_cards(src, detected, source, eyes, seed, focal_px, choice):
-    """Remove unprofitable cards until every remaining card pays for its own distinct faces."""
+def opening_candidates(src, detected, source, eyes, seed, focal_px, choice):
+    """Trace once per candidate set and retain measured pieces across floor shares."""
     from r3d.cards.openings.emit import rim_mesh
     from r3d.simplify import object_groups
 
     _, welded = weld_map(src.p.astype(np.float32), tolerance=None)
     groups = object_groups(src.p, src.tri_v, src.tri_o, welded=welded)
     pieces = grouped_indices(groups)
-    choices = [None] * len(detected)
     active, meshes, parallax = [], [], []
     seen = np.zeros((len(detected), len(eyes)), dtype=bool)
     for index, pocket in enumerate(detected):
@@ -100,17 +89,21 @@ def chosen_cards(src, detected, source, eyes, seed, focal_px, choice):
         parallax.append((len(rows), shifts[pick]))
         log(f"openings plane {index}: {shifts} px, picked {pick}")
         pocket = replace(pocket, card_depth=depths[pick])
-        active.append((index, pocket))
+        active.append(pocket)
         meshes.append(rim_mesh(pocket))
     all_rows = np.unique(np.concatenate([p.tris for p in detected]))
     corners = src.p[src.tri_v[all_rows]]
     weights = uniform_barycentric(np.random.default_rng(seed), (len(corners), COVERAGE_SAMPLES))
     samples = np.einsum("tsv,tvc->tsc", weights, corners)
-    traced = np.zeros(2, dtype=np.int64)
-    round_index = 0
-    while active:
-        round_index += 1
-        indices, candidates = zip(*active)
+
+    @cache
+    def piece(group, row_bytes):
+        rows = np.frombuffer(row_bytes, dtype=np.intp)
+        return Piece(str(group), *compact(src.p, src.tri_v[rows]), 1) if len(rows) else None
+
+    @cache
+    def coverage(indices):
+        candidates = [active[index] for index in indices]
         cards = [meshes[index] for index in indices]
         rows = np.unique(np.concatenate([pocket.tris for pocket in candidates]))
         covered = np.zeros(len(src.tri_v), dtype=bool)
@@ -118,8 +111,7 @@ def chosen_cards(src, detected, source, eyes, seed, focal_px, choice):
         covered[rows], reached = verify_coverage(source, card_query(cards), eyes, rows,
                                                 samples[np.searchsorted(all_rows, rows)], visible)
         rays = len(eyes) * len(rows) * COVERAGE_SAMPLES
-        traced += (rays, reached)
-        log(f"openings coverage round {round_index}: {len(eyes)} eyes, {len(rows) * COVERAGE_SAMPLES} samples, "
+        log(f"openings coverage: {len(eyes)} eyes, {len(rows) * COVERAGE_SAMPLES} samples, "
             f"{rays} source rays and {reached} card rays traced")
         removed = np.zeros(len(src.tri_v), dtype=bool)
         owned = []
@@ -127,30 +119,48 @@ def chosen_cards(src, detected, source, eyes, seed, focal_px, choice):
             rows_owned = np.union1d(pocket.front, pocket.tris[covered[pocket.tris]])
             owned.append(rows_owned[~removed[rows_owned]])
             removed[rows_owned] = True
-        savings = _floor_savings(src, groups, pieces, owned, removed)
-        freed = np.zeros_like(removed)
-        survivors, kept, kept_meshes = [], [], []
-        for (index, pocket), mesh, mask, saved, floor in zip(active, cards, visible, owned, savings, strict=True):
-            cost = len(mesh[2])
+        rests = {}
+        offers = []
+        for index, pocket, mesh, mask, saved in zip(indices, candidates, cards, visible, owned, strict=True):
             count, shift = parallax[index]
             if len(saved) != count:
                 shift = flat_parallax(pocket, saved, eyes, source, focal_px, {RIM: pocket.card_depth})[RIM]
+            pairs = []
+            for group, local in grouped_indices(groups[saved]).items():
+                if group not in rests:
+                    rows = pieces[group]
+                    left = rows[~removed[rows]]
+                    rests[group] = left, piece(group, left.astype(np.intp, copy=False).tobytes())
+                left, rest = rests[group]
+                whole = np.union1d(left, saved[local]).astype(np.intp, copy=False)
+                pairs.append((piece(group, whole.tobytes()), rest))
+            kept = replace(pocket, tris=np.intersect1d(pocket.tris, saved),
+                           front=np.intersect1d(pocket.front, saved), visible_eyes=np.flatnonzero(mask))
+            offers.append((index, kept, saved, len(mesh[2]), shift, pairs))
+        return offers
+
+    return partial(chosen_cards, coverage, len(detected), len(src.tri_v), choice)
+
+
+def chosen_cards(coverage, count, triangles, choice, share):
+    """Remove unprofitable cards until every survivor pays for its distinct faces at this share."""
+    choices = [None] * count
+    active = tuple(range(count))
+    while active:
+        freed = np.zeros(triangles, dtype=bool)
+        kept = []
+        for index, pocket, saved, cost, shift, pairs in coverage(active):
+            floor = sum(floor_saving(whole, rest, share) for whole, rest in pairs)
             card = floor > cost and (choice == "card" or (choice == "auto" and shift <= PARALLAX_LIMIT))
             choices[index] = Choice(len(saved), floor, cost, shift, card)
             if card:
-                front = np.intersect1d(pocket.front, saved)
-                tris = np.intersect1d(pocket.tris, saved)
-                survivors.append((index, pocket))
-                kept.append((index, replace(pocket, tris=tris, front=front, visible_eyes=np.flatnonzero(mask))))
-                kept_meshes.append(mesh)
+                kept.append((index, pocket))
                 freed[saved] = True
-        log(f"openings round {round_index}: {len(kept)} of {len(active)} cards kept, "
-            f"{len(rows)} prism triangles, {freed.sum()} freed, {sum(len(mesh[2]) for mesh in kept_meshes)} card triangles")
-        if len(survivors) == len(active) or not survivors:
-            log(f"openings coverage total: {traced[0]} source rays and {traced[1]} card rays traced")
+        log(f"openings round: {len(kept)} of {len(active)} cards kept, {freed.sum()} freed")
+        if len(kept) == len(active) or not kept:
             for index, result in enumerate(choices):
                 log(f"openings pocket {index}: source saved {result.saved}, floor saved {result.floor_saved}, "
                     f"cost {result.cost}, parallax {result.parallax_px:g} px, {'kept' if result.card else 'dropped'}")
             log(f"openings floor saved: {sum(result.floor_saved for result in choices if result.card)}")
-            return kept, kept_meshes, freed, choices
-        active = survivors
+            return OpeningChoice(tuple(index for index, _ in kept), kept, freed, choices)
+        active = tuple(index for index, _ in kept)

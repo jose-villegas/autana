@@ -27,7 +27,16 @@ def rim_mesh(pocket):
     return points, RIM_UVS, RIM_TRIANGLES
 
 
-def opening_shape(pockets, captures, meshes, *, tonemap_white):
+def opening_mesh(meshes):
+    """Geometry shared by visibility and the textured shape."""
+    positions, _, triangles = zip(*meshes, strict=True)
+    sizes = [len(card) for card in positions]
+    starts = np.cumsum([0, *sizes[:-1]])
+    tris = np.concatenate([faces + start for faces, start in zip(triangles, starts, strict=True)])
+    return dict(positions=np.concatenate(positions), tris=tris)
+
+
+def opening_shape(pockets, captures, meshes, *, shape, tonemap_white):
     """Put all cards in one shape, with one INDEX4 palette per page."""
     rgb = [to_srgb8(image, tonemap_white) for image in captures]
     inside = [np.ones(image.shape[:2], dtype=bool) for image in rgb]
@@ -63,14 +72,12 @@ def opening_shape(pockets, captures, meshes, *, tonemap_white):
             quantized = lab(np, restored / texture_asset.BYTE_MAX)
             errors.extend(np.linalg.norm(expected - quantized, axis=-1).ravel())
         log(f"openings page {page}: mean dE76 {np.mean(errors) if errors else 0.:.3f} ({len(errors)} texels)")
-    positions, uvs, triangles = zip(*meshes, strict=True)
-    sizes = [len(card) for card in positions]
-    starts = np.cumsum([0, *sizes[:-1]])
-    tris = np.concatenate([faces + start for faces, start in zip(triangles, starts, strict=True)])
+    sizes = [len(card) for card, _, _ in meshes]
+    uvs = [uv for _, uv, _ in meshes]
     vertex_uvs = np.concatenate([page_uvs(corners, rect) for corners, rect in zip(uvs, rects, strict=True)])
     pages = [rect[0] for rect in rects]
-    labels = np.full(len(tris), TEXTURED_MATERIAL)
-    shape = dict(positions=np.concatenate(positions), tris=tris, materials=labels,
+    labels = np.full(len(shape["tris"]), TEXTURED_MATERIAL)
+    shape.update(materials=labels,
                  normals=np.repeat([pocket.hole.plane.n for pocket in pockets], sizes, axis=0),
                  vertex_uvs=vertex_uvs, pages=textures, page_of_card=pages, vertex_pages=np.repeat(pages, sizes),
                  name=SHAPE_NAME, rule=dict(match=dict(material=SHAPE_NAME)), labels=labels)

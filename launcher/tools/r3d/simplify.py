@@ -133,8 +133,10 @@ def object_groups(pos, tris, tri_o, *, welded=None):
 
 
 def simplify(pos, rgb, tris, labels, triangles, *, colour_deviation, seal_seams=False,
-             position_scale=POSITION_SCALE, allocation, locked_ticks=None):
-    """Collapse the rest together, and carve repeated shapes through their own stand-ins."""
+             position_scale=POSITION_SCALE, allocation, locked_ticks=None, defer=False, piece_cache=None):
+    """Collapse the rest together, and carve repeated shapes through their own stand-ins.
+    With defer, return the first allocation and an iterator yielding the finished mesh on demand.
+    """
     tri_o = np.zeros(len(tris), dtype=np.int64) if allocation.tri_o is None else np.asarray(allocation.tri_o)
     held = np.zeros(len(tris), dtype=bool) if allocation.held is None else np.asarray(allocation.held, dtype=bool)
     options = REGULARIZE | PERMISSIVE
@@ -164,8 +166,10 @@ def simplify(pos, rgb, tris, labels, triangles, *, colour_deviation, seal_seams=
         from .leaks import LeakProbes
 
         probes = LeakProbes(pos, tris, *allocation.camera)
-    return _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, colour_deviation,
-                            options, position_scale, locks, held, probes, caller_locks)
+    passes = _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, colour_deviation,
+                              options, position_scale, locks, held, probes, caller_locks, piece_cache)
+    budget = next(passes)
+    return (budget, passes) if defer else next(passes)
 
 
 def _pass_options(options, error):
@@ -711,8 +715,21 @@ def _shared_seams(welded, tris, owners):
     return first[welded] < last[welded]
 
 
+def _reuse_piece(cache, piece, *inputs):
+    """Reuse measured curves only for identical geometry, collapse inputs and locks within this import."""
+    if cache is None:
+        return piece
+    key = piece.name, piece.copies, piece.fixed, piece.constant, bool(piece.measure)
+    arrays = piece.positions, piece.triangles, piece.rim, *inputs
+    for previous, saved in cache.get(key, ()):
+        if all(np.array_equal(a, b) for a, b in zip(arrays, saved, strict=True)):
+            return previous
+    cache.setdefault(key, []).append((piece, arrays))
+    return piece
+
+
 def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, deviation, options, position_scale,
-                     held_locks, held, probes=None, rim=None):
+                     held_locks, held, probes, rim, piece_cache):
     selected = (match_meshes(tri_o, labels, allocation.object_names, allocation.material_names, allocation.meshes)
                 if allocation.selection is None else {obj: rule for obj, rule in allocation.selection.items()
                                                        if np.any(tri_o == obj)})
@@ -732,7 +749,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         mask = None if rim is None else np.logical_or.reduce([rim[indices] for _, indices in placements])
         piece = allocate.Piece(shape.instances[0].object_name, shape.positions, shape.triangles,
                                len(shape.instances), rim=mask if np.any(mask) else None)
-        prototypes.append((shape, piece, placements))
+        prototypes.append((shape, _reuse_piece(piece_cache, piece), placements))
     waiting = [sel for index, sel in enumerate(parts) if index not in single.values()]
     rest = np.logical_or.reduce(waiting) if waiting else np.zeros(len(tris), dtype=bool)
 
@@ -769,10 +786,13 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     for group, rows in rest_rows.items():
         used, collapse = _prepare_pass(pos, rgb, tris[rows], face_labels[rows], deviation, rest_options, None, tri_o[rows])
         prepared[group] = used, collapse
-        measure = partial(collapse.run, held=rest_locks[used])
+        pinned = rest_locks[used]
+        measure = partial(collapse.run, held=pinned)
         mask = None if rim is None else rim[used]
-        rest_pieces[group] = allocate.Piece(str(group), collapse.points, collapse.triangles, 1,
-                                            measure, int(held[rows].sum()), rim=mask if np.any(mask) else None)
+        piece = allocate.Piece(str(group), collapse.points, collapse.triangles, 1, measure,
+                               int(held[rows].sum()), rim=mask if np.any(mask) else None)
+        # Global face codes can shift when a different group disappears.
+        rest_pieces[group] = _reuse_piece(piece_cache, piece, collapse.colours, labels[rows], collapse.owners, pinned)
     stand_ins = allocation.stand_ins or {}
     stand_in_pieces = {obj: allocate.Piece(str(obj), mesh[0], mesh[2], 1, constant=True)
                        for obj, mesh in stand_ins.items()}
@@ -786,6 +806,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         splits = allocate.Splits(allocation.split_rate, split_pieces, held_count + rest_excess)
         budget = allocate.allocate(pieces, triangles, allocation.ceiling,
                                    tuple(count + rest_excess for count in fixed), costs, splits)
+        if trial == 0:
+            yield budget
         capped = {group: allocate.cap(piece, budget.floor_share) for group, piece in rest_pieces.items()
                   if budget.error and allocate.cap(piece, budget.floor_share) <= budget.error}
         carved_passes = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks,
@@ -894,7 +916,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
             contacts=[dict(a=object_names[e.a], b=object_names[e.b], unshared=e.unshared,
                            vertices_a=e.vertices_a.tolist(), vertices_b=e.vertices_b.tolist()) for e in edges])
     if not emitted:
-        return pos[:0], rgb[:0], tris[:0], labels[:0]
+        yield pos[:0], rgb[:0], tris[:0], labels[:0]
+        return
     positions, colours, triangles, materials = _join_passes(emitted)
     if not selected and options & REGULARIZE_LIGHT:
         rounded = np.clip(np.rint(colours), 0, 255)
@@ -904,7 +927,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         allocation.skirts = borders
     else:
         positions, colours, triangles, materials = skirts.append_skirts(positions, colours, triangles, materials, borders)
-    return positions, colours, triangles, materials
+    yield positions, colours, triangles, materials
 
 
 def _join_passes(passes):
