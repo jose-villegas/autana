@@ -1,9 +1,9 @@
 /*
  * render_partial: while the camera holds still, a frame redraws only the
  * rows where something changed since the last one, and leaves the rest of
- * the raster and its upscaled picture as they were. The rows are those the
- * changed objects' world boxes cover through the view: each box holds where
- * an object was and where it is now.
+ * the raster and its upscaled picture as they were. It redraws the tiles
+ * the changed objects' world boxes cover through the view, each box holding
+ * where an object was and where it is now; the frame's rows span them.
  *
  * Anything else that moves the picture draws every row: a new view, size,
  * clear colour, settings or instance count, a debug view, a box behind the
@@ -50,8 +50,11 @@ typedef struct {
 void render_partial_set_changed(render_partial_t* partial, const box3f_t* boxes, int count);
 
 /* The rows the next draw of `raster` through `view` redraws: every row
- * unless the kept picture can be drawn over. */
-render_rows_t render_partial_rows(render_partial_t* partial, const raster_t* raster, const render_view_t* view);
+ * unless the kept picture can be drawn over. Within them, `rects` gets the
+ * rects to redraw, whole RASTER_TILE tiles, *rect_count of them (at most
+ * RASTER_RECTS_MAX); none when every row is redrawn. */
+render_rows_t render_partial_rows(render_partial_t* partial, const raster_t* raster, const render_view_t* view,
+                                  recti_t* rects, int* rect_count);
 
 /* Whether the last drawn picture was of `view`, kept or since forgotten. */
 bool render_partial_same_view(const render_partial_t* partial, const render_view_t* view);

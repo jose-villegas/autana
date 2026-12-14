@@ -40,8 +40,9 @@ misses_every_centre_inlined(const r3d_pipeline_vertex_t* a, const r3d_pipeline_v
                             const r3d_pipeline_vertex_t* c, const r3d_span_target_t* target) {
     const recti_t box = r3d_span_centres(r3d_span_min3(a->sx, b->sx, c->sx), r3d_span_min3(a->sy, b->sy, c->sy),
                                          r3d_span_max3(a->sx, b->sx, c->sx), r3d_span_max3(a->sy, b->sy, c->sy));
-    return box.w <= 0 || box.h <= 0 || recti_right(box) <= 0 || box.x >= target->rows.attachment[0].width
-           || recti_bottom(box) <= target->rows.first_row || box.y >= gfx_target_end_row(&target->rows);
+    return box.w <= 0 || box.h <= 0 || recti_right(box) <= r3d_span_first_column(target)
+           || box.x >= r3d_span_end_column(target) || recti_bottom(box) <= target->rows.first_row
+           || box.y >= gfx_target_end_row(&target->rows);
 }
 
 /* misses_every_centre_inlined(), inlined where the compiler finds it pays:

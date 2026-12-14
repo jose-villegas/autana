@@ -25,6 +25,17 @@ scene_contact_get(entity_t renderer) {
     return i < 0 ? (scene_contact_t){0} : scene->renderers[i].contact;
 }
 
+bool
+scene_contact_masked(entity_t renderer) {
+    scene_t* scene;
+    const int i = renderer_of(renderer, &scene);
+    if (i < 0) {
+        return false;
+    }
+    const scene_skinned_renderer_t* skin = &scene->skinned_renderers[scene->renderers[i].entity];
+    return skin->contact_mask.coverage != NULL && !skin->contact_mask_failed;
+}
+
 const char*
 renderer_mesh_id(entity_t entity) {
     scene_t* scene;

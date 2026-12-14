@@ -2,7 +2,8 @@
  * On request, board only: partial redraw (render/partial) against a full
  * redraw, the render.partial_redraw knob off then on. Each scenario plays
  * from the same start at a fixed frame step, so both passes draw the same
- * poses: still-camera scenes, where partial redraw should pay, and a moving
+ * poses: still-camera scenes, where partial redraw should pay (the held end
+ * of Capybara in Sponza a small idling box in a big picture), and a moving
  * camera, where it falls back to every row and should cost nothing. Each
  * pass logs its whole-frame time, the bytes the present sent and the panel
  * rows recomposed; every frame's composed picture is checksummed, and the
@@ -12,6 +13,7 @@
 #ifdef DEVICE_BUILD
 #include <stdio.h>
 #include "apps/render_lab/capybara_content.h"
+#include "apps/render_lab/capybara_sponza/scene_capybara_sponza.h"
 #include "apps/render_lab/render_lab.h"
 #include "apps/render_lab/scene_baked.h"
 #include "apps/render_lab/sponza_content.h"
@@ -98,6 +100,16 @@ start_water(void) {
     TEST_ASSERT_FALSE(handle_is_none(lab_test_loaded_scene(scene_water.key)));
 }
 
+/* Capybara in Sponza at the end of its run: the camera held while the runners idle. */
+static void
+start_held_end(void) {
+    TEST_ASSERT_FALSE(handle_is_none(lab_test_loaded_scene(scene_capybara_sponza.key)));
+    const lab_path_t path = scene_capybara_sponza.path();
+    TEST_ASSERT_GREATER_THAN_UINT32(0, path.duration_ms);
+    TEST_ASSERT_TRUE(path.seek(path.duration_ms));
+    path.play();
+}
+
 /* The flythrough from its start: the camera moves every frame. */
 static void
 start_flythrough(void) {
@@ -112,6 +124,7 @@ start_flythrough(void) {
 static const scenario_t scenarios[] = {
     {"gallop", &scene_capybara, start_gallop},
     {"water", &scene_water, start_water},
+    {"held_end", &scene_capybara_sponza, start_held_end},
     {"flythrough", &scene_sponza, start_flythrough},
 };
 

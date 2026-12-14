@@ -104,7 +104,7 @@ struct r3d_pipeline_work {
             r3d_span_vertex_t projected[CLIP_VERTEX_MAX];
             planef_t planes[PLANE_FRUSTUM_COUNT];
             planef_t draw_window[PLANE_FRUSTUM_COUNT];
-            const gfx_target_t* pending_draw_window;
+            const r3d_span_target_t* pending_draw_window;
             vec3f_t corners[R3D_SPAN_CORNERS];
             r3d_span_texture_setup_t texture;
             vec2f_t uv[R3D_SPAN_CORNERS];
@@ -888,7 +888,10 @@ projected_polygon(const r3d_lens_t* lens, bool double_sided, r3d_pipeline_work_t
 static inline __attribute__((always_inline)) bool
 rows_miss_target(const r3d_pipeline_rows_t* r, const r3d_span_target_t* target) {
     return !r->unbounded
-           && (r->y1 < target->rows.first_row * R3D_SUBPIXEL
+           && ((r->x0 <= r->x1
+                && (r->x1 < r3d_span_first_column(target) * R3D_SUBPIXEL
+                    || r->x0 > r3d_span_end_column(target) * R3D_SUBPIXEL))
+               || r->y1 < target->rows.first_row * R3D_SUBPIXEL
                || r->y0 > gfx_target_end_row(&target->rows) * R3D_SUBPIXEL);
 }
 
@@ -1005,10 +1008,11 @@ morphed_colour(const r3d_lit_mesh_t* mesh, const r3d_lit_cluster_t* back, int v,
  * the hot-path IRAM budget. */
 static __attribute__((noinline, cold)) void
 build_rebuild_planes(const r3d_lens_t* lens, r3d_pipeline_work_t* work) {
-    const gfx_target_t* target = work->clip.pending_draw_window;
+    const r3d_span_target_t* target = work->clip.pending_draw_window;
     const float g = (float)GUARD_PIXELS;
-    const rectf_t window = rectf_from_edges(0.0F, (float)target->first_row, (float)target->attachment[0].width,
-                                            (float)gfx_target_end_row(target));
+    const rectf_t window =
+        rectf_from_edges((float)r3d_span_first_column(target), (float)target->rows.first_row,
+                         (float)r3d_span_end_column(target), (float)gfx_target_end_row(&target->rows));
     planef_frustum(&LENS_SPACE, &lens->project, rectf_from_edges(-g, -g, g, g), work->clip.planes);
     planef_frustum(&LENS_SPACE, &lens->project, window, work->clip.draw_window);
     work->clip.pending_draw_window = NULL;
@@ -1518,7 +1522,7 @@ void
 r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                   const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
                   r3d_pipeline_work_t* work) {
-    work->clip.pending_draw_window = &target->rows;
+    work->clip.pending_draw_window = target;
     if (target->writer_count != 0) {
         draw_writing(mesh, lens, clusters, count, cs, rows, target, work);
         return;
@@ -1560,7 +1564,7 @@ r3d_pipeline_draw_blended(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, co
                           const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows,
                           const r3d_span_target_t* target, r3d_pipeline_work_t* work, bool dither) {
     assert(rows != NULL);
-    work->clip.pending_draw_window = &target->rows;
+    work->clip.pending_draw_window = target;
     const blend_t blend = dither ? BLEND_DITHER : BLEND_MORPH;
     if (target->writer_count != 0) {
         draw_writing_blended(mesh, lens, clusters, count, cs, rows, target, work, blend);

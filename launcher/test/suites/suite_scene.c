@@ -4188,7 +4188,7 @@ expanded_picture(void) {
     TEST_ASSERT_NOT_NULL(half.half_pixels);
     TEST_ASSERT_TRUE(half.half_pixels != half.pixels);
     TEST_ASSERT_TRUE(scene_compose(16, 0, &half));
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     TEST_ASSERT_TRUE(gfx_frame_expanded());
     for (int y = 0; y < GFX_HEIGHT; y++) {
         gfx_read_panel_row(y, fx.pixels + (size_t)y * GFX_WIDTH);
@@ -4242,7 +4242,7 @@ test_blended_expand_blends_within_seams_and_doubles_across_them(void) {
     const gfx_color_t* line = half + HALF_WIDTH;
 
     memset(seams, 0, GFX_SEAM_BYTES(HALF_WIDTH, HALF_HEIGHT));
-    gfx_expand_frame(true, 0, GFX_HEIGHT);
+    gfx_expand_frame(true, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     gfx_read_panel_row(2, row);
     TEST_ASSERT_EQUAL_HEX16(line[0], row[0]);
     TEST_ASSERT_EQUAL_HEX16(line[HALF_WIDTH - 1], row[GFX_WIDTH - 1]);
@@ -4252,7 +4252,7 @@ test_blended_expand_blends_within_seams_and_doubles_across_them(void) {
     }
 
     memset(seams, UINT8_MAX, GFX_SEAM_BYTES(HALF_WIDTH, HALF_HEIGHT));
-    gfx_expand_frame(true, 0, GFX_HEIGHT);
+    gfx_expand_frame(true, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     gfx_read_panel_row(2, row);
     for (int x = 0; x < GFX_WIDTH; x++) {
         TEST_ASSERT_EQUAL_HEX16(line[x / 2], row[x]);
@@ -4264,7 +4264,7 @@ test_blended_expand_blends_within_seams_and_doubles_across_them(void) {
         for (size_t i = 0; i < GFX_SEAM_BYTES(HALF_WIDTH, HALF_HEIGHT); i++) {
             seams[i] = (uint8_t)rand();
         }
-        gfx_expand_frame(true, 0, GFX_HEIGHT);
+        gfx_expand_frame(true, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
         check_scattered_seams(2, line, seams + GFX_SEAM_PITCH(HALF_WIDTH), row);
         check_scattered_seams(3, line, seams + GFX_SEAM_PITCH(HALF_WIDTH), row);
     }
@@ -4288,12 +4288,29 @@ test_a_framebuffer_painted_over_after_compose_shows_the_scene_next_frame(void) {
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), gfx_framebuffer()[centre]);
 }
 
+/* An expanded frame marks its rects dirty, not the rows between them. */
+static void
+test_an_expanded_frame_marks_only_its_rects(void) {
+    expanded_fixture();
+    TEST_ASSERT_NOT_NULL(gfx_half_picture());
+    gfx_present_begin();
+    gfx_present_wait();
+    TEST_ASSERT_FALSE(gfx_region_dirty(0, 0, GFX_WIDTH, GFX_HEIGHT));
+    const int side = GFX_DIRTY_STRIP_HEIGHT;
+    const recti_t corners[] = {{0, 0, side, side}, {GFX_WIDTH - side, 0, side, side}};
+    gfx_expand_frame(false, corners, 2);
+    TEST_ASSERT_TRUE(gfx_region_dirty(0, 0, 1, 1));
+    TEST_ASSERT_TRUE(gfx_region_dirty(GFX_WIDTH - 1, 0, 1, 1));
+    TEST_ASSERT_FALSE(gfx_region_dirty(GFX_WIDTH / 2, 0, 1, 1));
+    TEST_ASSERT_FALSE(gfx_region_dirty(0, GFX_HEIGHT - 1, 1, 1));
+}
+
 static void
 test_expanded_frame_lifecycle_and_raw_draw_guard(void) {
     expanded_fixture();
     gfx_color_t* half = gfx_half_picture();
     half[0] = 0x1234;
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     TEST_ASSERT_TRUE(gfx_frame_expanded());
     TEST_ASSERT_TRUE(gfx_region_dirty(0, 0, GFX_WIDTH, GFX_HEIGHT));
     const unsigned trips = gfx_fb_guard_trips_for_test();
@@ -4306,11 +4323,11 @@ test_expanded_frame_lifecycle_and_raw_draw_guard(void) {
     TEST_ASSERT_TRUE(gfx_frame_expanded());
     gfx_present_wait();
     TEST_ASSERT_FALSE(gfx_frame_expanded());
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     gfx_mode_exit();
     TEST_ASSERT_FALSE(gfx_frame_expanded());
     TEST_ASSERT_NOT_NULL(gfx_half_picture());
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     gfx_reset_for_test();
     TEST_ASSERT_FALSE(gfx_frame_expanded());
     TEST_ASSERT_TRUE(gfx_init());
@@ -4346,7 +4363,7 @@ check_half_composed(render_context_t* c, int quarter, const scene_target_t* targ
     TEST_ASSERT_TRUE(raster_fits_half_picture(&c->raster));
     raster_upscale(&c->raster, fx.held, GFX_WIDTH / 2, GFX_HEIGHT / 2);
     TEST_ASSERT_TRUE(scene_compose(0, quarter, target));
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     for (int y = 0; y < GFX_HEIGHT; y++) {
         gfx_read_panel_row(y, fx.pixels + (size_t)y * GFX_WIDTH);
         for (int x = 0; x < GFX_WIDTH; x++) {
@@ -4534,7 +4551,7 @@ static void
 test_expanded_overlay_resets_and_restores_clip(void) {
     expanded_fixture();
     TEST_ASSERT_NOT_NULL(gfx_half_picture());
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     const recti_t narrow = {GFX_WIDTH / 4, GFX_HEIGHT / 4, GFX_WIDTH / 4, GFX_HEIGHT / 4};
     draw_set_clip(narrow.x, narrow.y, narrow.w, narrow.h);
     gfx_set_frame_overlay(clip_overlay);
@@ -4562,7 +4579,7 @@ test_ui_replay_over_expanded_scene_matches_full_frame(void) {
             scene_render(0, 0, GFX_WIDTH, GFX_HEIGHT);
             const scene_target_t half = {gfx_framebuffer(), GFX_WIDTH, GFX_HEIGHT, gfx_half_picture(), NULL};
             TEST_ASSERT_TRUE(scene_compose(0, 0, &half));
-            gfx_expand_frame(false, 0, GFX_HEIGHT);
+            gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
             gfx_set_frame_overlay(ui_replay_band);
             const unsigned trips = gfx_fb_guard_trips_for_test();
             ui_init();
@@ -4640,7 +4657,7 @@ test_expanded_frame_without_ui_does_not_replay_the_previous_hud(void) {
     scene_render(0, 0, GFX_WIDTH, GFX_HEIGHT);
     const scene_target_t half = {gfx_framebuffer(), GFX_WIDTH, GFX_HEIGHT, gfx_half_picture(), NULL};
     TEST_ASSERT_TRUE(scene_compose(0, 0, &half));
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     gfx_set_frame_overlay(ui_replay_band);
     ui_init();
     build_expanded_ui(UI_TEXT_OUTLINED);
@@ -4648,7 +4665,7 @@ test_expanded_frame_without_ui_does_not_replay_the_previous_hud(void) {
     scene_render(0, 0, GFX_WIDTH, GFX_HEIGHT);
     ui_clear_band_overlay();
     TEST_ASSERT_TRUE(scene_compose(0, 0, &half));
-    gfx_expand_frame(false, 0, GFX_HEIGHT);
+    gfx_expand_frame(false, &(recti_t){0, 0, GFX_WIDTH, GFX_HEIGHT}, 1);
     for (int y = 0; y < GFX_HEIGHT; y++) {
         gfx_read_panel_row(y, fx.pixels + (size_t)y * GFX_WIDTH);
     }
@@ -6155,7 +6172,7 @@ test_contact_light_choice_and_shadow_invalidation(void) {
     scene_lights_prepare(scene);
     TEST_ASSERT_TRUE(render_context_main()->partial.kept);
     scene_contact_t contact = {0};
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(entity, &contact);
     contact.warp = true;
     scene_set_contact(entity, &contact);
@@ -6195,7 +6212,7 @@ test_disabled_contact_skips_silhouette_and_warp_work(void) {
     scene_animation_repose(scene, 0);
     TEST_ASSERT_NULL(skin->contact_joints);
     TEST_ASSERT_NULL(skin->contact_mask.coverage);
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(entity, &contact);
     contact = (scene_contact_t){0, 0, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(entity, &contact);
@@ -6213,13 +6230,13 @@ test_contact_joints_allocate_only_for_silhouette(void) {
     scene_skinned_renderer_t* skin = skin_of(entity);
     TEST_ASSERT_NULL(skin->contact_joints);
     scene_contact_t contact = {0};
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(entity, &contact);
     TEST_ASSERT_NULL(skin->contact_joints);
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_FEET, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_FEET, contact.warp};
     scene_set_contact(entity, &contact);
     TEST_ASSERT_NULL(skin->contact_joints);
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_SILHOUETTE, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_SILHOUETTE, contact.warp};
     scene_set_contact(entity, &contact);
     frame(0);
     TEST_ASSERT_NOT_NULL(skin->contact_joints);
@@ -6398,7 +6415,7 @@ test_feet_follow_pose_without_height_fade(void) {
     scene_t* scene = columns(root);
     scene_skins_settle(scene);
     scene_contact_t contact = {0};
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_FEET, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_FEET, contact.warp};
     scene_set_contact(entity, &contact);
     scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(entity))];
     scene_skinned_renderer_t* skin = skin_of(entity);
@@ -6424,7 +6441,7 @@ test_feet_follow_pose_without_height_fade(void) {
             TEST_ASSERT_EQUAL_FLOAT(0, blobs[i].centre.y);
             TEST_ASSERT_EQUAL_FLOAT(radius, blobs[i].u.x);
             TEST_ASSERT_EQUAL_FLOAT(radius, blobs[i].v.z);
-            TEST_ASSERT_EQUAL_FLOAT(SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, blobs[i].strength);
+            TEST_ASSERT_EQUAL_FLOAT(SCENE_CONTACT_STRENGTH_DEFAULT, blobs[i].strength);
             TEST_ASSERT_TRUE(bounds.lo.x <= joint.x - radius && bounds.hi.x >= joint.x + radius);
             TEST_ASSERT_TRUE(bounds.lo.z <= joint.z - radius && bounds.hi.z >= joint.z + radius);
         }
@@ -6438,7 +6455,7 @@ test_feet_follow_pose_without_height_fade(void) {
         const vec3f_t joint = mat4f_apply(&skin->model[skin->contacts.joints[i]], vec3f_zero());
         r->world_bounds = (box3f_t){{joint.x - radius, 0, joint.z - radius}, {joint.x + radius, 0, joint.z + radius}};
         contact_blob_t blob;
-        contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+        contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
         scene_set_contact(entity, &contact);
         TEST_ASSERT_TRUE(scene_contact_blob(scene, r, light, &blob));
         TEST_ASSERT_EQUAL_MEMORY(&blob, &blobs[i], sizeof blob);
@@ -6540,8 +6557,8 @@ test_contact_receiver_light_and_bounds(void) {
     TEST_ASSERT_TRUE(light_set_intensity(sun, 1));
     TEST_ASSERT_TRUE(light_set_intensity(mover, 2));
     turn_entity(sun, vec3f_unit_z(), MATH_PI / 3);
-    set_contact_shape(mover, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, false);
-    set_contact_shape(mover, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, true);
+    set_contact_shape(mover, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, false);
+    set_contact_shape(mover, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, true);
     frame(0);
     scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(mover))];
     const vec3f_t want = scene_light_brightest_direction(receiver);
@@ -6551,7 +6568,7 @@ test_contact_receiver_light_and_bounds(void) {
     r->world_bounds = (box3f_t){{-1, 0, -1}, {1, 2, 1}};
     static const scene_contact_shape_t shapes[] = {SCENE_CONTACT_BLOB, SCENE_CONTACT_SILHOUETTE};
     for (size_t shape = 0; shape < sizeof shapes / sizeof shapes[0]; shape++) {
-        set_contact_shape(mover, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, shapes[shape], true);
+        set_contact_shape(mover, SCENE_CONTACT_STRENGTH_DEFAULT, shapes[shape], true);
         frame(0);
         assert_blob_faces_away(scene, r, want, want);
     }
@@ -6588,7 +6605,7 @@ test_contact_receiver_direction_invalidates_mover_shadow(void) {
     scene_t* receiver = columns(receiver_root);
     TEST_ASSERT_TRUE(light_set_intensity(sun, 1));
     scene_contact_t contact = {0};
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(mover, &contact);
     contact.warp = true;
     scene_set_contact(mover, &contact);
@@ -6628,7 +6645,7 @@ test_contact_footprint_and_partial_redraw(void) {
     mesh.nodes = &node;
     TEST_ASSERT_TRUE(renderer_set_mesh(mover, &mesh));
     scene_contact_t contact = {0};
-    contact = (scene_contact_t){GROUND_Y, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    contact = (scene_contact_t){GROUND_Y, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(mover, &contact);
     settle_the_picture();
     for (int step = 1; step <= MOVER_STEPS; step++) {
@@ -6642,13 +6659,47 @@ test_contact_footprint_and_partial_redraw(void) {
     }
 }
 
+/* A skinned mover stepping sideways with a silhouette shadow: each frame its
+ * shadow lands elsewhere, and the tiles a partial frame redraws hold it too, so
+ * the picture is a whole draw's. */
+static void
+test_a_stepping_silhouette_shadow_redraws_inside_its_tiles(void) {
+    enum { STEPS = 4 };
+
+    static const float SHADOW_STEP = 0.25F;
+    static const float SHADOW_GROUND_Y = -2.0F; /* below the mover: its shadow reaches past its own box */
+
+    fixture_with_skin(&SKIN_OPTIONS);
+    show("test_pair");
+    const entity_t root = load("test_skin");
+    const entity_t mover = entity_find(root, name_hash("red"));
+    scene_t* scene = columns(root);
+    scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, row_of(mover))];
+    turn_entity(mover, vec3f_unit_x(), MATH_PI / 4);
+    const scene_contact_t contact = {SHADOW_GROUND_Y, 1, SCENE_CONTACT_SILHOUETTE, false};
+    scene_set_contact(mover, &contact);
+    settle_the_picture();
+    TEST_ASSERT_NOT_NULL(skin_of(mover)->contact_mask.coverage);
+    for (int step = 1; step <= STEPS; step++) {
+        const box3f_t was = scene_contact_bounds(scene, r, vec3f_unit_y());
+        transformf_t at = transform_local(mover);
+        at.position.x += SHADOW_STEP;
+        transform_set_local(mover, at);
+        frame_over_the_last();
+        TEST_ASSERT_NOT_EQUAL_FLOAT(was.lo.x, scene_contact_bounds(scene, r, vec3f_unit_y()).lo.x);
+        TEST_ASSERT_EQUAL_FLOAT(SHADOW_GROUND_Y, render_context_main()->partial.changed[0].lo.y);
+        TEST_ASSERT_GREATER_THAN_INT(0, render_context_main()->raster.rect_count);
+        assert_the_picture_is_the_whole_draw();
+    }
+}
+
 static void
 test_forgetting_another_scene_keeps_the_contact_draw_hook(void) {
     fixture();
     const entity_t root = show("test_pair");
     const entity_t renderer = entity_find(root, name_hash("red"));
     scene_contact_t contact = {0};
-    contact = (scene_contact_t){0, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
+    contact = (scene_contact_t){0, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, contact.warp};
     scene_set_contact(renderer, &contact);
     frame(0);
     const struct raster_post* post = render_context_main()->raster.post;
@@ -6658,7 +6709,7 @@ test_forgetting_another_scene_keeps_the_contact_draw_hook(void) {
     TEST_ASSERT_EQUAL_PTR(post, render_context_main()->raster.post);
     const scene_t* scene = columns(root);
     const int index = scene_renderer_index(scene, row_of(renderer));
-    TEST_ASSERT_EQUAL_FLOAT(SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, scene->renderers[index].contact.strength);
+    TEST_ASSERT_EQUAL_FLOAT(SCENE_CONTACT_STRENGTH_DEFAULT, scene->renderers[index].contact.strength);
 }
 
 static void
@@ -9935,6 +9986,7 @@ run_scene_suite(void) {
     RUN_TEST(test_contact_receiver_light_and_bounds);
     RUN_TEST(test_contact_receiver_direction_invalidates_mover_shadow);
     RUN_TEST(test_contact_footprint_and_partial_redraw);
+    RUN_TEST(test_a_stepping_silhouette_shadow_redraws_inside_its_tiles);
     RUN_TEST(test_authored_skin_modes_animation_and_ambient);
     RUN_TEST(test_authored_light_preserves_static_mesh_colors);
     RUN_TEST(test_authored_tonemap_changes_skin_colors_in_both_attachment_orders);
@@ -10013,6 +10065,7 @@ run_scene_suite(void) {
     RUN_TEST(test_shell_expanded_pass_replays_build_mark_without_raw_writes);
     RUN_TEST(test_paused_or_empty_expanded_scene_retains_its_picture);
     RUN_TEST(test_expanded_scene_in_separate_picture_matches_upscale);
+    RUN_TEST(test_an_expanded_frame_marks_only_its_rects);
     RUN_TEST(test_expanded_frame_lifecycle_and_raw_draw_guard);
     RUN_TEST(test_a_framebuffer_painted_over_after_compose_shows_the_scene_next_frame);
     RUN_TEST(test_blended_expand_blends_within_seams_and_doubles_across_them);

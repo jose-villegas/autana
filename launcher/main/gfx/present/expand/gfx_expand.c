@@ -47,19 +47,23 @@ gfx_half_seams(void) {
 }
 
 void
-gfx_expand_frame(bool blended, int first_row, int end_row) {
+gfx_expand_frame(bool blended, const recti_t* rects, int count) {
     GFX_PRESENT_GUARD();
     assert(current_mode.layout == GFX_LAYOUT_FULL_FB && half_image != NULL);
     frame_expanded = true;
     frame_blended = blended;
     gfx_fb_guard_set_available(false);
     const int beside = blended ? 1 : 0;
-    first_row = mathi_max(first_row - beside, 0);
-    end_row = mathi_min(end_row + beside, GFX_HEIGHT);
-    if (first_row == 0 && end_row == GFX_HEIGHT) {
-        gfx_mark_all_dirty();
-    } else if (first_row < end_row) {
-        gfx_mark_dirty(0, first_row, GFX_WIDTH, end_row - first_row);
+    const recti_t panel = {0, 0, GFX_WIDTH, GFX_HEIGHT};
+    for (int i = 0; i < count; i++) {
+        const recti_t r = recti_intersect(
+            (recti_t){rects[i].x - beside, rects[i].y - beside, rects[i].w + (2 * beside), rects[i].h + (2 * beside)},
+            panel);
+        if (r.w == GFX_WIDTH && r.h == GFX_HEIGHT) {
+            gfx_mark_all_dirty();
+        } else if (!recti_is_empty(r)) {
+            gfx_mark_dirty(r.x, r.y, r.w, r.h);
+        }
     }
 }
 
