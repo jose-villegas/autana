@@ -1,74 +1,148 @@
-"""See-through pixels around opening rims on a packed start, outside the bake key."""
+"""Audit packed openings against source and rest from their coverage probes."""
+
+import json
 
 import numpy as np
 
-from r3d.cards.openings.street import street_eyes
-from r3d.ray_query import RayQuery, chunks
+from r3d.cards.openings import REPORT_SUFFIX
+from r3d.ray_query import RayQuery, STEP, chunks
 
 
 # Sample the opening and its border at the fixture's square probe resolution.
 LEAK_SIDE = 64
 
 
-def opening_leaks(before, after, eyes, records, lens):
-    """Count see-through pixels inside each projected rim and one leak-width of adjacent wall."""
+def opening_rays(rim, probes, lens, border=0):
+    """Probe pixels whose rays cross the aperture, optionally extended into the surrounding wall."""
     from scipy import ndimage
-    from r3d import mesh_bundle
     from r3d.cards.openings.rims import polygon
-    from r3d.leaks import OPENING, probe_depth, see_through_count
     from r3d.poses import camera_basis, camera_rays
     from r3d.ray_query import LAUNCH
 
-    counts = {}
     side = LEAK_SIDE
     # All probes share the lens and pixel centres.
     _, unit = camera_rays(side, side, lens, np.zeros(3), (0., 0., -1.), 1)
     unit[:, -1] *= -1
+    centre = rim.mean(axis=0)
+    # Intersect rays in the rim plane even when part of the border lies behind a grazing eye.
+    _, _, axes = np.linalg.svd(rim - centre, full_matrices=False)
+    normal = axes[-1]
+    outline = polygon((rim - centre) @ axes[:2].T)
+    for start, count in chunks(len(probes), LAUNCH // (side * side)):
+        rays, regions, interiors = [], [], []
+        for eye in probes[start:start + count]:
+            if np.array_equal(centre, eye):
+                continue
+            direction = unit @ np.asarray(camera_basis(centre - eye))
+            along = direction @ normal
+            distance = np.divide((centre - eye) @ normal, along, out=np.zeros_like(along), where=along != 0)
+            hit = eye - centre + direction * distance[:, None]
+            inside = (distance > 0) & outline.contains_points(hit @ axes[:2].T)
+            region = ndimage.binary_dilation(inside.reshape(side, side), iterations=border) if border else inside
+            pixels = np.flatnonzero(region)
+            if len(pixels):
+                rays.append((np.broadcast_to(eye, (len(pixels), len(eye))), direction[pixels]))
+                regions.append(pixels)
+                interiors.append(inside[pixels])
+        if not rays:
+            continue
+        batch = tuple(np.concatenate(part) for part in zip(*rays))
+        yield batch, regions, np.concatenate(interiors)
+
+
+PIXELS = ("in_front", "behind", "through", "over_wall")
+TRIANGLES = ("front_triangles", "behind_triangles")
+
+
+def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
+    """Trace one batch per region against source, drawn mesh and rest alone."""
+    from r3d import mesh_bundle
+    from r3d.cards.openings.pockets import DEPTH_SHARE
+    from r3d.cards.openings.rims import polygon
+    from r3d.leaks import OPENING, see_through_count
+
+    table = []
+    side = LEAK_SIDE
     for index, record in enumerate(records):
         if "source_triangles" not in record:
             continue
-        rim = np.asarray(record.get("corners", record[mesh_bundle.OPENING_RIM]["points"]))
-        centre = rim.mean(axis=0)
-        # Intersect rays in the rim plane even when part of the border lies behind a grazing eye.
-        _, _, axes = np.linalg.svd(rim - centre, full_matrices=False)
-        normal = axes[-1]
-        outline = polygon((rim - centre) @ axes[:2].T)
-        counts[index] = 0
-        visible = record.get("choice", {}).get("visible_eyes")
-        probes = eyes if visible is None else eyes[visible]
-        for start, count in chunks(len(probes), LAUNCH // (side * side)):
-            rays, regions = [], []
-            for eye in probes[start:start + count]:
-                if np.array_equal(centre, eye):
-                    continue
-                direction = unit @ np.asarray(camera_basis(centre - eye))
-                along = direction @ normal
-                distance = np.divide((centre - eye) @ normal, along, out=np.zeros_like(along), where=along != 0)
-                hit = eye - centre + direction * distance[:, None]
-                inside = (distance > 0) & outline.contains_points(hit @ axes[:2].T)
-                region = ndimage.binary_dilation(inside.reshape(side, side), iterations=OPENING)
-                pixels = np.flatnonzero(region)
-                if len(pixels):
-                    rays.append((np.broadcast_to(eye, (len(pixels), len(eye))), direction[pixels]))
-                    regions.append(pixels)
-            if not rays:
-                continue
-            batch = tuple(np.concatenate(part) for part in zip(*rays))
-            depths = [probe_depth(query, *batch) for query in (before, after)]
+        row = dict.fromkeys(PIXELS + TRIANGLES, 0)
+        row["opening"] = index
+        table.append(row)
+        rim = record[mesh_bundle.OPENING_RIM]
+        corners = np.asarray(record.get("corners", rim["points"]))
+        outline = corners
+        choice = record.get("choice", {})
+        visible = choice.get("visible_eyes")
+        probes = eyes[visible] if visible else eyes
+        if inspection is not None:
+            plane = inspection.planes[choice["wall"]]
+            uv = np.asarray(rim["polygons"][0])
+            outline = uv @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
+            outline = np.rint(outline * inspection.scale) / inspection.scale
+            depth = plane.depth(corners).mean()
+            reach = DEPTH_SHARE * np.ptp(plane.uv(corners), axis=0).max()
+            centres = inspection.centres
+            z = plane.depth(centres)
+            local = np.flatnonzero(np.abs(z) <= reach)
+            rectangle = polygon(plane.uv(corners))
+            faces = local[rectangle.contains_points(plane.uv(centres[local]))]
+            row["front_triangles"] = int((z[faces] < depth).sum())
+            row["behind_triangles"] = len(faces) - row["front_triangles"]
+            offenders = set(faces)
+            objects = set()
+        for batch, regions, inside in opening_rays(outline, probes, lens, OPENING):
+            source_hit, source_z, source_face = before.first_hits(*batch)
+            drawn_hit, drawn_z, drawn_face = after.first_hits(*batch)
+            if inspection is not None:
+                origins, rays = batch
+                hit, distance, face = inspection.rest.first_hits(*batch)
+                ids = np.flatnonzero(inside & hit)
+                points = origins[ids] + rays[ids] * distance[ids, None]
+                offsets = plane.depth(points)
+                front = offsets < depth - STEP
+                behind = (offsets > depth + STEP) & (offsets <= reach) & rectangle.contains_points(plane.uv(points))
+                row["in_front"] += int(front.sum())
+                row["behind"] += int(behind.sum())
+                offenders.update(face[ids[front | behind]])
+                shown = np.flatnonzero(source_hit & drawn_hit & ~inside)
+                over = shown[(inspection.walls[source_face[shown]] == choice["wall"]) &
+                             inspection.cards[drawn_face[shown]]]
+                where = origins[over] + rays[over] * drawn_z[over, None]
+                over = over[polygon(np.asarray(choice["quad"])).contains_points(plane.uv(where))]
+                row["over_wall"] += len(over)
+                objects.update(inspection.src.tri_o[source_face[over]])
+                missing = inside & source_hit & ~drawn_hit
+                row["through"] += int(missing.sum())
+                objects.update(inspection.src.tri_o[source_face[missing]])
+                # The border uses the leak-width rule. Inside, every missing pixel counts.
+                source_hit = source_hit & ~inside
+            depths = np.where([source_hit, drawn_hit], [source_z, drawn_z], np.inf)
             offset = 0
             for pixels in regions:
                 images = np.full((len(depths), side * side), np.inf)
-                images[:, pixels] = [depth[offset:offset + len(pixels)] for depth in depths]
-                counts[index] += int(see_through_count(*images.reshape(-1, side, side)))
+                images[:, pixels] = depths[:, offset:offset + len(pixels)]
+                row["through"] += int(see_through_count(*images.reshape(-1, side, side)))
                 offset += len(pixels)
-    return counts
+        if inspection is not None:
+            if offenders:
+                from r3d.fit.copies import nearest_source
+
+                source = inspection.src
+                nearest = nearest_source(source.p, source.tri_v, inspection.rest.positions,
+                                         inspection.rest.tris[sorted(offenders)])
+                objects.update(source.tri_o[nearest])
+            row["estimated_objects"] = sorted({inspection.src.object_names[obj] for obj in objects})
+    return table if inspection is not None else {row["opening"]: row["through"] for row in table}
 
 
 def report_opening_leaks(job, scene, bundle):
-    """Replay the opening probes against the packed start without changing the mesh recipe."""
+    """Audit the packed start or fit and keep the evidence even when a gate fails."""
+    from types import SimpleNamespace
     import time
     from r3d import log, mesh_bundle
     from r3d.cards.decide import replaced_triangles
+    from r3d.cards.openings.street import street_eyes
     from r3d.cards.openings.holes import wall_holes
     from r3d.cards.openings.walls import wall_planes
     from r3d.fit.copies import CutPageFilter, cut_atlas, drawn_mesh, hidden_cards
@@ -80,7 +154,7 @@ def report_opening_leaks(job, scene, bundle):
     started = time.perf_counter()
     entries, rows = mesh_bundle.decode(bundle.read_bytes())
     records = [record for row in rows for record in mesh_bundle.opening_records(row)]
-    counts = {}
+    table = []
     if any("source_triangles" in record for record in records):
         camera = scene.camera.component
         settings = job.settings
@@ -90,7 +164,11 @@ def report_opening_leaks(job, scene, bundle):
         src = with_triangles(kept, kept.tri_v[visible], kept.tri_t[visible], kept.tri_m[visible], tri_o=kept.tri_o[visible])
         src.alpha_test = AlphaTest(src, settings.alpha_keep)
         before = RayQuery(src.p, src.tri_v, hit_filter=camera_filter(src))
-        holes = [hole for plane in wall_planes(src, settings.openings.metre) for hole in wall_holes(src, plane)]
+        planes = wall_planes(src, settings.openings.metre)
+        holes = [hole for plane in planes for hole in wall_holes(src, plane)]
+        wall_faces = np.full(len(src.tri_v), -1, dtype=int)
+        for index, plane in enumerate(planes):
+            wall_faces[plane.tris] = index
         local = None
         if job.object is not None:
             placement = world_placement(scene, job.object)
@@ -101,13 +179,36 @@ def report_opening_leaks(job, scene, bundle):
             centre = np.asarray(camera.region).mean(axis=0, keepdims=True)
             eyes = centre if local is None else local(centre)
         mesh = drawn_mesh(bundle)
-        cut = None
-        if any(page.cut for page in mesh.cut_pages):
-            cut = CutPageFilter(cut_atlas(len(mesh.tris), mesh.cut_pages), np.arange(len(mesh.tris)))
+        atlas = cut_atlas(len(mesh.tris), mesh.cut_pages) if any(page.cut for page in mesh.cut_pages) else None
+        cut = CutPageFilter(atlas, np.arange(len(mesh.tris))) if atlas is not None else None
         after = RayQuery(mesh.points, mesh.vertex_point[mesh.tris], hit_filter=cut)
-        counts = opening_leaks(before, after, eyes, records, camera.half_fov_short_tan)
-    log(f"openings: {sum(counts.values())} see-through pixels over {len(counts)} cards in {time.perf_counter() - started:.2f}s")
-    for index, count in counts.items():
-        if count:
-            log(f"opening {index}: {count} see-through pixels")
-    return counts
+        card_faces = np.zeros(len(mesh.tris), dtype=bool)
+        for page in mesh.cut_pages:
+            if not page.cut:
+                card_faces[page.faces] = True
+        rest_faces = np.flatnonzero(~card_faces)
+        rest_cut = CutPageFilter(atlas, rest_faces) if atlas is not None else None
+        rest = RayQuery(mesh.points, mesh.vertex_point[mesh.tris[rest_faces]], hit_filter=rest_cut)
+        inspection = SimpleNamespace(src=src, planes=planes, walls=wall_faces, cards=card_faces, rest=rest,
+                                     scale=mesh.scale, centres=rest.positions[rest.tris].mean(axis=1))
+        table = opening_leaks(before, after, eyes, records, camera.half_fov_short_tan, inspection=inspection)
+    bundle.with_suffix(REPORT_SUFFIX).write_text(json.dumps(table, indent=2) + "\n", encoding="utf-8")
+    totals = {key: sum(row[key] for row in table) for key in PIXELS + TRIANGLES}
+    log(f"openings: {len(table)} cards, cards covered by rest: {totals['in_front']} pixels over "
+        f"{sum(bool(row['in_front']) for row in table)} cards, {totals['behind']} behind, "
+        f"{totals['through']} see-through pixels, {totals['over_wall']} card over wall, "
+        f"{totals['front_triangles'] + totals['behind_triangles']} rest triangles under cards "
+        f"in {time.perf_counter() - started:.2f}s")
+    failures = []
+    for row in table:
+        if any(row[key] for key in totals):
+            line = (f"opening {row['opening']}: {row['in_front']} pixels in front, {row['behind']} behind, "
+                    f"{row['through']} through, {row['over_wall']} over wall, {row['front_triangles']} triangles "
+                    f"in front, {row['behind_triangles']} behind, estimated objects {row['estimated_objects']}")
+            log(line)
+            # A rectangular prism also contains wall triangles in the corners above an arch.
+            if any(row[key] for key in PIXELS) or row["behind_triangles"]:
+                failures.append(line)
+    if failures:
+        raise ValueError("\n".join(failures))
+    return table

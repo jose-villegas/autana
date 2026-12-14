@@ -28,6 +28,7 @@ import tempfile
 import time
 
 from bake import bake as keys
+from r3d.cards.openings import REPORT_SUFFIX
 
 KEY_INDEX = "keys"
 REFERENCES = "reference"
@@ -83,6 +84,9 @@ def record(bake, path, cache, run=None, on_gpu=False):
     if run is not None:
         row["run"] = run
     keys.store(path, row, bake.suffix, cache)
+    report = pathlib.Path(path).with_suffix(REPORT_SUFFIX)
+    if report.is_file():
+        keys.place(report.read_bytes(), keys.cached(row, REPORT_SUFFIX, cache))
     write_atomically(index_path(bake.key, cache), json.dumps(row, sort_keys=True) + "\n")
     return row
 
@@ -141,10 +145,6 @@ def produce_mesh(bake, cache, lock):
     with tempfile.TemporaryDirectory() as work:
         start = start_file(job, work)
         write_baked(job, bake.scene, work, job.asset_name)
-        if getattr(job.settings, "openings", None) is not None:
-            from r3d.cards.openings.report import report_opening_leaks
-
-            report_opening_leaks(job, bake.scene, start)
         return record(bake, start, cache)
 
 
@@ -416,6 +416,9 @@ def export(row, cache, out):
     last, so a run cut short uploads every bake it finished and no half of one."""
     keys.place(keys.cached(row, row["suffix"], cache).read_bytes(), out / "files" / f"{row['sha256']}{row['suffix']}",
                row["sha256"])
+    report = keys.cached(row, REPORT_SUFFIX, cache)
+    if report.is_file():
+        keys.place(report.read_bytes(), keys.cached(row, REPORT_SUFFIX, out / "files"))
     keys.place((json.dumps(row, sort_keys=True) + "\n").encode("utf-8"), out / KEY_INDEX / f"{row['key']}.json")
 
 

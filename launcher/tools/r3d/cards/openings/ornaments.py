@@ -25,9 +25,9 @@ def off_wall_parts(src, plane):
     return [rows[group] for group in grouped_indices(labels).values()]
 
 
-def owned_parts(parts, pockets, plane, points, units):
+def owned_parts(parts, pockets, plane, points, units, *, ornaments=True):
     """Only an entire part meeting one opening and no reserved unit can move to a card."""
-    rims = STRtree([Polygon(p.outline) for p in pockets])
+    rims = STRtree([Polygon(p.aperture) for p in pockets])
     reserved = np.zeros(len(points), dtype=bool)
     for unit in units:
         reserved[unit] = True
@@ -38,7 +38,12 @@ def owned_parts(parts, pockets, plane, points, units):
         footprint = convex_hull(multipoints(plane.uv(points[part])))
         hits = np.unique(rims.query(footprint, predicate="intersects")[1])
         if len(hits) == 1:
-            owned[hits[0]].append(part)
+            index = hits[0]
+            if not ornaments:
+                centres = plane.uv(points[part].mean(axis=1))
+                if not intersects_xy(rims.geometries[index], *centres.T).any():
+                    continue
+            owned[index].append(part)
     return {i: np.concatenate(rows) if rows else np.empty(0, dtype=int) for i, rows in enumerate(owned)}
 
 
@@ -49,7 +54,7 @@ def flattened(pocket, front, uv):
     if not len(front):
         return pocket
     faces = polygons(uv[front])
-    footprint = union_all([Polygon(pocket.outline), *faces[area(faces) > 0]])
+    footprint = union_all([Polygon(pocket.aperture), *faces[area(faces) > 0]])
     if footprint.geom_type != "Polygon":
         return pocket
     outline = np.asarray(footprint.simplify(WELD_TOLERANCE).exterior.coords)[:-1]
@@ -59,6 +64,7 @@ def flattened(pocket, front, uv):
 
 def grow_assemblies(src, pockets, reserved, planes):
     """Follow welded rim supports to the frame, leaving the surrounding wall in place."""
+    from r3d.cards.openings.holes import DEPTH
     from r3d.cards.openings.pockets import prism_rows
 
     labels, _ = part_labels(src.p, src.tri_v, np.zeros(len(src.tri_v), dtype=int))
@@ -67,7 +73,8 @@ def grow_assemblies(src, pockets, reserved, planes):
     _, welded = weld_map(np.vstack([src.p, *supports]))
     by_vertex = np.full(welded.max() + 1, -1, dtype=int)
     by_vertex[welded[src.tri_v]] = labels[:, None]
-    blocked = set(labels[np.concatenate(reserved)]) if reserved else set()
+    reserved_rows = np.concatenate(reserved) if reserved else np.empty(0, dtype=int)
+    blocked = set(labels[reserved_rows])
     points = src.p[src.tri_v]
     for plane in planes:
         wall = plane.uv(points[plane.tris])
@@ -84,13 +91,29 @@ def grow_assemblies(src, pockets, reserved, planes):
         seeds = set(by_vertex[welded[start:end]]) - blocked
         start = end
         rows = [parts[i] for i in seeds if i in parts and np.abs(plane.depth(points[parts[i]])).max() <= pocket.reach]
+        if plane is not previous:
+            previous = plane
+            depth, uv = plane.depth(points), plane.uv(points)
+            centre_depth, centre_uv = depth.mean(axis=1, keepdims=True), uv.mean(axis=1, keepdims=True)
         if rows:
-            if plane is not previous:
-                previous = plane
-                depth, uv = plane.depth(points), plane.uv(points)
             pocket = flattened(pocket, np.concatenate(rows), uv)
-            behind = np.union1d(pocket.tris, prism_rows(pocket, depth, uv))
-            pocket = replace(pocket, tris=np.setdiff1d(behind, pocket.front))
+        local = prism_rows(pocket, depth, uv, within_reach=True)
+        local = np.setdiff1d(local, reserved_rows)
+        front = local[(depth[local] <= pocket.card_depth).any(axis=1)]
+        pocket = replace(pocket, front=np.union1d(pocket.front, front))
+        behind = np.union1d(pocket.tris, prism_rows(pocket, depth, uv))
+        centres = prism_rows(pocket, centre_depth, centre_uv, within_reach=True)
+        seeds = set(labels[np.union1d(centres, behind)]) - blocked
+        for label in sorted(seeds):
+            part = parts[label]
+            if (np.abs(depth[part]).max() > DEPTH * plane.unit or (depth[part] <= pocket.card_depth).any()
+                    or np.isin(part, behind).all()):
+                continue
+            if np.abs(depth[part]).max() <= pocket.reach:
+                envelope = np.vstack((pocket.outline, uv[part].reshape(-1, 2)))
+                pocket = replace(pocket, envelope=envelope)
+            pocket = replace(pocket, front=np.union1d(pocket.front, part))
+        pocket = replace(pocket, tris=np.setdiff1d(behind, pocket.front))
         grown.append(pocket)
     return grown
 
@@ -104,16 +127,18 @@ def cut_wall(src, cards, replaced):
     remap = np.cumsum(~replaced) - 1
     for pocket, rim in cards:
         plane = pocket.hole.plane
-        polygon = Polygon(pocket.outline)
+        polygon = Polygon(pocket.aperture)
         wall = remap[plane.tris[~replaced[plane.tris]]]
         uv = plane.uv(src.p[src.tri_v[wall]])
         lo, hi = pocket.box.reshape(2, 2)
         vertices = np.unique(src.tri_v[wall])
         border = dwithin(polygon.boundary, xy(plane.uv(src.p[vertices])), WELD_TOLERANCE)
         rim["points"].extend(src.p[vertices[border]].tolist())
-        near = ((uv.max(axis=1) > lo) & (uv.min(axis=1) < hi)).all(axis=1)
+        near = ((uv.max(axis=1) >= lo) & (uv.min(axis=1) <= hi)).all(axis=1)
         for row, face in zip(wall[near], uv[near], strict=True):
-            if Polygon(face).intersection(polygon).area:
+            # Boundary-only contact can carry a rim corner in the middle of a long wall edge.
+            overlap = Polygon(face).intersection(polygon)
+            if overlap.area or overlap.length:
                 cuts.setdefault(row, (face, []))[1].append((polygon, rim))
     if not cuts:
         return src, np.empty(0, dtype=int)

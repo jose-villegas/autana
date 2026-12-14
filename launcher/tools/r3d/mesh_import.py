@@ -314,7 +314,9 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     if camera is None or camera.region is None or job.bake is None:
         raise SettingsError("geometry.openings needs a baked mesh renderer and a scene camera region")
     replaced = np.zeros(len(src.tri_v), dtype=bool)
-    holes = [hole for plane in wall_planes(src, unit) for hole in wall_holes(src, plane)]
+    walls = wall_planes(src, unit)
+    wall_ids = {id(wall): index for index, wall in enumerate(walls)}
+    holes = [hole for plane in walls for hole in wall_holes(src, plane)]
     log(f"openings holes: {len(holes)} enclosed openings")
     if not holes:
         log("openings: 0 detected, 0 merged, 0 surviving")
@@ -333,22 +335,20 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     planes = {id(p.hole.plane): p.hole.plane for p in detected}
     detected = merge_pockets(detected)
     detected = merge_pockets(grow_assemblies(src, detected, reserved, planes.values()))
-    if getattr(settings, "ornaments", False):
-        for _, group in groupby(range(len(detected)), key=lambda i: id(detected[i].hole.plane)):
-            indices = list(group)
-            plane = detected[indices[0]].hole.plane
-            parts = off_wall_parts(src, plane)
-            if not parts:
-                continue
-            owned = owned_parts(parts, [detected[i] for i in indices], plane, points, reserved)
-            proud = source_rows[np.concatenate(parts)]
-            uv, depths = plane.uv(points), plane.depth(points)
-            for local, index in enumerate(indices):
-                pocket = flattened(detected[index], owned[local], uv)
-                rows = prism_rows(pocket, depths, uv)
-                detected[index] = replace(pocket, excluded=proud,
-                                          tris=np.setdiff1d(np.union1d(rows, pocket.tris), pocket.front))
-        detected = merge_pockets(detected)
+    ornaments = getattr(settings, "ornaments", False)
+    for _, group in groupby(range(len(detected)), key=lambda i: id(detected[i].hole.plane)):
+        indices = list(group)
+        plane = detected[indices[0]].hole.plane
+        parts = off_wall_parts(src, plane)
+        if not parts:
+            continue
+        owned = owned_parts(parts, [detected[i] for i in indices], plane, points, reserved, ornaments=ornaments)
+        uv, depths = plane.uv(points), plane.depth(points)
+        for local, index in enumerate(indices):
+            pocket = flattened(detected[index], owned[local], uv)
+            rows = prism_rows(pocket, depths, uv)
+            detected[index] = replace(pocket, tris=np.setdiff1d(np.union1d(rows, pocket.tris), pocket.front))
+    detected = merge_pockets(detected)
     log(f"openings: {count} detected, {count - len(detected)} merged, {len(detected)} surviving")
     if units:
         full = load_source(job.settings)
@@ -356,8 +356,7 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
         for index, pocket in enumerate(detected):
             rows = unowned_rows(pocket, units, corners)
             if len(rows):
-                detected[index] = replace(pocket, excluded=np.union1d(pocket.excluded, rows),
-                                          tris=pocket.tris[~np.isin(source_rows[pocket.tris], rows)])
+                detected[index] = replace(pocket, tris=pocket.tris[~np.isin(source_rows[pocket.tris], rows)])
     local_eyes = None
     if job.object is not None:
         placement = world_placement(scene, job.object)
@@ -372,6 +371,8 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     if not len(eyes):
         centre = np.asarray(camera.region).mean(axis=0, keepdims=True)
         eyes = local_eyes(centre) if local_eyes is not None else centre
+
+    tick = 1 / (job.settings.position_scale or POSITION_SCALE)
     openings, meshes, replaced, choices = chosen_cards(
         src, detected, query, eyes, job.settings.seed, focal_px(*size, camera.half_fov_short_tan), mode)
     records = [{mesh_bundle.OPENING_RIM: dict(polygons=[loop.tolist() for loop in pocket.rim.polygons],
@@ -380,36 +381,40 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     if not openings:
         return [{mesh_bundle.OPENINGS: records, "tris": ()}], replaced
 
-    captured, texels = [], []
+    captured, texels, selections = [], [], []
     for slot, (index, pocket) in enumerate(openings):
         eye = nearest_opening_eye(pocket, eyes, query)
         if eye is None:
             eye = eyes[np.argmin(np.linalg.norm(eyes - pocket.centre, axis=1))]
         plane = pocket.hole.plane
         probes = eyes[pocket.visible_eyes] if len(pocket.visible_eyes) else eyes
-        pocket = replace(pocket, nearest_eye=eye).behind_wall(probes, points[plane.tris].reshape(-1, 3))
+        pocket = replace(pocket, nearest_eye=eye).behind_wall(probes, points[plane.tris].reshape(-1, 3), tick)
+        pitch = texel_size(pocket, size, camera.half_fov_short_tan)
+        corners, = pocket.loops
         meshes[slot] = rim_mesh(pocket)
         captured.append(pocket)
-        texels.append(texel_size(pocket, size, camera.half_fov_short_tan))
+        texels.append(pitch)
         wall = pocket.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
-        records[index][mesh_bundle.OPENING_RIM] = dict(polygons=[pocket.outline.tolist()], points=wall.tolist())
+        records[index][mesh_bundle.OPENING_RIM] = dict(polygons=[pocket.aperture.tolist()],
+                                                       points=pocket.rim.points.tolist())
         records[index]["corners"] = (wall - pocket.card_depth * plane.n).tolist()
+        records[index]["choice"]["wall"] = wall_ids[id(plane)]
+        records[index]["choice"]["quad"] = corners.tolist()
         records[index]["choice"]["visible_eyes"] = pocket.visible_eyes.tolist()
+        owned = np.union1d(pocket.front, pocket.tris)
+        selections.append(owned)
         records[index].update({
             "front_triangles": source_rows[pocket.front].tolist(),
             "source_triangles": source_rows[pocket.tris].tolist(),
-            "stand_in_objects": np.unique(src.tri_o[np.union1d(pocket.tris, pocket.front)]).tolist(),
+            "stand_in_objects": np.unique(src.tri_o[owned]).tolist(),
         })
     source = lit_source(job, scene, hide_cards=True, hidden_cards=hidden_cards, variant=reference_variant())
     captures = []
-    for (index, _), pocket, pitch in zip(openings, captured, texels, strict=True):
-        excluded = np.setdiff1d(pocket.excluded, source_rows[np.union1d(pocket.front, pocket.tris)])
-        triangles = np.setdiff1d(np.arange(len(source.tri_v)), excluded) if len(excluded) else None
+    for owned, pocket, pitch in zip(selections, captured, texels, strict=True):
         plane = pocket.hole.plane
-        owned = np.union1d(pocket.front, pocket.tris)
         near = min(0., pocket.card_depth, plane.depth(points[owned]).min()) - START_OFFSET * plane.unit
         image = capture_opaque(plane, pocket.loops, (near, np.inf),
-                               pitch, source, job, scene, triangles=triangles)
+                               pitch, source, job, scene, triangles=source_rows[owned])
         captures.append(image)
     shape, rgb = opening_shape(captured, captures, meshes, tonemap_white=scene.tonemap_white)
     shape["name"] += f".{job.asset_name}"
@@ -642,6 +647,10 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         if settings.simplify:
             log("splitting evenly")
             wp, wt = weld_keeping(points, shown_v)
+            if rim is not None:
+                ticks = np.rint(wp * position_scale)
+                pinned = rim_locks(ticks, rim)
+                wp[pinned] = ticks[pinned] / position_scale
             dp, dt, ownership = densify(wp, wt, np.column_stack([shown_m, shown_o, shown_h]),
                                         settings.simplify.dense_edge)
             dm, do, dh = ownership.T
@@ -758,8 +767,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                 counts[owner] = counts.get(owner, 0) + len(shape['tris'])
         for shape in opening_shapes:
             for record in mesh_bundle.opening_records(shape):
-                loops = record[mesh_bundle.OPENING_RIM]["polygons"]
-                triangles = sum(map(len, loops)) + 2 * len(loops) - 4
+                triangles = len(QUAD_TRIANGLES)
                 for owner in record.get("stand_in_objects", ()):
                     counts[owner] = counts.get(owner, 0) + triangles
         mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts.get(obj, 0))
@@ -1043,7 +1051,12 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
         entries.extend(products)
         copies.extend(placed)
     with recorder.step("write", len(mesh.tris)):
-        (out_dir / f"{name}{mesh_bundle.SUFFIX}").write_bytes(mesh_bundle.encode(entries, copies, rims=rims))
+        bundle = out_dir / f"{name}{mesh_bundle.SUFFIX}"
+        bundle.write_bytes(mesh_bundle.encode(entries, copies, rims=rims))
+    if any(mesh_bundle.opening_records(row) for row in copies):
+        from r3d.cards.openings.report import report_opening_leaks
+
+        report_opening_leaks(job, scene, bundle)
     return mesh
 
 

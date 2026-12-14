@@ -31,6 +31,8 @@ RIM_SLACK = 0.01
 DEPTH_SHARE = 0.5
 # Rotate the capture only when it saves at least a tenth of the wall-aligned area.
 ROTATED_AREA_RATIO = 0.9
+# Layers of the same cut must cover this share of both projected rectangles.
+OVERLAP_SHARE = 0.9
 
 
 @dataclass(frozen=True)
@@ -44,9 +46,9 @@ class Pocket:
     front: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=int))
     footprint: np.ndarray | None = None
     supports: np.ndarray | None = None
-    lip: float = 0.
+    lip: float | np.ndarray = 0.
     visible_eyes: np.ndarray | None = None
-    excluded: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=int))
+    envelope: np.ndarray | None = None
 
     @property
     def reach(self):
@@ -56,41 +58,49 @@ class Pocket:
         if self.supports is None:
             object.__setattr__(self, "supports", self.rim.points)
 
+    @property
+    def aperture(self):
+        return self.rim.polygons[0] if self.footprint is None else self.footprint
+
     @cached_property
     def outline(self):
-        from shapely import Polygon
+        from shapely import MultiPoint
 
-        uv = self.rim.polygons[0] if self.footprint is None else self.footprint
+        uv = self.aperture if self.envelope is None else np.vstack((self.aperture, self.envelope))
         lo, hi = uv.min(axis=0), uv.max(axis=0)
-        rotated = Polygon(uv).minimum_rotated_rectangle
+        rotated = MultiPoint(uv).minimum_rotated_rectangle
         if rotated.area < ROTATED_AREA_RATIO * np.prod(hi - lo):
             ring = rotated.exterior
             return np.asarray(ring.coords if ring.is_ccw else ring.reverse().coords)[:-1]
         return np.array([lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]])
 
-    def behind_wall(self, eyes, wall):
-        """Cover the floor drift and the most oblique probe's shift behind the cut."""
-        from r3d.fit.gbuffer import IN_FRONT
-        from r3d.objects.allocate import FLOOR_SHARE
+    @cached_property
+    def axes(self):
+        edges = self.outline[[1, -1]] - self.outline[0]
+        return edges / np.linalg.norm(edges, axis=1, keepdims=True)
 
+    def behind_wall(self, eyes, wall, tick=STEP):
+        """Project the foremost possible cut edge onto a quad one output tick behind the wall."""
         plane = self.hole.plane
-        distance = -plane.depth(eyes)
+        depths = plane.depth(wall)
+        near = depths.min()
+        depth = depths.max() + tick * np.abs(plane.n).sum()
+        distance = near - plane.depth(eyes)
         front = distance > STEP
-        if not front.any():
-            return self
-        depth = IN_FRONT * distance[front].min()
-        drift = FLOOR_SHARE * np.linalg.norm(np.ptp(wall, axis=0))
-        axes = self.outline[[1, -1]] - self.outline[0]
-        axes /= np.linalg.norm(axes, axis=1, keepdims=True)
-        delta = (plane.uv(eyes[front])[:, None] - self.outline) @ axes.T
-        slope = (np.abs(delta) / distance[front, None, None]).max()
-        return replace(self, card_depth=depth, lip=drift + depth * slope)
+        lip = np.full((2, 2), tick, dtype=float)
+        if front.any():
+            delta = (plane.uv(eyes[front])[:, None] - self.outline[[0, 2]]) @ self.axes.T
+            outward = delta * np.array([[1.], [-1.]])
+            slope = np.maximum(0., outward / distance[front, None, None]).max(axis=0)
+            lip += (depth - near) * slope
+        return replace(self, card_depth=depth, lip=lip)
 
     @cached_property
     def loops(self):
-        edges = self.outline - np.roll(self.outline, 1, axis=0)
-        outward = edges / np.linalg.norm(edges, axis=1, keepdims=True)
-        return (self.outline + self.lip * (outward - np.roll(outward, -1, axis=0)),)
+        from r3d.cards.openings.emit import RIM_UVS
+
+        low, high = np.broadcast_to(self.lip, (2, 2))
+        return (self.outline + (RIM_UVS * high - (1 - RIM_UVS) * low) @ self.axes,)
 
     @cached_property
     def box(self):
@@ -118,6 +128,7 @@ def merge_pockets(detected):
     normals = np.array([plane.n for plane in planes])
     # Adjacent azimuth pools overlap up to two bin steps apart.
     alignment = np.cos(2 * AZIMUTH_STEP)
+    wall_ids = {key: i for i, key in enumerate(dict.fromkeys(map(id, planes)))}
     parents = [set() for _ in detected]
     for i, outer in enumerate(detected):
         plane = planes[i]
@@ -128,14 +139,19 @@ def merge_pockets(detected):
                 continue
             inner = shapes[j]
             if planes[j] is not plane:
-                # The reverse skin can only duplicate the same cut, never a separate recess.
-                limit = outer.reach if facing[j] > 0 else RIM_SLACK * plane.unit
-                if np.abs(plane.depth(walls[j])).max() > limit:
+                if np.abs(plane.depth(walls[j])).max() > outer.reach:
                     continue
                 inner = Polygon(plane.uv(walls[j]))
-                if facing[j] < 0 and not inner.buffer(limit).covers(shapes[i]):
-                    continue
-            if boundary.covers(inner):
+            overlap = shapes[i].intersection(inner).area / max(shapes[i].area, inner.area)
+            if overlap > OVERLAP_SHARE:
+                if i < j:
+                    log(f"openings overlap {i}/{j}: {overlap:.3f}")
+                    for k in (i, j):
+                        wall = planes[k]
+                        log(f"  wall {wall_ids[id(wall)]} plane {wall.n} offset {wall.d0} "
+                            f"depth {detected[k].card_depth} rectangle {walls[k].tolist()}")
+                parents[j].add(i)
+            elif facing[j] > 0 and boundary.covers(inner):
                 parents[j].add(i)
 
     # Prefer the largest face, then the streetmost layer for equal outlines.
@@ -149,16 +165,18 @@ def merge_pockets(detected):
             root = max(parents[root], key=rank.__getitem__)
         if root in path:
             root = max(path[path.index(root):], key=rank.__getitem__)
-        groups.setdefault(root, []).append(detected[i])
+        groups.setdefault(root, []).append(i)
 
     merged = []
-    for root, group in sorted(groups.items()):
+    for root, indices in sorted(groups.items()):
+        group = [detected[i] for i in indices]
         outer = detected[root]
         if len(group) > 1:
             front = np.unique(np.concatenate([p.front for p in group]))
             tris = np.setdiff1d(np.concatenate([p.tris for p in group]), front)
             supports = np.concatenate([p.supports for p in group])
-            outer = replace(outer, front=front, tris=tris, supports=supports,
+            envelope = planes[root].uv(np.concatenate([walls[i] for i in indices]))
+            outer = replace(outer, front=front, tris=tris, supports=supports, envelope=envelope,
                             has_glass=any(p.has_glass for p in group))
         merged.append(outer)
     return merged
@@ -196,12 +214,14 @@ def _closed_pockets(holes: list[Hole], query: RayQuery) -> list[int]:
     return cards
 
 
-def prism_rows(pocket, depth, uv):
-    """Triangles wholly behind the card inside its projected outline."""
+def prism_rows(pocket, depth, uv, *, within_reach=False):
+    """Rows inside the quad, either behind its plane or within reach on either side."""
     from shapely import Polygon, intersects_xy
 
     lo, hi = pocket.box.reshape(2, 2)
-    candidates = np.flatnonzero(((depth > pocket.card_depth) & (depth < DEPTH * pocket.hole.plane.unit)).all(axis=1)
+    inside = (np.abs(depth) <= pocket.reach if within_reach else
+              (depth > pocket.card_depth) & (depth < DEPTH * pocket.hole.plane.unit))
+    candidates = np.flatnonzero(inside.all(axis=1)
                                 & ((uv >= lo) & (uv <= hi)).all(axis=(1, 2)))
     return candidates[intersects_xy(Polygon(pocket.outline), uv[candidates, :, 0], uv[candidates, :, 1]).all(axis=1)]
 

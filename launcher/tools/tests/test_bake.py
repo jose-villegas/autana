@@ -872,7 +872,10 @@ class FittedBakeTests(FittedBakeCase):
             path.write_bytes(b"other locally made bytes")
             produce.record(item, path, self.cache)
 
+        from r3d.cards.openings import REPORT_SUFFIX
+
         def fit_stage(scene_path, scene, job, work, *, target, inputs, start):
+            target.with_suffix(REPORT_SUFFIX).write_bytes(b"[]")
             self.assertEqual((scene_path, scene.path, job.asset_name),
                              (fit.scene.path, fit.scene.path, fit.job.asset_name))
             self.assertEqual(start.read_bytes(), b"locked start bundle")
@@ -883,6 +886,8 @@ class FittedBakeTests(FittedBakeCase):
         with mock.patch("r3d.fit.stage.fit", side_effect=fit_stage) as stage:
             row = produce.produce_fit(fit, self.cache, lock)
         stage.assert_called_once()
+        produce.export(row, self.cache, self.root)
+        self.assertEqual(bake.cached(row, REPORT_SUFFIX, self.root / "files").read_bytes(), b"[]")
         self.assertEqual(bake.cached(row, fit.suffix, self.cache).read_bytes(), b"fitted bundle")
 
         def reject(scene_path, scene, job, work, *, target, inputs, start):

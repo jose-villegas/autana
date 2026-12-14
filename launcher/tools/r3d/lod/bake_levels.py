@@ -277,9 +277,12 @@ def side_levels(levels, welded, wt, tris, face, member, side, group_base, locked
         error = float(levels.own_error[outputs[0]])
         fine_ids = np.concatenate([corner_ids[c] for c in inputs])
         coarse_ids = np.concatenate([corner_ids[c] for c in outputs])
-        # A coincident collapse can discard the last face using a locked point.
-        if locked is not None and np.setdiff1d(fine_ids[locked[fine_ids]], coarse_ids).size:
-            excluded.append(group_id(g))
+        # Preserving the vertices alone still permits a new face across the aperture.
+        if locked is not None and locked[fine_ids].any():
+            border = {oriented(t) for t in fine_ids[locked[fine_ids].any(axis=1)]}
+            remaining = {oriented(t) for t in coarse_ids[locked[coarse_ids].any(axis=1)]}
+            if remaining != border:
+                excluded.append(group_id(g))
         moved = push_outward(fine_ids, np.concatenate([drawn[c] for c in inputs]), coarse_ids, error, locked)
         at = 0
         for c in outputs:

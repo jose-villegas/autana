@@ -25,7 +25,7 @@ def texel_grid(width, height, samples=1):
 def texel_size(pocket: Pocket, size: tuple[int, int], lens: float) -> float:
     """One camera pixel at the card from the nearest probe eye that sees the opening."""
     pitch = np.linalg.norm(pocket.nearest_eye - pocket.centre) / focal_px(*size, lens)
-    span = np.linalg.norm(pocket.loops[0][[1, -1]] - pocket.loops[0][0], axis=1).max()
+    span = np.ptp(pocket.aperture @ pocket.axes.T, axis=0).max()
     minimum = np.nextafter(span / MAX_TEXELS, np.inf)
     return float(np.clip(pitch, minimum, span / MIN_TEXELS))
 
@@ -63,20 +63,31 @@ def _slab_source(source, reach, triangles):
     return masked
 
 
-def _capture_samples(plane, polygon, depth_range, texel, source, job, scene, triangles):
+def _capture_samples(plane, polygon, depth_range, texel, source, job, scene, triangles, *, opaque=False):
     corners = polygon[0]
     axes = corners[[1, -1]] - corners[0]
     span = np.linalg.norm(axes, axis=1)
     width, height = np.maximum(1, np.ceil(span / texel)).astype(int)
+    if opaque:
+        from r3d.cards import CARD_MIP_LEVELS
+        from r3d.cards.pages import PAGE_SIDE, padded_side
+
+        if padded_side(max(width, height), 1 << (CARD_MIP_LEVELS - 1)) > PAGE_SIDE:
+            raise ValueError(f"opening capture exceeds one page at pitch {texel}")
     uv = corners[0] + texel_grid(width, height, SUPERSAMPLES) @ axes
     near, far = depth_range
     origins = uv @ np.array([plane.u, plane.v]) + (plane.d0 - near) * plane.n
     directions = np.broadcast_to(-plane.n, origins.shape)
     if triangles is not None or np.isfinite(far):
         source = _slab_source(source, far - near, triangles)
-    linear, covered, *_ = shade_rays(source, job, scene, origins, directions)
+    linear, covered, *surface = shade_rays(source, job, scene, origins, directions)
     layout = (height, SUPERSAMPLES, width, SUPERSAMPLES)
     hits = covered.astype(bool)
+    if opaque and surface:
+        # A proud frame can shadow a whole strip. Preserve authored black materials.
+        unlit = (surface[0] > 0).any(axis=1) & ~(linear > 0).any(axis=1)
+        if (hits & ~unlit).any():
+            hits &= ~unlit
     samples = np.where(hits[:, None], linear, 0.)
     return samples.reshape(*layout, -1), hits.reshape(layout)
 
@@ -90,8 +101,8 @@ def capture(plane, polygon, depth_range, texel, source, job, scene, triangles=No
 
 
 def capture_opaque(plane, polygon, depth_range, texel, source, job, scene, triangles=None):
-    """Fill missed subsamples with the picture's mean hit colour before downsampling."""
-    samples, hits = _capture_samples(plane, polygon, depth_range, texel, source, job, scene, triangles)
+    """Fill missed and unlit samples with the picture's mean hit colour before downsampling."""
+    samples, hits = _capture_samples(plane, polygon, depth_range, texel, source, job, scene, triangles, opaque=True)
     if hits.any():
         samples[~hits] = samples[hits].mean(axis=0)
     return samples.mean(axis=(1, 3))

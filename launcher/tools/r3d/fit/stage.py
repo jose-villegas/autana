@@ -132,6 +132,20 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
         reserve = allocate.split_reserve(start_count)
         raise SettingsError(f"{error}. {variant.name}: start rest {start_count}, split added {added}, over its "
                             f"reserve {reserve} at SPLIT_RATE {allocate.SPLIT_RATE:g}; raise SPLIT_RATE") from error
+    if any(mesh_bundle.opening_records(row) for row in copies):
+        from r3d.cards.openings import REPORT_SUFFIX
+        from r3d.cards.openings.report import report_opening_leaks
+
+        staged = out / target.name
+        staged.write_bytes(data)
+        try:
+            report_opening_leaks(job, scene, staged)
+        except ValueError as error:
+            preserve()
+            if staged.with_suffix(REPORT_SUFFIX).is_file():
+                staged.with_suffix(REPORT_SUFFIX).replace((failed / target.name).with_suffix(REPORT_SUFFIX))
+            raise RejectedFit(str(error)) from error
+        staged.with_suffix(REPORT_SUFFIX).replace(target.with_suffix(REPORT_SUFFIX))
     target.write_bytes(data)
     log(f"wrote {target}")
     return target

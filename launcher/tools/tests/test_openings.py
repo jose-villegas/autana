@@ -93,7 +93,18 @@ def fixture(*, panel=False, extra=None, window=None):
     def rectangle(owner, x0, y0, x1, y1, z):
         quad(owner, [(x0, y0, z), (x1, y0, z), (x0, y1, z), (x1, y1, z)])
 
-    if window:
+    if window == "paired":
+        for shift, z in ((0., 0.), (.06, -.1)):
+            left, right = shift - 1., shift + 1.
+            rectangle(WALL, -2., -2., left, 2., z)
+            rectangle(WALL, right, -2., 2., 2., z)
+            rectangle(WALL, left, -2., right, -1., z)
+            rectangle(WALL, left, 1., right, 2., z)
+        rectangle(SCREEN, -1., -1., 0., 1., -.6)
+        rectangle(SCREEN, 0., -1., 1., 1., -.6)
+        rectangle(SCREEN, 1., -1., 1.12, 1., -.6)
+        rectangle(EXTRA, -.05, -.9, .05, .9, .05)
+    elif window:
         # A facade around a separate flush sash or a second wall set back behind it.
         flush = window in ("sash", "moulding")
         extent = 1. if flush else 1.2
@@ -184,6 +195,16 @@ class DetectionTests(unittest.TestCase):
         reverse = replace(plane, u=-plane.u, n=-plane.n)
         other = replace(pocket, hole=replace(pocket.hole, plane=reverse))
         self.assertEqual(len(merge_pockets([pocket, other])), 1)
+
+    def test_shifted_layers(self):
+        from dataclasses import replace
+        from r3d.cards.openings.pockets import merge_pockets
+
+        square = np.array([[0., 0.], [1., 0.], [1., 1.], [0., 1.]])
+        a, b = [frontal_pocket((square + [shift, 0],), 4, square) for shift in (0., .03)]
+        plane = replace(b.hole.plane, d0=.04)
+        b = replace(b, hole=replace(b.hole, plane=plane))
+        self.assertEqual(len(merge_pockets([a, b])), 1)
 
     def test_band_and_unit_have_no_owner(self):
         from r3d.cards.openings.ornaments import off_wall_parts, owned_parts
@@ -371,17 +392,39 @@ class PipelineTests(unittest.TestCase):
         self.assertLess(pocket.card_depth, plane.depth(source.p[source.tri_v[list(W1_FREED)]]).min())
         kept = {geometry.src.object_names[index] for index in geometry.src.tri_o}
         self.assertNotIn("W1_panel", kept, "a flat panel behind the glass survived")
-        self.assertIn("W1_frame", kept)
+        self.assertNotIn("W1_frame", kept)
         self.assertIn("W1_room", kept, "room triangles crossing the rim must stay")
         with tempfile.TemporaryDirectory() as work:
             folder = pathlib.Path(work)
             mesh_import.write_baked(job, scene, folder, job.asset_name, geometry)
-            from r3d.cards.openings.report import report_opening_leaks
             from r3d.fit.copies import placed_copy_cuts
 
             bundle = mesh_bundle.start_file(job, folder)
             entries, copies = mesh_bundle.decode(bundle.read_bytes())
-            self.assertEqual(report_opening_leaks(job, scene, bundle), dict.fromkeys(range(len(captured)), 0))
+            import json
+
+            from r3d.cards.openings import REPORT_SUFFIX
+
+            table = json.loads(bundle.with_suffix(REPORT_SUFFIX).read_text())
+            self.assertEqual(len(table), len(captured))
+            for row in table:
+                for key in ("in_front", "behind", "through", "over_wall", "front_triangles", "behind_triangles"):
+                    self.assertEqual(row[key], 0, row)
+            from r3d.fit import stage
+
+            def copy_rest(args):
+                import shutil
+
+                out = pathlib.Path(args[args.index("--out") + 1])
+                out.mkdir()
+                shutil.copy(args[args.index("--start") + 1], out)
+
+            job.renderer.fit = SimpleNamespace(steps=1, batch=1, laplacian=0, normal_weight=0,
+                                               surface_weight=0, surface_margin=0)
+            target = folder / ("checked" + mesh_bundle.SUFFIX)
+            with patch("r3d.appearance_simplify.main", side_effect=copy_rest):
+                stage.fit(scene.path, scene, job, folder, start=bundle, target=target)
+            self.assertEqual(json.loads(target.with_suffix(REPORT_SUFFIX).read_text()), table)
             placed = placed_copy_cuts(bundle, flat=False)
             self.assertLess(np.ptp(placed.cards.points, axis=0)[0], np.ptp(placed.occluders.points, axis=0)[0])
         copy, = copies
@@ -394,8 +437,11 @@ class PipelineTests(unittest.TestCase):
                                  lambda pocket: pocket.has_glass,
                                  lambda pocket: len(pocket.rim.polygons[0]) > 4,
                              )]
-        self.assertEqual(tuple(window["source_triangles"]), W1_FREED)
-        self.assertEqual(tuple(arch["source_triangles"]), ARCH_FREED)
+        for card, expected in ((window, W1_FREED), (arch, ARCH_FREED)):
+            owned = np.union1d(card["front_triangles"], card["source_triangles"])
+            self.assertTrue(np.isin(expected, owned).all())
+            for owner in np.unique(source.tri_o[owned]):
+                self.assertNotIn(source.object_names[owner], kept)
         pages = [blob for _, kind, blob in entries if kind == texture_asset.TYPE]
         self.assertEqual(len(pages), 1, "the openings must share a texture page")
         self.assertEqual(texture_asset.decode(pages[0]).format, texture_asset.INDEX4)
@@ -455,7 +501,7 @@ class PipelineTests(unittest.TestCase):
             card = dict(positions=shape["positions"][vertices:vertices + size], tris=shape["tris"][within] - vertices)
             vertices += size
             np.testing.assert_allclose(plane.uv(np.asarray(stored["corners"])), pocket.outline)
-            self.assertGreater(pocket.lip, 0.)
+            self.assertTrue((pocket.lip > 0.).all())
             degrees, error = registration(self, pocket, card, source, pixel)
             print(f"opening normal error {degrees:.2f} degrees, outline error {error:.2f} px")
             lo, hi = pocket.loops[0].min(axis=0), pocket.loops[0].max(axis=0)
@@ -571,6 +617,48 @@ class PipelineTests(unittest.TestCase):
         np.testing.assert_array_equal(normals, np.broadcast_to(plane.n, normals.shape))
         self.assertEqual(areas.sum(), 16.)
 
+    def test_arch_pitch(self):
+        from dataclasses import replace
+        from r3d.cards.openings.capture import MAX_TEXELS, texel_size
+
+        arch = np.array([[-1., -1.], [1., -1.], [1., 0.], [0., 1.], [-1., 0.]])
+        pocket = frontal_pocket((arch,), 4, arch)
+        eye = np.array([0., 0., 2.])
+        for lip, envelope in ((0., None), (1., None), (0., 2 * arch)):
+            with self.subTest(lip=lip, extended=envelope is not None):
+                card = replace(pocket, nearest_eye=eye, lip=lip, envelope=envelope)
+                pitch = texel_size(card, (MAX_TEXELS,) * 2, .5)
+                self.assertAlmostEqual(pitch, eye[-1] / MAX_TEXELS)
+
+    @needs_llvm
+    def test_unpageable_lip_reports_pitch(self):
+        from r3d import mesh_import
+
+        scene = self.scene()
+        job, = scene.renderers
+        job.settings.openings.choice = "card"
+        # A coarse output tick pushes the card deep behind the grazing cut.
+        job.settings.position_scale = 4
+        with (patch("r3d.cards.openings.street.street_eyes", return_value=np.array([[8., 1., .5]])),
+              self.assertRaisesRegex(ValueError, "exceeds one page at pitch")):
+            mesh_import.bake_geometry(job, scene, carve=True)
+
+    @needs_llvm
+    def test_proud_frame_fill(self):
+        from r3d.cards.openings.capture import capture, capture_opaque
+        from tests.test_r3d_reference import plane_source, square, sun_scene
+
+        pocket, _ = self.cut_fixture()
+        jamb = np.asarray(square(z=.5)) * [.125, 1., 1.]
+        source = plane_source(jamb, square())
+        job, scene = sun_scene([1., 0., 1.])
+        args = pocket.hole.plane, pocket.loops, (-1., np.inf), .125, source, job, scene
+        rgb, hits = capture(*args)
+        self.assertTrue(hits.all())
+        self.assertTrue((~rgb.any(axis=-1)).any())
+        image = capture_opaque(*args)
+        self.assertEqual(np.count_nonzero(~image.any(axis=-1)), 0)
+
     @needs_llvm
     def test_wall_cut_at_piece_floor(self):
         from r3d import mesh_bundle, simplify
@@ -591,7 +679,17 @@ class PipelineTests(unittest.TestCase):
         pocket, source = self.cut_fixture()
         from dataclasses import replace
         from r3d.cards.openings.ornaments import cut_wall
-        # A tessellated facade with a recessed card.
+        from shapely import Polygon, constrained_delaunay_triangles
+        from r3d.cards.openings.walls import LAYER
+
+        arch = np.array([[-2., -1.], [2., -1.], [2., 0.], [0., 1.], [-2., 0.]])
+        pocket = replace(pocket, rim=pocket.rim._replace(polygons=(arch,)))
+        facade = Polygon(source.p[:, :2], [arch])
+        pieces = constrained_delaunay_triangles(facade)
+        xy = np.concatenate([np.asarray(t.exterior.coords)[:-1] for t in pieces.geoms])
+        source.p = np.column_stack((xy, np.full(len(xy), LAYER)))
+        source.tri_v = np.arange(len(xy)).reshape(-1, 3)
+        source.tri_m = np.zeros(len(source.tri_v), dtype=int)
         source.p, source.tri_v, _ = simplify.densify(source.p, source.tri_v, source.tri_m, 1.)
         source.tri_o = np.arange(len(source.tri_v))
         source.tri_m = np.zeros(len(source.tri_v), dtype=int)
@@ -600,17 +698,34 @@ class PipelineTests(unittest.TestCase):
         source.tri_t = source.tri_v
         plane = replace(pocket.hole.plane, tris=source.tri_o)
         pocket = replace(pocket, hole=replace(pocket.hole, plane=plane), card_depth=.55)
-        eyes = np.array([[3., 0., 2.], [-3., 0., 2.]])
+        eyes = np.array([[3., 0., 2.], [-3., 0., 2.], [2.1, 0., 2 * LAYER]])
         points, _, triangles = rim_mesh(pocket.behind_wall(eyes, source.p))
         rim = dict(points=rim_mesh(replace(pocket, card_depth=0.))[0].tolist())
-        record = {mesh_bundle.OPENING_RIM: rim, "source_triangles": []}
+        record = {mesh_bundle.OPENING_RIM: rim, "source_triangles": [], "choice": {"wall": 0}}
         cut, _ = cut_wall(source, [(pocket, rim)], np.zeros(len(source.tri_v), dtype=bool))
         with patch.object(allocate, "allocate", floor):
             pos, _, faces, _ = simplify.simplify(
                 cut.p, cut.colors, cut.tri_v, cut.tri_m.astype(int), len(cut.tri_v), colour_deviation=1.,
                 locked_ticks=rim_ticks([record], POSITION_SCALE), allocation=simplify.Allocation())
         after = RayQuery(np.vstack((pos, points)), np.vstack((faces, triangles + len(pos))))
-        leaks = opening_leaks(RayQuery(source.p, source.tri_v), after, eyes, [record], 1.)
+        from r3d.poses import camera_rays
+        from r3d.cards.openings.report import LEAK_SIDE
+        before = RayQuery(source.p, source.tri_v)
+        leaks = opening_leaks(before, after, eyes, [record], 1.)
+        over = 0
+        for eye in eyes:
+            origins, directions = camera_rays(LEAK_SIDE, LEAK_SIDE, 1., eye, -eye, 1)
+            wall_hit = before.first_hits(origins, directions)[0]
+            hit, _, ids = after.first_hits(origins, directions)
+            over += np.count_nonzero(wall_hit & hit & (ids >= len(faces)))
+        with self.subTest("card over wall"):
+            self.assertEqual(over, 0)
+        targets = arch @ np.array([plane.u, plane.v]) + LAYER * plane.n
+        origins = np.broadcast_to(eyes[-1], targets.shape)
+        rays = targets - origins
+        card = RayQuery(points, triangles)
+        with self.subTest("oblique rim"):
+            self.assertTrue(card.first_hits(origins, rays)[0].all())
         print("floor wall", len(faces), "card", len(triangles), "leaks", leaks)
         self.assertEqual(leaks, {0: 0})
 
@@ -915,11 +1030,70 @@ class PipelineTests(unittest.TestCase):
         self.assertAlmostEqual(choices[0].parallax_px, 0.)
 
     @needs_llvm
+    def test_shutter_across_wall(self):
+        from r3d import mesh_bundle, mesh_import, reference_render
+        from r3d.import_settings import load_geometry
+
+        source, job, scene = self.panel_fixture("paired")
+        shutter = np.unique(source.tri_v[source.tri_o == EXTRA])
+        source.p[shutter, 0] = np.where(source.p[shutter, 0] < 0, -1.5, 0.)
+        source.p[shutter, 2] = .25
+        load_geometry({"openings": {"metre": UNIT, "choice": "card"}}, job.settings)
+        with (patch.object(reference_render, "load_source", return_value=source),
+              patch.object(mesh_import, "load_source", return_value=source),
+              patch("r3d.mesh_source.load_source", return_value=source),
+              patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES)):
+            with (patch("r3d.cards.openings.ornaments.off_wall_parts", return_value=[]),
+                  self.subTest("unclaimed shutter"), self.assertRaisesRegex(ValueError, "opening 0.*pixels.*3")):
+                with tempfile.TemporaryDirectory() as work:
+                    mesh_import.write_baked(job, scene, pathlib.Path(work), job.asset_name)
+            geometry = mesh_import.bake_geometry(job, scene)
+        record, = mesh_bundle.opening_records(geometry.shapes[0])
+        self.assertTrue(record["choice"]["card"])
+        self.assertNotIn(EXTRA, geometry.src.tri_o)
+
+    @needs_llvm
+    def test_two_sashes_share_one_capture(self):
+        from r3d import mesh_import, reference_render
+        from r3d.cards.openings import capture, pockets
+        from r3d.import_settings import load_geometry
+        from shapely import Polygon
+
+        source, job, scene = self.panel_fixture("paired")
+        load_geometry({"openings": {"metre": UNIT, "choice": "card"}}, job.settings)
+        members = []
+
+        def detect(*args):
+            members.extend(detection(*args))
+            return members.copy()
+
+        detection = pockets.pockets
+        with (patch.object(reference_render, "load_source", return_value=source),
+              patch.object(mesh_import, "load_source", return_value=source),
+              patch.object(pockets, "pockets", side_effect=detect),
+              patch.object(capture, "capture_opaque", wraps=capture.capture_opaque) as picture,
+              patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
+              record_captures() as captured):
+            geometry = mesh_import.bake_geometry(job, scene)
+        self.assertEqual(len({id(member.hole.plane) for member in members}), 2)
+        (card, _, _), = captured
+        plane = card.hole.plane
+        with self.subTest("engulfing rectangle"):
+            for member in members:
+                wall = member.hole.plane
+                rim = member.aperture @ np.array([wall.u, wall.v]) + wall.d0 * wall.n
+                self.assertTrue(Polygon(card.outline).covers(Polygon(plane.uv(rim))))
+        with self.subTest("full assembly"):
+            self.assertEqual(np.count_nonzero(geometry.src.tri_o != WALL), 0)
+        with self.subTest("same selection"):
+            np.testing.assert_array_equal(picture.call_args.kwargs["triangles"], np.flatnonzero(source.tri_o != WALL))
+
+    @needs_llvm
     def test_whole_window(self):
         from r3d import mesh_bundle, mesh_import, reference_render
 
         for window, extent, ornaments in (("nested", 1.2, False), ("sash", 1., False),
-                                          ("moulding", 1., False), ("moulding", 1.1, True)):
+                                          ("moulding", 1.1, False), ("moulding", 1.1, True)):
             with self.subTest(window=window, ornaments=ornaments):
                 source, job, scene = self.panel_fixture(window)
                 job.settings.openings = SimpleNamespace(choice="card", ornaments=ornaments)
@@ -937,8 +1111,6 @@ class PipelineTests(unittest.TestCase):
                 (pocket, _, _), = captured
                 np.testing.assert_allclose(pocket.box, [-extent, -extent, extent, extent])
                 inside = (np.abs(source.p[source.tri_v, :2]) <= extent).all(axis=(1, 2))
-                if not ornaments:
-                    inside &= source.tri_o != EXTRA
                 np.testing.assert_array_equal(freed, inside & (source.tri_o != WALL))
 
     @needs_llvm
@@ -1094,6 +1266,7 @@ class PipelineTests(unittest.TestCase):
         for cards in ({}, {'alpha_mask': {'keep_alpha': .5}, 'cards': {}}):
             with (self.subTest(cards=cards),
                   patch.object(mesh_import, 'load_source', return_value=source),
+                  patch('r3d.mesh_source.load_source', return_value=source),
                   patch.object(reference_render, 'load_source', return_value=source),
                   patch('r3d.cards.openings.street.street_eyes', return_value=STREET_EYES),
                   patch.object(mesh_import, 'switch_inputs', return_value=((24, 24), 1., 1.)),
