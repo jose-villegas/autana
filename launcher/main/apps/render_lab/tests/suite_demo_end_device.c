@@ -39,7 +39,7 @@ release_fixture(void) {
 static input_t touch;
 
 /* One frame with the finger at `x` on the centre row, landed at the centre. */
-static void
+static __attribute__((noinline)) void
 finger_frame(bool pressed, bool down, bool released, int x) {
     touch = (input_t){0};
     touch.pressed = pressed;
@@ -83,18 +83,20 @@ idle_settling(uint32_t ms) {
 /* Puts the run a frame from its end and lets it go on. */
 static __attribute__((noinline)) void
 play_to_the_end(void) {
-    const lab_path_t path = scene_capybara_sponza.path();
-    TEST_ASSERT_GREATER_THAN_UINT32(0, path.duration_ms);
-    TEST_ASSERT_TRUE(path.seek(path.duration_ms - LAB_TEST_FRAME_MS));
-    path.play();
+    const uint32_t duration_ms = lab_path_duration_ms(&render_lab);
+    TEST_ASSERT_GREATER_THAN_UINT32(0, duration_ms);
+    TEST_ASSERT_TRUE(lab_seek_path(&render_lab, duration_ms - LAB_TEST_FRAME_MS));
+    lab_play_path(&render_lab);
 }
 
-static vec3f_t
+/* Out of line, as are the helpers above: the camera's transform copy stays
+ * off the test's own frame, which sits under the render's deep chain. */
+static __attribute__((noinline)) vec3f_t
 eye(void) {
     return transform_local(camera_active()).position;
 }
 
-static void
+static __attribute__((noinline)) void
 expect_eye(vec3f_t expected) {
     const vec3f_t at = eye();
     TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, expected.x, at.x);

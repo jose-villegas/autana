@@ -13,9 +13,7 @@ main/ui/controls/ui_status_bar.c
 main/ui/controls/ui_widgets.c
 components/microui/src/microui.c
 "
-# The UI sources for a host renderer: the same, plus a stand-in for the haptic pulse, which a host has no motor for,
-# and the home edge, which follows the run's quarter.
+# The UI sources for a host renderer: the same, plus a stand-in for the haptic pulse, which a host has no motor for.
 UI_RENDER_HOST_SOURCES="$UI_SOURCES
 tools/render/render_host_haptics.c
-main/shell/shell_home_edge.c
 "

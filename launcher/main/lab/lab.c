@@ -438,10 +438,25 @@ path_ended(const lab_path_t* path) {
            && path->at_ms >= path->duration_ms;
 }
 
+/* What the end orbit needs of an ended path: its end, and the seek and play
+ * that run it again. */
+typedef struct {
+    const lab_path_end_t* end;
+    bool (*seek)(uint32_t t_ms);
+    void (*play)(void);
+} ended_path_t;
+
+/* The showing path once it has ended, with no end before. Out of line, so the
+ * path's copy is gone before the orbit steers or the path runs again. */
+static __attribute__((noinline)) ended_path_t
+ended_path(const lab_t* lab) {
+    const lab_path_t path = shown_path(lab);
+    return path_ended(&path) ? (ended_path_t){path.end, path.seek, path.play} : (ended_path_t){0};
+}
+
 bool
 lab_path_ended(const lab_t* lab) {
-    const lab_path_t path = shown_path(lab);
-    return path_ended(&path);
+    return ended_path(lab).end != NULL;
 }
 
 /* Once the path has ended, the finger turns the camera from where the path
@@ -450,18 +465,18 @@ lab_path_ended(const lab_t* lab) {
 static void
 steer_path_end(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     lab_state_t* s = &lab->state;
-    const lab_path_t path = shown_path(lab);
-    if (!path_ended(&path)) {
+    const ended_path_t ended = ended_path(lab);
+    if (ended.end == NULL) {
         s->end_orbiting = false;
         return;
     }
     if (!s->end_orbiting) {
-        s->end_orbiting = lab_orbit_take(&s->end_orbit, camera_active(), path.end->focus, &path.end->reach);
+        s->end_orbiting = lab_orbit_take(&s->end_orbit, camera_active(), ended.end->focus, &ended.end->reach);
     }
     if (s->end_orbiting && lab_orbit_steer(&s->end_orbit, dt_ms, input, shell_home_edge(), 0)) {
         s->end_orbiting = false;
-        (void)seek_path(&path, 0, path_duration_ms(&path));
-        play_path(&path);
+        (void)ended.seek(0);
+        ended.play();
     }
 }
 
@@ -487,8 +502,9 @@ lab_update(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     }
 }
 
-/* "pose <ms> | play": the reply to the words after "pose ". */
-static void
+/* "pose <ms> | play": the reply to the words after "pose ". Out of line, so
+ * its path copy is not on lab_console()'s frame under a scene's console. */
+static __attribute__((noinline)) void
 pose_console(const lab_t* lab, const char* rest) {
     const char* tag = lab->reply_tag;
     const bool play = strcmp(rest, "play") == 0;
