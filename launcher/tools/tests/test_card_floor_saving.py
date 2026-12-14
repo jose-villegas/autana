@@ -81,7 +81,7 @@ class FloorSavingTest(unittest.TestCase):
         self.assertEqual(choose.call_args_list, [call(FLOOR_SHARE), call(MAX_FLOOR_SHARE)])
         budget.assert_called_once_with([])
 
-    def test_repeated_share_keeps_its_first_choice_and_allocation(self):
+    def test_repeated_share_keeps_the_choice_and_allocation_with_the_finest_settled_share(self):
         shares = iter((MAX_FLOOR_SHARE, FLOOR_SHARE))
         calls = []
 
@@ -91,8 +91,8 @@ class FloorSavingTest(unittest.TestCase):
 
         choice, result = settle_cards(choose, lambda choice: SharedError(0.0, {}, next(shares)))
         self.assertEqual(calls, [FLOOR_SHARE, MAX_FLOOR_SHARE])
-        self.assertEqual(choice, 1)
-        self.assertEqual(result.floor_share, MAX_FLOOR_SHARE)
+        self.assertEqual(choice, 2)
+        self.assertEqual(result.floor_share, FLOOR_SHARE)
 
     def test_a_card_over_flat_dense_geometry_frees_fewer_drawn_triangles_than_source_ones(self):
         positions, triangles = plate()

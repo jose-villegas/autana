@@ -299,8 +299,8 @@ chart. No `textures.toml` entry is needed.
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
 For floor savings, `settle_cards` starts at `FLOOR_SHARE`, reprices cards at each new share
-and reallocates only if the choice changes. When a share repeats, it returns the first
-choice and allocation priced there.
+and reallocates only if the choice changes. If shares cycle, it returns the allocation
+that settled at the finest share and the card choice that produced it.
 
 The CSV reports coverage, spill, IoU, accepted and rest object counts, and
 stored and drawn triangle costs per group. Generate it with

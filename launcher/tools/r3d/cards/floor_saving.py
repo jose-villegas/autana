@@ -15,17 +15,20 @@ def settle_cards(choose, allocate):
     """Return the choice from choose(share) and the SharedError from allocate(choice).
 
     Choices must support comparison with ==. Reprice at each new share and allocate again only if the choice
-    changes. Shares come from the finite FLOOR_SHARES grid. On a repeat, return the first pair priced there.
+    changes. Shares come from the finite FLOOR_SHARES grid. Keep the current pair if the share holds.
+    If shares cycle, return the stored pair whose allocation settled at the finest share.
     """
     share = FLOOR_SHARE
     results = {}
     choice = choose(share)
     while True:
         allocation = allocate(choice)
+        if allocation.floor_share == share:
+            return choice, allocation
         results[share] = choice, allocation
         share = allocation.floor_share
         if share in results:
-            return results[share]
+            return min(results.values(), key=lambda pair: pair[1].floor_share)
         repriced = choose(share)
         if repriced == choice:
             return choice, allocation
