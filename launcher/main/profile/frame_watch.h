@@ -34,7 +34,9 @@
  * finding. */
 #define FRAME_WATCH_WARMUP             16
 
-#define FRAME_WATCH_SITES              32
+/* Distinct sites one window can hold: a full scene lap, every scene loaded
+ * within a window, stays under it. */
+#define FRAME_WATCH_SITES              64
 
 /* Events waiting for the frame's end. The hooks run on any watched task on
  * either core; the frame task alone consumes. */
