@@ -14,7 +14,6 @@
 #include "apps/render_lab/render_lab.h"
 #include "core/tune.h"
 #include "gfx/gfx.h"
-#include "input/mapping/orbit_motion_touch.h"
 #include "lab/test/lab_test.h"
 #include "render/context/render_context.h"
 #include "scene/camera/camera.h"
@@ -35,35 +34,33 @@ release_fixture(void) {
     lab_test_exit(&saved);
 }
 
-static input_t
-finger(bool pressed, bool down, bool released, int x) {
-    input_t in = {0};
-    in.pressed = pressed;
-    in.down = down;
-    in.released = released;
-    in.press = (vec2i_t){CENTRE_X, CENTRE_Y};
-    in.point = (vec2i_t){x, CENTRE_Y};
-    return in;
-}
+/* The finger, static so no frame of the test's holds it under the render's
+ * deep chain. */
+static input_t touch;
 
+/* One frame with the finger at `x` on the centre row, landed at the centre. */
 static void
-frame_with(const input_t* input) {
-    (void)lab_test_frame(false, input);
+finger_frame(bool pressed, bool down, bool released, int x) {
+    touch = (input_t){0};
+    touch.pressed = pressed;
+    touch.down = down;
+    touch.released = released;
+    touch.press = (vec2i_t){CENTRE_X, CENTRE_Y};
+    touch.point = (vec2i_t){x, CENTRE_Y};
+    (void)lab_test_frame(false, &touch);
 }
 
 static void
 idle(uint32_t ms) {
     for (uint32_t t = 0; t < ms; t += LAB_TEST_FRAME_MS) {
-        frame_with(NULL);
+        (void)lab_test_frame(false, NULL);
     }
 }
 
 static void
 tap(void) {
-    const input_t down = finger(true, true, false, CENTRE_X);
-    const input_t up = finger(false, false, true, CENTRE_X);
-    frame_with(&down);
-    frame_with(&up);
+    finger_frame(true, true, false, CENTRE_X);
+    finger_frame(false, false, true, CENTRE_X);
 }
 
 /* Whether the last frame refined settle tiles: only a held camera's does. */
@@ -77,14 +74,35 @@ static int
 idle_settling(uint32_t ms) {
     int settling = 0;
     for (uint32_t t = 0; t < ms; t += LAB_TEST_FRAME_MS) {
-        frame_with(NULL);
+        (void)lab_test_frame(false, NULL);
         settling += settled();
     }
     return settling;
 }
 
+/* Out of line, so the path's copy stays off the test's frame. */
+static __attribute__((noinline)) bool
+demo_ended(void) {
+    return scene_capybara_sponza.path().ended;
+}
+
+/* Puts the run a frame from its end and lets it go on. */
+static __attribute__((noinline)) void
+play_to_the_end(void) {
+    const lab_path_t path = scene_capybara_sponza.path();
+    TEST_ASSERT_GREATER_THAN_UINT32(0, path.duration_ms);
+    TEST_ASSERT_TRUE(path.seek(path.duration_ms - LAB_TEST_FRAME_MS));
+    path.play();
+}
+
+static vec3f_t
+eye(void) {
+    return transform_local(camera_active()).position;
+}
+
 static void
-expect_eye(vec3f_t expected, vec3f_t at) {
+expect_eye(vec3f_t expected) {
+    const vec3f_t at = eye();
     TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, expected.x, at.x);
     TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, expected.y, at.y);
     TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, expected.z, at.z);
@@ -95,39 +113,30 @@ test_the_ended_demo_orbits_settles_and_replays(void) {
     lab_test_enter(&saved, &render_lab, scene_capybara_sponza.key);
     suite_set_test_cleanup(release_fixture);
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, partial_redraw), 1));
-    frame_with(NULL);
-    const entity_t camera = camera_active();
-    const vec3f_t start = transform_local(camera).position;
+    idle(LAB_TEST_FRAME_MS);
+    const vec3f_t start = eye();
 
-    const lab_path_t path = scene_capybara_sponza.path();
-    TEST_ASSERT_GREATER_THAN_UINT32(0, path.duration_ms);
-    TEST_ASSERT_TRUE(path.seek(path.duration_ms - LAB_TEST_FRAME_MS));
-    path.play();
+    play_to_the_end();
     idle(2 * LAB_TEST_FRAME_MS);
-    TEST_ASSERT_TRUE_MESSAGE(scene_capybara_sponza.path().ended, "the run has ended");
+    TEST_ASSERT_TRUE_MESSAGE(demo_ended(), "the run has ended");
     TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, idle_settling(REST_MS), "the ended demo settles");
-    const vec3f_t ended_at = transform_local(camera).position;
+    const vec3f_t ended_at = eye();
 
-    const input_t down = finger(true, true, false, CENTRE_X);
-    frame_with(&down);
+    finger_frame(true, true, false, CENTRE_X);
     for (int i = 1; i <= DRAG_FRAMES; i++) {
-        const input_t moved = finger(false, true, false, CENTRE_X + (i * DRAG_PX));
-        frame_with(&moved);
-        TEST_ASSERT_FALSE_MESSAGE(transform_local(camera).position.x == ended_at.x
-                                      && transform_local(camera).position.z == ended_at.z,
-                                  "the drag turned the camera");
+        finger_frame(false, true, false, CENTRE_X + (i * DRAG_PX));
+        TEST_ASSERT_FALSE_MESSAGE(eye().x == ended_at.x && eye().z == ended_at.z, "the drag turned the camera");
         TEST_ASSERT_FALSE_MESSAGE(settled(), "nothing settles while the drag moves the camera");
     }
-    const input_t up = finger(false, false, true, CENTRE_X + (DRAG_FRAMES * DRAG_PX));
-    frame_with(&up);
+    finger_frame(false, false, true, CENTRE_X + (DRAG_FRAMES * DRAG_PX));
     TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, idle_settling(REST_MS), "let go, the picture settles again");
-    TEST_ASSERT_TRUE_MESSAGE(scene_capybara_sponza.path().ended, "a drag never replays");
+    TEST_ASSERT_TRUE_MESSAGE(demo_ended(), "a drag never replays");
 
     tap();
     tap();
-    TEST_ASSERT_FALSE_MESSAGE(scene_capybara_sponza.path().ended, "a double tap runs the demo again");
-    frame_with(NULL);
-    expect_eye(start, transform_local(camera).position);
+    TEST_ASSERT_FALSE_MESSAGE(demo_ended(), "a double tap runs the demo again");
+    idle(LAB_TEST_FRAME_MS);
+    expect_eye(start);
 }
 
 void
