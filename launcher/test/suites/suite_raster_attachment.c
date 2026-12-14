@@ -900,7 +900,7 @@ test_printed_views_match_the_declared_names(void) {
 
 static void
 test_meshlet_writer_accepts_the_last_uint16_id(void) {
-    const r3d_lit_mesh_t meshes[] = {{.cluster_count = UINT16_MAX - 1}, {.cluster_count = 1}};
+    static const r3d_lit_mesh_t meshes[] = {{.cluster_count = UINT16_MAX - 1}, {.cluster_count = 1}};
     const r3d_instance_t instances[] = {{.mesh = &meshes[0]}, {.mesh = &meshes[1]}};
     const raster_t raster = {.instances = instances, .instance_count = 2};
     raster_meshlets_t state = {0};

@@ -181,8 +181,8 @@ static const stress_goal_t stress_goals[] = {
     {"stress-occlusion-order", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-sliver-skip", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-sliver-skip", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
-    {"stress-settle", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
-    {"stress-settle", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-settle", "portrait", "default", {180, 490, 890, 80, 10}, {1610, 1860}},
+    {"stress-settle", "landscape", "default", {180, 490, 980, 80, 10}, {1700, 1960}},
     {"stress-carved-blend", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-carved-blend", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-curves", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
@@ -390,7 +390,7 @@ test_stress_stages(void) {
     samples->sampled[STRESS_PERF_STAGES] = STRESS_FLAP_STAGE_NAME;
     const render_settings_t* settings = render_context_settings(render_context_main());
     const int draws =
-        params->hold_camera ? settings->settle.hold_frames + RENDER_SETTLE_BANDS : FRAME_PROFILE_REPLAY_DRAWS;
+        params->hold_camera ? settings->settle.hold_frames + RENDER_SETTLE_RUNS : FRAME_PROFILE_REPLAY_DRAWS;
     frame_laps_core_t* lap_window = NULL;
 #if FRAME_LAPS_ENABLED
     frame_laps_take_forget();

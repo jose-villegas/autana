@@ -438,6 +438,13 @@ keys = [{ t = 0.0, v = 0.0 }, { t = 0.5, v = 1.0 }]
 object's name, parent, transform, components and edit locks. Locks use a
 component or `component.field` key, such as `transform` for baked renderers, lights and cameras.
 
+A director also gets `keys_file`: the absolute path of the `.keys.toml` its
+timeline plays, or null for a `.glb` or `.fbx` clip. It is read only: `set` and
+`add-component` refuse it.
+
+The path is not checked to exist. A timeline whose `.anim.toml` does not read
+refuses the read, as the bake refuses it.
+
 | Command after `scene_edit.py` | Effect |
 |---|---|
 | `set SCENE.scene.toml --set NAME.COMPONENT.FIELD=VALUE` | Set a TOML value. Use `NAME.transform.position` for position. |

@@ -30,8 +30,19 @@ flowchart LR
 A pixel's colour is one load from the texture's colormap: a row per light
 level, a column per palette colour. The texture builds it at open, lit by
 its tint, from black at level 0 up to `R3D_TEXTURE_LIGHT_LEVELS - 1`.
-A pixel takes only the vertex light's brightness: where a texture draws, a
-vertex's own hue, such as the warm bounce on Sponza's floor, is lost.
+A pixel takes only the vertex light's brightness, so the hue comes from the
+colormap a triangle picks.
+
+When textures turn on, an INDEX4 material's triangles group by their
+vertex light's hue, up to `R3D_TEXTURE_TINTS` groups (k-means). Groups too
+close to tell apart merge. Each group gets a copy of the material, its
+colormap lit in that hue, and a triangle draws with its group's copy, so a
+red bounce stays red on fabric.
+
+A mesh makes its tints from the colours it draws, so renderers sharing
+textures in other light each draw their own hue. A triangle darker than
+`R3D_TEXTURE_TINT_DARK` keeps its material's own tint, and so does a batch
+whose copies draw in more than one colour set.
 
 | | INDEX4 | MASK1 |
 |---|---|---|

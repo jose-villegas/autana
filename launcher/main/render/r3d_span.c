@@ -10,6 +10,7 @@
 #include "gfx/gfx.h"
 #include "image/pixel/bayer.h"
 #include "image/pixel/rgb565.h"
+#include "math/linear/vec2i.h"
 #include "math/scalar/fixed.h"
 #include "math/scalar/mathf.h"
 #include "math/scalar/mathi.h"
@@ -178,7 +179,7 @@ typedef struct {
     uint16_t flat_z;
     uint16_t flat_color;
     gradients_t* g;
-    int last_column;
+    int first_column, last_column;
 } fill_t;
 
 typedef struct {
@@ -187,10 +188,10 @@ typedef struct {
 } row_span_t;
 
 static inline __attribute__((always_inline)) bool
-clip_row(const r3d_span_target_t* target, int last_column, size_t offset, const r3d_span_walk_edge_t* left,
+clip_row(const r3d_span_target_t* target, const fill_t* f, size_t offset, const r3d_span_walk_edge_t* left,
          const r3d_span_walk_edge_t* right, row_span_t* span) {
-    span->first = left->q < 0 ? 0 : left->q;
-    span->last = right->q - 1 > last_column ? last_column : right->q - 1;
+    span->first = mathi_max(left->q, f->first_column);
+    span->last = mathi_min(right->q - 1, f->last_column);
     if (span->first > span->last || r3d_span_stop_after == 3) {
         return false;
     }
@@ -493,7 +494,7 @@ fill_clipped_gouraud(const gradients_t* g, const uint32_t row[ATTRIBUTES], int c
     int32_t step[ATTRIBUTES];
     for (int k = 0; k < ATTRIBUTES; k++) {
         int32_t start;
-        span_start(g, row[k], k, column < 0 ? -column : 0, span->last - span->first, &start, &step[k], capped);
+        span_start(g, row[k], k, span->first - column, span->last - span->first, &start, &step[k], capped);
         value[k] = (uint32_t)start;
     }
     fill_gouraud(span->depth, span->color, span->last - span->first + 1, value, step);
@@ -509,7 +510,7 @@ flat_rows(const r3d_span_target_t* target, const fill_t* f, int y0, int y1, r3d_
     R3D_PATH_ADD_IN_CURVES(curve_rows, y1 - y0);
     for (int remaining = y1 - y0; remaining > 0; remaining--) {
         row_span_t span;
-        if (clip_row(target, f->last_column, offset, left, right, &span)) {
+        if (clip_row(target, f, offset, left, right, &span)) {
             if (writing) {
                 write_span(target, y1 - remaining, span.first, span.last, (int32_t)f->flat_z << R3D_DEPTH_SHIFT, 0);
             } else {
@@ -534,7 +535,7 @@ fill_carried_span(const r3d_span_target_t* target, const fill_t* f, const uint32
     if (n == 1) {
         int32_t z;
         int32_t dz;
-        span_start(g, row[0], 0, column < 0 ? -column : 0, span->last - span->first, &z, &dz, capped);
+        span_start(g, row[0], 0, span->first - column, span->last - span->first, &z, &dz, capped);
         if (writing) {
             write_span(target, y, span->first, span->last, z, dz);
         } else {
@@ -545,7 +546,7 @@ fill_carried_span(const r3d_span_target_t* target, const fill_t* f, const uint32
                 fill_solid(span->depth, span->color, span->last - span->first + 1, z, dz, f->flat_color);
             }
         }
-    } else if (g->in_range && column >= 0) {
+    } else if (g->in_range && column == span->first) {
         R3D_PATH_HIT(walk_gouraud);
         fill_gouraud(span->depth, span->color, span->last - span->first + 1, row, g->dx);
     } else {
@@ -571,7 +572,7 @@ carried_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTR
     for (int remaining = y1 - y0; remaining > 0; remaining--) {
         const int y = y1 - remaining;
         row_span_t span;
-        if (clip_row(target, f->last_column, offset, left, right, &span)) {
+        if (clip_row(target, f, offset, left, right, &span)) {
             fill_carried_span(target, f, row, y, left->q, &span, n, writing, capped, coverage);
         }
         const uint32_t* advance = increment;
@@ -730,8 +731,8 @@ set_flat(fill_t* f, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, cons
 }
 
 static inline int32_t
-first_row_value(const gradients_t* g, int k, int y_first, int y_anchor) {
-    return (int32_t)(g->base[k] + ((int64_t)(y_first - y_anchor) * g->dy[k]));
+first_row_value(const gradients_t* g, int k, recti_t box, vec2i_t anchor) {
+    return (int32_t)(g->base[k] + ((int64_t)(box.y - anchor.y) * g->dy[k]) + ((int64_t)(box.x - anchor.x) * g->dx[k]));
 }
 
 static inline bool
@@ -1031,7 +1032,7 @@ r3d_span_uniform(const r3d_span_vertex_t* a, const r3d_span_vertex_t* b, const r
  * every plane stays in range across the box so spans need no clamp. */
 static void
 set_up_planes(fill_t* f, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS], const r3d_span_frame_t* p, recti_t box,
-              int y_anchor, gradients_t* g) {
+              vec2i_t anchor, gradients_t* g) {
     g->in_range = r3d_span_plane_in_range(g->base[0], g->dx[0], g->dy[0], value_max[0], box);
     if (f->shading == FILL_FACE) {
         return;
@@ -1046,7 +1047,7 @@ set_up_planes(fill_t* f, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS], con
         return;
     }
     for (int k = 1; k < ATTRIBUTES; k++) {
-        g->base[k] = first_row_value(g, k, box.y, y_anchor);
+        g->base[k] = first_row_value(g, k, box, anchor);
         g->in_range = g->in_range && r3d_span_plane_in_range(g->base[k], g->dx[k], g->dy[k], value_max[k], box);
     }
 }
@@ -1056,15 +1057,15 @@ set_up_planes(fill_t* f, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS], con
  * must leave the stack before the row walk. */
 static __attribute__((noinline)) bool
 set_up_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS], recti_t box,
-            int y_anchor, uint32_t face, fill_t* f, gradients_t* g) {
+            vec2i_t anchor, uint32_t face, fill_t* f, gradients_t* g) {
     r3d_span_frame_t p;
     g->x_origin = box.x;
     if (f->shading == FILL_FLAT) {
         p = (r3d_span_frame_t){0};
         set_flat(f, v[0], v[1], v[2]);
-    } else if (r3d_span_frame_of(v[0], v[1], v[2], box.x, y_anchor, &p)) {
+    } else if (r3d_span_frame_of(v[0], v[1], v[2], anchor.x, anchor.y, &p)) {
         gradient(&p, v[0]->z, v[1]->z, v[2]->z, DEPTH_SCALE, 0, g);
-        g->base[0] = first_row_value(g, 0, box.y, y_anchor);
+        g->base[0] = first_row_value(g, 0, box, anchor);
     } else {
         return false;
     }
@@ -1077,7 +1078,7 @@ set_up_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3
         return false;
     }
     if (f->shading != FILL_FLAT) {
-        set_up_planes(f, v, &p, box, y_anchor, g);
+        set_up_planes(f, v, &p, box, anchor, g);
     }
     return true;
 }
@@ -1085,8 +1086,8 @@ set_up_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3
 /* Keep vertex-limit work outside the ordinary fill setup. */
 static RENDER_SKIP_ATTR bool
 set_up_capped_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPAN_CORNERS], recti_t box,
-                   int y_anchor, uint32_t face, fill_t* f, gradients_t* g) {
-    if (!set_up_fill(target, v, box, y_anchor, face, f, g)) {
+                   vec2i_t anchor, uint32_t face, fill_t* f, gradients_t* g) {
+    if (!set_up_fill(target, v, box, anchor, face, f, g)) {
         return false;
     }
     if (f->shading != FILL_FLAT) {
@@ -1124,14 +1125,18 @@ triangle_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r
     fill_t f = {e.flat                       ? FILL_FLAT
                 : face != R3D_SPAN_FACE_NONE ? FILL_FACE
                                              : FILL_GOURAUD,
-                0, 0, NULL, target->rows.attachment[GFX_ATTACHMENT_COLOR].width - 1};
-    /* Attributes anchor at the triangle's first row, or at screen row 0 for
-     * one starting above the screen: never at a window's own edge. */
-    const int y_anchor = r3d_span_plane_anchor(e.centres.y, gfx_target_end_row(&target->rows));
+                0,
+                0,
+                NULL,
+                r3d_span_first_column(target),
+                r3d_span_end_column(target) - 1};
+    /* Float rounding must be independent of the window's edges. */
+    const vec2i_t anchor = {mathi_max(e.centres.x, 0),
+                            r3d_span_plane_anchor(e.centres.y, gfx_target_end_row(&target->rows))};
     gradients_t g = {0};
     f.g = &g;
     if (!(capped ? set_up_capped_fill : set_up_fill)(
-            target, (const r3d_span_vertex_t* const[R3D_SPAN_CORNERS]){a, b, c}, box, y_anchor, face, &f, &g)) {
+            target, (const r3d_span_vertex_t* const[R3D_SPAN_CORNERS]){a, b, c}, box, anchor, face, &f, &g)) {
         return;
     }
     if (r3d_span_stop_after == 1) {
@@ -1185,7 +1190,8 @@ triangle_write_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, c
         return;
     }
     /* FILL_FACE selects a depth carry here; writers do not read face colour. */
-    fill_t f = {e.flat ? FILL_FLAT : FILL_FACE, 0, 0, NULL, target->rows.attachment[GFX_ATTACHMENT_COLOR].width - 1};
+    fill_t f = {e.flat ? FILL_FLAT : FILL_FACE, 0, 0, NULL, r3d_span_first_column(target),
+                r3d_span_end_column(target) - 1};
     if (select_small(a, b, c, e.centres, solid, target->small_fill) != SMALL_FILL_WALK) {
         set_flat(&f, a, b, c);
         for (int y = box.y; y < recti_bottom(box); y++) {
@@ -1193,16 +1199,17 @@ triangle_write_of(const r3d_span_target_t* target, const r3d_span_vertex_t* a, c
         }
         return;
     }
-    const int y_anchor = r3d_span_plane_anchor(e.centres.y, gfx_target_end_row(&target->rows));
+    const vec2i_t anchor = {mathi_max(e.centres.x, 0),
+                            r3d_span_plane_anchor(e.centres.y, gfx_target_end_row(&target->rows))};
     gradients_t g = {0};
     r3d_span_frame_t p;
     f.g = &g;
     g.x_origin = box.x;
     if (f.shading == FILL_FLAT) {
         set_flat(&f, a, b, c);
-    } else if (r3d_span_frame_of(a, b, c, box.x, y_anchor, &p)) {
+    } else if (r3d_span_frame_of(a, b, c, anchor.x, anchor.y, &p)) {
         gradient(&p, a->z, b->z, c->z, DEPTH_SCALE, 0, &g);
-        g.base[0] = first_row_value(&g, 0, box.y, y_anchor);
+        g.base[0] = first_row_value(&g, 0, box, anchor);
         g.in_range = r3d_span_plane_in_range(g.base[0], g.dx[0], g.dy[0], value_max[0], box);
         if (capped) {
             cap_depth(a, b, c, box, &g);
@@ -1322,15 +1329,18 @@ line_fill(const r3d_span_target_t* target, int first, int last, int32_t start, i
           int32_t slope, int32_t z0, int32_t z_slope, uint16_t color, const rgb565_mix_toward_t* mix, bool columns) {
     const ptrdiff_t pitch = (ptrdiff_t)(target->rows.attachment[GFX_ATTACHMENT_COLOR].pitch / sizeof(uint16_t));
     const ptrdiff_t advance = columns ? 1 : pitch;
-    const int width = target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
+    const int left = r3d_span_first_column(target);
+    const int width = r3d_span_end_column(target) - left;
     const uint16_t over_clear = mix != NULL ? rgb565be_mix_onto(target->clear, mix) : 0;
     int32_t t = (first * R3D_SUBPIXEL) + R3D_SPAN_HALF_PIXEL - start;
     const int32_t last_t = mathi_clamp(t + ((last - first) * R3D_SUBPIXEL), 0, length);
     int y = columns ? (base + (slope * mathi_clamp(t, 0, length))) >> LINE_PIXEL_SHIFT : first;
     r3d_span_row_t row = r3d_span_row(target, y);
-    if (columns) {
-        row.depth += first;
-        row.color += first;
+    const int origin = columns ? first : left;
+    row.depth += origin;
+    row.color += origin;
+    if (!columns) {
+        base -= left << LINE_PIXEL_SHIFT;
     }
 
     /* Only the two endpoint centres can lie outside the segment. */
@@ -1378,9 +1388,10 @@ line_walk(const r3d_span_target_t* target, const r3d_span_ribbon_vertex_t ends[R
     const int32_t stop = line_axis(b, columns);
     const int top = target->rows.first_row;
     const int bottom = gfx_target_end_row(&target->rows);
-    const int width = target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
-    int first = mathi_max(r3d_span_first_centre(start - R3D_SPAN_HALF_PIXEL), columns ? 0 : top);
-    int end = mathi_min(r3d_span_first_centre(stop + R3D_SPAN_HALF_PIXEL), columns ? width : bottom);
+    int first =
+        mathi_max(r3d_span_first_centre(start - R3D_SPAN_HALF_PIXEL), columns ? r3d_span_first_column(target) : top);
+    int end =
+        mathi_min(r3d_span_first_centre(stop + R3D_SPAN_HALF_PIXEL), columns ? r3d_span_end_column(target) : bottom);
     if (first >= end) {
         return;
     }

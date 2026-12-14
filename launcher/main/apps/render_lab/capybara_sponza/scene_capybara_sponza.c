@@ -1,6 +1,6 @@
 /*
  * scene_capybara_sponza: two capybaras' run down Sponza's atrium. Sponza (its
- * fitted full bake) and the capybaras load as scenes, all drawn through
+ * fitted full bake, textured) and the capybaras load as scenes, all drawn through
  * Sponza's camera. Each runner idles between the first pair of columns at the
  * lion end, gallops down its own lane near the sunlit +z columns and comes to
  * rest between the last pair (a motion profile scaled by its size), its clip
@@ -39,6 +39,10 @@
 #include "ui/ui.h"
 
 static const char* TAG = "capybara_sponza";
+
+TUNE_OWNER(capybara_sponza);
+TUNE_SETTING(capybara_sponza, contact_strength, CAPYBARA_SPONZA_CONTACT_PERCENT_DEFAULT, 0,
+             CAPYBARA_SPONZA_CONTACT_PERCENT_FULL);
 
 #define RUN_KEY             "capybara-sponza"
 /* Sponza is in centimetres, the capybara in metres. The lanes run inside the
@@ -235,7 +239,7 @@ apply_settings(void) {
 #endif
 }
 
-/* Sponza with its bake, its camera held still for the run to place. */
+/* Sponza with its bake drawn textured, its camera held still for the run to place. */
 static bool
 load_sponza(void) {
     const scene_baked_t* family = &baked_sponza;
@@ -243,7 +247,9 @@ load_sponza(void) {
     if (handle_is_none(sponza)) {
         return false;
     }
-    if (handle_is_none(scene_baked_find(sponza, family, failure, sizeof failure))) {
+    const entity_t bake = scene_baked_find(sponza, family, failure, sizeof failure);
+    /* A demo shows Sponza as it looks: textured, whatever render_lab.textures says. */
+    if (handle_is_none(bake) || !scene_baked_set_textured(bake, true, failure, sizeof failure)) {
         return false;
     }
     camera = entity_find(sponza, name_hash(family->camera));
@@ -258,6 +264,23 @@ load_sponza(void) {
     return true;
 }
 
+bool
+scene_capybara_sponza_contact_set_percent(int percent) {
+    return TUNE_SETTING_SET(contact_strength, percent);
+}
+
+/* The runner's silhouette on the floor, as dark as capybara_sponza.contact_strength
+ * says; set only on a change, since a set redraws the whole picture. */
+static void
+apply_contact(const runner_t* runner) {
+    const float strength = (float)contact_strength / (float)CAPYBARA_SPONZA_CONTACT_PERCENT_FULL;
+    if (scene_contact_get(runner->entity).strength == strength) {
+        return;
+    }
+    const scene_contact_t contact = {RUN_FLOOR_Y, strength, SCENE_CONTACT_SILHOUETTE, false};
+    scene_set_contact(runner->entity, &contact);
+}
+
 static bool
 load_capybara(runner_t* runner) {
     runner->root = lab_scene_load(TAG, failure, sizeof failure, CAPYBARA_SCENE, CAPYBARA_SCENE);
@@ -270,8 +293,7 @@ load_capybara(runner_t* runner) {
         fail("no capybara subject");
         return false;
     }
-    const scene_contact_t contact = {RUN_FLOOR_Y, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB, false};
-    scene_set_contact(runner->entity, &contact);
+    apply_contact(runner);
     scene_set_probes(runner->root, scene_probes(sponza));
     runner->applied = (gait_pick_t){-1, 1.0F};
     return true;
@@ -324,6 +346,11 @@ static void
 scene_capybara_sponza_frame(uint32_t dt_ms) {
     (void)dt_ms;
     apply_settings();
+    if (ready()) {
+        for (int i = 0; i < RUNNER_COUNT; i++) {
+            apply_contact(&runners[i]);
+        }
+    }
 }
 
 static const char*

@@ -138,6 +138,7 @@ render_context_drop_scratch(render_context_t* c) {
     c->scratch_bytes = 0;
     c->raster.scratch = NULL;
     render_partial_forget(&c->partial); /* the picture went with it */
+    render_settle_release(&c->settle);
 }
 
 static void
@@ -150,6 +151,7 @@ void
 render_context_release(render_context_t* c) {
     render_context_drop_scratch(c);
     framegen_target_free(&c->framegen);
+    render_settle_release(&c->settle);
     free_view_state(c);
     const memory_take_fn take = c->take;
     *c = RENDER_CONTEXT_DEFAULT;
@@ -430,13 +432,13 @@ generation_pays(const render_context_t* c) {
 }
 
 /* Whether this frame is drawn as a held one: a view partial redraw holds
- * (render_partial_still()) and, under dynamic resolution, not handed back to
- * the policy (still_over). Such a frame is never generated. Before
- * aim_raster() it reads the raster as the last frame left it; a stale match
- * only draws a frame that could have been warped. */
+ * (render_partial_still()), at the top step under dynamic resolution or, once
+ * handed back (still_over), at the policy's. Such a frame is never generated.
+ * Before aim_raster() it reads the raster as the last frame left it; a stale
+ * match only draws a frame that could have been warped. */
 static bool
 drawn_held(const render_context_t* c, const render_view_t* view) {
-    return render_partial_still(&c->partial, &c->raster, view) && (c->policy == RENDER_FIXED || !c->still_over);
+    return render_partial_still(&c->partial, &c->raster, view);
 }
 
 /* Whether this frame can be warped from the kept one: generation on, a drawn
@@ -487,6 +489,7 @@ render_context_generate(render_context_t* c, const render_view_t* view) {
     c->frame.generated = true;
     c->frame.unchanged = false;
     c->raster.first_row = c->raster.end_row = 0;
+    c->raster.rect_count = 0;
     c->kept = false; /* FRAMEGEN_SHOWN_PER_DRAWN: the next frame is drawn */
     c->drawn_in_row = 0;
     return true;
@@ -519,19 +522,23 @@ census_changed(render_context_t* c, const render_view_t* view) {
 static bool
 draw_partial(render_context_t* c, const render_view_t* view) {
     raster_t* r = &c->raster;
-    const render_rows_t rows = render_partial_rows(&c->partial, r, view);
+    int rect_count;
+    const render_rows_t rows = render_partial_rows(&c->partial, r, view, c->drawn_rects, &rect_count);
     render_partial_set_changed(&c->partial, NULL, -1);
     if (rows.first == rows.end) {
         c->frame.unchanged = !census_changed(c, view);
         return !c->frame.unchanged;
     }
-    const bool every_row = rows.first == 0 && rows.end == r->height;
+    /* Rects narrower than the picture keep its other columns, even across every row. */
+    const bool every_row = rect_count == 0;
     r->first_row = every_row ? 0 : rows.first;
     r->end_row = every_row ? 0 : rows.end;
+    r->rect_count = rect_count;
     c->frame.stats = raster_draw(r, view);
     if (raster_drew_every_row(r)) {
         r->first_row = 0;
         r->end_row = 0;
+        r->rect_count = 0;
     }
     return true;
 }
@@ -549,6 +556,7 @@ begin_draw(render_context_t* c) {
     }
     c->frame.predicted_us = 0;
     c->still_judged = false;
+    c->handed_back = false;
 }
 
 /* Aims the raster at this frame's instances, size and destination. */
@@ -557,6 +565,7 @@ aim_raster(render_context_t* c, const r3d_instance_t* instances, int count, cons
     const int step = current_step(c);
     raster_t* r = &c->raster;
     r->split = &c->split;
+    r->rects = c->drawn_rects;
     r->curve_storage = &c->curve_storage;
     r->steer = &c->steer;
     r->picks_levels = true;
@@ -585,15 +594,16 @@ aim_raster(render_context_t* c, const r3d_instance_t* instances, int count, cons
 }
 
 /* Under dynamic resolution a held camera draws as partial redraw does, at
- * the top step, until one such frame costs more than the budget; then the
- * policy draws until the view changes. True when this frame takes that path. */
+ * the top step, until one such frame costs more than the budget; then at the
+ * policy's step (aim_handed_back()) until the view changes. True when this
+ * frame takes the top-step path. */
 static bool
 aim_still(render_context_t* c, const render_view_t* view, bool held) {
     raster_t* r = &c->raster;
     if (!render_partial_same_view(&c->partial, view)) {
         c->still_over = false;
     }
-    if (c->policy == RENDER_FIXED || !held) {
+    if (c->policy == RENDER_FIXED || !held || c->still_over) {
         return false;
     }
     const resolution_step_t top = c->ladder.steps[c->ladder.top];
@@ -602,6 +612,31 @@ aim_still(render_context_t* c, const render_view_t* view, bool held) {
     c->still_judged = r->width == c->partial.width && r->height == c->partial.height;
     c->chose_at_us = 0; /* the hold is not time the predictor's choice settled in */
     return true;
+}
+
+/* The predictor's step for a frame of `triangles` at `now_us`, the raster sized to it. */
+static void
+choose_predicted(render_context_t* c, int triangles, int64_t now_us) {
+    raster_t* r = &c->raster;
+    const int32_t elapsed_us = c->chose_at_us == 0 ? 0 : (int32_t)(now_us - c->chose_at_us);
+    c->chose_at_us = now_us;
+    const int chosen = resolution_predict_choose(&c->predict, &c->ladder, triangles, elapsed_us);
+    c->frame.predicted_us = (int32_t)c->predict.chosen_us;
+    r->width = c->ladder.steps[chosen].width;
+    r->height = raster_present_size(c->ladder.steps[chosen], r->present).height;
+}
+
+/* A held camera handed back to the policy draws at the policy's step: the
+ * predictor chooses it from the last frame's triangles, as a held frame takes
+ * no census. A partial draw still culls the whole view, so they are a whole
+ * frame's. True when this frame takes that path. */
+static bool
+aim_handed_back(render_context_t* c, bool held) {
+    c->handed_back = held && c->policy != RENDER_FIXED && c->still_over;
+    if (c->handed_back && c->policy == RENDER_PREDICTED) {
+        choose_predicted(c, c->frame.stats.triangles, timing_now_us());
+    }
+    return c->handed_back;
 }
 
 /* The draw the resolution policy times, choosing the size first when it predicts. */
@@ -614,12 +649,7 @@ draw_timed(render_context_t* c, const render_view_t* view) {
     if (c->policy == RENDER_PREDICTED) {
         /* Culled once: the census prices the frame and the draw reuses its list. */
         c->frame.stats = raster_census(r, view);
-        const int32_t elapsed_us = c->chose_at_us == 0 ? 0 : (int32_t)(began_us - c->chose_at_us);
-        c->chose_at_us = began_us;
-        const int chosen = resolution_predict_choose(&c->predict, &c->ladder, c->frame.stats.triangles, elapsed_us);
-        c->frame.predicted_us = (int32_t)c->predict.chosen_us;
-        r->width = c->ladder.steps[chosen].width;
-        r->height = raster_present_size(c->ladder.steps[chosen], r->present).height;
+        choose_predicted(c, c->frame.stats.triangles, began_us);
         c->frame.width = r->width;
         c->frame.height = r->height;
         c->frame.stats.segments_dropped = raster_draw_culled(r, view);
@@ -629,42 +659,54 @@ draw_timed(render_context_t* c, const render_view_t* view) {
     c->frame.draw_us = (int32_t)(timing_now_us() - began_us);
 }
 
-/* Select refined rows, keeping the settings temporary off the draw's stack chain. */
+/* Selects the tiles to refine, keeping the settings temporary off the draw's
+ * stack chain. `live` holds the `count` rects this frame drew live. */
 static __attribute__((noinline)) bool
-settle_aim(render_context_t* c, bool held, render_rows_t live) {
+settle_aim(render_context_t* c, bool held, const recti_t* live, int count) {
     raster_t* r = &c->raster;
     if (!held || c->drawn_settings.settle.frame_us <= 0 || !render_settle_refines(&c->drawn_settings)) {
         render_settle_forget(&c->settle);
         return false;
     }
-    render_settle_age(&c->settle, r->height, live);
-    const render_rows_t rows = render_settle_next(&c->settle, r->height, c->drawn_settings.settle);
-    if (rows.first == rows.end) {
+    if (!render_settle_age(&c->settle, r->width, r->height, live, count)) {
+        return false;
+    }
+    const recti_t rect = render_settle_next(&c->settle, r->width, r->height, c->drawn_settings.settle);
+    if (recti_is_empty(rect)) {
         return false;
     }
     c->settle_settings = render_settle_quality(&c->drawn_settings);
     r->settings = &c->settle_settings;
     r->picks_levels = false;
     r->finest_levels = true;
-    r->first_row = rows.first;
-    r->end_row = rows.end;
+    c->settle_rect = rect;
+    r->rects = &c->settle_rect;
+    r->rect_count = 1;
+    r->first_row = rect.y;
+    r->end_row = recti_bottom(rect);
     return true;
 }
 
-/* Account for the refined rows and restore live settings. raster_draw() writes
- * work->first_row and work->end_row, leaving the raster's own row bounds intact. */
+/* Accounts for the refined tiles and restores live settings: the frame's
+ * rects are the live ones, still in drawn_rects, and the refined one beside
+ * them when it fits; else every column of the rows they span. */
 static __attribute__((noinline)) void
-settle_finish(render_context_t* c, render_rows_t live, bool picks_levels, int32_t cost_us) {
+settle_finish(render_context_t* c, render_rows_t live, int live_rect_count, bool picks_levels, int32_t cost_us) {
     raster_t* r = &c->raster;
     r->settings = &c->drawn_settings;
     r->picks_levels = picks_levels;
     r->finest_levels = false;
-    render_rows_t rows =
-        raster_drew_every_row(r) ? (render_rows_t){0, r->height} : (render_rows_t){r->first_row, r->end_row};
-    render_settle_done(&c->settle, r->height, rows, cost_us);
+    r->rects = c->drawn_rects;
+    const recti_t rect = c->settle_rect;
+    render_settle_done(&c->settle, r->width, r->height, rect, cost_us);
     c->frame.settle_us = cost_us;
-    c->frame.settled_rows = rows.end - rows.first;
-    c->settle_live_rows = mathi_max(live.end - live.first, 0);
+    c->frame.settled_rows = rect.h;
+    const bool beside = live_rect_count < RASTER_RECTS_MAX;
+    if (beside) {
+        c->drawn_rects[live_rect_count] = rect;
+    }
+    r->rect_count = beside ? live_rect_count + 1 : 0;
+    render_rows_t rows = {rect.y, recti_bottom(rect)};
     if (live.first < live.end) {
         rows.first = mathi_min(rows.first, live.first);
         rows.end = mathi_max(rows.end, live.end);
@@ -687,16 +729,24 @@ draw_fixed_and_settle(render_context_t* c, const render_view_t* view, bool held)
     }
     c->frame.draw_us = (int32_t)(timing_now_us() - began_us);
     r->pick_round += drawn;
-    const render_rows_t live = !drawn                     ? (render_rows_t){0, 0}
-                               : raster_drew_every_row(r) ? (render_rows_t){0, r->height}
-                                                          : (render_rows_t){r->first_row, r->end_row};
+    const bool every_row = drawn && raster_drew_every_row(r);
+    const render_rows_t live = !drawn      ? (render_rows_t){0, 0}
+                               : every_row ? (render_rows_t){0, r->height}
+                                           : (render_rows_t){r->first_row, r->end_row};
+    c->settle_live_rows = mathi_max(live.end - live.first, 0);
     const bool picks_levels = r->picks_levels;
-    if (!settle_aim(c, held, live)) {
+    const int live_rect_count = drawn && !every_row ? r->rect_count : 0;
+    if (every_row) {
+        /* Every tile live: none is due (hold_frames >= RENDER_SETTLE_HOLD_MIN >= 1),
+         * so settle_finish() never puts a refined rect beside this one. */
+        c->drawn_rects[0] = (recti_t){0, 0, r->width, r->height};
+    }
+    if (!settle_aim(c, held, c->drawn_rects, every_row ? 1 : live_rect_count)) {
         return drawn;
     }
     const int64_t refine_began_us = timing_now_us();
     (void)raster_draw(r, view);
-    settle_finish(c, live, picks_levels, (int32_t)(timing_now_us() - refine_began_us));
+    settle_finish(c, live, live_rect_count, picks_levels, (int32_t)(timing_now_us() - refine_began_us));
     return true;
 }
 
@@ -751,6 +801,7 @@ render_context_draw(render_context_t* c, const r3d_instance_t* instances, int co
     aim_raster(c, instances, count, view, clear);
     const bool held = drawn_held(c, view);
     const bool still = aim_still(c, view, held);
+    const bool handed_back = aim_handed_back(c, held);
     if (!fit_scratch(c)) {
         return false;
     }
@@ -759,13 +810,15 @@ render_context_draw(render_context_t* c, const r3d_instance_t* instances, int co
     c->frame.height = r->height;
     r->first_row = 0;
     r->end_row = 0;
+    r->rect_count = 0;
     /* Generation times its drawn frames, but a held view is not generated. */
     const bool fixed = c->policy == RENDER_FIXED && (!c->generating || held);
-    c->fixed_drawn = fixed || still;
+    c->fixed_drawn = fixed || still || handed_back;
     if (c->fixed_drawn) {
         if (!draw_fixed_and_settle(c, view, held)) {
             return true;
         }
+        c->priced = handed_back;
     } else {
         draw_timed(c, view);
         r->pick_round++;
@@ -802,10 +855,11 @@ render_context_upscale_filter(const render_context_t* c) {
     return c->raster.upscale.filter;
 }
 
-/* The destination rows this compose rewrites, at the view's destination size,
- * from the rows of a compose `height` tall. */
+/* The destination rows and rects this compose rewrites, at the view's
+ * destination size, from those of a compose of `size`. */
 static void
-compose_rows(render_context_t* c, int height) {
+compose_rows(render_context_t* c, resolution_step_t size) {
+    const int height = size.height;
     const raster_t* r = &c->raster;
     int first = 0;
     int end = height;
@@ -817,6 +871,12 @@ compose_rows(render_context_t* c, int height) {
     const int per = r->destination_height / height;
     c->frame.rows_first = first * per;
     c->frame.rows_end = end * per;
+    const int per_column = r->destination_width / size.width;
+    c->composed_rect_count = first < end ? r->rect_count : 0;
+    for (int i = 0; i < c->composed_rect_count; i++) {
+        const recti_t rect = raster_destination_rect(r, size.width, height, r->rects[i]);
+        c->composed_rects[i] = (recti_t){rect.x * per_column, rect.y * per, rect.w * per_column, rect.h * per};
+    }
 }
 
 /* The compose cost a held frame is judged on: under settle, only the live
@@ -832,10 +892,14 @@ judged_upscale_us(const render_context_t* c) {
 }
 
 /* A fixed-path frame's compose: only the rows it drew. A judged held frame
- * over the budget hands the held camera back to the policy. */
+ * over the budget hands the held camera back to the policy. A handed-back
+ * partial frame teaches the stepped controller its live cost, its settled
+ * rows' not. A whole one, the first at a new step, says what a full redraw
+ * costs, not a held frame, as at the top. The predictor's features are a
+ * whole frame's: it chooses for handed-back frames but learns from none. */
 static void
 compose_fixed(render_context_t* c, uint16_t* destination, uint8_t* seams, resolution_step_t size) {
-    compose_rows(c, size.height);
+    compose_rows(c, size);
     const int64_t began_us = timing_now_us();
     if (!c->frame.unchanged) {
         raster_upscale_picture(&c->raster, NULL, destination, seams, size.width, size.height);
@@ -843,6 +907,10 @@ compose_fixed(render_context_t* c, uint16_t* destination, uint8_t* seams, resolu
     c->frame.upscale_us = (int32_t)(timing_now_us() - began_us);
     if (c->still_judged) {
         c->still_over = c->frame.draw_us + judged_upscale_us(c) > c->ladder.budget_us;
+    }
+    if (c->handed_back && c->policy == RENDER_STEPPED && !c->frame.unchanged
+        && c->settle_live_rows < c->raster.height) {
+        (void)resolution_control_update(&c->control, &c->ladder, c->frame.draw_us + judged_upscale_us(c));
     }
 }
 
@@ -862,6 +930,7 @@ render_context_compose(render_context_t* c, uint16_t* destination, uint16_t* hal
         c->frame.unchanged = false;
         c->raster.first_row = 0;
         c->raster.end_row = 0;
+        c->raster.rect_count = 0;
     }
     /* Replay warps with generation disabled, so the recorded frame also selects the compose path. */
     if (c->fixed_drawn && !c->frame.generated) {
@@ -873,6 +942,7 @@ render_context_compose(render_context_t* c, uint16_t* destination, uint16_t* hal
     }
     c->frame.rows_first = 0;
     c->frame.rows_end = r->destination_height;
+    c->composed_rect_count = 0;
     const int64_t began_us = timing_now_us();
     GFX_TARGET_STORAGE(GFX_ATTACHMENT_FURTHER) generated;
     gfx_target_of_color_depth(&generated.target, c->framegen.colour, c->framegen.depth, c->framegen.width,
@@ -908,6 +978,20 @@ render_context_rows_first(const render_context_t* c) {
 int
 render_context_rows_end(const render_context_t* c) {
     return c->frame.rows_end;
+}
+
+int
+render_context_rects(const render_context_t* c, recti_t rects[RASTER_RECTS_MAX]) {
+    if (c->frame.rows_first >= c->frame.rows_end) {
+        return 0;
+    }
+    if (c->composed_rect_count == 0) {
+        rects[0] =
+            (recti_t){0, c->frame.rows_first, c->raster.destination_width, c->frame.rows_end - c->frame.rows_first};
+        return 1;
+    }
+    memcpy(rects, c->composed_rects, sizeof(*rects) * (size_t)c->composed_rect_count);
+    return c->composed_rect_count;
 }
 
 bool

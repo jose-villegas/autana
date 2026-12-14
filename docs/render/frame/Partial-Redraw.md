@@ -1,9 +1,9 @@
 # Partial Redraw
 
 [`render/partial/render_partial.h`](../../../launcher/main/render/partial/render_partial.h): while the camera holds still, a frame
-redraws and recomposes only the rows where something changed. The rest of the
-picture stays as the last frame left it. Live rows match a whole live redraw;
-quiet rows can [settle at refined quality](Settle.md).
+redraws and recomposes only the tiles where something changed. The rest of
+the picture stays as the last frame left it. Live tiles match a whole live
+redraw; quiet rows can [settle at refined quality](Settle.md).
 
 It is on by default, with the `partial_redraw` render setting
 ([Render-Settings.md](../Render-Settings.md#partial_redraw)). Under
@@ -13,15 +13,15 @@ It is on by default, with the `partial_redraw` render setting
 flowchart LR
     Boxes["changed boxes<br/>where each object was and is"] --> Same{"same view, size,<br/>settings, instances?"}
     Same -->|"no"| Every["every row"]
-    Same -->|"yes"| Rows["the rows the boxes cover<br/>through the view"]
+    Same -->|"yes"| Rows["the tiles the boxes cover<br/>through the view"]
     Rows -->|"none"| Owed{"level picks<br/>owed?"}
     Owed -->|"no"| Kept["nothing drawn<br/>or composed"]
     Owed -->|"yes"| Census["cull, no draw"]
     Census -->|"a cut changed"| Every
     Census -->|"no"| Kept
-    Rows --> Draw["draw those rows"] --> Scale{"depth scale or a<br/>level cut changed?"}
+    Rows --> Draw["draw those tiles"] --> Scale{"depth scale or a<br/>level cut changed?"}
     Scale -->|"yes"| Every
-    Scale -->|"no"| Up["upscale those rows,<br/>one more each side for a filter"]
+    Scale -->|"no"| Up["upscale their rows;<br/>mark their rects, a pixel<br/>more each side for a filter"]
 ```
 
 ## What it is told
@@ -41,9 +41,9 @@ and where it is now. A negative count means anything may have changed.
 | A debug view | it painted its own colours over the picture |
 | The last frame was generated | its picture was warped, not drawn; a held view is never generated ([Frame-Generation.md](Frame-Generation.md#when-it-pays)) |
 | The first held frame under dynamic resolution, at a step below the top | it is drawn at the top step ([Dynamic-Resolution.md](Dynamic-Resolution.md#a-held-camera)) |
-| Dynamic resolution after a held frame over budget, until the view changes | the policy chooses each frame's size again |
+| A held view handed back to dynamic resolution, at a step the policy just changed | the kept picture is of another size |
 | More than `RENDER_PARTIAL_CHANGES_MAX` boxes, or a negative count | the changes are not known |
-| A box corner at or behind the near plane | its rows cannot be bounded |
+| A box corner at or behind the near plane | its tiles cannot be bounded |
 | The draw refitted its depth scale | kept rows hold depth at the old scale |
 | A level pick changed an instance's cut | picks spread over frames may land on a still frame, and the kept rows hold the old cut |
 | The last picture went to another destination, or none (no framebuffer) | the kept rows are not in this one; the compose writes every row |
@@ -57,16 +57,35 @@ Picks spread over `lod.pick_every` frames are owed for that many frames
 after a frame with rows to redraw. A frame in that window with no changed
 rows still culls, without drawing, and draws every row if a pick changed.
 
-## Rows
+## Tiles
 
-A box's rows are its eight corners projected through the frame's lens, plus
-`RENDER_PARTIAL_ROW_MARGIN` rows each side for a vertex snapped to the next
-row and a small fill's spill. The draw splits only those rows between the two
-cores, and the upscale rewrites the destination rows they reach.
+A box's rect is its eight corners projected through the frame's lens, plus
+`RENDER_PARTIAL_MARGIN` pixels each side for a vertex snapped to the next
+pixel and a small fill's spill, grown out to whole `RASTER_TILE` tiles, the
+grid the depth tiles view shows. Rects that overlap or touch merge; past
+`RASTER_RECTS_MAX` a new rect merges into the one whose union with it grows least. The frame's rows span them.
+
+```mermaid
+flowchart LR
+    Boxes["changed boxes"] --> Rects["projected rects,<br/>margin added"] --> Tiles["grown to<br/>RASTER_TILE tiles"] --> Merge["touching rects merged,<br/>at most RASTER_RECTS_MAX"]
+    Merge --> Draw["draw: each core's rows,<br/>clipped to each rect"]
+    Merge --> Mark["present: gfx_mark_dirty<br/>per destination rect"]
+```
+
+The draw splits the frame's rows between the two cores and, in each core's
+rows, draws and clears only inside each rect: spans, lines, contact shadows
+and the post pass are clipped to the rect's columns. Cull and transform run
+once for the frame; each rect walks the frame's triangles again, so a
+triangle's setup is paid once per rect its rows cross. The upscale rewrites the destination rows the rects
+reach, every column of them; the columns outside the rects come out as they
+were.
 
 `render_context_frame()` reports what a frame recomposed: `unchanged` when it
 drew nothing, else destination rows `[rows_first, rows_end)`.
+`render_context_rects()` gives the destination rects inside them, which the
+shell marks dirty one by one.
 
-An expanded frame presents only those rows from the half picture. The UI,
+An expanded frame presents only the bands those rects mark, whole rows of
+them, from the half picture. The UI,
 replayed over the panel, marks the bands whose own content changed, so
 text that changes over a held picture still reaches the panel.

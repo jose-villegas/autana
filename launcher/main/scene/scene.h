@@ -75,7 +75,7 @@ void scene_set_probes(entity_t root, const sh_probes_t* probes);
 /* Borrowed until this root is unloaded. */
 const sh_probes_t* scene_probes(entity_t root);
 
-#define SCENE_CONTACT_BLOB_STRENGTH_DEFAULT 0.75F
+#define SCENE_CONTACT_STRENGTH_DEFAULT 0.75F
 
 typedef enum { SCENE_CONTACT_BLOB, SCENE_CONTACT_FEET, SCENE_CONTACT_SILHOUETTE } scene_contact_shape_t;
 
@@ -91,3 +91,7 @@ void scene_set_contact(entity_t renderer, const scene_contact_t* contact);
 
 /* An entity without a renderer returns a disabled contact shadow. */
 scene_contact_t scene_contact_get(entity_t renderer);
+
+/* Whether the renderer's silhouette mask is built, from its first drawn frame
+ * with a SILHOUETTE contact; without one (no memory) it casts a blob. */
+bool scene_contact_masked(entity_t renderer);

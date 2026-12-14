@@ -17,7 +17,7 @@
 #define FOOT_X      1.0F
 #define FOOT_Z      0.55F
 
-static const float DISC_STRENGTHS[] = {0.25F, 0.5F, SCENE_CONTACT_BLOB_STRENGTH_DEFAULT, 1.0F};
+static const float DISC_STRENGTHS[] = {0.25F, 0.5F, SCENE_CONTACT_STRENGTH_DEFAULT, 1.0F};
 #define DISC_COUNT ((int)(sizeof DISC_STRENGTHS / sizeof DISC_STRENGTHS[0]))
 
 static void
@@ -47,7 +47,7 @@ print_discs(const r3d_span_target_t* target, const r3d_lens_t* lens, void* work)
     for (int s = 0; s < DISC_COUNT; s++) {
         printf("%s%g", s ? ", " : "", DISC_STRENGTHS[s]);
     }
-    printf("], \"default\": %g, \"covered\": [", SCENE_CONTACT_BLOB_STRENGTH_DEFAULT);
+    printf("], \"default\": %g, \"covered\": [", SCENE_CONTACT_STRENGTH_DEFAULT);
     for (int s = 0; s < DISC_COUNT; s++) {
         const contact_blob_t disc = {.u = {DISC_RADIUS, 0, 0}, .v = {0, 0, DISC_RADIUS}, .strength = DISC_STRENGTHS[s]};
         printf("%s", s ? ", " : "");
@@ -61,7 +61,7 @@ print_shapes(const r3d_span_target_t* target, const r3d_lens_t* lens, void* work
     static const vec3f_t feet[] = {
         {-FOOT_X, 0, -FOOT_Z}, {-FOOT_X, 0, FOOT_Z}, {FOOT_X, 0, -FOOT_Z}, {FOOT_X, 0, FOOT_Z}};
     const float radius = SKIN_CONTACT_RADIUS_FRACTION * (2 * FOOT_Z);
-    const float strength = SCENE_CONTACT_BLOB_STRENGTH_DEFAULT;
+    const float strength = SCENE_CONTACT_STRENGTH_DEFAULT;
     const contact_blob_t disc = {.u = {BODY_HALF_Z, 0, 0}, .v = {0, 0, BODY_HALF_Z}, .strength = strength};
     printf(",\"shapes\": {\"BLOB\": ");
     print_coverage(target, lens, &disc, 1, work);
