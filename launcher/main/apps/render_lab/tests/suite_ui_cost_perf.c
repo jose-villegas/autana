@@ -1,8 +1,9 @@
 /*
- * On request, board only: what the lab HUD costs a frame over a still scene.
- * Each scenario plays from the same start at a fixed frame step with partial
- * redraw on, at full render size (the scene composes into the framebuffer)
- * and at half (it expands from the half picture), the HUD off then on. Each
+ * On request, board only: what the lab's UI costs a frame over a still
+ * scene. Each pass plays from the held end of Capybara in Sponza at a fixed
+ * frame step with partial redraw on, at full render size (the scene composes
+ * into the framebuffer) and at half (it expands from the half picture): the
+ * HUD off, the HUD on, then the BOOT menu open over the paused scene. Each
  * pass logs its whole-frame time, the bytes the present sent and the panel
  * rows the scene recomposed.
  */
@@ -16,6 +17,7 @@
 #include "esp_log.h"
 #include "gfx/present/gfx_debug.h"
 #include "gfx/present/gfx_mode.h"
+#include "input/input.h"
 #include "lab/lab_scene.h"
 #include "lab/lab_view.h"
 #include "lab/test/lab_test.h"
@@ -58,13 +60,27 @@ start_held_end(void) {
     path.play();
 }
 
-/* One pass from the held end, at `scale`, the HUD on or off. */
+typedef enum { UI_COST_SCENE, UI_COST_HUD, UI_COST_MENU, UI_COST_SHOWN_COUNT } ui_cost_shown_t;
+
+static const char* const shown_names[UI_COST_SHOWN_COUNT] = {"scene", "hud", "menu"};
+
+/* The BOOT press that opens or closes the lab menu, as one frame. */
 static void
-play(fixture_t* f, int32_t scale, bool hud) {
+press_boot(void) {
+    const input_t press = {.boot = {.pressed = true}};
+    (void)lab_test_frame_dt(UI_COST_FRAME_DT_MS, false, &press);
+}
+
+/* One pass from the held end, at `scale`, showing `shown` over the scene. */
+static void
+play(fixture_t* f, int32_t scale, ui_cost_shown_t shown) {
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render_lab, scale), scale));
-    render_lab.show_hud = hud;
+    render_lab.show_hud = shown == UI_COST_HUD;
     start_held_end();
     render_context_forget(render_context_main());
+    if (shown == UI_COST_MENU) {
+        press_boot();
+    }
     for (int i = 0; i < UI_COST_WARMUP; i++) {
         (void)lab_test_frame_dt(UI_COST_FRAME_DT_MS, false, NULL);
     }
@@ -79,9 +95,13 @@ play(fixture_t* f, int32_t scale, bool hud) {
     }
     const int64_t bytes = gfx_get_bytes_sent();
     const int32_t p50 = statsi_percentile(f->frame_us, UI_COST_FRAMES, 50U);
-    ESP_LOGI(TAG, "ui_cost_perf: scale=%ld hud=%d expanded=%d frame_p50_us=%ld bytes_per_frame=%ld rows_per_frame=%ld",
-             (long)scale, hud, gfx_frame_expanded(), (long)p50, (long)(bytes / UI_COST_FRAMES),
+    ESP_LOGI(TAG,
+             "ui_cost_perf: scale=%ld shown=%s expanded=%d frame_p50_us=%ld bytes_per_frame=%ld rows_per_frame=%ld",
+             (long)scale, shown_names[shown], gfx_frame_expanded(), (long)p50, (long)(bytes / UI_COST_FRAMES),
              (long)(rows / UI_COST_FRAMES));
+    if (shown == UI_COST_MENU) {
+        press_boot();
+    }
 }
 
 static void
@@ -93,8 +113,9 @@ test_hud_cost_over_a_still_scene(void) {
     suite_set_test_cleanup(release_fixture);
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, partial_redraw), 1));
     for (size_t s = 0; s < sizeof scales / sizeof scales[0]; s++) {
-        play(active, scales[s], false);
-        play(active, scales[s], true);
+        for (int shown = 0; shown < UI_COST_SHOWN_COUNT; shown++) {
+            play(active, scales[s], (ui_cost_shown_t)shown);
+        }
     }
     release_fixture();
     suite_clear_test_cleanup();
