@@ -33,9 +33,8 @@ bool gfx_set_clear_on_send(bool on, gfx_color_t colour);
 const gfx_target_t* gfx_present_target(void);
 /* True while a band or an overlay replay is drawn; draw marks nothing dirty then. */
 bool gfx_present_in_band(void);
-/* Save and restore the clip verbatim, including empty boxes. Restore does not
- * clamp; callers must supply a saved clip or a screen-intersected box. */
-recti_t gfx_clip_save(void);
+/* Restore a clip verbatim, including an empty box (gfx_clip() saves it). It
+ * does not clamp; callers supply a saved clip or a screen-intersected box. */
 void gfx_clip_restore(recti_t clip);
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST

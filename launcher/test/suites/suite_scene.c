@@ -4540,7 +4540,7 @@ build_expanded_ui(ui_text_style_t style) {
 
 static void
 clip_overlay(int row0, int row1) {
-    const recti_t actual = gfx_clip_save();
+    const recti_t actual = gfx_clip();
     const recti_t expected = GFX_SCREEN_RECT;
     TEST_ASSERT_EQUAL_MEMORY(&expected, &actual, sizeof actual);
     draw_set_clip(0, row0, GFX_WIDTH, row1 - row0);
@@ -4557,7 +4557,7 @@ test_expanded_overlay_resets_and_restores_clip(void) {
     gfx_set_frame_overlay(clip_overlay);
     for (int y = 0; y < GFX_HEIGHT; y++) {
         gfx_read_panel_row(y, fx.pixels + (size_t)y * GFX_WIDTH);
-        const recti_t actual = gfx_clip_save();
+        const recti_t actual = gfx_clip();
         TEST_ASSERT_EQUAL_MEMORY(&narrow, &actual, sizeof actual);
         for (int x = 0; x < GFX_WIDTH; x++) {
             TEST_ASSERT_EQUAL_HEX16(UINT16_MAX, fx.pixels[y * GFX_WIDTH + x]);
@@ -4566,7 +4566,6 @@ test_expanded_overlay_resets_and_restores_clip(void) {
     gfx_set_frame_overlay(NULL);
 }
 
-/* An overlay rect across the box's left edge, in the strip both expands cover. */
 /* A box inside one strip with even edges, and a half-picture pattern step. */
 #define EXPAND_BOX_X        100
 #define EXPAND_BOX_Y        (GFX_DIRTY_STRIP_HEIGHT + 6)
@@ -4574,6 +4573,7 @@ test_expanded_overlay_resets_and_restores_clip(void) {
 #define EXPAND_BOX_H        24
 #define EXPAND_PATTERN_STEP 37U
 
+/* An overlay rect across the box's left edge, in the strip both expands cover. */
 static void
 box_edge_overlay(int row0, int row1) {
     draw_rect(EXPAND_BOX_X - (EXPAND_BOX_W / 2), row0, EXPAND_BOX_W, row1 - row0, UINT16_MAX);

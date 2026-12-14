@@ -66,7 +66,7 @@ gfx_band_end_for_test(void) {
 
 void
 replay_overlay(gfx_band_overlay_fn overlay, const gfx_target_t* target, int y0, int y1, recti_t clip) {
-    const recti_t saved_clip = gfx_clip_save();
+    const recti_t saved_clip = gfx_clip();
     gfx_target_window(&strip_target.target, target, y0, y1);
     band_render_active = true;
     gfx_fb_guard_set_available(true);
@@ -102,7 +102,7 @@ gfx_present_in_band(void) {
 }
 
 recti_t
-gfx_clip_save(void) {
+gfx_clip(void) {
     return clip;
 }
 
@@ -652,6 +652,7 @@ gfx_band_run(gfx_band_draw_fn draw, gfx_band_overlay_fn overlay) {
         gfx_color_t* const target = gfx_band_buffer();
         draw(row0, row1, target);
         if (overlay != NULL) {
+            gfx_clip_restore(GFX_SCREEN_RECT); /* the overlay's bound is its rows, not the draw's last clip */
             overlay(row0, row1);
         }
         gfx_band_submit();

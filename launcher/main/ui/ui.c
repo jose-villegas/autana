@@ -779,6 +779,7 @@ typedef struct {
     uint64_t glyph_key; /* a monospace text: all but its characters; 0 for anything else */
     uint16_t text_at;   /* a monospace text: where its characters sit in the kept text */
     uint16_t text_len;  /* UI_BAND_TEXT_UNKEPT once the kept text ran out of room */
+    bool state;         /* a clip or a reset: changes how what follows draws */
 } ui_band_shown_t;
 
 /* The kept characters of a frame's monospace texts; past it, a changed text marks its whole rect. */
@@ -959,7 +960,7 @@ glyph_key(const ui_band_entry_t* e) {
 /* Entry `e` as next frame compares it, its characters kept in `text` from *used. */
 static ui_band_shown_t
 shown_of(const ui_band_entry_t* e, char* text, int* used) {
-    ui_band_shown_t shown = {.rect = e->rect, .hash = hash_entry(e), .glyph_key = glyph_key(e)};
+    ui_band_shown_t shown = {.rect = e->rect, .hash = hash_entry(e), .glyph_key = glyph_key(e), .state = e->always};
     if (shown.glyph_key != 0) {
         const int len = (int)strlen(e->cmd->text.str);
         shown.text_len = UI_BAND_TEXT_UNKEPT;
@@ -1037,9 +1038,11 @@ mark_changed_ui_entries(void) {
         int i = 0; /* last frame's entry */
         int j = 0; /* this frame's */
         while (i < ui_band_shown_count && j < ui_band_bin_count) {
-            if (j + 1 < ui_band_bin_count && !shown_same(&now[j], &was[i]) && shown_same(&now[j + 1], &was[i])) {
+            /* Only an entry with no state is stepped over: a clip changes what follows. */
+            if (j + 1 < ui_band_bin_count && !now[j].state && !shown_same(&now[j], &was[i])
+                && shown_same(&now[j + 1], &was[i])) {
                 mark_rect(now[j++].rect); /* inserted before was[i] */
-            } else if (i + 1 < ui_band_shown_count && !shown_same(&now[j], &was[i])
+            } else if (i + 1 < ui_band_shown_count && !was[i].state && !shown_same(&now[j], &was[i])
                        && shown_same(&now[j], &was[i + 1])) {
                 mark_rect(was[i++].rect); /* removed before now[j] */
             } else {
@@ -1062,7 +1065,8 @@ mark_changed_ui_entries(void) {
 
 void
 ui_clear_band_overlay(void) {
-    /* The last frame bound no UI: what the one before drew has gone. */
+    /* The last frame bound no UI: what the one before drew has gone. Seen here,
+     * a UI that stops drawing clears one frame after its last. */
     if (!ui_band_active && ui_band_shown_valid) {
         for (int i = 0; i < ui_band_shown_count; i++) {
             mark_rect(ui_band_shown[ui_band_shown_side][i].rect);
@@ -1205,9 +1209,7 @@ ui_replay_band(int row0, int row1) {
         replay_full_band();
     } else {
         /* The clip the replay starts with bounds it: the box an expanded frame sends. */
-        gfx_surface_t surface;
-        const recti_t rows = {0, row0, GFX_WIDTH, row1 - row0};
-        replay_binned_band(gfx_draw_begin(&surface) ? recti_intersect(surface.clip, rows) : rows);
+        replay_binned_band(recti_intersect(gfx_clip(), (recti_t){0, row0, GFX_WIDTH, row1 - row0}));
     }
 
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
