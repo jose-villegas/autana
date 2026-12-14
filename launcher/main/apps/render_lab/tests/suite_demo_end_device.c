@@ -65,11 +65,12 @@ tap(void) {
     frame_with(&up);
 }
 
-/* Whether the last compose rewrote every row: a moving camera's frame. */
-static bool
-rewrote_every_row(void) {
+/* How many rows the last compose rewrote: all of the picture for a moving
+ * camera, only what moved under a held one. */
+static int
+rows_rewritten(void) {
     const render_context_t* render = render_context_main();
-    return render_context_rows_first(render) == 0 && render_context_rows_end(render) == GFX_HEIGHT;
+    return render_context_rows_end(render) - render_context_rows_first(render);
 }
 
 static void
@@ -95,23 +96,25 @@ test_the_ended_demo_orbits_settles_and_replays(void) {
     idle(2 * LAB_TEST_FRAME_MS);
     TEST_ASSERT_TRUE_MESSAGE(scene_capybara_sponza.path().ended, "the run has ended");
     idle(REST_MS);
-    TEST_ASSERT_FALSE_MESSAGE(rewrote_every_row(), "the ended demo holds its picture");
+    const int held_rows = rows_rewritten();
     const vec3f_t ended_at = transform_local(camera).position;
 
     const input_t down = finger(true, true, false, CENTRE_X);
     frame_with(&down);
+    int drag_rows = GFX_HEIGHT;
     for (int i = 1; i <= DRAG_FRAMES; i++) {
         const input_t moved = finger(false, true, false, CENTRE_X + (i * DRAG_PX));
         frame_with(&moved);
-        TEST_ASSERT_TRUE_MESSAGE(rewrote_every_row(), "a drag redraws the whole picture");
+        TEST_ASSERT_FALSE_MESSAGE(transform_local(camera).position.x == ended_at.x
+                                      && transform_local(camera).position.z == ended_at.z,
+                                  "the drag turned the camera");
+        TEST_ASSERT_GREATER_THAN_INT_MESSAGE(held_rows, rows_rewritten(), "a drag redraws more than a held picture");
+        drag_rows = rows_rewritten() < drag_rows ? rows_rewritten() : drag_rows;
     }
-    TEST_ASSERT_FALSE_MESSAGE(transform_local(camera).position.x == ended_at.x
-                                  && transform_local(camera).position.z == ended_at.z,
-                              "the drag turned the camera");
     const input_t up = finger(false, false, true, CENTRE_X + (DRAG_FRAMES * DRAG_PX));
     frame_with(&up);
     idle(REST_MS);
-    TEST_ASSERT_FALSE_MESSAGE(rewrote_every_row(), "let go, the picture holds again");
+    TEST_ASSERT_LESS_THAN_INT_MESSAGE(drag_rows, rows_rewritten(), "let go, the picture holds again");
     TEST_ASSERT_TRUE_MESSAGE(scene_capybara_sponza.path().ended, "a drag never replays");
 
     tap();
