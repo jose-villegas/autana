@@ -97,10 +97,10 @@ class HelpLayoutTests(unittest.TestCase):
             if key in autana.HIDDEN_GROUPS:
                 continue
             for command in commands:
-                synopsis, text = command.brief
+                arguments, text = command.brief
                 with self.subTest(command=command.name):
-                    self.assertEqual(bare.count(f" {synopsis} {text}"), 1)
-                    self.assertTrue(synopsis.split()[0] == command.name, synopsis)
+                    entry = f"{command.name} {arguments}".rstrip()
+                    self.assertEqual(bare.count(f" {entry} {text}"), 1)
 
     def test_a_help_flag_after_the_double_dash_belongs_to_the_command(self):
         self.assertEqual(run_main(["lock", "run", "--", "x", "-h"])[0], "help ran a command")
