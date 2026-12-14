@@ -1,7 +1,8 @@
 /*
- * On request, board only: what the lab's UI costs a frame over a still
- * scene. Each pass plays from the held end of Capybara in Sponza at a fixed
- * frame step with partial redraw on, at full render size (the scene composes
+ * On request, board only: what the lab's UI costs a frame over a scene held
+ * still and one moving. Each pass plays Capybara in Sponza, from the held end
+ * of its run or from its start, at a fixed frame step with partial redraw
+ * on, at full render size (the scene composes
  * into the framebuffer) and at half (it expands from the half picture): the
  * HUD off, the HUD on, then the BOOT menu open over the paused scene. Each
  * pass logs its whole-frame time, the bytes the present sent and the panel
@@ -51,12 +52,20 @@ release_fixture(void) {
     active = NULL;
 }
 
-/* Capybara in Sponza at the end of its run: the camera held while the runners idle. */
+/* Where a pass starts: the end of the run, the camera held while the runners
+ * idle, or its start, the camera following the runners. */
+typedef struct {
+    const char* name;
+    bool held;
+} ui_cost_start_t;
+
+static const ui_cost_start_t starts[] = {{"held", true}, {"moving", false}};
+
 static void
-start_held_end(void) {
+start_run(const ui_cost_start_t* start) {
     const lab_path_t path = scene_capybara_sponza.path();
     TEST_ASSERT_GREATER_THAN_UINT32(0, path.duration_ms);
-    TEST_ASSERT_TRUE(path.seek(path.duration_ms));
+    TEST_ASSERT_TRUE(path.seek(start->held ? path.duration_ms : 0));
     path.play();
 }
 
@@ -71,12 +80,12 @@ press_boot(void) {
     (void)lab_test_frame_dt(UI_COST_FRAME_DT_MS, false, &press);
 }
 
-/* One pass from the held end, at `scale`, showing `shown` over the scene. */
+/* One pass from `start`, at `scale`, showing `shown` over the scene. */
 static void
-play(fixture_t* f, int32_t scale, ui_cost_shown_t shown) {
+play(fixture_t* f, const ui_cost_start_t* start, int32_t scale, ui_cost_shown_t shown) {
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render_lab, scale), scale));
     render_lab.show_hud = shown == UI_COST_HUD;
-    start_held_end();
+    start_run(start);
     render_context_forget(render_context_main());
     if (shown == UI_COST_MENU) {
         press_boot();
@@ -95,26 +104,29 @@ play(fixture_t* f, int32_t scale, ui_cost_shown_t shown) {
     }
     const int64_t bytes = gfx_get_bytes_sent();
     const int32_t p50 = statsi_percentile(f->frame_us, UI_COST_FRAMES, 50U);
-    ESP_LOGI(TAG,
-             "ui_cost_perf: scale=%ld shown=%s expanded=%d frame_p50_us=%ld bytes_per_frame=%ld rows_per_frame=%ld",
-             (long)scale, shown_names[shown], gfx_frame_expanded(), (long)p50, (long)(bytes / UI_COST_FRAMES),
-             (long)(rows / UI_COST_FRAMES));
+    ESP_LOGI(
+        TAG,
+        "ui_cost_perf: start=%s scale=%ld shown=%s expanded=%d frame_p50_us=%ld bytes_per_frame=%ld rows_per_frame=%ld",
+        start->name, (long)scale, shown_names[shown], gfx_frame_expanded(), (long)p50, (long)(bytes / UI_COST_FRAMES),
+        (long)(rows / UI_COST_FRAMES));
     if (shown == UI_COST_MENU) {
         press_boot();
     }
 }
 
 static void
-test_hud_cost_over_a_still_scene(void) {
+test_ui_cost_over_a_held_and_a_moving_scene(void) {
     active = memory_alloc(sizeof *active, MEMORY_APP);
     TEST_ASSERT_NOT_NULL(active);
     *active = (fixture_t){0};
     lab_test_enter(&active->saved, &render_lab, scene_capybara_sponza.key);
     suite_set_test_cleanup(release_fixture);
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, partial_redraw), 1));
-    for (size_t s = 0; s < sizeof scales / sizeof scales[0]; s++) {
-        for (int shown = 0; shown < UI_COST_SHOWN_COUNT; shown++) {
-            play(active, scales[s], (ui_cost_shown_t)shown);
+    for (size_t k = 0; k < sizeof starts / sizeof starts[0]; k++) {
+        for (size_t s = 0; s < sizeof scales / sizeof scales[0]; s++) {
+            for (int shown = 0; shown < UI_COST_SHOWN_COUNT; shown++) {
+                play(active, &starts[k], scales[s], (ui_cost_shown_t)shown);
+            }
         }
     }
     release_fixture();
@@ -125,7 +137,7 @@ test_hud_cost_over_a_still_scene(void) {
 #ifdef DEVICE_BUILD
 void
 run_ui_cost_perf_suite(void) {
-    RUN_TEST(test_hud_cost_over_a_still_scene);
+    RUN_TEST(test_ui_cost_over_a_held_and_a_moving_scene);
 }
 #endif
 
