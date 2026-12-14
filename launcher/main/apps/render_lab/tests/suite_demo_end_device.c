@@ -1,7 +1,8 @@
-/* Device suite: the capybara-in-Sponza demo once its run has ended. A drag
- * turns the camera and the picture redraws whole; let go, the camera comes
- * to rest and partial redraw holds the picture again; a double tap runs the
- * demo again from its start. */
+/* Device suite: the capybara-in-Sponza demo once its run has ended. The
+ * held picture settles (render/settle refines its quiet tiles); a drag turns
+ * the camera and nothing settles while it moves; let go, the camera comes to
+ * rest and the picture settles again; a double tap runs the demo again from
+ * its start. */
 #include "suites.h"
 
 #ifdef DEVICE_BUILD
@@ -65,12 +66,21 @@ tap(void) {
     frame_with(&up);
 }
 
-/* How many rows the last compose rewrote: all of the picture for a moving
- * camera, only what moved under a held one. */
+/* Whether the last frame refined settle tiles: only a held camera's does. */
+static bool
+settled(void) {
+    return render_context_frame(render_context_main()).settled_rows > 0;
+}
+
+/* Frames for `ms` with no finger; how many of them settled. */
 static int
-rows_rewritten(void) {
-    const render_context_t* render = render_context_main();
-    return render_context_rows_end(render) - render_context_rows_first(render);
+idle_settling(uint32_t ms) {
+    int settling = 0;
+    for (uint32_t t = 0; t < ms; t += LAB_TEST_FRAME_MS) {
+        frame_with(NULL);
+        settling += settled();
+    }
+    return settling;
 }
 
 static void
@@ -95,26 +105,22 @@ test_the_ended_demo_orbits_settles_and_replays(void) {
     path.play();
     idle(2 * LAB_TEST_FRAME_MS);
     TEST_ASSERT_TRUE_MESSAGE(scene_capybara_sponza.path().ended, "the run has ended");
-    idle(REST_MS);
-    const int held_rows = rows_rewritten();
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, idle_settling(REST_MS), "the ended demo settles");
     const vec3f_t ended_at = transform_local(camera).position;
 
     const input_t down = finger(true, true, false, CENTRE_X);
     frame_with(&down);
-    int drag_rows = GFX_HEIGHT;
     for (int i = 1; i <= DRAG_FRAMES; i++) {
         const input_t moved = finger(false, true, false, CENTRE_X + (i * DRAG_PX));
         frame_with(&moved);
         TEST_ASSERT_FALSE_MESSAGE(transform_local(camera).position.x == ended_at.x
                                       && transform_local(camera).position.z == ended_at.z,
                                   "the drag turned the camera");
-        TEST_ASSERT_GREATER_THAN_INT_MESSAGE(held_rows, rows_rewritten(), "a drag redraws more than a held picture");
-        drag_rows = rows_rewritten() < drag_rows ? rows_rewritten() : drag_rows;
+        TEST_ASSERT_FALSE_MESSAGE(settled(), "nothing settles while the drag moves the camera");
     }
     const input_t up = finger(false, false, true, CENTRE_X + (DRAG_FRAMES * DRAG_PX));
     frame_with(&up);
-    idle(REST_MS);
-    TEST_ASSERT_LESS_THAN_INT_MESSAGE(drag_rows, rows_rewritten(), "let go, the picture holds again");
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, idle_settling(REST_MS), "let go, the picture settles again");
     TEST_ASSERT_TRUE_MESSAGE(scene_capybara_sponza.path().ended, "a drag never replays");
 
     tap();
