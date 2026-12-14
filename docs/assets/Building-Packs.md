@@ -48,7 +48,8 @@ entry.
 | `build_pack.py -o DIR [--image FILE]` | writes `DIR/<pack>.apak` for each root in `launcher/main` and its selected demo folders, and with `--image` the partition image |
 | `build_pack.py --pack-of ID` | prints the pack that holds mesh `ID` |
 | `build_pack.py --formats` | prints, as JSON, every versioned entry format the packs are written in and its version, each read from its reader's header by the writer's `read_version`; a tool reading packs holds a checkout's against its own. An unversioned format (LMSH) is not covered |
-| `build_pack.py [--bake-cache DIR] [--offline]` | takes every mesh from the bake cache by `launcher/bakes.lock` |
+| `build_pack.py [--bake-cache DIR] [--offline]` | takes every mesh from the bake cache by `launcher/bakes.lock`, for a scene in this checkout or another |
+| `build_pack.py --export ARCHIVE` | writes the files the tools read as one `.zip` or `.tar.gz`, which runs unpacked with no git |
 | `build_pack.py --skip-unlocked FILE` | leaves out each pack whose bakes only lack their lock rows and names it in FILE; any other missing bake still fails |
 | `bake/bake.py list\|check\|fetch` | the bakes the packs need, each keyed on what makes it, and the lock of their bytes |
 | `bake/bake.py bake` then `lock --from-run N` | makes the bakes the lock lacks into the cache; locks the ones a CI run made |
@@ -64,7 +65,15 @@ entry, `launcher/tools/anim/tracks_asset.py` of the clip entry,
 `sound.c` are the respective readers.
 
 Meshes and sounds are bake products, fetched by their lock rows; a clip
-or image entry is baked from its source when the packs are built. Packs are never
+or image entry is baked from its source when the packs are built. A bake's key
+reads its sources by content, so the lock serves a scene in another autana
+checkout too. A source that differs from this checkout's has no row and fails,
+named with its bake.
+
+An application that reads packs can carry the tools that write its formats.
+`--export` writes the files they read: launcher/tools, the C and settings of
+launcher/main and launcher/packages, and the Python of scripts/lib. Beside
+them it adds the git index the bake keys read, and tomlkit at its pin. Packs are never
 committed: the firmware build, the host tests and
 the render scripts each write the tree they are in, so there is no second copy
 to keep in step.
