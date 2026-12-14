@@ -72,6 +72,15 @@ shell_systems_app_exit(void) {
     }
 }
 
+void
+shell_systems_invalidate(void) {
+    for (const shell_system_t* system = systems_head; system != NULL; system = system->next) {
+        if (system->invalidate != NULL) {
+            system->invalidate();
+        }
+    }
+}
+
 bool
 shell_systems_overlap_present(void) {
     for (const shell_system_t* system = systems_head; system != NULL; system = system->next) {

@@ -263,6 +263,8 @@ bool render_context_compose(render_context_t* context, uint16_t* destination, ui
  * raster's own picture into `destination` at its full size (not a half or
  * generated picture). */
 bool render_context_compose_again(render_context_t* context, uint16_t* destination, recti_t area);
+/* Whether render_context_compose_again() can write into `destination`. */
+bool render_context_can_compose_again(const render_context_t* context, const uint16_t* destination);
 
 render_context_frame_t render_context_frame(const render_context_t* context);
 

@@ -967,8 +967,13 @@ render_context_compose(render_context_t* c, uint16_t* destination, uint16_t* hal
 }
 
 bool
+render_context_can_compose_again(const render_context_t* c, const uint16_t* destination) {
+    return destination != NULL && destination == c->composed_again;
+}
+
+bool
 render_context_compose_again(render_context_t* c, uint16_t* destination, recti_t area) {
-    if (destination == NULL || destination != c->composed_again) {
+    if (!render_context_can_compose_again(c, destination)) {
         return false;
     }
     raster_upscale_again(&c->raster, destination, area);
