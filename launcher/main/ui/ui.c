@@ -54,6 +54,8 @@
 #include "ui/ui_internal.h"
 
 static uint32_t ui_band_fallbacks;
+/* The kept band history (mark_changed_ui_entries()) holds the last frame. */
+static bool ui_band_shown_valid;
 
 #if CONFIG_LAUNCHER_DEVELOPMENT
 static const char* TAG = "ui";
@@ -649,6 +651,7 @@ ui_end(uint32_t background_rgb) {
     const bool drew = repaint_marked_canvases(n, repaint, background_rgb, NULL);
 
     ui_invalidated = false;
+    ui_band_shown_valid = false; /* this frame's UI went to the framebuffer */
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
     if (began_us != 0) {
         report_band_stats(0, timing_now_us() - began_us);
@@ -720,6 +723,7 @@ ui_end_over(ui_backdrop_fn paint_backdrop, const ui_fresh_t* fresh) {
     const bool drew = repaint_marked_canvases(n, repaint, UI_NO_BACKGROUND, changed ? NULL : &area);
 
     ui_invalidated = false;
+    ui_band_shown_valid = false; /* this frame's UI went to the framebuffer */
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
     if (began_us != 0) {
         report_band_stats(0, timing_now_us() - began_us);
@@ -792,7 +796,6 @@ static ui_band_shown_t* ui_band_shown[UI_BAND_SIDES];
 static char* ui_band_shown_text[UI_BAND_SIDES];
 static int ui_band_shown_count;
 static int ui_band_shown_side;
-static bool ui_band_shown_valid; /* the side last drawn holds the last band frame */
 
 void
 ui_band_init(void) {
@@ -804,6 +807,17 @@ ui_band_init(void) {
             ui_band_shown_text[side] = memory_alloc(UI_BAND_TEXT_MAX, MEMORY_PSRAM);
         }
     }
+}
+
+/* Whether the kept history could be allocated. */
+static bool
+ui_band_shown_ready(void) {
+    for (int side = 0; side < UI_BAND_SIDES; side++) {
+        if (ui_band_shown[side] == NULL || ui_band_shown_text[side] == NULL) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static int ui_band_bin_count;
@@ -827,14 +841,14 @@ ui_queue_band_overlay_rect(int x, int y, int w, int h, uint32_t rgb) {
     }
 }
 
-/* The physical rect characters [first, first + count) of text `cmd` touch,
+/* The physical rect characters [first, first + count) of text `cmd` touch (count -1: the rest),
  * after the transform, with the passes of an opaque text's style. */
 static mu_Rect
 text_span(const mu_Command* cmd, int first, int count) {
     const affine2x_t t = ui_effective_transform();
     const ui_font_scaled_t fs = ui_resolve_font_scaled(cmd->text.font);
     const int before = draw_font_text_width(fs.font, cmd->text.str, first, fs.scale);
-    const int tw = draw_font_text_width(fs.font, cmd->text.str + first, count, fs.scale);
+    const int tw = draw_font_text_width(fs.font, cmd->text.str + first, count, fs.scale); /* count -1: to the end */
     const int th = draw_font_height(fs.font, fs.scale);
     const mu_Rect box = ui_transform_mu_rect(t, (mu_Rect){cmd->text.pos.x + before, cmd->text.pos.y, tw, th});
     int x0 = box.x;
@@ -867,7 +881,7 @@ command_rect(const mu_Command* cmd, mu_Rect* out) {
         case UI_COMMAND_SWATCHES: *out = ui_transform_mu_rect(t, ((const ui_swatch_command_t*)cmd)->rect); return true;
         case UI_COMMAND_SPRITE: *out = ui_transform_mu_rect(t, ((const ui_sprite_command_t*)cmd)->rect); return true;
         case MU_COMMAND_ICON: *out = ui_transform_mu_rect(t, cmd->icon.rect); return true;
-        case MU_COMMAND_TEXT: *out = text_span(cmd, 0, (int)strlen(cmd->text.str)); return true;
+        case MU_COMMAND_TEXT: *out = text_span(cmd, 0, -1); return true;
         default: return false;
     }
 }
@@ -966,12 +980,18 @@ mark_rect(recti_t r) {
     }
 }
 
+/* Whether two kept entries draw the same pixels at the same place. */
+static bool
+shown_same(const ui_band_shown_t* a, const ui_band_shown_t* b) {
+    return a->hash == b->hash && recti_equals(a->rect, b->rect);
+}
+
 /* Entry `now` drew `was`'s place last frame: marks the pixels that may differ.
  * A monospace text that changed only characters marks only their glyphs. */
 static void
 mark_entry_change(const ui_band_entry_t* now, const ui_band_shown_t* now_shown, const ui_band_shown_t* was,
                   const char* was_text) {
-    if (now_shown->hash == was->hash && recti_equals(now_shown->rect, was->rect)) {
+    if (shown_same(now_shown, was)) {
         return;
     }
     if (now_shown->glyph_key != 0 && now_shown->glyph_key == was->glyph_key && was->text_len != UI_BAND_TEXT_UNKEPT
@@ -987,12 +1007,11 @@ mark_entry_change(const ui_band_entry_t* now, const ui_band_shown_t* now_shown, 
     mark_rect(now_shown->rect);
 }
 
-/* The UI's own half of the dirty decision in band mode and in an expanded
- * frame, whose picture may leave most rows clean: entry i of this frame
- * against entry i of the last, each change marked at the entry's own rect
- * (gfx_mark_dirty(), gfx_present.c). Pixels outside every marked rect come
- * from the same entries painted in the same order. With no last frame to
- * compare against, or a bin that overflowed, every band is marked whole. */
+/* The UI's half of the dirty decision in band mode and in an expanded frame:
+ * this frame's entries against the last's in stream order, each change
+ * marked at its own rect. One entry inserted or removed is seen one ahead and
+ * marks only itself. With no last frame, or an overflowed bin, every band is
+ * marked whole. */
 static void
 mark_changed_ui_entries(void) {
     const gfx_mode_t* const mode = gfx_mode_current();
@@ -1001,13 +1020,13 @@ mark_changed_ui_entries(void) {
         return;
     }
     const int side = ui_band_shown_side;
-    const ui_band_shown_t* const was = ui_band_shown[side];
-    ui_band_shown_t* const now = ui_band_shown[!side];
-    if (ui_band_overflow != 0 || now == NULL || ui_band_shown_text[!side] == NULL) {
+    if (ui_band_overflow != 0 || !ui_band_shown_ready()) {
         gfx_mark_dirty(0, 0, mode->width, mode->height);
         ui_band_shown_valid = false;
         return;
     }
+    const ui_band_shown_t* const was = ui_band_shown[side];
+    ui_band_shown_t* const now = ui_band_shown[!side];
     int used = 0;
     for (int i = 0; i < ui_band_bin_count; i++) {
         now[i] = shown_of(&ui_band_bin[i], ui_band_shown_text[!side], &used);
@@ -1015,14 +1034,25 @@ mark_changed_ui_entries(void) {
     if (!ui_band_shown_valid) {
         gfx_mark_dirty(0, 0, mode->width, mode->height);
     } else {
-        for (int i = 0; i < mathi_max(ui_band_bin_count, ui_band_shown_count); i++) {
-            if (i >= ui_band_bin_count) {
-                mark_rect(was[i].rect);
-            } else if (i >= ui_band_shown_count) {
-                mark_rect(now[i].rect);
+        int i = 0; /* last frame's entry */
+        int j = 0; /* this frame's */
+        while (i < ui_band_shown_count && j < ui_band_bin_count) {
+            if (j + 1 < ui_band_bin_count && !shown_same(&now[j], &was[i]) && shown_same(&now[j + 1], &was[i])) {
+                mark_rect(now[j++].rect); /* inserted before was[i] */
+            } else if (i + 1 < ui_band_shown_count && !shown_same(&now[j], &was[i])
+                       && shown_same(&now[j], &was[i + 1])) {
+                mark_rect(was[i++].rect); /* removed before now[j] */
             } else {
-                mark_entry_change(&ui_band_bin[i], &now[i], &was[i], ui_band_shown_text[side]);
+                mark_entry_change(&ui_band_bin[j], &now[j], &was[i], ui_band_shown_text[side]);
+                i++;
+                j++;
             }
+        }
+        for (; i < ui_band_shown_count; i++) {
+            mark_rect(was[i].rect);
+        }
+        for (; j < ui_band_bin_count; j++) {
+            mark_rect(now[j].rect);
         }
     }
     ui_band_shown_side = !side;
@@ -1032,6 +1062,13 @@ mark_changed_ui_entries(void) {
 
 void
 ui_clear_band_overlay(void) {
+    /* The last frame bound no UI: what the one before drew has gone. */
+    if (!ui_band_active && ui_band_shown_valid) {
+        for (int i = 0; i < ui_band_shown_count; i++) {
+            mark_rect(ui_band_shown[ui_band_shown_side][i].rect);
+        }
+        ui_band_shown_count = 0;
+    }
     ui_band_bin_count = 0;
     extra_rect_count = 0;
     ui_band_active = false;
@@ -1066,7 +1103,10 @@ ui_end_for_bands(uint32_t background_rgb) {
             ui_band_entry_t entry = {.kind = UI_BAND_ENTRY_COMMAND, .cmd = cmd};
             mu_Rect rect = {0};
             entry.always = !command_rect(cmd, &rect);
-            entry.rect = cmd->type == MU_COMMAND_CLIP ? command_clip(cmd) : ui_recti_from_mu(rect);
+            /* A clip changes what follows inside it; a command of no known extent, anything. */
+            entry.rect = !entry.always                  ? ui_recti_from_mu(rect)
+                         : cmd->type == MU_COMMAND_CLIP ? command_clip(cmd)
+                                                        : GFX_SCREEN_RECT;
             (void)bin_entry(&entry);
         }
 
@@ -1115,19 +1155,27 @@ replay_full_band(void) {
     }
 }
 
+/* Replays the entries touching `area` (rows [row0, row1), or the box the
+ * replay was clipped to), every clip they set kept inside it. */
 static void
-replay_binned_band(int row0, int row1) {
+replay_binned_band(recti_t area) {
     for (int i = 0; i < ui_band_bin_count; i++) {
         const ui_band_entry_t* e = &ui_band_bin[i];
-        if (!e->always && !(e->rect.y < row1 && recti_bottom(e->rect) > row0)) {
+        if (!e->always && recti_is_empty(recti_intersect(e->rect, area))) {
             continue;
         }
         switch (e->kind) {
-            case UI_BAND_ENTRY_COMMAND: draw_command(e->cmd); break;
+            case UI_BAND_ENTRY_COMMAND:
+                if (e->cmd->type == MU_COMMAND_CLIP) {
+                    gfx_set_clip(recti_intersect(e->rect, area));
+                } else {
+                    draw_command(e->cmd);
+                }
+                break;
             case UI_BAND_ENTRY_FILL_RECT:
                 draw_rect(e->fill.x, e->fill.y, e->fill.w, e->fill.h, mu_color_to_gfx(e->color));
                 break;
-            case UI_BAND_ENTRY_CLIP_RESET: draw_clear_clip();
+            case UI_BAND_ENTRY_CLIP_RESET: gfx_set_clip(area);
 #ifndef ESP_PLATFORM
                 if (ui_canvas_painted_for_test != NULL) {
                     for (int root = 0; root < ui_ctx.root_list.idx; root++) {
@@ -1156,7 +1204,10 @@ ui_replay_band(int row0, int row1) {
         ui_band_fallbacks++;
         replay_full_band();
     } else {
-        replay_binned_band(row0, row1);
+        /* The clip the replay starts with bounds it: the box an expanded frame sends. */
+        gfx_surface_t surface;
+        const recti_t rows = {0, row0, GFX_WIDTH, row1 - row0};
+        replay_binned_band(gfx_draw_begin(&surface) ? recti_intersect(surface.clip, rows) : rows);
     }
 
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT

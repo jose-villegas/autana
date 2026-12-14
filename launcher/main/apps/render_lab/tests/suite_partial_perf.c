@@ -9,9 +9,10 @@
  * rows recomposed; every frame's composed picture is checksummed, and the
  * partial pass must match the full one frame for frame.
  *
- * A second test prices the lab HUD over a held scene: Capybara in Sponza at
- * its held end, paused (nothing of the scene changes) and idling, HUD off
- * then on, partial redraw on. Frames step by their own wall time, as the
+ * A second test prices the lab HUD: over Capybara in Sponza at its held end,
+ * paused (nothing of the scene changes) and idling, and over the Sponza
+ * flythrough, whose camera moves every frame; HUD off then on, partial
+ * redraw on. Frames step by their own wall time, as the
  * shell's do, so the fps label changes as it does on the panel. Each pass
  * logs, per frame, the bytes and panel windows the present sent and its
  * send time.
@@ -200,16 +201,22 @@ play_hud(const char* scenario, bool hud) {
              (long)(send_us / PARTIAL_FRAMES));
 }
 
-/* The HUD's own present cost over a held scene, paused and idling. */
+/* Enters render_lab on `scene` with partial redraw on. */
 static void
-test_hud_present_cost(void) {
+enter_hud_scene(const lab_scene_t* scene) {
     active = memory_alloc(sizeof *active, MEMORY_APP);
     TEST_ASSERT_NOT_NULL(active);
     *active = (fixture_t){0};
-    lab_test_enter(&active->saved, &render_lab, scene_capybara_sponza.key);
+    lab_test_enter(&active->saved, &render_lab, scene->key);
     suite_set_test_cleanup(release_fixture);
     test_hold_quarter(0);
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, partial_redraw), 1));
+}
+
+/* The HUD's own present cost over a held scene, paused and idling, and over a moving camera. */
+static void
+test_hud_present_cost(void) {
+    enter_hud_scene(&scene_capybara_sponza);
     start_held_end();
     play_hud("idle", false);
     play_hud("idle", true);
@@ -217,6 +224,14 @@ test_hud_present_cost(void) {
     play_hud("paused", false);
     play_hud("paused", true);
     scene_set_paused(false);
+    release_fixture();
+    suite_clear_test_cleanup();
+
+    enter_hud_scene(&scene_sponza);
+    start_flythrough();
+    play_hud("moving", false);
+    start_flythrough();
+    play_hud("moving", true);
     release_fixture();
     suite_clear_test_cleanup();
 }

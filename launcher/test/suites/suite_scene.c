@@ -4566,6 +4566,45 @@ test_expanded_overlay_resets_and_restores_clip(void) {
     gfx_set_frame_overlay(NULL);
 }
 
+/* An overlay rect across the box's left edge, in the strip both expands cover. */
+/* A box inside one strip with even edges, and a half-picture pattern step. */
+#define EXPAND_BOX_X        100
+#define EXPAND_BOX_Y        (GFX_DIRTY_STRIP_HEIGHT + 6)
+#define EXPAND_BOX_W        40
+#define EXPAND_BOX_H        24
+#define EXPAND_PATTERN_STEP 37U
+
+static void
+box_edge_overlay(int row0, int row1) {
+    draw_rect(EXPAND_BOX_X - (EXPAND_BOX_W / 2), row0, EXPAND_BOX_W, row1 - row0, UINT16_MAX);
+}
+
+/* A box expanded alone, nearest and blended, overlay and all, is the same
+ * pixels as those columns of its rows expanded whole. */
+static void
+test_an_expanded_box_matches_its_columns_of_whole_rows(void) {
+    expanded_fixture();
+    gfx_color_t* const half = gfx_half_picture();
+    TEST_ASSERT_NOT_NULL(half);
+    for (size_t i = 0; i < (size_t)(GFX_WIDTH / 2) * (GFX_HEIGHT / 2); i++) {
+        half[i] = (gfx_color_t)(i * EXPAND_PATTERN_STEP);
+    }
+    memset(gfx_half_seams(), 0, GFX_SEAM_BYTES(GFX_WIDTH / 2, GFX_HEIGHT / 2));
+    const recti_t box = {EXPAND_BOX_X, EXPAND_BOX_Y, EXPAND_BOX_W, EXPAND_BOX_H};
+    gfx_set_frame_overlay(box_edge_overlay);
+    for (int blended = 0; blended < 2; blended++) {
+        gfx_expand_frame(blended != 0, NULL, 0);
+        expand_rows(box.y, recti_bottom(box), fx.held);
+        expand_box(box, fx.pixels);
+        for (int r = 0; r < box.h; r++) {
+            TEST_ASSERT_EQUAL_HEX16_ARRAY(fx.held + ((size_t)r * GFX_WIDTH) + box.x, fx.pixels + ((size_t)r * box.w),
+                                          box.w);
+        }
+        clear_expanded_frame(false);
+    }
+    gfx_set_frame_overlay(NULL);
+}
+
 static void
 test_ui_replay_over_expanded_scene_matches_full_frame(void) {
     expanded_picture();
@@ -10112,6 +10151,7 @@ run_scene_suite(void) {
     RUN_TEST(test_a_framebuffer_painted_over_after_compose_shows_the_scene_next_frame);
     RUN_TEST(test_blended_expand_blends_within_seams_and_doubles_across_them);
     RUN_TEST(test_expanded_overlay_resets_and_restores_clip);
+    RUN_TEST(test_an_expanded_box_matches_its_columns_of_whole_rows);
     RUN_TEST(test_ui_replay_over_expanded_scene_matches_full_frame);
     RUN_TEST(test_camera_present_composes_half_picture_at_any_height);
     RUN_TEST(test_camera_present_scanline_and_double_compose_both_quarters);

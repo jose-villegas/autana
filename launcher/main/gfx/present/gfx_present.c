@@ -608,12 +608,11 @@ panel_clock_is_fast(void) {
     return panel_clock_applied_hz == GFX_PANEL_CLOCK_FAST_HZ;
 }
 
-/* Box [x0, x1) x [y0, y1) of strip `row` as one full-width send: just its
- * rows when the box is full width and shorter than the strip, else the
- * whole strip. */
+/* Full-width rows `box` of strip `row` (dirty_row_sends() decided which):
+ * just those rows when shorter than the strip, else the whole strip. */
 static void
-send_rows_full_width(int row, int x0, int x1, int y0, int y1, int* queued) {
-    if (x0 == 0 && x1 == GFX_WIDTH && y0 < y1 && y1 - y0 < STRIP_HEIGHT && send_partial_band(y0, y1, queued)) {
+send_rows_full_width(int row, recti_t box, int* queued) {
+    if (box.h < STRIP_HEIGHT && send_partial_band(box.y, recti_bottom(box), queued)) {
 #if CONFIG_LAUNCHER_DEVELOPMENT
         dev_strips_sent_partial++;
 #endif
@@ -634,8 +633,7 @@ send_one_row(int row, int* queued) {
     dirty_send_t sends[DIRTY_SENDS_PER_ROW_MAX];
     const int n = dirty_row_sends(row, panel_clock_is_fast(), sends);
     if (n == 1 && sends[0].rows) {
-        const recti_t b = sends[0].box;
-        send_rows_full_width(row, b.x, recti_right(b), b.y, recti_bottom(b), queued);
+        send_rows_full_width(row, sends[0].box, queued);
         return;
     }
 #if CONFIG_LAUNCHER_DEVELOPMENT
@@ -657,6 +655,7 @@ static bool
 send_expanded_box(recti_t box) {
     box = recti_from_edges(mathi_even_floor(box.x), mathi_even_floor(box.y), mathi_even_ceil(recti_right(box)),
                            mathi_even_ceil(recti_bottom(box)));
+    assert(box.y / STRIP_HEIGHT == (recti_bottom(box) - 1) / STRIP_HEIGHT && "a box fits one strip's slot");
     gfx_color_t* const slot = strip_bounce[strip_bounce_next];
     strip_bounce_next = (strip_bounce_next + 1) % STRIP_BOUNCE_SLOTS;
     expand_box(box, slot);

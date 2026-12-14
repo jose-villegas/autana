@@ -85,7 +85,7 @@ drew nothing, else destination rows `[rows_first, rows_end)`.
 `render_context_rects()` gives the destination rects inside them, which the
 shell marks dirty one by one.
 
-An expanded frame presents only the bands those rects mark, whole rows of
-them, from the half picture. The UI,
-replayed over the panel, marks the bands whose own content changed, so
-text that changes over a held picture still reaches the panel.
+An expanded frame presents only the cells and leaves those rects mark, from
+the half picture. The UI, replayed over the panel, marks the rects of the
+entries that changed, so text that changes over a held picture still
+reaches the panel, one glyph at a time.

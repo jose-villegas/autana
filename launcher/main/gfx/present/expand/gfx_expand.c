@@ -17,7 +17,6 @@ static memory_aligned_t half; /* the half picture; its seam mask follows the pix
 static gfx_color_t* half_image;
 static bool frame_expanded;
 static bool frame_blended; /* expanded through the seam mask */
-static GFX_TARGET_STORAGE(1) half_target = GFX_TARGET_COLOR_INIT(NULL, GFX_WIDTH / 2, GFX_HEIGHT / 2);
 
 #define HALF_WIDTH       (GFX_WIDTH / 2)
 #define HALF_HEIGHT      (GFX_HEIGHT / 2)
@@ -35,7 +34,6 @@ gfx_half_picture(void) {
     if (half_image == NULL) {
         half = memory_alloc_aligned(HALF_IMAGE_BYTES, GFX_QUARTER_ALIGN, MEMORY_PSRAM);
         half_image = half.at;
-        half_target.attachment[0].pixels = half_image;
     }
     return half_image;
 }
@@ -91,7 +89,6 @@ clear_expanded_frame(bool free_picture) {
         memory_free(half.block);
         half = (memory_aligned_t){0};
         half_image = NULL;
-        half_target.attachment[0].pixels = half_image;
     }
 }
 
@@ -169,8 +166,9 @@ expand_nearest_box(recti_t box, gfx_color_t* destination) {
 }
 
 /* Rows [box.y, bottom) at the panel's pitch in `destination`, the box's
- * pixels set and the overlay replayed inside it (whole rows: the screen). A blended box doubles
- * whole rows: its vector step is a half row. */
+ * pixels set and the overlay replayed inside it (whole rows: the screen). A
+ * blended box doubles whole rows, its vector step being a half row, so two
+ * boxes in one row blend it twice. */
 static void
 expand_rows_in(recti_t box, gfx_color_t* destination) {
     const int y0 = box.y;
@@ -180,9 +178,6 @@ expand_rows_in(recti_t box, gfx_color_t* destination) {
     const gfx_target_t* target = &target_storage.target;
     if (frame_blended) {
         expand_blended_rows(y0, y1, destination);
-    } else if (box.w == GFX_WIDTH) {
-        gfx_target_paired_rows_shaded(target, &half_target.attachment[0], NULL, 0, NULL, y0, y1 - y0, true, 0,
-                                      RGB565_SCALE_UNIT);
     } else {
         expand_nearest_box(box, destination);
     }
