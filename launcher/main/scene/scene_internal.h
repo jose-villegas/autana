@@ -366,6 +366,8 @@ struct scene {
     scene_field_mask_t* writes;
     uint8_t* flags; /* one per entity: SCENE_FLAG_* */
     scene_renderer_t* renderers;
+    void* tint_scratch; /* its renderers' tint grouping, one at a time, in the app heap */
+    size_t tint_scratch_bytes;
     scene_camera_t* cameras;
     const asset_pack_t* pack;
     transformf_t* locals;

@@ -100,7 +100,7 @@ renderer_reserve_lod(entity_t entity, size_t words) {
     return true;
 }
 
-static void tint_mesh(scene_renderer_t* r);
+static void tint_mesh(scene_t* scene, scene_renderer_t* r);
 
 bool
 renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
@@ -133,7 +133,7 @@ renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
         r->mesh.texturing = cuts ? &block->texturing : NULL;
     }
     if (cuts) {
-        tint_mesh(r);
+        tint_mesh(scene, r);
     }
     scene_renderer_bound(r);
     /* Another mesh's groups are not these bits': start it at its finest. */
@@ -256,6 +256,19 @@ copy_texels(r3d_mesh_textures_t* block) {
     return true;
 }
 
+/* `scene`'s tint grouping scratch of at least `bytes`, held with the scene
+ * in the app heap, so a frame turning textures on for every renderer takes
+ * one block each; NULL out of memory. */
+static void*
+tint_scratch(scene_t* scene, size_t bytes) {
+    if (scene->tint_scratch_bytes < bytes) {
+        memory_free(scene->tint_scratch);
+        scene->tint_scratch = scene_allocate(bytes, MEMORY_APP);
+        scene->tint_scratch_bytes = scene->tint_scratch == NULL ? 0 : bytes;
+    }
+    return scene->tint_scratch;
+}
+
 /* Gives renderer `r`'s mesh its tints (r3d_texture_tint.h), made from the
  * colours it draws now, as a mesh swap may bring others. The colours'
  * address is the key: tints made for it are kept, and colours rewritten in
@@ -264,19 +277,18 @@ copy_texels(r3d_mesh_textures_t* block) {
  * tints cannot follow, and out of memory the tints are left out: either
  * way its triangles draw their materials. */
 static void
-tint_mesh(scene_renderer_t* r) {
+tint_mesh(scene_t* scene, scene_renderer_t* r) {
     if (r->tints == NULL || r->tints_colors != r->mesh.colors) {
         memory_free(r->tints);
         r->tints = NULL;
         const r3d_mesh_texturing_t* t = &r->texturing->texturing;
         const size_t scratch_bytes = r->colour_sets == 1 ? r3d_texture_tints_scratch_bytes(t, &r->mesh) : 0;
-        void* scratch = scratch_bytes == 0 ? NULL : scene_allocate(scratch_bytes, MEMORY_APP);
+        void* scratch = scratch_bytes == 0 ? NULL : tint_scratch(scene, scratch_bytes);
         const size_t bytes = scratch == NULL ? 0 : r3d_texture_tints_group(t, &r->mesh, scratch);
         void* block = bytes == 0 ? NULL : scene_allocate(bytes, MEMORY_APP);
         if (block != NULL) {
             r->tints = r3d_texture_tints_make(t, &r->mesh, scratch, block);
         }
-        memory_free(scratch);
         r->tints_colors = r->mesh.colors;
     }
     r->mesh.tints = r->tints;
@@ -352,7 +364,7 @@ renderer_set_textured(entity_t entity, bool on, scene_failure_t* why) {
     /* Textures are lit by vertex colours: a flat-shaded mesh draws plain. */
     r->mesh.texturing = on && r->mesh.face_colors == NULL ? &block->texturing : NULL;
     if (r->mesh.texturing != NULL) {
-        tint_mesh(r);
+        tint_mesh(scene, r);
     }
     r->changed = true;
     return scene_report(why, SCENE_OK, ASSET_OK, mesh_id);
@@ -401,7 +413,7 @@ scene_renderer_open_cuts(scene_t* scene) {
             return why;
         }
         r->mesh.texturing = &r->texturing->texturing;
-        tint_mesh(r);
+        tint_mesh(scene, r);
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
