@@ -51,7 +51,9 @@ lab_orbit_take(lab_orbit_t* orbit, entity_t camera, vec3f_t focus, const lab_orb
         return false;
     }
     orbit_motion_limits_t reaches = limits(reach, lens, 0.0F, expf(at.log_dist));
-    reaches.pitch_min = fminf(reaches.pitch_min, at.pitch); /* where it stands is always in reach */
+    /* where it stands is always in reach */
+    reaches.pitch_min = fminf(reaches.pitch_min, at.pitch);
+    reaches.pitch_max = fmaxf(reaches.pitch_max, at.pitch);
     orbit_motion_init(&orbit->motion, focus, at, reaches);
     orbit_motion_touch_init(&orbit->touch);
     orbit->camera = camera;

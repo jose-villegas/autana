@@ -28,7 +28,10 @@
 /* A fling's speed halves every this many seconds once steering lets go. */
 #define ORBIT_MOTION_FLING_HALF_LIFE_S         0.35F
 /* A coasting angle or log distance stops dead once its speed per second
- * falls below this, so a fling ends on a pose that holds still. */
+ * falls below this, so a fling ends on a pose that holds still. A speed
+ * only, unlike ORBIT_MOTION_RESET_SETTLED's offset and speed: the coast it
+ * cuts short would have gone this times ORBIT_MOTION_FLING_HALF_LIFE_S / ln 2
+ * further, about 5e-4 radians. */
 #define ORBIT_MOTION_COAST_REST                1.0E-3F
 
 /* How fast the fling speed follows the steering while it is held: its speed

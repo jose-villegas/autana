@@ -126,6 +126,6 @@ run_demo_end_device_suite(void) {
     RUN_TEST(test_the_ended_demo_orbits_settles_and_replays);
 }
 
-SUITE_REGISTER(run_demo_end_device_suite);
+#endif /* DEVICE_BUILD */
 
-#endif
+SUITE_DEVICE_ONLY(run_demo_end_device_suite, "drives the capybara-in-Sponza scene and partial redraw on the panel");

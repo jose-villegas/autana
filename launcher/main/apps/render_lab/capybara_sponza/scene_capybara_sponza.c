@@ -194,9 +194,21 @@ pick_at(const runner_t* runner, gait_pick_t current, uint32_t t_ms) {
     return gait_pick(&gait, current, ahead);
 }
 
+/* The run's length: until the last runner comes to rest. */
+static uint32_t
+run_duration_ms(void) {
+    return ready() ? (uint32_t)lroundf(motion_profile_duration_s(&runners[SMALL].run) * (float)MATH_MS_PER_S) : 0;
+}
+
+/* The run `dt_ms` on, held at its end: there it stops placing anything, so
+ * the camera is the lab's (lab_path_t.ended). */
 static void
 advance(uint32_t dt_ms) {
-    path_ms += dt_ms;
+    const uint32_t end_ms = run_duration_ms();
+    if (path_ms >= end_ms) {
+        return;
+    }
+    path_ms = path_ms + dt_ms < end_ms ? path_ms + dt_ms : end_ms;
     for (int i = 0; i < RUNNER_COUNT; i++) {
         runner_t* runner = &runners[i];
         place_runner(runner, run_at(runner, path_ms));
@@ -374,12 +386,6 @@ scene_capybara_sponza_frame(uint32_t dt_ms) {
 static const char*
 scene_capybara_sponza_status(void) {
     return render_lab_copies_status(failure, RUNNER_COUNT);
-}
-
-/* The run's length: until the last runner comes to rest. */
-static uint32_t
-run_duration_ms(void) {
-    return ready() ? (uint32_t)lroundf(motion_profile_duration_s(&runners[SMALL].run) * (float)MATH_MS_PER_S) : 0;
 }
 
 static lab_path_t
