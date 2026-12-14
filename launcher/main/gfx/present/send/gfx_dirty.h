@@ -402,18 +402,6 @@ dirty_leaves_add(gfx_dirty_leaves_t* to, const gfx_dirty_leaves_t* from, recti_t
     }
 }
 
-static inline void
-dirty_leaves_cover(gfx_dirty_leaves_t* to, recti_t area) {
-    area = recti_intersect(area, GFX_SCREEN_RECT);
-    if (recti_is_empty(area)) {
-        return;
-    }
-    const uint16_t columns = leaf_columns_of(area);
-    for (int leaf_row = area.y / LEAF_H; leaf_row <= (recti_bottom(area) - 1) / LEAF_H; leaf_row++) {
-        to->rows[leaf_row] |= columns;
-    }
-}
-
 /* The first run of leaves in the top-most leaf row holding any inside
  * `area`, grown down while the rows below hold the whole run. */
 static inline bool

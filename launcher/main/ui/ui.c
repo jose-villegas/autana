@@ -32,6 +32,7 @@
 
 #include <assert.h>
 #include <limits.h>
+#include <string.h>
 
 #include "esp_log.h"
 
@@ -665,58 +666,30 @@ ui_end(uint32_t background_rgb) {
     return drew;
 }
 
-/* Before an unchanged UI is replayed over the dirt, the backdrop goes back
- * under every command there but an opaque rect, so each blends over the
- * backdrop alone and the dirt ends as a whole repaint would leave it. */
+/* The leaves within `within` that the frame's commands cover, clipped as
+ * they draw; an opaque rect only with `opaque_rects`. */
 static void
-backdrop_under_replay(int n, ui_backdrop_fn paint_backdrop, const gfx_dirty_leaves_t* dirt) {
-    gfx_dirty_leaves_t under = {0};
+ui_ink(int n, const gfx_dirty_leaves_t* within, bool opaque_rects, gfx_dirty_leaves_t* out) {
+    *out = (gfx_dirty_leaves_t){0};
     for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
         recti_t clip = GFX_SCREEN_RECT;
         mu_Command* cmd = NULL;
         mu_Rect r;
         while (next_clipped_command(ui_ctx.root_list.items[i], &cmd, &clip)) {
-            if (cmd->type != MU_COMMAND_CLIP && cmd->type != MU_COMMAND_RECT && command_rect(cmd, &r)) {
-                gfx_dirty_leaves_add(&under, dirt, recti_intersect(clip, ui_recti_from_mu(r)));
+            if (cmd->type != MU_COMMAND_CLIP && (opaque_rects || cmd->type != MU_COMMAND_RECT)
+                && command_rect(cmd, &r)) {
+                gfx_dirty_leaves_add(out, within, recti_intersect(clip, ui_recti_from_mu(r)));
             }
         }
     }
+}
+
+/* Puts the backdrop back over every run of `leaves`. */
+static void
+backdrop_over(ui_backdrop_fn paint_backdrop, gfx_dirty_leaves_t leaves) {
     recti_t area;
-    while (gfx_dirty_leaves_take(&under, GFX_SCREEN_RECT, &area)) {
+    while (gfx_dirty_leaves_take(&leaves, GFX_SCREEN_RECT, &area)) {
         paint_backdrop(area);
-    }
-}
-
-/* The leaves the frame's commands cover, clipped as they draw. */
-static void
-ink_of_frame(int n, gfx_dirty_leaves_t* ink) {
-    *ink = (gfx_dirty_leaves_t){0};
-    for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
-        recti_t clip = GFX_SCREEN_RECT;
-        mu_Command* cmd = NULL;
-        mu_Rect r;
-        while (next_clipped_command(ui_ctx.root_list.items[i], &cmd, &clip)) {
-            if (cmd->type != MU_COMMAND_CLIP && command_rect(cmd, &r)) {
-                gfx_dirty_leaves_cover(ink, recti_intersect(clip, ui_recti_from_mu(r)));
-            }
-        }
-    }
-}
-
-/* A changed UI's area: its last ink and its new, which the backdrop goes back
- * over whole, and wherever the backdrop drew this frame. */
-static void
-changed_area(const gfx_dirty_leaves_t* ink, const recti_t* fresh, int fresh_count, gfx_dirty_leaves_t* area) {
-    *area = ink_last;
-    gfx_dirty_leaves_add(area, ink, GFX_SCREEN_RECT);
-    if (fresh == NULL) {
-        gfx_dirty_leaves_t dirt;
-        gfx_dirty_leaves(&dirt);
-        gfx_dirty_leaves_add(area, &dirt, GFX_SCREEN_RECT);
-        return;
-    }
-    for (int i = 0; i < fresh_count; i++) {
-        gfx_dirty_leaves_cover(area, fresh[i]);
     }
 }
 
@@ -755,22 +728,30 @@ ui_end_over_places(ui_backdrop_fn paint_backdrop, const recti_t* fresh, int coun
      * where the area reaches it; above it, a canvas the area misses keeps
      * its pixels. */
     replay_area_t area = {.fresh = fresh, .fresh_count = count};
-    gfx_dirty_leaves_t ink;
-    ink_of_frame(n, &ink);
+    /* Unchanged commands ink what they inked last frame. */
+    const bool inked = changed || !ink_known;
+    gfx_dirty_leaves_t ink = ink_last;
+    if (inked) {
+        gfx_dirty_leaves_t every;
+        memset(&every, UINT8_MAX, sizeof every);
+        ui_ink(n, &every, true, &ink);
+    }
     const bool whole = changed && (ui_invalidated || !ink_known);
     if (whole) {
         paint_backdrop(GFX_SCREEN_RECT);
     } else if (changed) {
-        changed_area(&ink, area.fresh, area.fresh_count, &area.dirt);
+        /* Outside the old ink and the new there is no UI to wipe or redraw. */
         area.fresh = NULL;
-        area.left = area.dirt;
-        recti_t under;
-        while (gfx_dirty_leaves_take(&area.left, GFX_SCREEN_RECT, &under)) {
-            paint_backdrop(under);
-        }
+        area.dirt = ink_last;
+        gfx_dirty_leaves_add(&area.dirt, &ink, GFX_SCREEN_RECT);
+        backdrop_over(paint_backdrop, area.dirt);
     } else if (area.fresh == NULL) {
         gfx_dirty_leaves(&area.dirt);
-        backdrop_under_replay(n, paint_backdrop, &area.dirt);
+        /* The backdrop goes back under every command there but an opaque
+         * rect, so each blends over the backdrop alone. */
+        gfx_dirty_leaves_t under;
+        ui_ink(n, &area.dirt, false, &under);
+        backdrop_over(paint_backdrop, under);
     }
     for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
         repaint[i] = whole || canvas_in_area(ui_ctx.root_list.items[i], &area);

@@ -161,13 +161,13 @@ bool ui_end(uint32_t background_rgb);
  * lands it. Otherwise returns false and the frame goes on to ui_end(). */
 bool ui_end_if_unsettled(void);
 
-/* ui_end() over a backdrop that is drawn, not a colour. `paint_backdrop`
- * paints the backdrop inside `area`, a panel rectangle, and marks it drawn.
- * When the UI changed it is asked for the whole screen and every canvas goes
- * over it. A backdrop that animates draws its own changes before this call;
- * the unchanged UI is replayed over just those places, the backdrop first
- * put back under all but opaque rects there, so nothing translucent blends
- * over itself. Full framebuffer only. */
+/* ui_end() over a drawn backdrop, full framebuffer only. `paint_backdrop`
+ * paints it inside `area` and marks it drawn. A changed UI has it put back
+ * over the leaves its last and this frame's commands covered, and is
+ * replayed there (the whole screen after ui_invalidate() or ui_end()). An
+ * animating backdrop draws its changes first; the unchanged UI is replayed
+ * over just those, the backdrop put back under all but opaque rects, so
+ * nothing translucent blends over itself. */
 typedef void (*ui_backdrop_fn)(recti_t area);
 
 /* The places a backdrop painted fresh this frame: disjoint, each pixel the

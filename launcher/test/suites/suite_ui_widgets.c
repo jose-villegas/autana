@@ -1203,18 +1203,26 @@ test_fresh_places_sharing_a_row_replay_as_a_whole_repaint(void) {
     assert_replay_matches_a_whole_repaint_given(REPLAY_OVERLAP, 0, STEP_FRESH_OVERLAPPING, true);
 }
 
-/* A UI that changes every frame over the stripe backdrop: a button stepping
- * right, its label the step, over the stripe said fresh or not. */
-#define MOVING_STEP_PX 17
+/* A UI that changes every frame over the stripe backdrop: a translucent
+ * button stepping right, its label the step, its whole screen gone every
+ * few steps, over the stripe said fresh or not. */
+#define MOVING_STEP_PX    17
+#define MOVING_GONE_EVERY 3
 static const recti_t MOVING_BUTTON = {20, 40, 120, 40};
 
 static void
 moving_button_frame(int step) {
     const input_t idle = {0};
+    const ui_skin_t faces = {.normal = &face_skin->normal, .pressed = &face_skin->pressed};
     char label[8];
     (void)snprintf(label, sizeof label, "%d", step);
     ui_begin(&idle);
+    if (step % MOVING_GONE_EVERY == MOVING_GONE_EVERY - 1) {
+        (void)ui_end_over(paint_stripe_backdrop, stripe_fresh_given());
+        return;
+    }
     ui_screen();
+    ui_skin(&faces);
     (void)ui_button(
         (recti_t){MOVING_BUTTON.x + (step * MOVING_STEP_PX), MOVING_BUTTON.y, MOVING_BUTTON.w, MOVING_BUTTON.h}, label);
     (void)ui_end_over(paint_stripe_backdrop, stripe_fresh_given());
