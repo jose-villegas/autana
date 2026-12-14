@@ -374,7 +374,8 @@ ui_fresh_whole(ui_fresh_t* fresh) {
  * command has yet to be drawn over, kept here so no frame under the
  * command walk holds a copy. */
 typedef struct {
-    const ui_fresh_t* fresh;
+    const recti_t* fresh;
+    int fresh_count;
     gfx_dirty_leaves_t dirt;
     gfx_dirty_leaves_t left;
 } replay_area_t;
@@ -391,8 +392,8 @@ replay_command(const mu_Command* cmd, recti_t clip, replay_area_t* area) {
     const recti_t drawn = recti_intersect(clip, ui_recti_from_mu(r));
     recti_t under;
     if (area->fresh != NULL) {
-        for (int i = 0; i < area->fresh->count; i++) {
-            under = recti_intersect(drawn, area->fresh->rects[i]);
+        for (int i = 0; i < area->fresh_count; i++) {
+            under = recti_intersect(drawn, area->fresh[i]);
             if (!recti_is_empty(under)) {
                 draw_set_clip(under.x, under.y, under.w, under.h);
                 draw_command(cmd);
@@ -473,8 +474,8 @@ static bool
 canvas_in_area(const mu_Container* cnt, const replay_area_t* area) {
     const recti_t phys = ui_recti_from_mu(canvas_physical_rect(cnt));
     if (area->fresh != NULL) {
-        for (int i = 0; i < area->fresh->count; i++) {
-            if (!recti_is_empty(recti_intersect(phys, area->fresh->rects[i]))) {
+        for (int i = 0; i < area->fresh_count; i++) {
+            if (!recti_is_empty(recti_intersect(phys, area->fresh[i]))) {
                 return true;
             }
         }
@@ -705,7 +706,7 @@ ink_of_frame(int n, gfx_dirty_leaves_t* ink) {
 /* A changed UI's area: its last ink and its new, which the backdrop goes back
  * over whole, and wherever the backdrop drew this frame. */
 static void
-changed_area(const gfx_dirty_leaves_t* ink, const ui_fresh_t* fresh, gfx_dirty_leaves_t* area) {
+changed_area(const gfx_dirty_leaves_t* ink, const recti_t* fresh, int fresh_count, gfx_dirty_leaves_t* area) {
     *area = ink_last;
     gfx_dirty_leaves_add(area, ink, GFX_SCREEN_RECT);
     if (fresh == NULL) {
@@ -714,8 +715,8 @@ changed_area(const gfx_dirty_leaves_t* ink, const ui_fresh_t* fresh, gfx_dirty_l
         gfx_dirty_leaves_add(area, &dirt, GFX_SCREEN_RECT);
         return;
     }
-    for (int i = 0; i < fresh->count; i++) {
-        gfx_dirty_leaves_cover(area, fresh->rects[i]);
+    for (int i = 0; i < fresh_count; i++) {
+        gfx_dirty_leaves_cover(area, fresh[i]);
     }
 }
 
@@ -727,6 +728,12 @@ changed_area(const gfx_dirty_leaves_t* ink, const ui_fresh_t* fresh, gfx_dirty_l
  * painted whole and every canvas goes over it. */
 bool
 ui_end_over(ui_backdrop_fn paint_backdrop, const ui_fresh_t* fresh) {
+    const bool given = fresh != NULL && !fresh->overflow;
+    return ui_end_over_places(paint_backdrop, given ? fresh->rects : NULL, given ? fresh->count : 0);
+}
+
+bool
+ui_end_over_places(ui_backdrop_fn paint_backdrop, const recti_t* fresh, int count) {
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
     finish_band_stats();
 #endif
@@ -747,14 +754,14 @@ ui_end_over(ui_backdrop_fn paint_backdrop, const ui_fresh_t* fresh) {
     /* A replay draws nothing outside its area, so a canvas goes again only
      * where the area reaches it; above it, a canvas the area misses keeps
      * its pixels. */
-    replay_area_t area = {.fresh = fresh != NULL && !fresh->overflow ? fresh : NULL};
+    replay_area_t area = {.fresh = fresh, .fresh_count = count};
     gfx_dirty_leaves_t ink;
     ink_of_frame(n, &ink);
     const bool whole = changed && (ui_invalidated || !ink_known);
     if (whole) {
         paint_backdrop(GFX_SCREEN_RECT);
     } else if (changed) {
-        changed_area(&ink, area.fresh, &area.dirt);
+        changed_area(&ink, area.fresh, area.fresh_count, &area.dirt);
         area.fresh = NULL;
         area.left = area.dirt;
         recti_t under;

@@ -47,7 +47,7 @@ and where it is now. A negative count means anything may have changed.
 | The draw refitted its depth scale | kept rows hold depth at the old scale |
 | A level pick changed an instance's cut | picks spread over frames may land on a still frame, and the kept rows hold the old cut |
 | The last picture went to another destination, or none (no framebuffer) | the kept rows are not in this one; the compose writes every row |
-| The shell composed into the framebuffer, not the half picture | the app and its UI paint the framebuffer after the compose; the compose writes every row |
+| The shell composed into the framebuffer, not the half picture, and the UI painted over it | the app and its UI paint the framebuffer after the compose; the compose writes every row, unless the UI put the picture back under what of it changed and called `scene_shell_keep_picture()` |
 
 Level picks ([Levels-of-Detail](Levels-of-Detail.md)) are made in the
 cull, before the rows are drawn, so a pick that changed any cut is known in

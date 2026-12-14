@@ -118,7 +118,8 @@ typedef struct {
     recti_t composed_rects[RASTER_RECTS_MAX];
     int composed_rect_count;
     /* Where the last compose upscaled the raster's own picture at the
-     * destination size; NULL when it composed none there. */
+     * destination size (an unchanged frame too: the raster still holds it);
+     * NULL when it composed none there, or the picture went. */
     const uint16_t* composed_again;
     bool fixed_drawn;  /* the last drawn frame took the fixed path: no policy, or a held camera's */
     bool still_judged; /* this frame is a held camera's over a kept picture of its size: its cost is judged */

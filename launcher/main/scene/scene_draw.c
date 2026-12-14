@@ -32,6 +32,8 @@ static active_t active;
 static name_hash64_t drawn_set;
 static box3f_t changed[RENDER_PARTIAL_CHANGES_MAX];
 static bool paused;
+/* The last scene_compose() composed a picture. */
+static bool composed;
 static bool expanded;
 static bool stepped;  /* scene_render() ran, and scene_compose() has not yet */
 static bool rendered; /* it drew, and scene_compose() has not upscaled it */
@@ -557,6 +559,7 @@ scene_render_with_setup(uint32_t dt_ms, int quarter, int width, int height, bool
 
 bool
 scene_compose(uint32_t dt_ms, int quarter, const scene_target_t* target) {
+    composed = false;
     if (target->half_pixels == NULL) {
         expanded = false;
     }
@@ -569,10 +572,16 @@ scene_compose(uint32_t dt_ms, int quarter, const scene_target_t* target) {
     if (rendered) {
         expanded =
             render_context_compose(render_context_main(), target->pixels, target->half_pixels, target->half_seams);
+        composed = true;
     }
     rendered = false;
     stepped = false;
     return expanded;
+}
+
+bool
+scene_composed(void) {
+    return composed;
 }
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST

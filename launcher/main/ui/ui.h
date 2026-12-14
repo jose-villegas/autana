@@ -193,6 +193,9 @@ void ui_fresh_whole(ui_fresh_t* fresh);
  * UI is replayed over just those places and nothing is put back. NULL, or
  * one overflowed, replays over the frame's dirt as above. */
 bool ui_end_over(ui_backdrop_fn paint_backdrop, const ui_fresh_t* fresh);
+/* ui_end_over() with the fresh places as `count` disjoint rects, NULL for
+ * none given. */
+bool ui_end_over_places(ui_backdrop_fn paint_backdrop, const recti_t* fresh, int count);
 
 /* Declare that the framebuffer no longer holds this UI's output, so the
  * next ui_end() must repaint even if the UI is unchanged. Needed
