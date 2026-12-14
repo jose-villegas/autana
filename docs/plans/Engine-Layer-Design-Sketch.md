@@ -219,7 +219,7 @@ Present owns the framebuffer, band target and clip. Draw reads them through
 ```c fragment
 gfx_target_t gfx_present_target(void);
 bool gfx_present_in_band(void);
-recti_t gfx_clip_save(void);
+recti_t gfx_clip(void);
 void gfx_clip_restore(recti_t clip);
 ```
 

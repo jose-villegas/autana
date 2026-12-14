@@ -779,7 +779,7 @@ typedef struct {
     uint64_t glyph_key; /* a monospace text: all but its characters; 0 for anything else */
     uint16_t text_at;   /* a monospace text: where its characters sit in the kept text */
     uint16_t text_len;  /* UI_BAND_TEXT_UNKEPT once the kept text ran out of room */
-    bool state;         /* a clip or a reset: changes how what follows draws */
+    uint16_t bin_at;    /* its entry in the bin, while this frame's */
 } ui_band_shown_t;
 
 /* The kept characters of a frame's monospace texts; past it, a changed text marks its whole rect. */
@@ -957,10 +957,16 @@ glyph_key(const ui_band_entry_t* e) {
     return h == 0 ? 1 : h;
 }
 
-/* Entry `e` as next frame compares it, its characters kept in `text` from *used. */
+/* Entry `e` drawn under `clip` as next frame compares it, its characters
+ * kept in `text` from *used. The clip is part of what it draws. */
 static ui_band_shown_t
-shown_of(const ui_band_entry_t* e, char* text, int* used) {
-    ui_band_shown_t shown = {.rect = e->rect, .hash = hash_entry(e), .glyph_key = glyph_key(e), .state = e->always};
+shown_of(const ui_band_entry_t* e, recti_t clip, char* text, int* used) {
+    const uint64_t key = glyph_key(e);
+    ui_band_shown_t shown = {
+        .rect = recti_intersect(e->rect, clip),
+        .hash = name_hash64_n(hash_entry(e), &clip, sizeof clip),
+        .glyph_key = key == 0 ? 0 : name_hash64_n(key, &clip, sizeof clip) | 1,
+    };
     if (shown.glyph_key != 0) {
         const int len = (int)strlen(e->cmd->text.str);
         shown.text_len = UI_BAND_TEXT_UNKEPT;
@@ -1028,25 +1034,35 @@ mark_changed_ui_entries(void) {
     }
     const ui_band_shown_t* const was = ui_band_shown[side];
     ui_band_shown_t* const now = ui_band_shown[!side];
+    /* Clips and resets draw nothing themselves: they are kept as part of
+     * each entry under them, so a changed clip changes all those entries. */
     int used = 0;
+    int now_count = 0;
+    recti_t clip = GFX_SCREEN_RECT;
     for (int i = 0; i < ui_band_bin_count; i++) {
-        now[i] = shown_of(&ui_band_bin[i], ui_band_shown_text[!side], &used);
+        const ui_band_entry_t* e = &ui_band_bin[i];
+        if (e->kind == UI_BAND_ENTRY_CLIP_RESET) {
+            clip = GFX_SCREEN_RECT;
+        } else if (e->kind == UI_BAND_ENTRY_COMMAND && e->cmd->type == MU_COMMAND_CLIP) {
+            clip = e->rect;
+        } else {
+            now[now_count] = shown_of(e, clip, ui_band_shown_text[!side], &used);
+            now[now_count++].bin_at = (uint16_t)i;
+        }
     }
     if (!ui_band_shown_valid) {
         gfx_mark_dirty(0, 0, mode->width, mode->height);
     } else {
         int i = 0; /* last frame's entry */
         int j = 0; /* this frame's */
-        while (i < ui_band_shown_count && j < ui_band_bin_count) {
-            /* Only an entry with no state is stepped over: a clip changes what follows. */
-            if (j + 1 < ui_band_bin_count && !now[j].state && !shown_same(&now[j], &was[i])
-                && shown_same(&now[j + 1], &was[i])) {
+        while (i < ui_band_shown_count && j < now_count) {
+            if (j + 1 < now_count && !shown_same(&now[j], &was[i]) && shown_same(&now[j + 1], &was[i])) {
                 mark_rect(now[j++].rect); /* inserted before was[i] */
-            } else if (i + 1 < ui_band_shown_count && !was[i].state && !shown_same(&now[j], &was[i])
+            } else if (i + 1 < ui_band_shown_count && !shown_same(&now[j], &was[i])
                        && shown_same(&now[j], &was[i + 1])) {
                 mark_rect(was[i++].rect); /* removed before now[j] */
             } else {
-                mark_entry_change(&ui_band_bin[j], &now[j], &was[i], ui_band_shown_text[side]);
+                mark_entry_change(&ui_band_bin[now[j].bin_at], &now[j], &was[i], ui_band_shown_text[side]);
                 i++;
                 j++;
             }
@@ -1054,12 +1070,12 @@ mark_changed_ui_entries(void) {
         for (; i < ui_band_shown_count; i++) {
             mark_rect(was[i].rect);
         }
-        for (; j < ui_band_bin_count; j++) {
+        for (; j < now_count; j++) {
             mark_rect(now[j].rect);
         }
     }
     ui_band_shown_side = !side;
-    ui_band_shown_count = ui_band_bin_count;
+    ui_band_shown_count = now_count;
     ui_band_shown_valid = true;
 }
 
