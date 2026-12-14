@@ -113,6 +113,7 @@ bool send_fb_rows(int y0, int y1);
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 extern int64_t dev_bytes_sent;
+extern int dev_windows_sent;
 #endif
 
 #if CONFIG_LAUNCHER_DEVELOPMENT

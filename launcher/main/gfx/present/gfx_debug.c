@@ -42,6 +42,7 @@ gfx_reset_strip_send_counts(void) {
     dev_strips_sent_gathered = 0;
     dev_strips_sent_partial = 0;
     dev_bytes_sent = 0;
+    dev_windows_sent = 0;
 }
 
 void

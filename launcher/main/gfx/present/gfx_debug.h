@@ -67,6 +67,8 @@ void gfx_get_strip_send_counts(int* full_bands, int* gathered, int* partial_band
  * have no strip/gather distinction of their own (GFX_LAYOUT_INDEXED)
  * against ones that do. */
 int64_t gfx_get_bytes_sent(void);
+/* Panel windows queued over the same span: one per esp_lcd_panel_draw_bitmap(). */
+int gfx_get_windows_sent(void);
 
 /* Last dispatch through final strip completion; read after draining the send. */
 int32_t gfx_get_present_send_us(void);

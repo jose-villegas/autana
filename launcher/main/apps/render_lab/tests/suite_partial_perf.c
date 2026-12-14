@@ -8,6 +8,13 @@
  * pass logs its whole-frame time, the bytes the present sent and the panel
  * rows recomposed; every frame's composed picture is checksummed, and the
  * partial pass must match the full one frame for frame.
+ *
+ * A second test prices the lab HUD over a held scene: Capybara in Sponza at
+ * its held end, paused (nothing of the scene changes) and idling, HUD off
+ * then on, partial redraw on. Frames step by their own wall time, as the
+ * shell's do, so the fps label changes as it does on the panel. Each pass
+ * logs, per frame, the bytes and panel windows the present sent and its
+ * send time.
  */
 #include "suites.h"
 #ifdef DEVICE_BUILD
@@ -28,11 +35,13 @@
 #include "hash/crc32.h"
 #include "lab/lab_scene.h"
 #include "lab/test/lab_test.h"
+#include "math/scalar/units.h"
 #include "math/stats/statsi.h"
 #include "render/context/render_context.h"
 #include "scene/animator/animator.h"
 #include "scene/director/director.h"
 #include "scene/entity/entity.h"
+#include "scene/scene.h"
 #include "testkit/cleanup.h"
 #include "unity.h"
 
@@ -43,6 +52,8 @@ static const char* TAG = "partial_perf";
 #define PARTIAL_FRAMES      120
 #define PARTIAL_WARMUP      8
 #define PARTIAL_FRAME_DT_MS 33
+/* Fractional per-frame counts log as hundredths. */
+#define PERCENT_SCALE       100
 
 typedef struct {
     const char* name;
@@ -162,6 +173,54 @@ play(fixture_t* f, const scenario_t* s, bool partial) {
              (long)(bytes / PARTIAL_FRAMES), (long)(rows / PARTIAL_FRAMES));
 }
 
+/* One HUD pass: `frames` frames each stepped by the last one's wall time. */
+static void
+play_hud(const char* scenario, bool hud) {
+    render_lab.show_hud = hud;
+    for (int i = 0; i < PARTIAL_WARMUP; i++) {
+        (void)lab_test_frame_dt(PARTIAL_FRAME_DT_MS, false, NULL);
+    }
+    gfx_reset_strip_send_counts();
+    int64_t send_us = 0;
+    int64_t wall_us = 0;
+    int64_t remainder_us = 0;
+    int32_t step_us = PARTIAL_FRAME_DT_MS * MATH_US_PER_MS;
+    for (int i = 0; i < PARTIAL_FRAMES; i++) {
+        step_us = (int32_t)lab_test_profile_frame(&remainder_us, step_us);
+        wall_us += step_us;
+        send_us += gfx_get_present_send_us();
+    }
+    const int64_t bytes = gfx_get_bytes_sent();
+    ESP_LOGI(TAG,
+             "hud_perf: scenario=%s hud=%s frames=%d frame_avg_us=%ld bytes_per_frame=%ld windows_per_frame_x100=%ld "
+             "panel_rows_per_frame_x100=%ld send_avg_us=%ld",
+             scenario, hud ? "on" : "off", PARTIAL_FRAMES, (long)(wall_us / PARTIAL_FRAMES),
+             (long)(bytes / PARTIAL_FRAMES), (long)(gfx_get_windows_sent() * PERCENT_SCALE / PARTIAL_FRAMES),
+             (long)(bytes * PERCENT_SCALE / ((int64_t)GFX_WIDTH * (int64_t)sizeof(gfx_color_t) * PARTIAL_FRAMES)),
+             (long)(send_us / PARTIAL_FRAMES));
+}
+
+/* The HUD's own present cost over a held scene, paused and idling. */
+static void
+test_hud_present_cost(void) {
+    active = memory_alloc(sizeof *active, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(active);
+    *active = (fixture_t){0};
+    lab_test_enter(&active->saved, &render_lab, scene_capybara_sponza.key);
+    suite_set_test_cleanup(release_fixture);
+    test_hold_quarter(0);
+    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, partial_redraw), 1));
+    start_held_end();
+    play_hud("idle", false);
+    play_hud("idle", true);
+    scene_set_paused(true);
+    play_hud("paused", false);
+    play_hud("paused", true);
+    scene_set_paused(false);
+    release_fixture();
+    suite_clear_test_cleanup();
+}
+
 /* Every scenario plays and logs before any mismatch fails the test. */
 static void
 test_partial_matches_full(void) {
@@ -194,6 +253,7 @@ test_partial_matches_full(void) {
 void
 run_partial_perf_suite(void) {
     RUN_TEST(test_partial_matches_full);
+    RUN_TEST(test_hud_present_cost);
 }
 #endif
 
