@@ -397,7 +397,7 @@ def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE
                 labels=labels)
 
 
-def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, recorder=NULL_RECORDER):
+def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None, recorder=NULL_RECORDER):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
@@ -418,6 +418,8 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
         options["recorder"] = recorder
     if thinning is not None:
         options['thinning'] = thinning
+    if returned is not None:
+        options['returned'] = returned
     return decide.carded(src, settings, rules, make, **options)
 
 

@@ -32,7 +32,7 @@ from r3d.texture.texture_asset import mask_texture, MASK1_MIP_KEPT, MASK1_SIZE_L
 from r3d.views.probes import ProbeViews
 from tests import r3d_env  # noqa: F401  (keeps Windows LLVM loaded until exit)
 from tests.r3d_env import needs_llvm  # noqa: E402
-from tests.test_cards import SEEDS
+from tests.test_cards import SEEDS, profitable_cards
 
 
 # A probe 10 above the origin looking down -z, and a ray query in which nothing blocks.
@@ -142,7 +142,7 @@ class SharedOwnerTests(unittest.TestCase):
     @needs_llvm
     def test_reference_sets_accept_materials_once(self):
         source = self.source
-        job = NS(settings=NS(meshes=[], cards=NS(), alpha_keep=.5))
+        job = NS(settings=NS(meshes=[], cards=NS(), alpha_keep=.5, simplify=None))
         inputs = NS(job=lambda: job, scene=lambda: NS(), samples=1, denoise=False)
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(reference_render, 'load_source', return_value=source), \
@@ -422,6 +422,7 @@ class CardContractTests(unittest.TestCase):
                     if candidate:
                         self.assertAlmostEqual(found[0].share, cut, delta=.1)
 
+    @profitable_cards
     def test_candidate_exclusions_and_inclusive_thresholds(self):
         faces = np.array([[0, 1, 2]])
         source = NS(names=['leaf'], p=np.eye(3), uv=np.full((3, 2), 0.75), tri_v=faces, tri_t=faces,

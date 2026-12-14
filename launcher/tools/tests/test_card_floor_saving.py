@@ -1,15 +1,20 @@
 """Drawn floor triangles a card frees from the geometry it replaces."""
 
+import contextlib
+import io
 import math
 import pathlib
 import sys
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from r3d.cards import decide, emit
 from r3d.cards.floor_saving import floor_saving
+from r3d.geometry import compact
 from r3d.objects.allocate import FLOOR_SHARE, MAX_FLOOR_SHARE, Piece, piece_count
 from test_r3d_detail import sphere
 
@@ -17,6 +22,7 @@ PLATE_CELLS = 16
 # A card is one quad.
 CARD_TRIANGLES = 2
 COPIES = 3
+CROSSED_TRIANGLES = 2 * len(emit.QUAD_TRIANGLES)
 
 
 def plate(cells=PLATE_CELLS):
@@ -37,6 +43,66 @@ def split(positions, triangles, carded, copies=1):
     whole = Piece("whole", positions, triangles, copies)
     rest = Piece("rest", positions, triangles[~carded], copies) if not carded.all() else None
     return whole, rest
+
+
+class CardPriceTest(unittest.TestCase):
+    def select(self, positions, triangles, materials=None, *, omit=()):
+        names = ['sheet'] if materials is None else ['centre', 'rim']
+        owners = np.zeros(len(triangles), int)
+        source = SimpleNamespace(p=positions, tri_v=triangles, tri_o=owners, names=names, object_names=['panel'],
+                                 textures=[None] * len(names), tri_m=owners if materials is None else materials)
+        settings = SimpleNamespace(cards=SimpleNamespace(never=omit, always=[name for name in names if name not in omit]))
+
+        def make(group):
+            name = names[group.material]
+            shape = dict(tris=np.tile(emit.QUAD_TRIANGLES, (2, 1)), rule=dict(match=dict(material=name)))
+            return shape, dict(group=name, covered=1., spill=0., silhouette=1., objects_kept=[0],
+                               triangles=len(shape['tris']))
+
+        with contextlib.redirect_stderr(io.StringIO()) as capture:
+            accepted, reports = decide.carded(source, settings, {}, make, units=[])
+        return [r['group'] for _, _, r in accepted], reports, capture.getvalue()
+
+    def test_dense_plate_returns_to_geometry_at_break_even(self):
+        kept, reports, _ = self.select(*plate())
+        self.assertEqual(kept, [])
+        report = reports['sheet']
+        self.assertFalse(report['accepted'])
+        self.assertIsNone(report['match'])
+        self.assertEqual((report['drawn'], report['triangles'], report['copies']), (0, 0, 0))
+
+    def test_curved_surface_keeps_the_card_and_logs_both_shares(self):
+        p, t = sphere()
+        kept, _, log = self.select(p, t)
+        self.assertEqual(kept, ['sheet'])
+        whole = Piece('sheet', p, t, 1)
+        coarse, fine = (floor_saving(whole, None, share) for share in (MAX_FLOOR_SHARE, FLOOR_SHARE))
+        self.assertGreater(coarse, CROSSED_TRIANGLES)
+        self.assertNotEqual(coarse, fine)
+        self.assertIn(f'cards: group sheet material sheet objects 1 drawn {CROSSED_TRIANGLES} saves {coarse} '
+                      f'(at {FLOOR_SHARE}: {fine}) -> card', log)
+
+    def test_rim_only_fails_after_the_centre_returns(self):
+        p, t = plate()
+        x, _, z = p[t].mean(axis=1).T
+        centre = (abs(x - .5) < .25) & (abs(z - .5) < .25)
+        rim = Piece('rim', *compact(p, t[~centre]), 1)
+        self.assertGreater(floor_saving(rim, None, MAX_FLOOR_SHARE), CROSSED_TRIANGLES)
+        kept, _, log = self.select(p, t, (~centre).astype(int))
+        self.assertEqual(kept, [])
+        lines = [line for line in log.splitlines() if line.startswith('cards: group ')]
+        self.assertEqual([line.split()[2] for line in lines], ['rim', 'centre'])
+        self.assertTrue(all(line.endswith(' -> geometry') for line in lines))
+
+    def test_partial_sphere_frees_enough_only_at_the_finer_share(self):
+        p, t = sphere()
+        lower = p[t].mean(axis=1)[:, 1] < 0
+        whole = Piece('sphere', p, t, 1)
+        rest = Piece('lower', *compact(p, t[lower]), 1)
+        self.assertGreater(floor_saving(whole, rest, FLOOR_SHARE), CROSSED_TRIANGLES)
+        self.assertLessEqual(floor_saving(whole, rest, MAX_FLOOR_SHARE), CROSSED_TRIANGLES)
+        kept, _, _ = self.select(p, t, lower.astype(int), omit=['rim'])
+        self.assertEqual(kept, [])
 
 
 class FloorSavingTest(unittest.TestCase):

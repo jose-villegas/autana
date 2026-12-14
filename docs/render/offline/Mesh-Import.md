@@ -227,6 +227,7 @@ group becomes a double-sided shape with vertex colours,
 | Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
 | Group | An uncarved material fits as one group. When a mesh rule carves part of the material, split by source object and match rigid copies within the carved and uncarved sets. |
 | Acceptance | Each group must meet the coverage (`CARD_COVERED_MIN`), spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. Material cards also require coverage per object. |
+| Drawn cost | Keep a group only if it frees more floor triangles at `MAX_FLOOR_SHARE` than all its copies draw, pricing survivors again whenever groups return to geometry. |
 | Rows | Fit parallel bars and thin pickets with nearby rails first. If a group fails planarity, split it by picket plane normal and offset. Each run needs at least `UNIT_BARS_MIN` members. |
 | Fit order | Only accepted rows reserve triangles. Material cards can claim the rest, including rejected rows. A connected, fully masked part with visible texture gets a fallback unit fit if no material card claims any of its triangles. |
 | Fallback budget | Passing fallback groups rank by training views' source pixels per drawn triangle across all copies. Each group that fits takes its cost from `CARD_FALLBACK_SHARE` of the variant's triangle budget. Rows and material cards spend none of this share. |

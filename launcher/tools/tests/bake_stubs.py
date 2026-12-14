@@ -1,5 +1,6 @@
 """mesh_import.bake_geometry with its lighting stubbed out, for tests that check which triangles it traces."""
 
+from copy import copy
 from types import SimpleNamespace
 from unittest import mock
 
@@ -23,8 +24,8 @@ def unlit_bake_geometry(job, scene, query, path_light_for=lambda *rest: None, **
         shaded.append(intersector)
         return (*mesh_import.shade_unlit(src, material, mp, mt, double), labels)
 
-    job = SimpleNamespace(settings=job.settings, renderer=job.renderer,
-                          bake=SimpleNamespace(ray_offset=0.0, ao=None, indirect=None))
+    job = copy(job)
+    job.bake = SimpleNamespace(ray_offset=0.0, ao=None, indirect=None)
     scene = SimpleNamespace(lights=[], indirect=SimpleNamespace(intensity=1.0), tonemap_white=1.0, **scene)
     with mock.patch.object(mesh_import.selection, "RayQuery", side_effect=ray_query), \
             mock.patch.object(mesh_import, "shade_lit", side_effect=shade_lit), \

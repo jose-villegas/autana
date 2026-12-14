@@ -25,6 +25,9 @@ from r3d.ray_query import RayQuery
 from tests import soup
 from tests.r3d_env import needs_llvm  # noqa: E402
 
+# Fit, placement and reporting fixtures can require a card even when their source is a single quad.
+profitable_cards = patch('r3d.cards.decide.price_cards', new=lambda src, accepted, units, returned: accepted)
+
 SIDE = CARD_EPSILON * 12
 SEEDS = range(3)
 SUBDIVISIONS = int(np.ceil(np.sqrt(CANDIDATE_MIN_SAMPLES)))
@@ -738,6 +741,7 @@ class CardTests(unittest.TestCase):
                 self.assertGreater(report['held_out']['iou'], SILHOUETTE_IOU_MIN)
 
     @needs_llvm
+    @profitable_cards
     def test_crossed_fallback_bundle_hides_only_kept_objects(self):
         from r3d.cards import decide, emit
         from r3d.fit.copies import hidden_cards
@@ -938,6 +942,7 @@ class CardTests(unittest.TestCase):
         self.assertEqual(report['cards']['leaf']['copies'], len(rows))
         self.assertEqual(report['cards']['leaf']['drawn'], report['scene_total'])
 
+    @profitable_cards
     def test_two_accepted_groups_of_one_material_have_distinct_bundle_assets(self):
         from r3d.cards import CARD_COVERED_MIN, emit
         from r3d.worker_pool import NULL_RECORDER

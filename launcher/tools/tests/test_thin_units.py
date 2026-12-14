@@ -20,6 +20,7 @@ from r3d.cards.units import UNIT_BARS_MIN, find_units
 from r3d.import_settings import SettingsError, albedo_jobs
 from r3d.light import triangle_mask
 from r3d.mesh_source import load_source
+from r3d.obj import alpha_tested
 from r3d.reference_render import camera_hidden
 from r3d.reference_set import reference_inputs
 from r3d.texture import texture_asset
@@ -27,7 +28,7 @@ from r3d.thin import AGGREGATE_PIECES_MIN
 from r3d.views.probes import FACE_LENS, ProbeViews
 from tests import soup
 from tests.r3d_env import needs_llvm
-from tests.test_cards import card_settings, leaf_import
+from tests.test_cards import profitable_cards, card_settings, leaf_import
 from tests.test_thin_curves import cylinder
 
 
@@ -216,12 +217,15 @@ class ThinUnitTests(unittest.TestCase):
         keep, _ = triangle_mask(source.p, source.uv, source.tri_v, source.tri_t, source.tri_m,
                                 source.textures, settings.alpha_keep)
         self.assertEqual(int(keep[:count].sum()), 0 if masked else count)
-        settings.variants[0].triangles = len(source.tri_v) - 1
+        budget = len(source.tri_v) - 1
         views = ProbeViews(np.array([[0., 0., PROBE_DISTANCE, 0., 0., -1.]]), [], {'spacing': PROBE_DISTANCE})
-        with patch.object(emit.probes, 'select', return_value=views):
-            accepted, _ = emit.carded(source, settings, None, {})
-        self.assertEqual(len(accepted), 1)
-        _, shape, report = accepted[0]
+        units = decide.source_units(source, settings.alpha_keep)
+        group, = decide.unit_candidates(source, dict(enumerate(decide.unit_copies(source, units))))
+        query = emit.RayQuery(source.p, source.tri_v, hit_filter=emit.AlphaTest(source, settings.alpha_keep))
+        shape, report = emit.make_shape(source, group, settings.cards, settings.seed, settings.alpha_keep,
+                                        views=views, query=query)
+        self.assertTrue(decide.fit_passes(report))
+        self.assertLessEqual(len(shape['tris']), decide.unit_triangle_cap(group.unit, budget, len(source.tri_v)))
         self.assertEqual(report['kind'], 'unit')
         fresh = load_source(settings)
         match = shape['rule']['match']
@@ -261,6 +265,7 @@ class ThinUnitTests(unittest.TestCase):
         self.bake_masks(masked=True)
 
     @needs_llvm
+    @profitable_cards
     def test_subpixel_railing_keeps_off_centre_hits(self):
         # A pitch spans one panel pixel. Its stripe hits a quarter-pixel ray but misses the centre.
         settings, _ = self.source_fixture(masked=True, phase_shift=0.25, stripe_kept=STRIPE_TEXELS // 4)
@@ -289,6 +294,7 @@ class ThinUnitTests(unittest.TestCase):
                       silhouette=1., spill=0., objects_kept=objects, triangles=faces, group='leaf')
         return shape, report
 
+    @profitable_cards
     def mixed_leaves(self, *, material_passes, unit_passes, barred=False):
         span = BAR_COUNT * BAR_PITCH
         settings, count = self.source_fixture(masked=not barred, wall=True, offsets=(0., 2 * span),
@@ -386,6 +392,7 @@ class ThinUnitTests(unittest.TestCase):
         np.testing.assert_array_equal(share[:kept], job.renderer.variant.triangles / len(share))
         self.assertEqual(share[-1], 1)
 
+    @profitable_cards
     def test_reference_hides_fallback_cards_at_the_visible_thinning_ratio(self):
         job, source, kept, _, railing_rows = self.foliage_and_bars()
         job.renderer.visibility = SimpleNamespace(rounds=1)
@@ -404,6 +411,7 @@ class ThinUnitTests(unittest.TestCase):
                 expected = railing_rows if count > job.renderer.variant.triangles else np.arange(kept, railing_rows[-1] + 1)
                 np.testing.assert_array_equal(np.flatnonzero(result.camera_hidden), expected)
 
+    @profitable_cards
     def fallback_cards(self, share, *, wall=True):
         heights = (1., 1., 2., 3.)
         offsets = np.arange(len(heights)) * 2 * BAR_COUNT * BAR_PITCH
@@ -445,6 +453,7 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual((report['drawn'], report['triangles'], report['copies']), (8, 6, 4))
         self.assertEqual(summary, ['cards: fallback share=8 spent=8 accepted=3 dropped=0 (0 source triangles)'])
 
+    @profitable_cards
     def unit_scene(self, pairs, *, bad_position=False):
         offsets = np.arange(2 * pairs) * 2 * BAR_COUNT * BAR_PITCH
         settings, count = self.source_fixture(masked=True, offsets=offsets)
@@ -508,6 +517,7 @@ class ThinUnitTests(unittest.TestCase):
             self.fallback_cards(1, wall=False)
 
     @needs_llvm
+    @profitable_cards
     def test_subpixel_stripes_fit_without_spill_rejection(self):
         settings, _ = self.source_fixture(masked=True)
         settings.cards.never = ['leaf']
@@ -525,6 +535,7 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(len(accepted), 1)
 
     @needs_llvm
+    @profitable_cards
     def test_unit_scores_trace_faces_together_and_weight_them_separately(self):
         settings, _ = self.source_fixture(masked=True)
         settings.cards.never = ['leaf']
@@ -549,6 +560,42 @@ class ThinUnitTests(unittest.TestCase):
         for key in ('expected', 'predicted', 'intersection', 'union'):
             self.assertEqual(batch[key], sum(row[key] for row in singles))
         self.assertEqual(batch['iou'], np.mean([row['iou'] for row in singles]))
+
+    def test_floor_rejection_returns_all_bars_and_masked_copies_to_unheld_geometry(self):
+        for kind in ('barred', 'material', 'fallback'):
+            masked = kind != 'barred'
+            settings, count = self.source_fixture(masked=masked, offsets=(0., 2 * BAR_COUNT * BAR_PITCH))
+            if kind == 'material':
+                settings.cards.always = ['leaf']
+            else:
+                settings.cards.never = ['leaf']
+            settings.thin = SimpleNamespace(material='leaf', keep=.5)
+            settings.simplify = SimpleNamespace(dense_edge=BAR_HEIGHT, colour_deviation=1., seal_seams=False)
+            source = load_source(settings)
+            job, = albedo_jobs(settings)
+            job.renderer.variant.triangles = round(count / CARD_FALLBACK_SHARE)
+
+            def fit(src, group, *_args, **_kwargs):
+                shape, report = self.quad_fit(src, settings, group)
+                shape['tris'] = src.tri_v[group.triangles]
+                report['triangles'] = len(shape['tris'])
+                return shape, report
+
+            with self.subTest(kind=kind), contextlib.redirect_stderr(io.StringIO()) as capture, \
+                    patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
+                    patch.object(emit, 'make_shape', side_effect=fit):
+                cut = alpha_tested(source.textures)
+                plan = mesh_import.selection.select_source(job, None, source, cut, carve=False)
+                self.assertEqual(len(plan.accepted), 0)
+                self.assertFalse(plan.ownership.claimed.any())
+                self.assertEqual(plan.reports['leaf']['drawn'], 0)
+                self.assertIn(f'drawn card triangles={count} -> 0', capture.getvalue())
+                rest = plan.rest or mesh_import.selection.rest_geometry(
+                    job, None, source, plan, carve=False, recorder=mesh_import.NULL_RECORDER)
+                np.testing.assert_array_equal(rest.shown[0], source.tri_v)
+                self.assertFalse(rest.shown[-1].any())
+                if masked:
+                    self.assertIn(f'fallback share={count} spent=0 accepted=0', capture.getvalue())
 
     def test_visible_unclaimed_opaque_barred_unit_stays_geometry(self):
         settings, _ = self.source_fixture(wall=True)
@@ -583,6 +630,7 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(decide.unit_triangle_cap(unit, 1, len(unit.triangles)), 4 * len(emit.QUAD_TRIANGLES))
 
     @needs_llvm
+    @profitable_cards
     def test_matched_parts_place_both_when_second_is_out_of_view(self):
         span = BAR_COUNT * BAR_PITCH
         settings, _ = self.source_fixture(masked=True, offsets=(0., 4 * span))
@@ -605,7 +653,8 @@ class ThinUnitTests(unittest.TestCase):
         job, = albedo_jobs(settings)
         eye = np.array([0., 0., PROBE_DISTANCE])
         region = np.array([-eye - BAR_DEPTH, -eye + BAR_DEPTH])
-        scene = SimpleNamespace(region=region, camera=SimpleNamespace(component=SimpleNamespace(near_z=BAR_DEPTH)))
+        camera = SimpleNamespace(components={"camera": SimpleNamespace(near_z=BAR_DEPTH)})
+        scene = SimpleNamespace(region=region, camera=camera)
         with patch.object(emit, 'carded', return_value=([], {})), contextlib.redirect_stderr(io.StringIO()) as capture:
             mesh_import.bake_geometry(job, scene)
             self.assertNotIn('dropped visible masked parts', capture.getvalue())

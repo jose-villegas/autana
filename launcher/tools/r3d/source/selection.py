@@ -200,6 +200,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
     curve_parts = []
     if settings.curves:
         skip_curves = thinned_triangles(settings.thin, tri_m, src.names)
+        skip_curves |= plan.returned[rest_rows]
         if rest_bars is not None:
             # Opaque bars left in the rest geometry stay together instead of becoming individual curves.
             skip_curves |= rest_bars[rest_rows]
@@ -250,13 +251,15 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                 seen_for_thinning += len(card_faces)
         floor = renderer.variant.triangles if settings.simplify else None
         keep, piece = thin_choice(src, tri_v, tri_m, settings, floor, seen_for_thinning, selected, aggregates, cut)
+        returned = plan.returned[rest_rows]
+        keep[returned] = 1
         if np.any(keep < 1):
             kept, points, tri_v = thin(src.p, tri_v, piece, keep, np.random.default_rng(settings.seed))
             seen &= kept
             held = keep < 1
         if selected:
             carved = np.isin(src.tri_o, list(selected))
-            seen[carved] = carved_keep[carved]
+            seen[carved] = (carved_keep | returned)[carved]
         seen &= ~excluded
         if curve_parts and not seen.any():
             raise ValueError(f"{job.asset_name}: every shown triangle is thin; its curves need a mesh to belong to")
@@ -277,6 +280,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         units = card_decide.source_units(src, settings.alpha_keep, dropped=dropped)
     plan = SimpleNamespace(kept=kept, keep=keep, rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
                            dropped=dropped, units=units, ownership=StandInOwnership(len(src.tri_v)),
+                           returned=np.zeros(len(src.tri_v), bool),
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
     if settings.cards is None:
         return plan
@@ -288,14 +292,11 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             kind = 'unit card' if group.unit is not None else 'material card'
             label = report.get('group', src.names[group.material])
             plan.ownership.claim(np.flatnonzero(mask), f"{kind} {label}")
-            if copy_names is not None:
-                for copies in group.placed().prototypes().values():
-                    mesh_bundle.prototype_rows(job, src, shape, copies, copy_names=copy_names)
 
     claimed = 0
 
     def thinning(accepted):
-        # Fallback units are entirely alpha-dropped, so their cards cannot change the rest or its visibility.
+        # The thinning decision needs the provisional rest before fallback groups can be priced.
         nonlocal claimed
         claim(accepted)
         claimed = len(accepted)
@@ -304,6 +305,22 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
 
     plan.accepted, plan.reports = card_emit.carded(
         src, settings, scene, selected, budget=job.renderer.variant.triangles, units=units,
-        thinning=thinning if settings.simplify else None, recorder=recorder)
+        thinning=thinning if settings.simplify else None, returned=plan.returned, recorder=recorder)
+    if plan.returned.any():
+        # A returned card can invalidate both provisional curve claims and the visibility of the rest.
+        plan.rest = None
+        plan.ownership = StandInOwnership(len(src.tri_v))
+        claimed = 0
+        if np.any(plan.returned & dropped):
+            plan.dropped = dropped & ~plan.returned
+            plan.keep = keep | (plan.returned & dropped)
+            plan.rows = np.flatnonzero(plan.keep)
+            plan.kept = with_triangles(src, src.tri_v[plan.keep], src.tri_t[plan.keep], src.tri_m[plan.keep],
+                                       tri_o=src.tri_o[plan.keep])
+            plan.masked_objects = np.setdiff1d(src.tri_o, plan.kept.tri_o)
     claim(plan.accepted[claimed:])
+    if copy_names is not None:
+        for group, shape, _ in plan.accepted:
+            for copies in group.placed().prototypes().values():
+                mesh_bundle.prototype_rows(job, src, shape, copies, copy_names=copy_names)
     return plan
