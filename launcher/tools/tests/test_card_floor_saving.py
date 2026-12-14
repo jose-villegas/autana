@@ -57,17 +57,21 @@ class FloorSavingTest(unittest.TestCase):
         self.assertGreater(saving, 0)
 
     def test_replacing_part_of_a_curved_piece_frees_the_floor_difference_at_the_allocation_share(self):
+        # One copy: a repeated sphere keeps its relief and reaches the same floor at both shares.
         positions, triangles = sphere()
         carded = positions[triangles].mean(axis=1)[:, 1] > 0.0
+        whole, rest = split(positions, triangles, carded)
+        floors = {share: piece_count(Piece("w", positions, triangles, 1), math.inf, share)
+                  for share in (FLOOR_SHARE, MAX_FLOOR_SHARE)}
+        self.assertNotEqual(floors[FLOOR_SHARE], floors[MAX_FLOOR_SHARE])
         for share in (FLOOR_SHARE, MAX_FLOOR_SHARE):
             with self.subTest(share=share):
-                whole, rest = split(positions, triangles, carded, COPIES)
-                expected = COPIES * (piece_count(Piece("w", positions, triangles, COPIES), math.inf, share)
-                                     - piece_count(Piece("r", positions, triangles[~carded], COPIES), math.inf, share))
+                expected = floors[share] - piece_count(Piece("r", positions, triangles[~carded], 1), math.inf, share)
                 saving = floor_saving(whole, rest, share)
                 self.assertEqual(saving, expected)
                 self.assertGreater(saving, 0)
-                self.assertLess(saving, COPIES * np.count_nonzero(carded))
+                self.assertLess(saving, np.count_nonzero(carded))
+
 
 if __name__ == "__main__":
     unittest.main()
