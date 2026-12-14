@@ -15,6 +15,14 @@
 /* The longest status line a scene's `status` hook returns, its NUL included. */
 #define LAB_STATUS_LEN 48
 
+/* Where a path that plays once leaves the finger the camera: it turns about
+ * `focus`, in the camera's parent's space, within `reach` of where the path
+ * left it (lab_orbit_take()). */
+typedef struct {
+    vec3f_t focus;
+    lab_orbit_reach_t reach;
+} lab_path_end_t;
+
 /* What the scene plays along a clip: the entity animated, in its loaded scene. */
 typedef struct {
     entity_t scene; /* ENTITY_NONE when the scene has not loaded */
@@ -28,13 +36,12 @@ typedef struct {
     bool (*seek)(uint32_t t_ms);
     void (*play)(void);
     uint32_t duration_ms; /* the seek path's length */
-    /* A path that plays once sets this when it has played to its end and
-     * holds there. The lab then turns the active camera about `focus` with
-     * the finger, within `reach` of where the path left it, and a double tap
-     * plays the path again from its start. */
-    bool ended;
-    vec3f_t focus;
-    lab_orbit_reach_t reach;
+    /* The seek path's playback: how far along it is, and whether a seek holds it there. */
+    uint32_t at_ms;
+    bool held;
+    /* Optional: what the camera turns about once a path that plays once has
+     * reached its end (lab_path_ended()); NULL, it has no end orbit. */
+    const lab_path_end_t* end;
 } lab_path_t;
 
 typedef struct lab_scene {

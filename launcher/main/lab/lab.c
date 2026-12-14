@@ -430,6 +430,27 @@ lab_play_path(const lab_t* lab) {
     play_path(&path);
 }
 
+/* A path with an end orbit that has played to its end and is not held
+ * there by a seek. A looping director wraps and never ends; an animator
+ * clip's path has no end orbit yet. */
+static bool
+path_ended(const lab_path_t* path) {
+    const uint32_t duration = path_duration_ms(path);
+    if (path->end == NULL || duration == 0) {
+        return false;
+    }
+    if (path->seek != NULL) {
+        return !path->held && path->at_ms >= duration;
+    }
+    return !handle_is_none(path->director) && director_time_ms(path->director) >= duration;
+}
+
+bool
+lab_path_ended(const lab_t* lab) {
+    const lab_path_t path = shown_path(lab);
+    return path_ended(&path);
+}
+
 /* Once the path has ended, the finger turns the camera from where the path
  * left it, and a double tap plays the path again: there it means replay only,
  * never home. */
@@ -437,12 +458,12 @@ static void
 steer_path_end(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     lab_state_t* s = &lab->state;
     const lab_path_t path = shown_path(lab);
-    if (!path.ended) {
+    if (!path_ended(&path)) {
         s->end_orbiting = false;
         return;
     }
     if (!s->end_orbiting) {
-        s->end_orbiting = lab_orbit_take(&s->end_orbit, camera_active(), path.focus, &path.reach);
+        s->end_orbiting = lab_orbit_take(&s->end_orbit, camera_active(), path.end->focus, &path.end->reach);
     }
     if (s->end_orbiting && lab_orbit_steer(&s->end_orbit, dt_ms, input, shell_home_edge(), 0)) {
         s->end_orbiting = false;

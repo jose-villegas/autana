@@ -10,7 +10,7 @@
  * runs, never all the way, and back as it comes to rest. Everything is a
  * function of the path's time, so a frame profile seeks it. Once both have
  * come to rest the path has ended: the finger turns the camera about the
- * hero, and a double tap runs it again (lab_path_t.ended).
+ * hero, and a double tap runs it again (lab_path_t.end).
  */
 #include "apps/render_lab/capybara_sponza/scene_capybara_sponza.h"
 
@@ -69,23 +69,17 @@ TUNE_SETTING(capybara_sponza, contact_strength, CAPYBARA_SPONZA_CONTACT_PERCENT_
 /* Once the run has ended, the finger's orbit about the hero's look point: down
  * to 5 degrees above it, in to half and out to one and a half times where the
  * run left the camera. */
-static const lab_orbit_reach_t RUN_END_REACH = {
-    .pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE,
-    .zoom_in = 0.5F,
-    .zoom_out = 1.5F,
-    .near_clearance = 2.0F,
-};
 
 /* A clip plays at 0.75 to 1.4 of its speed before the next fits better; a
  * held clip reaches 0.1 m/s past its range (as the herd's). */
-#define RUN_GAIT_RATE_MIN  0.75F
-#define RUN_GAIT_RATE_MAX  1.4F
-#define RUN_GAIT_BAND_MPS  0.1F
+#define RUN_GAIT_RATE_MIN   0.75F
+#define RUN_GAIT_RATE_MAX   1.4F
+#define RUN_GAIT_BAND_MPS   0.1F
 /* The run is scripted, so it stands at exactly 0: any motion walks. */
-#define RUN_GAIT_STOP_MPS  0.0F
-#define RUN_GAIT_STEPS_MAX 8
+#define RUN_GAIT_STOP_MPS   0.0F
+#define RUN_GAIT_STEPS_MAX  8
 /* A seek replays the gait in steps this long to find the clip's time. */
-#define RUN_SEEK_STEP_MS   10U
+#define RUN_SEEK_STEP_MS    10U
 
 typedef struct {
     float scale, lane_z;
@@ -105,6 +99,9 @@ static entity_t camera;
 static gait_step_t steps[RUN_GAIT_STEPS_MAX];
 static gait_t gait;
 static uint32_t path_ms;
+/* Its focus, the hero's look point at the end, is set once the run is built. */
+static lab_path_end_t run_end = {
+    .reach = {.pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE, .zoom_in = 0.5F, .zoom_out = 1.5F, .near_clearance = 2.0F}};
 static bool held; /* a seek holds the run until "pose play" */
 
 /* What the panel says in place of the triangle count when the scene could not load. */
@@ -201,7 +198,7 @@ run_duration_ms(void) {
 }
 
 /* The run `dt_ms` on, held at its end: there it stops placing anything, so
- * the camera is the lab's (lab_path_t.ended). */
+ * the camera is the lab's (lab_path_t.end). */
 static void
 advance(uint32_t dt_ms) {
     const uint32_t end_ms = run_duration_ms();
@@ -348,6 +345,7 @@ scene_capybara_sponza_enter(const lab_scene_t* self) {
     }
     path_ms = 0;
     held = false;
+    run_end.focus = look_point(run_at(&runners[HERO], run_duration_ms()).at);
     advance(0);
     (void)camera_activate(camera);
     apply_settings();
@@ -396,9 +394,9 @@ scene_capybara_sponza_path(void) {
                         .seek = seek_run,
                         .play = play_run,
                         .duration_ms = duration_ms,
-                        .ended = duration_ms > 0 && !held && path_ms >= duration_ms,
-                        .focus = ready() ? look_point(run_at(&runners[HERO], path_ms).at) : vec3f_zero(),
-                        .reach = RUN_END_REACH};
+                        .at_ms = path_ms,
+                        .held = held,
+                        .end = &run_end};
 }
 
 const lab_scene_t scene_capybara_sponza = {.name = "Capybara in Sponza",

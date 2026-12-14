@@ -80,12 +80,6 @@ idle_settling(uint32_t ms) {
     return settling;
 }
 
-/* Out of line, so the path's copy stays off the test's frame. */
-static __attribute__((noinline)) bool
-demo_ended(void) {
-    return scene_capybara_sponza.path().ended;
-}
-
 /* Puts the run a frame from its end and lets it go on. */
 static __attribute__((noinline)) void
 play_to_the_end(void) {
@@ -118,7 +112,7 @@ test_the_ended_demo_orbits_settles_and_replays(void) {
 
     play_to_the_end();
     idle(2 * LAB_TEST_FRAME_MS);
-    TEST_ASSERT_TRUE_MESSAGE(demo_ended(), "the run has ended");
+    TEST_ASSERT_TRUE_MESSAGE(lab_path_ended(&render_lab), "the run has ended");
     TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, idle_settling(REST_MS), "the ended demo settles");
     const vec3f_t ended_at = eye();
 
@@ -130,11 +124,11 @@ test_the_ended_demo_orbits_settles_and_replays(void) {
     }
     finger_frame(false, false, true, CENTRE_X + (DRAG_FRAMES * DRAG_PX));
     TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, idle_settling(REST_MS), "let go, the picture settles again");
-    TEST_ASSERT_TRUE_MESSAGE(demo_ended(), "a drag never replays");
+    TEST_ASSERT_TRUE_MESSAGE(lab_path_ended(&render_lab), "a drag never replays");
 
     tap();
     tap();
-    TEST_ASSERT_FALSE_MESSAGE(demo_ended(), "a double tap runs the demo again");
+    TEST_ASSERT_FALSE_MESSAGE(lab_path_ended(&render_lab), "a double tap runs the demo again");
     idle(LAB_TEST_FRAME_MS);
     expect_eye(start);
 }
