@@ -9,8 +9,8 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d.cards.floor_saving import drawn_floor, floor_saving
-from r3d.objects.allocate import Piece, piece_count
+from r3d.cards.floor_saving import floor_saving
+from r3d.objects.allocate import FLOOR_SHARE, MAX_FLOOR_SHARE, Piece, piece_count
 from test_r3d_detail import sphere
 
 PLATE_CELLS = 16
@@ -44,7 +44,7 @@ class FloorSavingTest(unittest.TestCase):
         positions, triangles = plate()
         carded = positions[triangles].mean(axis=1)[:, 0] < 0.5
         whole, rest = split(positions, triangles, carded)
-        saving = floor_saving(whole, rest)
+        saving = floor_saving(whole, rest, FLOOR_SHARE)
         self.assertGreater(np.count_nonzero(carded), 100 * CARD_TRIANGLES)
         self.assertLessEqual(saving, CARD_TRIANGLES)
 
@@ -52,17 +52,22 @@ class FloorSavingTest(unittest.TestCase):
         positions, triangles = sphere()
         whole, rest = split(positions, triangles, np.ones(len(triangles), dtype=bool), COPIES)
         self.assertIsNone(rest)
-        self.assertEqual(floor_saving(whole, rest), COPIES * piece_count(whole, math.inf))
-        self.assertGreater(floor_saving(whole, rest), 0)
+        saving = floor_saving(whole, rest, FLOOR_SHARE)
+        self.assertEqual(saving, COPIES * piece_count(whole, math.inf, FLOOR_SHARE))
+        self.assertGreater(saving, 0)
 
-    def test_replacing_part_of_a_curved_piece_frees_the_floor_difference(self):
+    def test_replacing_part_of_a_curved_piece_frees_the_floor_difference_at_the_allocation_share(self):
         positions, triangles = sphere()
         carded = positions[triangles].mean(axis=1)[:, 1] > 0.0
-        whole, rest = split(positions, triangles, carded, COPIES)
-        self.assertEqual(floor_saving(whole, rest), drawn_floor(whole) - drawn_floor(rest))
-        self.assertGreater(floor_saving(whole, rest), 0)
-        self.assertLess(floor_saving(whole, rest), COPIES * np.count_nonzero(carded))
-
+        for share in (FLOOR_SHARE, MAX_FLOOR_SHARE):
+            with self.subTest(share=share):
+                whole, rest = split(positions, triangles, carded, COPIES)
+                expected = COPIES * (piece_count(Piece("w", positions, triangles, COPIES), math.inf, share)
+                                     - piece_count(Piece("r", positions, triangles[~carded], COPIES), math.inf, share))
+                saving = floor_saving(whole, rest, share)
+                self.assertEqual(saving, expected)
+                self.assertGreater(saving, 0)
+                self.assertLess(saving, COPIES * np.count_nonzero(carded))
 
 if __name__ == "__main__":
     unittest.main()
