@@ -39,8 +39,8 @@ def record_captures():
     pitches = []
     sizing, shape = capture.texel_size, emit.opening_shape
 
-    def size_card(*args):
-        pitch = sizing(*args)
+    def size_card(*args, **kwargs):
+        pitch = sizing(*args, **kwargs)
         pitches.append(pitch)
         return pitch
 
@@ -240,7 +240,7 @@ class DetectionTests(unittest.TestCase):
             query = SimpleNamespace(blocked=lambda origins, directions: np.zeros(len(origins), dtype=bool))
             with (patch.object(probes, 'probe_points', return_value=(points, 1.)),
                   patch.object(probes, 'classify', return_value=(points, np.full(len(points), 'kept')))):
-                eyes = street_eyes(query, np.empty((0, 3)), [hole], camera)
+                eyes = street_eyes(query, np.empty((0, 3)), [hole], camera.region, camera.near_z)
             np.testing.assert_array_equal(eyes, np.tile(points, (PROBE_PASSES, 1)))
             sys.stdout.buffer.write(eyes.tobytes())
         """)
@@ -267,7 +267,7 @@ class PipelineTests(unittest.TestCase):
         generator = runpy.run_path(str(job.settings.source["path"].with_name("wall_fixture.py")))
         rear_eye = np.array([generator["THIN_BLOCK_X"], 1.85, -1.9])
         extent = (1., .4, .4)
-        scene.region = scene.camera.component.region = (rear_eye - extent, rear_eye + extent)
+        scene.region = (rear_eye - extent, rear_eye + extent)
 
         with tempfile.TemporaryDirectory() as directory:
             job.settings.source["path"] = pathlib.Path(directory) / "facade.obj"
@@ -292,7 +292,7 @@ class PipelineTests(unittest.TestCase):
             points = np.concatenate((points, shape["positions"]))
             freed.extend(index for record in mesh_bundle.opening_records(shape) for index in record.get("source_triangles", ()))
         panel = (112, 92)
-        rays = camera_rays(*panel, scene.camera.component.half_fov_short_tan, eye, np.array([0., 0., 1.]), 1)
+        rays = camera_rays(*panel, scene.camera.components["camera"].half_fov_short_tan, eye, np.array([0., 0., 1.]), 1)
         before = probe_depth(RayQuery(source.p, source.tri_v), *rays).reshape(panel[::-1])
         after = probe_depth(RayQuery(points, triangles), *rays).reshape(panel[::-1])
         leaks = see_through_count(before, after)
@@ -350,8 +350,8 @@ class PipelineTests(unittest.TestCase):
 
         scene = self.scene()
         job, = scene.renderers
-        camera = scene.camera.component
-        self.assertIsNotNone(camera.path)
+        camera = scene.camera.components["camera"]
+        self.assertIsNotNone(import_settings.flight_camera(scene))
         panel = (112, 92)
         bundles = []
         with (tempfile.TemporaryDirectory() as directory,
@@ -359,7 +359,7 @@ class PipelineTests(unittest.TestCase):
               patch.object(import_settings, "flight_camera", wraps=import_settings.flight_camera) as flight,
               patch("r3d.poses.path_poses") as sample):
             folder = pathlib.Path(directory)
-            for eye in (scene.camera.position, np.mean(camera.region, axis=0)):
+            for eye in (scene.camera.position, np.mean(scene.region, axis=0)):
                 sample.return_value = (*panel, camera.half_fov_short_tan, camera.near_z, [np.r_[eye, 0., 0., -1.]])
                 geometry = mesh_import.bake_geometry(job, scene, carve=True)
                 mesh_import.write_baked(job, scene, folder, job.asset_name, geometry)
@@ -454,7 +454,7 @@ class PipelineTests(unittest.TestCase):
         scene = self.scene()
         job, = scene.renderers
         job.settings.openings.choice = "card"
-        camera = scene.camera.component
+        camera = scene.camera.components["camera"]
         panel = (112, 92)
         eye = np.asarray(scene.camera.position)
         probes = np.array([eye + [0., 0., 1.], eye])
@@ -521,7 +521,7 @@ class PipelineTests(unittest.TestCase):
                 print(f"shifted quad rejected: {red.exception}")
 
             panel = (896, 736)
-            lens = scene.camera.component.half_fov_short_tan
+            lens = scene.camera.components["camera"].half_fov_short_tan
             # Keep the whole rim in frame so a one-texel inset is visible even for a nearby probe.
             half_span = (hi - lo).max() / 2
             eye = centre + (half_span + pixel) / lens * plane.n
@@ -1028,8 +1028,8 @@ class PipelineTests(unittest.TestCase):
         job, scene = sun_scene([0., 0., 1.])
         scene.tonemap_white = 0.
         scene.indirect = SimpleNamespace(intensity=1.)
-        scene.camera = SimpleNamespace(component=SimpleNamespace(region=((-1., -1., 2.), (1., 1., 4.)),
-                                                                  near_z=.1, half_fov_short_tan=.5))
+        scene.region = ((-1., -1., 2.), (1., 1., 4.))
+        scene.camera = SimpleNamespace(components={"camera": SimpleNamespace(near_z=.1, half_fov_short_tan=.5)})
         job.bake.indirect = None
         job.bake.colour_merge_step = 1
         job.object = None
@@ -1049,7 +1049,8 @@ class PipelineTests(unittest.TestCase):
         depth = -.15
         points = np.column_stack((np.vstack((square, [0., 0.])), np.full(len(square) + 1, -depth)))
         edges = np.arange(len(square))
-        source = SimpleNamespace(p=points, tri_v=np.column_stack((edges, np.roll(edges, -1), np.full_like(edges, len(square)))))
+        source = SimpleNamespace(p=points, tri_o=np.zeros_like(edges),
+                                 tri_v=np.column_stack((edges, np.roll(edges, -1), np.full_like(edges, len(square)))))
         pocket = replace(frontal_pocket((square,), 4, points), front=edges)
         query = RayQuery(source.p, source.tri_v)
         kept, _, _, choices = chosen_cards(source, [pocket], query, STREET_EYES, 1, 100., "card")
@@ -1191,7 +1192,7 @@ class PipelineTests(unittest.TestCase):
                     before = RayQuery(source.p, source.tri_v)
                     after = RayQuery(np.vstack((geometry.positions, shape["positions"])),
                                      np.vstack((geometry.tris, shape["tris"] + len(geometry.positions))))
-                    lens = scene.camera.component.half_fov_short_tan
+                    lens = scene.camera.components["camera"].half_fov_short_tan
                     self.assertEqual(opening_leaks(before, after, STREET_EYES, [record], lens), {0: 0})
                     bare = RayQuery(geometry.positions, geometry.tris)
                     self.assertGreater(opening_leaks(before, bare, STREET_EYES, [record], lens)[0], 0)

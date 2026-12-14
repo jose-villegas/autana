@@ -156,7 +156,7 @@ def report_opening_leaks(job, scene, bundle):
     records = [record for row in rows for record in mesh_bundle.opening_records(row)]
     table = []
     if any("source_triangles" in record for record in records):
-        camera = scene.camera.component
+        camera = scene.camera.components["camera"]
         settings = job.settings
         source = load_source(settings)
         kept, keep = alpha_kept_source(source, settings.alpha_keep)
@@ -174,9 +174,9 @@ def report_opening_leaks(job, scene, bundle):
             placement = world_placement(scene, job.object)
             inverse = np.linalg.inv(placement.matrix).T
             local = lambda points: (points - placement.position) @ inverse
-        eyes = street_eyes(before, face_normals(src.p, src.tri_v)[0], holes, camera, local_eyes=local)
+        eyes = street_eyes(before, face_normals(src.p, src.tri_v)[0], holes, scene.region, camera.near_z, local_eyes=local)
         if not len(eyes):
-            centre = np.asarray(camera.region).mean(axis=0, keepdims=True)
+            centre = np.asarray(scene.region).mean(axis=0, keepdims=True)
             eyes = centre if local is None else local(centre)
         mesh = drawn_mesh(bundle)
         atlas = cut_atlas(len(mesh.tris), mesh.cut_pages) if any(page.cut for page in mesh.cut_pages) else None

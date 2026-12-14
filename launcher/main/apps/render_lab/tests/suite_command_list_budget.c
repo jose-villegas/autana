@@ -18,6 +18,7 @@
 
 #include "apps/render_lab/render_lab.h"
 #include "apps/render_lab/ui/render_lab_settings.h"
+#include "asset/asset_store.h"
 #include "core/memory.h"
 #include "lab/lab_clips.h"
 #include "lab/ui/lab_hud_screen.h"
@@ -145,3 +146,4 @@ run_render_lab_command_budget_suite(void) {
 }
 
 SUITE_REGISTER(run_render_lab_command_budget_suite);
+SUITE_READS(run_render_lab_command_budget_suite, ASSET_ENGINE_PACK);

@@ -1,7 +1,7 @@
 # Impostors
 
 An impostor is a far level of detail for a carved prototype. A batch draws a
-retained far level when the projected error fits its pixel budget<sup>[[161]](../../Citations.md#schaufler-1995)</sup>.
+retained far level when the projected error fits its pixel budget<sup>[[166]](../../Citations.md#schaufler-1995)</sup>.
 
 ```mermaid
 flowchart LR
@@ -123,7 +123,7 @@ and page size.
 
 Octahedral views pick the cell containing the eye direction. A change of cell
 can move the image on screen. Finer grids shrink this jump and store more
-views<sup>[[163]](../../Citations.md#brucks-2018)</sup>.
+views<sup>[[168]](../../Citations.md#brucks-2018)</sup>.
 
 The source panels show albedo. The cypress and street lamp rows include
 candidates baked for comparison. The lamp's source includes the glass.

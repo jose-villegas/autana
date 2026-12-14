@@ -154,11 +154,11 @@ run "$HOST" --quarter 0 --scene "$ID" --object "$FULL" --frames "$FIDELITY_FRAME
 run "$PYTHON" launcher/tools/render/render_compare.py --out "$W/committed-smooth-unused.png" \
     --reference-video "$W/committed-smooth.avi" "$REFERENCE" --reference-scale 2 > "$W/committed-smooth-compare.log"
 # bake_and_render SCENE DIR MESH OBJECT: bake SCENE, whose import sits beside it,
-# into DIR, pack MESH in place of the committed one and render the fidelity
-# poses to DIR.avi.
+# into DIR (scratch_bake.py takes a bake the lock holds from it), pack MESH in
+# place of the committed one and render the fidelity poses to DIR.avi.
 bake_and_render() {
     scene=$1 dir=$2 mesh=$3 object=$4
-    run "$R3D_PYTHON" launcher/tools/r3d/mesh_import.py "$scene" --mesh "$mesh" --out "$dir" > "$dir/bake.log" 2>&1
+    run "$R3D_PYTHON" launcher/tools/render/scratch_bake.py "$scene" "$object" "$dir" > "$dir/bake.log" 2>&1
     run "$PYTHON" launcher/tools/r3d/build_pack.py -o "$dir/assets" "$SCENE" --replace "$mesh=$dir/$mesh.bundle"
     AUTANA_ASSET_DIR="$dir/assets" run "$HOST" --quarter 0 --scene "$ID" --object "$object" --frames "$FIDELITY_FRAMES" --dt "$FIDELITY_DT" \
         -o "$dir/frame.bmp" --video "$dir.avi" 2> "$dir/render.log"
@@ -206,8 +206,7 @@ run "$PYTHON" launcher/tools/render/render_compare.py --out "$W/indirect-look.pn
     > "$W/indirect-look.log"
 
 # The simplifier against the fit: OBJECT's CPU start, the import simplified to
-# the variant's shared shape error, baked from the committed scene in place, so the paths it
-# names resolve, beside the committed fit.
+# the variant's shared shape error, the locked start of the committed scene, beside the committed fit.
 run mkdir -p "$W/start"
 bake_and_render "$SCENE" "$W/start" "$MESH" "$FULL"
 #   against_reference <video> <heatmap image> <label>
@@ -232,8 +231,8 @@ run "$PYTHON" launcher/tools/render/render_compare.py --out "$W/bake-fidelity-fu
     --bake simplifier "$W/start.avi" --bake fitted "$W/committed-smooth.avi" \
     --reference-sheet "$RENDER/bake-fidelity-full-sheet.png" > "$W/bake-fidelity-full-sheet.log"
 
-"$R3D_PYTHON" "launcher/tools/render/doc_tables.py" "$W" "$TABLES" "$ID" "$FULL"
+run "$R3D_PYTHON" "launcher/tools/render/doc_tables.py" "$W" "$TABLES" "$ID" "$FULL"
 # The same numbers as charts: ${ID}-fidelity.png, ${ID}-indirect.png, ${ID}-indirect-look.png.
-"$R3D_PYTHON" launcher/tools/render/bake_charts.py "$TABLES" "$RENDER" "$ID"
+run "$R3D_PYTHON" launcher/tools/render/bake_charts.py "$TABLES" "$RENDER" "$ID"
 
-"$R3D_PYTHON" "launcher/tools/render/doc_import_examples.py" "$SCENE" "$FULL" "$HOST" "$W" "$RENDER" "$FIDELITY_FRAMES" "$FIDELITY_DT" > "$W/import-examples.log" 2>&1
+run "$R3D_PYTHON" "launcher/tools/render/doc_import_examples.py" "$SCENE" "$FULL" "$HOST" "$W" "$RENDER" "$FIDELITY_FRAMES" "$FIDELITY_DT" > "$W/import-examples.log" 2>&1

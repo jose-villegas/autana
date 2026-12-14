@@ -19,7 +19,11 @@ half_fov_short_tan = 0.47
 near_z = 0.05
 background = 0x9CC0E6
 region = { min = [-8.0, 1.4, 0.8], max = [8.0, 2.2, 5.0] }
-path = { animation = "openings_sweep.anim.toml", node = "camera" }
+[objects.director]
+timeline = "openings_sweep"
+wrap = "loop"
+play = true
+bind = { camera = "sweep" }
 
 [[objects]]
 name = "front"

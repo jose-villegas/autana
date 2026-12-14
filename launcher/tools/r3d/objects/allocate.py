@@ -383,6 +383,11 @@ def piece_count(piece, error, share=FLOOR_SHARE) -> int:
     return counts[bisect_right(errors, error) - 1]
 
 
+def drawn_floor(piece, share) -> int:
+    """The drawn triangles the floor check charges a piece at `share`: its count at its cap, once per copy."""
+    return piece.copies * piece_count(piece, math.inf, share)
+
+
 def sample_error(piece, error, share=FLOOR_SHARE) -> float:
     """Finest measured error that reaches the count available at an already capped error."""
     piece = piece.at_error(error, share)

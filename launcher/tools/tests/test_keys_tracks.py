@@ -41,7 +41,7 @@ const anim_component_fields_t COMPONENT = {{ COMPONENT_{tag}, FIELDS, sizeof FIE
 
 
 def decoded_curve(field, interp, keys, **extra):
-    track = dict(object="prop", field=field, interp=interp, keys=keys, **extra)
+    track = dict(track="prop", field=field, interp=interp, keys=keys, **extra)
     doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation="path", tracks=[track])))
     entry = tracks_asset.encode(*tracks_asset.clip_tracks(doc, binary, doc["animations"][0]))
     tracks, _ = tracks_asset.decode(entry)
@@ -104,7 +104,7 @@ class TrackKeysBakeTests(KeysTracksTestCase):
                 ("rotation", [[0, 0, 0, 1], [-h, 0, 0, -h], [0, h, 0, h]],
                  f'position = [1, 2, 3], rotation = [0, {h}, 0, {h}]'),
             ):
-                text += f'\n[[tracks]]\nobject = "blue"\nfield = "{field}"\ninterp = "{interp}"\n'
+                text += f'\n[[tracks]]\ntrack = "blue"\nfield = "{field}"\ninterp = "{interp}"\n'
                 if with_offset:
                     text += f"offset = {{ {offset} }}\n"
                 keys = []
@@ -138,7 +138,7 @@ class TrackKeysBakeTests(KeysTracksTestCase):
         for change, label, key, message in (
             ({"interp": "smooth"}, "blue.position", 0, "interp"),
             ({"interp": []}, "blue.position", 0, "interp"),
-            ({"object": ""}, ".position", 0, "object"),
+            ({"track": ""}, ".position", 0, "track"),
             ({"field": "missing"}, "blue.missing", 0, "field"),
             ({"keys": []}, "blue.position", 0, "keys"),
             ({"keys": [1]}, "blue.position", 0, "key"),
@@ -164,14 +164,14 @@ class TrackKeysBakeTests(KeysTracksTestCase):
             ({"interp": "cubic", "keys": [{"t": 0, "v": [0, 0, 0], "in": [0, 0], "out": [0, 0, 0]}]},
              "blue.position", 0, "3"),
         ):
-            track = dict(object="blue", field="position", interp="linear", keys=[{"t": 0, "v": [0, 0, 0]}])
+            track = dict(track="blue", field="position", interp="linear", keys=[{"t": 0, "v": [0, 0, 0]}])
             track.update(change)
             with self.subTest(change=change), \
                     self.assertRaisesRegex(ValueError, rf"{re.escape(label)}.*key {key}.*{message}"):
                 keys_file.build(dict(animation="path", tracks=[track]))
 
     def test_invalid_track_keys_tables(self):
-        track = dict(object="blue", field="position", interp="linear", keys=[{"t": 0, "v": [0, 0, 0]}])
+        track = dict(track="blue", field="position", interp="linear", keys=[{"t": 0, "v": [0, 0, 0]}])
         for values, message in (
             (dict(animation="path", tracks=[track], node="blue"), "expected animation and tracks"),
             (dict(animation="", tracks=[track]), "animation"),
@@ -205,7 +205,7 @@ class SceneFieldTests(KeysTracksTestCase):
                 self.assertTrue(entries, table)
                 expected.update({(tags[tag], field): (names.index(kind), bool(step))
                                  for step, field, kind in entries})
-        self.assertTrue(expected)
+        self.assertTrue(any(step for _, step in expected.values()))
         self.assertEqual(scene_fields.fields(), expected)
 
     def test_discovery_reads_a_field_list_macro(self):
@@ -233,25 +233,25 @@ class SceneFieldTests(KeysTracksTestCase):
         first = 'animation = "path"\n'
         tracks = '''
 [[tracks]]
-object = "prop"
+track = "prop"
 field = "position"
 interp = "step"
 keys = [{t = 0, v = [0, 0, 0]}]
 
 [[tracks]]
-object = "prop"
+track = "prop"
 field = "TEST.amount"
 interp = "cubic"
 keys = [{t = 0, v = [1, 2], in = [3, 4], out = [5, 6]}]
 
 [[tracks]]
-object = "prop"
+track = "prop"
 field = "other"
 interp = "step"
 keys = [{t = 0, v = 7}]
 
 [[tracks]]
-object = "prop"
+track = "prop"
 field = "NEXT.amount"
 interp = "linear"
 keys = [{t = 0, v = 8}]
@@ -298,7 +298,7 @@ keys = [{t = 0, v = 8}]
         keys = '''
 animation = "path"
 [[tracks]]
-object = "prop"
+track = "prop"
 field = "TEST.rotation"
 interp = "linear"
 keys = [{t = 0, v = [0, 0.5, 1]}, {t = 2, v = [0.5, 1, 0]}]
@@ -475,6 +475,125 @@ class DecodedCurveTests(KeysTracksTestCase):
         self.assertEqual(translated["values"], [(1, 0, 0), (5, 7, 9), (0, 1, 0)])
         with self.assertRaisesRegex(ValueError, r"prop.near_z key 0.*offset"):
             decoded_curve("near_z", "step", [dict(t=0, v=1)], offset={})
+
+
+BLOCK_TRACK = dict(track="rig", field="clip", blocks=[
+    dict(t=0, clip="idle"), dict(t=0.4, clip="walk", speed=1.25, blend_ms=250),
+    dict(t=0.6, clip="gallop", blend_ms=300),
+])
+
+
+class ClipBlockTests(KeysTracksTestCase):
+    def test_name_key_round_trip(self):
+        for hash_value in [0, 1, 0xffff, 0x10000, 0xffffffff]:
+            with self.subTest(hash_value=hash_value):
+                self.assertEqual(scene_fields.decode_name(scene_fields.encode_name(hash_value)), hash_value)
+
+    def test_clip_blocks_expand_and_merge(self):
+        for extra in [[], [dict(track="rig", field="speed", interp="step", keys=[dict(t=0.5, v=2)])]]:
+            with self.subTest(extra=extra):
+                values = dict(animation="path", duration=1, tracks=[BLOCK_TRACK, *extra])
+                doc, binary = gltf_read.parse_glb(keys_file.build(values))
+                tracks, duration, root, ground = tracks_asset.clip_tracks(doc, binary, doc["animations"][0])
+                decoded, _ = tracks_asset.decode(tracks_asset.encode(tracks, duration, root, ground))
+                clip, speed, blend = decoded
+                self.assertEqual([t["field"] for t in decoded], ["clip", "speed", "blend_ms"])
+                self.assertTrue(all(t["interpolation"] == "STEP" for t in decoded))
+                self.assertEqual([scene_fields.decode_name(v) for v in clip["values"]], [
+                        keys_file.name_hash(name) for name in ("idle", "walk", "gallop")])
+                self.assertClose(speed["times"], [0, 0.4, 0.5, 0.6] if extra else [0, 0.4, 0.6], rel=1e-6)
+                self.assertEqual(speed["values"], [(1,), (1.25,), (2,), (1,)] if extra else [(1,), (1.25,), (1,)])
+                self.assertEqual(blend["values"], [(0,), (250,), (300,)])
+
+    def test_bad_clip_blocks(self):
+        for tracks, message in [
+            ([BLOCK_TRACK, dict(track="rig", field="speed", interp="step", keys=[dict(t=0.4, v=2)])], "duplicate"),
+            ([dict(track="rig", field="speed", interp="linear", keys=[dict(t=0, v=2)])], "step"),
+            ([dict(track="rig", field="clip", interp="step", keys=[dict(t=0, v=1)])], "name"),
+            ([dict(BLOCK_TRACK, blocks=[dict(t=0, clip="idle", speed=-1)])], "speed"),
+            ([dict(BLOCK_TRACK, blocks=[dict(t=0, clip="idle", blend_ms=-1)])], "blend"),
+        ]:
+            with self.subTest(tracks=tracks, message=message):
+                with self.assertRaisesRegex(ValueError, message):
+                    keys_file.build(dict(animation="path", tracks=tracks))
+
+    def test_block_only_duration_keeps_the_last_block(self):
+        for blocks in [
+            [dict(t=0, clip="idle", speed=0)],
+            [dict(t=0, clip="idle"), dict(t=1, clip="walk", blend_ms=250)],
+            [dict(t=0, clip="idle"), dict(t=1, clip="idle")],
+        ]:
+            with self.subTest(blocks=blocks):
+                values = dict(animation="path", duration=1.5, tracks=[dict(BLOCK_TRACK, blocks=blocks)])
+                doc, binary = gltf_read.parse_glb(keys_file.build(values))
+                tracks, duration, root, ground = tracks_asset.clip_tracks(doc, binary, doc["animations"][0])
+                decoded, stored_duration = tracks_asset.decode(tracks_asset.encode(tracks, duration, root, ground))
+                self.assertEqual(stored_duration, 1500)
+                self.assertEqual(decoded[0]["times"], [block["t"] for block in blocks])
+
+                if len(blocks) == 2 and blocks[-1]["clip"] == "walk" and has_compiler():
+                    clip = clip_of(self.root, """
+animation = "path"
+duration = 1.5
+[[tracks]]
+track = "rig"
+field = "clip"
+blocks = [{t = 0, clip = "idle"}, {t = 1, clip = "walk", blend_ms = 250}]
+""")
+                    args = ["--from", 1000, "--every", 499, "--until", 2000]
+                    for mode, last in (([], "idle"), (["--clamp"], "walk")):
+                        output = track_host.sample(clip, args + mode)
+                        names = [scene_fields.decode_name(tuple(map(float, hi_lo)))
+                                 for _, field, *hi_lo in map(str.split, output.splitlines()) if field == "rig:ANMR.clip"]
+                        self.assertEqual(names, [keys_file.name_hash(name) for name in ("walk", "walk", last)])
+
+    def test_block_only_duration_validation(self):
+        for duration, blocks, message in [
+            (None, [dict(t=0, clip="idle")], "duration"),
+            (1, [dict(t=0, clip="idle"), dict(t=1, clip="walk")], "duration"),
+            (1.1, [dict(t=0, clip="idle"), dict(t=1, clip="walk", blend_ms=250)], "blend"),
+            (2, [dict(t=0, clip="idle", blend_ms=250)], "first block"),
+            (2, [dict(t=0, clip="idle"), dict(t=0, clip="walk")], "strictly"),
+            (2, [dict(t=0, clip="idle"), dict(t=1, clip="walk"), dict(t=0.5, clip="idle")], "strictly"),
+            (2, [dict(t=0, clip="")], "nonempty name"),
+        ]:
+            with self.subTest(duration=duration, blocks=blocks, message=message):
+                values = dict(animation="path", tracks=[dict(BLOCK_TRACK, blocks=blocks)])
+                if duration is not None:
+                    values["duration"] = duration
+                with self.assertRaisesRegex(ValueError, message):
+                    keys_file.build(values)
+
+    def test_keys_refuse_times_in_the_same_millisecond(self):
+        for track in [
+            dict(BLOCK_TRACK, blocks=[dict(t=0.9996, clip="idle"), dict(t=1.0004, clip="walk")]),
+            dict(track="rig", field="speed", interp="step", keys=[dict(t=0.9996, v=1), dict(t=1.0004, v=2)]),
+            dict(track="rig", field="speed", interp="step", keys=[dict(t=0.4004, v=2)]),
+        ]:
+            with self.subTest(track=track):
+                tracks = [BLOCK_TRACK, track] if track["field"] == "speed" and len(track["keys"]) == 1 else [track]
+                with self.assertRaisesRegex(ValueError, rf"rig.*\.{track['field']}.*millisecond"):
+                    keys_file.build(dict(animation="path", duration=2, tracks=tracks))
+
+    def test_half_millisecond_duration_matches_the_final_key(self):
+        track = dict(track="rig", field="near_z", interp="step", keys=[dict(t=0, v=1), dict(t=1.0025, v=2)])
+        doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation="path", duration=1.0025, tracks=[track])))
+        tracks, duration, root, ground = tracks_asset.clip_tracks(doc, binary, doc["animations"][0])
+        self.assertEqual(tracks_asset.decode(tracks_asset.encode(tracks, duration, root, ground))[1], 1003)
+
+    def test_glb_import_checks_block_timing(self):
+        for end, message in [(None, "block must start"), (1100, "blend ends")]:
+            with self.subTest(end=end, message=message):
+                track = dict(BLOCK_TRACK, blocks=[dict(t=0, clip="idle"), dict(t=1, clip="walk", blend_ms=250)])
+                values = dict(animation="path", duration=1.5, tracks=[track])
+                doc, binary = gltf_read.parse_glb(keys_file.build(values))
+                animation = doc["animations"][0]
+                if end is None:
+                    animation.pop("extras")
+                else:
+                    animation["extras"][tracks_asset.DURATION_EXTRA] = end
+                with self.assertRaisesRegex(ValueError, rf"rig:ANMR\..*{message}"):
+                    tracks_asset.clip_tracks(doc, binary, animation)
 
 
 if __name__ == "__main__":

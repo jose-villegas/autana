@@ -27,8 +27,11 @@ false for a non-camera entity or an invalid value.
 | `scene/animator/animator.h` | `animator_set_clips()` | attaches clips and a skeleton |
 | | `animator_play()`, `_set_speed()`, `_set_paused()`, `_seek()` | control its playback slots |
 | | `animator_clip_count()`, `_clip_name()`, `_clip_duration_ms()`, `_current_clip()`, `_paused()` | query them |
+| [`scene/director/director.h`](../../../launcher/main/scene/director/director.h) | `director_play()`, `director_pause()`, `director_playing()` | Control one entity's timeline clock. |
+| | `director_seek()`, `director_time_ms()`, `director_duration_ms()` | Apply an integer-millisecond pose immediately or query the clock and clip. |
 | `scene/animator/gait.h` | `gait_pick()`, `gait_apply()` | the clip and playback rate for a ground speed, so a walker's feet keep pace; a still clip only up to `stop_mps` |
 | `scene/camera/camera.h` | `camera_first(within)`, `camera_flight(within)`, `camera_lens()` | the first camera below `within`; its first on a path, else its first; a camera's lens |
+| | `camera_director()` | The first director that writes this camera. |
 | | `camera_activate()`, `camera_deactivate()`, `camera_active()` | the one active camera engine-wide |
 | | `camera_cut()` | after a jump of the active camera, the renderer drops what it carried from earlier frames |
 | | `camera_set_present()`, `_set_skip_hidden()` | per-camera settings |
@@ -60,3 +63,36 @@ camera changes what is seen.
 Each skinned renderer reads its lighting mode from SKIN, direct by default;
 `skin_set_light_mode()` changes it. See
 [Lighting modes](../animation/Skinned-Lighting.md#lighting-modes).
+
+## Enabled state
+
+A director can key a bound object's enabled flag with `ENTY.enabled`.
+Use step interpolation and float values. Zero disables the entity and any
+other value enables it. The entity is enabled before its first key.
+
+The director reapplies the keyed value the next time it samples the track, including
+on seek. If any active skin cannot get its buffers, the scene releases all its
+skin buffers and retries active skins in row order.
+
+## Hinge
+
+A hinge turns around a rest-frame axis using the object's authored local pose
+as its rest pose. The SCNE angle applies unless a director keys
+`HNGE.angle`. Both use radians and clamp to the authored bounds.
+
+The hinge reserves position and rotation. Scale remains writable.
+Constraint owners, targets and their ancestors require unhinged transforms.
+
+See [Hinge](../../kinematics/Hinge.md) for the pose calculation and
+[Scene Files](Scene-Files.md#hinge) for authoring.
+
+## Timeline step and seek
+
+Sampling writes keyed fields and enabled flags. Constraints and hinges then
+update local transforms.
+
+```mermaid
+flowchart LR
+    Sample["Sample timeline"] --> Settle["Settle skins"] --> Drive["Apply constraints, then hinges"]
+    Drive --> Pose["Step: pose due skins<br/>Seek: repose now"]
+```

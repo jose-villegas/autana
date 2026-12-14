@@ -262,8 +262,9 @@ the presets vary the copies' geometry, layout and colour modes.
 | `stress-small-dither` | ![Stress small dither: a wall of coarse noisy planes, dithered](../../../../../docs/images/overview/render-lab-stress-small-dither.png) | the same wall, its corners far apart in colour, under the dither style | the small fill's dither kernel, which only that setting selects |
 | `stress-small-off` | ![Stress small off: many small spheres, the small fill off](../../../../../docs/images/overview/render-lab-stress-small-off.png) | `stress-tiny-copies` with the small fill off | the row walk's flat fill, which the small fill otherwise takes first |
 | `stress-stack-skip` | ![Stress stack skip: planes one behind another, hidden clusters skipped](../../../../../docs/images/overview/render-lab-stress-stack-skip.png) | `stress-stack`, its camera skipping clusters behind drawn depth as Bistro's does | the hidden-cluster test and the fills of a view that skips |
+| `stress-occlusion-order` | ![Cull view from above, with the wall green and skipped clusters purple](../../../../../docs/images/overview/render-lab-stress-occlusion-order.png) | a near wall and a tessellated plane behind it, with both root bounds enclosing the held eye | the near wall's depth lets the raster skip clusters in the far instance |
 | `stress-sliver-skip` | ![Stress sliver skip: one coarse sphere, its outline slivers capped](../../../../../docs/images/overview/render-lab-stress-sliver-skip.png) | one coarse sphere, its camera skipping clusters behind drawn depth | the capped row walk: outline slivers whose saturated depth plane is held at their vertex limit |
-| `stress-settle` | ![Live and settled comparison](../../../../../docs/images/render/settle.png) | a held wall of tessellated textured planes | quiet-band refinement, with partial redraw enabled by the preset |
+| `stress-settle` | ![Live and settled comparison](../../../../../docs/images/render/settle.png) | a held wall of tessellated textured planes | quiet-tile refinement, with partial redraw enabled by the preset |
 | `stress-carved-blend` | ![Stress carved blend: bumpy balls close up, changing level through dither masks](../../../../../docs/images/overview/render-lab-stress-carved-blend.png) | `stress-carved-near` with `lod.blend` on | the dithered blend's masked fill as a group moves between levels |
 
 ![Butterfly wing motion](../../../../../docs/images/overview/render-lab-butterflies.gif)
@@ -349,7 +350,7 @@ python launcher/main/apps/render_lab/tools/stress_goals.py --unpegged stress-uni
 
 Each pose draws one counted frame and one warm frame before measurement.
 Swinging presets measure `FRAME_PROFILE_REPLAY_DRAWS` frames; held presets
-measure the default settle hold plus `RENDER_SETTLE_BANDS` frames.
+measure the default settle hold plus `RENDER_SETTLE_RUNS` frames.
 
 The settle preset pauses its camera and samples the same pose throughout.
 Its `render.partial_redraw` setting enables kept rows even in the perf suite.
@@ -464,14 +465,16 @@ can differ slightly from an unbroken run, which steps clips by frame time.
 
 ### Capybara in Sponza
 
-`capybara-sponza` loads Sponza's fitted full bake and the capybara as two
-scenes, both drawn through Sponza's camera. The capybara rests between the
+`capybara-sponza` loads Sponza's fitted full bake, drawn with its textures
+whatever `render_lab.textures` says, and the capybara as two scenes, both
+drawn through Sponza's camera. The capybara rests between the
 first pair of columns, gallops down the atrium and rests between the last
 pair; its clip and rate come from its ground speed. A third-person camera
 starts a little round from its face, turns slowly toward its back as it runs,
 never reaching it, and comes back as it stops. With frame generation on, a
 generated frame shows the capybara where the last drawn frame put it.
-The capybara uses BLOB contact coverage with warp off.
+The capybara uses SILHOUETTE contact coverage with warp off.
+Its darkness is the tunable `capybara_sponza.contact_strength`, in percent of full; it starts at 10.
 
 ![Capybara in Sponza: the capybara's run down the atrium, rest to rest, under a third-person camera](../../../../../docs/images/overview/render-lab-capybara-sponza.gif)
 
@@ -559,7 +562,7 @@ engine page shows the [presentation GIFs](../../../../../docs/render/frame/Dynam
 
 `--view shaded|depth|tiles|meshlets|cull|overdraw` selects the declared context view.
 Depth and tiles show a lit-mesh scene's depth buffer, or that depth
-reduced to `RASTER_SHOW_TILE` squares. The depth is `raster_draw()`'s
+reduced to `RASTER_TILE` squares. The depth is `raster_draw()`'s
 own buffer, unchanged; `raster_show()` only colours it and takes each
 tile's farthest depth, so the views are what the renderer holds at the
 moment it upscales the frame. Near is bright and far dark, stretched over the
@@ -705,7 +708,7 @@ be checked to have measured the same thing.
 
 | Image | Shows |
 |---|---|
-| `render-lab-sponza.gif` | the start of the Sponza flythrough, on the fitted full mesh |
+| `render-lab-sponza.gif` | the start of the Sponza flythrough, on the fitted full mesh with its textures |
 | `render-lab-herd.gif` | the biggest herd (`herd-8`) walking for 12 s, each clip at the pace of its ground speed, as the camera turns a fifth of the way round it from closer than its home view (`render_lab.orbit_zoom`) |
 | `render-lab-water.gif` | the water scene's swing (`render water swing`): rocked side to side, hard and then calmer, flipped over and straight back twice on the way, leaned back so the surface shows, in the `FAST - DITHER` small fill; landscape, as the other clips |
 

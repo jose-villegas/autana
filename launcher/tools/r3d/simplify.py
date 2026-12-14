@@ -70,7 +70,9 @@ def merge_close_colours(q, rgb, tolerance):
     earlier vertex, in colour order, whose colour is within `tolerance` on
     every channel given that vertex's colour. What stays differs from every
     other colour at its position by more than the tolerance, so merging
-    again changes nothing."""
+    again changes nothing. The tolerance is per RGB: a two-sided vertex's
+    front and back colours are each held to it."""
+    tolerance = np.tile(tolerance, rgb.shape[1] // len(tolerance))
     _, ids, count = np.unique(q, axis=0, return_inverse=True, return_counts=True)
     order = np.argsort(ids.reshape(-1), kind="stable")
     bounds = np.concatenate([[0], np.cumsum(count)])

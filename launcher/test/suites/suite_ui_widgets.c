@@ -24,6 +24,7 @@
 #ifdef DEVICE_BUILD
 #include "esp_log.h"
 #endif
+#include "asset/asset_store.h"
 #include "draw/draw.h"
 #include "draw/draw_font_roles.h"
 #include "gfx/gfx.h"
@@ -1299,7 +1300,7 @@ test_ui_end_in_band_mode_is_replayed_over_each_band(void) {
  * no rows of its own. */
 static void
 expanded_text_frame(const char* text) {
-    gfx_expand_frame(false, 0, 0);
+    gfx_expand_frame(false, NULL, 0);
     const input_t idle = {0};
     ui_begin(&idle);
     if (ui_begin_screen(ui_context(), "Hud", MU_OPT_NOTITLE | MU_OPT_NOFRAME)) {
@@ -1979,7 +1980,7 @@ run_ui_widgets_suite(void) {
 }
 
 SUITE_REGISTER(run_ui_widgets_suite);
-SUITE_READS(run_ui_widgets_suite, SAND_PACK);
+SUITE_READS(run_ui_widgets_suite, SAND_PACK, ASSET_ENGINE_PACK);
 
 static void
 paint_menu_band(int row0, int row1, gfx_color_t* target) {

@@ -200,10 +200,10 @@ draw_coverage_row(const r3d_span_target_t* target, const r3d_lens_t* lens, blob_
 }
 
 static inline __attribute__((always_inline)) void
-bounded_row(const blob_bounds_t* bounds, int width, int y, int* x0, int* x1) {
+bounded_row(const blob_bounds_t* bounds, int first, int end, int y, int* x0, int* x1) {
     const float row = (float)y + 0.5F;
-    float left = (float)width;
-    float right = 0.0F;
+    float left = (float)end;
+    float right = (float)first;
     for (int i = 0; i < bounds->count; i++) {
         const vec2f_t a = bounds->corners[i];
         const vec2f_t b = bounds->corners[(i + 1) % bounds->count];
@@ -213,20 +213,20 @@ bounded_row(const blob_bounds_t* bounds, int width, int y, int* x0, int* x1) {
             right = fmaxf(right, x);
         }
     }
-    *x0 = mathi_max(0, (int)floorf(left));
-    *x1 = mathi_min(width, (int)ceilf(right));
+    *x0 = mathi_max(first, (int)floorf(left));
+    *x1 = mathi_min(end, (int)ceilf(right));
 }
 
 static inline __attribute__((always_inline)) void
-bounded_rows(const blob_bounds_t* bounds, int count, int width, int y, int* x0, int* x1) {
+bounded_rows(const blob_bounds_t* bounds, int count, int first, int end, int y, int* x0, int* x1) {
     if (count == 1) {
-        bounded_row(bounds, width, y, x0, x1);
+        bounded_row(bounds, first, end, y, x0, x1);
         return;
     }
     recti_t interval = recti_empty();
     for (int i = 0; i < count; i++) {
         if (y >= bounds[i].first_row && y < bounds[i].end_row) {
-            bounded_row(&bounds[i], width, y, x0, x1);
+            bounded_row(&bounds[i], first, end, y, x0, x1);
             interval = recti_union(interval, (recti_t){*x0, y, *x1 - *x0, 1});
         }
     }
@@ -238,11 +238,12 @@ bounded_rows(const blob_bounds_t* bounds, int count, int width, int y, int* x0, 
 static inline __attribute__((always_inline)) void
 draw_rows(const r3d_span_target_t* target, const r3d_lens_t* lens, blob_plane_t* blobs, const blob_bounds_t* bounds,
           const unsigned* thresholds, int count, int first_row, int end_row, bool radial, bool circular) {
-    const int width = mathi_min(lens->width, target->rows.attachment[GFX_ATTACHMENT_COLOR].width);
+    const int first = r3d_span_first_column(target);
+    const int end = mathi_min(lens->width, r3d_span_end_column(target));
     for (int y = first_row; y < end_row; y++) {
         int x0;
         int x1;
-        bounded_rows(bounds, count, width, y, &x0, &x1);
+        bounded_rows(bounds, count, first, end, y, &x0, &x1);
         if (x0 < x1) {
             if (radial) {
                 draw_row(target, lens, blobs, y, x0, x1, circular);

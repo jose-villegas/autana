@@ -72,8 +72,8 @@ run "$W/render_lab_render" --quarter 1 --no-hud --scene stress-few-butterflies -
 run "$PYTHON" launcher/tools/docs/figures.py gif "$W/butterflies-motion.avi" \
     "$OUT/render-lab-butterflies.gif" --fps "1000/$BUTTERFLY_DT"
 
-# The start of the flythrough, on the fitted full mesh.
-run "$W/render_lab_render" --quarter 1 --no-hud --scene sponza --frames 90 --dt 100 \
+# The start of the flythrough, on the fitted full mesh with its textures.
+run "$W/render_lab_render" --quarter 1 --no-hud --scene sponza --tune render_lab.textures=1 --frames 90 --dt 100 \
     -o "$W/sponza-motion.bmp" --video "$W/sponza-motion.avi" 2> "$W/sponza.log"
 run "$PYTHON" launcher/tools/docs/figures.py gif "$W/sponza-motion.avi" "$OUT/render-lab-sponza.gif" --fps 8 --seconds 6
 
@@ -128,8 +128,8 @@ run "$PYTHON" launcher/tools/docs/figures.py gif "$W/capybara-sponza-motion.avi"
     --fps "1000/$CAPYBARA_SPONZA_DT"
 
 # One still of the same run, early enough that the capybara is close and its
-# contact blob shows on the floor.
+# contact blob shows on the floor: the demo casts a silhouette, so ask for the blob.
 CAPYBARA_SPONZA_BLOB_FRAMES=30
 run "$W/render_lab_render" --quarter 1 --no-hud --scene capybara-sponza --frames "$CAPYBARA_SPONZA_BLOB_FRAMES" \
-    -o "$W/capybara-sponza-blob.bmp" 2> "$W/capybara-sponza-blob.log"
+    --contact-shape blob -o "$W/capybara-sponza-blob.bmp" 2> "$W/capybara-sponza-blob.log"
 run "$PYTHON" launcher/tools/docs/figures.py png "$W/capybara-sponza-blob.bmp" "$RENDER_OUT/contact-blob-atrium.png"

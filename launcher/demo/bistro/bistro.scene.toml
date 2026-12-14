@@ -43,7 +43,11 @@ near_z = 6.0
 background = 0x9CC0E6
 # Camera-region visibility keeps surfaces seen from inside the source bounds.
 region = { min = [-3903.641, -472.618, -5496.061], max = [6956.372, 2720.772, 6030.092] }
-path = { animation = "street.anim.toml", node = "camera" }
+[objects.director]
+timeline = "street"
+wrap = "loop"
+play = true
+bind = { camera = "camera" }
 
 [[objects]]
 name = "street_fitted_full"

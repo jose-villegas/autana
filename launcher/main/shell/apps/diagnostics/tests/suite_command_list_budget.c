@@ -10,6 +10,7 @@
 #include "ui/layout/ui_transform.h"
 #include "ui/ui.h"
 
+#include "asset/asset_store.h"
 #include "shell/apps/diagnostics/ui/selftest_screen.h"
 
 /* Landscape (448x368 logical): this project's shipping orientation. */
@@ -40,3 +41,4 @@ run_diagnostics_command_budget_suite(void) {
 }
 
 SUITE_REGISTER(run_diagnostics_command_budget_suite);
+SUITE_READS(run_diagnostics_command_budget_suite, ASSET_ENGINE_PACK);

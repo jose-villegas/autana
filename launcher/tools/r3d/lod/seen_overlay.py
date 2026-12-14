@@ -57,7 +57,8 @@ def masks(cut, poses, size, lens):
 
 def overlay(scene_path, tree, poses, size):
     """The scorecard's overlay callable: a mask per pose for the tip scene at `scene_path`."""
-    lens = flight_camera(load_scene(scene_path)).half_fov_short_tan
+    camera, _ = flight_camera(load_scene(scene_path))
+    lens = camera.components["camera"].half_fov_short_tan
     total = None
     for cut in scene_cuts(scene_path):
         layer = masks(cut, poses, size, lens)

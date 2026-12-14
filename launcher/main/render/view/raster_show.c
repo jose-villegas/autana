@@ -52,8 +52,8 @@ colour_of(uint16_t clear, uint16_t depth, const depth_range_t* range) {
  * R3D_DEPTH_EMPTY when any of its pixels is empty. */
 static uint16_t
 tile_farthest(const gfx_target_t* f, int x0, int y0) {
-    const int x1 = x0 + RASTER_SHOW_TILE < f->attachment[0].width ? x0 + RASTER_SHOW_TILE : f->attachment[0].width;
-    const int y1 = y0 + RASTER_SHOW_TILE < f->attachment[0].height ? y0 + RASTER_SHOW_TILE : f->attachment[0].height;
+    const int x1 = x0 + RASTER_TILE < f->attachment[0].width ? x0 + RASTER_TILE : f->attachment[0].width;
+    const int y1 = y0 + RASTER_TILE < f->attachment[0].height ? y0 + RASTER_TILE : f->attachment[0].height;
     uint16_t farthest = R3D_DEPTH_NEAREST;
     for (int y = y0; y < y1; y++) {
         const uint16_t* depth = gfx_target_depth(f, f->first_row + y);
@@ -70,8 +70,8 @@ tile_farthest(const gfx_target_t* f, int x0, int y0) {
 
 static void
 fill_tile(const gfx_target_t* f, int x0, int y0, uint16_t colour) {
-    const int x1 = x0 + RASTER_SHOW_TILE < f->attachment[0].width ? x0 + RASTER_SHOW_TILE : f->attachment[0].width;
-    const int y1 = y0 + RASTER_SHOW_TILE < f->attachment[0].height ? y0 + RASTER_SHOW_TILE : f->attachment[0].height;
+    const int x1 = x0 + RASTER_TILE < f->attachment[0].width ? x0 + RASTER_TILE : f->attachment[0].width;
+    const int y1 = y0 + RASTER_TILE < f->attachment[0].height ? y0 + RASTER_TILE : f->attachment[0].height;
     for (int y = y0; y < y1; y++) {
         gfx_color_t* color = gfx_target_color(f, f->first_row + y);
         for (int x = x0; x < x1; x++) {
@@ -93,8 +93,8 @@ show_depth(const gfx_target_t* f, uint16_t clear, const depth_range_t* range) {
 
 static void
 show_tiles(const gfx_target_t* f, uint16_t clear, const depth_range_t* range) {
-    for (int y = 0; y < f->attachment[0].height; y += RASTER_SHOW_TILE) {
-        for (int x = 0; x < f->attachment[0].width; x += RASTER_SHOW_TILE) {
+    for (int y = 0; y < f->attachment[0].height; y += RASTER_TILE) {
+        for (int x = 0; x < f->attachment[0].width; x += RASTER_TILE) {
             fill_tile(f, x, y, colour_of(clear, tile_farthest(f, x, y), range));
         }
     }

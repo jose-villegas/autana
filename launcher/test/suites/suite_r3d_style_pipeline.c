@@ -208,8 +208,8 @@ test_clipped_and_mixed_clusters_keep_the_target_style(void) {
     static const uint8_t colors[6][3] = {{255, 0, 0},  {0, 255, 0},    {0, 0, 255},
                                          {32, 80, 96}, {128, 112, 48}, {224, 160, 144}};
     static const uint16_t triangles[2][3] = {{0, 1, 2}, {3, 4, 5}};
-    const r3d_lit_cluster_t cluster = {.vertex_count = 6, .triangle_count = 2, .double_sided = true};
-    const r3d_lit_mesh_t mesh = {
+    static const r3d_lit_cluster_t cluster = {.vertex_count = 6, .triangle_count = 2, .double_sided = true};
+    static const r3d_lit_mesh_t mesh = {
         .positions = positions, .colors = colors, .triangles = triangles, .clusters = &cluster};
     const r3d_lens_t lens = {.m = mat4f_identity(),
                              .project = {1.0F, -1.0F, 0.0F, 0.0F, 1.0F},
@@ -250,7 +250,7 @@ test_clipped_and_mixed_clusters_keep_the_target_style(void) {
                 }
                 r3d_span_triangle(expected, front, front + 1, front + 2);
             }
-            work->clip.pending_draw_window = &actual->rows;
+            work->clip.pending_draw_window = actual;
             draw_triangles(&mesh, &lens, &cluster, cluster.triangle_first, cluster.triangle_first + (mixed ? 2 : 1),
                            transformed, actual, 0U, work, false);
             TEST_ASSERT_EQUAL_MEMORY(pixels, pixels + TEST_PIXELS * 2, TEST_PIXELS * 2 * sizeof(*pixels));
@@ -879,7 +879,7 @@ test_a_clipped_sliver_fan_keeps_its_face_colour_and_depth_limit(void) {
     lens.depth_near = lens.project.near_z * clipped_inverse_depth;
     r3d_span_writer_t writer;
     r3d_span_target_t target = scene_target(0, SCENE_H, &writer);
-    work->clip.pending_draw_window = &target.rows;
+    work->clip.pending_draw_window = &target;
     build_rebuild_planes(&lens, work);
     clip_vertex_t raw[R3D_SPAN_CORNERS];
     for (int i = 0; i < R3D_SPAN_CORNERS; i++) {

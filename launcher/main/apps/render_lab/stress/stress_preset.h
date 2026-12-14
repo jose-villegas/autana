@@ -42,9 +42,15 @@ typedef enum {
 } stress_surface_t;
 
 typedef enum {
-    STRESS_LAYOUT_WALL,  /* side by side in one plane, apart: nothing covers anything */
-    STRESS_LAYOUT_STACK, /* one behind another, each the arrangement's size: depth complexity = copies */
+    STRESS_LAYOUT_WALL,           /* side by side in one plane, apart: nothing covers anything */
+    STRESS_LAYOUT_STACK,          /* one behind another, each the arrangement's size: depth complexity = copies */
+    STRESS_LAYOUT_OCCLUDING_PAIR, /* a far mesh, then a wall nearer: both roots reach behind the eye */
 } stress_layout_t;
+
+enum { STRESS_OCCLUSION_FAR, STRESS_OCCLUSION_WALL };
+
+/* Copies in the occluding pair: the far mesh and the wall. */
+#define STRESS_OCCLUSION_COPIES     2
 
 /* Pack key for the hinged presets. */
 #define STRESS_BUTTERFLY_SCENE      "butterfly"
@@ -142,6 +148,7 @@ typedef struct {
     X(SMALL_DITHER, "small-dither", NOISY)                                                                             \
     X(SMALL_OFF, "small-off", BANDED)                                                                                  \
     X(STACK_SKIP, "stack-skip", BANDED)                                                                                \
+    X(OCCLUSION_ORDER, "occlusion-order", BANDED)                                                                      \
     X(SLIVER_SKIP, "sliver-skip", BANDED)                                                                              \
     X(CARVED_BLEND, "carved-blend", CARVED)                                                                            \
     X(SETTLE, "settle", TEXTURED)                                                                                      \

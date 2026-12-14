@@ -26,7 +26,7 @@
 #include "lab/test/lab_perf_quarters.h"
 #include "render/context/render_context.h"
 #include "render/record/frame_record.h"
-#include "scene/animator/animator.h"
+#include "scene/director/director.h"
 #include "scene/entity/entity.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene_anim_stages.h"
@@ -179,10 +179,12 @@ static const stress_goal_t stress_goals[] = {
     {"stress-small-off", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-stack-skip", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-stack-skip", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-occlusion-order", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-occlusion-order", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-sliver-skip", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-sliver-skip", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
-    {"stress-settle", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
-    {"stress-settle", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-settle", "portrait", "default", {180, 490, 890, 80, 10}, {1610, 1860}},
+    {"stress-settle", "landscape", "default", {180, 490, 980, 80, 10}, {1700, 1960}},
     {"stress-carved-blend", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-carved-blend", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-curves", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
@@ -379,8 +381,9 @@ test_stress_stages(void) {
     configure_stress(params);
     const entity_t camera = stress_camera(params);
     TEST_ASSERT_FALSE(handle_is_none(camera));
-    TEST_ASSERT_TRUE(animator_seek(camera, ANIMATOR_CURRENT, 0));
-    const uint32_t duration_ms = animator_clip_duration_ms(camera, animator_current_clip(camera));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, director_duration_ms(camera));
+    director_seek(camera, 0);
+    const uint32_t duration_ms = director_duration_ms(camera);
     TEST_ASSERT_GREATER_THAN_UINT32(0, duration_ms);
     const bool animated = stress_skinned(params);
     const int stages = animated ? STRESS_PERF_STAGES : STRESS_PERF_STATIC_STAGES;
@@ -389,7 +392,7 @@ test_stress_stages(void) {
     samples->sampled[STRESS_PERF_STAGES] = STRESS_FLAP_STAGE_NAME;
     const render_settings_t* settings = render_context_settings(render_context_main());
     const int draws =
-        params->hold_camera ? settings->settle.hold_frames + RENDER_SETTLE_BANDS : FRAME_PROFILE_REPLAY_DRAWS;
+        params->hold_camera ? settings->settle.hold_frames + RENDER_SETTLE_RUNS : FRAME_PROFILE_REPLAY_DRAWS;
     frame_laps_core_t* lap_window = NULL;
 #if FRAME_LAPS_ENABLED
     frame_laps_take_forget();

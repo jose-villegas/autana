@@ -15,10 +15,10 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [input](#input) | 15 | 0 | 0 |
 | [kinematics](#kinematics) | 8 | 4 | 0 |
 | [math](#math) | 25 | 25 | 0 |
-| [overview](#overview) | 50 | 0 | 0 |
+| [overview](#overview) | 51 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
-| [render](#render) | 150 | 36 | 0 |
+| [render](#render) | 151 | 36 | 0 |
 | [ui](#ui) | 65 | 0 | 0 |
 
 ## anim
@@ -149,7 +149,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/overview/render-lab-butterflies.gif"><img src="figure-thumbnails/overview/render-lab-butterflies.gif" width="160" alt=""></a> | Butterfly wing motion | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-capybara-sponza.gif"><img src="figure-thumbnails/overview/render-lab-capybara-sponza.gif" width="160" alt=""></a> | Capybara in Sponza: the capybara's run down the atrium, rest to rest, under a third-person camera | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-herd.gif"><img src="figure-thumbnails/overview/render-lab-herd.gif" width="160" alt=""></a> | Eight skinned capybaras walking, running and standing still on a meadow as the camera turns slowly round the herd | [README](../../README.md), [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
-| <a href="../images/overview/render-lab-sponza.gif"><img src="figure-thumbnails/overview/render-lab-sponza.gif" width="160" alt=""></a> | A camera moving through the Crytek Sponza atrium with baked lighting on the fitted full mesh | [README](../../README.md) | not declared yet |
+| <a href="../images/overview/render-lab-sponza.gif"><img src="figure-thumbnails/overview/render-lab-sponza.gif" width="160" alt=""></a> | A camera moving through the textured Crytek Sponza atrium, its stone and fabric lit by baked light that keeps the coloured bounce | [README](../../README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-baked-tree.png"><img src="../images/overview/render-lab-stress-baked-tree.png" width="160" alt=""></a> | Stress baked tree: the inside of a ring | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-big-tris.png"><img src="../images/overview/render-lab-stress-big-tris.png" width="160" alt=""></a> | Stress big tris: a few triangles over most of the picture | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-butterflies.png"><img src="../images/overview/render-lab-stress-butterflies.png" width="160" alt=""></a> | Butterfly wall | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
@@ -169,6 +169,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/overview/render-lab-stress-mix.png"><img src="../images/overview/render-lab-stress-mix.png" width="160" alt=""></a> | Stress mix: planes with several tessellations and colour modes | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-near.png"><img src="../images/overview/render-lab-stress-near.png" width="160" alt=""></a> | Spheres along the camera path | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-noisy-tiny.png"><img src="../images/overview/render-lab-stress-noisy-tiny.png" width="160" alt=""></a> | Stress noisy tiny: cylinders end on, their fans of slivers | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
+| <a href="../images/overview/render-lab-stress-occlusion-order.png"><img src="../images/overview/render-lab-stress-occlusion-order.png" width="160" alt=""></a> | Cull view from above, with the wall green and skipped clusters purple | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-open.png"><img src="../images/overview/render-lab-stress-open.png" width="160" alt=""></a> | Stress open: a wall of planes side by side | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-per-frame.png"><img src="../images/overview/render-lab-stress-per-frame.png" width="160" alt=""></a> | Stress per frame: one plane with a wave running over it | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-record.png"><img src="../images/overview/render-lab-stress-record.png" width="160" alt=""></a> | Stress record: four planes with a wave running over them | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
@@ -271,6 +272,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/render/dynamic-resolution-sizes.png"><img src="../images/render/dynamic-resolution-sizes.png" width="160" alt=""></a> | — | [render/frame/Dynamic-Resolution](../render/frame/Dynamic-Resolution.md) | not declared yet |
 | <a href="../images/render/dynamic-resolution-stages-dark.png"><img src="../images/render/dynamic-resolution-stages-dark.png" width="160" alt=""></a> | — | [render/frame/Dynamic-Resolution](../render/frame/Dynamic-Resolution.md) | not declared yet |
 | <a href="../images/render/dynamic-resolution-stages.png"><img src="../images/render/dynamic-resolution-stages.png" width="160" alt=""></a> | — | [render/frame/Dynamic-Resolution](../render/frame/Dynamic-Resolution.md) | not declared yet |
+| <a href="../images/render/framegen-bistro-cracks.png"><img src="../images/render/framegen-bistro-cracks.png" width="160" alt=""></a> | Bistro: cracks filled from the frame before, cracks closed, and the true frame | [render/frame/Frame-Generation](../render/frame/Frame-Generation.md) | not declared yet |
 | <a href="../images/render/framegen-bistro-holes.png"><img src="../images/render/framegen-bistro-holes.png" width="160" alt=""></a> | Bistro: true frame, generated frame and its holes | [render/frame/Frame-Generation](../render/frame/Frame-Generation.md) | not declared yet |
 | <a href="../images/render/framegen-bistro-path-dark.png"><img src="../images/render/framegen-bistro-path-dark.png" width="160" alt=""></a> | — | [render/frame/Frame-Generation](../render/frame/Frame-Generation.md) | not declared yet |
 | <a href="../images/render/framegen-bistro-path.png"><img src="../images/render/framegen-bistro-path.png" width="160" alt=""></a> | — | [render/frame/Frame-Generation](../render/frame/Frame-Generation.md) | not declared yet |

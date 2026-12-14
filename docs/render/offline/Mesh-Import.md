@@ -358,10 +358,10 @@ to its centre if none qualify. The camera path is for evaluation only.
 Opening detection uses the triangles left after any alpha-card replacements.
 Replaced faces stay in the light bake and camera references.
 
-Detection is a variant of cell-and-portal generation.<sup>[[166]](../../Citations.md#teller-1991)</sup>
+Detection is a variant of cell-and-portal generation.<sup>[[172]](../../Citations.md#teller-1991)</sup>
 Each portal is an enclosed gap in one fitted vertical wall plane. Inward
 rays from the gap find closed, deep pockets. Volumetric cell generation
-grows cells from a distance field.<sup>[[165]](../../Citations.md#haumont-2003)</sup>
+grows cells from a distance field.<sup>[[171]](../../Citations.md#haumont-2003)</sup>
 
 An opening that spans two planes at a corner touches its plane's border.
 
@@ -369,7 +369,7 @@ The [opening-card fixture](../../../launcher/demo/stress_openings/stress_opening
 exercises this with W1 through W3, three pocketed windows, E1, an open sky gap,
 and E2, a hole across the corner.
 
-Interior mapping traces rays per pixel at runtime<sup>[[167]](../../Citations.md#van-dongen-2008)</sup>.
+Interior mapping traces rays per pixel at runtime<sup>[[173]](../../Citations.md#van-dongen-2008)</sup>.
 An opening card stores a flat picture from rays traced during the bake.
 
 | | |
@@ -469,7 +469,7 @@ Collapses price geometry alone for stand-ins, carved shapes, and small rest obje
 `_Collapse.keep_objects` through `shape_at_floor`.
 
 Stand-in candidates are compared by rendered colour error. Their initial colours are fitted to the light
-across their faces<sup>[[159]](../../Citations.md#kavan-2011)</sup>, since coarse vertices can sit in darker creases.
+across their faces<sup>[[164]](../../Citations.md#kavan-2011)</sup>, since coarse vertices can sit in darker creases.
 
 ### Shared shape error
 
@@ -568,7 +568,7 @@ or would fold a triangle.
 An open edge qualifies when its endpoints and midpoint touch the prepared
 partner. The skirt extends opposite the nearest partner face's normal. Its
 depth covers the edge's measured gap to the partner, with one tick as the
-minimum.<sup>[[162]](../../Citations.md#ulrich-2002)</sup>
+minimum.<sup>[[167]](../../Citations.md#ulrich-2002)</sup>
 
 The parent face supplies winding, sidedness, material and final colours.
 The allocator counts both triangles of each strip in the drawn and stored

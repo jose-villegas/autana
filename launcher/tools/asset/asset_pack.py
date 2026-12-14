@@ -16,15 +16,19 @@ mean is the business of the module that owns its type.
 Standard library only.
 """
 
+import pathlib
 import struct
 import zlib
 
+from build.c_header import read_define, read_version
+
+READER = pathlib.Path(__file__).resolve().parents[2] / "main/asset/asset_pack.h"
 MAGIC = b"APAK"
-VERSION = 1
+VERSION = read_version(READER, "ASSET_PACK_VERSION")
 HEADER = struct.Struct("<4sIIII12x")
-ENTRY = struct.Struct("<32s4sIII")
-NAME_BYTES = 32
-DEFAULT_ALIGN = 16
+NAME_BYTES = read_define(READER, "ASSET_NAME_MAX")
+DEFAULT_ALIGN = read_define(READER, "ASSET_PACK_BASE_ALIGN")
+ENTRY = struct.Struct(f"<{NAME_BYTES}s4sIII")
 
 
 class PackError(ValueError):

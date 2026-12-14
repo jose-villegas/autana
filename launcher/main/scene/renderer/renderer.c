@@ -5,6 +5,7 @@
 
 #include "core/memory.h"
 #include "render/texture/r3d_texture.h"
+#include "render/texture/r3d_texture_tint.h"
 #include "scene/scene_internal.h"
 
 static bool renderer_cuts(const scene_renderer_t* r);
@@ -22,6 +23,17 @@ scene_contact_get(entity_t renderer) {
     scene_t* scene;
     const int i = renderer_of(renderer, &scene);
     return i < 0 ? (scene_contact_t){0} : scene->renderers[i].contact;
+}
+
+bool
+scene_contact_masked(entity_t renderer) {
+    scene_t* scene;
+    const int i = renderer_of(renderer, &scene);
+    if (i < 0) {
+        return false;
+    }
+    const scene_skinned_renderer_t* skin = &scene->skinned_renderers[scene->renderers[i].entity];
+    return skin->contact_mask.coverage != NULL && !skin->contact_mask_failed;
 }
 
 const char*
@@ -88,6 +100,8 @@ renderer_reserve_lod(entity_t entity, size_t words) {
     return true;
 }
 
+static void tint_mesh(scene_t* scene, scene_renderer_t* r);
+
 bool
 renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
     scene_t* scene;
@@ -117,6 +131,9 @@ renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
     r->resident_arrays = SCENE_RESIDENT_ALL; /* the caller's arrays, drawn where they are */
     if (!given) {
         r->mesh.texturing = cuts ? &block->texturing : NULL;
+    }
+    if (cuts) {
+        tint_mesh(scene, r);
     }
     scene_renderer_bound(r);
     /* Another mesh's groups are not these bits': start it at its finest. */
@@ -239,6 +256,47 @@ copy_texels(r3d_mesh_textures_t* block) {
     return true;
 }
 
+/* `scene`'s tint grouping scratch of at least `bytes`, kept with the
+ * scene, so a frame turning textures on for every renderer takes one
+ * block each; NULL out of memory. A kept lender gives nothing back until
+ * the scene goes, so the scratch at least doubles when it grows: what it
+ * leaves behind stays under what it holds. */
+static void*
+tint_scratch(scene_t* scene, size_t bytes) {
+    if (scene->tint_scratch_bytes < bytes) {
+        const size_t grown = bytes > scene->tint_scratch_bytes * 2 ? bytes : scene->tint_scratch_bytes * 2;
+        scene_free_kept(scene->tint_scratch);
+        scene->tint_scratch = scene_allocate_kept(grown);
+        scene->tint_scratch_bytes = scene->tint_scratch == NULL ? 0 : grown;
+    }
+    return scene->tint_scratch;
+}
+
+/* Gives renderer `r`'s mesh its tints (r3d_texture_tint.h), made from the
+ * colours it draws now, as a mesh swap may bring others. The colours'
+ * address is the key: tints made for it are kept, and colours rewritten in
+ * place keep their tints. A renderer holding
+ * more than one colour set draws copies in other light, which one set's
+ * tints cannot follow, and out of memory the tints are left out: either
+ * way its triangles draw their materials. */
+static void
+tint_mesh(scene_t* scene, scene_renderer_t* r) {
+    if (r->tints == NULL || r->tints_colors != r->mesh.colors) {
+        memory_free(r->tints);
+        r->tints = NULL;
+        const r3d_mesh_texturing_t* t = &r->texturing->texturing;
+        const size_t scratch_bytes = r->colour_sets == 1 ? r3d_texture_tints_scratch_bytes(t, &r->mesh) : 0;
+        void* scratch = scratch_bytes == 0 ? NULL : tint_scratch(scene, scratch_bytes);
+        const size_t bytes = scratch == NULL ? 0 : r3d_texture_tints_group(t, &r->mesh, scratch);
+        void* block = bytes == 0 ? NULL : scene_allocate(bytes, MEMORY_APP);
+        if (block != NULL) {
+            r->tints = r3d_texture_tints_make(t, &r->mesh, scratch, block);
+        }
+        r->tints_colors = r->mesh.colors;
+    }
+    r->mesh.tints = r->tints;
+}
+
 /* The textures another renderer of `scene` opened for renderer `i`'s pack mesh, or NULL. */
 static r3d_mesh_textures_t*
 shared_texturing(const scene_t* scene, int i) {
@@ -308,6 +366,9 @@ renderer_set_textured(entity_t entity, bool on, scene_failure_t* why) {
     }
     /* Textures are lit by vertex colours: a flat-shaded mesh draws plain. */
     r->mesh.texturing = on && r->mesh.face_colors == NULL ? &block->texturing : NULL;
+    if (r->mesh.texturing != NULL) {
+        tint_mesh(scene, r);
+    }
     r->changed = true;
     return scene_report(why, SCENE_OK, ASSET_OK, mesh_id);
 }
@@ -357,6 +418,7 @@ scene_renderer_open_default_textures(scene_t* scene) {
             return why;
         }
         r->mesh.texturing = &r->texturing->texturing;
+        tint_mesh(scene, r);
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
@@ -364,6 +426,10 @@ scene_renderer_open_default_textures(scene_t* scene) {
 void
 scene_renderer_texturing_free(scene_renderer_t* r) {
     r3d_mesh_textures_t* block = r->texturing;
+    memory_free(r->tints);
+    r->tints = NULL;
+    r->tints_colors = NULL;
+    r->mesh.tints = NULL;
     if (r->texturing_owner) {
         memory_free(block->texels);
         memory_free(block);

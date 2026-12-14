@@ -8,13 +8,14 @@
 A fitted renderer uses mesh_import.py to bake its CPU start.
 `prepare`, in the r3d environment, bakes its start (the import's geometry
 steps under the variant's drawn and stored limits, lit by the scene's bake,
-with the renderer's shading mode), samples the camera path for training,
-held-out and coverage poses, and renders the training references and normals
-into DIR. `fit`, in the GPU environment of appearance_simplify.py,
-fits the start with the recipe's settings and writes the renderer's mesh
-into DIR (r3d/fit/stage.py). bake/bake.py bakes the start as a mesh
-of its own and the references once per ReferenceInputs into the bake cache,
-keyed, and its lock records what the start and the fit made.
+with the renderer's shading mode), traces the probe faces it trains and
+holds out on (r3d/reference_set.py), and renders their references and normals
+into DIR; the camera path only scores the result. `fit`, in the GPU
+environment of appearance_simplify.py, fits the start with the recipe's
+settings and writes the renderer's mesh into DIR (r3d/fit/stage.py).
+bake/bake.py bakes the start as a mesh of its own and the references once
+per ReferenceInputs into the bake cache, keyed, and its lock records what
+the start and the fit made.
 """
 
 import argparse
@@ -244,12 +245,14 @@ def sweep_main(argv):
     if args.board_ms is not None and len(args.board_ms) != len(points):
         parser.error("--board-ms needs one value per cost weight")
     from bake import bake, produce
+    from r3d.import_settings import flight_camera
 
     cache = bake.default_cache()
     tools, poses = bake.tool_digests(), bake.Poses()
-    score_work = produce.held_out_set(job, scene, cache, tools, poses)
+    camera_flight = flight_camera(scene)
+    score_work = produce.held_out_set(job, scene, cache, tools, poses, camera_flight)
     out = pathlib.Path(args.out).resolve()
-    score_dir = out / bake.held_out_key(job, scene, tools, poses)
+    score_dir = out / bake.held_out_key(job, scene, tools, poses, camera_flight=camera_flight)
     reference_work = out / "references"
     sweep_references(scene_path, scene, job, reference_work)
     host = None

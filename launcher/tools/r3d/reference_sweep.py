@@ -173,7 +173,7 @@ def main(argv=None):
     sky = mitsuba_reference.sky_from(args)
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    background = scene.camera.component.background
+    background = scene.camera.components["camera"].background
     baseline = VramPeak.used()
 
     def picture(linear, covered):

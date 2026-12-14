@@ -26,8 +26,8 @@ flowchart LR
 | Step | What it does |
 |---|---|
 | Warp | Each pixel goes back to the world through its depth and the view it was drawn through, then into the new view, and lands on the nearest pixel; the nearer point wins. The sky has no depth and only turns |
-| Holes | Pixels nothing lands on: pinholes where the warp stretches the picture, background uncovered behind a near edge, and the screen edge |
-| Fill | A hole keeps the drawn frame's pixel at the same place |
+| Holes | Pixels nothing lands on: cracks where the warp stretches the picture, background uncovered behind a near edge, and the screen edge |
+| Fill | A one-pixel crack takes a landed pixel beside it ([Cracks](#cracks)); any other hole keeps the drawn frame's pixel at the same place |
 | Compose | The generated picture goes through the same upscale and present as a drawn one |
 
 Lighting is baked, so a surface's colour does not change with the view and
@@ -36,9 +36,56 @@ the same way<sup>[[100]](../../Citations.md#meta-asw2-2019)</sup>.
 
 A filled hole is the frame before's pixel, not the background it uncovered.
 Filling holes from neighbouring background instead<sup>[[99]](../../Citations.md#didyk-2010)</sup>
-scored worse on the host, and filling the pinholes from their neighbours first
-gained less than 0.02 dE: what error is left comes from the warp's
-nearest-pixel resampling, not from holes.
+scored worse on the host.
+
+### Cracks
+
+A surface the camera nears grows a few percent a frame, so its pixels land a
+little over a pixel apart. A one-pixel splat leaves a crack line every few
+dozen pixels across and down. Filled from the frame before, a crack shows
+that frame's pixel at the same spot, not the surface, and the lines read as a
+grid on a near wall.
+
+Splatting each pixel at its projected size closes them<sup>[[170]](../../Citations.md#shade-1998)</sup>.
+Widening the splats in the warp cost the board's warp a third, so the fill
+closes the cracks with the pixel a wider splat would give. A hole between
+two landed pixels on its row takes the one after it. Else a hole between two
+landed pixels in its column takes the one below. Where a crack along a row
+crosses one down a column, the hole takes the landed pixel below and after
+it. Landed is judged as the warp left the picture. A stretch past twice
+leaves its holes to the drawn frame's pixel.
+
+Every sampled frame of each path: the cracks a one-pixel splat leaves, the
+pinholes left once they are closed, and the luma error on the cracks, the
+frame before's pixel there against the closed crack's:
+
+<!-- generated: framegen-cracks sha256=9a2628c42352cee04a6dfca6faff00dc8a34f8a53f626afa5a7234c5820a82d3 -->
+| Scene | Size | Ahead | Cracks %, one-pixel splat | Pinholes %, closed | Luma error on the cracks, frame before / closed |
+|---|---|---|---|---|---|
+| bistro | 184x224 | 1 | 2.36 | 0.05 | 9.01 / 9.11 |
+| bistro | 184x224 | 2 | 4.32 | 0.15 | 10.44 / 9.03 |
+| bistro | 184x149 | 1 | 2.25 | 0.04 | 8.67 / 8.75 |
+| bistro | 184x149 | 2 | 4.27 | 0.15 | 10.37 / 9.43 |
+| bistro | 184x112 | 1 | 2.39 | 0.05 | 8.70 / 8.62 |
+| bistro | 184x112 | 2 | 4.20 | 0.15 | 10.54 / 9.88 |
+| sponza | 184x224 | 1 | 1.35 | 0.01 | 6.40 / 7.38 |
+| sponza | 184x224 | 2 | 2.71 | 0.06 | 8.65 / 7.64 |
+| sponza | 184x149 | 1 | 1.32 | 0.01 | 7.06 / 7.26 |
+| sponza | 184x149 | 2 | 2.72 | 0.06 | 8.60 / 7.82 |
+| sponza | 184x112 | 1 | 1.31 | 0.01 | 6.14 / 6.63 |
+| sponza | 184x112 | 2 | 2.61 | 0.06 | 8.94 / 8.52 |
+<!-- /generated: framegen-cracks -->
+
+One step ahead the frame before's pixel is as near the truth as the closed
+crack: the picture has barely moved. Two steps ahead, and where the camera
+nears a wall, the closed crack is nearer. A closed crack is its neighbour,
+half a pixel or more off, where a landed pixel is at most half a pixel off.
+Taking the nearer neighbour at a depth edge scored worse.
+
+Bistro's frame with the most cracks: the frame before's pixel in the cracks,
+the cracks closed, and the true frame.
+
+![Bistro: cracks filled from the frame before, cracks closed, and the true frame](../../images/render/framegen-bistro-cracks.png)
 
 ## Picture
 
@@ -53,21 +100,21 @@ frame, the panel's behaviour without frame generation.
 
 <details><summary>Every scene and size</summary>
 
-<!-- generated: framegen-scores sha256=b714a6dbc93bb01bb2f94eee66db9f6bace88f9bb2b957137a4de8bd6276e2f0 -->
-| Scene | Size | Ahead | Holes % (pinholes) | dE warp, row fill | dE warp, previous fill | dE repeat | p95 frame dE warp / repeat | SSIM warp / repeat |
-|---|---|---|---|---|---|---|---|---|
-| bistro | 184x224 | 1 | 2.9 (2.2) | 1.73 | 1.68 | 2.36 | 2.88 / 4.89 | 0.910 / 0.873 |
-| bistro | 184x224 | 2 | 5.6 (4.1) | 2.24 | 2.17 | 3.67 | 3.32 / 7.65 | 0.879 / 0.793 |
-| bistro | 184x149 | 1 | 2.7 (2.1) | 1.81 | 1.76 | 2.36 | 3.07 / 4.92 | 0.907 / 0.877 |
-| bistro | 184x149 | 2 | 5.5 (4.1) | 2.39 | 2.31 | 3.66 | 3.55 / 7.68 | 0.871 / 0.798 |
-| bistro | 184x112 | 1 | 2.8 (2.2) | 1.88 | 1.81 | 2.36 | 3.28 / 4.93 | 0.904 / 0.879 |
-| bistro | 184x112 | 2 | 5.4 (4.0) | 2.51 | 2.42 | 3.66 | 3.73 / 7.61 | 0.865 / 0.801 |
-| sponza | 184x224 | 1 | 2.2 (1.3) | 2.04 | 1.93 | 2.88 | 3.76 / 5.83 | 0.919 / 0.884 |
-| sponza | 184x224 | 2 | 4.4 (2.7) | 2.41 | 2.24 | 4.47 | 4.02 / 8.76 | 0.902 / 0.806 |
-| sponza | 184x149 | 1 | 2.1 (1.3) | 2.17 | 2.05 | 2.87 | 3.98 / 5.83 | 0.916 / 0.886 |
-| sponza | 184x149 | 2 | 4.4 (2.7) | 2.60 | 2.42 | 4.46 | 4.25 / 8.77 | 0.895 / 0.807 |
-| sponza | 184x112 | 1 | 2.0 (1.3) | 2.25 | 2.13 | 2.86 | 4.18 / 5.79 | 0.914 / 0.888 |
-| sponza | 184x112 | 2 | 4.3 (2.6) | 2.77 | 2.59 | 4.45 | 4.44 / 8.75 | 0.889 / 0.810 |
+<!-- generated: framegen-scores sha256=0011a801a9b697b735aa0cdc64f04115c0e5e11f1f79c0e82b5d6acbf5fb93e9 -->
+| Scene | Size | Ahead | Holes % (pinholes) | Mean dE76 warp, row fill | Mean dE76 warp, previous fill | Mean dE76 repeat | p95 frame Mean dE76 warp / repeat | Blurred dE76 warp / previous / repeat | Mean FLIP warp / previous / repeat | Luma SSIM warp / previous / repeat |
+|---|---|---|---|---|---|---|---|---|---|---|
+| bistro | 184x224 | 1 | 0.6 (0.0) | 2.150 | 2.130 | 2.818 | 3.687 / 5.423 | 0.570 / 0.524 / 0.699 | 0.0524 / 0.0518 / 0.0695 | 0.8801 / 0.8799 / 0.8333 |
+| bistro | 184x224 | 2 | 1.5 (0.1) | 2.704 | 2.664 | 4.227 | 4.206 / 8.262 | 0.715 / 0.644 / 1.094 | 0.0636 / 0.0627 / 0.1006 | 0.8489 / 0.8483 / 0.7484 |
+| bistro | 184x149 | 1 | 0.6 (0.0) | 2.231 | 2.205 | 2.830 | 3.915 / 5.454 | 0.604 / 0.537 / 0.686 | 0.0542 / 0.0533 / 0.0688 | 0.8788 / 0.8788 / 0.8373 |
+| bistro | 184x149 | 2 | 1.5 (0.2) | 2.838 | 2.806 | 4.229 | 4.524 / 8.253 | 0.719 / 0.645 / 1.034 | 0.0660 / 0.0650 / 0.0990 | 0.8443 / 0.8437 / 0.7523 |
+| bistro | 184x112 | 1 | 0.6 (0.1) | 2.254 | 2.237 | 2.822 | 4.223 / 5.480 | 0.587 / 0.537 / 0.668 | 0.0552 / 0.0545 / 0.0683 | 0.8803 / 0.8801 / 0.8413 |
+| bistro | 184x112 | 2 | 1.4 (0.2) | 2.949 | 2.922 | 4.227 | 4.742 / 8.252 | 0.736 / 0.653 / 0.998 | 0.0684 / 0.0674 / 0.0980 | 0.8409 / 0.8404 / 0.7566 |
+| sponza | 184x224 | 1 | 0.8 (0.0) | 2.165 | 2.071 | 2.959 | 4.277 / 6.076 | 0.710 / 0.532 / 0.860 | 0.0489 / 0.0465 / 0.0687 | 0.9070 / 0.9095 / 0.8732 |
+| sponza | 184x224 | 2 | 1.7 (0.1) | 2.529 | 2.370 | 4.567 | 4.538 / 8.932 | 0.879 / 0.620 / 1.411 | 0.0562 / 0.0524 / 0.1010 | 0.8911 / 0.8957 / 0.7925 |
+| sponza | 184x149 | 1 | 0.8 (0.0) | 2.255 | 2.157 | 2.948 | 4.186 / 6.020 | 0.760 / 0.539 / 0.792 | 0.0507 / 0.0481 / 0.0668 | 0.9064 / 0.9089 / 0.8757 |
+| sponza | 184x149 | 2 | 1.7 (0.1) | 2.669 | 2.508 | 4.564 | 4.285 / 8.917 | 0.914 / 0.631 / 1.276 | 0.0592 / 0.0551 / 0.0985 | 0.8886 / 0.8931 / 0.7937 |
+| sponza | 184x112 | 1 | 0.7 (0.0) | 2.308 | 2.227 | 2.936 | 4.054 / 6.022 | 0.762 / 0.552 / 0.756 | 0.0524 / 0.0499 / 0.0656 | 0.9076 / 0.9095 / 0.8784 |
+| sponza | 184x112 | 2 | 1.6 (0.1) | 2.813 | 2.658 | 4.558 | 4.219 / 8.894 | 0.988 / 0.647 / 1.195 | 0.0626 / 0.0581 / 0.0964 | 0.8858 / 0.8901 / 0.7951 |
 <!-- /generated: framegen-scores -->
 
 </details>
@@ -75,8 +122,8 @@ frame, the panel's behaviour without frame generation.
 - The warp beats repeating the frame on every scene and size: the mean dE
   drops by a fifth to a half, and the worst frames' dE (p95) by over a
   quarter to over a half, most at two steps ahead.
-- One step ahead leaves 2-3% holes, most of them pinholes; two steps ahead
-  doubles both.
+- One step ahead leaves under 1% holes, nearly none of them pinholes; two
+  steps ahead about doubles them.
 - Smaller render heights keep the gain; the warp's error grows a little with
   the coarser grid.
 
@@ -177,7 +224,8 @@ A frame drawn as a held one is never generated: a warp to the same camera
 shows nothing new, so its moving objects are drawn as
 [partial redraw](Partial-Redraw.md#when-every-row-is-drawn) draws them. A
 held view under [dynamic resolution](Dynamic-Resolution.md#a-held-camera)
-that was handed back to the policy is generated as a moving one is.
+that was handed back to the policy is drawn the same way, at the policy's
+step.
 
 The margin keeps a generated frame, which shows the scene less exactly than
 a drawn one, from being shown for a saving too small to see.

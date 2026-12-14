@@ -30,9 +30,9 @@
 #include "render/context/render_context.h"
 #include "render/framegen/framegen.h"
 #include "render/r3d_stages.h"
-#include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
 #include "scene/camera/lens.h"
+#include "scene/director/director.h"
 #include "scene/scene_anim_stages.h"
 #include "scene/transform/transform.h"
 #include "testkit/cleanup.h"
@@ -97,7 +97,8 @@ release_fixture(void) {
 /* The view through the camera at `t_ms` along its path, as the scene draws it. */
 static render_view_t
 view_at(entity_t scene, entity_t camera, const lens_t* lens, uint32_t t_ms) {
-    TEST_ASSERT_TRUE(animator_seek(camera, ANIMATOR_CURRENT, t_ms));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, director_duration_ms(camera));
+    director_seek(camera, t_ms);
     const transformf_t pose = transform_world(camera);
     return lens_view(lens, &pose, (viewport_t){GFX_WIDTH, GFX_HEIGHT, lab_perf_quarters[0].quarter});
 }
@@ -107,35 +108,34 @@ typedef struct {
     int64_t clear, offscreen, same_view;
 } totals_t;
 
-/* The test's sums; static, so the deep frame draw below has the stack to itself. */
+/* The test's sums and a pose's views; static, so the timed frames allocate
+ * nothing and keep the stack. */
 static totals_t sum;
 
+static struct {
+    render_view_t now, next, away;
+} pose_views;
+
 /* The frame drawn at `t_ms` warped one display step on, filled and composed,
- * timed. Not inlined: its views are off the stack while the frame draws. */
+ * timed. Not inlined: its picture target is off the stack while the frame draws. */
 static __attribute__((noinline)) void
 time_warp(entity_t scene, entity_t camera, const lens_t* lens, uint32_t t_ms) {
     raster_t* raster = &render_context_main()->raster;
-
-    struct {
-        render_view_t now, next, away;
-    }* const views = memory_alloc(sizeof *views, MEMORY_APP);
-
-    TEST_ASSERT_NOT_NULL(views);
-    views->now = view_at(scene, camera, lens, t_ms);
-    views->next = view_at(scene, camera, lens, t_ms + FRAMEGEN_AHEAD_MS);
+    pose_views.now = view_at(scene, camera, lens, t_ms);
+    pose_views.next = view_at(scene, camera, lens, t_ms + FRAMEGEN_AHEAD_MS);
     const int64_t cleared = timing_now_us();
     memset(target.depth, 0, (size_t)target.width * (size_t)target.height * sizeof(uint16_t));
     sum.clear += timing_now_us() - cleared;
-    views->away = views->next;
-    render_view_set_shift(&views->away, (vec2f_t){FRAMEGEN_OFFSCREEN_SHIFT, 0.0F});
+    pose_views.away = pose_views.next;
+    render_view_set_shift(&pose_views.away, (vec2f_t){FRAMEGEN_OFFSCREEN_SHIFT, 0.0F});
     const int64_t offscreen = timing_now_us();
-    framegen_warp(raster, &views->now, &views->away, &target);
+    framegen_warp(raster, &pose_views.now, &pose_views.away, &target);
     sum.offscreen += timing_now_us() - offscreen;
     const int64_t same = timing_now_us();
-    framegen_warp(raster, &views->now, &views->now, &target);
+    framegen_warp(raster, &pose_views.now, &pose_views.now, &target);
     sum.same_view += timing_now_us() - same;
     const int64_t start = timing_now_us();
-    framegen_warp(raster, &views->now, &views->next, &target);
+    framegen_warp(raster, &pose_views.now, &pose_views.next, &target);
     const int64_t warped = timing_now_us();
     sum.holes += framegen_fill(raster, &target);
     const int64_t filled = timing_now_us();
@@ -151,7 +151,6 @@ time_warp(entity_t scene, entity_t camera, const lens_t* lens, uint32_t t_ms) {
     sum.warp += warped - start;
     sum.warp_max = warped - start > sum.warp_max ? warped - start : sum.warp_max;
     sum.pixels += (int64_t)raster->width * raster->height;
-    memory_free(views);
 }
 
 /* The scenario's path as Render Lab shows it, portrait, its clip from the start. */
@@ -188,8 +187,9 @@ enter_path(void) {
     TEST_ASSERT_FALSE(handle_is_none(path.camera));
     path.lens = camera_lens(entity_find(path.scene, name_hash(camera_name)));
     TEST_ASSERT_NOT_NULL(path.lens);
-    TEST_ASSERT_TRUE(animator_seek(path.camera, ANIMATOR_CURRENT, 0));
-    path.duration_ms = animator_clip_duration_ms(path.camera, animator_current_clip(path.camera));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, director_duration_ms(path.camera));
+    director_seek(path.camera, 0);
+    path.duration_ms = director_duration_ms(path.camera);
     TEST_ASSERT_GREATER_THAN_UINT32(FRAMEGEN_AHEAD_MS, path.duration_ms);
     return path;
 }
@@ -211,7 +211,8 @@ test_generated_frame_cost(void) {
     sum = (totals_t){0};
     for (int i = 0; i < FRAMEGEN_POSES; i++) {
         const uint32_t t_ms = (uint32_t)(((uint64_t)(duration_ms - FRAMEGEN_AHEAD_MS) * (uint64_t)i) / FRAMEGEN_POSES);
-        TEST_ASSERT_TRUE(animator_seek(camera, ANIMATOR_CURRENT, t_ms));
+        TEST_ASSERT_GREATER_THAN_UINT32(0, director_duration_ms(camera));
+        director_seek(camera, t_ms);
         const int64_t start = timing_now_us();
         (void)lab_test_frame_dt(0, false, NULL);
         sum.frame += timing_now_us() - start;
@@ -263,12 +264,12 @@ typedef struct {
 } framegen_goal_t;
 
 static const framegen_goal_t goals[] = {
-    {"capybara-sponza", "plain", {36610, 52570}},
-    {"capybara-sponza", "framegen", {32240, 52480}},
-    {"capybara-sponza", "dynres", {37670, 47450}},
-    {"capybara-sponza", "framegen-dynres", {31760, 47710}},
-    {"capybara-sponza", "framegen-dynres-3q", {28320, 44720}},
-    {"capybara-sponza", "framegen-dynres-half", {25980, 44680}},
+    {"capybara-sponza", "plain", {53810, 74810}},
+    {"capybara-sponza", "framegen", {42680, 74620}},
+    {"capybara-sponza", "dynres", {45120, 57950}},
+    {"capybara-sponza", "framegen-dynres", {35440, 57820}},
+    {"capybara-sponza", "framegen-dynres-3q", {32740, 57790}},
+    {"capybara-sponza", "framegen-dynres-half", {32740, 57760}},
 };
 
 /* The current scenario's goals in the current mode; zero when unpegged. */

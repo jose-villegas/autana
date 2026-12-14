@@ -128,6 +128,9 @@ typedef struct {
     const r3d_curve_t* curves;
     const uint16_t* curve_errors; /* one load-time error per knot, owned by the opener's allocator */
     const box3s_t* curve_runs;    /* each R3D_CURVE_RUN curves' box, in the errors' allocation; NULL: none */
+    /* Its textures' materials lit in the hues of these vertex colours
+     * (render/texture/r3d_texture_tint.h), or NULL: each draws its material. */
+    const struct r3d_texture_tints* tints;
 } r3d_lit_mesh_t;
 
 /* Where a vertex lands on the coarse level: triangle `triangle`'s corners

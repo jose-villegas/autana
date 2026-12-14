@@ -20,7 +20,7 @@ TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "tests"))
 
-from anim import tracks_asset  # noqa: E402
+from anim import keys_file, tracks_asset  # noqa: E402
 from anim_probe import probe_entry, probe_glb  # noqa: E402
 from asset.asset_pack import DEFAULT_ALIGN, build_pack  # noqa: E402
 from r3d import scene_asset, scene_name  # noqa: E402
@@ -32,8 +32,6 @@ from test_engine_frame import mesh_entry, write_mesh
 from r3d import mesh_asset, skin_asset
 from anim import skeleton_asset
 from asset.engine_frame import to_engine
-from build.c_header import read_define  # noqa: E402
-BINDING_OWNER = TOOLS.parent / "main/anim/anim_binding.h"
 
 # What suite_scene.c checks: the placed renderer comes first, so an array
 # reversed or shifted is caught; it is turned a quarter about y and scaled
@@ -54,7 +52,11 @@ name = "camera"
 half_fov_short_tan = 0.75
 near_z = 1.5
 background = 0x336699
-path = { animation = "probe.anim.toml", node = "lamp" }
+[objects.director]
+timeline = "probe"
+wrap = "loop"
+play = true
+bind = { lamp = "camera" }
 
 [[objects]]
 name = "green"
@@ -65,8 +67,7 @@ mesh = "green.import.toml"
 
 def camera_entry():
     tracks, duration = tracks_asset.decode(probe_entry())
-    target = read_define(BINDING_OWNER, "ANIM_TARGET_SELF")
-    tracks = [dict(t, path=target) for t in tracks if t["path"] == "lamp" and t["component"] == tracks_asset.TRANSFORM]
+    tracks = [t for t in tracks if t["path"] == "lamp" and t["component"] == tracks_asset.TRANSFORM]
     return tracks_asset.encode(tracks, duration)
 
 
@@ -86,6 +87,23 @@ def authored_entries(root):
     document, binary = rig()
     with mock.patch('r3d.skin_pack.load_rig', return_value=(source, document, binary, 5)):
         scene = scene_asset.bake(path)
+    keys = root / "blocks.keys.toml"
+    keys.write_text("""animation = "blocks"
+duration = 1.5
+[[tracks]]
+track = "performer"
+field = "clip"
+blocks = [{t = 0, clip = "idle"}, {t = 1.0025, clip = "walk", blend_ms = 250}]
+""")
+    (root / "blocks.glb").write_bytes(keys_file.load_glb_bytes(keys))
+    timeline = root / "blocks.anim.toml"
+    timeline.write_text('source = "blocks.glb"\nanimation = "blocks"\n')
+    with_blocks = root / "keys_blocks.scene.toml"
+    with_blocks.write_text(path.read_text().replace('clips = ["idle"]', 'clips = ["idle", "walk"]')
+                           .replace('[objects.animator]', '[objects.director]\ntimeline = "blocks"\n'
+                                    'bind = { performer = "first" }\n[objects.animator]', 1))
+    with mock.patch('r3d.skin_pack.load_rig', return_value=(source, document, binary, 5)):
+        scene_with_blocks = scene_asset.bake(with_blocks)
     positions = [skin_asset.quantize_position(p, POSITION_SCALE) for p in POSITIONS]
     mesh = bytearray(mesh_entry(points=positions))
     header = list(mesh_asset.BLOB_HEADER.unpack_from(mesh))
@@ -101,9 +119,34 @@ def authored_entries(root):
     entries = [('authored', scene_asset.TYPE, scene), ('backdrop', mesh_asset.TYPE, bytes(mesh)),
                (name, skeleton_asset.TYPE, skeleton),
                ('idle', tracks_asset.TYPE, clip), ('walk', tracks_asset.TYPE, clip)]
+    entries.extend([("keys_blocks", scene_asset.TYPE, scene_with_blocks),
+                    ("blocks", tracks_asset.TYPE, tracks_asset.bake(timeline))])
     # Both skinned objects place the one import, so they share its mesh and skin.
     entries.extend([('mesh', mesh_asset.TYPE, bytes(mesh)), ('mesh.skin', skin_asset.TYPE, skin)])
     return [(name, kind, to_engine(kind, data)) for name, kind, data in entries]
+
+
+def motion_entry(root):
+    fields = '''[objects.position_constraint]
+sources = [{ target = "red" }, { target = "green", weight = 0.25 }]
+binding_mode = "lock_to_target_with_world_up"
+translation_offset = [1, 2, 3]
+weight = 0.5
+[objects.aim_constraint]
+sources = [{ target = "green" }]
+aim_vector = [4, 5, 6]
+world_up_type = "object_rotation_up"
+world_up_object = "camera"
+[objects.hinge]
+axis = [0, 1, 0]
+min = -0.75
+max = 0.75
+angle = 0.25
+
+'''
+    path = root / "motion.scene.toml"
+    path.write_text(SCENE.replace('[[objects]]\nname = "green"', fields + '[[objects]]\nname = "green"'))
+    return "motion", scene_asset.TYPE, scene_asset.bake(path)
 
 
 def probe_pack():
@@ -118,7 +161,8 @@ def probe_pack():
         entry = scene_asset.bake(scene)
         scene_id = scene_name.scene_id(scene)
         authored = authored_entries(root)
-    return build_pack([(scene_id, scene_asset.TYPE, entry), ("probe", tracks_asset.TYPE, camera_entry()), *authored])
+        motion = motion_entry(root)
+    return build_pack([(scene_id, scene_asset.TYPE, entry), ("probe", tracks_asset.TYPE, camera_entry()), motion, *authored])
 
 
 def main(argv=None):

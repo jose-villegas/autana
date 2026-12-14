@@ -2,6 +2,7 @@
 scene file says, what it refuses to read, and the pack build_pack makes of a
 scene. The firmware's reader of the same bytes is suite_scene.c."""
 
+import importlib.util
 import pathlib
 import math
 import re
@@ -9,34 +10,36 @@ import struct
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import patch
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "tests"))
 
-from anim import tracks_asset  # noqa: E402
-from anim_probe import probe_entry, probe_glb  # noqa: E402
+from anim import keys_file, scene_fields, tracks_asset  # noqa: E402
+from gltf import gltf_read  # noqa: E402
+from anim_probe import write_camera_clip  # noqa: E402
 from asset.asset_pack import NAME_BYTES, parse_pack  # noqa: E402
 from r3d import build_pack, scene_asset  # noqa: E402
 from asset.engine_frame import to_engine  # noqa: E402
 from r3d.batch.copy_batches import f32  # noqa: E402
+from build.c_enum import tag_value  # noqa: E402
 from build.name_hash import NONE as HASH_NONE, name_hash  # noqa: E402
 from test_engine_frame import mesh_entry, write_mesh  # noqa: E402
-from r3d.import_settings import SettingsError, load_scene  # noqa: E402
+from r3d.import_settings import SettingsError, flight_clip, load_scene  # noqa: E402
 from r3d.mesh_asset import TYPE as LIT_MESH  # noqa: E402
 from r3d.scene_asset import CAMERA, HEADER, NAME, RENDERER, TRANSFORM, SceneError  # noqa: E402
 from unittest import mock
 from skin_probe import rig
 from test_r3d_import import HEAD, NO_LEVELS, renderer, sun_object, write_import  # noqa: E402
 
-CLIP = 'source = "probe.glb"\nanimation = "clip"\n'
-
-
-def lens(path=None, extra=""):
-    """A camera object; `path` is the .anim.toml it flies, relative to the scene."""
-    flight = f'path = {{ animation = "{path}", node = "camera" }}\n' if path else ""
-    return ('[[objects]]\nname = "camera"\n[objects.camera]\nhalf_fov_short_tan = 0.6\nnear_z = 1.5\n'
+def lens(path=None, extra="", name="camera", role="camera"):
+    """A camera object, with an optional director on the named clip."""
+    flight = (f'[objects.director]\ntimeline = "{path.removesuffix(".anim.toml")}"\n'
+              f'wrap = "loop"\nplay = true\nbind = {{ {role} = "{name}" }}\n') if path else ""
+    return (f'[[objects]]\nname = "{name}"\n[objects.camera]\nhalf_fov_short_tan = 0.6\nnear_z = 1.5\n'
             + extra + flight)
 
 
@@ -50,8 +53,7 @@ class SceneFiles(unittest.TestCase):
             write_import(self.root, f"{mesh}.import.toml", output=f'[output]\nname = "{mesh}"\n')
             write_mesh(self.root / f"{mesh}.bundle")
         (self.root / "clips").mkdir()
-        (self.root / "clips" / "probe.glb").write_bytes(probe_glb())
-        (self.root / "clips" / "fly.anim.toml").write_text(CLIP)
+        write_camera_clip(self.root / "clips")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -63,6 +65,192 @@ class SceneFiles(unittest.TestCase):
 
     def entry(self, objects, head=""):
         return scene_asset.bake(self.scene(objects, head))
+
+
+class SceneDirectorTests(SceneFiles):
+    def test_components_are_the_only_object_model(self):
+        path = self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml"))
+        scene = load_scene(path)
+        self.assertIs(scene.camera, scene.objects[1])
+        self.assertEqual(list(scene.camera.components), ["camera", "director"])
+        for attr in ("kind", "component", "director"):
+            self.assertFalse(hasattr(scene.camera, attr), attr)
+        self.assertFalse(hasattr(scene.camera.components["camera"], "path"))
+
+    def test_flight_clip_resolves_a_role_and_child(self):
+        path = self.scene(renderer("a.import.toml", name="rig") + lens("clips/fly.anim.toml", role="view")
+                          .replace('view = "camera"', 'view = "rig"'))
+        scene = load_scene(path)
+        # Camera rows in SCNE are roots. Exercise the path resolver with a child camera in memory.
+        scene.camera.parent = "rig"
+        clip = write_camera_clip(self.root / "clips", node="view/camera")
+        self.assertEqual(flight_clip(scene, scene.camera), (clip, "view/camera"))
+
+    def test_flight_clip_resolves_a_role_named_view(self):
+        scene = load_scene(self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml", role="view")))
+        clip = write_camera_clip(self.root / "clips", node="view")
+        self.assertEqual(flight_clip(scene, scene.camera), (clip, "view"))
+
+    def test_flight_camera_reuses_the_selected_clip(self):
+        from r3d.import_settings import flight_camera
+        from r3d.poses import path_poses
+
+        scene = load_scene(self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml")))
+        animation = write_camera_clip(self.root / "clips", node="camera")
+        size = (24, 32)
+        every_ms = 250
+        component = scene.camera.components["camera"]
+        with (patch.object(tracks_asset, "bake", wraps=tracks_asset.bake) as bake,
+              patch("r3d.poses.sample_camera_path") as sample):
+            selected = flight_camera(scene)
+            self.assertEqual(selected, (scene.camera, (animation, "camera")))
+            self.assertIs(path_poses(selected, size, every_ms), sample.return_value)
+        bake.assert_called_once_with(animation)
+        sample.assert_called_once_with(animation, "camera", every_ms, *size,
+                                       component.half_fov_short_tan, component.near_z)
+
+    def test_flight_clip_refuses_two_directors_and_names_both(self):
+        second = ('[[objects]]\nname = "other"\n[objects.director]\ntimeline = "clips/fly"\n'
+                  'bind = { camera = "camera" }\n')
+        scene = load_scene(self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml") + second))
+        with self.assertRaisesRegex(SettingsError, "directors camera and other"):
+            flight_clip(scene, scene.camera)
+
+    def test_director_clip_travels_in_the_scene_pack(self):
+        path = self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml"))
+        pack = parse_pack(build_pack.pack_bytes([path])["hall"])
+        self.assertEqual(pack["fly"][0], tracks_asset.TYPE)
+        decoded = scene_asset.decode(pack["hall"][1])
+        self.assertEqual(decoded["directors"], [dict(entity=1, clip="fly", wrap=scene_asset.WRAPS["loop"],
+                                                     binding_first=0, binding_count=1, play=True)])
+        self.assertEqual(decoded["director_bindings"], [dict(track=name_hash("camera"), entity=1)])
+
+    def test_director_constraint_and_hinge_round_trip(self):
+        camera = lens("clips/fly.anim.toml") + """[objects.position_constraint]
+binding_mode = "lock_to_target_with_world_up"
+translation_offset = [0, 60, 180]
+weight = 0.5
+sources = [{ target = "camera" }, { target = "camera", weight = 0 }]
+[objects.aim_constraint]
+world_up_type = "object_rotation_up"
+world_up_object = "camera"
+rotation_offset = [0, 90, 0]
+sources = [{ target = "camera", weight = 0.25 }]
+[objects.hinge]
+axis = [1, 0, 0]
+min = -1.25
+max = 1.25
+angle = 0.25
+"""
+        entry = self.entry(renderer("a.import.toml") + camera)
+        decoded = scene_asset.decode(entry)
+        self.assertEqual(decoded["directors"][0]["wrap"], scene_asset.WRAPS["loop"])
+        self.assertEqual(decoded["position_constraints"], [dict(entity=1,
+            binding_mode=scene_asset.BINDS["lock_to_target_with_world_up"],
+            source_count=2, source_first=0, translation_offset=(0, 60, 180), weight=0.5)])
+        self.assertEqual(decoded["sources"], [dict(target=name_hash("camera"), weight=weight)
+                                             for weight in (1, 0, 0.25)])
+        aim, = decoded["aim_constraints"]
+        self.assertEqual(aim["world_up_object"], 1)
+        self.assertEqual(aim["world_up_type"], scene_asset.WORLD_UP["object_rotation_up"])
+        self.assertEqual(aim["source_first"], 2)
+        self.assertEqual(aim["aim_vector"], (0, 0, -1))
+        self.assertEqual(aim["up_vector"], (0, 1, 0))
+        self.assertEqual(aim["world_up_vector"], (0, 1, 0))
+        self.assertEqual(aim["weight"], 1)
+        self.assertAlmostEqual(aim["rotation_offset"][1], math.sqrt(0.5))
+        self.assertAlmostEqual(aim["rotation_offset"][3], math.sqrt(0.5))
+        packed = scene_asset.decode(to_engine(scene_asset.TYPE, entry))
+        self.assertEqual(packed["position_constraints"][0]["translation_offset"], (0, 60, -180))
+        self.assertEqual(packed["aim_constraints"][0]["aim_vector"], (0, 0, 1))
+        self.assertEqual(packed["aim_constraints"][0]["rotation_offset"][1], -aim["rotation_offset"][1])
+        self.assertEqual(packed["hinges"], [decoded["hinges"][0] | {"axis": (-1, 0, 0)}])
+
+    def test_writer_refuses_invalid_aim_direction_and_offset(self):
+        aim = '[objects.aim_constraint]\nsources = [{target = "camera"}]\n'
+        camera = renderer("a.import.toml") + lens() + aim + 'world_up_type = "vector"\n'
+        for field in ("aim_vector", "up_vector", "world_up_vector"):
+            with self.subTest(field=field), self.assertRaisesRegex((SceneError, SettingsError), field):
+                self.entry(camera + f"{field} = [0, 0, 0]\n")
+        with mock.patch.object(scene_asset.copy_batches, "quaternion", return_value=(0, 0, 0, 2)):
+            with self.assertRaisesRegex(SceneError, "rotation_offset"):
+                self.entry(camera)
+
+    def test_decoder_refuses_bad_motion_rows(self):
+        camera = lens("clips/fly.anim.toml") + ('[objects.position_constraint]\nsources = [{target = "camera"}]\n'
+                           '[objects.aim_constraint]\nsources = [{target = "camera"}]\n'
+                           '[objects.hinge]\naxis = [0, 1, 0]\nmin = 0\nmax = 0\n')
+        entry = self.entry(renderer("a.import.toml") + camera)
+        timeline, position, aim, hinge = (scene_asset.PARTS.index(part) for part in
+                                          ("directors", "position_constraints", "aim_constraints", "hinges"))
+        offsets = 1 + len(scene_asset.PARTS)
+        header = HEADER.unpack_from(entry)
+        timeline_start = header[offsets + timeline]
+        hinge_start = header[offsets + hinge]
+        director_at = lambda field: timeline_start + scene_asset.read_define(
+            scene_asset.OWNER, "SCENE_ASSET_DIRECTOR_AT_" + field)
+        for at, value, message in ((director_at("PAD"), 1, "padding"),
+                                   (director_at("WRAP"), 255, "wrap"),
+                                   (director_at("FLAGS"), 255, "flags")):
+            with self.subTest(message=message), self.assertRaisesRegex(SceneError, message):
+                broken = bytearray(entry)
+                broken[at] = value
+                scene_asset.decode(broken)
+        for part in (timeline, position, aim, hinge):
+            with self.subTest(part=part), self.assertRaisesRegex(SceneError, "at most one|duplicate"):
+                start = header[offsets + part]
+                stride = scene_asset.ROWS[part].size
+                updated = list(header)
+                updated[1 + part] = 2
+                updated[offsets + part] = len(entry)
+                broken = bytearray(entry + entry[start:start + stride] * 2)
+                HEADER.pack_into(broken, 0, *updated)
+                scene_asset.decode(broken)
+        with self.assertRaisesRegex(SceneError, "unit axis"):
+            broken = bytearray(entry)
+            scene_asset.HINGE.pack_into(broken, hinge_start, 1, 0, 0, 0, 0, 0, 0, 0)
+            scene_asset.decode(broken)
+        with self.assertRaisesRegex(SceneError, "shorter than a header"):
+            scene_asset.decode(entry[:HEADER.size - 1])
+
+    def test_invalid_director_settings(self):
+        base = 'timeline = "clips/fly"\nbind = {camera = "camera"}\n'
+        for body, message in (("", "director.timeline"), ("timeline = 3", "director.bind"),
+                              (base.replace("clips/fly", "absent"), "absent.anim.toml"),
+                              (base + 'wrap = "restart"', "director.wrap"),
+                              (base + "play = 1", "director.play"),
+                              (base.replace('= "camera"', '= "missing"'), "missing object")):
+            with self.subTest(body=body), self.assertRaisesRegex(SceneError, message):
+                self.entry(renderer("a.import.toml") + lens() + "[objects.director]\n" + body + "\n")
+
+    def test_invalid_object_settings(self):
+        settings = {
+            "position_constraint": {
+                'sources = []': "sources",
+                'sources = [{ target = "" }]': "target",
+                'sources = [{ target = "missing" }]': "target",
+                'sources = [{ target = "camera", weight = 2 }]': "weight",
+                'sources = [{ target = "camera" }]\nbinding_mode = "surface"': "binding_mode",
+                'sources = [{ target = "camera" }]\ntranslation_offset = [0, nan, 0]': "translation_offset",
+                'sources = [{ target = "camera" }]\nweight = -0.5': "weight",
+            },
+            "aim_constraint": {
+                'sources = [{ target = "camera" }]\naim_vector = [0, 0, 0]': "aim_vector",
+                'sources = [{ target = "camera" }]\nup_vector = [0, 0, 0]': "up_vector",
+                'sources = [{ target = "camera" }]\nworld_up_type = "object_up"': "world_up_object",
+                'sources = [{ target = "camera" }]\nworld_up_object = "camera"': "world_up_object",
+            },
+            "hinge": {
+                'axis = [0, 0, 2]\nmin = 0\nmax = 1': "axis",
+                'axis = [0, 0, 1]\nmin = 2\nmax = 1': "min",
+                'axis = [0, 0, 1]\nmin = 0\nmax = 1\nangle = inf': "angle",
+                'axis = [0, 0, 1]\nmin = 0': "max",
+            },
+        }
+        for table, cases in settings.items():
+            for body, message in cases.items():
+                with self.subTest(table=table, body=body), self.assertRaisesRegex(SceneError, message):
+                    self.entry(renderer("a.import.toml") + lens() + f"[objects.{table}]\n{body}\n")
 
 
 class SceneFarTests(SceneFiles):
@@ -215,15 +403,17 @@ class SceneEntryTests(SceneFiles):
             load.assert_called_once_with(scene.renderers[0].settings, cache, True)
 
     def test_multiple_cameras_and_their_clips_share_the_scene_pack(self):
-        (self.root / "clips" / "tour.anim.toml").write_text(CLIP)
-        second = lens("clips/tour.anim.toml").replace('name = "camera"', 'name = "tour"')
+        write_camera_clip(self.root / "clips", "tour")
+        second = lens("clips/tour.anim.toml", name="tour")
         path = self.scene(renderer("a.import.toml") + renderer("b.import.toml") + lens("clips/fly.anim.toml") + second)
         loaded = load_scene(path)
         self.assertEqual(loaded.camera.name, "camera")
         decoded = scene_asset.decode(scene_asset.bake(path))
-        self.assertEqual(decoded["clips"], ["fly", "tour"])
-        self.assertEqual(decoded["animators"], [dict(entity=entity, clip_count=1, first_clip=first,
-                        default_clip=0, wrap=scene_asset.WRAPS["loop"]) for entity, first in ((2, 0), (3, 1))])
+        self.assertEqual(decoded["clips"], [])
+        self.assertEqual(decoded["animators"], [])
+        self.assertEqual(decoded["directors"], [dict(entity=entity, clip=clip, binding_count=1,
+            binding_first=first, wrap=scene_asset.WRAPS["loop"], play=True)
+            for entity, first, clip in ((2, 0, "fly"), (3, 1, "tour"))])
         self.assertEqual([decoded["entities"][c["entity"]]["name"] for c in decoded["cameras"]], ["camera", "tour"])
         packs = build_pack.pack_bytes([self.root])
         self.assertEqual(list(packs), ["hall"])
@@ -247,7 +437,7 @@ class SceneEntryTests(SceneFiles):
                          color=[0.25, 0.5, 0.75], intensity=2.5))
         self.assertEqual(decoded["settings"], dict(ambient_color=[f32(v) for v in (0.4, 0.5, 0.6)],
                          ambient_intensity=f32(0.2), tonemap_white=f32(0.3)))
-        with self.assertRaisesRegex(SettingsError, "takes no bake"):
+        with self.assertRaisesRegex(SettingsError, "bake is not a known setting"):
             load_scene(self.scene(objects.replace('mesh = "rig.import.toml"', 'mesh = "rig.import.toml"\nbake = false')))
         for value in ("default_clip = \"missing\"", "wrap = \"unknown\""):
             setting = "default_clip" if value.startswith("default") else "wrap"
@@ -273,14 +463,15 @@ class SceneEntryTests(SceneFiles):
         with self.assertRaisesRegex(SettingsError, "duplicate clip names"):
             load_scene(self.scene(skin))
 
-    def test_camera_node_without_tracks_and_shared_clip_different_nodes_are_refused(self):
-        path = self.root / "clips/fly.anim.toml"
-        with self.assertRaisesRegex(tracks_asset.TracksError, "has no property tracks"):
-            tracks_asset.bake(path, "absent")
-        second = lens("clips/fly.anim.toml").replace('name = "camera"', 'name = "other"').replace('node = "camera"', 'node = "other"')
-        self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml") + second)
-        with self.assertRaisesRegex(SettingsError, "selects different nodes"):
-            build_pack.pack_bytes([self.root])
+    def test_directors_on_one_clip_share_the_pack_entry(self):
+        self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml")
+                   + lens("clips/fly.anim.toml", name="other"))
+        pack = parse_pack(build_pack.pack_bytes([self.root])["hall"])
+        self.assertEqual(pack["fly"], (tracks_asset.TYPE,
+            to_engine(tracks_asset.TYPE, tracks_asset.bake(self.root / "clips/fly.anim.toml"))))
+        decoded = scene_asset.decode(pack["hall"][1])
+        self.assertEqual([row["clip"] for row in decoded["directors"]], ["fly", "fly"])
+        self.assertEqual([row["entity"] for row in decoded["director_bindings"]], [1, 2])
 
     def test_skin_import_modes_and_named_refusal(self):
         from r3d.import_settings import load_import_settings
@@ -378,25 +569,25 @@ class SceneEntryTests(SceneFiles):
             with self.subTest(path=path), self.assertRaisesRegex(SettingsError, pattern):
                 load_scene(self.scene(renderer("a.import.toml") + lens(path)))
         node = "n" * (NAME_BYTES - 1)
-        long_node = lens("clips/fly.anim.toml").replace('node = "camera"', 'node = "' + node + '"')
+        long_node = lens("clips/fly.anim.toml", role=node)
         scene = load_scene(self.scene(renderer("a.import.toml") + long_node))
-        self.assertEqual(scene.camera.component.path.node, node)
+        self.assertEqual(list(scene.camera.components["director"].bind), [node])
         with self.assertRaisesRegex(SettingsError, "at most"):
             load_scene(self.scene(renderer("a.import.toml") +
-                       long_node.replace(node, "n" * NAME_BYTES)))
+                       lens("clips/fly.anim.toml", role="n" * NAME_BYTES)))
         with self.assertRaisesRegex(SettingsError, "letters, digits and _"):
-            load_scene(self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml").replace('node = "camera"', 'node = "no-good"')))
+            load_scene(self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml", role='"no-good"')))
 
     def test_a_clip_id_must_fit_a_pack_name(self):
         for stem, refused in (("c" * 31, False), ("c" * 32, True)):
-            (self.root / "clips" / f"{stem}.anim.toml").write_text(CLIP)
+            write_camera_clip(self.root / "clips", stem)
             path = self.scene(renderer("a.import.toml") + lens(f"clips/{stem}.anim.toml"))
             with self.subTest(length=len(stem)):
                 if refused:
                     with self.assertRaisesRegex(SettingsError, "exceeds the pack's 31-byte limit"):
                         load_scene(path)
                 else:
-                    self.assertEqual(load_scene(path).camera.component.path.clip, stem)
+                    self.assertEqual(load_scene(path).camera.components["director"].clip, stem)
 
     def test_a_name_too_long_for_its_field_is_refused_by_the_writer_itself(self):
         scene = load_scene(self.scene(renderer("a.import.toml")))
@@ -452,6 +643,48 @@ def authored_entry():
 
 
 class SceneEntryRefusalTests(unittest.TestCase):
+    def test_aim_world_up_vector_depends_on_mode(self):
+        for mode in scene_asset.WORLD_UP:
+            ref = 1 if mode in scene_asset.WORLD_UP_OBJECT_TYPES else scene_asset.WORLD_UP_OBJECT_NONE
+            for vector in ((0, 0, 0), (float("nan"), 0, 0)):
+                with self.subTest(mode=mode, vector=vector):
+                    row = (scene_asset.WORLD_UP[mode], 1, 0, ref, 1,
+                           0, 0, 1, 0, 1, 0, *vector, 0, 0, 0, 1)
+                    if mode in ("vector", "object_rotation_up"):
+                        with self.assertRaisesRegex(SceneError, "world_up_vector|nonfinite"):
+                            scene_asset.decode_constraint("aim_constraints", row, 2, 1)
+                    else:
+                        scene_asset.decode_constraint("aim_constraints", row, 2, 1)
+
+    def test_aim_rotation_offset_unit_tolerance(self):
+        tolerance = scene_asset.AIM_ROTATION_TOLERANCE
+        for multiple in (0.5, 2.0):
+            with self.subTest(multiple=multiple):
+                row = (scene_asset.WORLD_UP["vector"], 1, 0, scene_asset.WORLD_UP_OBJECT_NONE, 1,
+                       0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, math.sqrt(1 + multiple * tolerance))
+                if multiple <= 1:
+                    scene_asset.decode_constraint("aim_constraints", row, 2, 1)
+                else:
+                    with self.assertRaisesRegex(SceneError, "rotation_offset must be a unit quaternion"):
+                        scene_asset.decode_constraint("aim_constraints", row, 2, 1)
+
+    def test_overlapping_sections_are_refused(self):
+        entry = authored_entry()
+        count = len(scene_asset.PARTS)
+        offsets = 1 + count
+        settings = scene_asset.PARTS.index("settings")
+        transforms = scene_asset.PARTS.index("transforms")
+        header = list(HEADER.unpack_from(entry))
+        header[offsets + settings] = header[offsets + transforms]
+        HEADER.pack_into(entry, 0, *header)
+        with self.assertRaisesRegex(SceneError, "overlap"):
+            scene_asset.decode(entry)
+
+    def test_hinge_axis_matches_float32_tolerance(self):
+        axis = (0.9999856352806091, 0.011344963684678078, 0)
+        with self.assertRaisesRegex(SceneError, "unit axis"):
+            scene_asset.decode_hinge((0, *axis, 0, 0, 0))
+
     def test_authored_rows_round_trip(self):
         decoded = scene_asset.decode(authored_entry())
         self.assertEqual(decoded["clips"], ["idle", "walk"])
@@ -548,8 +781,8 @@ class SceneParentTests(unittest.TestCase):
 
     @staticmethod
     def objects(*rows):
-        return [SimpleNamespace(name=name, kind=kind, parent=parent, position=(0, 0, 0),
-                                matrix=((1, 0, 0), (0, 1, 0), (0, 0, 1))) for name, kind, parent in rows]
+        return [SceneParentTests.placed(name, kind, parent, ((1, 0, 0), (0, 1, 0), (0, 0, 1)))
+                for name, kind, parent in rows]
 
     def test_a_parent_listed_first_round_trips(self):
         objects = self.objects(("variant", "empty", None), ("copy", "mesh_renderer", "variant"))
@@ -558,7 +791,8 @@ class SceneParentTests(unittest.TestCase):
 
     @staticmethod
     def placed(name, kind, parent, matrix, position=(0, 0, 0)):
-        return SimpleNamespace(name=name, kind=kind, parent=parent, position=position, matrix=matrix)
+        return SimpleNamespace(name=name, components={} if kind == "empty" else {kind: None},
+                               parent=parent, position=position, matrix=matrix)
 
     def test_a_parents_uneven_scale_folds_into_its_children(self):
         objects = [self.placed("variant", "empty", None, ((2, 0, 0), (0, 1, 0), (0, 0, 1))),
@@ -675,7 +909,7 @@ class ClipScaleTests(unittest.TestCase):
 
     def test_pack_checks_mirrored_scene_and_clip_entries(self):
         objects = SceneParentTests.objects(("parent", "empty", None), ("leaf", "empty", "parent"))
-        objects[0].animator = SimpleNamespace(clips=["grow"], default_clip=None, wrap="loop")
+        objects[0].components["animator"] = SimpleNamespace(clips=["grow"], default_clip=None, wrap="loop")
         scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
         track = {"path": ".", "component": tracks_asset.TRANSFORM, "field": "scale",
                  "type": tracks_asset.VALUE_VEC3, "name": "scale", "quaternion": False,
@@ -684,7 +918,7 @@ class ClipScaleTests(unittest.TestCase):
         rows = [("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene)),
                 ("grow", tracks_asset.TYPE, to_engine(tracks_asset.TYPE, clip))]
         with self.assertRaisesRegex(SettingsError, "room.*grow.*parent.*1"):
-            build_pack.validate_clip_scales(rows)
+            build_pack.validate_scene_tracks(rows)
 
     def test_negative_scale_tangents_use_absolute_magnitude(self):
         self.assertTrue(scene_asset.scale_is_even((-1, -1, -1)))
@@ -695,6 +929,244 @@ class ClipScaleTests(unittest.TestCase):
 class ScenePackTests(SceneFiles):
     """build_pack: a scene's pack holds its entry, its meshes and its camera's clip."""
 
+    def constraint_pack(self, target, field, value, *, director=True):
+        objects = SceneParentTests.objects(("owner", "empty", None), ("parent", "empty", None),
+                                           ("source", "empty", "parent"))
+        clip = "move"
+        objects[0].components["position_constraint"] = SimpleNamespace(
+            sources=[SimpleNamespace(target="source", weight=1)], binding_mode="world_space",
+            translation_offset=[0, 0, 0], weight=1)
+        if director:
+            objects[0].components["director"] = SimpleNamespace(
+                clip=clip, bind={target: target}, wrap="loop", play=False)
+        else:
+            objects[0].components["animator"] = SimpleNamespace(clips=[clip], default_clip=None, wrap="loop")
+        scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
+        track = dict(track=target, field=field, interp="step", keys=[dict(t=0, v=value)])
+        doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation=clip, duration=1, tracks=[track])))
+        entry = tracks_asset.encode(*tracks_asset.clip_tracks(doc, binary, doc["animations"][0]))
+        build_pack.validate_scene_tracks([("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene)),
+                                          (clip, tracks_asset.TYPE, to_engine(tracks_asset.TYPE, entry))])
+
+    def test_pack_refuses_writer_on_constrained_field(self):
+        with self.assertRaisesRegex(SettingsError, r"owner.*position.*constraint"):
+            self.constraint_pack("owner", "TRNS.position", [1, 0, 0])
+
+    def test_pack_refuses_property_animator_on_constraint_input_path(self):
+        with self.assertRaisesRegex(SettingsError, r"parent.*position.*constraint input"):
+            self.constraint_pack("parent", "TRNS.position", [1, 0, 0], director=False)
+
+    def test_pack_refuses_constraint_chain_through_source_parent(self):
+        objects = SceneParentTests.objects(("owner", "empty", None), ("parent", "empty", None),
+                                           ("source", "empty", "parent"), ("anchor", "empty", None))
+        for obj, target in zip(objects, ("source", "anchor")):
+            obj.components["position_constraint"] = SimpleNamespace(
+                sources=[SimpleNamespace(target=target, weight=1)], binding_mode="world_space",
+                translation_offset=[0, 0, 0], weight=1)
+        scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
+        rows = [("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene))]
+        with self.assertRaisesRegex(SettingsError, r"parent.*driven by a constraint"):
+            build_pack.validate_scene_tracks(rows)
+
+    def test_pack_refuses_weight_field_past_constraint_sources(self):
+        self.constraint_pack("owner", "CPOS.weight0", 1)
+        with self.assertRaisesRegex(SettingsError, r"weight1.*source"):
+            self.constraint_pack("owner", "CPOS.weight1", 1)
+
+    def test_pack_refuses_weight_keys_outside_constraint_range(self):
+        for weight in (-0.25, 1.25):
+            with self.subTest(weight=weight), self.assertRaisesRegex(SettingsError, r"weight0.*range"):
+                self.constraint_pack("owner", "CPOS.weight0", weight)
+
+    def test_pack_writer_policy_follows_the_column(self):
+        clip = "move"
+        objects = SceneParentTests.objects(("prop", "empty", None), ("source", "empty", None))
+        objects[0].components["animator"] = SimpleNamespace(clips=[clip], default_clip=None, wrap="loop")
+        objects[0].components["position_constraint"] = SimpleNamespace(
+            sources=[SimpleNamespace(target="source", weight=1)], binding_mode="world_space",
+            translation_offset=[0, 0, 0], weight=1)
+        scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
+        track = dict(track="prop", field="CPOS.weight", interp="step", keys=[dict(t=0, v=1)])
+        doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation=clip, duration=1, tracks=[track])))
+        entry = tracks_asset.encode(*tracks_asset.clip_tracks(doc, binary, doc["animations"][0]))
+        rows = [("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene)),
+                (clip, tracks_asset.TYPE, to_engine(tracks_asset.TYPE, entry))]
+        with self.assertRaisesRegex(SettingsError, "room: clip move: .*needs a director"):
+            build_pack.validate_scene_tracks(rows)
+
+        with self.change_component_column("CPOS", "DIRECTOR_ONLY", "ANY_WRITER"):
+            build_pack.validate_scene_tracks(rows)
+
+    @contextmanager
+    def change_component_column(self, component, old, new):
+        header = scene_fields.MAIN / "scene/scene_internal.h"
+        read_text = pathlib.Path.read_text
+
+        def change_column(path, *args, **kwargs):
+            source = read_text(path, *args, **kwargs)
+            if path == header:
+                source, count = re.subn(rf"(X\({component},[^\n]*?, ){old}, ", rf"\g<1>{new}, ", source)
+                self.assertEqual(count, 1)
+            return source
+
+        spec = importlib.util.spec_from_file_location("unrestricted_scene_fields", scene_fields.__file__)
+        fields = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fields)
+        with (patch.object(pathlib.Path, "read_text", change_column),
+              patch.object(scene_asset, "scene_fields", fields)):
+            yield
+
+    def hinge_enabled_pack(self, field, *, hinge=True, director=True, interpolation="STEP", times=(0.0,),
+                           wrong_type=False, duplicate=False, unknown=False):
+        objects = SceneParentTests.objects(("prop", "empty", None))
+        components = objects[0].components
+        clip = "move"
+        if hinge:
+            components["hinge"] = SimpleNamespace(axis=(0, 0, 1), min=-1, max=1, angle=0)
+        roles = {"prop": "prop"}
+        if duplicate:
+            roles["alias"] = "prop"
+        if director:
+            components["director"] = SimpleNamespace(clip=clip, bind=roles, wrap="loop", play=False)
+        else:
+            components["animator"] = SimpleNamespace(clips=[clip], default_clip=None, wrap="loop")
+        scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
+        tag, name = field.split(".")
+        component = tag_value(tag)
+        fields = scene_fields.fields()
+        if unknown:
+            fields = fields | {(component, name): (scene_fields.VALUE_FLOAT, False)}
+        value_type, _ = fields[component, name]
+        if wrong_type:
+            value_type = scene_fields.VALUE_VEC3
+        value = (0, 0, 0, 1) if value_type == scene_fields.VALUE_QUAT else (2,) * scene_fields.WIDTHS[value_type]
+        track = dict(path="prop", component=component, field=name, type=value_type, name=field,
+                     quaternion=value_type == scene_fields.VALUE_QUAT, interpolation=interpolation, times=list(times),
+                     values=[value] * len(times))
+        tracks = [track, dict(track, path="alias")] if duplicate else [track]
+        with patch.object(scene_fields, "fields", return_value=fields):
+            entry = tracks_asset.encode(tracks, tracks_asset.MS_PER_S)
+        build_pack.validate_scene_tracks([("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene)),
+                                          (clip, tracks_asset.TYPE, entry)])
+
+    def test_hinge_and_enabled_writer_policy_follows_the_column(self):
+        for field in ("HNGE.angle", "ENTY.enabled"):
+            with self.subTest(field=field):
+                self.hinge_enabled_pack(field)
+                with self.assertRaisesRegex(SettingsError, "needs a director"):
+                    self.hinge_enabled_pack(field, director=False)
+                with self.change_component_column(field.split(".")[0], "DIRECTOR_ONLY", "ANY_WRITER"):
+                    self.hinge_enabled_pack(field, director=False)
+
+    def test_pack_refuses_hinge_track_without_hinge(self):
+        with self.assertRaisesRegex(SettingsError, r"HNGE.angle.*hinge"):
+            self.hinge_enabled_pack("HNGE.angle", hinge=False)
+
+    def test_pack_refuses_writers_on_hinged_transform(self):
+        for director in (False, True):
+            for field in ("TRNS.position", "TRNS.rotation"):
+                with self.subTest(director=director, field=field), self.assertRaisesRegex(SettingsError, "hinge"):
+                    self.hinge_enabled_pack(field, director=director)
+
+    def test_pack_refuses_wrong_hinge_and_enabled_value_types(self):
+        for component, field in (("HNGE", "angle"), ("ENTY", "enabled")):
+            with self.subTest(component=component):
+                with self.assertRaisesRegex(SettingsError, "invalid field or value type"):
+                    self.hinge_enabled_pack(f"{component}.{field}", wrong_type=True)
+
+    def test_pack_refuses_wrong_transform_value_type(self):
+        with self.assertRaisesRegex(SettingsError, "invalid field or value type"):
+            self.hinge_enabled_pack("TRNS.rotation", hinge=False, wrong_type=True)
+
+    def test_pack_refuses_unknown_scene_field(self):
+        with self.assertRaisesRegex(SettingsError, "invalid field or value type"):
+            self.hinge_enabled_pack("TRNS.unknown", hinge=False, unknown=True)
+
+    def test_enabled_key_timing_follows_the_sample_column(self):
+        with self.change_component_column("ENTY", "BLOCK", "FIELD"):
+            self.hinge_enabled_pack("ENTY.enabled", times=(0.0, 0.0004))
+
+    def test_pack_refuses_lens_track_without_camera(self):
+        field = f"{tracks_asset.tag_text(scene_fields.CAMERA)}.{tracks_asset.YFOV_FIELD}"
+        with self.assertRaisesRegex(SettingsError, "needs a target with.*camera"):
+            self.hinge_enabled_pack(field, hinge=False)
+
+    def test_pack_refuses_duplicate_enabled_tracks(self):
+        with self.assertRaisesRegex(SettingsError, "multiple writers"):
+            self.hinge_enabled_pack("ENTY.enabled", duplicate=True)
+
+    def test_pack_refuses_enabled_linear_keys(self):
+        with self.assertRaisesRegex(SettingsError, "requires step"):
+            self.hinge_enabled_pack("ENTY.enabled", interpolation="LINEAR")
+
+    def test_pack_refuses_enabled_keys_sharing_a_millisecond(self):
+        with self.assertRaisesRegex(SettingsError, "share a millisecond"):
+            self.hinge_enabled_pack("ENTY.enabled", times=(0.0, 0.0004))
+
+    def test_pack_refuses_enabled_keys_outside_duration(self):
+        for time in (-0.0004, 1.001):
+            with self.subTest(time=time), self.assertRaisesRegex(SettingsError, "outside the duration"):
+                self.hinge_enabled_pack("ENTY.enabled", times=(time,))
+
+    def test_pack_refuses_hinge_on_constraint_owner_or_input(self):
+        for hinged in ("owner", "owner_parent", "source", "source_parent"):
+            with self.subTest(hinged=hinged):
+                objects = SceneParentTests.objects(("owner_parent", "empty", None),
+                                                   ("owner", "empty", "owner_parent"),
+                                                   ("source_parent", "empty", None),
+                                                   ("source", "empty", "source_parent"))
+                by_name = {obj.name: obj.components for obj in objects}
+                by_name["owner"]["position_constraint"] = SimpleNamespace(
+                    sources=[SimpleNamespace(target="source", weight=1)], binding_mode="world_space",
+                    translation_offset=[0, 0, 0], weight=1)
+                by_name[hinged]["hinge"] = SimpleNamespace(axis=(0, 0, 1), min=-1, max=1, angle=0)
+                scene = scene_asset.encode(SimpleNamespace(objects=objects, renderers=[]))
+                with self.assertRaisesRegex(SettingsError, rf"{hinged}: constraint .* has a hinge"):
+                    build_pack.validate_scene_tracks([("room", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene))])
+
+    def animator_scene_rows(self):
+        source = write_import(self.root, "rig.import.toml", source='[source]\npath = "rig.glb"\ncredit = "test"\n',
+                              body=NO_LEVELS)
+        actor = (renderer("rig.import.toml", name="actor").replace("mesh_renderer", "skinned_renderer")
+                 + '[objects.animator]\nclips = ["move"]\n')
+        camera = lens("clips/fly.anim.toml", role="performer").replace('performer = "camera"', 'performer = "actor"')
+        document, binary = rig()
+        with mock.patch("r3d.skin_pack.load_rig", return_value=(source, document, binary, 5)):
+            scene = self.entry(actor + camera)
+        return [("hall", scene_asset.TYPE, to_engine(scene_asset.TYPE, scene))]
+
+    def test_pack_refuses_linear_animator_control(self):
+        rows = self.animator_scene_rows()
+        track = dict(path="performer", component=scene_fields.ANIMATOR, field=tracks_asset.SPEED_FIELD,
+                     type=scene_fields.VALUE_FLOAT, name="speed", quaternion=False, interpolation="LINEAR",
+                     times=[0.0, 0.5], values=[(1.0,), (2.0,)])
+        clip = tracks_asset.encode([track], tracks_asset.MS_PER_S)
+        with self.assertRaisesRegex(SettingsError, "requires step interpolation"):
+            build_pack.validate_scene_tracks(rows + [("fly", tracks_asset.TYPE, clip)])
+
+    def test_pack_checks_clip_names_against_the_target_animator(self):
+        rows = self.animator_scene_rows()
+        for selected in ("move", "missing"):
+            with self.subTest(selected=selected):
+                track = dict(track="performer", field="clip", blocks=[dict(t=0, clip=selected)])
+                doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation="fly", duration=1, tracks=[track])))
+                clip = tracks_asset.encode(*tracks_asset.clip_tracks(doc, binary, doc["animations"][0]))
+                entries = rows + [("fly", tracks_asset.TYPE, to_engine(tracks_asset.TYPE, clip))]
+                if selected == "move":
+                    build_pack.validate_scene_tracks(entries)
+                else:
+                    with self.assertRaisesRegex(SettingsError, r"hall.*fly.*performer:ANMR\.clip.*actor"):
+                        build_pack.validate_scene_tracks(entries)
+
+    def test_pack_refuses_animator_role_on_unskinned_entity(self):
+        self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml", role="performer"))
+        track = dict(track="performer", field="clip", blocks=[dict(t=0, clip="idle")])
+        doc, binary = gltf_read.parse_glb(keys_file.build(dict(animation="fly", duration=1, tracks=[track])))
+        clip = tracks_asset.encode(*tracks_asset.clip_tracks(doc, binary, doc["animations"][0]))
+        with mock.patch.object(tracks_asset, "bake", return_value=clip):
+            with self.assertRaisesRegex(SettingsError, r"hall.*fly.*performer:ANMR\.clip.*skinned_renderer"):
+                build_pack.pack_bytes([self.root])
+
     def test_the_pack_holds_the_entry_every_mesh_and_the_clip_which_makes_no_pack_of_its_own(self):
         path = self.scene(renderer("a.import.toml") + renderer("b.import.toml") + lens("clips/fly.anim.toml"))
         packs = {name: parse_pack(pack) for name, pack in build_pack.pack_bytes([self.root]).items()}
@@ -703,15 +1175,26 @@ class ScenePackTests(SceneFiles):
         self.assertEqual(hall["hall"], (scene_asset.TYPE, to_engine(scene_asset.TYPE, scene_asset.bake(path))))
         self.assertEqual({name: kind for name, (kind, _) in hall.items()},
                          {"hall": scene_asset.TYPE, "a": LIT_MESH, "b": LIT_MESH, "fly": tracks_asset.TYPE})
-        self.assertEqual(hall["fly"][1], to_engine(tracks_asset.TYPE, tracks_asset.bake(self.root / "clips/fly.anim.toml", "camera")))
+        self.assertEqual(hall["fly"][1], to_engine(tracks_asset.TYPE, tracks_asset.bake(self.root / "clips/fly.anim.toml")))
 
     def pack_with_parent_scale(self, values):
         child = renderer("b.import.toml", name="leaf").replace(
             '[objects.mesh_renderer]', 'parent = "parent"\n[objects.mesh_renderer]')
-        self.scene(renderer("a.import.toml", name="parent") + child + lens("clips/fly.anim.toml"))
+        self.scene(renderer("a.import.toml", name="parent") + child + lens("clips/fly.anim.toml")
+                   .replace('bind = { camera = "camera" }', 'bind = { parent = "parent" }'))
         clip = tracks_asset.encode([ClipScaleTests.track(values=values)], 1500)
         with mock.patch.object(tracks_asset, "bake", return_value=clip):
             return build_pack.pack_bytes([self.root])
+
+    def test_pack_refuses_two_writers_resolved_through_children(self):
+        second = ('[[objects]]\nname = "other"\n[objects.director]\ntimeline = "clips/fly"\n'
+                  'bind = { lead = "rig" }\n')
+        child = '[[objects]]\nname = "leaf"\nparent = "rig"\n'
+        first = lens("clips/fly.anim.toml", role="lead").replace('lead = "camera"', 'lead = "rig"')
+        self.scene(renderer("a.import.toml", name="rig") + child + first + second)
+        write_camera_clip(self.root / "clips", node="lead/leaf")
+        with self.assertRaisesRegex(SettingsError, r"hall.*leaf\.position"):
+            build_pack.pack_bytes([self.root])
 
     def test_pack_refuses_uneven_parent_scale_clip(self):
         with self.assertRaisesRegex(SettingsError, "hall.*fly.*parent.*scale is not even at 1.5s"):
@@ -731,7 +1214,7 @@ class ScenePackTests(SceneFiles):
                 build_pack.pack_bytes([self.root], [f"{entry}={self.root / 'scratch.bundle'}"])
 
     def test_a_scene_and_its_clip_cannot_share_an_id_and_the_refusal_names_both_files(self):
-        (self.root / "clips" / "hall.anim.toml").write_text(CLIP)
+        write_camera_clip(self.root / "clips", "hall")
         self.scene(renderer("a.import.toml") + lens("clips/hall.anim.toml"))
         with self.assertRaisesRegex(SettingsError, r"hall\.scene\.toml and .*hall\.anim\.toml both make entry 'hall'"):
             build_pack.pack_files([self.root])

@@ -58,11 +58,23 @@ typedef struct r3d_span_target {
     const r3d_hidden_slice_t* hidden;
 #endif
 
+    int16_t margin_left, margin_right; /* columns kept at either edge */
+
     union {
         gfx_target_t rows;
         GFX_TARGET_STORAGE(GFX_ATTACHMENTS_MAX) rows_storage;
     };
 } r3d_span_target_t;
+
+static inline int
+r3d_span_first_column(const r3d_span_target_t* target) {
+    return target->margin_left;
+}
+
+static inline int
+r3d_span_end_column(const r3d_span_target_t* target) {
+    return target->rows.attachment[GFX_ATTACHMENT_COLOR].width - target->margin_right;
+}
 
 /* The screen mask's bit for pixel (x, y): its place in a 4x4 tile at absolute coordinates. */
 #define R3D_SPAN_SCREEN_SIDE BAYER4_SIDE

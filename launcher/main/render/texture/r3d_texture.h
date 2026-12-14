@@ -63,6 +63,7 @@ typedef struct {
     uint8_t format;                                /* R3D_TEXTURE_INDEX4, MASK1 or INDEX4_CUT */
     uint8_t size_log2;                             /* level 0's side */
     uint8_t levels;                                /* level 0 and its mips, each half the last */
+    const uint8_t* palette;                        /* the asset's, while it stays open; NULL when not known */
     /* Panel RGB565 of each colour's albedo at each light level: a span
      * reads one a pixel. A streamer may point `texels` elsewhere: the span
      * fill reads them only through this struct, at a triangle's set-up. */
@@ -73,6 +74,10 @@ typedef struct {
  * outlive the texture, after checking the header and every level against
  * the entry. On failure `texture` is zeroed. */
 asset_status_t r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture);
+
+/* Rebuilds `texture`'s colormap from its palette, lit in the hue `tint` as
+ * the asset's own tint lights it at open. Needs its palette. */
+void r3d_texture_light(r3d_texture_t* texture, const uint8_t tint[3]);
 
 /* The same for the entry named `id` in `pack`. */
 asset_status_t r3d_texture_open(const asset_pack_t* pack, const char* id, r3d_texture_t* texture);
@@ -238,6 +243,12 @@ r3d_texture_triangle_code(const r3d_mesh_texturing_t* texturing, int triangle) {
 static inline const r3d_texture_t*
 r3d_texture_chart_material(const r3d_mesh_texturing_t* texturing, int cluster, int chart) {
     return &texturing->materials[texturing->cluster_material[cluster][chart]];
+}
+
+/* Luminance of an RGB colour, in its channels' units. */
+static inline int
+r3d_texture_luma(int r, int g, int b) {
+    return ((R3D_TEXTURE_LUMA_R * r) + (R3D_TEXTURE_LUMA_G * g) + (R3D_TEXTURE_LUMA_B * b)) >> R3D_TEXTURE_LUMA_SHIFT;
 }
 
 /* Vertex `vertex`'s UV in level-0 texels of chart `chart` of its cluster

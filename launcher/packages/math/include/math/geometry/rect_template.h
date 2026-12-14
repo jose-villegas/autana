@@ -57,4 +57,9 @@
     /* contains = (x <= px < x+w && y <= py < y+h). */                                                                 \
     static inline bool P##_contains(P##_t r, T px, T py) {                                                             \
         return px >= r.x && px < P##_right(r) && py >= r.y && py < P##_bottom(r);                                      \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* touches = overlap or a shared edge or corner: a <= right(b) && b <= right(a), on both axes. */                  \
+    static inline bool P##_touches(P##_t a, P##_t b) {                                                                 \
+        return a.x <= P##_right(b) && b.x <= P##_right(a) && a.y <= P##_bottom(b) && b.y <= P##_bottom(a);             \
     }

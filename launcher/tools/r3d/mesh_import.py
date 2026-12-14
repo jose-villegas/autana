@@ -226,9 +226,10 @@ def fidelity_poses(scene, object_name, frames, dt):
     job = next((item for item in scene.renderers if item.object.name == object_name), None)
     if job is None or not job.renderer.fit:
         raise SettingsError(f"{scene.path}: {object_name} is not a fitted renderer")
-    camera = flight_camera(scene)
-    return track_host.poses(camera.path.animation, camera.path.node, dt, *job.renderer.fit.score.size,
-                            camera.half_fov_short_tan, camera.near_z, until_ms=(frames + 1) * dt,
+    camera, flight = flight_camera(scene)
+    lens = camera.components["camera"]
+    return track_host.poses(*flight, dt, *job.renderer.fit.score.size,
+                            lens.half_fov_short_tan, lens.near_z, until_ms=(frames + 1) * dt,
                             number_format=".9g")
 
 
@@ -310,8 +311,8 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
     from r3d.objects.instances import Instance
     from r3d.reference_render import lit_source, reference_variant
 
-    camera = getattr(getattr(scene, "camera", None), "component", None)
-    if camera is None or camera.region is None or job.bake is None:
+    camera = scene.camera.components["camera"] if scene and scene.camera else None
+    if camera is None or scene.region is None or job.bake is None:
         raise SettingsError("geometry.openings needs a baked mesh renderer and a scene camera region")
     replaced = np.zeros(len(src.tri_v), dtype=bool)
     walls = wall_planes(src, unit)
@@ -367,9 +368,9 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
 
     size, _, _ = switch_inputs()
     normals, _ = face_normals(src.p, src.tri_v)
-    eyes = street_eyes(query, normals, holes, camera, local_eyes=local_eyes)
+    eyes = street_eyes(query, normals, holes, scene.region, camera.near_z, local_eyes=local_eyes)
     if not len(eyes):
-        centre = np.asarray(camera.region).mean(axis=0, keepdims=True)
+        centre = np.asarray(scene.region).mean(axis=0, keepdims=True)
         eyes = local_eyes(centre) if local_eyes is not None else centre
 
     tick = 1 / (job.settings.position_scale or POSITION_SCALE)
@@ -729,8 +730,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     far_stored = far_drawn = 0
     if shapes is not None:
         rows = mesh_report['impostors'] = []
-        camera = getattr(getattr(scene, 'camera', None), 'component', None)
-        region = getattr(camera, 'region', None)
+        region = getattr(scene, "region", None)
         full_query = (RayQuery(original_src.p, original_src.tri_v,
                                hit_filter=AlphaTest(original_src, settings.alpha_keep))
                       if shapes and region is not None else None)
@@ -1190,17 +1190,23 @@ def shape_products(job, shape, mesh_id, built):
     return entries
 
 
+def cpu_finish(job, scene, data):
+    """The CPU bundle of a start's bytes `data`: with levels for a fitted renderer, else `data`."""
+    if not job.renderer.fit:
+        return data
+    from r3d.lod.levels_stage import levels
+
+    return levels(data, job.asset_name, job.settings.lod, job.settings.meshlet_triangles, camera=seal_camera(scene))
+
+
 def bake(job, scene, out_dir):
     """Bakes one mesh into `out_dir`. `scene` is None for a bare import. A fitted renderer's fit needs a CUDA
     GPU (bake/bake.py bake --kind fit runs fitted_variant.py), so here it gets the CPU method: its start, the
     import simplified to its variant limits, with levels."""
     mesh = write_baked(job, scene, out_dir, job.asset_name)
     if job.renderer.fit:
-        from r3d.lod.levels_stage import levels
-
         path = pathlib.Path(out_dir) / f"{job.asset_name}{mesh_bundle.SUFFIX}"
-        path.write_bytes(levels(path.read_bytes(), job.asset_name, job.settings.lod, job.settings.meshlet_triangles,
-                                camera=seal_camera(scene)))
+        path.write_bytes(cpu_finish(job, scene, path.read_bytes()))
         log(f"{job.asset_name}: its CPU start with levels; the fit needs a CUDA GPU (bake/bake.py bake --kind fit)")
     log(f"emitted {len(mesh.pos)} vertices, {len(mesh.tris)} triangles, {len(mesh.clusters)} clusters, {len(mesh.nodes)} nodes")
 
