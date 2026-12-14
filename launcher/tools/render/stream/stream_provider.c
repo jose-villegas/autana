@@ -25,6 +25,7 @@
 #include "render/record/frame_record_format.h"
 #include "render/skin/r3d_skinning.h"
 #include "render/texture/r3d_texture.h"
+#include "render/texture/r3d_texture_tint.h"
 #include "scene/scene_asset.h"
 #include "scene/scene_shell.h"
 
@@ -62,6 +63,10 @@ typedef struct {
     size_t texture_bytes;
     void* far_textures;
     size_t far_texture_bytes;
+    void* tints; /* the mesh's and the far mesh's tints */
+    size_t tint_bytes;
+    void* far_tints;
+    size_t far_tint_bytes;
     void* curve_rows; /* a built mesh's curves, copied from their CURVES record */
     size_t curve_row_bytes;
     void* curve_block; /* the mesh's knot errors (and a built mesh's run boxes) */
@@ -118,6 +123,8 @@ static struct {
     size_t data_count, data_bytes;
     size_t* contacts; /* the decoded frame's CONTACT records */
     size_t contact_count, contact_bytes;
+    void* tint_scratch; /* the meshes' tint grouping, one at a time */
+    size_t tint_scratch_bytes;
 } stream;
 
 static bool
@@ -146,7 +153,12 @@ free_meshes(void) {
         free(own->source);
         free(own->textures);
         free(own->far_textures);
+        free(own->tints);
+        free(own->far_tints);
     }
+    free(stream.tint_scratch);
+    stream.tint_scratch = NULL;
+    stream.tint_scratch_bytes = 0;
     free(stream.meshes);
     free(stream.draws);
     free(stream.batch_draws);
@@ -483,6 +495,7 @@ where_entry(frame_record_where_t where, asset_entry_t* entry, size_t bytes) {
 
 static bool open_mesh_texturing(r3d_lit_mesh_t* mesh, void** textures, size_t* bytes, const asset_pack_t* pack,
                                 const char* mesh_id);
+static bool tint_mesh(r3d_lit_mesh_t* mesh, void** tints, size_t* bytes, uint32_t sets);
 
 /* The colour sets a batch's copies name: one past the highest. */
 static uint32_t
@@ -507,7 +520,8 @@ open_batch_far(stream_mesh_t* m, const scene_asset_t* asset, const scene_asset_f
         return refuse("cannot open impostor %s", name);
     }
     if (r3d_texture_open_uvs(pack, name, &uvs) == ASSET_OK && uvs.data != NULL
-        && !open_mesh_texturing(&m->far, &m->own.far_textures, &m->own.far_texture_bytes, pack, name)) {
+        && (!open_mesh_texturing(&m->far, &m->own.far_textures, &m->own.far_texture_bytes, pack, name)
+            || !tint_mesh(&m->far, &m->own.far_tints, &m->own.far_tint_bytes, sets))) {
         return false;
     }
     m->batch.far = &m->far;
@@ -768,6 +782,32 @@ set_backs(stream_mesh_t* m, const asset_entry_t* colours, const frame_record_mes
     return true;
 }
 
+/* Gives `mesh` its tints in `*tints`, from its colours as now opened, in
+ * memory kept from keyframe to keyframe; none for a mesh drawn in `sets`
+ * colour sets, as the scene gives none (renderer.c). */
+static bool
+tint_mesh(r3d_lit_mesh_t* mesh, void** tints, size_t* bytes, uint32_t sets) {
+    mesh->tints = NULL;
+    const size_t scratch_bytes = sets == 1 ? r3d_texture_tints_scratch_bytes(mesh->texturing, mesh) : 0;
+    if (scratch_bytes == 0) {
+        return true;
+    }
+    stream.tint_scratch = reserve(stream.tint_scratch, &stream.tint_scratch_bytes, scratch_bytes, "tint grouping");
+    if (stream.tint_scratch == NULL) {
+        return false;
+    }
+    const size_t need = r3d_texture_tints_group(mesh->texturing, mesh, stream.tint_scratch);
+    if (need == 0) {
+        return true;
+    }
+    *tints = reserve(*tints, bytes, need, "tints");
+    if (*tints == NULL) {
+        return false;
+    }
+    mesh->tints = r3d_texture_tints_make(mesh->texturing, mesh, stream.tint_scratch, *tints);
+    return true;
+}
+
 /* Gives `mesh` its pack textures, opened into `*textures` once until the mesh changes. */
 static bool
 open_mesh_texturing(r3d_lit_mesh_t* mesh, void** textures, size_t* bytes, const asset_pack_t* pack,
@@ -821,6 +861,10 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
         return false;
     }
     if (row->kind == FRAME_RECORD_BATCH && !open_batch(m, row->batch, pack)) {
+        return false;
+    }
+    const uint32_t sets = row->kind == FRAME_RECORD_BATCH ? mathi_max((int)batch_colour_sets(&m->batch), 1) : 1U;
+    if (row->textured && !tint_mesh(&m->mesh, &m->own.tints, &m->own.tint_bytes, sets)) {
         return false;
     }
     if (row->kind > FRAME_RECORD_BUILT) {

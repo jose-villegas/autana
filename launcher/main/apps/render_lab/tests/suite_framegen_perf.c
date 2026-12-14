@@ -108,35 +108,34 @@ typedef struct {
     int64_t clear, offscreen, same_view;
 } totals_t;
 
-/* The test's sums; static, so the deep frame draw below has the stack to itself. */
+/* The test's sums and a pose's views; static, so the timed frames allocate
+ * nothing and keep the stack. */
 static totals_t sum;
 
+static struct {
+    render_view_t now, next, away;
+} pose_views;
+
 /* The frame drawn at `t_ms` warped one display step on, filled and composed,
- * timed. Not inlined: its views are off the stack while the frame draws. */
+ * timed. Not inlined: its picture target is off the stack while the frame draws. */
 static __attribute__((noinline)) void
 time_warp(entity_t scene, entity_t camera, const lens_t* lens, uint32_t t_ms) {
     raster_t* raster = &render_context_main()->raster;
-
-    struct {
-        render_view_t now, next, away;
-    }* const views = memory_alloc(sizeof *views, MEMORY_APP);
-
-    TEST_ASSERT_NOT_NULL(views);
-    views->now = view_at(scene, camera, lens, t_ms);
-    views->next = view_at(scene, camera, lens, t_ms + FRAMEGEN_AHEAD_MS);
+    pose_views.now = view_at(scene, camera, lens, t_ms);
+    pose_views.next = view_at(scene, camera, lens, t_ms + FRAMEGEN_AHEAD_MS);
     const int64_t cleared = timing_now_us();
     memset(target.depth, 0, (size_t)target.width * (size_t)target.height * sizeof(uint16_t));
     sum.clear += timing_now_us() - cleared;
-    views->away = views->next;
-    render_view_set_shift(&views->away, (vec2f_t){FRAMEGEN_OFFSCREEN_SHIFT, 0.0F});
+    pose_views.away = pose_views.next;
+    render_view_set_shift(&pose_views.away, (vec2f_t){FRAMEGEN_OFFSCREEN_SHIFT, 0.0F});
     const int64_t offscreen = timing_now_us();
-    framegen_warp(raster, &views->now, &views->away, &target);
+    framegen_warp(raster, &pose_views.now, &pose_views.away, &target);
     sum.offscreen += timing_now_us() - offscreen;
     const int64_t same = timing_now_us();
-    framegen_warp(raster, &views->now, &views->now, &target);
+    framegen_warp(raster, &pose_views.now, &pose_views.now, &target);
     sum.same_view += timing_now_us() - same;
     const int64_t start = timing_now_us();
-    framegen_warp(raster, &views->now, &views->next, &target);
+    framegen_warp(raster, &pose_views.now, &pose_views.next, &target);
     const int64_t warped = timing_now_us();
     sum.holes += framegen_fill(raster, &target);
     const int64_t filled = timing_now_us();
@@ -152,7 +151,6 @@ time_warp(entity_t scene, entity_t camera, const lens_t* lens, uint32_t t_ms) {
     sum.warp += warped - start;
     sum.warp_max = warped - start > sum.warp_max ? warped - start : sum.warp_max;
     sum.pixels += (int64_t)raster->width * raster->height;
-    memory_free(views);
 }
 
 /* The scenario's path as Render Lab shows it, portrait, its clip from the start. */
@@ -257,9 +255,8 @@ static const framegen_mode_t* mode;
 
 /* A scenario's goals in one mode: its shown frames' mean goal and p95
  * ceiling. Pegged by hand from perf-board captures of this suite: the goal the worst
- * run's mean + 1%, the ceiling the worst run's p95 x 1.15. Capybara-in-Sponza's
- * from a 5-run capture with its Sponza bake textured. A scenario or mode with no
- * row is unpegged. */
+ * run's mean + 1%, the ceiling the worst run's p95 x 1.15. A scenario or mode
+ * with no row is unpegged. */
 typedef struct {
     const char* key;
     const char* mode;
@@ -267,12 +264,12 @@ typedef struct {
 } framegen_goal_t;
 
 static const framegen_goal_t goals[] = {
-    {"capybara-sponza", "plain", {50780, 70700}},
-    {"capybara-sponza", "framegen", {40850, 70490}},
-    {"capybara-sponza", "dynres", {43690, 55190}},
-    {"capybara-sponza", "framegen-dynres", {34340, 54900}},
-    {"capybara-sponza", "framegen-dynres-3q", {31380, 54890}},
-    {"capybara-sponza", "framegen-dynres-half", {31220, 54880}},
+    {"capybara-sponza", "plain", {47660, 66330}},
+    {"capybara-sponza", "framegen", {39780, 66120}},
+    {"capybara-sponza", "dynres", {42330, 52410}},
+    {"capybara-sponza", "framegen-dynres", {34640, 52180}},
+    {"capybara-sponza", "framegen-dynres-3q", {31120, 52200}},
+    {"capybara-sponza", "framegen-dynres-half", {30820, 52180}},
 };
 
 /* The current scenario's goals in the current mode; zero when unpegged. */

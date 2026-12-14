@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "core/memory.h"
 #include "math/scalar/mathi.h"
 #include "math/signal/smooth.h"
 
@@ -10,101 +11,220 @@
 
 void
 render_settle_forget(render_settle_t* s) {
-    memset(s->quiet, 0, sizeof s->quiet);
-    memset(s->refined, 0, sizeof s->refined);
-}
-
-static int
-band_row(int band, int height) {
-    return band * height / RENDER_SETTLE_BANDS;
+    s->blank = true;
 }
 
 void
-render_settle_age(render_settle_t* s, int height, render_rows_t drawn) {
-    for (int b = 0; b < RENDER_SETTLE_BANDS; b++) {
-        const int first = band_row(b, height);
-        const int end = band_row(b + 1, height);
-        if (drawn.first < drawn.end && first < drawn.end && end > drawn.first) {
-            s->quiet[b] = 0;
-            s->refined[b] = false;
-        } else if (s->quiet[b] < RENDER_SETTLE_HOLD_MAX) {
-            s->quiet[b]++;
+render_settle_release(render_settle_t* s) {
+    memory_free(s->live_at);
+    s->live_at = NULL;
+    s->refined = NULL;
+    s->columns = 0;
+    s->rows = 0;
+    s->capacity = 0;
+}
+
+/* Holds a grid of `columns` x `rows` tiles, blank when the grid changes. */
+static bool
+fit_grid(render_settle_t* s, int columns, int rows) {
+    if (columns == s->columns && rows == s->rows) {
+        return s->live_at != NULL;
+    }
+    const int tiles = columns * rows;
+    if (tiles > s->capacity) {
+        render_settle_release(s);
+        uint8_t* block = memory_alloc((size_t)tiles * (sizeof(*s->live_at) + sizeof(*s->refined)), MEMORY_PSRAM);
+        if (block == NULL) {
+            return false;
+        }
+        s->live_at = (uint16_t*)block;
+        s->refined = (bool*)(block + ((size_t)tiles * sizeof(*s->live_at)));
+        s->capacity = tiles;
+    }
+    s->columns = columns;
+    s->rows = rows;
+    s->blank = true;
+    return true;
+}
+
+/* Marks the tiles of `tiles` (tile columns and rows) live this frame. */
+static void
+touch(render_settle_t* s, recti_t tiles) {
+    for (int y = tiles.y; y < recti_bottom(tiles); y++) {
+        for (int x = tiles.x; x < recti_right(tiles); x++) {
+            s->live_at[(y * s->columns) + x] = s->frame;
+            s->refined[(y * s->columns) + x] = false;
         }
     }
 }
 
-static bool
-due(const render_settle_t* s, int band, int hold) {
-    return band >= 0 && band < RENDER_SETTLE_BANDS && !s->refined[band] && s->quiet[band] >= hold;
-}
-
-/* A previously refined band can connect two due bands in one raster run. */
-static int
-unrefined_band(const render_settle_t* s, int band, int direction) {
-    while (band >= 0 && band < RENDER_SETTLE_BANDS && s->refined[band]) {
-        band += direction;
+bool
+render_settle_age(render_settle_t* s, int width, int height, const recti_t* live, int count) {
+    if (width <= 0 || height <= 0
+        || !fit_grid(s, mathi_ceil_div(width, RASTER_TILE), mathi_ceil_div(height, RASTER_TILE))) {
+        return false;
     }
-    return band;
+    if (s->blank) { /* as if live the frame before: this one is their first quiet frame */
+        s->blank = false;
+        touch(s, (recti_t){0, 0, s->columns, s->rows});
+    }
+    s->frame++;
+    for (int k = 0; k < count; k++) {
+        touch(s, raster_tiles_touched(live[k], width, height));
+    }
+    return true;
 }
 
+int
+render_settle_quiet(const render_settle_t* s, int tile) {
+    return mathi_min((uint16_t)(s->frame - s->live_at[tile]), RENDER_SETTLE_HOLD_MAX);
+}
+
+static bool
+due(const render_settle_t* s, int tile, int hold) {
+    return !s->refined[tile] && render_settle_quiet(s, tile) >= hold;
+}
+
+/* A refined tile may be drawn again to join due ones in one rect. */
+static bool
+open(const render_settle_t* s, int tile, int hold) {
+    return s->refined[tile] || due(s, tile, hold);
+}
+
+/* Tile row `y` across columns [x0, x1): -1 when a tile there is live, 1 when
+ * every tile is open and one is due, 0 when every tile is refined. */
 static int
-first_due_band(const render_settle_t* s, int height, int hold) {
-    for (int i = 0; i < RENDER_SETTLE_BANDS; i++) {
-        const int b = (RENDER_SETTLE_BANDS / 2) + (i % 2 == 0 ? i / 2 : -(i + 1) / 2);
-        if (due(s, b, hold) && band_row(b, height) < band_row(b + 1, height)) {
-            return b;
+row_state(const render_settle_t* s, int y, int x0, int x1, int hold) {
+    int state = 0;
+    for (int x = x0; x < x1; x++) {
+        const int tile = (y * s->columns) + x;
+        if (!open(s, tile, hold)) {
+            return -1;
+        }
+        state |= due(s, tile, hold);
+    }
+    return state;
+}
+
+/* The first due tile, rows middle out and each row left to right; -1 when none. */
+static int
+first_due(const render_settle_t* s, int hold) {
+    for (int i = 0; i < s->rows; i++) {
+        const int y = (s->rows / 2) + (i % 2 == 0 ? i / 2 : -(i + 1) / 2);
+        for (int x = 0; x < s->columns; x++) {
+            if (due(s, (y * s->columns) + x, hold)) {
+                return (y * s->columns) + x;
+            }
         }
     }
     return -1;
 }
 
-render_rows_t
-render_settle_next(const render_settle_t* s, int height, render_settle_settings_t settings) {
-    if (height <= 0 || settings.frame_us <= 0) {
-        return (render_rows_t){0, 0};
-    }
-    int first = first_due_band(s, height, settings.hold_frames);
-    if (first < 0) {
-        return (render_rows_t){0, 0};
-    }
-    int end = first + 1;
-    if (s->row_us == 0) {
-        return (render_rows_t){band_row(first, height), band_row(end, height)};
-    }
-    const int64_t budget_rows = ((int64_t)settings.frame_us << RENDER_SETTLE_COST_FRAC_BITS) / s->row_us;
-    bool grew;
-    do {
-        grew = false;
-        const int before = unrefined_band(s, first - 1, -1);
-        if (due(s, before, settings.hold_frames) && band_row(end, height) - band_row(before, height) <= budget_rows) {
-            first = before;
-            grew = true;
+/* The next row past `edge` going `direction` that holds a due tile across
+ * [x0, x1), crossing refined rows; -1 when a live tile or the grid's edge
+ * comes first. */
+static int
+next_due_row(const render_settle_t* s, int edge, int direction, int x0, int x1, int hold) {
+    for (int y = edge; y >= 0 && y < s->rows; y += direction) {
+        const int state = row_state(s, y, x0, x1, hold);
+        if (state != 0) {
+            return state > 0 ? y : -1;
         }
-        const int after = unrefined_band(s, end, 1);
-        if (due(s, after, settings.hold_frames)
-            && band_row(after + 1, height) - band_row(first, height) <= budget_rows) {
-            end = after + 1;
-            grew = true;
-        }
-    } while (grew);
-    return (render_rows_t){band_row(first, height), band_row(end, height)};
+    }
+    return -1;
+}
+
+/* The columns of row `y` around `seed` to refine: its open run, trimmed to
+ * due tiles at each end. */
+static void
+row_span(const render_settle_t* s, int y, int seed, int hold, int* x0, int* x1) {
+    const int row = y * s->columns;
+    *x0 = seed;
+    *x1 = seed + 1;
+    while (*x0 > 0 && open(s, row + *x0 - 1, hold)) {
+        (*x0)--;
+    }
+    while (*x1 < s->columns && open(s, row + *x1, hold)) {
+        (*x1)++;
+    }
+    while (!due(s, row + *x0, hold)) {
+        (*x0)++;
+    }
+    while (!due(s, row + *x1 - 1, hold)) {
+        (*x1)--;
+    }
+}
+
+/* Whether rows y0..y1 across `columns` fit: the least height, or the budget. */
+static bool
+fits(int y0, int y1, int columns, int least_rows, int64_t budget_tiles) {
+    return y1 - y0 <= least_rows || (int64_t)(y1 - y0) * columns <= budget_tiles;
+}
+
+recti_t
+render_settle_next(const render_settle_t* s, int width, int height, render_settle_settings_t settings) {
+    if (settings.frame_us <= 0 || s->live_at == NULL || s->blank || s->columns != mathi_ceil_div(width, RASTER_TILE)
+        || s->rows != mathi_ceil_div(height, RASTER_TILE)) {
+        return recti_empty();
+    }
+    const int hold = settings.hold_frames;
+    const int seed = first_due(s, hold);
+    if (seed < 0) {
+        return recti_empty();
+    }
+    int x0;
+    int x1;
+    row_span(s, seed / s->columns, seed % s->columns, hold, &x0, &x1);
+    /* With no cost measured a rect samples it at the least height. */
+    const int least_rows = mathi_ceil_div(s->rows, RENDER_SETTLE_RUNS);
+    const int64_t budget_tiles =
+        s->tile_us == 0 ? 0 : ((int64_t)settings.frame_us << RENDER_SETTLE_COST_FRAC_BITS) / s->tile_us;
+    int y0 = seed / s->columns;
+    int y1 = y0 + 1;
+    for (bool grew = true; grew;) {
+        const int above = next_due_row(s, y0 - 1, -1, x0, x1, hold);
+        const int below = next_due_row(s, y1, 1, x0, x1, hold);
+        const bool up = above >= 0 && fits(above, y1, x1 - x0, least_rows, budget_tiles);
+        y0 = up ? above : y0;
+        const bool down = below >= 0 && fits(y0, below + 1, x1 - x0, least_rows, budget_tiles);
+        y1 = down ? below + 1 : y1;
+        grew = up || down;
+    }
+    return recti_intersect(recti_from_edges(x0 * RASTER_TILE, y0 * RASTER_TILE, x1 * RASTER_TILE, y1 * RASTER_TILE),
+                           (recti_t){0, 0, width, height});
 }
 
 void
-render_settle_done(render_settle_t* s, int height, render_rows_t rows, int32_t cost_us) {
-    if (rows.first >= rows.end) {
+render_settle_done(render_settle_t* s, int width, int height, recti_t rect, int32_t cost_us) {
+    const recti_t tiles = raster_tiles_touched(rect, width, height);
+    if (recti_is_empty(tiles) || s->live_at == NULL) {
         return;
     }
-    for (int b = 0; b < RENDER_SETTLE_BANDS; b++) {
-        if (band_row(b, height) >= rows.first && band_row(b + 1, height) <= rows.end) {
-            s->refined[b] = true;
+    const recti_t picture = {0, 0, width, height};
+    for (int y = tiles.y; y < recti_bottom(tiles); y++) {
+        for (int x = tiles.x; x < recti_right(tiles); x++) {
+            const recti_t tile =
+                recti_intersect((recti_t){x * RASTER_TILE, y * RASTER_TILE, RASTER_TILE, RASTER_TILE}, picture);
+            s->refined[(y * s->columns) + x] |= recti_area(recti_intersect(rect, tile)) == recti_area(tile);
         }
     }
     const int64_t one_us = INT64_C(1) << RENDER_SETTLE_COST_FRAC_BITS;
-    const int64_t measured = (int64_t)mathi_max(cost_us, 0) * one_us / (rows.end - rows.first);
+    const int64_t measured = (int64_t)mathi_max(cost_us, 0) * one_us / recti_area(tiles);
     const int64_t sample = measured < one_us ? one_us : measured;
-    const int64_t learned = s->row_us == 0 ? sample : smooth_step_i64(s->row_us, sample, SMOOTH_RTT_DIVISOR);
-    s->row_us = learned > INT32_MAX ? INT32_MAX : (int32_t)learned;
+    const int64_t learned = s->tile_us == 0 ? sample : smooth_step_i64(s->tile_us, sample, SMOOTH_RTT_DIVISOR);
+    s->tile_us = learned > INT32_MAX ? INT32_MAX : (int32_t)learned;
+}
+
+int
+render_settle_refined(const render_settle_t* s) {
+    if (s->blank) {
+        return 0;
+    }
+    int refined = 0;
+    for (int i = 0; i < s->columns * s->rows; i++) {
+        refined += s->refined[i];
+    }
+    return refined;
 }
 
 #define SETTLE_QUALITY_FIELDS(X)                                                                                       \

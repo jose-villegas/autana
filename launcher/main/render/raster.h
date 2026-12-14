@@ -11,6 +11,8 @@
 #include <stdint.h>
 
 #include "gfx/target/gfx_target.h"
+#include "math/geometry/recti.h"
+#include "math/scalar/mathi.h"
 #include "render/batch/r3d_batch.h"
 #include "render/r3d_instance.h"
 #include "render/raster_attachment.h"
@@ -20,6 +22,26 @@
 #include "render/settings/render_settings.h"
 #include "render/skin/r3d_skin_light.h"
 #include "render/upscale.h"
+
+/* The tile a partial redraw draws in: a redrawn rect is a whole number of
+ * them, but where the picture's edge cuts one. The depth tiles view shows the
+ * picture at this size too. */
+#define RASTER_TILE      8
+/* The most rects one draw redraws; render/partial merges past them. */
+#define RASTER_RECTS_MAX 4
+
+/* The RASTER_TILE tiles a pixel `rect` touches inside a `width` x `height`
+ * picture, as tile columns and rows; empty when it touches none. */
+static inline recti_t
+raster_tiles_touched(recti_t rect, int width, int height) {
+    const recti_t inside = recti_intersect(rect, (recti_t){0, 0, width, height});
+    if (recti_is_empty(inside)) {
+        return recti_empty();
+    }
+    return recti_from_edges(inside.x / RASTER_TILE, inside.y / RASTER_TILE,
+                            mathi_ceil_div(recti_right(inside), RASTER_TILE),
+                            mathi_ceil_div(recti_bottom(inside), RASTER_TILE));
+}
 
 struct sh_probes;
 struct r3d_span_target;
@@ -62,8 +84,8 @@ struct raster {
      * whatever size the picture is drawn at. A second view of the frame
      * leaves it off and draws the levels the frame picked. */
     bool picks_levels;
-    /* Selects the finest cut for a settle band. The lod quality fields tell
-     * render_settle_refines() whether a band can improve. */
+    /* Selects the finest cut for settle's refined tiles. The lod quality fields
+     * tell render_settle_refines() whether a tile can improve. */
     bool finest_levels;
     int destination_width, destination_height;
     camera_present_t present;
@@ -88,6 +110,11 @@ struct raster {
      * (render/partial). A draw whose depth scale moved, or whose level picks
      * changed a cut, redraws every row. */
     int first_row, end_row;
+    /* Within those rows, the rects a draw redraws, rect_count of them (at
+     * most RASTER_RECTS_MAX); none is every column of each row. A draw of
+     * every row draws them all. */
+    const recti_t* rects;
+    int rect_count;
     const raster_post_t* post;
     /* Borrowed scene lighting for development overlays, valid through composition. */
     const struct sh_probes* probes;
@@ -204,6 +231,10 @@ void raster_upscale(raster_t* raster, uint16_t* destination, int width, int heig
  * [first_row, end_row) rewrites, the rows a filter reads beside them
  * included; the row map is the last upscale's. */
 void raster_destination_rows(const raster_t* raster, int height, int* first, int* end);
+/* The destination pixels of a `width` x `height` upscale that `rect` of the
+ * picture rewrites, the pixels a filter reads beside them included; the maps
+ * are the last upscale's. */
+recti_t raster_destination_rect(const raster_t* raster, int width, int height, recti_t rect);
 /* raster_upscale() of `picture` (colour and depth at the drawn size; NULL is
  * what was last drawn) through raster->upscale.filter, marking `seams`
  * (GFX_SEAM_BYTES of the destination size) where it blends; NULL marks none. */

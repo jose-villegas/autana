@@ -11,6 +11,7 @@
 
 #include "gfx/gfx.h"
 #include "gfx/present/modes/band/gfx_band_run.h"
+#include "math/geometry/recti.h"
 
 /* Panel and band geometry are passed in so host suites can grant modes
  * without device macros. Layout and interlace requests pass through. */
@@ -36,13 +37,12 @@ gfx_mode_resolve(const gfx_mode_request_t* request, int full_width, int full_hei
  * Returns NULL outside GFX_LAYOUT_FULL_FB or when allocation fails. */
 gfx_color_t* gfx_half_picture(void);
 
-/* Presents the half picture doubled in both axes, panel rows [first_row,
- * end_row) dirty (0 and GFX_HEIGHT for all of it): the rest of the panel
- * keeps what it last showed. `blended`: bilinearly except across the seams
- * (gfx_target.h) marked in gfx_half_seams(), the row beside each end dirty
- * too, as it blends with the range. Raw framebuffer drawing is refused until
- * that present completes. */
-void gfx_expand_frame(bool blended, int first_row, int end_row);
+/* Presents the half picture doubled in both axes, the `count` panel `rects`
+ * dirty (none for none of it): the rest of the panel keeps what it last
+ * showed. `blended`: bilinearly except across the seams (gfx_target.h) marked
+ * in gfx_half_seams(), the pixels beside each rect dirty too, as they blend
+ * with it. Raw framebuffer drawing is refused until that present completes. */
+void gfx_expand_frame(bool blended, const recti_t* rects, int count);
 bool gfx_frame_expanded(void);
 
 /* The half picture's seam mask, GFX_SEAM_BYTES of the half size; NULL with no half picture. */

@@ -14,6 +14,7 @@
 #include "core/job.h"
 #include "core/memory.h"
 #include "image/pixel/rgb565.h"
+#include "r3d_curve_lines.h"
 #include "r3d_quad_mesh.h"
 #include "render/curve/r3d_curve_draw.h"
 #include "render/curve/r3d_curve_lod.h"
@@ -69,12 +70,6 @@ typedef struct {
     r3d_curve_t* curves; /* an LCRV entry's rows and, right after them, its knots; or NULL */
 } part_t;
 
-/* A two-knot curve: a line from (x0, y0) to (x1, y1) in the plane z. */
-typedef struct {
-    int16_t x0, y0, x1, y1, z;
-    uint16_t radius, color;
-} line_t;
-
 #define PARTS 5
 
 typedef struct {
@@ -121,34 +116,12 @@ part_square(part_t* p, int16_t cx, int16_t half, int16_t z, uint16_t color) {
     p->quad.mesh.face_colors = p->faces;
 }
 
-static int16_t
-least(int16_t a, int16_t b) {
-    return a < b ? a : b;
-}
-
-static int16_t
-most(int16_t a, int16_t b) {
-    return a > b ? a : b;
-}
-
 /* Gives the part its `count` lines as curves, each box just holding its tube. */
 static void
-part_lines(part_t* p, const line_t* lines, int count) {
+part_lines(part_t* p, const curve_line_t* lines, int count) {
     free(p->curves);
-    r3d_curve_t* block = malloc((size_t)count * (sizeof(r3d_curve_t) + (2 * sizeof(r3d_curve_knot_t))));
+    r3d_curve_t* block = r3d_curve_lines(lines, count);
     TEST_ASSERT_NOT_NULL(block);
-    r3d_curve_knot_t* knots = (r3d_curve_knot_t*)(void*)(block + count);
-    for (int i = 0; i < count; i++) {
-        const line_t* l = &lines[i];
-        knots[2 * i] = (r3d_curve_knot_t){l->x0, l->y0, l->z, l->radius, l->color};
-        knots[(2 * i) + 1] = (r3d_curve_knot_t){l->x1, l->y1, l->z, l->radius, l->color};
-        const int16_t r = (int16_t)l->radius;
-        block[i] =
-            (r3d_curve_t){(uint16_t)(2 * i),
-                          2,
-                          {(int16_t)(least(l->x0, l->x1) - r), (int16_t)(least(l->y0, l->y1) - r), (int16_t)(l->z - r)},
-                          {(int16_t)(most(l->x0, l->x1) + r), (int16_t)(most(l->y0, l->y1) + r), (int16_t)(l->z + r)}};
-    }
     p->curves = block;
     p->quad.mesh.curves = block;
     p->quad.mesh.curve_count = (uint16_t)count;
@@ -239,7 +212,7 @@ expect_shows(const scene_t* s, gfx_color_t a, gfx_color_t b) {
 static scene_t*
 line_over_wall(int width, gfx_color_t color) {
     scene_t* s = scene_open();
-    const line_t line = {-LINE_HALF, 0, LINE_HALF, 0, LINE_Z, width, color};
+    const curve_line_t line = {-LINE_HALF, 0, LINE_HALF, 0, LINE_Z, width, color};
     part_lines(&s->curve[0], &line, 1);
     place(s, 0, &s->wall, NULL);
     place(s, 1, &s->curve[0], NULL);
@@ -319,14 +292,14 @@ test_a_model_places_and_sizes_an_instance_s_curves_like_its_transformed_geometry
     enum { SCALE = 2, MOVE_X = 30, MOVE_Y = -20, RADIUS = 5, HALF = 30, TILT = 10 };
 
     scene_t* s = scene_open();
-    const line_t own = {-HALF, -TILT, HALF, TILT, LINE_Z / SCALE, RADIUS, RED};
-    const line_t baked = {(int16_t)((SCALE * own.x0) + MOVE_X),
-                          (int16_t)((SCALE * own.y0) + MOVE_Y),
-                          (int16_t)((SCALE * own.x1) + MOVE_X),
-                          (int16_t)((SCALE * own.y1) + MOVE_Y),
-                          (int16_t)(SCALE * own.z),
-                          (uint16_t)(SCALE * own.radius),
-                          RED};
+    const curve_line_t own = {-HALF, -TILT, HALF, TILT, LINE_Z / SCALE, RADIUS, RED};
+    const curve_line_t baked = {(int16_t)((SCALE * own.x0) + MOVE_X),
+                                (int16_t)((SCALE * own.y0) + MOVE_Y),
+                                (int16_t)((SCALE * own.x1) + MOVE_X),
+                                (int16_t)((SCALE * own.y1) + MOVE_Y),
+                                (int16_t)(SCALE * own.z),
+                                (uint16_t)(SCALE * own.radius),
+                                RED};
     part_lines(&s->curve[0], &own, 1);
     part_lines(&s->curve[1], &baked, 1);
     mat4f_t* model = &s->model[0];
@@ -355,9 +328,9 @@ test_a_model_places_and_sizes_an_instance_s_curves_like_its_transformed_geometry
 static void
 test_the_two_slice_draw_equals_a_whole_picture_draw(void) {
     scene_t* s = scene_open();
-    const line_t lines[] = {{-LINE_HALF, -LINE_HALF, LINE_HALF, LINE_HALF, LINE_Z, THICK, RED},
-                            {-LINE_HALF, LINE_HALF, LINE_HALF, -LINE_HALF, LINE_Z, THIN, FADED},
-                            {0, -LINE_HALF, 0, LINE_HALF, LINE_Z, THIN, CARD}};
+    const curve_line_t lines[] = {{-LINE_HALF, -LINE_HALF, LINE_HALF, LINE_HALF, LINE_Z, THICK, RED},
+                                  {-LINE_HALF, LINE_HALF, LINE_HALF, -LINE_HALF, LINE_Z, THIN, FADED},
+                                  {0, -LINE_HALF, 0, LINE_HALF, LINE_Z, THIN, CARD}};
     part_lines(&s->curve[0], lines, 3);
     place(s, 0, &s->curve[0], NULL);
     scene_raster(s, 1, false);
@@ -371,9 +344,11 @@ test_the_two_slice_draw_equals_a_whole_picture_draw(void) {
         color[i] = CLEAR;
         depth[i] = R3D_DEPTH_EMPTY;
     }
-    r3d_span_target_t target = r3d_span_target(color, depth, SIZE, 0, SIZE);
+    /* Static: the test's frame stays within the main task's reserve over the draw chain. */
+    static r3d_span_target_t target;
+    target = r3d_span_target(color, depth, SIZE, 0, SIZE);
     target.clear = CLEAR;
-    r3d_lens_t lens;
+    static r3d_lens_t lens;
     raster_lens(&s->raster, &s->view, s->curve[0].quad.mesh.position_scale, &lens);
     r3d_lens_set_depth_near(&lens, raster_depth_near(&s->raster));
     const r3d_curve_set_t set = r3d_lit_mesh_curves(&s->curve[0].quad.mesh);
@@ -404,7 +379,7 @@ test_the_two_slice_draw_equals_a_whole_picture_draw(void) {
 static void
 test_a_faded_curve_over_empty_depth_shows_through_the_upscale_and_keeps_no_old_pixel(void) {
     scene_t* s = scene_open();
-    const line_t line = {-LINE_HALF, 0, LINE_HALF, 0, LINE_Z, THIN, FADED};
+    const curve_line_t line = {-LINE_HALF, 0, LINE_HALF, 0, LINE_Z, THIN, FADED};
     part_lines(&s->curve[0], &line, 1);
     place(s, 0, &s->wall, &s->model[0]);
     place(s, 1, &s->curve[0], NULL);
@@ -429,8 +404,8 @@ test_a_faded_curve_over_empty_depth_shows_through_the_upscale_and_keeps_no_old_p
 }
 
 /* A thin, near ribbon mixes over a thick, far one that is declared after it as over one declared before it. */
-static const line_t FAR_OPAQUE = {-LINE_HALF, 0, LINE_HALF, 0, 0, THICK, RED};
-static const line_t NEAR_FADED = {-LINE_HALF / 2, 0, LINE_HALF / 2, 0, NEAR_FADED_Z, THIN, FADED};
+static const curve_line_t FAR_OPAQUE = {-LINE_HALF, 0, LINE_HALF, 0, 0, THICK, RED};
+static const curve_line_t NEAR_FADED = {-LINE_HALF / 2, 0, LINE_HALF / 2, 0, NEAR_FADED_Z, THIN, FADED};
 
 static void
 expect_ribbon_over_ribbon(const scene_t* s, const gfx_color_t* picture) {
@@ -460,8 +435,8 @@ expect_drawn_again(scene_t* s, gfx_color_t* before) {
 static void
 test_opaque_and_faded_curves_of_one_mesh_draw_the_same_in_either_declaration_order(void) {
     scene_t* s = scene_open();
-    const line_t opaque_first[] = {FAR_OPAQUE, NEAR_FADED};
-    const line_t faded_first[] = {NEAR_FADED, FAR_OPAQUE};
+    const curve_line_t opaque_first[] = {FAR_OPAQUE, NEAR_FADED};
+    const curve_line_t faded_first[] = {NEAR_FADED, FAR_OPAQUE};
     part_lines(&s->curve[0], opaque_first, 2);
     part_lines(&s->curve[1], faded_first, 2);
     place(s, 0, &s->curve[0], NULL);
@@ -501,7 +476,7 @@ test_a_curve_behind_the_wall_leaves_the_depth_fit_where_the_clusters_put_it(void
     scene_t* s = scene_open();
     const float alone = wall_alone_depth_near(s);
     TEST_ASSERT_TRUE(alone > NEAR_Z);
-    const line_t line = {-LINE_HALF, 0, LINE_HALF, 0, BEHIND_Z, THICK, RED};
+    const curve_line_t line = {-LINE_HALF, 0, LINE_HALF, 0, BEHIND_Z, THICK, RED};
     part_lines(&s->curve[0], &line, 1);
     place(s, 1, &s->curve[0], NULL);
     scene_raster(s, 2, false);
@@ -513,7 +488,7 @@ static void
 test_a_curve_nearer_than_every_cluster_lowers_the_depth_fit(void) {
     scene_t* s = scene_open();
     const float alone = wall_alone_depth_near(s);
-    const line_t line = {-NEAR_LINE_HALF, 0, NEAR_LINE_HALF, 0, NEAR_LINE_Z, NEAR_THICK, RED};
+    const curve_line_t line = {-NEAR_LINE_HALF, 0, NEAR_LINE_HALF, 0, NEAR_LINE_Z, NEAR_THICK, RED};
     part_lines(&s->curve[0], &line, 1);
     place(s, 1, &s->curve[0], NULL);
     scene_raster(s, 2, false);
@@ -538,7 +513,7 @@ test_a_curve_nearer_than_every_cluster_lowers_the_depth_fit(void) {
 /* The depth scale of a wall and, over it, the near line's ribbon centred on x = cx in the plane z. */
 static float
 depth_fit_with_near_line_at(scene_t* s, int cx, int z) {
-    const line_t line = {
+    const curve_line_t line = {
         (int16_t)(cx - NEAR_LINE_HALF), 0, (int16_t)(cx + NEAR_LINE_HALF), 0, (int16_t)z, NEAR_THICK, RED};
     part_lines(&s->curve[0], &line, 1);
     place(s, 0, &s->wall, NULL);
@@ -729,15 +704,24 @@ test_curve_only_changes_invalidate_rows_on_pick_frames(void) {
     TEST_ASSERT_EQUAL_UINT(3, r3d_path_hits("curve.segments_setup"));
 }
 
-static void
-test_curve_tolerance_changes_invalidate_rows_and_match_a_fresh_draw(void) {
-    static const float tolerances[] = {0.0F, R3D_CURVE_MIN_WIDTH_PX};
-    static const line_t line = {-LINE_HALF, -LINE_HALF / 2, LINE_HALF, LINE_HALF / 2, LINE_Z, THIN, RED};
+/* One thin line across the picture, drawn under `settings` (the default but for a
+ * fixed depth scale) once the caller aims the raster. */
+static scene_t*
+one_line(render_settings_t* settings) {
+    static const curve_line_t line = {-LINE_HALF, -LINE_HALF / 2, LINE_HALF, LINE_HALF / 2, LINE_Z, THIN, RED};
     scene_t* s = scene_open();
     part_lines(&s->curve[0], &line, 1);
     place(s, 0, &s->curve[0], NULL);
-    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
-    settings.depth_fit = false;
+    *settings = RENDER_SETTINGS_DEFAULT;
+    settings->depth_fit = false;
+    return s;
+}
+
+static void
+test_curve_tolerance_changes_invalidate_rows_and_match_a_fresh_draw(void) {
+    static const float tolerances[] = {0.0F, R3D_CURVE_MIN_WIDTH_PX};
+    render_settings_t settings;
+    scene_t* s = one_line(&settings);
     test_block = malloc(2 * PIXELS * sizeof(uint16_t));
     TEST_ASSERT_NOT_NULL(test_block);
     uint16_t* before = test_block;
@@ -776,6 +760,33 @@ test_curve_tolerance_changes_invalidate_rows_and_match_a_fresh_draw(void) {
     TEST_ASSERT_FALSE(raster_drew_every_row(&s->raster));
 }
 
+/* Settle refines some rows at the finest cut (tolerance 0) over a held picture
+ * drawn at a coarser one: neither that draw nor the live one after it redraws
+ * every row, or each refine would flip the whole picture and back. */
+static void
+test_curve_refined_rows_leave_the_kept_rows_alone(void) {
+    render_settings_t settings;
+    scene_t* s = one_line(&settings);
+    settings.lod.tolerance_px = R3D_CURVE_MIN_WIDTH_PX;
+    scene_raster(s, 1, false);
+    s->raster.settings = &settings;
+    draw(s);
+
+    s->raster.picks_levels = false;
+    s->raster.finest_levels = true;
+    s->raster.first_row = 1;
+    s->raster.end_row = SIZE / 2;
+    draw(s);
+    TEST_ASSERT_FALSE(raster_drew_every_row(&s->raster));
+
+    s->raster.picks_levels = true;
+    s->raster.finest_levels = false;
+    s->raster.first_row = SIZE / 2;
+    s->raster.end_row = SIZE - 1;
+    draw(s);
+    TEST_ASSERT_FALSE(raster_drew_every_row(&s->raster));
+}
+
 enum { RUN_LINES_MAX = (5 * R3D_CURVE_RUN) + 3 };
 
 _Static_assert(RUN_LINES_MAX >= (RASTER_SHARED_CURVE_RUNS * R3D_CURVE_RUN),
@@ -787,7 +798,7 @@ check_curve_runs_out_of_view(int lines) {
     enum { STEP = 24, FIRST_X = -600, LINE_TOP = 40 };
 
     struct {
-        line_t lines[RUN_LINES_MAX];
+        curve_line_t lines[RUN_LINES_MAX];
         uint16_t
             levels[(2 * RUN_LINES_MAX) + (R3D_CURVE_RUNS(RUN_LINES_MAX) * (int)(sizeof(box3s_t) / sizeof(uint16_t)))];
         uint32_t state[R3D_LOD_CURVE_WORDS(RUN_LINES_MAX, 2 * RUN_LINES_MAX)];
@@ -799,7 +810,7 @@ check_curve_runs_out_of_view(int lines) {
     scene_t* s = scene_open();
     for (int i = 0; i < lines; i++) {
         const int16_t x = (int16_t)(FIRST_X + (i * STEP));
-        b->lines[i] = (line_t){x, -LINE_TOP, (int16_t)(x + STEP), LINE_TOP, LINE_Z, THICK, RED};
+        b->lines[i] = (curve_line_t){x, -LINE_TOP, (int16_t)(x + STEP), LINE_TOP, LINE_Z, THICK, RED};
     }
     part_lines(&s->curve[0], b->lines, lines);
     r3d_lit_mesh_t* mesh = &s->curve[0].quad.mesh;
@@ -891,13 +902,13 @@ test_widened_curves_reach_both_edge_rows(void) {
         const int edge = side > 0 ? 0 : SIZE - 1;
         for (int n = 0; n < 2; n++) {
             const int y = VIEW_EDGE + OUTSIDE + n * BEYOND;
-            const line_t line = {ALIGN_CENTRE,
-                                 (int16_t)(side * y),
-                                 ALIGN_CENTRE + OFFSET,
-                                 (int16_t)(side * (y + OFFSET)),
-                                 FAR_Z,
-                                 PIXEL_RADIUS,
-                                 RED};
+            const curve_line_t line = {ALIGN_CENTRE,
+                                       (int16_t)(side * y),
+                                       ALIGN_CENTRE + OFFSET,
+                                       (int16_t)(side * (y + OFFSET)),
+                                       FAR_Z,
+                                       PIXEL_RADIUS,
+                                       RED};
             part_lines(&s->curve[0], &line, 1);
             scene_raster(s, 1, false);
             count_curves(s);
@@ -981,7 +992,7 @@ test_curve_boxes_are_tested_once_even_without_depth_fit(void) {
 static void
 test_curve_segment_setup_runs_once_across_slices_and_coverage(void) {
     scene_t* s = scene_open();
-    const line_t lines[] = {FAR_OPAQUE, NEAR_FADED};
+    const curve_line_t lines[] = {FAR_OPAQUE, NEAR_FADED};
     part_lines(&s->curve[0], lines, 2);
     place(s, 0, &s->curve[0], NULL);
     scene_raster(s, 1, false);
@@ -992,7 +1003,7 @@ test_curve_segment_setup_runs_once_across_slices_and_coverage(void) {
 static void
 test_an_inside_ribbon_skips_clip_and_fills_only_its_slice(void) {
     scene_t* s = scene_open();
-    const line_t line = {-LINE_HALF, LINE_HALF, LINE_HALF, LINE_HALF, LINE_Z, THICK, RED};
+    const curve_line_t line = {-LINE_HALF, LINE_HALF, LINE_HALF, LINE_HALF, LINE_Z, THICK, RED};
     part_lines(&s->curve[0], &line, 1);
     place(s, 0, &s->wall, NULL);
     place(s, 1, &s->curve[0], NULL);
@@ -1009,7 +1020,7 @@ test_an_inside_ribbon_skips_clip_and_fills_only_its_slice(void) {
 static void
 test_curve_only_instances_balance_rows_inside_their_extent(void) {
     scene_t* s = scene_open();
-    const line_t line = {-LINE_HALF, LINE_HALF, LINE_HALF, LINE_HALF, LINE_Z, THICK, RED};
+    const curve_line_t line = {-LINE_HALF, LINE_HALF, LINE_HALF, LINE_HALF, LINE_Z, THICK, RED};
     part_lines(&s->curve[0], &line, 1);
     place(s, 0, &s->curve[0], NULL);
     s->model[0].m[1][3] = LINE_HALF / 2;
@@ -1044,7 +1055,7 @@ test_segment_cap_keeps_cursor_order_inside_a_curve(void) {
     knots[2 * PREFIX].y = 0;
     knots[2 * PREFIX + 1].y = 0;
     knots[KNOTS - 1] = (r3d_curve_knot_t){LINE_HALF, -LINE_HALF, LINE_Z, THICK, FADED};
-    const line_t next = {-LINE_HALF, -LINE_HALF, LINE_HALF, -LINE_HALF, LINE_Z, THICK, CARD};
+    const curve_line_t next = {-LINE_HALF, -LINE_HALF, LINE_HALF, -LINE_HALF, LINE_Z, THICK, CARD};
     part_lines(&s->curve[1], &next, 1);
     place(s, 0, p, NULL);
     place(s, 1, &s->curve[1], NULL);
@@ -1104,6 +1115,7 @@ suite_raster_curves(void) {
     RUN_TEST(test_curve_lod_tint_matches_kept_knot_share);
     RUN_TEST(test_curve_only_changes_invalidate_rows_on_pick_frames);
     RUN_TEST(test_curve_tolerance_changes_invalidate_rows_and_match_a_fresh_draw);
+    RUN_TEST(test_curve_refined_rows_leave_the_kept_rows_alone);
     RUN_TEST(test_curve_runs_out_of_view_change_nothing_drawn_and_are_not_box_tested);
     RUN_TEST(test_curve_runs_below_the_shared_floor_are_culled_by_their_owner_alike);
     RUN_TEST(test_curve_hysteresis_keeps_state_across_culled_frames);

@@ -135,9 +135,9 @@ test_blob_coplanar_floor_matches_unoccluded_disc(void) {
     static const int16_t corners[4][3] = {
         {-REACH, 0, -REACH}, {REACH, 0, -REACH}, {REACH, 0, REACH}, {-REACH, 0, REACH}};
     static const fixture_camera_t camera = {{0, 4, -4}, {0, -1, 1}, 0.62F, 0.1F};
-    r3d_quad_t quad;
-    r3d_quad_init(&quad, corners);
-    const r3d_instance_t instance = {.mesh = &quad.mesh};
+    r3d_quad_t* quad = suite_test_calloc(1, sizeof *quad); /* off the stack, under the frame ceiling */
+    r3d_quad_init(quad, corners);
+    const r3d_instance_t instance = {.mesh = &quad->mesh};
     raster_t raster = {.instances = &instance, .instance_count = 1, .width = SIZE, .height = SIZE};
     const size_t geometry_bytes = raster_scratch_bytes(&raster);
     floor_fixture_t floor = {.aligned = true};

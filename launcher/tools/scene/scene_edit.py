@@ -19,7 +19,7 @@ import tomllib
 import tomlkit
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from anim import keys_file  # noqa: E402
+from anim import keys_file, tracks_asset  # noqa: E402
 from bake import bake  # noqa: E402
 from gltf.gltf_read import KEYS_SUFFIX  # noqa: E402
 from r3d import import_settings  # noqa: E402
@@ -53,16 +53,31 @@ def load(path):
 
 
 def placements(path):
-    """The authored objects, with shared defaults and edit locks."""
+    """The authored objects, with shared defaults, edit locks and what read derives (`derived`)."""
     scene = load(path)
     tables = tomllib.loads(read_text(path))["objects"]
     return [
         dict(name=item.name, parent=item.parent, transform={field: getattr(item, field) for field in FIELDS},
-             components={name: (import_settings.COMPONENT_DEFAULTS[name] | table[name])
-                         for name in item.components},
+             components={name: import_settings.COMPONENT_DEFAULTS[name] | table[name] | derived(name, component)
+                         for name, component in item.components.items()},
              locked=locked_fields(item))
         for item, table in zip(scene.objects, tables)
     ]
+
+
+def derived(name, component):
+    """What read adds to a component beyond its file's fields, never written back: a director's keys_file."""
+    return dict(keys_file=timeline_keys(component)) if name == "director" else {}
+
+
+def timeline_keys(director):
+    """The .keys.toml a director's timeline plays, as an absolute path; None for a clip from a .glb or .fbx.
+    A timeline whose .anim.toml does not read is refused, as the bake refuses it."""
+    try:
+        source, _ = tracks_asset.load_source(director.animation)
+    except tracks_asset.TracksError as error:
+        raise Refused(str(error)) from error
+    return str(source.resolve()) if is_keys_file(source) else None
 
 
 def parse_assignment(text, *, scoped=False):

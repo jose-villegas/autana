@@ -8,14 +8,14 @@
 #include <stdalign.h>
 #include <string.h>
 
+#include "esp_log.h"
 #include "scene/scene_internal.h"
 
 _Static_assert(SCENE_WORLD_SLOT_NONE == 0xFFFFU, "world_slots are cleared with 0xFF bytes");
 
 static scene_row_t
 parent_of(const scene_t* scene, scene_row_t entity) {
-    const uint16_t parent = scene->asset.parents[entity];
-    return parent == SCENE_ASSET_PARENT_ROOT ? SCENE_ROW_NONE : (scene_row_t)parent;
+    return scene_asset_parent(&scene->asset, entity);
 }
 
 bool
@@ -124,8 +124,26 @@ list_active_renderers(scene_t* scene) {
     scene->active_renderers_stale = false;
 }
 
+/* A placed-world read before a driven scene's first step: fatal in tests, logged once on the device. */
+static void
+check_placed(scene_t* scene) {
+    if (scene == NULL || !scene->settle_pending) {
+        return;
+    }
+#if BUILD_VARIANT_SELFTEST_OR_HOST
+    assert(!"scene read before first step");
+#else
+    if (!scene->settle_warned) {
+        scene->settle_warned = true;
+        ESP_LOGE("scene", "'%s' read before first step; its constraints and hinges are not placed yet",
+                 scene->root->id);
+    }
+#endif
+}
+
 void
 scene_resolve(scene_t* scene) {
+    check_placed(scene);
     scene_skins_settle(scene);
     if (scene->active_renderers_stale) {
         list_active_renderers(scene);
@@ -151,8 +169,7 @@ scene_resolve(scene_t* scene) {
     }
 }
 
-/* Entity `e` stops being ACTIVE: its skin gives its buffers back, and a
- * skin or renderer starved for memory may try again at its next activation. */
+/* A static renderer retries a failed take at its next activation. */
 static void
 deactivate(scene_t* scene, scene_row_t e) {
     scene_skin_deactivate(scene, e);
@@ -174,8 +191,7 @@ scene_hierarchy_update_active(scene_t* scene, scene_row_t entity) {
             scene->flags[e] ^= SCENE_FLAG_ACTIVE;
             scene->flags[e] |= SCENE_FLAG_CHANGED;
             scene->active_renderers_stale = true;
-            /* A skin holds its buffers only while ACTIVE. */
-            scene->skins_pending |= active && scene->skinned_renderers[e].bound;
+            scene->skins_pending |= scene->skinned_renderers[e].bound;
             if (!active) {
                 deactivate(scene, (scene_row_t)e);
             }
@@ -218,18 +234,27 @@ scene_row_local(const scene_root_t* root, scene_row_t row) {
 
 transformf_t
 scene_row_world(const scene_root_t* root, scene_row_t row) {
+    check_placed(root->scene);
     transformf_t world = scene_row_local(root, row);
-    if (row == SCENE_ROW_ROOT) {
-        return world;
+    if (row != SCENE_ROW_ROOT) {
+        do {
+            row = parent_of(root->scene, row);
+            const transformf_t* parent = row == SCENE_ROW_NONE ? &root->local : &root->scene->locals[row];
+            world = transformf_compose(parent, &world);
+        } while (row != SCENE_ROW_NONE);
     }
-    for (scene_row_t e = parent_of(root->scene, row); e != SCENE_ROW_NONE; e = parent_of(root->scene, e)) {
-        world = transformf_compose(&root->scene->locals[e], &world);
-    }
-    return transformf_compose(&root->local, &world);
+    return world;
+}
+
+transformf_t
+scene_row_parent_world(const scene_root_t* root, scene_row_t row) {
+    const scene_row_t parent = scene_row_parent(root->scene, row);
+    return scene_row_world(root, parent == SCENE_ROW_NONE ? SCENE_ROW_ROOT : parent);
 }
 
 mat4f_t
 scene_row_world_matrix(const scene_root_t* root, scene_row_t row) {
+    check_placed(root->scene);
     const transformf_t local = scene_row_local(root, row);
     mat4f_t world = transformf_compute_matrix(&local);
     if (row == SCENE_ROW_ROOT) {
@@ -247,12 +272,11 @@ scene_row_world_matrix(const scene_root_t* root, scene_row_t row) {
 
 void
 scene_row_set_world(scene_root_t* root, scene_row_t row, transformf_t world) {
-    const scene_row_t parent = scene_row_parent(root->scene, row);
     if (row == SCENE_ROW_ROOT) {
         scene_row_set_local(root, row, world);
         return;
     }
-    const transformf_t parent_world = scene_row_world(root, parent == SCENE_ROW_NONE ? SCENE_ROW_ROOT : parent);
+    const transformf_t parent_world = scene_row_parent_world(root, row);
     scene_row_set_local(root, row, transformf_relative(&parent_world, &world));
 }
 

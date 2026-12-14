@@ -1,8 +1,7 @@
 /*
- * transform: the transform component, which every entity has. Its local
- * (position, rotation, scale) is stored, in its parent's frame; its world is
- * derived from its parents', a scene root's included. transformf_t is the
- * value; this is the component.
+ * Local TRS is in the parent's frame. World pose includes every ancestor.
+ * Position constraints rebuild local position and aim constraints rebuild
+ * local rotation. Hinges rebuild both and preserve local scale.
  */
 #pragma once
 
@@ -14,7 +13,8 @@
 transformf_t transform_local(entity_t entity);
 void transform_set_local(entity_t entity, transformf_t local);
 
-/* Where the entity stands in the world. Setting it stores the local that puts it there. */
+/* The first step, seek or world read places constraints and hinges. Setting a world pose
+ * also resolves pending placement before computing the local pose. */
 transformf_t transform_world(entity_t entity);
 void transform_set_world(entity_t entity, transformf_t world);
 

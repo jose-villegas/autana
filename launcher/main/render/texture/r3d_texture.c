@@ -8,17 +8,12 @@
 #include "math/scalar/mathi.h"
 #include "render/r3d_span_internal.h"
 
-static int
-luma(int r, int g, int b) {
-    return ((R3D_TEXTURE_LUMA_R * r) + (R3D_TEXTURE_LUMA_G * g) + (R3D_TEXTURE_LUMA_B * b)) >> R3D_TEXTURE_LUMA_SHIFT;
-}
-
 /* Level l lights colour i as a vertex colour of the tint's hue and
  * luminance l * 255 / (LEVELS - 1) would: the tint, scaled to that
  * luminance, times the pattern. */
 static void
 build_colormap(r3d_texture_t* t, const uint8_t* palette, const uint8_t tint[3]) {
-    const int tint_luma = mathi_max(luma(tint[0], tint[1], tint[2]), 1);
+    const int tint_luma = mathi_max(r3d_texture_luma(tint[0], tint[1], tint[2]), 1);
     for (int l = 0; l < R3D_TEXTURE_LIGHT_LEVELS; l++) {
         for (int i = 0; i < r3d_texture_colours(t->format); i++) {
             int32_t channel[3];
@@ -32,6 +27,11 @@ build_colormap(r3d_texture_t* t, const uint8_t* palette, const uint8_t tint[3]) 
             t->colormap[l][i] = r3d_span_pack(channel[0], channel[1], channel[2]);
         }
     }
+}
+
+void
+r3d_texture_light(r3d_texture_t* texture, const uint8_t tint[3]) {
+    build_colormap(texture, texture->palette, tint);
 }
 
 asset_status_t
@@ -72,7 +72,8 @@ r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture) {
     texture->format = (uint8_t)format;
     texture->size_log2 = (uint8_t)size_log2;
     texture->levels = (uint8_t)levels;
-    build_colormap(texture, data + palette_off, data + R3D_TEXTURE_AT_TINT);
+    texture->palette = data + palette_off;
+    build_colormap(texture, texture->palette, data + R3D_TEXTURE_AT_TINT);
     return ASSET_OK;
 }
 

@@ -1935,7 +1935,8 @@ test_a_counter_clockwise_face_toward_the_camera_is_drawn(void) {
 static void
 test_a_lens_fitted_to_half_the_width_keeps_the_view(void) {
     r3d_lit_cluster_t cluster;
-    const r3d_lit_mesh_t mesh = quad_mesh(quad_front, false, NULL, &cluster);
+    r3d_lit_mesh_t* mesh = suite_test_calloc(1, sizeof *mesh);
+    *mesh = quad_mesh(quad_front, false, NULL, &cluster);
     r3d_lens_t lens;
     const render_view_t frame_view =
         render_view_fixture_at(&(fixture_camera_t){{0, 0, -400}, {0, 0, 1}, 0.5f, 1.0f}, (viewport_t){W, H, 0});
@@ -1943,7 +1944,7 @@ test_a_lens_fitted_to_half_the_width_keeps_the_view(void) {
     r3d_lens_fit(&lens, W / 2, H);
     (void)fixture();
     const r3d_span_target_t t = r3d_span_target(color, depth, W / 2, 0, H);
-    (void)draw_quad_mesh(&mesh, &lens, &t);
+    (void)draw_quad_mesh(mesh, &lens, &t);
     TEST_ASSERT_EQUAL_INT(12 * 24, covered());
     for (int y = 12; y < 36; y++) {
         for (int x = 10; x < 22; x++) {
@@ -3139,8 +3140,8 @@ is_grey(uint16_t px) {
 /* Every pixel of the tile whose first pixel is (x0, y0), clipped to the raster. */
 static void
 assert_tile_is(const raster_t* f, int x0, int y0, uint16_t want, const char* what) {
-    for (int y = y0; y < y0 + RASTER_SHOW_TILE && y < f->height; y++) {
-        for (int x = x0; x < x0 + RASTER_SHOW_TILE && x < f->width; x++) {
+    for (int y = y0; y < y0 + RASTER_TILE && y < f->height; y++) {
+        for (int x = x0; x < x0 + RASTER_TILE && x < f->width; x++) {
             TEST_ASSERT_EQUAL_HEX16_MESSAGE(want, color_at(f, x, y), what);
         }
     }
@@ -3149,40 +3150,40 @@ assert_tile_is(const raster_t* f, int x0, int y0, uint16_t want, const char* wha
 /* A tile shows the farthest depth in it, which is the smaller value. */
 static void
 test_a_tile_holds_its_minimum_depth_not_its_maximum(void) {
-    raster_t* f = shown_frame(3 * RASTER_SHOW_TILE, RASTER_SHOW_TILE);
+    raster_t* f = shown_frame(3 * RASTER_TILE, RASTER_TILE);
     fill_depth(f, 40000);
-    for (int y = 0; y < RASTER_SHOW_TILE; y++) {
-        for (int x = RASTER_SHOW_TILE; x < 2 * RASTER_SHOW_TILE; x++) {
+    for (int y = 0; y < RASTER_TILE; y++) {
+        for (int x = RASTER_TILE; x < 2 * RASTER_TILE; x++) {
             *depth_at(f, x, y) = 10000;
         }
     }
     *depth_at(f, 3, 3) = 10000; /* one far pixel in the first tile, the rest near */
     show_view(f, raster_depth_tiles_view(NULL));
 
-    const uint16_t far_tile = color_at(f, RASTER_SHOW_TILE, 0);
-    const uint16_t near_tile = color_at(f, 2 * RASTER_SHOW_TILE, 0);
+    const uint16_t far_tile = color_at(f, RASTER_TILE, 0);
+    const uint16_t near_tile = color_at(f, 2 * RASTER_TILE, 0);
     TEST_ASSERT_TRUE_MESSAGE(level(far_tile) < level(near_tile), "the farther tile is not darker");
     assert_tile_is(f, 0, 0, far_tile, "a tile with one far pixel does not take that pixel's depth");
-    assert_tile_is(f, 2 * RASTER_SHOW_TILE, 0, near_tile, "a uniform near tile changed");
+    assert_tile_is(f, 2 * RASTER_TILE, 0, near_tile, "a uniform near tile changed");
 }
 
 /* One empty pixel, wherever in the tile, is a hole a cull must not skip. */
 static void
 test_one_empty_pixel_empties_its_tile_at_any_position_and_only_its_tile(void) {
-    const int w = 3 * RASTER_SHOW_TILE;
-    const int h = 3 * RASTER_SHOW_TILE;
-    const int last = RASTER_SHOW_TILE - 1;
+    const int w = 3 * RASTER_TILE;
+    const int h = 3 * RASTER_TILE;
+    const int last = RASTER_TILE - 1;
     const int corners[][2] = {{0, 0}, {last, last}, {last, 0}, {0, last}};
     for (int c = 0; c < 4; c++) {
         raster_t* f = shown_frame(w, h);
         fill_depth(f, 30000);
-        *depth_at(f, RASTER_SHOW_TILE + corners[c][0], RASTER_SHOW_TILE + corners[c][1]) = R3D_DEPTH_EMPTY;
+        *depth_at(f, RASTER_TILE + corners[c][0], RASTER_TILE + corners[c][1]) = R3D_DEPTH_EMPTY;
         show_view(f, raster_depth_tiles_view(NULL));
 
         for (int ty = 0; ty < 3; ty++) {
             for (int tx = 0; tx < 3; tx++) {
-                const int x0 = tx * RASTER_SHOW_TILE;
-                const int y0 = ty * RASTER_SHOW_TILE;
+                const int x0 = tx * RASTER_TILE;
+                const int y0 = ty * RASTER_TILE;
                 const bool holed = tx == 1 && ty == 1;
                 TEST_ASSERT_TRUE_MESSAGE(holed == (color_at(f, x0, y0) == SKY),
                                          "an empty pixel emptied a neighbour, or missed its own tile");
@@ -3196,38 +3197,36 @@ test_one_empty_pixel_empties_its_tile_at_any_position_and_only_its_tile(void) {
  * tiles, which are tiles like the others and read nothing outside the raster. */
 static void
 test_the_partial_tiles_at_the_right_and_bottom_are_reduced_within_the_frame(void) {
-    const int w = (2 * RASTER_SHOW_TILE) + 4;
-    const int h = RASTER_SHOW_TILE + 3;
+    const int w = (2 * RASTER_TILE) + 4;
+    const int h = RASTER_TILE + 3;
     raster_t* f = shown_frame(w, h);
     fill_depth(f, 50000);
     *depth_at(f, w - 1, h - 1) = 20000; /* the last pixel of the corner tile */
-    for (int y = 0; y < RASTER_SHOW_TILE; y++) {
-        for (int x = 2 * RASTER_SHOW_TILE; x < w; x++) {
+    for (int y = 0; y < RASTER_TILE; y++) {
+        for (int x = 2 * RASTER_TILE; x < w; x++) {
             *depth_at(f, x, y) = 60000; /* the right tile, nearest */
         }
     }
     show_view(f, raster_depth_tiles_view(NULL));
 
     const uint16_t corner = color_at(f, w - 1, h - 1);
-    assert_tile_is(f, 2 * RASTER_SHOW_TILE, RASTER_SHOW_TILE, corner,
-                   "the corner tile did not take its last pixel's depth");
+    assert_tile_is(f, 2 * RASTER_TILE, RASTER_TILE, corner, "the corner tile did not take its last pixel's depth");
     const uint16_t right = color_at(f, w - 1, 0);
-    assert_tile_is(f, 2 * RASTER_SHOW_TILE, 0, right, "the right tile is not one colour");
+    assert_tile_is(f, 2 * RASTER_TILE, 0, right, "the right tile is not one colour");
     TEST_ASSERT_TRUE_MESSAGE(level(corner) < level(right), "the corner tile is not the farther");
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, level(corner), "the farthest tile is not black");
     for (int ty = 0; ty < 2; ty++) {
         for (int tx = 0; tx < 2; tx++) {
-            const uint16_t mid = color_at(f, tx * RASTER_SHOW_TILE, ty * RASTER_SHOW_TILE);
+            const uint16_t mid = color_at(f, tx * RASTER_TILE, ty * RASTER_TILE);
             TEST_ASSERT_TRUE_MESSAGE(level(mid) > level(corner) && level(mid) < level(right),
                                      "a whole tile is not between the extremes");
-            assert_tile_is(f, tx * RASTER_SHOW_TILE, ty * RASTER_SHOW_TILE, mid,
-                           "a partial tile spilled into a whole one");
+            assert_tile_is(f, tx * RASTER_TILE, ty * RASTER_TILE, mid, "a partial tile spilled into a whole one");
         }
     }
 
     *depth_at(f, w - 1, h - 1) = R3D_DEPTH_EMPTY;
     show_view(f, raster_depth_tiles_view(NULL));
-    assert_tile_is(f, 2 * RASTER_SHOW_TILE, RASTER_SHOW_TILE, SKY, "an empty pixel in a partial tile left it drawn");
+    assert_tile_is(f, 2 * RASTER_TILE, RASTER_TILE, SKY, "an empty pixel in a partial tile left it drawn");
     TEST_ASSERT_TRUE_MESSAGE(color_at(f, 0, h - 1) != SKY, "the empty pixel reached the bottom-left tile");
 }
 
