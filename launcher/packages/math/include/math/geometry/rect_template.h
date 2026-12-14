@@ -37,6 +37,9 @@
     /* empty = (w <= 0 || h <= 0). */                                                                                  \
     static inline bool P##_is_empty(P##_t r) { return r.w <= 0 || r.h <= 0; }                                          \
                                                                                                                        \
+    /* equals = the same x, y, w and h. */                                                                             \
+    static inline bool P##_equals(P##_t a, P##_t b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }   \
+                                                                                                                       \
     /* area = w * h in the type's own multiply, zero when empty. */                                                    \
     static inline T P##_area(P##_t r) { return P##_is_empty(r) ? OPS##_zero() : OPS##_mul(r.w, r.h); }                 \
                                                                                                                        \
