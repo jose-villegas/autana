@@ -1883,8 +1883,8 @@ def console(_args=None):
                     print("usage: use [<board>|-]")
             elif verb == "help":
                 print(help_text(rest, prefix=""))
-            elif verb in COMMANDS and asks_help(rest):
-                print(help_text([help_topic(verb)], prefix=""))
+            elif command_help(verb, rest, prefix="") is not None:
+                print(command_help(verb, rest, prefix=""))
             elif verb in COMMANDS and verb != "console":
                 run_command(COMMANDS[verb], rest, command_words([verb, *rest]), flags)
             else:
@@ -2112,7 +2112,7 @@ BOARD_FLAGS = (
 
 
 def board_flags_text():
-    lines = help_layout.wrap("--wait, --owner, --board (-b) and --project are global: they go "
+    lines = help_layout.wrap(", ".join(GLOBALS[:-1]) + f" and {GLOBALS[-1]} are global: they go "
                              "anywhere on the line, and docs/cli/Settings.md has their defaults.",
                              "", "")
     lines += ["", *help_layout.section("flags, on top of each command's own usage", [
@@ -2140,10 +2140,7 @@ def overview_text(prefix):
     lines = [f"autana {__version__}",
              f"usage: {prefix}[global options] <command> [arguments]", ""]
     lines += help_layout.section("global options", [
-        ("--wait SECONDS", "how long to wait for the board; 0 fails at once"),
-        ("--owner NAME", "label this run in the lock"),
-        ("-b, --board SERIAL", "which board, when several are plugged in"),
-        ("--project PATH", "act on PATH, not the current directory")])
+        (flag, summary) for flag, summary, _ in BOARD_FLAGS if flag.split()[0] in GLOBALS])
     lines += ["", *help_layout.section("most used", QUICKSTART)]
     for key, title, commands in COMMAND_GROUPS:
         if key not in HIDDEN_GROUPS:
@@ -2159,16 +2156,13 @@ def overview_text(prefix):
     return "\n".join(lines)
 
 
-def help_topic(verb):
-    """The help topic for `verb`: itself, or the new spelling's command
-    for an old one (RENAMED_VERBS)."""
-    return RENAMED_VERBS[verb][0].split()[0] if verb in RENAMED_VERBS else verb
-
-
-def asks_help(args):
-    """Whether `args` hold -h or --help before any `--`."""
+def command_help(verb, args, prefix="autana "):
+    """`verb`'s help when `args` hold -h or --help before any `--`, else
+    None; an old spelling (RENAMED_VERBS) gets the new one's command."""
     words = args[:args.index("--")] if "--" in args else args
-    return "-h" in words or "--help" in words
+    if verb not in COMMANDS or not {"-h", "--help"} & set(words):
+        return None
+    return help_text([RENAMED_VERBS[verb][0].split()[0] if verb in RENAMED_VERBS else verb], prefix)
 
 
 def help_text(args, prefix="autana "):
@@ -2327,8 +2321,9 @@ def applied(flags):
 def main():
     install_console_interrupt_handler()
     flags, argv = pop_globals(sys.argv[1:])
-    if argv and argv[0] in COMMANDS and asks_help(argv[1:]):
-        print(help_text([help_topic(argv[0])]))
+    command_help_text = command_help(argv[0], argv[1:]) if argv else None
+    if command_help_text is not None:
+        print(command_help_text)
         sys.exit(0)
     if not argv or argv[0] == "console":
         session_flags.update(flags)

@@ -41,9 +41,7 @@ def run_main(argv):
 def help_screens():
     """(how it was asked, text) for every help screen, one-shot and in the
     console."""
-    screens = []
-    for argv in (["help"], ["--help"], ["-h"]):
-        screens.append(argv)
+    screens = [["help"], ["--help"], ["-h"]]
     for topic in autana.HELP_TOPICS:
         screens.append(["help", topic])
     for name in autana.COMMANDS:
@@ -103,6 +101,21 @@ class HelpLayoutTests(unittest.TestCase):
                 with self.subTest(command=command.name):
                     self.assertEqual(bare.count(f" {synopsis} {text}"), 1)
                     self.assertTrue(synopsis.split()[0] == command.name, synopsis)
+
+    def test_a_help_flag_after_the_double_dash_belongs_to_the_command(self):
+        self.assertEqual(run_main(["lock", "run", "--", "x", "-h"])[0], "help ran a command")
+        self.assertEqual(run_main(["lock", "run", "-h", "--", "x"])[1].rstrip(),
+                         autana.help_text(["lock"]))
+
+    def test_a_console_line_asking_help_prints_its_topic(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), \
+                mock.patch("builtins.input", side_effect=["tune --help", EOFError]), \
+                mock.patch.object(autana, "install_completion"), \
+                mock.patch.object(autana, "run_command", side_effect=AssertionError("ran tune")), \
+                mock.patch.object(autana, "forward", side_effect=AssertionError("sent to the board")):
+            self.assertEqual(autana.console(), 0)
+        self.assertIn(autana.help_text(["tune"], prefix=""), out.getvalue())
 
     def test_a_command_help_flag_prints_its_help_topic(self):
         for name in autana.COMMANDS:
