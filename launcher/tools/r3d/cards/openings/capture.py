@@ -29,18 +29,29 @@ def _capture_frame(corners):
     return axes, np.linalg.norm(axes, axis=1)
 
 
-def texel_size(pocket: Pocket, size: tuple[int, int], lens: float, slot=None) -> float:
+def texel_size(pocket: Pocket, size: tuple[int, int], lens: float, slot=None, *, choice=None) -> float:
     """One camera pixel at the card from the nearest probe eye that sees the opening."""
-    pitch = np.linalg.norm(pocket.nearest_eye - pocket.centre) / focal_px(*size, lens)
+    probe_pixel = np.linalg.norm(pocket.nearest_eye - pocket.centre) / focal_px(*size, lens)
     span = np.ptp(pocket.aperture @ pocket.axes.T, axis=0).max()
     minimum = np.nextafter(span / MAX_TEXELS, np.inf)
-    pitch = np.clip(pitch, minimum, span / MIN_TEXELS)
+    maximum = span / MIN_TEXELS
+    pitch = np.clip(probe_pixel, minimum, maximum)
     _, sides = _capture_frame(pocket.loops[0])
-    page_bound = sides.max() / pitch > PAGE_CONTENT_SIDE
-    if page_bound:
+    if sides.max() / pitch > PAGE_CONTENT_SIDE:
         pitch = np.nextafter(sides.max() / PAGE_CONTENT_SIDE, np.inf)
+        bound = "page"
+    elif probe_pixel < minimum:
+        bound = "MAX_TEXELS"
+    elif probe_pixel > maximum:
+        bound = "MIN_TEXELS"
+    else:
+        bound = "none"
+    fields = dict(probe_pixel=float(probe_pixel), pitch=float(pitch),
+                  pitch_ratio=float(pitch / probe_pixel) if probe_pixel else None, pitch_bound=bound)
+    if choice is not None:
+        choice.update(fields)
     if slot is not None:
-        log(f"opening card {slot}: pitch={pitch} page_bound={page_bound}")
+        log(f"opening card {slot}: " + " ".join(f"{key}={value}" for key, value in fields.items()))
     return float(pitch)
 
 

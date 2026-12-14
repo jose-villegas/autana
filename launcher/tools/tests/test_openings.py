@@ -644,7 +644,13 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds one page at pitch"):
             capture_opaque(*args, aperture_pitch, None, None, None)
 
-        pitch = texel_size(card, (MAX_TEXELS,) * 2, .5)
+        choice = {}
+        pitch = texel_size(card, (MAX_TEXELS,) * 2, .5, slot=0, choice=choice)
+        probe_pixel = card.nearest_eye[-1] / MAX_TEXELS
+        self.assertEqual(choice["pitch_bound"], "page")
+        self.assertAlmostEqual(choice["probe_pixel"], probe_pixel)
+        self.assertEqual(choice["pitch"], pitch)
+        self.assertAlmostEqual(choice["pitch_ratio"], pitch / probe_pixel)
         padding = 1 << (CARD_MIP_LEVELS - 1)
         side = int(np.ceil(np.ptp(card.loops[0][:, 0]) / pitch))
         self.assertLessEqual(padded_side(side, padding), PAGE_SIDE, pitch)
