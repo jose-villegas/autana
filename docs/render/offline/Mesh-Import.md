@@ -338,6 +338,12 @@ requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 7
 `geometry.openings = { metre = 1.0, choice = "auto", surround = true, ornaments = false }` enables opening detection.
 Set `metre` to the positive number of source units per metre. The renderer needs a light bake and a camera region.
 
+Pitch is one pixel at the median visible probe distance, falling back to the nearest clear eye or nearest probe.
+Optional `texture_bytes` caps packed opening textures in bytes. Without it there is no ceiling.
+
+A common pitch multiplier coarsens all cards until their pages fit. Oversized pictures split into
+mip-aligned quads with shared colour and padding from adjacent texels. Each tile costs two triangles.
+
 Within half the longer span in depth, the outer rim absorbs same-side outlines projected into its wall plane with 1 cm slack.
 Welded frames grow to their outer boundary before pricing, stopping at parts that reach the wall perimeter.
 

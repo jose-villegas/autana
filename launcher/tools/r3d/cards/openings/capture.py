@@ -5,16 +5,13 @@ from copy import copy
 import numpy as np
 
 from r3d import log
-from r3d.cards.bake import KEEP_COVERAGE, MIN_TEXELS, SUPERSAMPLES
+from r3d.cards.bake import KEEP_COVERAGE, SUPERSAMPLES
 from r3d.cards.openings.pockets import Pocket
 from r3d.cards.openings.rims import polygon as polygon_path
 from r3d.cards.pages import PAGE_CONTENT_SIDE
 from r3d.mesh_source import with_triangles
 from r3d.poses import focal_px
 from r3d.reference_render import shade_rays
-
-# Bound the longest side so a nearby probe cannot exhaust the texture page budget.
-MAX_TEXELS = 96
 
 
 def texel_grid(width, height, samples=1):
@@ -24,35 +21,38 @@ def texel_grid(width, height, samples=1):
     return np.stack(np.meshgrid(x, y), axis=-1).reshape(-1, 2)
 
 
-def _capture_frame(corners):
-    axes = corners[[1, -1]] - corners[0]
-    return axes, np.linalg.norm(axes, axis=1)
+def picture_size(corners, pitch):
+    span = np.linalg.norm(corners[[1, -1]] - corners[0], axis=1)
+    if not np.isfinite(pitch) or pitch <= 0:
+        raise ValueError("opening capture needs a positive finite pitch")
+    return np.maximum(1, np.ceil(span / pitch)).astype(int)
 
 
-def texel_size(pocket: Pocket, size: tuple[int, int], lens: float, slot=None, *, choice=None) -> float:
-    """One camera pixel at the card from the nearest probe eye that sees the opening."""
-    probe_pixel = np.linalg.norm(pocket.nearest_eye - pocket.centre) / focal_px(*size, lens)
-    span = np.ptp(pocket.aperture @ pocket.axes.T, axis=0).max()
-    minimum = np.nextafter(span / MAX_TEXELS, np.inf)
-    maximum = span / MIN_TEXELS
-    pitch = np.clip(probe_pixel, minimum, maximum)
-    _, sides = _capture_frame(pocket.loops[0])
-    if sides.max() / pitch > PAGE_CONTENT_SIDE:
-        pitch = np.nextafter(sides.max() / PAGE_CONTENT_SIDE, np.inf)
-        bound = "page"
-    elif probe_pixel < minimum:
-        bound = "MAX_TEXELS"
-    elif probe_pixel > maximum:
-        bound = "MIN_TEXELS"
-    else:
-        bound = "none"
-    fields = dict(probe_pixel=float(probe_pixel), pitch=float(pitch),
-                  pitch_ratio=float(pitch / probe_pixel) if probe_pixel else None, pitch_bound=bound)
+def probe_pixels(pocket, eyes, focal):
+    nearest = np.linalg.norm(pocket.nearest_eye - pocket.centre) / focal
+    reference = nearest
+    if eyes is not None and pocket.visible_eyes is not None and len(pocket.visible_eyes):
+        reference = np.median(np.linalg.norm(eyes[pocket.visible_eyes] - pocket.centre, axis=1)) / focal
+    if reference <= 0 or not np.isfinite(reference):
+        raise ValueError("opening needs a positive finite probe pixel")
+    return float(reference), float(nearest)
+
+
+def texel_size(pocket: Pocket, size: tuple[int, int], lens: float, slot=None, *, choice=None,
+               eyes=None, scale=1., tiles=1) -> float:
+    """One pixel at median visible distance, coarsened uniformly for the texture budget."""
+    reference, nearest = probe_pixels(pocket, eyes, focal_px(*size, lens))
+    pitch = reference * scale
+    fields = dict(probe_pixel=reference, nearest_probe_pixel=nearest, pitch=pitch, pitch_ratio=pitch / reference,
+                  nearest_pitch_ratio=pitch / nearest if nearest else None, scale=scale, tiles=tiles,
+                  pitch_bound="budget" if scale > 1 else "none")
     if choice is not None:
         choice.update(fields)
     if slot is not None:
-        log(f"opening card {slot}: " + " ".join(f"{key}={value}" for key, value in fields.items()))
-    return float(pitch)
+        unseen = pocket.visible_eyes is None or not len(pocket.visible_eyes)
+        fallback = "nearest fallback (no visible probes) " if unseen else ""
+        log(f"opening card {slot}: {fallback}" + " ".join(f"{key}={value}" for key, value in fields.items()))
+    return pitch
 
 
 def rim_mask(loops, width, height, samples=1):
@@ -88,11 +88,11 @@ def _slab_source(source, reach, triangles):
     return masked
 
 
-def _capture_samples(plane, polygon, depth_range, texel, source, job, scene, triangles, *, opaque=False):
+def _capture_samples(plane, polygon, depth_range, texel, source, job, scene, triangles, *, opaque=False, tiled=False):
     corners = polygon[0]
-    axes, span = _capture_frame(corners)
-    width, height = np.maximum(1, np.ceil(span / texel)).astype(int)
-    if opaque and max(width, height) > PAGE_CONTENT_SIDE:
+    axes = corners[[1, -1]] - corners[0]
+    width, height = picture_size(corners, texel)
+    if opaque and not tiled and max(width, height) > PAGE_CONTENT_SIDE:
         raise ValueError(f"opening capture exceeds one page at pitch {texel}")
     uv = corners[0] + texel_grid(width, height, SUPERSAMPLES) @ axes
     near, far = depth_range
@@ -120,9 +120,10 @@ def capture(plane, polygon, depth_range, texel, source, job, scene, triangles=No
     return rgb, hits.mean(axis=(1, 3)) >= KEEP_COVERAGE
 
 
-def capture_opaque(plane, polygon, depth_range, texel, source, job, scene, triangles=None):
+def capture_opaque(plane, polygon, depth_range, texel, source, job, scene, triangles=None, *, tiled=False):
     """Fill missed and unlit samples with the picture's mean hit colour before downsampling."""
-    samples, hits = _capture_samples(plane, polygon, depth_range, texel, source, job, scene, triangles, opaque=True)
+    samples, hits = _capture_samples(plane, polygon, depth_range, texel, source, job, scene, triangles, opaque=True,
+                                     tiled=tiled)
     if hits.any():
         samples[~hits] = samples[hits].mean(axis=0)
     return samples.mean(axis=(1, 3))

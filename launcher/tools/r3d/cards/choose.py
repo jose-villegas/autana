@@ -205,7 +205,7 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
     yield chosen
 
 
-def split_cards(cards, max_side=None, *, texel_size=None):
+def split_cards(cards, max_side=None, *, texel_size=None, alignment=None):
     """Cut cards longer than a page can hold. A card without extent bakes nothing (bake_card), so it stays whole
     and leaves the texel size, which stays None while no card has extent, to the cards that have one."""
     max_side = CARD_MAX_SIDE if max_side is None else max_side
@@ -225,6 +225,9 @@ def split_cards(cards, max_side=None, *, texel_size=None):
             result.append(card)
             continue
         edges = np.linspace(card['lo'][axis], card['hi'][axis], count + 1)
+        if alignment:
+            # Keep complete mip blocks on one tile, including a partial final block.
+            edges[1:-1] = np.ceil(edges[1:-1] / alignment) * alignment
         for low, high in zip(edges[:-1], edges[1:]):
             lo, hi = card['lo'].copy(), card['hi'].copy()
             lo[axis], hi[axis] = low, high

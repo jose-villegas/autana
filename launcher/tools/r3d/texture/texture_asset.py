@@ -153,7 +153,13 @@ def cut_texture(mask, linear_rgb, levels) -> Indexed:
     return Indexed((BYTE_MAX,) * TINT_RGB, [tuple(colour) for colour in palette.tolist()], chain, INDEX4_CUT)
 
 
-def opaque_page(mask, pattern, levels):
+def opaque_palette(samples):
+    from PIL import Image
+
+    return Image.fromarray(samples[None]).quantize(COLOURS)
+
+
+def opaque_page(mask, pattern, levels, *, used=None):
     """Quantize an INDEX4 atlas from its occupied texels, with box-filtered mips."""
     import numpy as np
     from PIL import Image
@@ -162,7 +168,8 @@ def opaque_page(mask, pattern, levels):
     max_levels = size_log2_of(side) - SIZE_LOG2_MIN + 1
     if mask.shape != (side, side) or pattern.shape != (*mask.shape, TINT_RGB) or not 1 <= levels <= max_levels:
         raise ValueError("INDEX4 page shape or mip count is invalid")
-    used = Image.fromarray(pattern[mask][None]).quantize(COLOURS)
+    if used is None:
+        used = opaque_palette(pattern[mask])
     palette = used.getpalette()[:COLOURS * TINT_RGB]
     palette += [0] * (COLOURS * TINT_RGB - len(palette))
     colours = np.array(palette).reshape(COLOURS, TINT_RGB)
@@ -183,6 +190,13 @@ def display_luma(rgb):
 
     r, g, b, shift = read_defines(OWNER, "R3D_TEXTURE_LUMA_", ("R", "G", "B", "SHIFT"))
     return np.asarray(rgb) @ np.array([r, g, b]) / (1 << shift)
+
+
+def entry_size(side, levels, masked=False):
+    """LTEX bytes including its palette and all mip levels."""
+    colours = MASK1_COLOURS if masked else COLOURS
+    per_byte = MASK1_PER_BYTE if masked else INDEX4_PER_BYTE
+    return HEADER.size + colours * PALETTE_STRIDE + sum((side >> level) ** 2 // per_byte for level in range(levels))
 
 
 def pack_ltex(indexed):
@@ -229,8 +243,7 @@ def check(entry):
     colours = MASK1_COLOURS if masked else COLOURS
     if palette_off != HEADER.size or texels_off != palette_off + colours * PALETTE_STRIDE:
         raise ValueError("LTEX palette offsets are invalid")
-    per_byte = MASK1_PER_BYTE if masked else INDEX4_PER_BYTE
-    if texels_off + sum((1 << (log2 - level)) ** 2 // per_byte for level in range(count)) != len(entry):
+    if entry_size(1 << log2, count, masked) != len(entry):
         raise ValueError("LTEX levels do not match the entry size")
     return fmt, log2, count, tint, palette_off, texels_off
 

@@ -46,7 +46,8 @@ def padded_side(length, padding):
 
 
 # Both the page and the empty border span whole mip paddings.
-PAGE_CONTENT_SIDE = PAGE_SIDE - padded_side(0, 1 << (CARD_MIP_LEVELS - 1))
+PAGE_PADDING = 1 << (CARD_MIP_LEVELS - 1)
+PAGE_CONTENT_SIDE = PAGE_SIDE - padded_side(0, PAGE_PADDING)
 
 
 def aligned_origins(spans, side):
@@ -98,19 +99,27 @@ def single_page(masks, side, padding):
 
 
 def shelf_pages(masks, side, padding):
-    pages, rects = [], [None] * len(masks)
+    count, rects = shelf_layout([mask.shape for mask in masks], side, padding)
+    pages = [np.zeros((side, side), dtype=bool) for _ in range(count)]
+    for mask, (page, x, y, width, height) in zip(masks, rects, strict=True):
+        pages[page][y:y + height, x:x + width] = mask
+    return pages, rects
+
+
+def shelf_layout(sizes, side=PAGE_SIDE, padding=PAGE_PADDING):
+    """Place (height, width) pairs without allocating page pixels."""
+    count, rects = 0, [None] * len(sizes)
     x = y = shelf = 0
-    for i in sorted(range(len(masks)), key=lambda i: (-masks[i].shape[0], -masks[i].shape[1], i)):
-        height, width = masks[i].shape
+    for i in sorted(range(len(sizes)), key=lambda i: (-sizes[i][0], -sizes[i][1], i)):
+        height, width = sizes[i]
         padded_w = padded_side(width, padding)
         padded_h = padded_side(height, padding)
         if x + padded_w > side:
             x, y, shelf = 0, y + shelf, 0
-        if not pages or y + padded_h > side:
-            pages.append(np.zeros((side, side), dtype=bool))
+        if not count or y + padded_h > side:
+            count += 1
             x = y = shelf = 0
-        rects[i] = (len(pages) - 1, x + padding, y + padding, width, height)
-        pages[-1][y + padding:y + padding + height, x + padding:x + padding + width] = masks[i]
+        rects[i] = (count - 1, x + padding, y + padding, width, height)
         x += padded_w
         shelf = max(shelf, padded_h)
-    return pages, rects
+    return count, rects

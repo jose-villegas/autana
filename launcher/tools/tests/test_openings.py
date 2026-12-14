@@ -447,7 +447,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(texture_asset.decode(pages[0]).format, texture_asset.INDEX4)
 
     @needs_llvm
-    def test_opening_texel_size_follows_nearest_probe(self):
+    def test_opening_texel_size_follows_visible_probes(self):
         from r3d import mesh_import
         from r3d.poses import focal_px
 
@@ -467,13 +467,11 @@ class PipelineTests(unittest.TestCase):
             mesh_import.bake_geometry(job, scene, carve=True)
         self.assertTrue(captured)
         for pocket, pixel, image in captured:
-            from r3d.cards.openings.capture import MAX_TEXELS
-
             span = np.ptp(pocket.loops[0], axis=0)
-            expected = max(np.linalg.norm(eye - pocket.centre) / focal_px(*panel, camera.half_fov_short_tan),
-                           np.nextafter(span.max() / MAX_TEXELS, np.inf))
+            distances = np.linalg.norm(probes[pocket.visible_eyes] - pocket.centre, axis=1)
+            expected = np.median(distances) / focal_px(*panel, camera.half_fov_short_tan)
             np.testing.assert_array_equal(pocket.nearest_eye, eye)
-            self.assertAlmostEqual(pixel, expected, msg="the nearest probe must size the opening")
+            self.assertAlmostEqual(pixel, expected)
             np.testing.assert_array_equal(image.shape[:2][::-1], np.ceil(span / expected))
 
     @needs_llvm
@@ -619,45 +617,120 @@ class PipelineTests(unittest.TestCase):
 
     def test_arch_pitch(self):
         from dataclasses import replace
-        from r3d.cards.openings.capture import MAX_TEXELS, texel_size
+        from r3d.cards.openings.capture import texel_size
 
         arch = np.array([[-1., -1.], [1., -1.], [1., 0.], [0., 1.], [-1., 0.]])
         pocket = frontal_pocket((arch,), 4, arch)
         eye = np.array([0., 0., 2.])
+        resolution = 100
         for lip, envelope in ((0., None), (1., None), (0., 2 * arch)):
             with self.subTest(lip=lip, extended=envelope is not None):
                 card = replace(pocket, nearest_eye=eye, lip=lip, envelope=envelope)
-                pitch = texel_size(card, (MAX_TEXELS,) * 2, .5)
-                self.assertAlmostEqual(pitch, eye[-1] / MAX_TEXELS)
+                pitch = texel_size(card, (resolution,) * 2, .5)
+                self.assertAlmostEqual(pitch, eye[-1] / resolution)
 
-    def test_lip_pitch_fills_one_page(self):
+    def test_median_visible_pitch(self):
         from dataclasses import replace
-        from r3d.cards import CARD_MIP_LEVELS
-        from r3d.cards.openings.capture import MAX_TEXELS, capture_opaque, texel_size
-        from r3d.cards.pages import PAGE_SIDE, padded_side
+        from r3d.cards.openings.capture import texel_size
 
         rim = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
         pocket = frontal_pocket((rim,), 2, rim)
-        card = replace(pocket, nearest_eye=np.array([0., 0., 1.]), lip=2.)
-        args = card.hole.plane, card.loops, (0., np.inf)
-        aperture_pitch = np.ptp(card.aperture[:, 0]) / MAX_TEXELS
-        with self.assertRaisesRegex(ValueError, "exceeds one page at pitch"):
-            capture_opaque(*args, aperture_pitch, None, None, None)
+        eyes = np.array([[0., 0., z] for z in (.01, .02, 2., 4.)])
+        card = replace(pocket, nearest_eye=eyes[0], visible_eyes=np.array([0, 2, 3]))
+        fields = {}
+        pitch = texel_size(card, (100, 100), .5, eyes=eyes, choice=fields)
+        self.assertAlmostEqual(pitch, .02)
+        self.assertAlmostEqual(fields["nearest_probe_pixel"], .0001)
+        self.assertEqual(fields["pitch_bound"], "none")
+        unseen = replace(card, visible_eyes=np.empty(0, dtype=int))
+        with patch("r3d.cards.openings.capture.log") as logged:
+            fallback = texel_size(unseen, (100, 100), .5, slot=0, eyes=eyes)
+        self.assertEqual(fallback, fields["nearest_probe_pixel"])
+        self.assertIn("fallback", logged.call_args.args[0])
 
-        choice = {}
-        pitch = texel_size(card, (MAX_TEXELS,) * 2, .5, slot=0, choice=choice)
-        probe_pixel = card.nearest_eye[-1] / MAX_TEXELS
-        self.assertEqual(choice["pitch_bound"], "page")
-        self.assertAlmostEqual(choice["probe_pixel"], probe_pixel)
-        self.assertEqual(choice["pitch"], pitch)
-        self.assertAlmostEqual(choice["pitch_ratio"], pitch / probe_pixel)
-        padding = 1 << (CARD_MIP_LEVELS - 1)
-        side = int(np.ceil(np.ptp(card.loops[0][:, 0]) / pitch))
-        self.assertLessEqual(padded_side(side, padding), PAGE_SIDE, pitch)
-        self.assertGreater(padded_side(side + 1, padding), PAGE_SIDE)
+    def test_split_picture_mips(self):
+        from r3d.cards import CARD_MIP_LEVELS
+        from r3d.cards.emit import UV_SCALE
+        from r3d.cards.openings.capture import capture_opaque, texel_grid
+        from r3d.cards.openings.emit import opening_mesh, opening_shape, rim_mesh
+        from r3d.cards.pages import PAGE_CONTENT_SIDE, PAGE_PADDING
+        from r3d.light import to_srgb8
+        from r3d.texture import texture_asset
+
+        block = PAGE_PADDING
+        side = PAGE_CONTENT_SIDE + 2 * block
+        rim = np.array([[0., 0.], [side, 0.], [side, side], [0., side]])
+        pocket = frontal_pocket((rim,), 2, rim)
+        plane = pocket.hole.plane
+        args = plane, pocket.loops, (0., np.inf), 1., None, None, None
+        with self.assertRaisesRegex(ValueError, "exceeds one page at pitch"):
+            capture_opaque(*args)
+
+        def shade(source, job, scene, origins, directions):
+            checker = (plane.uv(origins) // block).sum(axis=1) % 2
+            return np.repeat((.2 + checker[:, None] * .2), 3, axis=1), np.ones(len(origins), bool)
+
+        with patch("r3d.cards.openings.capture.shade_rays", side_effect=shade):
+            image = capture_opaque(*args, tiled=True)
+        meshes = rim_mesh(pocket, (side, side))
+        self.assertEqual(len(meshes), 4)
+        shape, _ = opening_shape([pocket], [image], meshes, shape=opening_mesh(meshes), tonemap_white=0.)
+        points = plane.uv(shape["positions"]).reshape(len(meshes), -1, 2)
+        coords = shape["vertex_uvs"].reshape(points.shape) / UV_SCALE
+        original = to_srgb8(image, 0.)
+        light = texture_asset.display_luma(np.rint(original.mean(axis=(0, 1))))
+        for level in range(CARD_MIP_LEVELS):
+            step = 1 << level
+            rendered = np.zeros_like(original[::step, ::step], dtype=float)
+            coverage = np.zeros(rendered.shape[:2], dtype=int)
+            for quad, uv, page in zip(points, coords, shape["page_of_card"], strict=True):
+                texture = shape["pages"][page]
+                x, y = quad[0].astype(int) // step
+                w, h = (quad[2] - quad[0]).astype(int) // step
+                centres = texel_grid(w, h).reshape(h, w, 2)
+                samples = (uv[0] + centres * (uv[2] - uv[0])) / step
+                u, v = np.moveaxis(samples.astype(int), -1, 0)
+                data = np.asarray(texture.levels[level])
+                palette = np.asarray(texture.palette) * light / texture_asset.ONE
+                rendered[y:y + h, x:x + w] = palette[data[v, u]]
+                coverage[y:y + h, x:x + w] += 1
+                if x:
+                    gutter = palette[data[v[:, 0], u[:, 0] - 1]]
+                    np.testing.assert_allclose(gutter, original[::step, ::step][y:y + h, x - 1], atol=1.)
+            np.testing.assert_array_equal(coverage, 1)
+            np.testing.assert_allclose(rendered, original[::step, ::step], atol=1.)
 
     @needs_llvm
-    def test_grazing_lip_fits_one_page(self):
+    def test_common_texture_budget(self):
+        from r3d import mesh_bundle, mesh_import
+        from r3d.texture.texture_asset import pack_ltex
+
+        def packed(budget=None):
+            scene = self.scene()
+            job, = scene.renderers
+            job.settings.openings.texture_bytes = budget
+            geometry = mesh_import.bake_geometry(job, scene, carve=True)
+            shape, = geometry.shapes
+            choices = [record["choice"] for record in mesh_bundle.opening_records(shape)]
+            sizes = [len(pack_ltex(page)) for page in shape["pages"]]
+            return choices, sizes
+
+        references, sizes = packed()
+        budget = min(sizes)
+        self.assertGreater(sum(sizes), budget)
+        cards, sizes = packed(budget)
+        self.assertLessEqual(sum(sizes), budget)
+        scale = cards[0]["scale"]
+        self.assertGreater(scale, 1.)
+        for card, reference in zip(cards, references, strict=True):
+            self.assertEqual(card["pitch_bound"], "budget")
+            self.assertAlmostEqual(card["pitch"], reference["pitch"] * scale)
+            self.assertEqual(card["scale"], scale)
+        with self.assertRaisesRegex(ValueError, "texture budget"):
+            packed(budget - 1)
+
+    @needs_llvm
+    def test_grazing_lip_capture(self):
         from r3d import mesh_import
 
         scene = self.scene()
@@ -797,8 +870,7 @@ class PipelineTests(unittest.TestCase):
     def test_capture_averages_back_wall_furniture_and_misses(self):
         from dataclasses import replace
 
-        from r3d.cards.bake import MIN_TEXELS
-        from r3d.cards.openings.capture import MAX_TEXELS, capture, capture_opaque, texel_size
+        from r3d.cards.openings.capture import capture, capture_opaque, texel_size
 
         uv = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
         pocket = frontal_pocket((uv,), 2, np.zeros((4, 3)))
@@ -811,7 +883,7 @@ class PipelineTests(unittest.TestCase):
 
         with patch("r3d.cards.openings.capture.shade_rays", side_effect=shade):
             image = capture_opaque(plane, (uv,), (0., np.inf), .25, None, None, None)
-            for distance, bound in ((.001, MAX_TEXELS), (100., MIN_TEXELS)):
+            for distance, bound in ((1., 200), (400., 1)):
                 aimed = replace(pocket, nearest_eye=pocket.centre + distance * plane.n)
                 pitch = texel_size(aimed, (100, 100), .5)
                 rgb, _ = capture(plane, (uv,), (0., np.inf), pitch, None, None, None)
@@ -993,7 +1065,7 @@ class PipelineTests(unittest.TestCase):
         load_geometry({'openings': {'metre': UNIT}}, steps)
         self.assertEqual(steps.openings.metre, UNIT)
         self.assertFalse(steps.openings.ornaments)
-        for key, value in (("choice", "bad"), ("surround", 1), ("ornaments", 1)):
+        for key, value in (("choice", "bad"), ("surround", 1), ("ornaments", 1), ("texture_bytes", 0)):
             with self.subTest(key=key), self.assertRaises(SettingsError):
                 load_geometry({"openings": {"metre": UNIT, key: value}}, steps)
         load_geometry({"openings": {"metre": UNIT, "choice": "fit", "surround": False}}, steps)
@@ -1069,7 +1141,10 @@ class PipelineTests(unittest.TestCase):
         source.tri_o = np.r_[source.tri_o, np.full(len(faces), sphere_id)]
         source.object_names.append("sphere")
         source.tri_m = np.r_[source.tri_m, np.zeros(len(faces), dtype=int)]
-        load_geometry({"openings": {"metre": UNIT, "choice": "card"},
+        # Keep the paired assembly profitable for the capture and allocation checks.
+        from r3d.cards.openings.emit import PAGE_BYTES
+
+        load_geometry({"openings": {"metre": UNIT, "choice": "card", "texture_bytes": PAGE_BYTES},
                        "simplify": {"dense_edge": 1., "seal_seams": False, "colour_deviation": 1.}}, job.settings)
         # Reserve enough for the wall and sphere at the second floor share.
         panel_budget = 900
@@ -1178,7 +1253,10 @@ class PipelineTests(unittest.TestCase):
 
         source, job, scene = self.panel_fixture("paired")
         shutter = np.unique(source.tri_v[source.tri_o == EXTRA])
-        load_geometry({"openings": {"metre": UNIT, "choice": "card"}}, job.settings)
+        # Keep the paired assembly profitable for the capture and allocation checks.
+        from r3d.cards.openings.emit import PAGE_BYTES
+
+        load_geometry({"openings": {"metre": UNIT, "choice": "card", "texture_bytes": PAGE_BYTES}}, job.settings)
         with (patch.object(reference_render, "load_source", return_value=source),
               patch.object(mesh_import, "load_source", return_value=source),
               patch("r3d.mesh_source.load_source", return_value=source),
@@ -1249,6 +1327,23 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn(EXTRA, geometry.src.tri_o)
 
     @needs_llvm
+    def test_split_cost_must_beat_savings(self):
+        from r3d import mesh_bundle, mesh_import
+        from r3d.import_settings import load_geometry
+        from r3d.objects.allocate import FLOOR_SHARE
+
+        source, job, scene = self.panel_fixture("paired")
+        load_geometry({"openings": {"metre": UNIT, "choice": "card"}}, job.settings)
+        with patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES):
+            price, place = mesh_import.detect_openings(source, job, scene, UNIT, np.arange(len(source.tri_v)), (), ())
+            shapes, capture = place(price(FLOOR_SHARE))
+        record, = mesh_bundle.opening_records(shapes[0])
+        choice = record["choice"]
+        self.assertEqual(choice["cost"], choice["floor_saved"])
+        self.assertFalse(choice["card"])
+        self.assertIsNone(capture)
+
+    @needs_llvm
     def test_two_sashes_share_one_capture(self):
         from r3d import mesh_import, reference_render
         from r3d.cards.openings import capture, pockets
@@ -1256,7 +1351,10 @@ class PipelineTests(unittest.TestCase):
         from shapely import Polygon
 
         source, job, scene = self.panel_fixture("paired")
-        load_geometry({"openings": {"metre": UNIT, "choice": "card"}}, job.settings)
+        # Keep the paired assembly profitable for the capture and allocation checks.
+        from r3d.cards.openings.emit import PAGE_BYTES
+
+        load_geometry({"openings": {"metre": UNIT, "choice": "card", "texture_bytes": PAGE_BYTES}}, job.settings)
         members = []
 
         def detect(*args):
@@ -1303,7 +1401,12 @@ class PipelineTests(unittest.TestCase):
                 print(window, len(records), len(captured), len(shape["tris"]), freed.sum(),
                       sum(np.prod(image.shape[:2]) for _, _, image in captured))
                 self.assertEqual(len(records), 1)
-                self.assertEqual(len(shape["tris"]), 2)
+                from r3d.cards.emit import QUAD_TRIANGLES
+
+                choice = records[0]["choice"]
+                self.assertGreater(choice["tiles"], 1)
+                self.assertEqual(len(shape["tris"]), choice["tiles"] * len(QUAD_TRIANGLES))
+                self.assertEqual(choice["cost"], len(shape["tris"]))
                 (pocket, _, _), = captured
                 np.testing.assert_allclose(pocket.box, [-extent, -extent, extent, extent])
                 inside = (np.abs(source.p[source.tri_v, :2]) <= extent).all(axis=(1, 2))

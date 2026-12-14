@@ -297,15 +297,16 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
 
 def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units=None):
     """Return pricing and placement functions. Units use full-source row indices."""
-    from r3d.cards.openings.capture import capture_opaque, texel_size
-    from r3d.cards.openings.emit import opening_mesh, opening_shape, rim_mesh
+    from r3d.cards.emit import SIDE_PERCENTILES
+    from r3d.cards.openings.capture import capture_opaque, picture_size, probe_pixels, texel_size
+    from r3d.cards.openings.emit import budget_scale, opening_mesh, opening_shape, rim_mesh
     from r3d.cards.openings.holes import wall_holes
     from itertools import groupby
     from r3d.cards.openings.choice import opening_candidates
     from r3d.cards.openings.ornaments import flattened, grow_assemblies, off_wall_parts, owned_parts
     from r3d.cards.openings.pockets import merge_pockets, pockets, prism_rows, unowned_rows, START_OFFSET
     from r3d.poses import focal_px
-    from r3d.cards.openings.street import nearest_opening_eye, street_eyes
+    from r3d.cards.openings.street import street_eyes
     from r3d.cards.openings.walls import wall_planes
     from r3d.mesh_source import camera_filter
     from r3d.objects.instances import Instance
@@ -373,8 +374,9 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
         eyes = local_eyes(centre) if local_eyes is not None else centre
 
     tick = 1 / (job.settings.position_scale or POSITION_SCALE)
-    price = opening_candidates(src, detected, query, eyes, job.settings.seed,
-                               focal_px(*size, camera.half_fov_short_tan), mode)
+    focal = focal_px(*size, camera.half_fov_short_tan)
+    budget = getattr(settings, "texture_bytes", None)
+    price = opening_candidates(src, detected, query, eyes, job.settings.seed, focal, mode, tick=tick, budget=budget)
 
     def place(choice):
         openings, choices = choice.kept, choice.prices
@@ -384,17 +386,16 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
         if not openings:
             return [{mesh_bundle.OPENINGS: records, "tris": ()}], None
 
-        captured, meshes, selections = [], [], []
-        for index, pocket in openings:
-            eye = nearest_opening_eye(pocket, eyes, query)
-            if eye is None:
-                eye = eyes[np.argmin(np.linalg.norm(eyes - pocket.centre, axis=1))]
+        captured = [p for _, p in openings]
+        pitches = [probe_pixels(p, eyes, focal)[0] for p in captured]
+        meshes, selections = [], []
+        for (index, pocket), pitch in zip(openings, pitches, strict=True):
             plane = pocket.hole.plane
-            probes = eyes[pocket.visible_eyes] if len(pocket.visible_eyes) else eyes
-            pocket = replace(pocket, nearest_eye=eye).behind_wall(probes, points[plane.tris].reshape(-1, 3), tick)
             corners, = pocket.loops
-            meshes.append(rim_mesh(pocket))
-            captured.append(pocket)
+            if choice.sizing:
+                meshes.extend(rim_mesh(pocket, picture_size(pocket.loops[0], pitch * choice.sizing[0])))
+            else:
+                meshes.append(rim_mesh(pocket))
             wall = pocket.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
             records[index][mesh_bundle.OPENING_RIM] = dict(polygons=[pocket.aperture.tolist()],
                                                            points=pocket.rim.points.tolist())
@@ -414,25 +415,39 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
         shape["wall_cuts"] = [(p, records[i][mesh_bundle.OPENING_RIM]) for i, p in openings]
 
         def capture():
+            scale, trials = choice.sizing or budget_scale(captured, pitches, budget)
             source = lit_source(job, scene, hide_cards=True, hidden_cards=hidden_cards, variant=reference_variant())
             captures = []
             for slot, (owned, pocket) in enumerate(zip(selections, captured, strict=True)):
                 index = openings[slot][0]
-                pitch = texel_size(pocket, size, camera.half_fov_short_tan, slot, choice=records[index]["choice"])
+                tiles = choices[index].cost // len(QUAD_TRIANGLES)
+                pitch = texel_size(pocket, size, camera.half_fov_short_tan, index, choice=records[index]["choice"],
+                                   eyes=eyes, scale=scale, tiles=tiles)
                 plane = pocket.hole.plane
                 near = min(0., pocket.card_depth, plane.depth(points[owned]).min()) - START_OFFSET * plane.unit
                 image = capture_opaque(plane, pocket.loops, (near, np.inf),
-                                       pitch, source, job, scene, triangles=source_rows[owned])
+                                       pitch, source, job, scene, triangles=source_rows[owned], tiled=tiles > 1)
                 captures.append(image)
             _, rgb = opening_shape(captured, captures, meshes, shape=shape, tonemap_white=scene.tonemap_white)
             shape["name"] += f".{job.asset_name}"
             shape["rule"]["match"] = None
             placement = Instance(int(src.tri_o[0]), np.eye(3), np.zeros(3), False, 0.)
             shape["copies"] = [(placement, (shape["positions"], rgb, shape["tris"], shape["materials"]))]
-            log(f"openings capture: {len(captured)} cards, {sum(image.shape[0] * image.shape[1] for image in captures)} texels")
+
+            def distribution(key):
+                ratios = [records[i]["choice"][key] for i in choice.indices]
+                ratios = [v for v in ratios if v is not None]
+                if not ratios:
+                    return {}
+                values = np.percentile(ratios, list(SIDE_PERCENTILES.values()))
+                return dict(zip(SIDE_PERCENTILES, values.tolist()))
+
+            texels = sum(image.shape[0] * image.shape[1] for image in captures)
             bytes_ = sum(len(texture_asset.pack_ltex(page)) for page in shape["pages"])
-            log(f"openings emit: {len(shape['pages'])} pages, {bytes_} bytes, "
-                f"{len(shape['tris'])} card triangles, {choice.owned.sum()} source triangles freed")
+            log(f"openings totals: {len(captured)} cards, {len(meshes)} tiles, {texels} texels, "
+                f"{len(shape['pages'])} pages, {bytes_} bytes, scale={scale}, {trials} packing trials, "
+                f"{len(shape['tris'])} card triangles, {choice.owned.sum()} source triangles freed, "
+                f"median-eye={distribution('pitch_ratio')}, nearest-eye={distribution('nearest_pitch_ratio')}")
 
         return [shape], capture
 
@@ -833,7 +848,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
                 counts[owner] = counts.get(owner, 0) + len(shape['tris'])
         for shape in opening_shapes:
             for record in mesh_bundle.opening_records(shape):
-                triangles = len(QUAD_TRIANGLES)
+                triangles = record["choice"]["cost"]
                 for owner in record.get("stand_in_objects", ()):
                     counts[owner] = counts.get(owner, 0) + triangles
         mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts.get(obj, 0))

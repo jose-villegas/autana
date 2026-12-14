@@ -68,11 +68,15 @@ class OpeningChoice:
     kept: list = field(compare=False)
     owned: np.ndarray = field(compare=False)
     prices: list = field(compare=False)
+    sizing: tuple[float, int] | None = field(compare=False, default=None)
 
 
-def opening_candidates(src, detected, source, eyes, seed, focal_px, choice):
+def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, tick=None, budget=None):
     """Trace once per candidate set and retain measured pieces across floor shares."""
-    from r3d.cards.openings.emit import rim_mesh
+    from r3d.cards.openings.capture import picture_size, probe_pixels
+    from r3d.cards.openings.emit import budget_scale, picture_tiles, rim_mesh
+    from r3d.cards.openings.street import nearest_opening_eye
+    from r3d.cards.pages import PAGE_CONTENT_SIDE
     from r3d.simplify import object_groups
 
     _, welded = weld_map(src.p.astype(np.float32), tolerance=None)
@@ -136,8 +140,27 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice):
                 pairs.append((piece(group, whole.tobytes()), rest))
             kept = replace(pocket, tris=np.intersect1d(pocket.tris, saved),
                            front=np.intersect1d(pocket.front, saved), visible_eyes=np.flatnonzero(mask))
+            if tick is not None and choice != "fit":
+                eye = nearest_opening_eye(kept, eyes, source)
+                if eye is None:
+                    eye = eyes[np.argmin(np.linalg.norm(eyes - kept.centre, axis=1))]
+                probes = eyes[mask] if mask.any() else eyes
+                wall = src.p[src.tri_v[kept.hole.plane.tris]].reshape(-1, 3)
+                kept = replace(kept, nearest_eye=eye).behind_wall(probes, wall, tick)
             offers.append((index, kept, saved, len(mesh[2]), shift, pairs))
-        return offers
+
+        sizing = None
+        if tick is not None and choice != "fit":
+            placed = [row[1] for row in offers]
+            pitches = [probe_pixels(p, eyes, focal_px)[0] for p in placed]
+            sizes = [picture_size(p.loops[0], pitch) for p, pitch in zip(placed, pitches, strict=True)]
+            # Only a split can change the price. Otherwise leave the budget to the settled capture.
+            if any(max(size) > PAGE_CONTENT_SIDE for size in sizes):
+                sizing = budget_scale(placed, pitches, budget)
+                for slot, (index, pocket, saved, cost, shift, pairs) in enumerate(offers):
+                    size = picture_size(pocket.loops[0], pitches[slot] * sizing[0])
+                    offers[slot] = index, pocket, saved, cost * len(picture_tiles(size)), shift, pairs
+        return offers, sizing
 
     return partial(chosen_cards, coverage, len(detected), len(src.tri_v), choice)
 
@@ -149,7 +172,8 @@ def chosen_cards(coverage, count, triangles, choice, share):
     while active:
         freed = np.zeros(triangles, dtype=bool)
         kept = []
-        for index, pocket, saved, cost, shift, pairs in coverage(active):
+        offers, sizing = coverage(active)
+        for index, pocket, saved, cost, shift, pairs in offers:
             floor = sum(floor_saving(whole, rest, share) for whole, rest in pairs)
             card = floor > cost and (choice == "card" or (choice == "auto" and shift <= PARALLAX_LIMIT))
             choices[index] = Choice(len(saved), floor, cost, shift, card)
@@ -162,5 +186,5 @@ def chosen_cards(coverage, count, triangles, choice, share):
                 log(f"openings pocket {index}: source saved {result.saved}, floor saved {result.floor_saved}, "
                     f"cost {result.cost}, parallax {result.parallax_px:g} px, {'kept' if result.card else 'dropped'}")
             log(f"openings floor saved: {sum(result.floor_saved for result in choices if result.card)}")
-            return OpeningChoice(tuple(index for index, _ in kept), kept, freed, choices)
+            return OpeningChoice(tuple(index for index, _ in kept), kept, freed, choices, sizing)
         active = tuple(index for index, _ in kept)
