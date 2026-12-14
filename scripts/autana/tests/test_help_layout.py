@@ -60,14 +60,10 @@ def help_screens():
 
 
 def listed_names(text):
-    """The command each entry line of a help screen names: `  name  brief`
-    in the bare listing, `  autana name ...` in a group's own help."""
-    names = set()
-    for line in text.splitlines():
-        if line.startswith("  ") and not line.startswith("   "):
-            words = line.split()
-            names.add(words[1] if words[0] == "autana" and len(words) > 1 else words[0])
-    return names
+    """The command each entry of a help screen names: its first word, on a
+    line one space in (deeper lines continue an entry)."""
+    return {line.split()[0] for line in text.splitlines()
+            if line.startswith(" ") and not line.startswith("  ")}
 
 
 class HelpLayoutTests(unittest.TestCase):
@@ -97,17 +93,16 @@ class HelpLayoutTests(unittest.TestCase):
                 renamed = autana.RENAMED_VERBS.get(name)
                 self.assertIn(renamed[0].split()[0] if renamed else name, listed)
 
-    def test_the_bare_help_gives_each_command_one_line(self):
-        bare = autana.help_text([])
+    def test_the_bare_help_gives_each_command_one_entry(self):
+        bare = " ".join(autana.help_text([]).split())
         for key, _, commands in autana.COMMAND_GROUPS:
             if key in autana.HIDDEN_GROUPS:
                 continue
             for command in commands:
+                synopsis, text = command.brief
                 with self.subTest(command=command.name):
-                    rows = [line for line in bare.splitlines()
-                            if line.split()[:1] == [command.name]]
-                    self.assertEqual(len(rows), 1, rows)
-                    self.assertTrue(rows[0].endswith(command.brief), rows[0])
+                    self.assertEqual(bare.count(f" {synopsis} {text}"), 1)
+                    self.assertTrue(synopsis.split()[0] == command.name, synopsis)
 
     def test_a_command_help_flag_prints_its_help_topic(self):
         for name in autana.COMMANDS:

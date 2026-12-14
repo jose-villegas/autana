@@ -1,11 +1,16 @@
-"""Help text laid out for an 80-column terminal: wrapped paragraphs and
-two-column rows whose text hangs under its own column."""
+"""Help text laid out for an 80-column terminal the way `adb help` lays
+out its own: lowercase `section:` titles, entries one space in, and each
+entry's text in a column, or under the entry when the entry is too wide."""
 
 import textwrap
 
 WIDTH = 80
-# The gap between a row's term and its text.
-GAP = 2
+INDENT = " "
+# The widest entry whose text still fits beside it, one space before
+# the text.
+COLUMN = 24
+# Where an entry's text starts when the entry is wider than COLUMN.
+BELOW = " " * 5
 
 
 def wrap(text, first, rest):
@@ -15,10 +20,21 @@ def wrap(text, first, rest):
                          break_on_hyphens=False, break_long_words=False)
 
 
-def rows(pairs, indent="  "):
-    """(term, text) pairs as two columns, the text wrapped under its own
-    column; the column is as wide as the widest term."""
-    column = max(len(term) for term, _ in pairs)
-    hang = " " * (len(indent) + column + GAP)
-    return [line for term, text in pairs
-            for line in wrap(text, f"{indent}{term:<{column}}{' ' * GAP}", hang)]
+def rows(pairs):
+    """(entry, text) pairs: the text beside its entry, wrapped under its own
+    column; past COLUMN, the entry on its own lines (wrapped under its
+    arguments) and the text below it."""
+    beside = " " * (len(INDENT) + COLUMN + 1)
+    lines = []
+    for entry, text in pairs:
+        if len(entry) <= COLUMN:
+            lines += wrap(text, f"{INDENT}{entry:<{COLUMN}} ", beside) if text else [INDENT + entry]
+            continue
+        lines += wrap(entry, INDENT, INDENT + " " * (len(entry.split()[0]) + 1))
+        lines += wrap(text, BELOW, BELOW)
+    return lines
+
+
+def section(title, pairs):
+    """A `title:` line, then its rows."""
+    return [f"{title}:", *rows(pairs)]
