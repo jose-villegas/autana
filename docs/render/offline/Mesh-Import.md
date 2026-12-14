@@ -298,6 +298,10 @@ chart. No `textures.toml` entry is needed.
 | Fit | A card copy match names the material and, for partial coverage, lists accepted source object names in `objects`. The importer and camera references both use this match. The full source still casts and bounces light. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
+For cards priced by floor savings, `settle_cards` starts at `FLOOR_SHARE` and allocates the remaining pieces.
+It reprices and reallocates at each new share. When a share repeats, it returns the first choice and allocation
+priced at that share.
+
 The CSV reports coverage, spill, IoU, accepted and rest object counts, and
 stored and drawn triangle costs per group. Generate it with
 `cards_report.py SCENE --object NAME --docs`.

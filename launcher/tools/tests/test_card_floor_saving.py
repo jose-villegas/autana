@@ -9,8 +9,9 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d.cards.floor_saving import floor_saving
-from r3d.objects.allocate import FLOOR_SHARE, MAX_FLOOR_SHARE, Piece, piece_count
+from r3d.cards.floor_saving import floor_saving, settle_cards
+from r3d.objects.allocate import (FLOOR_BUDGET_SHARE, FLOOR_SHARE, FLOOR_SHARES, MAX_FLOOR_SHARE,
+                                  Piece, SharedError, allocate, drawn_floor, piece_count)
 from test_r3d_detail import sphere
 
 PLATE_CELLS = 16
@@ -40,6 +41,49 @@ def split(positions, triangles, carded, copies=1):
 
 
 class FloorSavingTest(unittest.TestCase):
+    def test_card_breaking_even_at_the_settled_share_stays_in_geometry(self):
+        positions, triangles = sphere()
+        whole, rest = split(positions, triangles, positions[triangles].mean(axis=1)[:, 1] > 0.0)
+        target = FLOOR_SHARES[1]
+        cost = floor_saving(whole, rest, target)
+        self.assertGreater(cost, 0)
+        limit = math.ceil(drawn_floor(whole, target) / FLOOR_BUDGET_SHARE)
+        choices = []
+
+        def choose(share):
+            pays = floor_saving(whole, rest, share) > cost
+            choices.append((share, pays))
+            return pays
+
+        def budget(pays):
+            fixed = cost if pays else 0
+            return allocate([rest if pays else whole], limit, limit, fixed=(fixed, fixed))
+
+        pays, result = settle_cards(choose, budget)
+        self.assertEqual(choices, [(FLOOR_SHARE, True), (target, False)])
+        self.assertFalse(pays)
+        self.assertEqual(result.floor_share, target)
+        self.assertEqual(set(result.counts), {whole.name})
+
+    def test_unchanged_share_prices_once(self):
+        calls = []
+        result = SharedError(0.0, {})
+        self.assertEqual(settle_cards(calls.append, lambda choice: result), (None, result))
+        self.assertEqual(calls, [FLOOR_SHARE])
+
+    def test_repeated_share_keeps_its_first_choice_and_allocation(self):
+        shares = iter((MAX_FLOOR_SHARE, FLOOR_SHARE))
+        calls = []
+
+        def choose(share):
+            calls.append(share)
+            return len(calls)
+
+        choice, result = settle_cards(choose, lambda choice: SharedError(0.0, {}, next(shares)))
+        self.assertEqual(calls, [FLOOR_SHARE, MAX_FLOOR_SHARE])
+        self.assertEqual(choice, 1)
+        self.assertEqual(result.floor_share, MAX_FLOOR_SHARE)
+
     def test_a_card_over_flat_dense_geometry_frees_fewer_drawn_triangles_than_source_ones(self):
         positions, triangles = plate()
         carded = positions[triangles].mean(axis=1)[:, 0] < 0.5
