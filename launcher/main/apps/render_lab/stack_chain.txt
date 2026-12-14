@@ -45,6 +45,7 @@ indirect scene_water.c:water_split>job_run_steered scene_water.c:rebuild_surface
 indirect suite_partial_perf.c:start_gallop : render_lab_console
 
 indirect suite_framegen_perf.c:enter_path : scene_baked_path scene_capybara_sponza_path seek_run play_run
+indirect suite_ui_cost_perf.c:start_run : scene_capybara_sponza_path seek_run play_run
 indirect suite_herd_perf.c:test_a_sought_herd_holds_until_play : scene_herd_path scene_herd.c:seek_walk scene_herd.c:play_walk
 indirect suite_herd_perf.c:test_herd_fixed_animation_rates suite_herd_perf.c:turn_scene : scene_herd_path
 indirect suite_stress_perf.c:stress_camera : scene_stress_path
