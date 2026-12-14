@@ -92,19 +92,33 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('scene', type=Path)
     parser.add_argument('--object')
-    parser.add_argument('--docs', action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--docs', action='store_true')
+    modes.add_argument('--audit', type=Path, metavar='BUNDLE',
+                       help='audit an existing start or fit and write opening counts beside it')
     parser.add_argument('--table', nargs='?', const='-', metavar='OUTPUT')
     args = parser.parse_args(argv)
-    if not args.docs and args.table is None:
-        parser.error('specify --docs or --table')
+    if args.audit and args.table is not None:
+        parser.error('--audit cannot produce a CSV table')
+    if not args.docs and not args.audit and args.table is None:
+        parser.error('specify --docs, --audit or --table')
     path = args.scene
-    if args.docs:
+    if args.docs or args.audit:
         if not args.object:
-            parser.error('--docs requires --object')
+            parser.error('--docs and --audit require --object')
         scene = load_scene(args.scene)
         job = scene_mesh_renderer(scene, args.object)
         if job is None:
             parser.error('--object must name a mesh renderer')
+        if args.audit:
+            from r3d.cards.openings.report import report_opening_leaks
+
+            try:
+                report_opening_leaks(job, scene, args.audit)
+            except ValueError as error:
+                print(error, file=sys.stderr)
+                return 1
+            return 0
         name = f'{scene_id(args.scene)}-{job.object.name}'.replace('_', '-')
         path = REPO / 'docs/render/offline/data' / f'{name}-cards.csv'
         path.parent.mkdir(parents=True, exist_ok=True)

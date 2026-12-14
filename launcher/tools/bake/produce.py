@@ -135,7 +135,19 @@ def with_source(job, path):
     return moved
 
 
+def save_rejection(bake, cache, folder):
+    """Keep the rejected bundle and its evidence outside the temporary stage directory."""
+    from r3d.fit.copies import FAILED
+
+    parent = pathlib.Path(cache) / FAILED
+    parent.mkdir(parents=True, exist_ok=True)
+    evidence = pathlib.Path(tempfile.mkdtemp(prefix=bake.key + "-", dir=parent))
+    shutil.copytree(folder, evidence, dirs_exist_ok=True)
+    print(f"rejected {bake.kind} saved in {evidence}", flush=True)
+
+
 def produce_mesh(bake, cache, lock):
+    from r3d.cards.openings import REPORT_SUFFIX
     from r3d.mesh_bundle import start_file
     from r3d.mesh_import import write_baked
 
@@ -144,7 +156,12 @@ def produce_mesh(bake, cache, lock):
         job = with_source(job, export_file(job.settings, lock, cache))
     with tempfile.TemporaryDirectory() as work:
         start = start_file(job, work)
-        write_baked(job, bake.scene, work, job.asset_name)
+        try:
+            write_baked(job, bake.scene, work, job.asset_name)
+        except ValueError:
+            if start.with_suffix(REPORT_SUFFIX).is_file():
+                save_rejection(bake, cache, work)
+            raise
         return record(bake, start, cache)
 
 
@@ -349,11 +366,7 @@ def produce_fit(bake, cache, lock):
         except Exception:
             failed = pathlib.Path(work) / "fitted" / FAILED
             if failed.is_dir():
-                parent = pathlib.Path(cache) / FAILED
-                parent.mkdir(parents=True, exist_ok=True)
-                evidence = pathlib.Path(tempfile.mkdtemp(prefix=bake.key + "-", dir=parent))
-                shutil.copytree(failed, evidence, dirs_exist_ok=True)
-                print(f"rejected fit saved in {evidence}", flush=True)
+                save_rejection(bake, cache, failed)
             raise
         return record(bake, target, cache, on_gpu=True)
 
