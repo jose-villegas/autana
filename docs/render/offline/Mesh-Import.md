@@ -328,6 +328,10 @@ chart. No `textures.toml` entry is needed.
 | Unit match | `unit` lists pairs of source object name and zero-based unit index within that object. A material match lists accepted rows in `exclude_units` using the same pairs. Each source triangle belongs to at most one stand-in. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
+For floor savings, `settle_cards` starts at `FLOOR_SHARE`, reprices cards at each new share
+and reallocates only if the choice changes. If shares cycle, it returns the allocation
+that settled at the finest share and the card choice that produced it.
+
 The CSV reports coverage, spill, IoU, accepted and rest object counts, and
 stored and drawn triangle costs per group. Generate it with
 `cards_report.py SCENE --object NAME --docs`.
