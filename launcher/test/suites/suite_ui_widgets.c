@@ -1379,8 +1379,11 @@ test_an_element_appearing_mid_stream_dirties_only_itself(void) {
     gfx_reset_for_test();
 }
 
-/* A rect over two leaf columns, and a clip over its first. */
+/* Two rects over two leaf columns, one leaf row pair each, and a clip over
+ * the first one's first column; the second lies outside it. */
 static const mu_Rect CLIPPED_RECT = {276, 200, 40, 20};
+static const mu_Rect CLIPPED_RECT_BELOW = {276, 224, 40, 20};
+static const mu_Rect CLIPPED_BOTH = {276, 200, 40, 44};
 static const mu_Rect CLIPPED_CLIP = {276, 200, 20, 20};
 
 static void
@@ -1393,25 +1396,26 @@ expanded_clip_frame(bool clipped) {
             mu_set_clip(ui_context(), CLIPPED_CLIP);
         }
         mu_draw_rect(ui_context(), CLIPPED_RECT, ui_rgb(MENU_INK));
+        mu_draw_rect(ui_context(), CLIPPED_RECT_BELOW, ui_rgb(MENU_INK));
         mu_end_window(ui_context());
     }
     TEST_ASSERT_TRUE(ui_end(UI_NO_BACKGROUND));
 }
 
-/* A clip that appears or goes before an unchanged rect changes the rect's
- * pixels: the whole rect is dirty, not just the clip's own. */
+/* A clip that appears or goes before unchanged rects changes every one of
+ * them: both whole rects are dirty, not just the clip's own. */
 static void
-test_a_clip_appearing_before_an_unchanged_rect_dirties_the_rect(void) {
+test_a_clip_appearing_before_unchanged_rects_dirties_them(void) {
     TEST_ASSERT_TRUE(gfx_init());
     fixture();
     TEST_ASSERT_NOT_NULL(gfx_half_picture());
     expanded_clip_frame(false);
     gfx_present();
     expanded_clip_frame(true);
-    assert_dirt_is(CLIPPED_RECT);
+    assert_dirt_is(CLIPPED_BOTH);
     gfx_present();
     expanded_clip_frame(false);
-    assert_dirt_is(CLIPPED_RECT);
+    assert_dirt_is(CLIPPED_BOTH);
     gfx_present();
     gfx_reset_for_test();
 }
@@ -2044,7 +2048,7 @@ run_ui_widgets_suite(void) {
     RUN_TEST(test_ui_end_in_band_mode_is_replayed_over_each_band);
     RUN_TEST(test_changed_ui_over_a_held_expanded_picture_dirties_its_band);
     RUN_TEST(test_an_element_appearing_mid_stream_dirties_only_itself);
-    RUN_TEST(test_a_clip_appearing_before_an_unchanged_rect_dirties_the_rect);
+    RUN_TEST(test_a_clip_appearing_before_unchanged_rects_dirties_them);
     RUN_TEST(test_open_list_stays_on_top_during_held_and_idle_partial_frames);
     RUN_TEST(test_open_list_stays_on_top_during_held_and_idle_band_frames);
 #endif
