@@ -56,8 +56,9 @@ bool render_lab_budget_set_ms(int budget_ms);
 bool render_lab_framegen_on(void);
 bool render_lab_framegen_set_on(bool on);
 
-/* The tunable render_lab.textures: 1 draws a bake whose pack mesh has
- * textures with them (renderer_set_textured()), 0 plain. */
+/* The tunable render_lab.textures: 1 draws a bake scene's (scene_baked.h)
+ * bake with its pack mesh's textures (renderer_set_textured()), 0 plain.
+ * Capybara in Sponza draws its bake textured either way. */
 bool render_lab_textures_on(void);
 bool render_lab_textures_set_on(bool on);
 

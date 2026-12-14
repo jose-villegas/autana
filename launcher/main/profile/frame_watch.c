@@ -11,6 +11,7 @@
 
 #include "core/app_heap.h"
 #include "core/job.h"
+#include "core/memory.h"
 #include "core/timing.h"
 
 #if !CONFIG_HEAP_USE_HOOKS
@@ -50,7 +51,9 @@ static uint32_t pending_tail;
 static uint32_t pending_dropped;
 
 static TaskHandle_t frame_task;
-static frame_watch_t watch;
+/* In external RAM, taken once by the first start: the site table is large
+ * and only the frame task's drain reads it, never the heap hooks. */
+static frame_watch_t* watch;
 static vprintf_like_t forward_vprintf;
 
 void*
@@ -192,11 +195,15 @@ frame_watch_add_task(void* task) {
 
 void
 frame_watch_start(void) {
+    if (watch == NULL) {
+        watch = memory_alloc(sizeof *watch, MEMORY_PSRAM);
+        configASSERT(watch != NULL); /* taken at boot, with external RAM all free */
+    }
     frame_task = xTaskGetCurrentTaskHandle();
     add_task(frame_task);
     job_on_worker_started(frame_watch_add_task);
     if (forward_vprintf == NULL) {
-        frame_watch_reset(&watch);
+        frame_watch_reset(watch);
         forward_vprintf = esp_log_set_vprintf(watched_vprintf);
     }
     armed = true;
@@ -213,13 +220,13 @@ drain(void) {
         if (__atomic_load_n(&slot->sequence, __ATOMIC_ACQUIRE) != tail + 1) {
             break;
         }
-        frame_watch_note(&watch, (frame_watch_kind_t)slot->kind, slot->site);
+        frame_watch_note(watch, (frame_watch_kind_t)slot->kind, slot->site);
         tail++;
     }
     __atomic_store_n(&pending_tail, tail, __ATOMIC_RELEASE);
     const uint32_t overflowed = __atomic_exchange_n(&pending_dropped, 0, __ATOMIC_RELAXED);
-    if (watch.warmup_left == 0) {
-        watch.dropped += overflowed;
+    if (watch->warmup_left == 0) {
+        watch->dropped += overflowed;
     }
 }
 
@@ -247,38 +254,38 @@ frame_watch_presented(void) {
         return;
     }
     drain();
-    frame_watch_close_frame(&watch);
+    frame_watch_close_frame(watch);
     const int64_t now_us = timing_now_us();
     for (int i = 0; i < FRAME_WATCH_SITES; i++) {
-        if (frame_watch_take_due(&watch.sites[i], now_us)) {
-            warn(&watch.sites[i]);
+        if (frame_watch_take_due(&watch->sites[i], now_us)) {
+            warn(&watch->sites[i]);
         }
     }
 }
 
 void
 frame_watch_restart(void) {
-    frame_watch_settle(&watch);
+    frame_watch_settle(watch);
     drain();
 }
 
 int
 frame_watch_json(char* out, size_t out_size) {
-    return frame_watch_format_json(&watch, out, out_size);
+    return frame_watch_format_json(watch, out, out_size);
 }
 
 void
 frame_watch_test_begin(void) {
     frame_watch_start();
     drain();
-    frame_watch_reset(&watch);
+    frame_watch_reset(watch);
 }
 
 frame_watch_verdict_t
 frame_watch_test_end(void) {
     drain();
-    const frame_watch_verdict_t verdict = frame_watch_verdict(&watch);
-    frame_watch_settle(&watch);
+    const frame_watch_verdict_t verdict = frame_watch_verdict(watch);
+    frame_watch_settle(watch);
     return verdict;
 }
 

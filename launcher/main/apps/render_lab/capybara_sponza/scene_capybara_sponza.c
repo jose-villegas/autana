@@ -1,6 +1,6 @@
 /*
  * scene_capybara_sponza: two capybaras' run down Sponza's atrium. Sponza (its
- * fitted full bake) and the capybaras load as scenes, all drawn through
+ * fitted full bake, textured) and the capybaras load as scenes, all drawn through
  * Sponza's camera. Each runner idles between the first pair of columns at the
  * lion end, gallops down its own lane near the sunlit +z columns and comes to
  * rest between the last pair (a motion profile scaled by its size), its clip
@@ -239,7 +239,7 @@ apply_settings(void) {
 #endif
 }
 
-/* Sponza with its bake, its camera held still for the run to place. */
+/* Sponza with its bake drawn textured, its camera held still for the run to place. */
 static bool
 load_sponza(void) {
     const scene_baked_t* family = &baked_sponza;
@@ -247,7 +247,9 @@ load_sponza(void) {
     if (handle_is_none(sponza)) {
         return false;
     }
-    if (handle_is_none(scene_baked_find(sponza, family, failure, sizeof failure))) {
+    const entity_t bake = scene_baked_find(sponza, family, failure, sizeof failure);
+    /* A demo shows Sponza as it looks: textured, whatever render_lab.textures says. */
+    if (handle_is_none(bake) || !scene_baked_set_textured(bake, true, failure, sizeof failure)) {
         return false;
     }
     camera = entity_find(sponza, name_hash(family->camera));

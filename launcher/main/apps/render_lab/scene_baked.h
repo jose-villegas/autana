@@ -8,6 +8,7 @@
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "baked_families.h"
@@ -16,6 +17,11 @@
 /* `family`'s bake under `root`; ENTITY_NONE, with `failure` naming it, when
  * the scene lacks it. */
 entity_t scene_baked_find(entity_t root, const scene_baked_t* family, char* failure, size_t size);
+
+/* Draws `bake` with its pack mesh's textures when `on`, plain when not. False,
+ * logged, with `failure` (`size` bytes) naming the mesh for the panel, when
+ * renderer_set_textured() refuses. */
+bool scene_baked_set_textured(entity_t bake, bool on, char* failure, size_t size);
 
 /* The families render_lab shows. */
 extern const lab_scene_t scene_sponza;

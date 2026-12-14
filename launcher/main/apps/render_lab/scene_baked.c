@@ -41,26 +41,6 @@ static bool textured;
  * load; empty when it could. */
 static char failure[LAB_STATUS_LEN];
 
-/* The panel's text for a failure; the log is the caller's (a failed load is
- * scene.c's to log). */
-static void
-record_failure(const scene_failure_t* why) {
-    const char* what = why->what;
-    const bool missing = why->asset == ASSET_ERR_NOT_FOUND || why->asset == ASSET_ERR_NO_PACK;
-    const char* shown = "bad asset '%s'";
-    switch (why->status) {
-        case SCENE_ERR_MEMORY: shown = "no memory for '%s'"; break;
-        case SCENE_ERR_FULL: shown = "too many scenes for '%s'"; break;
-        case SCENE_ERR_ASSET: shown = missing ? "no asset '%s': flash it" : "bad asset '%s'"; break;
-        case SCENE_ERR_UNSUPPORTED: shown = "unsupported '%s'"; break;
-        case SCENE_ERR_UNKNOWN:
-        case SCENE_OK: shown = "no scene '%s'"; break;
-    }
-    if (snprintf(failure, sizeof failure, shown, what) < 0) {
-        failure[0] = '\0';
-    }
-}
-
 /* The camera the settings follow: the one the start named, else the family's. */
 static entity_t
 camera_entity(void) {
@@ -73,6 +53,20 @@ scene_baked_path(void) {
     return (lab_path_t){.scene = loaded, .entity = handle_is_none(loaded) ? ENTITY_NONE : camera_entity()};
 }
 
+bool
+scene_baked_set_textured(entity_t bake, bool on, char* failure, size_t size) {
+    scene_failure_t why;
+    if (renderer_set_textured(bake, on, &why)) {
+        return true;
+    }
+    ESP_LOGE(TAG, "textures for '%s' did not open (%d, asset %s)", why.what, (int)why.status,
+             asset_status_text(why.asset));
+    if (snprintf(failure, size, "no textures for '%s'", why.what) < 0) {
+        failure[0] = '\0';
+    }
+    return false;
+}
+
 /* Draws the bake with its textures when render_lab.textures turns on, plain when it turns off; a bake
  * without textures, or loaded with the setting off, is left as it loaded. */
 static void
@@ -82,12 +76,7 @@ apply_textures(void) {
         return;
     }
     textured = on;
-    scene_failure_t why;
-    if (!renderer_set_textured(bake, on, &why)) {
-        ESP_LOGE(TAG, "textures for '%s' did not open (%d, asset %s)", why.what, (int)why.status,
-                 asset_status_text(why.asset));
-        record_failure(&why);
-    }
+    (void)scene_baked_set_textured(bake, on, failure, sizeof failure);
 }
 
 static void
@@ -120,13 +109,8 @@ scene_baked_enter(const lab_scene_t* self) {
     draw_clear(RGB565BE(UI_BACKGROUND));
     failure[0] = '\0';
     shown_family = family;
-    scene_failure_t why = {.status = SCENE_ERR_FULL}; /* what scene_load() leaves when it returns no root */
-    loaded = scene_load(family->scene);
-    if (scene_state(loaded) != PENDING_READY) {
-        (void)scene_failure(loaded, &why);
-        record_failure(&why);
-        scene_release(loaded);
-        loaded = ENTITY_NONE;
+    loaded = lab_scene_load(TAG, failure, sizeof failure, family->scene, family->scene);
+    if (handle_is_none(loaded)) {
         return;
     }
     bake = scene_baked_find(loaded, family, failure, sizeof failure);
