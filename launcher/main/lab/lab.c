@@ -97,6 +97,7 @@ scene_title_alpha(const lab_t* lab) {
 static void
 enter_scene(lab_t* lab) {
     lab->state.scene_mark = app_arena_mark();
+    lab->state.hud_fresh = app_arena_take(sizeof(ui_fresh_t), _Alignof(ui_fresh_t));
     lab_current(lab)->enter(lab_current(lab));
     if (lab->hooks.scene_settle != NULL) {
         lab->hooks.scene_settle();
@@ -104,8 +105,9 @@ enter_scene(lab_t* lab) {
     lab->state.title_ms = SCENE_TITLE_MS;
 }
 
-/* Everything the scene took (its scene, the render context's scratch, its
- * clip list) goes back by rewinding the arena after its exit(). */
+/* Everything the scene took (the HUD's fresh list, its scene, the render
+ * context's scratch, its clip list) goes back by rewinding the arena after
+ * its exit(). */
 static void
 exit_scene(lab_t* lab) {
     if (lab->hooks.scene_leaving != NULL) {
@@ -219,23 +221,18 @@ hud_showing(const lab_t* lab) {
     return lab->show_hud && (BUILD_VARIANT_DEVELOPMENT_OR_HOST || lab->state.title_ms > 0);
 }
 
-/* Where this frame's compose rewrote the picture under the HUD. */
-static ui_fresh_t hud_fresh;
-
 /* The HUD over a picture composed into the framebuffer goes back over the
  * composed picture where it changes, so the scene composes only what changed;
  * over any other picture it paints over what is there. */
 static void
-end_hud(void) {
-    if (!scene_shell_backdrop_ready() || gfx_mode_current()->layout != GFX_LAYOUT_FULL_FB) {
+end_hud(ui_fresh_t* fresh) {
+    if (fresh == NULL || !scene_shell_backdrop_ready()) {
         ui_end(UI_NO_BACKGROUND);
         return;
     }
-    recti_t rects[RASTER_RECTS_MAX];
-    const int count = scene_shell_composed_rects(rects);
-    ui_fresh_clear(&hud_fresh);
-    ui_fresh_add_all(&hud_fresh, rects, count);
-    ui_end_over(scene_shell_backdrop, &hud_fresh);
+    ui_fresh_clear(fresh);
+    ui_fresh_add(fresh, scene_shell_composed_rows());
+    ui_end_over(scene_shell_backdrop, fresh);
     scene_shell_keep_picture();
 }
 
@@ -253,7 +250,7 @@ draw_hud(const lab_t* lab, const input_t* input) {
 #endif
     };
     lab_hud_screen_draw(&state);
-    end_hud();
+    end_hud(lab->state.hud_fresh);
 }
 
 /* Its lists are static: the menu draws on the main task alone, whose stack
@@ -357,11 +354,11 @@ lab_frame(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     }
     if (hud) {
         draw_hud(lab, input);
-    } else if (!lab->state.hud_shown) {
+    } else {
+        if (lab->state.hud_shown && scene_shell_backdrop_ready()) {
+            scene_shell_backdrop(GFX_SCREEN_RECT); /* the HUD just went: the picture goes back over it */
+        }
         scene_shell_keep_picture(); /* nothing paints over the picture */
-    } else if (scene_shell_backdrop_ready()) {
-        scene_shell_backdrop(GFX_SCREEN_RECT); /* the HUD just went: the picture goes back over it */
-        scene_shell_keep_picture();
     }
     lab->state.hud_shown = hud;
 }

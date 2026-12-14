@@ -24,6 +24,7 @@
 #include "input/input.h"
 #include "lab/lab_scene.h"
 #include "lab/lab_view.h"
+#include "ui/ui.h"
 
 /* The longest console word, its NUL included. */
 #define LAB_WORD_MAX 16
@@ -50,14 +51,15 @@ typedef struct {
 
 /* The lab's running state: its own, never set by the app. */
 typedef struct {
-    int scene;           /* index into scenes */
-    int requested;       /* a scene asked for, switched to at the next frame; -1 for none */
-    bool menu_open;      /* the BOOT menu shows in place of the scene */
-    size_t scene_mark;   /* the app arena's use before the scene was entered */
-    uint32_t title_ms;   /* how long the scene title still shows */
-    uint32_t layout_gen; /* ui_layout_generation() at the last frame */
-    bool hud_shown;      /* the last scene frame drew the HUD */
-    uint32_t fps_frames; /* frames in the fps window so far */
+    int scene;             /* index into scenes */
+    int requested;         /* a scene asked for, switched to at the next frame; -1 for none */
+    bool menu_open;        /* the BOOT menu shows in place of the scene */
+    size_t scene_mark;     /* the app arena's use before the scene was entered */
+    uint32_t title_ms;     /* how long the scene title still shows */
+    uint32_t layout_gen;   /* ui_layout_generation() at the last frame */
+    bool hud_shown;        /* the last scene frame drew the HUD */
+    ui_fresh_t* hud_fresh; /* where the compose rewrote the picture under the HUD; NULL: none taken */
+    uint32_t fps_frames;   /* frames in the fps window so far */
     uint32_t fps_window_ms;
     float fps;
 } lab_state_t;
