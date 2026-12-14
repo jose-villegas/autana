@@ -30,8 +30,8 @@ If `scene_render()` did not run (the first frame after activating), compose
 draws first. An app gets this overlap whenever a camera is active, with or
 without `update()`.
 
-A paused expanded picture keeps the overlap so each pass composes it again
-without rendering. With no camera active the loop is the plain one.
+A paused expanded picture keeps the overlap but composes and expands
+nothing: the panel keeps the picture it shows. With no camera active the loop is the plain one.
 
 Unpaused frames redraw the whole picture, including static scenes. A camera
 needs full-framebuffer layout; in band mode the scene draws into scratch

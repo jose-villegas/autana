@@ -4682,7 +4682,9 @@ static void
 test_paused_or_empty_expanded_scene_retains_its_picture(void) {
     expanded_picture();
     gfx_present();
-    for (int pause = 1; pause >= 0; pause--) {
+    /* Empty first: a paused pass before it would already have cleared the
+     * rows (test_a_paused_expanded_scene_marks_nothing covers that one). */
+    for (int pause = 0; pause <= 1; pause++) {
         scene_set_paused(pause != 0);
         if (!pause) {
             entity_t scene = loaded_root(0);
@@ -4692,12 +4694,14 @@ test_paused_or_empty_expanded_scene_retains_its_picture(void) {
         scene_shell_render(16);
         scene_shell_compose(16);
         TEST_ASSERT_TRUE(gfx_frame_expanded());
+        TEST_ASSERT_FALSE(gfx_region_dirty(0, 0, GFX_WIDTH, GFX_HEIGHT)); /* nothing composed, nothing to send */
         for (int y = 0; y < GFX_HEIGHT; y++) {
             gfx_read_panel_row(y, fx.pixels + (size_t)y * GFX_WIDTH);
         }
         TEST_ASSERT_EQUAL_INT(0, memcmp(fx.held, fx.pixels, GFX_FRAMEBUFFER_BYTES));
         gfx_present();
     }
+    scene_set_paused(false);
     const scene_target_t full = {gfx_framebuffer(), GFX_WIDTH, GFX_HEIGHT, NULL, NULL};
     TEST_ASSERT_FALSE(scene_compose(16, 0, &full));
     const scene_target_t half = {full.pixels, GFX_WIDTH, GFX_HEIGHT, gfx_half_picture(), NULL};
