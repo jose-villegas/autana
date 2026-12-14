@@ -322,7 +322,7 @@ test_a_double_tap_at_the_end_plays_the_path_again(void) {
     TEST_ASSERT_EQUAL_UINT32(0, probe.seek_ms);
     TEST_ASSERT_EQUAL_INT(1, probe.plays);
     TEST_ASSERT_FALSE(lab_path_ended(&probe_lab));
-    TEST_ASSERT_FALSE(lab_path_orbiting(&probe_lab));
+    TEST_ASSERT_FALSE(probe_lab.state.off_track);
     idle(FRAME_MS);
     expect_at(track_at(probe.path_ms), "the path places its camera again");
 }
@@ -332,7 +332,7 @@ test_a_drag_mid_play_orbits_the_moving_target_at_its_distance(void) {
     fixture();
     idle(FRAME_MS);
     drag_right();
-    TEST_ASSERT_TRUE_MESSAGE(lab_path_orbiting(&probe_lab), "the drag took the camera off the track");
+    TEST_ASSERT_TRUE_MESSAGE(probe_lab.state.off_track, "the drag took the camera off the track");
     const float distance = distance_to_target();
     const vec3f_t target = probe.orbit.target;
     lift(CENTRE_X + (DRAG_FRAMES * DRAG_PX));
@@ -351,7 +351,7 @@ test_a_double_tap_mid_play_puts_the_camera_back_on_the_track(void) {
     drag_right();
     lift(CENTRE_X + (DRAG_FRAMES * DRAG_PX));
     double_tap();
-    TEST_ASSERT_FALSE(lab_path_orbiting(&probe_lab));
+    TEST_ASSERT_FALSE(probe_lab.state.off_track);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, probe.seeks, "it plays on from where it was");
     expect_at(track_at(probe.path_ms), "back on the track at the path's time");
     idle(FRAME_MS);
@@ -380,7 +380,7 @@ test_a_path_held_at_its_end_keeps_its_camera(void) {
     idle(2 * FRAME_MS);
     TEST_ASSERT_FALSE(lab_path_ended(&probe_lab));
     drag_right();
-    TEST_ASSERT_FALSE(lab_path_orbiting(&probe_lab));
+    TEST_ASSERT_FALSE(probe_lab.state.off_track);
     expect_at(track_at(PATH_MS - FRAME_MS), "the held path still holds the camera");
 }
 

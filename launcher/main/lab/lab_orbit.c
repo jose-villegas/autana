@@ -9,36 +9,17 @@
 #include "scene/camera/camera.h"
 #include "scene/transform/transform.h"
 
-/* How far the eye may stand from `focus` along `direction` (unit) and stay
- * `margin` inside `room`; 0 when the focus is not that far inside. */
-static float
-room_reach(const box3f_t* room, float margin, vec3f_t focus, vec3f_t direction) {
-    const float from[] = {focus.x, focus.y, focus.z}, along[] = {direction.x, direction.y, direction.z};
-    const float lo[] = {room->lo.x + margin, room->lo.y + margin, room->lo.z + margin};
-    const float hi[] = {room->hi.x - margin, room->hi.y - margin, room->hi.z - margin};
-    float reach = INFINITY;
-    for (unsigned k = 0; k < sizeof from / sizeof from[0]; k++) {
-        if (from[k] < lo[k] || from[k] > hi[k]) {
-            return 0.0F;
-        }
-        if (along[k] != 0.0F) {
-            reach = fminf(reach, ((along[k] > 0.0F ? hi[k] : lo[k]) - from[k]) / along[k]);
-        }
-    }
-    return reach;
-}
-
-/* Brings the eye in to the room's walls when it would stand past them. */
+/* Brings the eye in to the room's walls, less its margin, when it would
+ * stand past them. */
 static void
 keep_in_room(lab_orbit_t* orbit) {
     orbit_motion_t* m = &orbit->motion;
     if (orbit->room == NULL) {
         return;
     }
-    const vec3f_t eye = orbit_motion_pose(m).position;
     const float distance = expf(m->at.log_dist);
-    const float reach =
-        room_reach(orbit->room, orbit->room_margin, m->target, vec3f_scale(vec3f_sub(eye, m->target), 1.0F / distance));
+    const vec3f_t toward = vec3f_scale(vec3f_sub(orbit_motion_pose(m).position, m->target), 1.0F / distance);
+    const float reach = box3f_ray_exit(box3f_grow(*orbit->room, -orbit->room_margin), m->target, toward);
     if (reach > 0.0F && distance > reach) {
         m->at.log_dist = logf(reach);
         m->velocity.log_dist = fminf(m->velocity.log_dist, 0.0F);
@@ -110,11 +91,15 @@ lab_orbit_follow(lab_orbit_t* orbit, vec3f_t focus) {
     orbit->motion.target = focus;
 }
 
-bool
+lab_orbit_step_t
 lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const input_t* input, gesture_edge_t home_edge, int turn_ms) {
     const viewport_t panel = {GFX_WIDTH, GFX_HEIGHT, display_quarter_now()};
     orbit_motion_input_t steering = orbit_motion_touch_step(&orbit->touch, input, dt_ms, panel, home_edge);
-    const bool double_tap = steering.reset;
+    const lab_orbit_step_t step = {
+        .double_tap = steering.reset,
+        .steered =
+            steering.held && (steering.yaw_turn != 0.0F || steering.pitch_turn != 0.0F || steering.zoom_turn != 0.0F),
+    };
     steering.reset = steering.reset && orbit->tap_home;
     orbit_motion_update(&orbit->motion, &steering, (float)dt_ms / (float)MATH_MS_PER_S);
     if (turn_ms > 0) {
@@ -122,7 +107,7 @@ lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const input_t* input, gestur
     }
     keep_in_room(orbit);
     place_camera(orbit);
-    return double_tap;
+    return step;
 }
 
 void

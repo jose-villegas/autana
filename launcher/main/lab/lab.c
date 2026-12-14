@@ -457,11 +457,6 @@ lab_path_ended(const lab_t* lab) {
     return orbited_path(lab).ended;
 }
 
-bool
-lab_path_orbiting(const lab_t* lab) {
-    return lab->state.off_track;
-}
-
 /* The finger on a path with an orbit. On the track the orbit is taken from
  * the path's camera each frame; a drag that moves it takes the camera off,
  * to follow the target as the path plays on, as it does once the path has
@@ -487,16 +482,15 @@ steer_path_orbit(lab_t* lab, uint32_t dt_ms, const input_t* input) {
         s->off_track = path.ended;
     }
     lab_orbit_follow(orbit, path.orbit->target);
-    const orbit_motion_state_t taken = orbit->motion.at;
-    const bool double_tap = lab_orbit_steer(orbit, dt_ms, input, shell_home_edge(), 0);
-    s->off_track = s->off_track || memcmp(&taken, &orbit->motion.at, sizeof taken) != 0;
-    if (double_tap) {
+    const lab_orbit_step_t step = lab_orbit_steer(orbit, dt_ms, input, shell_home_edge(), 0);
+    s->off_track = s->off_track || step.steered;
+    if (step.double_tap) {
         s->off_track = false;
     }
     if (!s->off_track) {
         transform_set_local(camera, track); /* the path's own camera, not the orbit's copy of it */
     }
-    return double_tap && path.ended ? path : (orbited_path_t){0};
+    return step.double_tap && path.ended ? path : (orbited_path_t){0};
 }
 
 /* The scene's own steer() and update(), overlapped with the send of the

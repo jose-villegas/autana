@@ -270,6 +270,19 @@ apply_settings(void) {
 #endif
 }
 
+/* The bake's box in the camera's parent's space, where the orbit turns. */
+static box3f_t
+room_of(entity_t bake) {
+    const mat4f_t model = transform_world_matrix(bake);
+    const box3f_t world = r3d_lit_mesh_world_bounds(renderer_mesh(bake), &model);
+    const transformf_t parent = transform_world(entity_parent(camera));
+    box3f_t room = box3f_empty();
+    for (int k = 0; k < BOX3_CORNERS; k++) {
+        room = box3f_extend(room, transformf_inverse_point(&parent, box3f_corner(world, k)));
+    }
+    return room;
+}
+
 /* Sponza with its bake drawn textured, its camera held still for the run to place. */
 static bool
 load_sponza(void) {
@@ -283,14 +296,12 @@ load_sponza(void) {
     if (handle_is_none(bake) || !scene_baked_set_textured(bake, true, failure, sizeof failure)) {
         return false;
     }
-    /* Sponza's root is the camera's parent, at the world's origin, as the run places everything. */
-    const mat4f_t model = transform_world_matrix(bake);
-    run_orbit.room = r3d_lit_mesh_world_bounds(renderer_mesh(bake), &model);
     camera = entity_find(sponza, name_hash(family->camera));
     if (handle_is_none(camera)) {
         fail("no Sponza camera");
         return false;
     }
+    run_orbit.room = room_of(bake);
     /* Posed once now, and paused: its flight no longer moves it. */
     director_seek(camera, 0);
     director_pause(camera);

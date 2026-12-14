@@ -43,7 +43,7 @@ typedef struct {
     bool held;
     /* Optional, for a seek path that plays once: what a drag turns the camera
      * about, off the track, while it plays and once it has ended
-     * (lab_path_orbiting()); NULL, the finger leaves the camera to the path. */
+     * (lab_state_t.off_track); NULL, the finger leaves the camera to the path. */
     const lab_path_orbit_t* orbit;
 } lab_path_t;
 

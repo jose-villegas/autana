@@ -1,8 +1,10 @@
-/* Device suite: the capybara-in-Sponza demo once its run has ended. The
- * held picture settles (render/settle refines its quiet tiles); a drag turns
- * the camera and nothing settles while it moves; let go, the camera comes to
- * rest and the picture settles again; a double tap runs the demo again from
- * its start. */
+/* Device suite: the finger on the capybara-in-Sponza demo. Mid-run a drag
+ * takes the camera off the track and a double tap puts it back, and the
+ * demo still settles at its end. Once its run has ended the held picture
+ * settles (render/settle refines its quiet tiles); a drag turns the camera
+ * and nothing settles while it moves; let go, the camera comes to rest and
+ * the picture settles again; a double tap runs the demo again from its
+ * start. */
 #include "suites.h"
 
 #ifdef DEVICE_BUILD
@@ -14,6 +16,7 @@
 #include "apps/render_lab/render_lab.h"
 #include "core/tune.h"
 #include "gfx/gfx.h"
+#include "input/mapping/orbit_motion_touch.h"
 #include "lab/test/lab_test.h"
 #include "render/context/render_context.h"
 #include "scene/camera/camera.h"
@@ -104,6 +107,36 @@ expect_eye(vec3f_t expected) {
     TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, expected.z, at.z);
 }
 
+/* Lands at the centre and drags right DRAG_PX a frame for DRAG_FRAMES, then lets go. */
+static __attribute__((noinline)) void
+drag(void) {
+    finger_frame(true, true, false, CENTRE_X);
+    for (int i = 1; i <= DRAG_FRAMES; i++) {
+        finger_frame(false, true, false, CENTRE_X + (i * DRAG_PX));
+    }
+    finger_frame(false, false, true, CENTRE_X + (DRAG_FRAMES * DRAG_PX));
+}
+
+static void
+test_a_drag_mid_run_leaves_the_track_until_a_double_tap(void) {
+    lab_test_enter(&saved, &render_lab, scene_capybara_sponza.key);
+    suite_set_test_cleanup(release_fixture);
+    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, partial_redraw), 1));
+    idle(LAB_TEST_FRAME_MS);
+    drag();
+    TEST_ASSERT_TRUE_MESSAGE(render_lab.state.off_track, "the drag took the camera off the track");
+    idle(ORBIT_MOTION_TOUCH_DOUBLE_TAP_MS + LAB_TEST_FRAME_MS);
+    TEST_ASSERT_TRUE_MESSAGE(render_lab.state.off_track, "it orbits on as the run plays");
+    tap();
+    tap();
+    TEST_ASSERT_FALSE_MESSAGE(render_lab.state.off_track, "a double tap puts it back on the track");
+    TEST_ASSERT_FALSE_MESSAGE(lab_path_ended(&render_lab), "mid-run it does not replay");
+    play_to_the_end();
+    idle(2 * LAB_TEST_FRAME_MS);
+    TEST_ASSERT_TRUE_MESSAGE(lab_path_ended(&render_lab), "the run has ended");
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, idle_settling(REST_MS), "the ended demo settles");
+}
+
 static void
 test_the_ended_demo_orbits_settles_and_replays(void) {
     lab_test_enter(&saved, &render_lab, scene_capybara_sponza.key);
@@ -137,6 +170,7 @@ test_the_ended_demo_orbits_settles_and_replays(void) {
 
 void
 run_demo_end_device_suite(void) {
+    RUN_TEST(test_a_drag_mid_run_leaves_the_track_until_a_double_tap);
     RUN_TEST(test_the_ended_demo_orbits_settles_and_replays);
 }
 

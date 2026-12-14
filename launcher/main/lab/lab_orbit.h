@@ -44,8 +44,9 @@ typedef struct {
     orbit_motion_touch_t touch;
     entity_t camera;
     bool tap_home; /* a double tap springs it home: fitted, not taken */
-    /* Borrowed, NULL for none: the box the eye keeps within, `room_margin`
-     * inside its walls. */
+    /* NULL for none: the box the eye keeps within, `room_margin` inside its
+     * walls; borrowed from the caller of lab_orbit_take(), which keeps it
+     * while it steers. */
     const box3f_t* room;
     float room_margin;
 } lab_orbit_t;
@@ -59,10 +60,11 @@ bool lab_orbit_fit(lab_orbit_t* orbit, entity_t camera, spheref_t subject, const
 
 /* Takes `camera` over where it stands, circling `focus` (in the camera's
  * parent's space) at its distance, zoom in multiples of that; it keeps its
- * pose until steered, and the finger's gesture goes on through it. With a
- * `room` (borrowed, same space; NULL for none) the eye keeps the near
- * clearance inside its walls, which bound it in place of zoom_out. False
- * when the camera has no lens or stands on the focus. */
+ * pose until steered. The finger's gesture goes on through it: the caller
+ * owns the touch, at rest when the orbit is zeroed. With a `room` (borrowed,
+ * same space; NULL for none) the eye keeps the near clearance inside its
+ * walls, which bound it in place of zoom_out. False when the camera has no
+ * lens or stands on the focus. */
 bool lab_orbit_take(lab_orbit_t* orbit, entity_t camera, vec3f_t focus, const lab_orbit_reach_t* reach,
                     const box3f_t* room);
 
@@ -70,11 +72,18 @@ bool lab_orbit_take(lab_orbit_t* orbit, entity_t camera, vec3f_t focus, const la
  * distance about it from the next steer on. */
 void lab_orbit_follow(lab_orbit_t* orbit, vec3f_t focus);
 
+/* What a steer saw of the finger: a double tap, which springs a fitted
+ * orbit home and leaves a taken one be, or a drag or zoom that moved it. */
+typedef struct {
+    bool double_tap;
+    bool steered;
+} lab_orbit_step_t;
+
 /* The finger's turn this frame, with `home_edge` (shell_home_edge()) left to
  * the home swipe; then, when `turn_ms` is above 0, a full turn about the
- * subject every `turn_ms`. Places the camera. True when a double tap landed
- * this frame, which springs a fitted orbit home and leaves a taken one be. */
-bool lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const input_t* input, gesture_edge_t home_edge, int turn_ms);
+ * subject every `turn_ms`. Places the camera. */
+lab_orbit_step_t lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const input_t* input, gesture_edge_t home_edge,
+                                 int turn_ms);
 
 /* Holds the orbit still at `yaw` and the home pitch, at the zoom-in limit when
  * `closest`, else at the home distance; places the camera. */
