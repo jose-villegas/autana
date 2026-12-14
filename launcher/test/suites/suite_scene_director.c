@@ -28,6 +28,9 @@
 #include "testkit/cleanup.h"
 
 #include "../scene_examples/director.c"
+#if !defined(DEVICE_BUILD)
+#include "../../tools/render/edit/director_edit.h"
+#endif
 
 enum {
     ROLE_COUNT = 2,
@@ -649,6 +652,159 @@ test_seek_matches_play_at_the_same_millisecond(void) {
         release_fixture();
     }
 }
+
+#if !defined(DEVICE_BUILD)
+/* The clip as an editor builds it (scene_edit.py trck): the pack's own entry, copied into memory the test
+ * owns with `spare` bytes after it, so a test may move keys or point a track at more of them. */
+static uint8_t*
+clip_copy(const asset_pack_t* pack, size_t spare, asset_view_t* entry) {
+    asset_view_t packed;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_find(pack, CLIP, ANIM_TRACKS_ASSET, &packed));
+    uint8_t* copy = suite_test_calloc(1, packed.size + spare);
+    TEST_ASSERT_NOT_NULL(copy);
+    memcpy(copy, packed.data, packed.size);
+    *entry = (asset_view_t){copy, (uint32_t)(packed.size + spare)};
+    return copy;
+}
+
+/* An edit that keeps every key count: red's second position key moved, the second block's blend lengthened. */
+static void
+edit_keys(uint8_t* clip) {
+    const float moved[] = {5.0F, 1.0F, -2.0F};
+    const float blend = SECOND_BLEND - THIRD_BLEND;
+    test_pack_put_floats(clip + SUBJECT_VALUES + sizeof moved, moved, sizeof moved / sizeof *moved);
+    test_pack_put_floats(clip + BLOCK_BLENDS + sizeof blend, &blend, 1);
+}
+
+/* What a director keeps of an editor's tracks, aligned as director_set_tracks asks. */
+static uint8_t edit_storage[ARENA_BYTES] __attribute__((aligned(16)));
+
+/* `entry` on the director of `root`, in storage of the size it asks for and refused in one byte less. */
+static void
+set_tracks(entity_t root, asset_view_t entry) {
+    const entity_t owner = director_owner(root);
+    scene_failure_t why;
+    const size_t bytes = director_tracks_bytes(owner, entry, &why);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(SCENE_OK, why.status, why.what);
+    TEST_ASSERT_TRUE(bytes > 0 && bytes <= sizeof edit_storage);
+    TEST_ASSERT_FALSE(director_set_tracks(owner, entry, edit_storage, bytes - 1, &why));
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_MEMORY, why.status);
+    TEST_ASSERT_TRUE_MESSAGE(director_set_tracks(owner, entry, edit_storage, bytes, &why), why.what);
+}
+
+static void
+test_set_tracks_plays_as_a_pack_built_with_them(void) {
+    rng_t random;
+    rng_seed(&random, RANDOM_SEED);
+    for (size_t mode = 0; mode < sizeof DIRECTOR_WRAPS / sizeof *DIRECTOR_WRAPS; mode++) {
+        test_pack_t writer;
+        weighted_fixture(&writer, DIRECTOR_WRAPS[mode], true);
+        asset_pack_t pack;
+        open_pack(&writer, &pack);
+        const entity_t edited = load(&pack);
+        asset_view_t entry;
+        edit_keys(clip_copy(&pack, 0, &entry));
+        director_seek(director_owner(edited), SECOND_START);
+        set_tracks(edited, entry);
+        TEST_ASSERT_EQUAL_UINT32(SECOND_START, director_time_ms(director_owner(edited)));
+        asset_view_t packed;
+        TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_find(&pack, CLIP, ANIM_TRACKS_ASSET, &packed));
+        edit_keys((uint8_t*)packed.data); /* the pack now holds the edited clip */
+        const entity_t built = load(&pack);
+        for (int i = 0; i < SAMPLES; i++) {
+            const uint32_t target = (uint32_t)rng_below(&random, DURATION + FIRST_START);
+            director_seek(director_owner(edited), target);
+            director_seek(director_owner(built), target);
+            char message[48];
+            (void)snprintf(message, sizeof message, "set tracks at %lu ms", (unsigned long)target);
+            assert_director_pose(columns(edited), columns(built), true, message);
+        }
+        const entity_t played = load(&pack);
+        set_tracks(played, entry);
+        director_play(director_owner(played));
+        uint32_t elapsed = 0;
+        for (int i = 0; i < SAMPLES; i++) {
+            const uint32_t target = elapsed + (uint32_t)rng_below(&random, DURATION / SAMPLES) + 1;
+            play_until(columns(played), &random, elapsed, target, 0.0F);
+            elapsed = target;
+            director_seek(director_owner(built), target);
+            assert_director_pose(columns(played), columns(built), columns(played)->animators[SUBJECT].posed,
+                                 "set tracks played");
+        }
+        release_fixture();
+    }
+}
+
+static void
+test_set_tracks_takes_more_block_keys(void) {
+    enum { MORE_BLOCKS = BLOCK_KEYS + 1, LAST_START = 900 };
+
+    test_pack_t writer;
+    weighted_fixture(&writer, ANIM_CLAMP, true);
+    asset_pack_t pack;
+    open_pack(&writer, &pack);
+    const entity_t root = load(&pack);
+    asset_view_t packed, entry;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_find(&pack, CLIP, ANIM_TRACKS_ASSET, &packed));
+    const size_t added = MORE_BLOCKS * (2 + ANIM_NAME_WIDTH) * sizeof(float);
+    uint8_t* clip = clip_copy(&pack, added, &entry);
+    const uint32_t times = packed.size, names = times + MORE_BLOCKS * sizeof(float);
+    const uint32_t blends = names + MORE_BLOCKS * ANIM_NAME_WIDTH * sizeof(float);
+    const char* const clips[] = {"idle", "walk", "gallop", "idle"};
+    const float starts[] = {(float)FIRST_START / MATH_MS_PER_S, (float)SECOND_START / MATH_MS_PER_S,
+                            (float)THIRD_START / MATH_MS_PER_S, (float)LAST_START / MATH_MS_PER_S};
+    const float lengths[] = {0, SECOND_BLEND, THIRD_BLEND, 0};
+    float encoded[MORE_BLOCKS * ANIM_NAME_WIDTH];
+    for (int i = 0; i < MORE_BLOCKS; i++) {
+        anim_name_encode(name_hash(clips[i]), encoded + i * ANIM_NAME_WIDTH);
+    }
+    test_pack_put_floats(clip + times, starts, MORE_BLOCKS);
+    test_pack_put_floats(clip + names, encoded, MORE_BLOCKS * ANIM_NAME_WIDTH);
+    test_pack_put_floats(clip + blends, lengths, MORE_BLOCKS);
+    const test_track_t rows[] = {
+        {"red", "clip", ANIM_COMPONENT_ANIMATOR, ANIM_VALUE_NAME, times, names, MORE_BLOCKS, ANIM_STEP},
+        {"red", "blend_ms", ANIM_COMPONENT_ANIMATOR, ANIM_VALUE_FLOAT, times, blends, MORE_BLOCKS, ANIM_STEP},
+    };
+    test_track_row(clip, TRACKS, &rows[0]);
+    test_track_row(clip, TRACKS + 2, &rows[1]);
+    scene_failure_t why;
+    TEST_ASSERT_TRUE(director_tracks_bytes(director_owner(root), entry, &why)
+                     > director_tracks_bytes(director_owner(root), packed, &why));
+    set_tracks(root, entry);
+    const scene_animator_t* animator = &columns(root)->animators[SUBJECT];
+    director_seek(director_owner(root), THIRD_START + THIRD_BLEND);
+    TEST_ASSERT_EQUAL_INT(2, animator->layer.current.clip);
+    director_seek(director_owner(root), LAST_START + 1);
+    TEST_ASSERT_EQUAL_INT(0, animator->layer.current.clip);
+}
+
+static void
+test_set_tracks_refuses_another_shape(void) {
+    test_pack_t writer;
+    weighted_fixture(&writer, ANIM_CLAMP, true);
+    asset_pack_t pack;
+    open_pack(&writer, &pack);
+    const entity_t root = load(&pack), fresh = load(&pack);
+    asset_view_t entry;
+    uint8_t* clip = clip_copy(&pack, 0, &entry);
+    test_pack_put16(clip + ANIM_TRACKS_AT_COUNT, 1);
+    scene_failure_t why;
+    TEST_ASSERT_TRUE(director_tracks_bytes(director_owner(root), entry, &why) == 0);
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_ASSET, why.status);
+    TEST_ASSERT_FALSE(director_set_tracks(director_owner(root), entry, edit_storage, sizeof edit_storage, &why));
+    clip_copy(&pack, 0, &entry);
+    const test_track_t moved = {"red", "near_z",   ANIM_COMPONENT_CAMERA, ANIM_VALUE_FLOAT, TIMES, NEAR_VALUES,
+                                KEYS,  ANIM_LINEAR};
+    test_track_row((uint8_t*)entry.data, 1, &moved);
+    TEST_ASSERT_FALSE(director_set_tracks(director_owner(root), entry, edit_storage, sizeof edit_storage, &why));
+    TEST_ASSERT_EQUAL_STRING("red:CAMR.near_z", why.what);
+    TEST_ASSERT_FALSE(director_set_tracks(root, entry, edit_storage, sizeof edit_storage, &why));
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_UNKNOWN, why.status);
+    director_seek(director_owner(root), SECOND_START + 1);
+    director_seek(director_owner(fresh), SECOND_START + 1);
+    assert_director_pose(columns(root), columns(fresh), true, "refused tracks leave the clip's");
+}
+#endif
 
 static void
 test_seek_matches_play_for_camera_and_manual_animator(void) {
@@ -3939,6 +4095,11 @@ suite_scene_director(void) {
     RUN_TEST(test_rejected_non_animator_row_names_the_binding);
     RUN_TEST(test_director_validates_rounded_block_times);
     RUN_TEST(test_seek_matches_play_at_the_same_millisecond);
+#if !defined(DEVICE_BUILD)
+    RUN_TEST(test_set_tracks_plays_as_a_pack_built_with_them);
+    RUN_TEST(test_set_tracks_takes_more_block_keys);
+    RUN_TEST(test_set_tracks_refuses_another_shape);
+#endif
     RUN_TEST(test_constraint_source_curves_match_play_and_seek);
     RUN_TEST(test_clamped_constraint_keeps_end_sample);
     RUN_TEST(test_position_constraint_camera_cut_on_loop_wrap);

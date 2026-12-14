@@ -255,21 +255,6 @@ director_bind_block(scene_t* scene, scene_director_t* director, scene_row_t enti
     *times_ms += binding->curve.count;
 }
 
-static scene_director_t*
-director_find(entity_t entity, scene_t** owner) {
-    scene_row_t row;
-    scene_t* scene = scene_entity_row(entity, &row);
-    if (scene != NULL) {
-        for (int d = 0; d < scene->asset.director_count; d++) {
-            if (scene->asset.directors[d].entity == row) {
-                *owner = scene;
-                return &scene->directors[d];
-            }
-        }
-    }
-    return NULL;
-}
-
 static void
 director_camera_cut(scene_t* scene, const scene_director_t* director) {
     const anim_bound_t* fields = scene->director_fields + director->field_first;
@@ -384,7 +369,7 @@ scene_director_bind(scene_t* scene) {
 void
 director_play(entity_t entity) {
     scene_t* scene;
-    scene_director_t* director = director_find(entity, &scene);
+    scene_director_t* director = scene_director_find(entity, &scene);
     if (director != NULL) {
         director->clock.paused = false;
     }
@@ -393,7 +378,7 @@ director_play(entity_t entity) {
 void
 director_pause(entity_t entity) {
     scene_t* scene;
-    scene_director_t* director = director_find(entity, &scene);
+    scene_director_t* director = scene_director_find(entity, &scene);
     if (director != NULL) {
         director->clock.paused = true;
     }
@@ -402,14 +387,14 @@ director_pause(entity_t entity) {
 bool
 director_playing(entity_t entity) {
     scene_t* scene;
-    const scene_director_t* director = director_find(entity, &scene);
+    const scene_director_t* director = scene_director_find(entity, &scene);
     return director != NULL && !director->clock.paused;
 }
 
 void
 director_seek(entity_t entity, uint32_t t_ms) {
     scene_t* scene;
-    scene_director_t* director = director_find(entity, &scene);
+    scene_director_t* director = scene_director_find(entity, &scene);
     if (director == NULL) {
         return;
     }
@@ -428,13 +413,13 @@ director_seek(entity_t entity, uint32_t t_ms) {
 uint32_t
 director_time_ms(entity_t entity) {
     scene_t* scene;
-    const scene_director_t* director = director_find(entity, &scene);
+    const scene_director_t* director = scene_director_find(entity, &scene);
     return director == NULL ? 0 : director->clock.t_ms;
 }
 
 uint32_t
 director_duration_ms(entity_t entity) {
     scene_t* scene;
-    const scene_director_t* director = director_find(entity, &scene);
+    const scene_director_t* director = scene_director_find(entity, &scene);
     return director == NULL ? 0 : director->tracks->clip.duration_ms;
 }

@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import pathlib
+import re
 import sys
 import tempfile
 import tomlkit
@@ -14,6 +15,8 @@ from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from anim import clip_name  # noqa: E402
+from r3d import build_pack  # noqa: E402
 from scene import scene_edit  # noqa: E402
 from test_r3d_import import (  # noqa: E402
     HEAD, NO_LEVELS, camera, renderer, sun_object,
@@ -517,6 +520,165 @@ class KeysEditTests(unittest.TestCase):
         self.assertEqual(self.set_keys(WALK[0], WALK[1], "2:5:0,1,-6:0,1,0")[0], 0)
         self.assertIn("[[ keys ]]\nt = 5\neye = [0, 1, -6]\n", self.keys.read_text())
 
+
+FIXTURE = pathlib.Path(__file__).resolve().parents[2] / "test/fixtures/timeline"
+DEMO = pathlib.Path(__file__).resolve().parents[2] / "demo"
+# A track-form keys file whose comments and layout a write must keep.
+TRACK_KEYS = """animation = "hop"
+
+# The prop hops over the box.
+[[tracks]]
+track = "prop"
+field = "position"
+interp = "cubic"   # smooth
+keys = [
+    { t = 0, v = [0, 0, 0] },  # starts on the floor
+    { t = 1, v = [3, 2, 0] },
+    { t = 2, v = [6, 0, 0] },
+]
+
+[[tracks]]
+track = "pet"
+field = "clip"
+blocks = [{ t = 0, clip = "idle" }, { t = 1.5, clip = "walk", speed = 1.15, blend_ms = 250 }]
+"""
+
+
+def packed_clips(scene):
+    """{entry: bytes} of every clip the pack of `scene` holds, made as build_pack makes the pack's entries."""
+    packs, _ = build_pack.pack_jobs([scene])
+    return {key: build_pack.pack_entry(key, source)[2] for entries in packs.values()
+            for key, source in entries.items() if source.name.endswith(clip_name.SUFFIX)}
+
+
+def with_places(tracks):
+    """`tracks` with every row naming its place in the file, as an editor holding the file's rows sends them."""
+    return [{name: [dict(row, **{"from": i}) for i, row in enumerate(value)] if name in ("keys", "blocks") else value
+             for name, value in track.items()} for track in tracks]
+
+
+class TrackEditTests(unittest.TestCase):
+    """read-tracks, set-tracks and trck on a track-form keys file."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder = pathlib.Path(directory.name)
+        self.keys = self.folder / "hop.keys.toml"
+        self.keys.write_text(TRACK_KEYS, newline="\n")
+        self.before = self.keys.read_bytes()
+
+    def tracks(self):
+        code, out, err = run("read-tracks", self.keys)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)["tracks"]
+
+    def set_tracks(self, tracks):
+        given = self.folder / "tracks.json"
+        given.write_text(json.dumps({"tracks": tracks}))
+        return run("set-tracks", self.keys, "--tracks", given)
+
+    def trck(self, keys, tracks=None):
+        out = self.folder / "out.trck"
+        args = ["trck", keys, "--out", out]
+        if tracks is not None:
+            given = self.folder / "tracks.json"
+            given.write_text(json.dumps({"tracks": tracks}))
+            args += ["--tracks", given]
+        code, _, err = run(*args)
+        self.assertEqual(code, 0, err)
+        return out.read_bytes()
+
+    def assert_refused(self, tracks, why):
+        code, _, err = self.set_tracks(tracks)
+        self.assertEqual(code, 1)
+        self.assertRegex(err, why)
+        self.assertEqual(self.keys.read_bytes(), self.before)
+
+    def test_read_tracks_lists_the_tracks_as_authored(self):
+        tracks = self.tracks()
+        self.assertEqual([(t["track"], t["field"]) for t in tracks], [("prop", "position"), ("pet", "clip")])
+        self.assertEqual(tracks[0]["keys"][1], {"t": 1, "v": [3, 2, 0]})
+        self.assertEqual(tracks[1]["blocks"][1], {"t": 1.5, "clip": "walk", "speed": 1.15, "blend_ms": 250})
+
+    def test_read_tracks_refuses_the_camera_form(self):
+        code, _, err = run("read-tracks", DEMO / "butterfly/swing.keys.toml")
+        self.assertEqual(code, 1)
+        self.assertIn("read-keys", err)
+
+    def test_the_same_tracks_leave_every_byte(self):
+        self.assertEqual(self.set_tracks(with_places(self.tracks()))[0], 0)
+        self.assertEqual(self.keys.read_bytes(), self.before)
+
+    def test_a_moved_value_changes_only_its_number(self):
+        tracks = with_places(self.tracks())
+        tracks[0]["keys"][1]["v"][1] = 2.5
+        tracks[1]["blocks"][1]["speed"] = 1.4
+        self.assertEqual(self.set_tracks(tracks)[0], 0)
+        expected = TRACK_KEYS.replace("v = [3, 2, 0]", "v = [3, 2.5, 0]").replace("speed = 1.15", "speed = 1.4")
+        self.assertEqual(self.keys.read_text(), expected)
+
+    def test_an_added_key_takes_the_rows_layout_and_the_comments_stay(self):
+        tracks = with_places(self.tracks())
+        tracks[0]["keys"].insert(2, {"t": 1.5, "v": [4.5, 1, 0]})
+        self.assertEqual(self.set_tracks(tracks)[0], 0)
+        text = self.keys.read_text()
+        self.assertIn("# The prop hops over the box.\n", text)
+        self.assertIn('interp = "cubic"   # smooth\n', text)
+        self.assertIn("{ t = 1.5, v = [4.5, 1, 0] }", text)
+        self.assertEqual(tomllib.loads(text)["tracks"][0]["keys"][2], {"t": 1.5, "v": [4.5, 1, 0]})
+
+    def test_a_deleted_key_leaves_the_others(self):
+        tracks = with_places(self.tracks())
+        del tracks[0]["keys"][1]
+        self.assertEqual(self.set_tracks(tracks)[0], 0)
+        self.assertEqual([key["t"] for key in tomllib.loads(self.keys.read_text())["tracks"][0]["keys"]], [0, 2])
+
+    def test_free_tangents_are_written_on_every_key(self):
+        tracks = with_places(self.tracks())
+        for key in tracks[0]["keys"]:
+            key.update({"in": [1, 0, 0], "out": [1, 0.5, 0]})
+        self.assertEqual(self.set_tracks(tracks)[0], 0)
+        keys = tomllib.loads(self.keys.read_text())["tracks"][0]["keys"]
+        self.assertEqual([key["out"] for key in keys], [[1, 0.5, 0]] * 3)
+
+    def test_adding_removing_or_rebinding_a_track_is_refused(self):
+        tracks = self.tracks()
+        self.assert_refused(tracks[:1], why="keeps the file's tracks")
+        self.assert_refused(tracks + tracks[:1], why="keeps the file's tracks")
+        self.assert_refused([dict(tracks[0], track="box"), tracks[1]], why="keeps the file's tracks")
+
+    def test_a_result_the_keys_rules_refuse_is_not_written(self):
+        tracks = with_places(self.tracks())
+        tracks[0]["keys"][1]["t"] = 5
+        self.assert_refused(tracks, why=re.escape(str(self.keys)))
+
+    def test_a_row_named_twice_is_refused(self):
+        tracks = with_places(self.tracks())
+        tracks[0]["keys"][1]["from"] = 0
+        self.assert_refused(tracks, why="not one place")
+
+    def test_trck_is_the_packs_entry_on_a_demo_scene(self):
+        clips = packed_clips(DEMO / "butterfly/butterfly.scene.toml")
+        self.assertEqual(self.trck(DEMO / "butterfly/swing.keys.toml"), clips["swing"])
+
+    def test_trck_is_the_packs_entry_on_a_track_form_scene(self):
+        clips = packed_clips(FIXTURE / "timeline.scene.toml")
+        self.assertEqual(self.trck(FIXTURE / "path.keys.toml"), clips["path"])
+
+    def test_trck_of_tracks_read_back_is_the_files_own(self):
+        code, out, err = run("read-tracks", FIXTURE / "path.keys.toml")
+        self.assertEqual(code, 0, err)
+        tracks = json.loads(out)["tracks"]
+        self.assertEqual(self.trck(FIXTURE / "path.keys.toml", tracks), self.trck(FIXTURE / "path.keys.toml"))
+
+    def test_trck_of_edited_tracks_is_the_entry_of_the_file_they_save(self):
+        tracks = with_places(self.tracks())
+        tracks[0]["keys"].insert(1, {"t": 0.5, "v": [1, 1, 0]})
+        given = self.trck(self.keys, tracks)
+        self.assertEqual(self.set_tracks(tracks)[0], 0)
+        self.assertEqual(given, self.trck(self.keys))
+        self.assertNotEqual(given, self.trck(FIXTURE / "path.keys.toml"))
 
 
 if __name__ == "__main__":
