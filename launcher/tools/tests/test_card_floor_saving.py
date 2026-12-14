@@ -46,7 +46,7 @@ def split(positions, triangles, carded, copies=1):
 
 
 class CardPriceTest(unittest.TestCase):
-    def select(self, positions, triangles, materials=None, *, omit=()):
+    def select(self, positions, triangles, materials=None, *, omit=(), fidelity=None):
         names = ['sheet'] if materials is None else ['centre', 'rim']
         owners = np.zeros(len(triangles), int)
         source = SimpleNamespace(p=positions, tri_v=triangles, tri_o=owners, names=names, object_names=['panel'],
@@ -60,8 +60,30 @@ class CardPriceTest(unittest.TestCase):
                                triangles=len(shape['tris']))
 
         with contextlib.redirect_stderr(io.StringIO()) as capture:
-            accepted, reports = decide.carded(source, settings, {}, make, units=[])
+            accepted, reports = decide.carded(source, settings, {}, make, units=[], fidelity=fidelity)
         return [r['group'] for _, _, r in accepted], reports, capture.getvalue()
+
+    def test_fidelity_prices_a_loss_at_the_measured_rate_and_rejects_an_exact_tie(self):
+        p, t = sphere()
+        low, high = 1., 2.
+        extra = 2
+        for card, geometry, rate, expected in ((high, low, 0., []), (low, high, 0., ['sheet']),
+                                               (high, low, low, ['sheet']), (high, low, low / extra, [])):
+            with self.subTest(card=card, geometry=geometry, rate=rate):
+                def score(accepted, rows, keep):
+                    return rate, {0: (CROSSED_TRIANGLES + extra, card, geometry)}
+
+                kept, reports, log = self.select(p, t, fidelity=score)
+                self.assertEqual(kept, expected)
+                self.assertIn(f'D {card:.3f}/{geometry:.3f}', log)
+                self.assertEqual(reports['sheet']['accepted'], bool(expected))
+
+    def test_rate_divides_by_drawn_change_not_budget_step(self):
+        from r3d.cards.fidelity import marginal_rate
+
+        low, high = (100, 40.), (104, 30.)
+        self.assertEqual(marginal_rate(low, high), 2.5)
+        self.assertEqual(marginal_rate(low, low), 0.)
 
     def test_dense_plate_returns_to_geometry_at_break_even(self):
         kept, reports, _ = self.select(*plate())

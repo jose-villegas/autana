@@ -68,7 +68,7 @@ class SharedOwnerTests(unittest.TestCase):
         source = self.source
         settings = NS(cards=NS(), alpha_keep=0.5, seed=0)
         views = NS(training=[], held_out=[], record={})
-        def decide(src, options, rules, make):
+        def decide(src, options, rules, make, *, fidelity):
             return [make(single_group(src)), make(single_group(src))], {}
         with patch.object(emit, 'RayQuery') as query, patch.object(emit, 'material_views', return_value=(views, None)), \
                 patch.object(emit, 'make_shape', return_value=(None, {})), \

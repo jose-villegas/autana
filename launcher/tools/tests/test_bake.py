@@ -554,12 +554,27 @@ class StageTests(unittest.TestCase):
     def names(self, stage):
         return {tool_path(path) for path in bake.stage_files(stage)}
 
-    def test_reference_closure_traces_source_only(self):
-        files = self.names("reference")
-        self.assertTrue({"r3d/reference_render.py", "r3d/mesh_source.py"} <= files)
-        # meshopt.py arrives through lit_mesh (vertex normals) and objects/ lends instances and budget; the reference
-        # neither simplifies nor allocates.
-        self.assertFalse({"r3d/simplify.py", "r3d/objects/allocate.py"} & files)
+    def test_reference_closure_measures_card_allocations(self):
+        self.assertTrue({"r3d/reference_render.py", "r3d/mesh_source.py"} <= self.names("reference"))
+        for stage in ('mesh', 'reference', 'reference_pose'):
+            units, _ = bake.stage_units(stage)
+            reached = {name for unit in units for name in unit.names}
+            self.assertTrue({'allocated_geometry', 'score_groups', 'marginal_rate', 'probe_views', 'hit_albedo'}
+                            <= reached, stage)
+
+    def test_reference_reproduces_the_card_allocation_limits(self):
+        from r3d.reference_set import reference_inputs
+
+        job, scene = fitted_job()
+        job.settings.cards = types.SimpleNamespace()
+        inputs = reference_inputs(job, scene)
+        self.assertIsNotNone(inputs.job().renderer.fit)
+        self.assertEqual(inputs.job().renderer.variant.ceiling, job.renderer.variant.ceiling)
+        before = bake.stage_keys(job, scene, TOOL_KEYS)
+        job.renderer.variant.ceiling = (job.renderer.variant.ceiling or job.renderer.variant.triangles) + 1
+        after = bake.stage_keys(job, scene, TOOL_KEYS)
+        for stage in ('reference', 'reference_pose'):
+            self.assertNotEqual(before[stage], after[stage])
 
     def test_a_stage_counts_its_entries_and_what_they_import(self):
         self.assertTrue({"r3d/mesh_import.py", "r3d/light.py", "r3d/__init__.py"} <= self.names("mesh"))

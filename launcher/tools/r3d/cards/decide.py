@@ -75,11 +75,13 @@ def alpha_dropped(src, keep_alpha):
     return ~opaque
 
 
-def source_units(src, keep_alpha, *, dropped=None):
+def source_units(src, keep_alpha, *, dropped=None, owned=None):
     if dropped is None:
         dropped = alpha_dropped(src, keep_alpha)
     visible = alpha_visible_materials(src.textures, keep_alpha)
-    return [unit for unit in find_units(src.p, src.tri_v, src.tri_o, dropped)
+    units = find_units(src.p, src.tri_v, src.tri_o, dropped, tested=alpha_tested(src.textures)[src.tri_m],
+                       owned=owned, names=getattr(src, 'object_names', None))
+    return [unit for unit in units
             if visible[src.tri_m[unit.triangles]].any()]
 
 
@@ -283,12 +285,25 @@ def unit_triangle_cap(unit, budget, source_total):
     return max(len(QUAD_TRIANGLES) * side_splits(width) * side_splits(height), cap)
 
 
-def price_cards(src, accepted, units, returned):
+def price_cards(src, accepted, units, returned, fidelity=None):
     """Keep profitable groups in fit order and report decisions in order of net saving."""
     matches = (report['match'] for _, _, report in accepted)
     rows = [np.flatnonzero(mask) for mask in matched_triangles(src, matches, units=units)]
     costs = [report['drawn'] for _, _, report in accepted]
     savings, keep = group_savings(src, rows, costs)
+    details = {}
+    if fidelity is not None and keep.any():
+        rate, scores = fidelity(accepted, rows, keep)
+        for i, (geometry, card_error, geometry_error) in scores.items():
+            report = accepted[i][2]
+            report.update(geometry_drawn=geometry, card_de=card_error, geometry_de=geometry_error, rate=rate)
+            details[i] = (f" N {costs[i]}/{geometry} D {card_error:.3f}/{geometry_error:.3f} "
+                          f"lambda {rate:.6g}")
+            keep[i] = card_error - geometry_error < rate * (geometry - costs[i])
+        survivors = np.flatnonzero(keep)
+        if details and len(survivors) < len(details) and len(survivors):
+            savings[survivors], keep[survivors] = group_savings(
+                src, [rows[i] for i in survivors], [costs[i] for i in survivors])
     for i in sorted(range(len(accepted)), key=lambda i: savings[i][0] - costs[i]):
         group, _, report = accepted[i]
         saving, fine = savings[i]
@@ -296,7 +311,7 @@ def price_cards(src, accepted, units, returned):
         name = report.get('group', material)
         objects = len(np.unique(src.tri_o[rows[i]]))
         log(f"cards: group {name} material {material} objects {objects} drawn {costs[i]} saves {saving} "
-            f"(at {FLOOR_SHARE}: {fine}) -> {'card' if keep[i] else 'geometry'}")
+            f"(at {FLOOR_SHARE}: {fine}){details.get(i, '')} -> {'card' if keep[i] else 'geometry'}")
         if not keep[i]:
             if returned is not None:
                 returned[rows[i]] = True
@@ -309,7 +324,8 @@ def price_cards(src, accepted, units, returned):
     return kept
 
 
-def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None, returned=None, recorder=NULL_RECORDER):
+def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None, returned=None,
+           fidelity=None, recorder=NULL_RECORDER):
     """Accepted rows and material reports. Mark floor rejections in the optional full-source mask `returned`."""
     accepted, by_material, pending = [], {}, []
     if budget is None:
@@ -393,7 +409,7 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
                 else:
                     shape = None
                 ranked.append((group, record(group, shape, report)))
-        priced = price_cards(src, accepted, units, returned)
+        priced = price_cards(src, accepted, units, returned, fidelity)
         if budget is not None:
             spent = sum(report['drawn'] for _, report in ranked)
             dropped = [group for group, report in ranked if not report['accepted']]

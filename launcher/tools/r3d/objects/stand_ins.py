@@ -213,11 +213,14 @@ def plane(positions, rgb, tris, materials, budget, options, lock, *, flaps=None)
                    np.concatenate(out_m), None)
 
 
-def _draw(mesh, query, origins, directions):
+def draw(mesh, query, origins, directions, *, depth=None):
     """What each ray sees of `mesh`: with back colours beside the front ones (lit_mesh.both_sides()), the side
     of the triangle it meets."""
     colours = np.zeros((len(origins), RGB_CHANNELS))
     locations, rays, hits = query.first_hit(origins, directions)
+    if depth is not None:
+        visible = np.linalg.norm(locations - origins[rays], axis=1) < depth[rays]
+        locations, rays, hits = locations[visible], rays[visible], hits[visible]
     faces = mesh.positions[mesh.tris[hits]]
     bary, _ = closest_point_on_triangles(locations, faces[:, 0], faces[:, 1], faces[:, 2])
     seen = (mesh.rgb[mesh.tris[hits]] * bary[:, :, None]).sum(axis=1) / RGB_MAX
@@ -245,7 +248,7 @@ def view_error(source, candidate):
         up = np.cross(right, direction)
         origins = centre + direction * radius * 2 + x.ravel()[:, None] * right + y.ravel()[:, None] * up
         directions = np.broadcast_to(-direction, origins.shape)
-        images = [_draw(mesh, query, origins, directions) for mesh, query in zip((source, candidate), queries)]
+        images = [draw(mesh, query, origins, directions) for mesh, query in zip((source, candidate), queries)]
         for background in (0., 1.):
             a, b = [lab(np, np.where(mask[:, None], colours, background)) for colours, mask in images]
             errors.append(np.linalg.norm(a - b, axis=1).mean())

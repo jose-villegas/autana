@@ -17,7 +17,7 @@ from asset.asset_pack import PackError
 from r3d import mesh_bundle, mesh_import, reference_render
 from r3d.cards import CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MAX_SIDE, CARD_SPILL_MAX, decide, emit
 from r3d.cards.units import UNIT_BARS_MIN, find_units
-from r3d.import_settings import SettingsError, albedo_jobs
+from r3d.import_settings import SettingsError, albedo_jobs, lfs_pointer_oid
 from r3d.light import triangle_mask
 from r3d.mesh_source import load_source
 from r3d.obj import alpha_tested
@@ -27,7 +27,7 @@ from r3d.texture import texture_asset
 from r3d.thin import AGGREGATE_PIECES_MIN
 from r3d.views.probes import FACE_LENS, ProbeViews
 from tests import soup
-from tests.r3d_env import needs_llvm
+from tests.r3d_env import have_llvm, needs_llvm
 from tests.test_cards import profitable_cards, card_settings, leaf_import
 from tests.test_thin_curves import cylinder
 
@@ -64,6 +64,118 @@ def railing(*, end_clearance=0., count=BAR_COUNT, pitch=BAR_PITCH, size=(BAR_WID
 def find_parts(shape, *, dropped=False):
     count = len(shape.faces)
     return find_units(shape.vertices, shape.faces, np.zeros(count, int), np.full(count, dropped))
+
+
+BISTRO = pathlib.Path(__file__).resolve().parents[2] / "demo/bistro/source/bistro.obj"
+BARRIER_COPIES = 5
+BARRIER_PANEL_TRIANGLES = 472
+BARRIER_MEMBERS = 16
+
+
+def welded_frame(depth=BAR_DEPTH):
+    parts = []
+    for i in range(2 * BAR_COUNT - 1):
+        width = BAR_WIDTH if i % 2 == 0 else BAR_PITCH
+        x = i // 2 * (BAR_WIDTH + BAR_PITCH) + (BAR_WIDTH if i % 2 else 0)
+        for y in (-1, 0, 1):
+            if not y and i % 2:
+                continue
+            piece = soup.box((width, BAR_WIDTH if y else BAR_HEIGHT, depth))
+            piece.apply_translation((x + width / 2, y * (BAR_HEIGHT + BAR_WIDTH) / 2, 0))
+            parts.append(piece)
+    return soup.concatenate(parts)
+
+
+class LatticeTests(unittest.TestCase):
+    def test_welded_lattice_uses_its_plane(self):
+        shape = welded_frame()
+        unit, = find_parts(shape)
+        self.assertTrue(unit.lattice)
+        self.assertTrue(unit.is_row)
+        np.testing.assert_array_equal(unit.triangles, np.arange(len(shape.faces)))
+        self.assertAlmostEqual(2 * unit.extents[2], BAR_DEPTH)
+
+    def test_solid_plate_deep_frame_and_box_stay_geometry(self):
+        for shape in (soup.box((BAR_HEIGHT, BAR_HEIGHT, BAR_DEPTH)), welded_frame(BAR_HEIGHT),
+                      soup.box((BAR_HEIGHT,) * 3)):
+            self.assertEqual(find_parts(shape), [])
+
+    def test_opening_owns_the_entire_welded_frame(self):
+        frame = welded_frame()
+        lo, hi = frame.vertices.min(axis=0), frame.vertices.max(axis=0)
+        centre = (hi + lo) / 2
+        walls = []
+        for axis in (0, 1):
+            for sign in (-1, 1):
+                size = hi - lo
+                size[axis] = BAR_PITCH
+                wall = soup.box(size)
+                offset = centre.copy()
+                offset[axis] += sign * (hi[axis] - lo[axis] + BAR_PITCH) / 2
+                wall.apply_translation(offset)
+                walls.append(wall)
+        window = soup.concatenate([frame, *walls])
+        owners = np.arange(len(window.faces)) >= len(frame.faces)
+        src = SimpleNamespace(p=window.vertices, tri_v=window.faces, tri_o=owners.astype(int),
+                              tri_m=np.zeros(len(owners), int), textures=[None], object_names=['window', 'wall'])
+        unit, = decide.source_units(src, None)
+        self.assertTrue(unit.lattice)
+        owned = np.zeros(len(owners), bool)
+        owned[unit.triangles[0]] = True
+        with contextlib.redirect_stderr(io.StringIO()) as capture:
+            self.assertEqual(decide.source_units(src, None, owned=owned), [])
+        self.assertIn("lattice: window part 0 left to opening capture, 1 rows", capture.getvalue())
+
+    def test_bistro_lattices_and_shared_barrier_without_the_planter(self):
+        from collections import Counter
+        from r3d.import_settings import load_import_settings
+
+        if not BISTRO.is_file() or lfs_pointer_oid(BISTRO) is not None:
+            self.skipTest("Bistro source unavailable")
+        settings = load_import_settings(BISTRO.parents[1] / "bistro.import.toml")
+        src = load_source(settings, np.float32)
+        lattices = [u for u in decide.source_units(src, settings.alpha_keep) if u.lattice]
+        copies = list(decide.unit_copies(src, lattices))
+        found = Counter(src.object_names[c.owner] for c in copies)
+        barriers = [name for name in src.object_names if 'Paris_SidewalkBarrier_01A' in name]
+        self.assertEqual(len(barriers), BARRIER_COPIES)
+        expected = Counter(barriers)
+        expected.update({'Bistro_Research_Exterior_Paris_MainBalcony_01_6103': 2,
+                         'Bistro_Research_Exterior_paris_building_10_5471': 1,
+                         'Bistro_Research_Exterior_paris_building_10_3__5535': 1})
+        self.assertEqual(found, expected, (found - expected, expected - found))
+        indexed = {i: c for i, c in enumerate(copies) if src.object_names[c.owner] in barriers}
+        group, = decide.unit_candidates(src, indexed)
+        self.assertEqual(len(group.prototypes()), 1)
+        self.assertEqual(len(group.copies), BARRIER_COPIES)
+        for copy in indexed.values():
+            self.assertEqual(len(copy.unit.triangles), BARRIER_PANEL_TRIANGLES)
+            self.assertEqual(copy.unit.bars, BARRIER_MEMBERS)
+        if have_llvm():
+            from r3d.geometry import compact
+            from r3d.mesh_source import with_triangles
+
+            rows = np.isin(src.tri_o, [c.owner for c in indexed.values()])
+            p, t = compact(src.p, src.tri_v[rows])
+            isolated = with_triangles(src, t, src.tri_t[rows], src.tri_m[rows], p=p, tri_o=src.tri_o[rows])
+            centre, normal = group.unit.centre, group.unit.axes[:, 2]
+            distance = np.linalg.norm(group.unit.extents) * 2
+            eye = centre + distance * normal
+            views = ProbeViews([np.r_[eye, -normal]], [np.r_[eye + group.unit.axes[:, 0] * BAR_HEIGHT, -normal]],
+                               {'spacing': distance})
+            job, = albedo_jobs(settings)
+            with patch.object(emit.probes, 'select', return_value=views):
+                plan = mesh_import.selection.select_source(job, None, isolated, alpha_tested(src.textures), carve=False)
+            report = plan.reports[src.names[group.material]]
+            self.assertEqual(report['candidate_triangles'], len(emit.QUAD_TRIANGLES))
+            self.assertGreaterEqual(report['geometry_drawn'], group.unit.bars * BARRIER_COPIES)
+            self.assertEqual(report['accepted'], report['card_de'] - report['geometry_de'] <
+                             report['rate'] * (report['geometry_drawn'] - len(emit.QUAD_TRIANGLES) * BARRIER_COPIES))
+            if not report['accepted']:
+                rest = mesh_import.selection.rest_geometry(job, None, isolated, plan, carve=False,
+                                                           recorder=mesh_import.NULL_RECORDER)
+                self.assertEqual(rest.shown[-1].sum(), report['geometry_drawn'])
+
 
 
 class ThinUnitTests(unittest.TestCase):
@@ -561,6 +673,53 @@ class ThinUnitTests(unittest.TestCase):
             self.assertEqual(batch[key], sum(row[key] for row in singles))
         self.assertEqual(batch['iou'], np.mean([row['iou'] for row in singles]))
 
+    @needs_llvm
+    def test_probe_comparison_scores_mask_holes_and_ignores_invisible_views(self):
+        from r3d.cards.fidelity import score_groups
+
+        settings, count = self.source_fixture(masked=True)
+        src = load_source(settings)
+        unit, = decide.source_units(src, settings.alpha_keep)
+        group, = decide.unit_candidates(src, dict(enumerate(decide.unit_copies(src, [unit]))))
+        pose = np.array([0., 0., PROBE_DISTANCE, 0., 0., -1.])
+        hidden = pose.copy()
+        hidden[-1] *= -1
+        views = ProbeViews([pose], [hidden, pose], {'spacing': PROBE_DISTANCE})
+        query = emit.RayQuery(src.p, src.tri_v, hit_filter=emit.AlphaTest(src, settings.alpha_keep))
+        shape, report = emit.make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
+                                        views=views, query=query)
+        side = emit.probes.PROBE_FACE
+        with patch.object(emit.probes, 'select', return_value=views), \
+                patch.object(query, 'hit_rounds', wraps=query.hit_rounds) as trace:
+            _, scores = score_groups(src, [(group, shape, report)], [unit.triangles], np.array([True]),
+                                     settings, None, query, None, None)
+        drawn, card, geometry = scores[0]
+        self.assertEqual(drawn, count)
+        self.assertLess(card, geometry)
+        self.assertEqual(sum(len(call.args[0]) for call in trace.call_args_list), side ** 2)
+
+    @needs_llvm
+    def test_rate_uses_the_two_settled_drawn_counts(self):
+        from r3d.cards.fidelity import RATE_STEP_SHARE
+        from tests.test_r3d_detail import sphere
+
+        settings, count = self.source_fixture()
+        settings.simplify = SimpleNamespace(dense_edge=BAR_HEIGHT, colour_deviation=1., seal_seams=False)
+        src = load_source(settings)
+        p, t = sphere(radius=BAR_HEIGHT)
+        src.tri_v = np.vstack([src.tri_v[:count], t + len(src.p)])
+        src.p = np.vstack([src.p, p + [0, 0, -BAR_HEIGHT * 2]])
+        src.tri_t = np.vstack([src.tri_t[:count], np.zeros_like(t)])
+        src.tri_o = src.tri_m = np.r_[np.zeros(count, int), np.ones(len(t), int)]
+        job, = albedo_jobs(settings)
+        budget = job.renderer.variant.triangles = len(t) // 2
+        pose = np.array([0., 0., PROBE_DISTANCE, 0., 0., -1.])
+        views = ProbeViews([pose], [pose], {'spacing': PROBE_DISTANCE})
+        with patch.object(emit.probes, 'select', return_value=views), contextlib.redirect_stderr(io.StringIO()) as log:
+            plan = mesh_import.selection.select_source(job, None, src, alpha_tested(src.textures), carve=False)
+        self.assertIn(f"budget {budget} + {int(np.ceil(budget * RATE_STEP_SHARE))}", log.getvalue())
+        self.assertIn("rate", plan.reports["leaf"])
+
     def test_floor_rejection_returns_all_bars_and_masked_copies_to_unheld_geometry(self):
         for kind in ('barred', 'material', 'fallback'):
             masked = kind != 'barred'
@@ -743,5 +902,5 @@ class ThinUnitTests(unittest.TestCase):
         bits[4:6, 2:4] = True
         bits[:, 6] = True
         expected = bytes.fromhex('010002000403ffffff000000140000001c000000000000008080800041004200440048004c004c'
-                                 '004000400040004000400040004000400040004000090a0a00000000000300')
+                                 '00400040004000400040004000400040004000400001080208000800082100')
         self.assertEqual(texture_asset.pack_ltex(texture_asset.mask_texture(bits, 3)), expected)

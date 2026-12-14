@@ -1,5 +1,6 @@
 """Select card replacements and the geometry left for thinning in mesh and reference bakes."""
 
+from copy import copy, deepcopy
 from types import SimpleNamespace
 
 import numpy as np
@@ -123,6 +124,25 @@ class StandInOwnership:
                                 f"{label} also claims it")
         self.owners[rows] = len(self.labels)
         self.labels.append(label)
+
+
+def shown_at_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen, stacked):
+    """Retain the scored members of a geometry winner through the subsequent shared collapse."""
+    if not plan.floors:
+        return points, (tri_v[seen], tri_m[seen], owners[seen], held[seen])
+    replaced = np.zeros_like(plan.returned)
+    meshes = []
+    offset = len(points)
+    for rows, mesh, objects in plan.floors:
+        replaced[rows] = True
+        keep = ~np.isin(objects, stacked)
+        meshes.append((mesh.positions, mesh.tris[keep] + offset, mesh.materials[keep], objects[keep],
+                       np.ones(np.count_nonzero(keep), bool)))
+        offset += len(mesh.positions)
+    rest = seen & ~replaced[rest_rows]
+    meshes.insert(0, (points, tri_v[rest], tri_m[rest], owners[rest], held[rest]))
+    points, *shown = map(np.concatenate, zip(*meshes))
+    return points, tuple(shown)
 
 
 def rest_geometry(job, scene, src, plan, *, carve, recorder):
@@ -263,10 +283,11 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         seen &= ~excluded
         if curve_parts and not seen.any():
             raise ValueError(f"{job.asset_name}: every shown triangle is thin; its curves need a mesh to belong to")
-        step["triangles_out"] = int(seen.sum())
+        points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects)
+        step["triangles_out"] = len(shown[0])
     return SimpleNamespace(src=src, light_src=light_src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
-                           points=points, shown=(tri_v[seen], tri_m[seen], src.tri_o[seen], held[seen]),
+                           points=points, shown=shown,
                            aggregates=aggregates)
 
 
@@ -280,45 +301,73 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         units = card_decide.source_units(src, settings.alpha_keep, dropped=dropped)
     plan = SimpleNamespace(kept=kept, keep=keep, rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
                            dropped=dropped, units=units, ownership=StandInOwnership(len(src.tri_v)),
-                           returned=np.zeros(len(src.tri_v), bool),
+                           returned=np.zeros(len(src.tri_v), bool), floors=[],
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
     if settings.cards is None:
         return plan
 
-    def claim(accepted):
+    def claim(target, accepted):
         matches = (shape['rule']['match'] for _, shape, _ in accepted)
         masks = card_decide.matched_triangles(src, matches, units=units)
         for (group, shape, report), mask in zip(accepted, masks, strict=True):
             kind = 'unit card' if group.unit is not None else 'material card'
             label = report.get('group', src.names[group.material])
-            plan.ownership.claim(np.flatnonzero(mask), f"{kind} {label}")
+            target.ownership.claim(np.flatnonzero(mask), f"{kind} {label}")
 
     claimed = 0
 
     def thinning(accepted):
         # The thinning decision needs the provisional rest before fallback groups can be priced.
         nonlocal claimed
-        claim(accepted)
+        claim(plan, accepted)
         claimed = len(accepted)
         plan.rest = rest_geometry(job, scene, src, plan, carve=carve, recorder=recorder)
         return plan.rest.aggregates
 
+    def restore(target):
+        # A returned card can invalidate both provisional curve claims and the visibility of the rest.
+        target.rest = None
+        target.ownership = StandInOwnership(len(src.tri_v))
+        if np.any(target.returned & dropped):
+            target.dropped = dropped & ~target.returned
+            target.keep = keep | (target.returned & dropped)
+            target.rows = np.flatnonzero(target.keep)
+            target.kept = with_triangles(src, src.tri_v[target.keep], src.tri_t[target.keep], src.tri_m[target.keep],
+                                          tri_o=src.tri_o[target.keep])
+            target.masked_objects = np.setdiff1d(src.tri_o, target.kept.tri_o)
+
+    def allocations(accepted, rejected, step):
+        from r3d.mesh_import import allocated_geometry
+
+        trial = copy(plan)
+        trial.accepted = accepted
+        trial.returned = rejected
+        restore(trial)
+        claim(trial, accepted)
+        unlit = copy(job)
+        unlit.bake = None
+        unlit.renderer = copy(job.renderer)
+        variant = unlit.renderer.variant = copy(job.renderer.variant)
+        # Both solves use exactly the same visible rows, thinning and fixed card bill.
+        trial.rest = rest_geometry(unlit, scene, src, trial, carve=carve, recorder=NULL_RECORDER)
+        for extra in (0, step):
+            variant.triangles += extra
+            if getattr(variant, 'ceiling', None) is not None:
+                variant.ceiling += extra
+            # Missing-object floors claim rows during each allocation.
+            selection = copy(trial)
+            selection.ownership = deepcopy(trial.ownership)
+            yield allocated_geometry(unlit, scene, src, selection, carve, measure=True)
+
     plan.accepted, plan.reports = card_emit.carded(
         src, settings, scene, selected, budget=job.renderer.variant.triangles, units=units,
-        thinning=thinning if settings.simplify else None, returned=plan.returned, recorder=recorder)
+        thinning=thinning if settings.simplify else None, returned=plan.returned, recorder=recorder,
+        allocations=allocations if settings.simplify else None, floors=plan.floors if settings.simplify else None)
+    plan.floors = [item for item in plan.floors if plan.returned[item[0][0]]]
     if plan.returned.any():
-        # A returned card can invalidate both provisional curve claims and the visibility of the rest.
-        plan.rest = None
-        plan.ownership = StandInOwnership(len(src.tri_v))
+        restore(plan)
         claimed = 0
-        if np.any(plan.returned & dropped):
-            plan.dropped = dropped & ~plan.returned
-            plan.keep = keep | (plan.returned & dropped)
-            plan.rows = np.flatnonzero(plan.keep)
-            plan.kept = with_triangles(src, src.tri_v[plan.keep], src.tri_t[plan.keep], src.tri_m[plan.keep],
-                                       tri_o=src.tri_o[plan.keep])
-            plan.masked_objects = np.setdiff1d(src.tri_o, plan.kept.tri_o)
-    claim(plan.accepted[claimed:])
+    claim(plan, plan.accepted[claimed:])
     if copy_names is not None:
         for group, shape, _ in plan.accepted:
             for copies in group.placed().prototypes().values():

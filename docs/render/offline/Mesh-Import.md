@@ -224,18 +224,33 @@ group becomes a double-sided shape with vertex colours,
 
 | Decision | Rule |
 |---|---|
-| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
+| Material candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
 | Group | An uncarved material fits as one group. When a mesh rule carves part of the material, split by source object and match rigid copies within the carved and uncarved sets. |
 | Acceptance | Each group must meet the coverage (`CARD_COVERED_MIN`), spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. Material cards also require coverage per object. |
 | Drawn cost | Keep a group only if it frees more floor triangles at `MAX_FLOOR_SHARE` than all its copies draw, pricing survivors again whenever groups return to geometry. |
+| Fidelity | Compare the card with its geometry floor at the measured cost of a drawn triangle. Reprice the remaining groups after any rejection. |
+| Lattices | An opaque welded part must meet the depth and fill limits and show regular gaps between slender parallel members on the median scanline across either principal axis. An opening claim on any face excludes the whole part. |
 | Rows | Fit parallel bars and thin pickets with nearby rails first. If a group fails planarity, split it by picket plane normal and offset. Each run needs at least `UNIT_BARS_MIN` members. |
 | Fit order | Only accepted rows reserve triangles. Material cards can claim the rest, including rejected rows. A connected, fully masked part with visible texture gets a fallback unit fit if no material card claims any of its triangles. |
 | Fallback budget | Passing fallback groups rank by training views' source pixels per drawn triangle across all copies. Each group that fits takes its cost from `CARD_FALLBACK_SHARE` of the variant's triangle budget. Rows and material cards spend none of this share. |
 | Unit copies | All matched copies contribute probe weights to one fit. An accepted unit places its shared shape and pages on every copy, including copies outside the training views. |
-| Unit cost | The proportional budget is capped at the source triangle count for fully masked parts. The floor for every unit is the grid of quads needed to fit both axes within `CARD_MAX_SIDE`. |
+| Unit cost | The proportional budget is capped at the source triangle count for fully masked parts. Lattices use one quad. Other units allow the grid of quads needed to fit both axes within `CARD_MAX_SIDE`. |
 | Required claims | Each visible fully masked object needs at least one source triangle claimed by a stand-in. The camera region's free-space probes determine visibility. Fully transparent materials draw nothing. |
 | Mixed objects | The importer logs visible parts with unclaimed alpha-dropped triangles by material, including rejected rows. It counts parts and lost triangles. Opaque triangles without a card stay in the rest geometry. |
 | Overrides | For material candidates, `never` excludes and `always` skips the cut-out candidacy test. The acceptance gates still apply. |
+
+The importer minimises `D + lambda * N` per group<sup>[[173]](../../Citations.md#shoham-1988)</sup><sup>[[174]](../../Citations.md#sullivan-1998)</sup>.
+`N` counts drawn triangles. `D` sums blurred CIE76 error over all pixels of the held-out probe faces that see the group.
+A tie keeps geometry.
+
+The comparison uses unlit colours and the same Gaussian blur as `render_compare`.
+Each connected member has its own floor at the settled share. A welded lattice must retain its bar count and separate openings.
+
+Two allocations of the same provisional selection measure the drop in total held-out error per extra drawn triangle.
+The second raises the limits by `RATE_STEP_SHARE` of the drawn budget. Without extra triangles the rate is zero.
+
+Lattice masks project the full depth onto the principal plane. The middle scanlines avoid the end rails.
+`units.py` sets the scan range, minimum member count and aspect, maximum gap variation, depth and fill.
 
 Material cards follow this fit.
 
@@ -298,7 +313,7 @@ The same seen-area weights and coverage threshold apply to slab and crossed card
 | Slab hits | Fit cards use their final slab half-depth (`epsilon`). Crossed cards use the group's full extent along the plane normal. |
 | Corner albedo | Mask quadrants supply corner albedos, which receive bake light. |
 | Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |
-| Mip coverage | Card pages preserve the level-zero covered fraction by keeping the fullest level-zero blocks first ([LTEX](../../assets/formats/LTEX.md)). |
+| Mip coverage | Card pages preserve the level-zero covered fraction by sharing texels among connected parts and ranking blocks by coverage, then Bayer order ([LTEX](../../assets/formats/LTEX.md)). |
 | Unit sampling | The nearest training eye sets the slab and texel sizes in panel pixels. Unit depth caps the slab. Bar width and page size bound the texel size. Any supersample hit keeps the texel. |
 
 Copies share a mesh and pages per handedness. Each prototype has its own

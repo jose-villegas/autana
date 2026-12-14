@@ -175,6 +175,22 @@ def surface_table(source, mi):
     return table
 
 
+def hit_albedo(source, hits, bary, *, query=None):
+    """Each NumPy hit's source albedo at its barycentric weights (SurfaceTable.albedo), on the source's ray query's
+    variant, in launches of at most LAUNCH hits."""
+    from .ray_query import LAUNCH, chunks
+
+    mi = (source.intersector if query is None else query).mi
+    table = surface_table(source, mi)
+    hits, bary = np.asarray(hits, np.uint32), np.asarray(bary, np.float32)
+    albedo = np.zeros((len(hits), 3))
+    for start, size in chunks(len(hits), LAUNCH):
+        part = slice(start, start + size)
+        albedo[part] = rows(table.albedo(mi.UInt32(hits[part]), [mi.Float(bary[part, corner]) for corner in range(3)],
+                                         mi.Bool(True)), size)
+    return albedo
+
+
 class AlphaTest:
     """A `RayQuery` hit filter: a hit is solid where the source's level-zero texture alpha at its interpolated UV is
     at least `keep_alpha` (not tested when None) and its triangle is not in the per-triangle `hidden` mask. The test

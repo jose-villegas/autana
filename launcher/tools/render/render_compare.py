@@ -73,7 +73,7 @@ import sys
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "device"))
 from video_encode import VideoWriter
@@ -81,7 +81,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import material_ids
 from render import reference_poses
 from render.check_avi import read_video
-from render.colour_maths import GAMMA, expand_565, lab
+from render.colour_maths import GAMMA, blurred_delta_e, delta_e76, expand_565, same_size as _same_size
 from render.reference_scores import (  # noqa: F401 (re-exported for scorers)
     EDGE_SHARE, REFERENCE_IMAGE_SCORES, REFERENCE_MEAN_SCORES, REFERENCE_SCORES, ReferenceStats,
     parse_reference_lines, reference_line)
@@ -96,7 +96,6 @@ CHANGED_MAGENTA = (255, 0, 255)
 DIFF_ZOOM = 3  # a diff panel enlarges the changed pixels' box this many times
 DIFF_DIM = 0.5  # the share of B's brightness a diff panel keeps under its changed pixels
 DIFF_MARGIN = 4  # pixels kept around the changed box
-BLUR_SIGMA = 6
 RGB_CHANNEL_MAX = 255
 REC709_LUMA = (0.2126, 0.7152, 0.0722)
 SSIM_DEFAULT_WINDOW = 7
@@ -123,17 +122,6 @@ def _pixels(picture):
 def _linear_rgb(picture):
     rgb = np.asarray(picture.convert("RGB"), dtype=np.float32) / RGB_CHANNEL_MAX
     return rgb**GAMMA
-
-
-def _lab(picture):
-    """CIELAB (D65) from this project's gamma-encoded RGB images."""
-    return lab(np, np.asarray(picture.convert("RGB"), dtype=float) / RGB_CHANNEL_MAX)
-
-
-def delta_e76(a, b):
-    """Per-pixel CIE76 ΔE for two equal-sized RGB pictures."""
-    _same_size(a, b)
-    return np.linalg.norm(_lab(a) - _lab(b), axis=2)
 
 
 def luma_ssim(a, b):
@@ -182,8 +170,7 @@ def reference_measure(render, reference, *, error=None):
     """Score one reference pair, reusing its CIE76 map when supplied."""
     if error is None:
         error = delta_e76(render, reference)
-    blur = ImageFilter.GaussianBlur(BLUR_SIGMA)
-    blurred = delta_e76(render.convert("RGB").filter(blur), reference.convert("RGB").filter(blur))
+    blurred = blurred_delta_e(render, reference)
     edge = edge_mask(reference)
     on_edge = float(error[edge].mean()) if edge.any() else 0.0
     inside = float(error[~edge].mean()) if (~edge).any() else 0.0
@@ -354,11 +341,6 @@ def _is_clear(pixels, clear):
 def _holes(a, b, clear):
     clear_a, clear_b = _is_clear(a, clear), _is_clear(b, clear)
     return clear_a & ~clear_b, clear_b & ~clear_a
-
-
-def _same_size(a, b):
-    if a.size != b.size:
-        raise ValueError("size %dx%d vs %dx%d" % (*a.size, *b.size))
 
 
 def measure(a, b, clear):

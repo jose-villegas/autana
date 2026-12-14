@@ -16,6 +16,7 @@ import gfx_color  # noqa: E402  (path must be set up first)
 # The colour space every ΔE here is measured in: gamma-2.2 RGB, linear sRGB
 # primaries to XYZ, and the D65 white CIELAB is relative to.
 GAMMA = 2.2
+BLUR_SIGMA = 6
 SRGB_TO_XYZ = ((0.4124564, 0.3575761, 0.1804375), (0.2126729, 0.7151522, 0.0721750), (0.0193339, 0.1191920, 0.9503041))
 D65_WHITE = (0.95047, 1.0, 1.08883)
 
@@ -56,6 +57,30 @@ def lab(xp, rgb, floor=0.0):
     cube_root = np.cbrt(scaled) if xp is np else xp.clip(scaled, delta**3, None) ** (1.0 / 3.0)
     f = xp.where(scaled > delta**3, cube_root, scaled / (3 * delta**2) + 4 / 29)
     return xp.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def same_size(a, b):
+    if a.size != b.size:
+        raise ValueError("size %dx%d vs %dx%d" % (*a.size, *b.size))
+
+
+def _lab(picture):
+    """CIELAB (D65) from this project's gamma-encoded RGB images."""
+    return lab(np, np.asarray(picture.convert("RGB"), dtype=float) / SRGB_BYTE_MAX)
+
+
+def delta_e76(a, b):
+    """Per-pixel CIE76 ΔE for two equal-sized RGB pictures."""
+    same_size(a, b)
+    return np.linalg.norm(_lab(a) - _lab(b), axis=2)
+
+
+def blurred_delta_e(render, reference):
+    """The per-pixel blurred CIE76 map, before averaging over the picture or a region."""
+    from PIL import ImageFilter
+
+    blur = ImageFilter.GaussianBlur(BLUR_SIGMA)
+    return delta_e76(render.convert("RGB").filter(blur), reference.convert("RGB").filter(blur))
 
 
 def srgb_decode(encoded):

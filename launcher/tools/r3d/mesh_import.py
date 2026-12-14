@@ -206,15 +206,58 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     """Everything a mesh needs before its colours are final: the source, its
     ray intersector and the simplified geometry with the colours a smooth bake
     keeps. `scene` is None for a bare import."""
-    settings, renderer = job.settings, job.renderer
+    settings = job.settings
     recorder = NULL_RECORDER if recorder is None else recorder
     with recorder.step("source load", 0) as step:
-        original_src = src = load_source(settings)
+        src = load_source(settings)
         step["triangles_out"] = len(src.tri_v)
-    scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
     cut = alpha_tested(src.textures) if settings.simplify else None
     copy_names = set()
     plan = selection.select_source(job, scene, src, cut, carve=carve, recorder=recorder, copy_names=copy_names)
+    geometry = allocated_geometry(job, scene, src, plan, carve, recorder)
+    original_src, src = src, geometry.src
+    mesh_report, shapes = geometry.mesh_report, geometry.shapes
+    renderer, accepted_cards = job.renderer, plan.accepted
+    double_sided = tuple(i for i, name in enumerate(src.names) if name in settings.double_sided)
+    far_stored = far_drawn = 0
+    if shapes is not None:
+        rows = mesh_report['impostors'] = []
+        region = getattr(scene, "region", None)
+        full_query = (RayQuery(original_src.p, original_src.tri_v,
+                               hit_filter=AlphaTest(original_src, settings.alpha_keep))
+                      if shapes and region is not None else None)
+        panel, tolerance, hysteresis = switch_inputs()
+        score = getattr(getattr(renderer, 'fit', None), 'score', None)
+        size = panel if score is None else score.size
+        # The sweep measures heights in its own picture, so the panel's tolerance is scaled to that picture's focal.
+        panel_scale = min(panel) / min(size)
+        tolerance /= panel_scale
+        hysteresis /= panel_scale
+        placement = world_placement(scene, job.object) if full_query is not None and job.object is not None else None
+        view = SwitchView(full_query, size, panel_scale, tolerance, hysteresis, placement)
+        for shape in shapes:
+            row, stored, drawn = bake_far_level(original_src, job, scene, geometry, shape, view, sweep_details, recorder)
+            for copies in prototype_groups(shape, double_sided).values():
+                mesh_bundle.prototype_rows(job, src, shape, copies, copy_names=copy_names)
+            rows.append(row)
+            far_stored += stored
+            far_drawn += drawn
+    for group, card_shape, _ in accepted_cards:
+        shade_cards(src, job, scene, group.placed(), card_shape, geometry.intersector, geometry.bounce)
+        shapes = [] if shapes is None else shapes
+        shapes.append(card_shape)
+    drawn = mesh_report['scene_total'] + far_drawn
+    stored = mesh_report['stored_total'] + far_stored
+    mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
+    allocate.check(drawn, stored, renderer.variant.triangles, getattr(renderer.variant, "ceiling", None))
+    geometry.shapes = shapes
+    return geometry
+
+
+def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, measure=False):
+    """Allocate a fixed source selection, stopping before far levels for rate measurements."""
+    settings, renderer = job.settings, job.renderer
+    scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
     source, source_rows, ownership = plan.kept, plan.rows, plan.ownership
     source_owners = np.unique(src.tri_o) if settings.simplify else ()
     masked_objects = plan.masked_objects
@@ -327,7 +370,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                                                                    preserve_corners=True, **kw))
                              if job.bake and carve else None,
                 report=mesh_report, shapes=shapes, held=np.concatenate(all_held) if all_held else None,
-                stand_ins=stand_ins, defer_skirts=bool(getattr(renderer, "face_samples", None)),
+                stand_ins=stand_ins, defer_skirts=not measure and bool(getattr(renderer, "face_samples", None)),
                 camera=seal_camera(scene) if steps.seal_seams else None)
             positions, rgb, tris, tri_mat = simplify(
                 positions, rgb.astype(np.float64), tris, tri_mat, renderer.variant.triangles,
@@ -339,33 +382,6 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     geometry = SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris,
                                tri_double=tri_double, tri_mat=tri_mat, scale=scale, bounce=bounce,
                                mesh_report=mesh_report, curves=curves, skirts=deferred_skirts)
-    far_stored = far_drawn = 0
-    if shapes is not None:
-        rows = mesh_report['impostors'] = []
-        region = getattr(scene, "region", None)
-        full_query = (RayQuery(original_src.p, original_src.tri_v,
-                               hit_filter=AlphaTest(original_src, settings.alpha_keep))
-                      if shapes and region is not None else None)
-        panel, tolerance, hysteresis = switch_inputs()
-        score = getattr(getattr(renderer, 'fit', None), 'score', None)
-        size = panel if score is None else score.size
-        # The sweep measures heights in its own picture, so the panel's tolerance is scaled to that picture's focal.
-        panel_scale = min(panel) / min(size)
-        tolerance /= panel_scale
-        hysteresis /= panel_scale
-        placement = world_placement(scene, job.object) if full_query is not None and job.object is not None else None
-        view = SwitchView(full_query, size, panel_scale, tolerance, hysteresis, placement)
-        for shape in shapes:
-            row, stored, drawn = bake_far_level(original_src, job, scene, geometry, shape, view, sweep_details, recorder)
-            for copies in prototype_groups(shape, double_sided).values():
-                mesh_bundle.prototype_rows(job, src, shape, copies, copy_names=copy_names)
-            rows.append(row)
-            far_stored += stored
-            far_drawn += drawn
-    for group, card_shape, _ in accepted_cards:
-        shade_cards(src, job, scene, group.placed(), card_shape, occluder, bounce)
-        shapes = [] if shapes is None else shapes
-        shapes.append(card_shape)
     if card_report is not None:
         mesh_report['cards'] = card_report
     if len(source_owners):
@@ -381,10 +397,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                                            for obj in source_owners]
         mesh_report['visibility_floors'] = {source.object_names[obj]: len(stand_ins[obj][2])
                                           for obj in stand_ins if obj in visibility_culled}
-    drawn = mesh_report.get('scene_total', len(tris) + card_triangles[0]) + far_drawn
-    stored = mesh_report.get('stored_total', len(tris) + card_triangles[1]) + far_stored
-    mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
-    allocate.check(drawn, stored, renderer.variant.triangles, ceiling)
+    mesh_report.setdefault('scene_total', len(tris) + card_triangles[0])
+    mesh_report.setdefault('stored_total', len(tris) + card_triangles[1])
     geometry.shapes = shapes
     return geometry
 

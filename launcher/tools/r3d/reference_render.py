@@ -31,7 +31,8 @@ from r3d import mesh_source, mitsuba_reference, ray_query
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.geometry import corner_normals
 from r3d.import_settings import load_scene
-from r3d.light import (AlphaTest, coincident_faces, device_light, device_occlusion, surface_table, to_srgb8,
+from r3d.light import (AlphaTest, coincident_faces, device_light, device_occlusion, hit_albedo, surface_table,
+                       to_srgb8,
                        turned_frame)
 from r3d.mesh_source import load_source, path_light_for, camera_filter
 from r3d.poses import camera_rays, read_poses
@@ -40,20 +41,6 @@ from r3d.ray_query import RayQuery, chunks, joined, rows, vectors
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "render"))
 
 from colour_maths import expand_565  # noqa: E402
-
-
-def hit_albedo(source, hits, bary):
-    """Each NumPy hit's source albedo at its barycentric weights (SurfaceTable.albedo), on the source's ray query's
-    variant, in launches of at most LAUNCH hits."""
-    mi = source.intersector.mi
-    table = surface_table(source, mi)
-    hits, bary = np.asarray(hits, np.uint32), np.asarray(bary, np.float32)
-    albedo = np.zeros((len(hits), 3))
-    for start, size in chunks(len(hits), ray_query.LAUNCH):
-        part = slice(start, start + size)
-        albedo[part] = rows(table.albedo(mi.UInt32(hits[part]), [mi.Float(bary[part, corner]) for corner in range(3)],
-                                         mi.Bool(True)), size)
-    return albedo
 
 
 def render_linear(source, job, scene, pose, width, height, lens, samples):
@@ -278,7 +265,7 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, varian
     renderer_variant = getattr(getattr(job, 'renderer', None), 'variant', None)
     budget = getattr(renderer_variant, 'triangles', None)
     rules = {}
-    if selecting_cards and settings.simplify and budget is not None and budget < len(source.tri_v):
+    if selecting_cards and settings.simplify and budget is not None:
         from r3d.obj import alpha_tested
         from r3d.source.selection import select_source
 

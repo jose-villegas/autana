@@ -13,7 +13,7 @@ from r3d.mesh_source import alpha_kept_source, with_triangles
 from r3d.objects.instances import place
 from r3d.worker_pool import NULL_RECORDER
 from r3d.poses import focal_px
-from r3d.reference_set import PROBE_SEED
+from r3d.reference_set import probe_views
 from r3d.views import probes
 from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_OBJECTS, CARD_MATCH_UNIT,
                        CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR, SAMPLES_PER_TRIANGLE)
@@ -64,7 +64,7 @@ def unit_epsilon(unit, pixel):
     """Half-depth per panel pixel, bounded by the unit's own half-depth and ray precision."""
     from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
 
-    reach = min(unit.extents[2], IMPOSTOR_MAX_DEVIATION_PX * pixel)
+    reach = unit.extents[2] if unit.lattice else min(unit.extents[2], IMPOSTOR_MAX_DEVIATION_PX * pixel)
     outer = np.float32(np.abs(unit.centre).max() + np.linalg.norm(unit.extents))
     return reach + float(np.spacing(outer))
 
@@ -72,6 +72,8 @@ def unit_epsilon(unit, pixel):
 def unit_texel(unit, pixel):
     """Bound cutout expansion by half a probe sample spacing, subject to the page size."""
     page_floor = 2 * np.linalg.norm(unit.extents) / PAGE_MASK_SIDE
+    if unit.lattice:
+        return page_floor
     if not unit.is_row:
         samples, _ = silhouette_rule(True)
         # A hit at the first subsample fills the remaining 2*samples - 1 half-steps of the texel.
@@ -200,7 +202,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
         shape, report = bake_shape(src, group.material, active_ids, active_samples, active_weights, batches,
                                    card_query, epsilon, owners=owners[kept], copy_weights=copy_weights,
                                    measure_silhouettes=measure_silhouettes, measure_spill=measure_spill,
-                                   texel_size=texel_size, unit=unit is not None)
+                                   texel_size=texel_size, unit=unit is not None, lattice=unit is not None and unit.lattice)
         if shape is not None:
             shape['rule'] = dict(match=match)
             report.update(scores)
@@ -262,7 +264,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
 
 
 def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *, owners, measure_silhouettes,
-               measure_spill, copy_weights=None, texel_size=None, unit=False):
+               measure_spill, copy_weights=None, texel_size=None, unit=False, lattice=False):
     """Bake batches and measure per-object coverage, silhouette and spill."""
     name = src.names[material]
     kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
@@ -294,7 +296,8 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
     shape, silhouette, ring_iou = None, None, None
     while True:
         long_sides.extend(max(card['hi'] - card['lo']) for card in selected)
-        cards, new_splits = split_cards(selected, texel_size=texel_size, min_side=texel_size if unit else None)
+        cards, new_splits = split_cards(selected, max_side=np.inf if lattice else None,
+                                        texel_size=texel_size, min_side=texel_size if unit else None)
         splits += new_splits
         if cards:
             texel_size = cards[0]['texel_size']
@@ -383,7 +386,7 @@ def card_corners(card, mask, albedo, coverage, kd, texture, *, tinted=False):
 def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE):
     """Pack a snapshot of the baked quads for scoring and mesh emission."""
     pages, rects = pack_pages(masks, side=side)
-    textures = [mask_texture(page, CARD_MIP_LEVELS, keep_any=side is None) for page in pages]
+    textures = [mask_texture(page, CARD_MIP_LEVELS) for page in pages]
     # Keep the max corner inside the last texel: the next UV unit samples the empty page border.
     uvs = np.concatenate([QUAD_CORNERS * [width * UV_SCALE - 1, height * UV_SCALE - 1] +
                           [x * UV_SCALE, y * UV_SCALE] for page, x, y, width, height in rects])
@@ -397,7 +400,8 @@ def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE
                 labels=labels)
 
 
-def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None, recorder=NULL_RECORDER):
+def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None,
+           recorder=NULL_RECORDER, allocations=None, floors=None):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
@@ -413,6 +417,11 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
         return make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
                           views=material_probes[group.material], query=query)
 
+    def fidelity(accepted, rows, keep):
+        from r3d.cards.fidelity import score_groups
+
+        return score_groups(src, accepted, rows, keep, settings, scene, query, budget, allocations, floors)
+
     options = {} if budget is None and units is None else dict(budget=budget, units=units)
     if recorder is not NULL_RECORDER:
         options["recorder"] = recorder
@@ -420,18 +429,15 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
         options['thinning'] = thinning
     if returned is not None:
         options['returned'] = returned
-    return decide.carded(src, settings, rules, make, **options)
+    return decide.carded(src, settings, rules, make, fidelity=fidelity, **options)
 
 
 def material_views(src, material, settings, scene, *, query=None):
     """Target one material through the unmasked alpha-tested source, using the shared probe selection."""
-    region, near = seal_camera(scene) or (None, None)
-    options = settings.fit.probes
-    spacing = None if options is None else options.spacing
+    region, _ = seal_camera(scene) or (None, None)
     query = (RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
              if query is None else query)
-    views = probes.select(src.p, src.tri_v, region, near, spacing, PROBE_SEED, query=query,
-                          targets=src.tri_m == material)
+    views = probe_views(settings, scene, source=src, query=query, targets=src.tri_m == material)
     if region is not None:
         views.record['camera_floor'] = region[0][1]
     return views, query

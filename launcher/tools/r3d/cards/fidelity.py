@@ -1,0 +1,203 @@
+"""Compare a placed card group with its geometry floor on visible held-out probe pixels."""
+
+import numpy as np
+from PIL import Image
+from scipy.ndimage import label
+
+from r3d import log
+from r3d.cards.bake import KEEP_COVERAGE
+from r3d.cards.pages import PAGE_MASK_SIDE
+from r3d.cards.units import lattice_members
+from r3d.cards.volume import replace_with_cards
+from r3d.geometry import compact, grouped_indices, hit_barycentrics, object_groups, weld_keeping
+from r3d.leaks import view_batches
+from r3d.light import AlphaTest, encode_srgb8, hit_albedo
+from r3d.mesh_source import with_triangles
+from r3d.objects import stand_ins
+from r3d.objects.allocate import FLOOR_REFINE_STEPS, MAX_FLOOR_SHARE, REFINE_SLACK, Piece, cap, sample_error
+from r3d.objects.detail import MAX_ERROR_SHRINK, level
+from r3d.objects.view_raster import polygon_mask
+from r3d.ray_query import RayQuery
+from r3d.reference_set import probe_face, probe_views
+from r3d.simplify import _join_passes
+from render.colour_maths import blurred_delta_e
+
+# Move beyond the allocator's refinement slack on either side of the measured interval.
+RATE_STEP_SHARE = 2 * REFINE_SLACK
+
+
+def member_floor(p, rgb, t, material, lattice, share):
+    """Price a connected member independently so larger neighbours cannot absorb its minimum."""
+    materials = np.full(len(t), material)
+    piece = Piece(str(material), p, t, 1)
+    if len(t) <= len(stand_ins.RECTANGLE_TRIS) or piece.minimum == len(t):
+        return p, rgb, t, materials
+    error = sample_error(piece, cap(piece, share))
+    faces = level(p - p[0], t, error)
+    if lattice:
+        # Distinct openings must stay separated by a bar at the mask's resolution.
+        plane = (p - lattice.centre) @ lattice.axes[:, :2]
+        pixels = (plane / lattice.extents[:2] + 1) * ((PAGE_MASK_SIDE - 1) / 2)
+        mask = polygon_mask(pixels[t], PAGE_MASK_SIDE)
+        gaps, count = label(~mask)
+        across, along = 2 * lattice.extents[:2]
+        transpose = not lattice_members(mask, across, along)
+        if transpose:
+            across, along = along, across
+        for _ in range(FLOOR_REFINE_STEPS):
+            drawn = polygon_mask(pixels[faces], PAGE_MASK_SIDE)
+            members = lattice_members(drawn.T if transpose else drawn, across, along)
+            trial, _ = label(~drawn)
+            common = (gaps > 0) & (trial > 0)
+            pairs = np.unique(gaps[common] * (trial.max() + 1) + trial[common])
+            if (members and members[0] == lattice.bars and len(pairs) == count and len(np.unique(gaps[common])) == count
+                    and len(np.unique(trial[common])) == count and len(faces) >= piece.minimum):
+                break
+            error *= MAX_ERROR_SHRINK
+            faces = level(p - p[0], t, error)
+        else:
+            return p, rgb, t, materials
+    elif len(faces) < piece.minimum:
+        floor = stand_ins.shape_at_floor(p, rgb, t, materials, 0)
+        return floor.positions, floor.rgb, floor.tris, floor.materials
+    return p, rgb, faces, materials[:len(faces)]
+
+
+def geometry_arm(src, group, rows, share):
+    """The drawn geometry at the settled floor share, including every member of every copy."""
+    from r3d.mesh_import import albedo_at, vertex_spacing
+
+    lattices = {}
+    if group.unit is not None and group.unit.lattice:
+        lattices = {copy.owner: copy.unit for copy in group.units.values()}
+    parts, drawn_owners = [], []
+    for material, selected in grouped_indices(src.tri_m[rows]).items():
+        ids = rows[selected]
+        sub = with_triangles(src, src.tri_v[ids], src.tri_t[ids], src.tri_m[ids])
+        p, t = weld_keeping(*compact(src.p, sub.tri_v))
+        rgb = encode_srgb8(albedo_at(sub, p, vertex_spacing(p, t), material))
+        owners = src.tri_o[ids]
+        welded = np.arange(len(p))
+        for owner, member in grouped_indices(owners).items():
+            labels = object_groups(p, t[member], member, welded=welded)
+            for connected in grouped_indices(labels).values():
+                vertices, faces = np.unique(t[member[connected]], return_inverse=True)
+                parts.append(member_floor(p[vertices], rgb[vertices], faces.reshape(-1, 3), material,
+                                          lattices.get(owner), share))
+                drawn_owners.append(np.full(len(parts[-1][2]), owner))
+    return stand_ins.StandIn('geometry', *_join_passes(parts), None), np.concatenate(drawn_owners)
+
+
+def marginal_rate(base, extra):
+    """Fall in summed blurred dE per additional triangle actually drawn. A flat count buys no improvement."""
+    drawn = extra[0] - base[0]
+    return (base[1] - extra[1]) / drawn if drawn > 0 else 0.
+
+
+def probe_source(src, query, views, side):
+    """Cache source pixels and first-hit rows once for both allocation renders and all group comparisons."""
+    for batch, _, origins, directions in view_batches(views):
+        points, rays, hits = query.first_hit(origins, directions)
+        bary = hit_barycentrics(src.p, src.tri_v, hits, points)
+        rgb = np.zeros((len(origins), stand_ins.RGB_CHANNELS), np.uint8)
+        rgb[rays] = encode_srgb8(hit_albedo(src, hits, bary, query=query))
+        rows = np.full(len(origins), -1, int)
+        rows[rays] = hits
+        for view, pixels, faces in zip(batch, np.split(rgb, len(batch)), np.split(rows, len(batch))):
+            yield view, Image.fromarray(pixels.reshape(side, side, -1)), faces
+
+
+def card_arm(src, accepted, scene=None):
+    """Place the same packed MASK1 prototypes alone or alongside an allocated rest mesh."""
+    if scene is None:
+        p, rgb, t = src.p[:0], np.empty((0, stand_ins.RGB_CHANNELS)), src.tri_v[:0]
+    else:
+        meshes = [(scene.positions, scene.rgb, scene.tris, scene.tri_mat)]
+        meshes.extend(lit for shape in scene.shapes or () for _, lit in shape['copies'])
+        p, rgb, t, _ = _join_passes(meshes)
+    model = with_triangles(src, t, np.zeros_like(t), np.zeros(len(t), int), p=p, uv=src.uv[:0],
+                           textures=[None], colors=None, names=[], materials={})
+    colours = [rgb]
+    for group, shape, _ in accepted:
+        model = replace_with_cards(model, shape, group.copies, slice(None), nearest=True)
+        colours.append(np.tile(encode_srgb8(shape['albedo']), (len(group.copies), rgb.shape[1] // stand_ins.RGB_CHANNELS)))
+    model.nearest_textures = range(1, len(model.textures))
+    mesh = stand_ins.StandIn('cards', model.p, np.concatenate(colours), model.tri_v, model.tri_m, None)
+    return mesh, RayQuery(model.p, model.tri_v, hit_filter=AlphaTest(model, KEEP_COVERAGE))
+
+
+def distortion(references, arms, *, context=None):
+    """Sum over whole images so the blur around a missing or extra member counts on both sides of its edge."""
+    totals = np.zeros(len(arms))
+    offset = 0
+    for batch, _, origins, directions in view_batches([view for view, _, _ in references]):
+        depth, background = None, 0
+        if context is not None:
+            depth, background = context(origins, directions)
+        for i, (mesh, query) in enumerate(arms):
+            rgb, hit = stand_ins.draw(mesh, query, origins, directions, depth=depth)
+            pixels = np.where(hit[:, None], np.rint(rgb * stand_ins.RGB_MAX), background).astype(np.uint8)
+            for j, picture in enumerate(np.split(pixels, len(batch))):
+                reference = references[offset + j][1]
+                image = Image.fromarray(picture.reshape(*reference.size, -1))
+                totals[i] += blurred_delta_e(image, reference).sum()
+        offset += len(batch)
+    return totals
+
+
+def compare_group(src, group, shape, rows, references, query, geometry):
+    """Compare the two arms only on faces with a visible source hit on the group."""
+    targets = np.zeros(len(src.tri_v) + 1, bool)
+    targets[rows] = True
+    visible = [face for face in references if targets[face[2]].any()]
+
+    def context(origins, directions):
+        active = np.ones(len(origins), bool)
+        depth = np.full(len(active), np.inf)
+        background = np.zeros((len(active), stand_ins.RGB_CHANNELS), np.uint8)
+        for hits, rays, points in query.hit_rounds(origins, directions, active):
+            outside = ~targets[hits]
+            rest = rays[outside]
+            active[rest] = False
+            bary = hit_barycentrics(src.p, src.tri_v, hits[outside], points[outside])
+            background[rest] = encode_srgb8(hit_albedo(src, hits[outside], bary, query=query))
+            depth[rest] = np.linalg.norm(points[outside] - origins[rest], axis=1)
+        return depth, background
+
+    if not visible:
+        return len(geometry.tris), 0., 0.
+    arms = [card_arm(src, [(group, shape, None)]), (geometry, RayQuery(geometry.positions, geometry.tris))]
+    return len(geometry.tris), *map(float, distortion(visible, arms, context=context))
+
+
+def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allocations, floors=None):
+    """Measure one marginal price on the provisional allocation before comparing individual groups."""
+    probes = probe_views(settings, scene, source=src, query=query)
+    side = probe_face(settings)
+    views = [(side, side, probes.face_lens, pose) for pose in probes.held_out]
+    references = list(probe_source(src, query, views, side))
+    share, rate = MAX_FLOOR_SHARE, 0.
+    if allocations is not None and budget and references:
+        step = int(np.ceil(budget * RATE_STEP_SHARE))
+        selected = [accepted[i] for i in np.flatnonzero(keep)]
+        returned = np.zeros(len(src.tri_v), bool)
+        for i in np.flatnonzero(~keep):
+            returned[rows[i]] = True
+        samples = []
+        for scene in allocations(selected, returned, step):
+            if not samples:
+                share = scene.mesh_report.get('floor_share', share)
+            arm = card_arm(src, selected, scene)
+            error, = distortion(references, [arm])
+            samples.append((scene.mesh_report.get('scene_total', len(arm[0].tris)), float(error)))
+            del scene, arm
+        rate = marginal_rate(*samples)
+        log(f"cards: budget {budget} + {step}, held-out faces {len(views)}, (drawn, D) {samples}, lambda {rate:.6g}")
+    scores = {}
+    for i in np.flatnonzero(keep):
+        group, shape, _ = accepted[i]
+        geometry, owners = geometry_arm(src, group, rows[i], share)
+        scores[i] = compare_group(src, group, shape, rows[i], references, query, geometry)
+        if floors is not None:
+            floors.append((rows[i], geometry, owners))
+    return rate, scores

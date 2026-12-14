@@ -32,7 +32,7 @@ from r3d.light import AlphaTest, albedo_from_uv, encode_srgb8  # noqa: E402
 from r3d.mesh_source import load_source, with_triangles  # noqa: E402
 from r3d.poses import camera_rays  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
-from r3d.texture.texture_asset import OWNER as TEXTURE_OWNER  # noqa: E402
+from r3d.texture.texture_asset import OWNER as TEXTURE_OWNER, bayer  # noqa: E402
 from build.c_header import read_defines  # noqa: E402
 from render_compare import captioned, diff_pixels  # noqa: E402
 
@@ -102,14 +102,6 @@ def luma(rgb):
     """The board's integer luminance of 8-bit colours, as r3d_texture.c's luma()."""
     rgb = np.asarray(rgb, dtype=np.int64)
     return (LUMA_R * rgb[..., 0] + LUMA_G * rgb[..., 1] + LUMA_B * rgb[..., 2]) >> LUMA_SHIFT
-
-
-def bayer(side):
-    """The ordered-dither threshold matrix, side x side, values 0 .. side^2 - 1."""
-    matrix = np.zeros((1, 1), dtype=np.int64)
-    while len(matrix) < side:
-        matrix = np.block([[4 * matrix, 4 * matrix + 2], [4 * matrix + 3, 4 * matrix + 1]])
-    return matrix
 
 
 def page_tints(shape):

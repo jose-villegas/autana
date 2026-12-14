@@ -108,7 +108,7 @@ class StandInTests(unittest.TestCase):
         query = ray_query.RayQuery(positions, tris)
         origins = np.array([[0.4, 0.6, 1.], [0.4, 0.6, -1.]])
         directions = np.array([[0., 0., -1.], [0., 0., 1.]])
-        colours, covered = stand_ins._draw(mesh, query, origins, directions)
+        colours, covered = stand_ins.draw(mesh, query, origins, directions)
         assert covered.all()
         np.testing.assert_allclose(colours, [[1., 0., 0.], [0., 0., 1.]], atol=1e-6)
 

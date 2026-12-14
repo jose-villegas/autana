@@ -74,30 +74,44 @@ def material_texture(linear_rgb, size, tint=None):
                    [level.astype(int).tolist() for level in levels])
 
 
-def mask_texture(pages_bits, levels, *, keep_any=False):
-    """Preserve level-zero coverage on each MASK1 page. Equal blocks keep row-major order."""
+def bayer(side):
+    """The ordered-dither threshold matrix, side x side, values 0 .. side^2 - 1."""
     import numpy as np
+
+    matrix = np.zeros((1, 1), dtype=np.int64)
+    while len(matrix) < side:
+        matrix = np.block([[4 * matrix, 4 * matrix + 2], [4 * matrix + 3, 4 * matrix + 1]])
+    return matrix
+
+
+def mask_texture(pages_bits, levels):
+    """Apportion the rounded page coverage among eight-connected parts by largest remainder."""
+    import numpy as np
+    from scipy.ndimage import generate_binary_structure, label
 
     bits = np.asarray(pages_bits, dtype=bool)
     log2 = size_log2_of(len(bits), MASK1_SIZE_LOG2_MIN)
     if bits.shape != (len(bits), len(bits)) or not 1 <= levels <= log2 - MASK1_SIZE_LOG2_MIN + 1:
         raise ValueError("MASK1 page shape or mip count is invalid")
     chain = [bits.astype(int).tolist()]
-    fraction = bits.mean()
+    neighbours = generate_binary_structure(bits.ndim, bits.ndim)
     for level in range(1, levels):
         block = 1 << level
         side = len(bits) // block
-        coverage = bits.reshape(side, block, side, block).mean(axis=(1, 3)).ravel()
-        # A compact impostor can lose all overlap with thin legs at its smallest switch height.
-        if keep_any:
-            mip = (coverage > 0).astype(int)
-        else:
-            candidates = np.flatnonzero(coverage)
-            order = np.argsort(-coverage[candidates], kind="stable")
-            keep = round(fraction * coverage.size)
-            mip = np.zeros(coverage.size, dtype=int)
-            mip[candidates[order[:keep]]] = 1
-        chain.append(mip.reshape(side, side).tolist())
+        coverage = bits.reshape(side, block, side, block).mean(axis=(1, 3))
+        parts, count = label(coverage, neighbours)
+        sums = np.bincount(parts.ravel(), weights=coverage.ravel(), minlength=count + 1)[1:]
+        quotas = sums.astype(int)
+        extra = round(sums.sum()) - quotas.sum()
+        quotas[np.argsort(quotas - sums, kind="stable")[:extra]] += 1
+
+        candidates = np.flatnonzero(parts)
+        order = np.lexsort((bayer(side).flat[candidates], -coverage.flat[candidates], parts.flat[candidates]))
+        sizes = np.bincount(parts.ravel())[1:]
+        starts = np.cumsum(sizes) - sizes
+        mip = np.zeros_like(coverage, dtype=int)
+        mip.flat[candidates[order]] = np.arange(len(order)) < np.repeat(starts + quotas, sizes)
+        chain.append(mip.tolist())
     palette = [(0,) * TINT_RGB, (ONE,) * TINT_RGB]
     return Indexed((BYTE_MAX,) * TINT_RGB, palette, chain, MASK1)
 

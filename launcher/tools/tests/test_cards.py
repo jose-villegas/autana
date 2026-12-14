@@ -26,7 +26,7 @@ from tests import soup
 from tests.r3d_env import needs_llvm  # noqa: E402
 
 # Fit, placement and reporting fixtures can require a card even when their source is a single quad.
-profitable_cards = patch('r3d.cards.decide.price_cards', new=lambda src, accepted, units, returned: accepted)
+profitable_cards = patch('r3d.cards.decide.price_cards', new=lambda src, accepted, units, returned, fidelity: accepted)
 
 SIDE = CARD_EPSILON * 12
 SEEDS = range(3)
@@ -909,6 +909,7 @@ class CardTests(unittest.TestCase):
         job.renderer.variant.ceiling = ceiling
         with patch.object(mesh_import, 'load_source', return_value=src), patch.object(emit, 'RayQuery'), \
                 patch.object(emit, 'material_views', return_value=(None, None)), patch.object(emit, 'make_shape', make), \
+                patch('r3d.cards.fidelity.score_groups', return_value=(0., {})), \
                 patch.object(decide, 'see_through_share', return_value=CARD_SEE_THROUGH_MIN), \
                 patch.object(mesh_source, 'drop_masked', side_effect=lambda _p, _uv, v, t, m, *_:
                              (v, t, m, np.ones(len(v), bool))):
@@ -1053,7 +1054,10 @@ class CardTests(unittest.TestCase):
                     patch.object(reference_render, 'RayQuery'), patch.object(reference_render, 'reference_variant'):
                 carded.reset_mock()
                 reference_render.reference_source(inputs.job(), inputs.scene())
-                carded.assert_called_once_with(src, settings, inputs.scene(), expected, budget=variant.triangles)
+                carded.assert_called_once()
+                self.assertEqual(carded.call_args.args, (src, settings, inputs.scene(), expected))
+                self.assertEqual(carded.call_args.kwargs['budget'], variant.triangles)
+                self.assertTrue(callable(carded.call_args.kwargs.get('allocations')))
 
     def test_partial_card_acceptance_hides_only_carded_source_objects(self):
         from r3d.cards import CARD_COVERED_MIN

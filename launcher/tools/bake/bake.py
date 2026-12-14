@@ -130,16 +130,19 @@ GPU_QUERY_TIMEOUT_S = 10
 # Each stage's entry scripts. Its code is their import closure (see stage_files), the C and the
 # submodules its files compile, and the requirements beside them. An entry named `file.py:function` keys only
 # the code that function and the closure's import-time statements reach (see stage_units).
+# Both the import and hidden-card references price alternatives on the same probes.
+CARD_PROBES = ("r3d/reference_set.py:probe_views", "r3d/reference_set.py:probe_face")
+CARD_ALLOCATION = "r3d/mesh_import.py:allocated_geometry"
 STAGES = {
     "poses": ("anim/track_host.py", "anim/keys_file.py", "anim/tracks_asset.py"),
-    "mesh": ("r3d/mesh_import.py:write_baked",),
+    "mesh": ("r3d/mesh_import.py:write_baked", *CARD_PROBES),
     "reference": ("r3d/reference_set.py:prepare_references", "r3d/reference_set.py:pack_references",
                   "r3d/reference_set.py:reference_inputs", "r3d/reference_set.py:canonical",
                   "r3d/reference_set.py:poses_text", "r3d/reference_render.py:render_sets",
-                  "r3d/reference_render.py:reference_variant"),
+                  "r3d/reference_render.py:reference_variant", CARD_ALLOCATION),
     # One traced pose of a reference set (produce.PoseStore): the source it is traced from and its trace and files.
     "reference_pose": ("r3d/reference_render.py:reference_source", "r3d/reference_render.py:REFERENCE_NORMALS",
-                       "r3d/reference_render.py:write_pose"),
+                       "r3d/reference_render.py:write_pose", CARD_ALLOCATION, *CARD_PROBES),
     "fit": ("r3d/fit/stage.py:fit", "r3d/reference_set.py:unpack_references"),
     "levels": ("r3d/lod/levels_stage.py:levels",),
     "blend": ("gltf/blend_skin_to_glb.py",),
@@ -680,7 +683,11 @@ def mesh_recipe(job, scene, tools):
         recipe["far_skins"] = {"region": canonical(region)}
     simplify = job.settings.simplify
     visibility = job.bake is not None and job.renderer.visibility is not None
-    if visibility or (simplify and simplify.seal_seams and scene.camera is not None):
+    if job.settings.cards is not None:
+        recipe["card_probes"] = canonical(job.settings.fit.probes)
+        recipe["card_fit_reserve"] = job.renderer.fit is not None
+    if visibility or ((job.settings.cards is not None or (simplify and simplify.seal_seams))
+                      and scene is not None and scene.camera is not None):
         recipe["camera"] = camera_inputs(scene)
         recipe["region"] = canonical(scene.region)
     return recipe
@@ -707,6 +714,8 @@ def reference_recipe(inputs, tools):
 
 def pose_recipe(recipe):
     """What one traced pose reads besides its own pose text."""
+    if recipe.get("triangle_budget") is not None:
+        return recipe
     return {name: value for name, value in recipe.items() if name != "probes"}
 
 

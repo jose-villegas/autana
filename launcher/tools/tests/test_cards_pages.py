@@ -65,25 +65,27 @@ class PageTests(unittest.TestCase):
         np.testing.assert_array_equal(decoded.levels[0], bits)
         np.testing.assert_array_equal(decoded.levels[1], mip)
 
-    def test_equal_coverage_breaks_ties_in_page_order_and_empty_blocks_stay_clear(self):
-        side = 1 << (texture_asset.MASK1_SIZE_LOG2_MIN + CARD_MIP_LEVELS - 1)
+    def test_each_one_texel_bar_spans_the_page_at_every_level(self):
+        block = 1 << (CARD_MIP_LEVELS - 1)
+        side = 2 * block << texture_asset.MASK1_SIZE_LOG2_MIN
         bits = np.zeros((side, side), bool)
-        bits[-1] = True
+        columns = np.array([block, side - block])
+        bits[:, columns] = True
         page = texture_asset.mask_texture(bits, CARD_MIP_LEVELS)
         for level, mip in enumerate(page.levels):
-            kept = side >> (2 * level)
-            expected = np.zeros_like(mip)
-            expected[-1, :kept] = 1
-            np.testing.assert_array_equal(mip, expected)
+            with self.subTest(level=level):
+                bars = np.asarray(mip)[:, columns >> level]
+                np.testing.assert_array_equal(bars.reshape(-1, 1 << level, len(columns)).sum(axis=1), 1)
+                self.assertEqual(np.count_nonzero(mip), bars.sum())
 
-    def test_mask1_any_child_keeps_one_texel_through_each_mip(self):
-        side = 1 << (texture_asset.MASK1_SIZE_LOG2_MIN + CARD_MIP_LEVELS - 1)
+    def test_largest_remainder_goes_to_the_more_covered_part(self):
+        side = 1 << (texture_asset.MASK1_SIZE_LOG2_MIN + 1)
         bits = np.zeros((side, side), bool)
-        bits[-1, -1] = True
-        indexed = texture_asset.mask_texture(bits, CARD_MIP_LEVELS, keep_any=True)
-        for mip in indexed.levels:
-            self.assertEqual(np.count_nonzero(mip), 1)
-            self.assertEqual(mip[-1][-1], 1)
+        bits[0, :2] = True
+        bits[-1, -6::2] = True
+        mip = texture_asset.mask_texture(bits, 2).levels[1]
+        self.assertEqual(np.count_nonzero(mip), 1)
+        self.assertEqual(np.count_nonzero(mip[-1]), 1)
 
     def test_card_luvs_chart_zero_is_page_and_every_code_is_one(self):
         from types import SimpleNamespace
