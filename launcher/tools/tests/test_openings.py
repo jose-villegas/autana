@@ -1040,6 +1040,32 @@ class PipelineTests(unittest.TestCase):
         return source, job, scene
 
     @needs_llvm
+    def test_card_must_lower_the_drawn_floor(self):
+        from dataclasses import replace
+        from r3d.cards.openings.choice import chosen_cards
+        from r3d.ray_query import RayQuery
+        from test_card_floor_saving import plate
+        from test_r3d_detail import sphere
+
+        square = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
+        for shape, pays in ((plate, False), (sphere, True)):
+            with self.subTest(shape=shape.__name__):
+                points, faces = shape()
+                front = np.flatnonzero(points[faces].mean(axis=1)[:, 0] < points[:, 0].mean())
+                source = SimpleNamespace(p=points, tri_v=faces, tri_o=np.zeros(len(faces), dtype=int))
+                pocket = replace(frontal_pocket((square,), len(square), points), front=front)
+                kept, _, _, choices = chosen_cards(source, [pocket], RayQuery(points, faces), STREET_EYES,
+                                                    1, 100., "card")
+                result, = choices
+                self.assertEqual(result.saved, len(front))
+                self.assertGreater(result.saved, result.cost)
+                self.assertEqual(bool(kept), pays)
+                if pays:
+                    self.assertGreater(result.floor_saved, result.cost)
+                else:
+                    self.assertEqual(result.floor_saved, 0)
+
+    @needs_llvm
     def test_front_plane_minimizes_protruding_panel_shift(self):
         from dataclasses import replace
         from r3d.cards.openings.choice import chosen_cards

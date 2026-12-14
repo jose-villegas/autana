@@ -337,7 +337,12 @@ Set `metre` to the positive number of source units per metre. The renderer needs
 Within half the longer span in depth, the outer rim absorbs same-side outlines projected into its wall plane with 1 cm slack.
 Welded frames grow to their outer boundary before pricing, stopping at parts that reach the wall perimeter.
 
-Every surviving pocket has a rim and a choice record. A card pays when it saves more source triangles than it draws.
+Every surviving pocket records its rim, source triangles freed and estimated drawn floor saving.
+A card pays when the saving exceeds its triangle count.
+
+Pricing starts at the allocator's `FLOOR_SHARE` and can overestimate savings if allocation selects a coarser share.
+Each card adds its faces back to the remaining pieces for comparison. Survivors are priced again after each drop.
+
 Only cards pin their outline corners and wall-edge crossings during simplification, fitting and LOD.
 
 | `choice` | When a pocket gets a card |
