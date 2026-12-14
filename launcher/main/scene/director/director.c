@@ -255,6 +255,21 @@ director_bind_block(scene_t* scene, scene_director_t* director, scene_row_t enti
     *times_ms += binding->curve.count;
 }
 
+scene_director_t*
+scene_director_find(entity_t entity, scene_t** owner) {
+    scene_row_t row;
+    scene_t* scene = scene_entity_row(entity, &row);
+    if (scene != NULL) {
+        for (int d = 0; d < scene->asset.director_count; d++) {
+            if (scene->asset.directors[d].entity == row) {
+                *owner = scene;
+                return &scene->directors[d];
+            }
+        }
+    }
+    return NULL;
+}
+
 static void
 director_camera_cut(scene_t* scene, const scene_director_t* director) {
     const anim_bound_t* fields = scene->director_fields + director->field_first;
