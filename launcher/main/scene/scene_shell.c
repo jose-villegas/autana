@@ -54,6 +54,7 @@ finish_compose(bool expanded, bool composed, const scene_target_t* target) {
         for (int i = 0; i < count; i++) {
             gfx_mark_dirty(rects[i].x, rects[i].y, rects[i].w, rects[i].h);
         }
+        picture_painted_over = true; /* the UI paints after this, unless it keeps the picture */
         framebuffer_picture = gfx_mode_current()->layout == GFX_LAYOUT_FULL_FB && !render_context_has_overlay(context);
         if (composed) {
             composed_rows =
@@ -79,8 +80,8 @@ compose_picture(uint32_t dt_ms, bool drawn) {
     composed_rows = recti_empty();
     if (picture_painted_over) {
         (void)render_context_compose(render_context_main(), NULL, NULL, NULL);
+        picture_painted_over = false;
     }
-    picture_painted_over = true;
     scene_target_t target;
     fill_target(&target);
     /* Partial redraw rewrites some rows only; otherwise these are all of them. */

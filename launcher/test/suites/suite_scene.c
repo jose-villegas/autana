@@ -4379,6 +4379,21 @@ test_a_ui_gone_over_a_frame_that_composed_nothing_comes_off(void) {
     TEST_ASSERT_EQUAL_HEX16(scene_inside, gfx_framebuffer()[inside]);
 }
 
+/* A half picture is not painted over by the UI: the next frame, nothing
+ * moved, composes no row. */
+static void
+test_a_still_half_picture_composes_no_row(void) {
+    kept_picture_fixture();
+    render_context_set_scale(render_context_main(), 50);
+    scene_shell_render(16);
+    TEST_ASSERT_TRUE(scene_shell_compose_drawn());
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    TEST_ASSERT_TRUE(gfx_frame_expanded());
+    const render_context_frame_t frame = render_context_frame(render_context_main());
+    TEST_ASSERT_EQUAL_INT(frame.rows_first, frame.rows_end);
+}
+
 /* A scene torn down after its compose leaves nothing to compose again from. */
 static void
 test_a_dropped_picture_cannot_be_composed_again(void) {
@@ -10236,6 +10251,7 @@ run_scene_suite(void) {
     RUN_TEST(test_a_kept_picture_composes_only_what_changed);
     RUN_TEST(test_a_ui_gone_over_a_frame_that_composed_nothing_comes_off);
     RUN_TEST(test_a_dropped_picture_cannot_be_composed_again);
+    RUN_TEST(test_a_still_half_picture_composes_no_row);
     RUN_TEST(test_blended_expand_blends_within_seams_and_doubles_across_them);
     RUN_TEST(test_expanded_overlay_resets_and_restores_clip);
     RUN_TEST(test_ui_replay_over_expanded_scene_matches_full_frame);
