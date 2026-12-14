@@ -311,7 +311,8 @@ render_context_debug_view_widest(void) {
 
 /* The scratch the raster needs as it stands, and in a build that can show a
  * debug view no less than with the widest view's pixels: showing a view, or
- * another after it, then needs no larger block. Keep the attachment
+ * another after it, then needs no larger block; one row more at its tail
+ * (RENDER_COMPOSE_AGAIN_ROW_BYTES). Keep the attachment
  * locals off the raster draw's stack chain. */
 static __attribute__((noinline)) size_t
 scratch_bytes_with_view(render_context_t* c) {
@@ -330,7 +331,7 @@ scratch_bytes_with_view(render_context_t* c) {
         needed = with_widest > needed ? with_widest : needed;
     }
 #endif
-    return needed;
+    return needed + RENDER_COMPOSE_AGAIN_ROW_BYTES;
 }
 
 /* Dynamic resolution needs the finest step's scratch so a step never
@@ -978,7 +979,9 @@ render_context_compose_again(render_context_t* c, uint16_t* destination, recti_t
     if (!render_context_can_compose_again(c, destination)) {
         return false;
     }
-    raster_upscale_again(&c->raster, destination, area);
+    assert(c->scratch_bytes >= RENDER_COMPOSE_AGAIN_ROW_BYTES);
+    uint16_t* beside = (uint16_t*)((uint8_t*)c->scratch + c->scratch_bytes - RENDER_COMPOSE_AGAIN_ROW_BYTES);
+    raster_upscale_again(&c->raster, destination, area, beside);
     return true;
 }
 

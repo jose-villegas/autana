@@ -4121,7 +4121,7 @@ test_the_scratch_is_the_finest_steps_raster_block(void) {
     const raster_attachment_t* const attached[] = {&view_pixels};
     finest.attachments = attached;
     finest.attachment_count = 1;
-    const size_t needed = raster_scratch_bytes(&finest);
+    const size_t needed = raster_scratch_bytes(&finest) + RENDER_COMPOSE_AGAIN_ROW_BYTES;
     TEST_ASSERT_EQUAL_UINT(needed, c->scratch_bytes);
     TEST_ASSERT_TRUE(taken >= c->scratch_bytes);
 }

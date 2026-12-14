@@ -241,5 +241,6 @@ recti_t raster_destination_rect(const raster_t* raster, int width, int height, r
 void raster_upscale_picture(raster_t* raster, const gfx_target_t* picture, uint16_t* destination, uint8_t* seams,
                             int width, int height);
 /* `area` of the last upscale's destination written again from what was last
- * drawn, at that upscale's size and with no seams; the pixels around it stay. */
-void raster_upscale_again(raster_t* raster, uint16_t* destination, recti_t area);
+ * drawn, at that upscale's size and with no seams; the pixels around it stay,
+ * kept meanwhile in `beside`, one destination row. */
+void raster_upscale_again(raster_t* raster, uint16_t* destination, recti_t area, uint16_t* beside);
