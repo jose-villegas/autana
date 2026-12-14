@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from asset.asset_pack import PackError
+from asset.asset_pack import PackError, padded
 from r3d import lcol_asset, mesh_asset, mesh_bundle, mesh_source, ray_query, reference_render
 from r3d.cards import (CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOOR_EPS2, CARD_MAX_SIDE, CARD_MASK_TEXELS, CARD_MIP_LEVELS,
                        CARD_RADIUS, CARD_SEE_THROUGH_MIN, CARD_SILHOUETTE_MIN, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR,
@@ -28,7 +28,7 @@ from r3d.obj import Texture
 from r3d.ray_query import RayQuery
 from r3d.reference_render import camera_hidden, main
 from r3d.texture import texture_asset as ltex, uv_transfer as luvs
-from r3d.texture.texture_asset import mask_texture, MASK1_MIP_KEPT, MASK1_SIZE_LOG2_MIN, SIZE_LOG2_MAX
+from r3d.texture.texture_asset import mask_texture, MASK1_SIZE_LOG2_MIN, SIZE_LOG2_MAX
 from r3d.views.probes import ProbeViews
 from tests import r3d_env  # noqa: F401  (keeps Windows LLVM loaded until exit)
 from tests.r3d_env import needs_llvm  # noqa: E402
@@ -163,15 +163,15 @@ class CardContractTests(unittest.TestCase):
         padding = 1 << (CARD_MIP_LEVELS - 1)
         masks = [np.ones((padding + k, 2 * padding + k), bool) for k in (1, 2, 3)]
         pages, rects = pack_pages(masks)
-        for mask, (page, x, y, width, height) in zip(masks, rects):
+        for page, x, y, width, height in rects:
             self.assertEqual((x % padding, y % padding), (0, 0))
-            local = np.pad(mask, ((0, -height % padding), (0, -width % padding)))
-            for _ in range(CARD_MIP_LEVELS - 1):
-                h, w = local.shape
-                local = local.reshape(h // 2, 2, w // 2, 2).sum(axis=(1, 3)) >= MASK1_MIP_KEPT
             mip = np.asarray(mask_texture(pages[page], CARD_MIP_LEVELS).levels[-1])
-            np.testing.assert_array_equal(mip[y//padding:y//padding+len(local),
-                                               x//padding:x//padding+local.shape[1]], local)
+            row, col = y // padding, x // padding
+            self.assertTrue(mip[row:row+height//padding, col:col+width//padding].all())
+            bottom = row + padded(height, padding) // padding
+            right = col + padded(width, padding) // padding
+            self.assertFalse(mip[[row-1, bottom], col-1:right+1].any())
+            self.assertFalse(mip[row:bottom, [col-1, right]].any())
 
     def test_page_refusals(self):
         for mask in (np.ones((0, 1), bool), np.ones((1, 0), bool), np.ones((PAGE_SIDE, 1), bool)):
@@ -181,17 +181,15 @@ class CardContractTests(unittest.TestCase):
             with self.subTest(levels=levels), self.assertRaisesRegex(ValueError, 'mip count'):
                 pack_pages([], levels)
 
-    def test_second_mip_uses_children_coverage(self):
-        bits = np.zeros((16, 16), bool)
-        for count in range(5):
-            y, x = divmod(count, 4)
-            block = bits[y*4:y*4+4, x*4:x*4+4]
-            children = block.reshape(2, 2, 2, 2).transpose(0, 2, 1, 3)
-            for index in range(count):
-                children[index//2, index%2] = True
-        mip = np.asarray(mask_texture(bits, 3).levels[2])
-        for count in range(5):
-            self.assertEqual(bool(mip[divmod(count, 4)]), count >= MASK1_MIP_KEPT)
+    def test_second_mip_ranks_original_blocks_before_quantisation(self):
+        block = 1 << (CARD_MIP_LEVELS - 1)
+        side = block << MASK1_SIZE_LOG2_MIN
+        bits = np.zeros((side, side), bool)
+        # Both blocks win two places at level one. Only the second has more than half its area set.
+        bits[:block//2, :block] = True
+        bits[:block-1, block:2*block-1] = True
+        last = np.asarray(mask_texture(bits, CARD_MIP_LEVELS).levels[-1])
+        np.testing.assert_array_equal(np.argwhere(last), [[0, 1]])
 
     @needs_llvm
     def test_probe_weights_visibility_distance_lens_and_accumulation(self):

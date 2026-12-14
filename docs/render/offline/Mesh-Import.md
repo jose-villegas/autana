@@ -298,7 +298,7 @@ The same seen-area weights and coverage threshold apply to slab and crossed card
 | Slab hits | Fit cards use their final slab half-depth (`epsilon`). Crossed cards use the group's full extent along the plane normal. |
 | Corner albedo | Mask quadrants supply corner albedos, which receive bake light. |
 | Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |
-| Mip coverage | Material cards keep a parent when at least `R3D_TEXTURE_MASK1_MIP_KEPT` children are kept. Unit cards dither the children's mean coverage on a page-aligned Bayer grid. |
+| Mip coverage | Card pages preserve the level-zero covered fraction by keeping the fullest level-zero blocks first ([LTEX](../../assets/formats/LTEX.md)). |
 | Unit sampling | The nearest training eye sets the slab and texel sizes in panel pixels. Unit depth caps the slab. Bar width and page size bound the texel size. Any supersample hit keeps the texel. |
 
 Copies share a mesh and pages per handedness. Each prototype has its own

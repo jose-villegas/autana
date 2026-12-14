@@ -36,6 +36,14 @@ the total. The work folder's `measurements.json` reports, for each still, the
 mean linear luminance over the eroded reference skin masks, the bounce share
 and the pixel differences.
 
+## Generated files
+
+<!-- generated: generated-files-render-lab check: python scripts/gates/check_generated_files.py --check-table -->
+| Output | Generator | Run in | Command |
+|---|---|---|---|
+| [stress_mask_generated.h](../stress/stress_mask_generated.h) | [gen_stress_mask.py](gen_stress_mask.py) | `launcher/main/apps/render_lab/` | `python tools/gen_stress_mask.py > stress/stress_mask_generated.h` |
+<!-- /generated: generated-files-render-lab -->
+
 ## Host renders
 
 ```sh

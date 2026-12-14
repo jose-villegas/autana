@@ -250,13 +250,9 @@ int stress_copy_mesh(const stress_params_t* p, int copy);
 #define STRESS_MIX_UNIFORM_PERIOD 2
 stress_params_t stress_copy_params(const stress_params_t* p, int copy);
 
-/* A textured preset's LTEX entry. TEXTURED: a brick 2^STRESS_TEXTURE_SIZE_LOG2
- * texels a side and its mips, repeated STRESS_TEXTURE_REPEATS times across a
- * plane and once across a foliage card. MASKED: a MASK1 disc
- * 2^STRESS_MASK_SIZE_LOG2 texels a side with scattered one-texel holes,
- * keeping about 0.7 of a card, so its rows break into ragged runs as a leaf
- * card's do; each mip keeps a texel where half or more of the four it
- * covers are kept. A card's UVs span its texture once. */
+/* A plane repeats the brick STRESS_TEXTURE_REPEATS times. A foliage card
+ * spans one brick or a perforated MASK1 disc with about 0.7 coverage.
+ * The disc keeps that coverage through its mips. */
 #define STRESS_TEXTURE_SIZE_LOG2 6
 #define STRESS_TEXTURE_REPEATS   3
 #define STRESS_MASK_SIZE_LOG2    5

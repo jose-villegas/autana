@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <string.h>
 
-#include "collections/bits.h"
+#include "apps/render_lab/stress/stress_mask_generated.h"
 #include "collections/bytes_write.h"
 #include "core/tune.h"
 #include "gfx/gfx.h"
@@ -633,13 +633,7 @@ stress_cut_px(const stress_params_t* p, int short_px) {
 #define STRESS_BRICK_STEP       8
 #define STRESS_TEXTURE_SIDE     (1 << STRESS_TEXTURE_SIZE_LOG2)
 #define STRESS_TEXTURE_LEVELS   (STRESS_TEXTURE_SIZE_LOG2 - R3D_TEXTURE_SIZE_LOG2_MIN + 1)
-#define STRESS_MASK_SIDE        (1 << STRESS_MASK_SIZE_LOG2)
-#define STRESS_MASK_LEVELS      (STRESS_MASK_SIZE_LOG2 - R3D_TEXTURE_MASK1_SIZE_LOG2_MIN + 1)
-/* One texel in this many inside the disc is a hole: the disc keeps pi/4 of
- * the square, so the mask keeps about 0.7 of a card. */
-#define STRESS_MASK_HOLE_PERIOD 10
-#define STRESS_MASK_SEED        0x1EAFU
-#define STRESS_MASK_TINT        128
+#define STRESS_BRICK_TEXELS_OFF (R3D_TEXTURE_HEADER_SIZE + R3D_TEXTURE_COLOURS * R3D_TEXTURE_PALETTE_STRIDE)
 
 static int
 brick_index(int x, int y) {
@@ -652,77 +646,16 @@ brick_index(int x, int y) {
     return 1 + (int)(rng_hash(STRESS_BRICK_SEED, brick, (uint32_t)course, 0) % STRESS_BRICK_COLOURS);
 }
 
-/* A textured surface's entry: its format, level 0's side, its levels and tint. */
-typedef struct {
-    uint16_t format;
-    int size_log2, levels;
-    uint8_t tint;
-} stress_entry_t;
-
-static stress_entry_t
-entry_of(stress_surface_t surface) {
-    return surface == STRESS_SURFACE_MASKED
-               ? (stress_entry_t){R3D_TEXTURE_MASK1, STRESS_MASK_SIZE_LOG2, STRESS_MASK_LEVELS, STRESS_MASK_TINT}
-               : (stress_entry_t){R3D_TEXTURE_INDEX4, STRESS_TEXTURE_SIZE_LOG2, STRESS_TEXTURE_LEVELS,
-                                  STRESS_BRICK_TINT};
-}
-
-static size_t
-palette_bytes(stress_entry_t e) {
-    return (size_t)r3d_texture_colours(e.format) * R3D_TEXTURE_PALETTE_STRIDE;
-}
-
 size_t
 stress_texture_bytes(stress_surface_t surface) {
-    const stress_entry_t e = entry_of(surface);
-    size_t bytes = R3D_TEXTURE_HEADER_SIZE + palette_bytes(e);
-    for (int l = 0; l < e.levels; l++) {
-        bytes += r3d_texture_level_bytes(e.format, e.size_log2 - l);
+    if (surface == STRESS_SURFACE_MASKED) {
+        return sizeof stress_mask_ltex;
+    }
+    size_t bytes = STRESS_BRICK_TEXELS_OFF;
+    for (int l = 0; l < STRESS_TEXTURE_LEVELS; l++) {
+        bytes += r3d_texture_level_bytes(R3D_TEXTURE_INDEX4, STRESS_TEXTURE_SIZE_LOG2 - l);
     }
     return bytes;
-}
-
-/* Texel (x, y) of the mask's level 0: inside the disc and not a hole.
- * Doubled coordinates put the disc's centre between the middle texels. */
-static bool
-mask_kept(int x, int y) {
-    const int dx = (2 * x) + 1 - STRESS_MASK_SIDE;
-    const int dy = (2 * y) + 1 - STRESS_MASK_SIDE;
-    const bool in_disc = (dx * dx) + (dy * dy) < STRESS_MASK_SIDE * STRESS_MASK_SIDE;
-    return in_disc && rng_hash(STRESS_MASK_SEED, (uint32_t)x, (uint32_t)y, 0) % STRESS_MASK_HOLE_PERIOD != 0;
-}
-
-/* Kept texels among the 2x2 of a level `side` wide whose top-left is (x, y). */
-static int
-kept_under(const uint8_t* level, int side, int x, int y) {
-    int count = 0;
-    for (int k = 0; k < 4; k++) {
-        count += bits8_get(level, (size_t)((y + (k / 2)) * side) + (size_t)x + (size_t)(k % 2)) ? 1 : 0;
-    }
-    return count;
-}
-
-/* The mask's colour 1 is the mean, so a kept texel draws the vertex light;
- * level 0 from mask_kept(), each mip from the level above. */
-static void
-write_mask(uint8_t* palette, uint8_t* texels) {
-    memset(palette + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_TINT_RGB);
-    const uint8_t* above = NULL;
-    for (int l = 0; l < STRESS_MASK_LEVELS; l++) {
-        const int side = STRESS_MASK_SIDE >> l;
-        for (int y = 0; y < side; y++) {
-            for (int x = 0; x < side; x++) {
-                const bool kept = above == NULL
-                                      ? mask_kept(x, y)
-                                      : kept_under(above, 2 * side, 2 * x, 2 * y) >= R3D_TEXTURE_MASK1_MIP_KEPT;
-                if (kept) {
-                    bits8_set(texels, (size_t)(y * side) + (size_t)x);
-                }
-            }
-        }
-        above = texels;
-        texels += r3d_texture_level_bytes(R3D_TEXTURE_MASK1, STRESS_MASK_SIZE_LOG2 - l);
-    }
 }
 
 /* Mortar is pale; bricks run a warm ramp. A level's texel is its 2x2
@@ -750,22 +683,21 @@ write_brick(uint8_t* palette, uint8_t* texels) {
 
 void
 stress_texture_write(stress_surface_t surface, uint8_t* ltex) {
-    const stress_entry_t e = entry_of(surface);
+    if (surface == STRESS_SURFACE_MASKED) {
+        memcpy(ltex, stress_mask_ltex, sizeof stress_mask_ltex);
+        return;
+    }
     memset(ltex, 0, stress_texture_bytes(surface));
     const uint16_t version = R3D_TEXTURE_VERSION;
+    const uint16_t format = R3D_TEXTURE_INDEX4;
     memcpy(ltex + R3D_TEXTURE_AT_VERSION, &version, sizeof version);
-    memcpy(ltex + R3D_TEXTURE_AT_FORMAT, &e.format, sizeof e.format);
-    ltex[R3D_TEXTURE_AT_SIZE_LOG2] = (uint8_t)e.size_log2;
-    ltex[R3D_TEXTURE_AT_LEVELS] = (uint8_t)e.levels;
-    memset(ltex + R3D_TEXTURE_AT_TINT, e.tint, R3D_TEXTURE_TINT_RGB);
+    memcpy(ltex + R3D_TEXTURE_AT_FORMAT, &format, sizeof format);
+    ltex[R3D_TEXTURE_AT_SIZE_LOG2] = STRESS_TEXTURE_SIZE_LOG2;
+    ltex[R3D_TEXTURE_AT_LEVELS] = STRESS_TEXTURE_LEVELS;
+    memset(ltex + R3D_TEXTURE_AT_TINT, STRESS_BRICK_TINT, R3D_TEXTURE_TINT_RGB);
     bytes_write_u32(ltex + R3D_TEXTURE_AT_PALETTE_OFF, R3D_TEXTURE_HEADER_SIZE);
-    bytes_write_u32(ltex + R3D_TEXTURE_AT_TEXELS_OFF, R3D_TEXTURE_HEADER_SIZE + (uint32_t)palette_bytes(e));
-    uint8_t* palette = ltex + R3D_TEXTURE_HEADER_SIZE;
-    if (surface == STRESS_SURFACE_MASKED) {
-        write_mask(palette, palette + palette_bytes(e));
-    } else {
-        write_brick(palette, palette + palette_bytes(e));
-    }
+    bytes_write_u32(ltex + R3D_TEXTURE_AT_TEXELS_OFF, STRESS_BRICK_TEXELS_OFF);
+    write_brick(ltex + R3D_TEXTURE_HEADER_SIZE, ltex + STRESS_BRICK_TEXELS_OFF);
 }
 
 /* Each vertex's UV in 1/16 texel (R3D_TEXTURE_UV_SHIFT) from origin 0: a
@@ -775,7 +707,8 @@ static void
 texture_uvs(const stress_params_t* p, int vertex_count, const stress_buffers_t* b) {
     const int one = 1 << R3D_TEXTURE_UV_SHIFT;
     if (p->shape == STRESS_SHAPE_FOLIAGE) {
-        const int side = (1 << entry_of(p->surface).size_log2) * one;
+        const int log2_side = p->surface == STRESS_SURFACE_MASKED ? STRESS_MASK_SIZE_LOG2 : STRESS_TEXTURE_SIZE_LOG2;
+        const int side = (1 << log2_side) * one;
         for (int v = 0; v < vertex_count; v++) {
             const uint8_t* corner = quad_corners[v % QUAD_VERTICES];
             b->uvs[v][0] = (int16_t)(corner[0] * side);

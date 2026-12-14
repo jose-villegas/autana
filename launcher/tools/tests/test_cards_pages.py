@@ -34,6 +34,18 @@ class PageTests(unittest.TestCase):
             self.assertFalse(pages[page][y:y+height, x-padding:x].any())
         self.assertLess(len(pages), len(masks))
 
+    def test_one_texel_bars_preserve_level_zero_coverage(self):
+        pitch = 1 << (CARD_MIP_LEVELS - 1)
+        side = pitch << texture_asset.MASK1_SIZE_LOG2_MIN
+        y, x = np.indices((side, side))
+        bars = (x - y - 1) % pitch == 0
+        page = texture_asset.mask_texture(bars, CARD_MIP_LEVELS)
+        for level, rows in enumerate(page.levels):
+            with self.subTest(level=level):
+                mip = np.asarray(rows)
+                self.assertGreater(mip.sum(), 0)
+                self.assertAlmostEqual(mip.mean(), bars.mean(), delta=1 / mip.size)
+
     def test_mask1_mips_and_roundtrip(self):
         side = 1 << texture_asset.MASK1_SIZE_LOG2_MIN
         bits = np.zeros((side * 2, side * 2), bool)
@@ -43,16 +55,26 @@ class PageTests(unittest.TestCase):
             block.flat[:count] = True
         indexed = texture_asset.mask_texture(bits, 2)
         mip = np.asarray(indexed.levels[1])
-        for count in range(5):
-            y, x = divmod(count, side)
-            self.assertEqual(bool(mip[y, x]), count >= texture_asset.MASK1_MIP_KEPT)
+        # Ten hits in four-texel blocks round to two (ties to even).
+        np.testing.assert_array_equal(np.flatnonzero(mip), [3, 4])
         blob = texture_asset.pack_ltex(indexed)
-        self.assertEqual(blob.hex(), '010002000302ffffff000000140000001c0000000000000080808000f4400303000000001c00')
+        self.assertEqual(blob.hex(), '010002000302ffffff000000140000001c0000000000000080808000f4400303000000001800')
         decoded = texture_asset.decode(blob)
         self.assertEqual(decoded.format, texture_asset.MASK1)
         self.assertEqual(decoded.palette[1], (texture_asset.ONE,) * texture_asset.TINT_RGB)
         np.testing.assert_array_equal(decoded.levels[0], bits)
         np.testing.assert_array_equal(decoded.levels[1], mip)
+
+    def test_equal_coverage_breaks_ties_in_page_order_and_empty_blocks_stay_clear(self):
+        side = 1 << (texture_asset.MASK1_SIZE_LOG2_MIN + CARD_MIP_LEVELS - 1)
+        bits = np.zeros((side, side), bool)
+        bits[-1] = True
+        page = texture_asset.mask_texture(bits, CARD_MIP_LEVELS)
+        for level, mip in enumerate(page.levels):
+            kept = side >> (2 * level)
+            expected = np.zeros_like(mip)
+            expected[-1, :kept] = 1
+            np.testing.assert_array_equal(mip, expected)
 
     def test_mask1_any_child_keeps_one_texel_through_each_mip(self):
         side = 1 << (texture_asset.MASK1_SIZE_LOG2_MIN + CARD_MIP_LEVELS - 1)

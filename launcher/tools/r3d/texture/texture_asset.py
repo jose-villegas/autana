@@ -10,9 +10,9 @@ OWNER = pathlib.Path(__file__).resolve().parents[3] / "main/render/texture/r3d_t
 TYPE = b"LTEX"
 UVS_TYPE = b"LUVS"  # a mesh's texturing, written by uv_transfer.py
 VERSION = read_version(OWNER, "R3D_TEXTURE_VERSION")
-INDEX4, MASK1, MASK1_PER_BYTE, MASK1_SIZE_LOG2_MIN, MASK1_MIP_KEPT, MASK1_COLOURS, INDEX4_PER_BYTE, \
+INDEX4, MASK1, MASK1_PER_BYTE, MASK1_SIZE_LOG2_MIN, MASK1_COLOURS, INDEX4_PER_BYTE, \
     COLOURS, PALETTE_STRIDE, ONE, SIZE_LOG2_MIN, SIZE_LOG2_MAX, TINT_RGB = read_defines(OWNER, "R3D_TEXTURE_",
-        ("INDEX4", "MASK1", "MASK1_PER_BYTE", "MASK1_SIZE_LOG2_MIN", "MASK1_MIP_KEPT", "MASK1_COLOURS",
+        ("INDEX4", "MASK1", "MASK1_PER_BYTE", "MASK1_SIZE_LOG2_MIN", "MASK1_COLOURS",
          "INDEX4_PER_BYTE", "COLOURS", "PALETTE_STRIDE", "ONE", "SIZE_LOG2_MIN", "SIZE_LOG2_MAX", "TINT_RGB"))
 TINT_PADDING = read_define(OWNER, "R3D_TEXTURE_TINT_BYTES") - TINT_RGB
 HEADER_FIELDS = (("VERSION", "H"), ("FORMAT", "H"), ("SIZE_LOG2", "B"), ("LEVELS", "B"),
@@ -74,30 +74,8 @@ def material_texture(linear_rgb, size, tint=None):
                    [level.astype(int).tolist() for level in levels])
 
 
-# Priority of evenly spaced texels in a page-aligned ordered dither tile.
-MASK_BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
-
-
-def dither_mask(coverage):
-    """Quantise each Bayer tile to its mean coverage, keeping empty and solid texels fixed."""
-    import numpy as np
-
-    side = len(coverage)
-    tile = len(MASK_BAYER)
-    cells = side // tile
-    levels = coverage.reshape(cells, tile, cells, tile).transpose(0, 2, 1, 3).reshape(cells, cells, tile ** 2)
-    thresholds = (np.asarray(MASK_BAYER).ravel() + 0.5) / tile ** 2
-    priority = levels - thresholds
-    priority = np.where(levels == 0, -np.inf, np.where(levels == 1, np.inf, priority))
-    order = np.argsort(-priority, axis=-1, kind='stable')
-    count = np.rint(levels.sum(axis=-1, keepdims=True)).astype(int)
-    bits = np.empty_like(levels, dtype=bool)
-    np.put_along_axis(bits, order, np.arange(tile ** 2) < count, axis=-1)
-    return bits.reshape(cells, cells, tile, tile).transpose(0, 2, 1, 3).reshape(side, side)
-
-
-def mask_texture(pages_bits, levels, *, keep_any=False, coverage=False):
-    """A MASK1 page and its coverage mips; palette colour 1 preserves vertex light."""
+def mask_texture(pages_bits, levels, *, keep_any=False):
+    """Preserve level-zero coverage on each MASK1 page. Equal blocks keep row-major order."""
     import numpy as np
 
     bits = np.asarray(pages_bits, dtype=bool)
@@ -105,14 +83,21 @@ def mask_texture(pages_bits, levels, *, keep_any=False, coverage=False):
     if bits.shape != (len(bits), len(bits)) or not 1 <= levels <= log2 - MASK1_SIZE_LOG2_MIN + 1:
         raise ValueError("MASK1 page shape or mip count is invalid")
     chain = [bits.astype(int).tolist()]
-    for _ in range(1, levels):
-        side = len(bits) // 2
-        children = bits.reshape(side, 2, side, 2)
-        if coverage:
-            bits = dither_mask(children.mean(axis=(1, 3)))
+    fraction = bits.mean()
+    for level in range(1, levels):
+        block = 1 << level
+        side = len(bits) // block
+        coverage = bits.reshape(side, block, side, block).mean(axis=(1, 3)).ravel()
+        # A compact impostor can lose all overlap with thin legs at its smallest switch height.
+        if keep_any:
+            mip = (coverage > 0).astype(int)
         else:
-            bits = children.any(axis=(1, 3)) if keep_any else children.sum(axis=(1, 3)) >= MASK1_MIP_KEPT
-        chain.append(bits.astype(int).tolist())
+            candidates = np.flatnonzero(coverage)
+            order = np.argsort(-coverage[candidates], kind="stable")
+            keep = round(fraction * coverage.size)
+            mip = np.zeros(coverage.size, dtype=int)
+            mip[candidates[order[:keep]]] = 1
+        chain.append(mip.reshape(side, side).tolist())
     palette = [(0,) * TINT_RGB, (ONE,) * TINT_RGB]
     return Indexed((BYTE_MAX,) * TINT_RGB, palette, chain, MASK1)
 

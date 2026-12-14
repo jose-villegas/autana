@@ -743,5 +743,5 @@ class ThinUnitTests(unittest.TestCase):
         bits[4:6, 2:4] = True
         bits[:, 6] = True
         expected = bytes.fromhex('010002000403ffffff000000140000001c000000000000008080800041004200440048004c004c'
-                                 '004000400040004000400040004000400040004000090a0a08080808082322')
+                                 '004000400040004000400040004000400040004000090a0a00000000000300')
         self.assertEqual(texture_asset.pack_ltex(texture_asset.mask_texture(bits, 3)), expected)

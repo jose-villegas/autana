@@ -601,10 +601,6 @@ test_near_plane_sweeps_behind_and_clipped_triangles(void) {
 /* The mask keeps about 0.7 of a card: between these shares. */
 #define FOLIAGE_KEPT_LEAST 0.6F
 #define FOLIAGE_KEPT_MOST  0.8F
-/* A mip texel covers MIP_COVERS texels of the level above and is kept when
- * MIP_KEPT_SHARE of them are: the rule stated here, not read from the code. */
-#define MIP_COVERS         4
-#define MIP_KEPT_SHARE     0.5F
 
 /* Whether (x, y) is inside triangle t of `src`, seen down z, either winding. */
 static bool
@@ -727,9 +723,6 @@ kept_texels(const r3d_texture_t* t, int level, int side) {
     return kept;
 }
 
-/* The masked presets' entry opens as a MASK1 texture with every level
- * down to MASK1's smallest; its level 0 keeps about 0.7 of a card, and
- * each mip keeps a texel where half or more of the four it covers are. */
 static void
 test_foliage_mask_opens_as_mask1_and_keeps_about_0_7_of_a_card(void) {
     const size_t bytes = stress_texture_bytes(STRESS_SURFACE_MASKED);
@@ -748,18 +741,7 @@ test_foliage_mask_opens_as_mask1_and_keeps_about_0_7_of_a_card(void) {
     TEST_ASSERT_LESS_THAN_FLOAT(FOLIAGE_KEPT_MOST, share);
     for (int l = 1; l < t->levels; l++) {
         const int s = side >> l;
-        for (int y = 0; y < s; y++) {
-            for (int x = 0; x < s; x++) {
-                int under = 0;
-                for (int k = 0; k < 4; k++) {
-                    const int o = (((2 * y) + (k / 2)) * (2 * s)) + (2 * x) + (k % 2);
-                    under += bits8_get(t->texels[l - 1], (size_t)o) ? 1 : 0;
-                }
-                const int o = (y * s) + x;
-                const bool half_or_more = (float)under / (float)MIP_COVERS >= MIP_KEPT_SHARE;
-                TEST_ASSERT_EQUAL_INT(half_or_more ? 1 : 0, bits8_get(t->texels[l], (size_t)o) ? 1 : 0);
-            }
-        }
+        TEST_ASSERT_FLOAT_WITHIN(0.5F, share * (float)(s * s), (float)kept_texels(t, l, s));
     }
     memory_free(t);
     memory_free(ltex);
@@ -1156,6 +1138,13 @@ test_curve_presets_build_their_target_workloads(void) {
 }
 
 static void
+run_stress_mask_suite(void) {
+    RUN_TEST(test_foliage_mask_opens_as_mask1_and_keeps_about_0_7_of_a_card);
+}
+
+SUITE_REGISTER(run_stress_mask_suite);
+
+static void
 run_stress_curve_suite(void) {
     RUN_TEST(test_curve_presets_build_their_target_workloads);
 }
@@ -1192,7 +1181,6 @@ run_stress_preset_suite(void) {
     RUN_TEST(test_foliage_presets_differ_from_their_twins_by_the_mask_alone);
     RUN_TEST(test_the_textured_far_twin_differs_by_its_copies_and_size_alone);
     RUN_TEST(test_foliage_cards_overlap_and_span_their_texture_corner_to_corner);
-    RUN_TEST(test_foliage_mask_opens_as_mask1_and_keeps_about_0_7_of_a_card);
     RUN_TEST(test_curves_are_a_whole_set_near_and_far_faded_and_opaque);
 }
 
