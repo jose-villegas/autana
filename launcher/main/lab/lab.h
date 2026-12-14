@@ -56,6 +56,7 @@ typedef struct {
     size_t scene_mark;   /* the app arena's use before the scene was entered */
     uint32_t title_ms;   /* how long the scene title still shows */
     uint32_t layout_gen; /* ui_layout_generation() at the last frame */
+    bool hud_shown;      /* the last scene frame drew the HUD */
     uint32_t fps_frames; /* frames in the fps window so far */
     uint32_t fps_window_ms;
     float fps;

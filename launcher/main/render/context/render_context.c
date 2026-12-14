@@ -922,6 +922,7 @@ render_context_compose(render_context_t* c, uint16_t* destination, uint16_t* hal
     const bool expanded = half != NULL && size.width != r->destination_width;
     destination = expanded ? half : destination;
     uint8_t* seams = expanded ? half_seams : NULL;
+    c->composed_again = expanded || c->frame.generated ? NULL : destination;
     if (destination == NULL) {
         (void)render_partial_composed(&c->partial, NULL);
         return false;
@@ -963,6 +964,15 @@ render_context_compose(render_context_t* c, uint16_t* destination, uint16_t* hal
     }
     c->drawn_us = cost_us; /* after pricing: this frame was drawn as the last one decided */
     return expanded;
+}
+
+bool
+render_context_compose_again(render_context_t* c, uint16_t* destination, recti_t area) {
+    if (destination == NULL || destination != c->composed_again) {
+        return false;
+    }
+    raster_upscale_again(&c->raster, destination, area);
+    return true;
 }
 
 render_context_frame_t

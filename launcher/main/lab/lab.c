@@ -10,6 +10,7 @@
 #include "build/build_variant.h"
 #include "esp_log.h"
 #include "gfx/gfx.h"
+#include "gfx/present/gfx_mode.h"
 #include "image/pixel/rgb565.h"
 #include "lab/ui/lab_hud_screen.h"
 #include "lab/ui/lab_menu_screen.h"
@@ -18,6 +19,7 @@
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
 #include "scene/entity/entity.h"
+#include "scene/scene_shell.h"
 #include "ui/ui.h"
 
 /* How long a scene's name stays on screen after the scene is entered. The
@@ -217,6 +219,26 @@ hud_showing(const lab_t* lab) {
     return lab->show_hud && (BUILD_VARIANT_DEVELOPMENT_OR_HOST || lab->state.title_ms > 0);
 }
 
+/* Where this frame's compose rewrote the picture under the HUD. */
+static ui_fresh_t hud_fresh;
+
+/* The HUD over a picture composed into the framebuffer goes back over the
+ * composed picture where it changes, so the scene composes only what changed;
+ * over any other picture it paints over what is there. */
+static void
+end_hud(void) {
+    if (!scene_shell_backdrop_ready() || gfx_mode_current()->layout != GFX_LAYOUT_FULL_FB) {
+        ui_end(UI_NO_BACKGROUND);
+        return;
+    }
+    recti_t rects[RASTER_RECTS_MAX];
+    const int count = scene_shell_composed_rects(rects);
+    ui_fresh_clear(&hud_fresh);
+    ui_fresh_add_all(&hud_fresh, rects, count);
+    ui_end_over(scene_shell_backdrop, &hud_fresh);
+    scene_shell_keep_picture();
+}
+
 /* The scene changes underneath every frame, so the HUD has no opaque window. */
 static void
 draw_hud(const lab_t* lab, const input_t* input) {
@@ -231,7 +253,7 @@ draw_hud(const lab_t* lab, const input_t* input) {
 #endif
     };
     lab_hud_screen_draw(&state);
-    ui_end(UI_NO_BACKGROUND);
+    end_hud();
 }
 
 /* Its lists are static: the menu draws on the main task alone, whose stack
@@ -335,7 +357,13 @@ lab_frame(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     }
     if (hud) {
         draw_hud(lab, input);
+    } else if (!lab->state.hud_shown) {
+        scene_shell_keep_picture(); /* nothing paints over the picture */
+    } else if (scene_shell_backdrop_ready()) {
+        scene_shell_backdrop(GFX_SCREEN_RECT); /* the HUD just went: the picture goes back over it */
+        scene_shell_keep_picture();
     }
+    lab->state.hud_shown = hud;
 }
 
 void

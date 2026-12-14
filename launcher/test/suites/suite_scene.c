@@ -4288,6 +4288,43 @@ test_a_framebuffer_painted_over_after_compose_shows_the_scene_next_frame(void) {
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), gfx_framebuffer()[centre]);
 }
 
+/* A UI that puts the picture back under itself (the backdrop) and keeps it:
+ * the backdrop restores only its area, and the next frame, nothing moved,
+ * composes no row, leaving what the UI painted elsewhere. */
+static void
+test_a_kept_picture_composes_only_what_changed(void) {
+    expanded_fixture();
+    render_context_t* context = render_context_main();
+    render_settings_t settings = *render_context_settings(context);
+    settings.partial_redraw = true;
+    render_context_set_settings(context, &settings);
+    render_context_set_scale(context, 100);
+    const int centre_y = GFX_HEIGHT / 2;
+    const size_t centre = ((size_t)centre_y * GFX_WIDTH) + (GFX_WIDTH / 2);
+    const size_t beside = (size_t)centre_y * GFX_WIDTH;
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    TEST_ASSERT_TRUE(scene_shell_backdrop_ready());
+    const gfx_color_t scene_beside = gfx_framebuffer()[beside];
+    gfx_framebuffer()[centre] = SENTINEL;
+    gfx_framebuffer()[beside] = SENTINEL;
+    scene_shell_backdrop((recti_t){GFX_WIDTH / 2, centre_y, 1, 1});
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), gfx_framebuffer()[centre]);
+    TEST_ASSERT_EQUAL_HEX16(SENTINEL, gfx_framebuffer()[beside]);
+    scene_shell_keep_picture();
+
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    recti_t rects[RASTER_RECTS_MAX];
+    TEST_ASSERT_EQUAL_INT(0, scene_shell_composed_rects(rects));
+    TEST_ASSERT_EQUAL_HEX16(SENTINEL, gfx_framebuffer()[beside]);
+
+    /* Not kept: the next compose writes every row. */
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    TEST_ASSERT_EQUAL_HEX16(scene_beside, gfx_framebuffer()[beside]);
+}
+
 /* An expanded frame marks its rects dirty, not the rows between them. */
 static void
 test_an_expanded_frame_marks_only_its_rects(void) {
@@ -10110,6 +10147,7 @@ run_scene_suite(void) {
     RUN_TEST(test_an_expanded_frame_marks_only_its_rects);
     RUN_TEST(test_expanded_frame_lifecycle_and_raw_draw_guard);
     RUN_TEST(test_a_framebuffer_painted_over_after_compose_shows_the_scene_next_frame);
+    RUN_TEST(test_a_kept_picture_composes_only_what_changed);
     RUN_TEST(test_blended_expand_blends_within_seams_and_doubles_across_them);
     RUN_TEST(test_expanded_overlay_resets_and_restores_clip);
     RUN_TEST(test_ui_replay_over_expanded_scene_matches_full_frame);

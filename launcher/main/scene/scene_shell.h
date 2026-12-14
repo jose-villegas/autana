@@ -16,6 +16,8 @@
 #include <stdint.h>
 
 #include "core/memory.h"
+#include "math/geometry/recti.h"
+#include "render/raster.h"
 #include "scene/scene.h"
 
 /* The picture a frame is composed into. NULL pixels: nothing to upscale into,
@@ -43,6 +45,23 @@ void scene_shell_render(uint32_t dt_ms);
 void scene_shell_compose(uint32_t dt_ms);
 /* Composes a frame already drawn through the main context; true for the half picture. */
 bool scene_shell_compose_drawn(void);
+
+/* A UI over a picture composed into the framebuffer paints over it, so by
+ * default the next compose writes every row. One that keeps it instead puts
+ * the picture back under itself (a backdrop, ui_end_over()) and says so with
+ * scene_shell_keep_picture(): the next compose writes only what changed. */
+/* Whether this frame composed its picture into the framebuffer, with no
+ * debug lines over it: scene_shell_backdrop() can put it back. */
+bool scene_shell_backdrop_ready(void);
+/* The rects this frame's compose rewrote, at most RASTER_RECTS_MAX; none
+ * unless the backdrop is ready. */
+int scene_shell_composed_rects(recti_t rects[RASTER_RECTS_MAX]);
+/* Puts the composed picture back over `area` and marks it drawn. */
+void scene_shell_backdrop(recti_t area);
+/* The framebuffer holds this frame's picture wherever this frame's UI did not
+ * paint through scene_shell_backdrop() last: the next compose writes only
+ * what changed. */
+void scene_shell_keep_picture(void);
 
 /* Allocates the world's entity table, kept for the run; does nothing once it
  * exists. Boot calls it before any app, so no visit's memory holds it; a host
