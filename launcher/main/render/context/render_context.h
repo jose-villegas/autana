@@ -264,6 +264,9 @@ bool render_context_compose(render_context_t* context, uint16_t* destination, ui
  * raster's own picture into `destination` at its full size (not a half or
  * generated picture). */
 bool render_context_compose_again(render_context_t* context, uint16_t* destination, recti_t area);
+/* The tail of the scratch: one destination row render_context_compose_again()
+ * keeps the pixels beside its area in while it writes the row again. */
+#define RENDER_COMPOSE_AGAIN_ROW_BYTES ((size_t)GFX_WIDTH * sizeof(uint16_t))
 /* Whether render_context_compose_again() can write into `destination`. */
 bool render_context_can_compose_again(const render_context_t* context, const uint16_t* destination);
 

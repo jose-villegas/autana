@@ -1913,11 +1913,9 @@ raster_upscale_picture(raster_t* raster, const gfx_target_t* picture, uint16_t* 
 }
 
 /* One destination row of `area`'s written again on this core, the pixels
- * beside the area kept aside while it is. Out of line: the row it keeps
- * stays off its caller's frame. */
-static __attribute__((noinline)) void
-upscale_row_again(raster_t* raster, uint16_t* destination, int width, recti_t area, int y) {
-    uint16_t beside[GFX_WIDTH];
+ * beside the area kept aside in `beside` while it is. */
+static void
+upscale_row_again(raster_t* raster, uint16_t* destination, int width, recti_t area, int y, uint16_t* beside) {
     const int left = area.x;
     const int right = width - recti_right(area);
     uint16_t* row = destination + ((size_t)y * (size_t)width);
@@ -1930,7 +1928,7 @@ upscale_row_again(raster_t* raster, uint16_t* destination, int width, recti_t ar
 }
 
 void
-raster_upscale_again(raster_t* raster, uint16_t* destination, recti_t area) {
+raster_upscale_again(raster_t* raster, uint16_t* destination, recti_t area, uint16_t* beside) {
     assert(raster->upscaled && destination != NULL);
     const int width = raster->upscale.destination_width;
     assert(width <= GFX_WIDTH); /* the framebuffer, at most */
@@ -1943,6 +1941,6 @@ raster_upscale_again(raster_t* raster, uint16_t* destination, recti_t area) {
         return;
     }
     for (int y = area.y; y < recti_bottom(area); y++) {
-        upscale_row_again(raster, destination, width, area, y);
+        upscale_row_again(raster, destination, width, area, y, beside);
     }
 }
