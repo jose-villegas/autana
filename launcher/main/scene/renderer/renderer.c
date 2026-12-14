@@ -256,15 +256,18 @@ copy_texels(r3d_mesh_textures_t* block) {
     return true;
 }
 
-/* `scene`'s tint grouping scratch of at least `bytes`, held with the scene
- * in the app heap, so a frame turning textures on for every renderer takes
- * one block each; NULL out of memory. */
+/* `scene`'s tint grouping scratch of at least `bytes`, kept with the
+ * scene, so a frame turning textures on for every renderer takes one
+ * block each; NULL out of memory. A kept lender gives nothing back until
+ * the scene goes, so the scratch at least doubles when it grows: what it
+ * leaves behind stays under what it holds. */
 static void*
 tint_scratch(scene_t* scene, size_t bytes) {
     if (scene->tint_scratch_bytes < bytes) {
-        memory_free(scene->tint_scratch);
-        scene->tint_scratch = scene_allocate(bytes, MEMORY_APP);
-        scene->tint_scratch_bytes = scene->tint_scratch == NULL ? 0 : bytes;
+        const size_t grown = bytes > scene->tint_scratch_bytes * 2 ? bytes : scene->tint_scratch_bytes * 2;
+        scene_free_kept(scene->tint_scratch);
+        scene->tint_scratch = scene_allocate_kept(grown);
+        scene->tint_scratch_bytes = scene->tint_scratch == NULL ? 0 : grown;
     }
     return scene->tint_scratch;
 }
