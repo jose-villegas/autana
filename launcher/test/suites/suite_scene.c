@@ -4659,6 +4659,25 @@ test_shell_expanded_pass_replays_build_mark_without_raw_writes(void) {
     gfx_present();
 }
 
+/* A paused scene composes nothing new: its expanded frame marks nothing, and
+ * the panel keeps what it shows. */
+static void
+test_a_paused_expanded_scene_marks_nothing(void) {
+    expanded_fixture();
+    render_context_set_scale(render_context_main(), 50);
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    TEST_ASSERT_TRUE(gfx_frame_expanded());
+    gfx_present();
+    scene_set_paused(true);
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    TEST_ASSERT_TRUE(gfx_frame_expanded());
+    TEST_ASSERT_FALSE(gfx_region_dirty(0, 0, GFX_WIDTH, GFX_HEIGHT));
+    gfx_present();
+    scene_set_paused(false);
+}
+
 static void
 test_paused_or_empty_expanded_scene_retains_its_picture(void) {
     expanded_picture();
@@ -10144,6 +10163,7 @@ run_scene_suite(void) {
     RUN_TEST(test_set_transform_reads_back_exactly_and_drives_placement);
 #ifndef DEVICE_BUILD
     RUN_TEST(test_shell_expanded_pass_replays_build_mark_without_raw_writes);
+    RUN_TEST(test_a_paused_expanded_scene_marks_nothing);
     RUN_TEST(test_paused_or_empty_expanded_scene_retains_its_picture);
     RUN_TEST(test_expanded_scene_in_separate_picture_matches_upscale);
     RUN_TEST(test_an_expanded_frame_marks_only_its_rects);
