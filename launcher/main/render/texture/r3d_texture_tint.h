@@ -42,7 +42,7 @@ typedef struct r3d_texture_tints {
 /* Making them takes two steps, so the owner places both blocks: the grouping
  * in a scratch it may give back once the tints are made, then the tints.
  * The bytes of the scratch for `texturing`, aligned for int32_t; 0 when the
- * mesh takes no tints. */
+ * mesh has no vertex colours or no INDEX4 material with a palette. */
 size_t r3d_texture_tints_scratch_bytes(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh);
 
 /* Groups `mesh`'s lit triangles in `scratch`; the bytes of its tints'
