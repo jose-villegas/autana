@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import autana  # noqa: E402
 
 WIDTH = 80
+REPO = Path(__file__).resolve().parents[3]
 
 
 def run_main(argv):
@@ -55,6 +56,41 @@ def help_screens():
         found.append((f"console: help {topic or ''}".rstrip(), 0,
                       autana.help_text([topic] if topic else [], prefix="")))
     return found
+
+
+class Stop(Exception):
+    """A handler reached its parser or the board, which ends the probe."""
+
+
+def help_topic(name):
+    renamed = autana.RENAMED_VERBS.get(name)
+    return renamed[0].split()[0] if renamed else name
+
+
+def own_parser(handler):
+    """The argparse parser `handler` hands `--help` to, or None when it
+    parses its arguments itself; the board and every child process are
+    refused."""
+    seen = []
+
+    def capture(parser, *_args, **_kwargs):
+        seen.append(parser)
+        raise Stop
+
+    with mock.patch("argparse.ArgumentParser.parse_args", capture), \
+            mock.patch.object(autana, "send", side_effect=Stop), \
+            mock.patch.object(autana, "forward", side_effect=Stop), \
+            mock.patch.object(autana, "call_device", side_effect=Stop), \
+            mock.patch.object(autana, "device_command", side_effect=Stop), \
+            mock.patch.object(autana, "resolve_project", return_value=str(REPO)), \
+            mock.patch("subprocess.run", side_effect=Stop), \
+            mock.patch("subprocess.Popen", side_effect=Stop), \
+            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        try:
+            handler(["--help"])
+        except (Stop, SystemExit):
+            pass
+    return seen[0] if seen else None
 
 
 def listed_names(text):
@@ -116,6 +152,25 @@ class HelpLayoutTests(unittest.TestCase):
                 mock.patch.object(autana, "forward", side_effect=AssertionError("sent to the board")):
             self.assertEqual(autana.console(), 0)
         self.assertIn(autana.help_text(["tune"], prefix=""), out.getvalue())
+
+    def test_a_command_with_its_own_parser_lists_every_option_in_its_help(self):
+        """Each command's handler runs once with --help: one that hands its
+        arguments to an argparse parser must list every option of it."""
+        found = []
+        for name, handler in autana.COMMANDS.items():
+            if name == "console":
+                continue
+            parser = own_parser(handler)
+            if parser is None:
+                continue
+            found.append(name)
+            text = autana.help_text([help_topic(name)])
+            with self.subTest(command=name):
+                for action in parser._actions:
+                    for option in action.option_strings:
+                        if option not in ("-h", "--help"):
+                            self.assertIn(f" {option}", text)
+        self.assertIn("docs", found)
 
     def test_a_command_help_flag_prints_its_help_topic(self):
         for name in autana.COMMANDS:
