@@ -20,16 +20,11 @@
 #include "ui/ui.h"
 #include "ui_probe.h"
 
-#define HUD_TITLE          "Sponza"
-#define HUD_STATUS_LONG    "12859 tris, 42 meshlets"
-#define HUD_FADE           128
-#define HUD_FPS_LOW        1.0F
-#define HUD_FPS_HIGH       999.9F
-/* Two readings one digit apart, that digit's index in the line and the line it ends as. */
-#define HUD_FPS_BEFORE     30.1F
-#define HUD_FPS_AFTER      30.2F
-#define HUD_FPS_DIGIT      4
-#define HUD_FPS_AFTER_TEXT " 30.2 fps"
+#define HUD_TITLE       "Sponza"
+#define HUD_STATUS_LONG "12859 tris, 42 meshlets"
+#define HUD_FADE        128
+#define HUD_FPS_LOW     1.0F
+#define HUD_FPS_HIGH    999.9F
 
 /* Portrait: the narrower canvas, where the title meets the corner rows. */
 static void
@@ -49,6 +44,12 @@ drawn(const char* s) {
 }
 
 #ifndef DEVICE_BUILD
+/* Two readings one digit apart, that digit's index in the line and the line it ends as. */
+#define HUD_FPS_BEFORE     30.1F
+#define HUD_FPS_AFTER      30.2F
+#define HUD_FPS_DIGIT      4
+#define HUD_FPS_AFTER_TEXT " 30.2 fps"
+
 /* One HUD frame over an expanded picture that changed no rows of its own,
  * keeping the UI's history of the frames before. */
 static void
