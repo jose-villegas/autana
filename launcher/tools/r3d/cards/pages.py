@@ -45,6 +45,10 @@ def padded_side(length, padding):
     return padded(length + 2 * padding, padding)
 
 
+# Both the page and the empty border span whole mip paddings.
+PAGE_CONTENT_SIDE = PAGE_SIDE - padded_side(0, 1 << (CARD_MIP_LEVELS - 1))
+
+
 def aligned_origins(spans, side):
     # In a packed square, sliding quads left and up can leave every offset at a sum of rectangle spans.
     positions = {0}

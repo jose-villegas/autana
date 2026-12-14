@@ -4,9 +4,11 @@ from copy import copy
 
 import numpy as np
 
+from r3d import log
 from r3d.cards.bake import KEEP_COVERAGE, MIN_TEXELS, SUPERSAMPLES
 from r3d.cards.openings.pockets import Pocket
 from r3d.cards.openings.rims import polygon as polygon_path
+from r3d.cards.pages import PAGE_CONTENT_SIDE
 from r3d.mesh_source import with_triangles
 from r3d.poses import focal_px
 from r3d.reference_render import shade_rays
@@ -22,12 +24,24 @@ def texel_grid(width, height, samples=1):
     return np.stack(np.meshgrid(x, y), axis=-1).reshape(-1, 2)
 
 
-def texel_size(pocket: Pocket, size: tuple[int, int], lens: float) -> float:
+def _capture_frame(corners):
+    axes = corners[[1, -1]] - corners[0]
+    return axes, np.linalg.norm(axes, axis=1)
+
+
+def texel_size(pocket: Pocket, size: tuple[int, int], lens: float, slot=None) -> float:
     """One camera pixel at the card from the nearest probe eye that sees the opening."""
     pitch = np.linalg.norm(pocket.nearest_eye - pocket.centre) / focal_px(*size, lens)
     span = np.ptp(pocket.aperture @ pocket.axes.T, axis=0).max()
     minimum = np.nextafter(span / MAX_TEXELS, np.inf)
-    return float(np.clip(pitch, minimum, span / MIN_TEXELS))
+    pitch = np.clip(pitch, minimum, span / MIN_TEXELS)
+    _, sides = _capture_frame(pocket.loops[0])
+    page_bound = sides.max() / pitch > PAGE_CONTENT_SIDE
+    if page_bound:
+        pitch = np.nextafter(sides.max() / PAGE_CONTENT_SIDE, np.inf)
+    if slot is not None:
+        log(f"opening card {slot}: pitch={pitch} page_bound={page_bound}")
+    return float(pitch)
 
 
 def rim_mask(loops, width, height, samples=1):
@@ -65,15 +79,10 @@ def _slab_source(source, reach, triangles):
 
 def _capture_samples(plane, polygon, depth_range, texel, source, job, scene, triangles, *, opaque=False):
     corners = polygon[0]
-    axes = corners[[1, -1]] - corners[0]
-    span = np.linalg.norm(axes, axis=1)
+    axes, span = _capture_frame(corners)
     width, height = np.maximum(1, np.ceil(span / texel)).astype(int)
-    if opaque:
-        from r3d.cards import CARD_MIP_LEVELS
-        from r3d.cards.pages import PAGE_SIDE, padded_side
-
-        if padded_side(max(width, height), 1 << (CARD_MIP_LEVELS - 1)) > PAGE_SIDE:
-            raise ValueError(f"opening capture exceeds one page at pitch {texel}")
+    if opaque and max(width, height) > PAGE_CONTENT_SIDE:
+        raise ValueError(f"opening capture exceeds one page at pitch {texel}")
     uv = corners[0] + texel_grid(width, height, SUPERSAMPLES) @ axes
     near, far = depth_range
     origins = uv @ np.array([plane.u, plane.v]) + (plane.d0 - near) * plane.n

@@ -389,7 +389,7 @@ def bake_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units
         plane = pocket.hole.plane
         probes = eyes[pocket.visible_eyes] if len(pocket.visible_eyes) else eyes
         pocket = replace(pocket, nearest_eye=eye).behind_wall(probes, points[plane.tris].reshape(-1, 3), tick)
-        pitch = texel_size(pocket, size, camera.half_fov_short_tan)
+        pitch = texel_size(pocket, size, camera.half_fov_short_tan, slot)
         corners, = pocket.loops
         meshes[slot] = rim_mesh(pocket)
         captured.append(pocket)

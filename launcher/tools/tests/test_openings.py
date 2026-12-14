@@ -630,8 +630,28 @@ class PipelineTests(unittest.TestCase):
                 pitch = texel_size(card, (MAX_TEXELS,) * 2, .5)
                 self.assertAlmostEqual(pitch, eye[-1] / MAX_TEXELS)
 
+    def test_lip_pitch_fills_one_page(self):
+        from dataclasses import replace
+        from r3d.cards import CARD_MIP_LEVELS
+        from r3d.cards.openings.capture import MAX_TEXELS, capture_opaque, texel_size
+        from r3d.cards.pages import PAGE_SIDE, padded_side
+
+        rim = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
+        pocket = frontal_pocket((rim,), 2, rim)
+        card = replace(pocket, nearest_eye=np.array([0., 0., 1.]), lip=2.)
+        args = card.hole.plane, card.loops, (0., np.inf)
+        aperture_pitch = np.ptp(card.aperture[:, 0]) / MAX_TEXELS
+        with self.assertRaisesRegex(ValueError, "exceeds one page at pitch"):
+            capture_opaque(*args, aperture_pitch, None, None, None)
+
+        pitch = texel_size(card, (MAX_TEXELS,) * 2, .5)
+        padding = 1 << (CARD_MIP_LEVELS - 1)
+        side = int(np.ceil(np.ptp(card.loops[0][:, 0]) / pitch))
+        self.assertLessEqual(padded_side(side, padding), PAGE_SIDE, pitch)
+        self.assertGreater(padded_side(side + 1, padding), PAGE_SIDE)
+
     @needs_llvm
-    def test_unpageable_lip_reports_pitch(self):
+    def test_grazing_lip_fits_one_page(self):
         from r3d import mesh_import
 
         scene = self.scene()
@@ -640,8 +660,9 @@ class PipelineTests(unittest.TestCase):
         # A coarse output tick pushes the card deep behind the grazing cut.
         job.settings.position_scale = 4
         with (patch("r3d.cards.openings.street.street_eyes", return_value=np.array([[8., 1., .5]])),
-              self.assertRaisesRegex(ValueError, "exceeds one page at pitch")):
+              record_captures() as captures):
             mesh_import.bake_geometry(job, scene, carve=True)
+        self.assertTrue(captures)
 
     @needs_llvm
     def test_proud_frame_fill(self):

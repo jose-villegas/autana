@@ -7,8 +7,8 @@ from scipy.spatial import cKDTree
 from r3d.cards import (CARD_AREA_COST, CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOOR_EPS2, CARD_LIMIT,
                       CARD_RADIUS, CANDIDATE_MIN_SAMPLES, CANDIDATE_PATCHES,
                       SAMPLES_PER_TRIANGLE, W_PENALTY)
-from r3d.cards import CARD_MASK_TEXELS, CARD_MAX_SIDE, CARD_MIP_LEVELS
-from r3d.cards.pages import PAGE_SIDE
+from r3d.cards import CARD_MASK_TEXELS, CARD_MAX_SIDE
+from r3d.cards.pages import PAGE_CONTENT_SIDE
 from r3d.poses import WORLD_UP, camera_basis
 from r3d.light import AlphaTest
 from r3d.mesh_source import with_triangles
@@ -213,7 +213,7 @@ def split_cards(cards, max_side=None, *, texel_size=None):
     if texel_size is None and sized:
         texel_size = float(np.median(sized)) / CARD_MASK_TEXELS
     if texel_size:
-        max_side = min(max_side, (PAGE_SIDE - 2 * (1 << (CARD_MIP_LEVELS - 1))) * texel_size)
+        max_side = min(max_side, PAGE_CONTENT_SIDE * texel_size)
     pending = [dict(card, texel_size=texel_size) for card in cards]
     result = []
     while pending:
