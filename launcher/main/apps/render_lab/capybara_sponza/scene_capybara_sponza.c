@@ -8,9 +8,10 @@
  * -z side, looking toward the sunlit columns, sees it from a front
  * three-quarter while it idles, turns slowly round toward its back as it
  * runs, never all the way, and back as it comes to rest. Everything is a
- * function of the path's time, so a frame profile seeks it. Once both have
- * come to rest the path has ended: the finger turns the camera about the
- * hero, and a double tap runs it again (lab_path_t.end).
+ * function of the path's time, so a frame profile seeks it. A drag takes
+ * the camera off that track to orbit the hero as it runs, within Sponza's
+ * walls, and a double tap brings it back; once both have come to rest the
+ * path has ended, and a double tap runs it again (lab_path_t.orbit).
  */
 #include "apps/render_lab/capybara_sponza/scene_capybara_sponza.h"
 
@@ -31,11 +32,13 @@
 #include "math/scalar/math_const.h"
 #include "math/scalar/units.h"
 #include "render/context/render_context.h"
+#include "render/r3d_lit_mesh.h"
 #include "scene/animator/animator.h"
 #include "scene/animator/gait.h"
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
 #include "scene/entity/entity.h"
+#include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "scene/transform/transform.h"
 #include "ui/ui.h"
@@ -95,11 +98,12 @@ static entity_t camera;
 static gait_step_t steps[RUN_GAIT_STEPS_MAX];
 static gait_t gait;
 static uint32_t path_ms;
-/* Once the run has ended, the finger's orbit about the hero's look point,
- * set once the run is built: down to 5 degrees above it, in to half and out
- * to one and a half times where the run left the camera. */
-static lab_path_end_t run_end = {
-    .reach = {.pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE, .zoom_in = 0.5F, .zoom_out = 1.5F, .near_clearance = 2.0F}};
+/* The finger's orbit about the hero's look point, which follows the hero:
+ * down to 5 degrees above it, in to half where the drag took the camera,
+ * and out as far as Sponza's walls, which the room (the bake's box, set at
+ * enter) keeps the near plane twice its depth inside. */
+static lab_path_orbit_t run_orbit = {
+    .reach = {.pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE, .zoom_in = 0.5F, .near_clearance = 2.0F}};
 static bool held; /* a seek holds the run until "pose play" */
 
 /* What the panel says in place of the triangle count when the scene could not load. */
@@ -196,7 +200,7 @@ run_duration_ms(void) {
 }
 
 /* The run `dt_ms` on, held at its end: there it stops placing anything, so
- * the camera is the lab's (lab_path_t.end). */
+ * the camera is the lab's (lab_path_t.orbit). */
 static void
 advance(uint32_t dt_ms) {
     const uint32_t end_ms = run_duration_ms();
@@ -211,6 +215,7 @@ advance(uint32_t dt_ms) {
         gait_apply(runner->entity, &gait, runner->applied, pick);
         runner->applied = pick;
     }
+    run_orbit.target = look_point(run_at(&runners[HERO], path_ms).at);
     place_camera(run_at(&runners[HERO], path_ms).at);
 }
 
@@ -239,6 +244,7 @@ seek_run(uint32_t t_ms) {
         seek_runner(&runners[i], t_ms);
     }
     path_ms = t_ms;
+    run_orbit.target = look_point(run_at(&runners[HERO], t_ms).at);
     place_camera(run_at(&runners[HERO], t_ms).at);
     held = true;
     return true;
@@ -277,6 +283,9 @@ load_sponza(void) {
     if (handle_is_none(bake) || !scene_baked_set_textured(bake, true, failure, sizeof failure)) {
         return false;
     }
+    /* Sponza's root is the camera's parent, at the world's origin, as the run places everything. */
+    const mat4f_t model = transform_world_matrix(bake);
+    run_orbit.room = r3d_lit_mesh_world_bounds(renderer_mesh(bake), &model);
     camera = entity_find(sponza, name_hash(family->camera));
     if (handle_is_none(camera)) {
         fail("no Sponza camera");
@@ -343,7 +352,6 @@ scene_capybara_sponza_enter(const lab_scene_t* self) {
     }
     path_ms = 0;
     held = false;
-    run_end.focus = look_point(run_at(&runners[HERO], run_duration_ms()).at);
     advance(0);
     (void)camera_activate(camera);
     apply_settings();
@@ -394,7 +402,7 @@ scene_capybara_sponza_path(void) {
                         .duration_ms = duration_ms,
                         .at_ms = path_ms,
                         .held = held,
-                        .end = &run_end};
+                        .orbit = &run_orbit};
 }
 
 const lab_scene_t scene_capybara_sponza = {.name = "Capybara in Sponza",

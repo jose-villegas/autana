@@ -20,7 +20,7 @@ app_t my_app = {.name = "My Lab", LAB_APP_CALLBACKS(my_lab)};
 | `lab.h` | `lab_t`: entering, switching and leaving scenes, the app arena from a scene's entry on, the menu and HUD, the `scenes` / `scene <key>` / `pose <ms>` console words |
 | `lab_view.h` | the view tunables every lab has, `<name>.scale`, `.present`, `.layout`, `.orbit_ms` and `.orbit_zoom`, declared once; `LAB_VIEW()` defines and registers one lab's |
 | `lab_scene.h` | `lab_scene_t`, one scene: its hooks (enter, frame, exit, steer, update, status, controls, console, path) and loading helpers |
-| `lab_orbit.h` | a camera circling one subject, turned by one finger, fitted to the subject's sphere or taken over where it stands |
+| `lab_orbit.h` | a camera circling one subject, turned by one finger, fitted to the subject's sphere or taken over where it stands, following a moving focus within a room |
 | `lab_clips.h` | a scene's animation clip picker and blend slider, in the menu and the console |
 | `ui/` | the HUD and menu screens |
 | `test/` | device suites' fixtures (`lab_test.h`: enter a lab on a scene, draw presented frames), the perf quarters table, and the lab's own suites |
@@ -39,20 +39,24 @@ A hook is optional; the lab calls each at one point of its loop.
 | `test_render` | in suites only, just before a test frame renders |
 | `settings` | the lab's own menu rows, under the scene's |
 
-## When a path ends
+## The finger on a path
 
-A scene whose seek path plays once gives it an end (`lab_path_t.end`): the
-point it looks at there and how far an orbit may reach. The lab reads the
-path's own playback (`at_ms`, `held`), and once it has played to its end, not
-held by a seek, it takes the active camera over where the path left it:
+A scene whose seek path plays once may give it an orbit
+(`lab_path_t.orbit`): the target it looks at, which the scene moves as the
+path plays, how far an orbit may reach, and an optional room the eye keeps
+within. The lab reads the path's own playback (`at_ms`, `held`); while a
+seek holds the path, the finger leaves it the camera.
 
-| Gesture | Does |
-|---|---|
-| drag | turns the camera about the focus; let go, it coasts to a stop and the picture settles |
-| tap, then drag the second press | zooms: down brings it closer |
-| double tap | plays the path again from its start; here it never springs the orbit home |
+| Gesture | While it plays | Once it has ended |
+|---|---|---|
+| drag | takes the camera off the track: it turns about the target and follows it at its distance as the path plays on | turns the camera from where the path left it |
+| tap, then drag the second press | zooms: down brings it closer, and a room's walls stop it | the same |
+| double tap | puts the camera back on the track, at the path's time | plays the path again from its start |
 
-A path with no `end` has no end orbit; a director's or a clip's path has none yet.
+Let go, the orbit coasts to a stop; once the target stands still the
+picture settles. A double tap always returns to the authored camera and never
+springs the orbit home. A path with no `orbit` leaves the finger nothing to
+turn; a director's or a clip's path has none yet.
 
 ## Where it sits
 

@@ -59,8 +59,10 @@ typedef struct {
     uint32_t fps_frames; /* frames in the fps window so far */
     uint32_t fps_window_ms;
     float fps;
-    bool end_orbiting; /* the path has ended and end_orbit holds the camera (lab_path_ended()) */
-    lab_orbit_t end_orbit;
+    /* The finger has taken the camera off the path's track and path_orbit
+     * holds it (lab_path_orbiting()). */
+    bool off_track;
+    lab_orbit_t path_orbit;
 } lab_state_t;
 
 typedef struct {
@@ -141,7 +143,11 @@ bool lab_seek_path(const lab_t* lab, uint32_t t_ms);
 /* Lets a held path move again. */
 void lab_play_path(const lab_t* lab);
 
-/* Whether the showing scene's seek path has an end orbit (lab_path_t.end)
- * and has played to its end, not held there by a seek. From then on the finger turns
- * the camera, and a double tap plays the path again from its start. */
+/* Whether the showing scene's seek path has an orbit (lab_path_t.orbit)
+ * and has played to its end, not held there by a seek. From then on the
+ * camera is the orbit's, and a double tap plays the path again from its start. */
 bool lab_path_ended(const lab_t* lab);
+
+/* Whether a drag has taken the camera off the path's track, to orbit its
+ * target: until a double tap brings it back, or for good once the path ends. */
+bool lab_path_orbiting(const lab_t* lab);

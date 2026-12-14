@@ -5,7 +5,8 @@
  * every angle (orbit_motion.h), or takes a camera over where it stands; a
  * drag turns it (orbit_motion_touch.h), and it may also turn on its own at a
  * set pace. A double tap brings a fitted orbit home; a taken one has no home
- * of its own and leaves the double tap to its caller.
+ * of its own and leaves the double tap to its caller. A taken orbit may
+ * follow a moving focus, and may keep within a room's walls.
  */
 #pragma once
 
@@ -16,6 +17,7 @@
 #include "input/mapping/orbit_motion_touch.h"
 #include "input/touch/gesture.h"
 #include "kinematics/orbit/orbit_motion.h"
+#include "math/geometry/box3f.h"
 #include "math/geometry/spheref.h"
 #include "scene/entity/entity.h"
 
@@ -42,6 +44,10 @@ typedef struct {
     orbit_motion_touch_t touch;
     entity_t camera;
     bool tap_home; /* a double tap springs it home: fitted, not taken */
+    /* Borrowed, NULL for none: the box the eye keeps within, `room_margin`
+     * inside its walls. */
+    const box3f_t* room;
+    float room_margin;
 } lab_orbit_t;
 
 /* Fits the orbit to `subject` as `camera`'s lens sees it and places the
@@ -52,10 +58,17 @@ bool lab_orbit_fit(lab_orbit_t* orbit, entity_t camera, spheref_t subject, const
                    float home_zoom);
 
 /* Takes `camera` over where it stands, circling `focus` (in the camera's
- * parent's space, as the fitted orbit places it) at its distance, with the
- * reach's zoom in multiples of that; it keeps its pose until steered. False
+ * parent's space) at its distance, zoom in multiples of that; it keeps its
+ * pose until steered, and the finger's gesture goes on through it. With a
+ * `room` (borrowed, same space; NULL for none) the eye keeps the near
+ * clearance inside its walls, which bound it in place of zoom_out. False
  * when the camera has no lens or stands on the focus. */
-bool lab_orbit_take(lab_orbit_t* orbit, entity_t camera, vec3f_t focus, const lab_orbit_reach_t* reach);
+bool lab_orbit_take(lab_orbit_t* orbit, entity_t camera, vec3f_t focus, const lab_orbit_reach_t* reach,
+                    const box3f_t* room);
+
+/* Moves a taken orbit's focus to `focus`: the camera keeps its angle and
+ * distance about it from the next steer on. */
+void lab_orbit_follow(lab_orbit_t* orbit, vec3f_t focus);
 
 /* The finger's turn this frame, with `home_edge` (shell_home_edge()) left to
  * the home swipe; then, when `turn_ms` is above 0, a full turn about the

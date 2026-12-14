@@ -1,10 +1,12 @@
 /*
- * Portable suite: the end of a demo (lab_path_ended()). A probe lab's path
- * places the capybara scene's camera, looking at a focus, as a demo does;
- * once it has played to its end, a drag turns that camera about the focus
- * from where the path left it, a released drag comes to rest, and a double
- * tap plays the path again from its start instead of springing anywhere.
- * Before the end the path keeps its camera.
+ * Portable suite: the finger on a demo's path (lab_path_t.orbit). A probe
+ * lab's path places the capybara scene's camera on a track, looking at a
+ * target that moves as it plays, as a demo does. A drag mid-play takes the
+ * camera off the track to orbit the target at its distance while it moves,
+ * and a double tap puts it back on the track; once the path has ended a drag
+ * turns the camera from where the path left it, a released drag comes to
+ * rest, and a double tap plays the path again from its start. A room keeps
+ * the eye inside its walls, however far a zoom reaches.
  */
 
 #include <math.h>
@@ -26,7 +28,7 @@
 #include "scene/transform/transform.h"
 
 #define FRAME_MS       16U
-#define PATH_MS        1000U
+#define PATH_MS        3000U
 #define CAMERA_NAME    "camera"
 #define DRAG_PX        40
 #define DRAG_FRAMES    4
@@ -36,16 +38,19 @@
 #define REST_MS        6000U
 #define POSE_EPSILON   1.0E-3F
 #define FACING_EPSILON 1.0E-4F
+/* A zoom drags this far up the picture, a frame at a time: far past any wall. */
+#define ZOOM_PX        (GFX_HEIGHT / 4)
+#define ZOOM_FRAMES    8
 
-/* The end orbit: about the point the path looks at. */
-static const lab_path_end_t END = {
-    .focus = {0.0F, 0.35F, 0.0F},
-    .reach = {.pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE, .zoom_in = 0.5F, .zoom_out = 1.5F, .near_clearance = 2.0F}};
-
-/* Where the path leaves the camera, looking at END.focus. */
-static const vec3f_t EYE = {0.0F, 1.0F, -2.2F};
-/* The path's camera before its end: off to one side. */
-static const vec3f_t PLAYING_EYE = {1.0F, 1.0F, -2.2F};
+/* The target runs from TARGET_FROM to TARGET_END over the path; the track
+ * stands TRACK_OFFSET from it. */
+static const vec3f_t TARGET_FROM = {-1.0F, 0.35F, 0.0F};
+static const vec3f_t TARGET_END = {0.0F, 0.35F, 0.0F};
+static const vec3f_t TRACK_OFFSET = {0.0F, 0.65F, -2.2F};
+/* A room whose -z wall stands just behind where the track leaves the camera. */
+static const box3f_t ROOM = {{-3.0F, -1.0F, -2.5F}, {3.0F, 3.0F, 3.0F}};
+static const lab_orbit_reach_t REACH = {
+    .pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE, .zoom_in = 0.5F, .zoom_out = 1.5F, .near_clearance = 2.0F};
 
 typedef struct {
     scene_suite_t loaded;
@@ -55,21 +60,29 @@ typedef struct {
     int seeks;
     uint32_t seek_ms;
     int plays;
+    lab_path_orbit_t orbit;
 } probe_t;
 
 static probe_t probe;
 
-static bool
-ended(void) {
-    return !probe.held && probe.path_ms >= PATH_MS;
+static vec3f_t
+target_at(uint32_t t_ms) {
+    const float run = (float)(t_ms < PATH_MS ? t_ms : PATH_MS) / (float)PATH_MS;
+    return vec3f_add(TARGET_FROM, vec3f_scale(vec3f_sub(TARGET_END, TARGET_FROM), run));
 }
 
-/* Places the camera as the path has it, every update, as a demo does. */
+static vec3f_t
+track_at(uint32_t t_ms) {
+    return vec3f_add(target_at(t_ms), TRACK_OFFSET);
+}
+
+/* Places the camera on the track and moves the target, every update, as a demo does. */
 static void
 place_camera(void) {
+    probe.orbit.target = target_at(probe.path_ms);
     transformf_t eye = transform_local(probe.camera);
-    eye.position = ended() ? EYE : PLAYING_EYE;
-    transformf_look_at(&eye, END.focus, vec3f_unit_y());
+    eye.position = track_at(probe.path_ms);
+    transformf_look_at(&eye, probe.orbit.target, vec3f_unit_y());
     transform_set_local(probe.camera, eye);
 }
 
@@ -127,7 +140,7 @@ probe_path(void) {
                         .duration_ms = PATH_MS,
                         .at_ms = probe.path_ms,
                         .held = probe.held,
-                        .end = &END};
+                        .orbit = &probe.orbit};
 }
 
 static const lab_scene_t probe_scene = {
@@ -160,7 +173,7 @@ release_fixture(void) {
 
 static void
 fixture(void) {
-    probe = (probe_t){0};
+    probe = (probe_t){.orbit = {.reach = REACH, .room = box3f_empty()}};
     probe_app.enter();
     suite_set_test_cleanup(release_fixture);
     TEST_ASSERT_FALSE_MESSAGE(handle_is_none(probe.camera), "the capybara scene or its camera did not load");
@@ -220,6 +233,26 @@ tap(void) {
     lift(CENTRE_X);
 }
 
+/* Lets a tap before it pass for one of its own. */
+static void
+double_tap(void) {
+    idle(ORBIT_MOTION_TOUCH_DOUBLE_TAP_MS + FRAME_MS);
+    tap();
+    tap();
+}
+
+/* A tap, then a second press dragged up: a zoom out, still held. */
+static void
+zoom_out(void) {
+    tap();
+    const input_t down = finger(true, true, false, CENTRE_X, CENTRE_Y);
+    step(&down);
+    for (int i = 1; i <= ZOOM_FRAMES; i++) {
+        input_t moved = finger(false, true, false, CENTRE_X, CENTRE_Y - (i * ZOOM_PX));
+        step(&moved);
+    }
+}
+
 static vec3f_t
 eye_now(void) {
     return transform_local(probe.camera).position;
@@ -233,12 +266,17 @@ expect_at(vec3f_t expected, const char* message) {
     TEST_ASSERT_FLOAT_WITHIN_MESSAGE(POSE_EPSILON, expected.z, at.z, message);
 }
 
-/* How nearly the camera's +z, which faces what it looks at, points at the focus: 1 is exactly. */
 static float
-facing_focus(void) {
+distance_to_target(void) {
+    return vec3f_length(vec3f_sub(eye_now(), probe.orbit.target));
+}
+
+/* How nearly the camera's +z, which faces what it looks at, points at the target: 1 is exactly. */
+static float
+facing_target(void) {
     const transformf_t pose = transform_local(probe.camera);
     const vec3f_t ahead = quatf_rotate(pose.rotation, vec3f_unit_z());
-    return vec3f_dot(vec3f_normalize(ahead), vec3f_normalize(vec3f_sub(END.focus, pose.position)));
+    return vec3f_dot(vec3f_normalize(ahead), vec3f_normalize(vec3f_sub(probe.orbit.target, pose.position)));
 }
 
 static void
@@ -246,19 +284,17 @@ test_the_ended_path_keeps_the_camera_where_it_left_it(void) {
     fixture();
     play_to_the_end();
     idle(FRAME_MS * 4);
-    expect_at(EYE, "the orbit starts where the path ended");
+    expect_at(track_at(PATH_MS), "the orbit starts where the path ended");
 }
 
 static void
-test_a_drag_at_the_end_turns_the_camera_about_the_focus(void) {
+test_a_drag_at_the_end_turns_the_camera_about_the_target(void) {
     fixture();
     play_to_the_end();
     drag_right();
-    const vec3f_t turned = eye_now();
-    TEST_ASSERT_FALSE_MESSAGE(fabsf(turned.x - EYE.x) < POSE_EPSILON, "the drag turned the camera");
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, vec3f_length(vec3f_sub(EYE, END.focus)),
-                             vec3f_length(vec3f_sub(turned, END.focus)));
-    TEST_ASSERT_FLOAT_WITHIN(FACING_EPSILON, 1.0F, facing_focus());
+    TEST_ASSERT_FALSE_MESSAGE(fabsf(eye_now().x - track_at(PATH_MS).x) < POSE_EPSILON, "the drag turned the camera");
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, vec3f_length(TRACK_OFFSET), distance_to_target());
+    TEST_ASSERT_FLOAT_WITHIN(FACING_EPSILON, 1.0F, facing_target());
 }
 
 static void
@@ -269,7 +305,7 @@ test_a_released_drag_comes_to_rest(void) {
     lift(CENTRE_X + (DRAG_FRAMES * DRAG_PX));
     idle(REST_MS);
     const transformf_t rested = transform_local(probe.camera);
-    TEST_ASSERT_EQUAL_FLOAT(0.0F, probe_lab.state.end_orbit.motion.velocity.yaw);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, probe_lab.state.path_orbit.motion.velocity.yaw);
     idle(FRAME_MS);
     const transformf_t after = transform_local(probe.camera);
     TEST_ASSERT_EQUAL_MEMORY(&rested, &after, sizeof rested);
@@ -281,27 +317,59 @@ test_a_double_tap_at_the_end_plays_the_path_again(void) {
     play_to_the_end();
     drag_right();
     lift(CENTRE_X + (DRAG_FRAMES * DRAG_PX));
-    idle(ORBIT_MOTION_TOUCH_DOUBLE_TAP_MS + FRAME_MS);
-    tap();
-    tap();
+    double_tap();
     TEST_ASSERT_EQUAL_INT(1, probe.seeks);
     TEST_ASSERT_EQUAL_UINT32(0, probe.seek_ms);
     TEST_ASSERT_EQUAL_INT(1, probe.plays);
     TEST_ASSERT_FALSE(lab_path_ended(&probe_lab));
+    TEST_ASSERT_FALSE(lab_path_orbiting(&probe_lab));
     idle(FRAME_MS);
-    expect_at(PLAYING_EYE, "the path places its camera again");
+    expect_at(track_at(probe.path_ms), "the path places its camera again");
 }
 
 static void
-test_a_drag_before_the_end_leaves_the_path_its_camera(void) {
+test_a_drag_mid_play_orbits_the_moving_target_at_its_distance(void) {
     fixture();
     idle(FRAME_MS);
     drag_right();
-    expect_at(PLAYING_EYE, "the path still holds the camera");
+    TEST_ASSERT_TRUE_MESSAGE(lab_path_orbiting(&probe_lab), "the drag took the camera off the track");
+    const float distance = distance_to_target();
+    const vec3f_t target = probe.orbit.target;
     lift(CENTRE_X + (DRAG_FRAMES * DRAG_PX));
-    tap();
-    tap();
-    TEST_ASSERT_EQUAL_INT(0, probe.seeks);
+    idle(PATH_MS / 2);
+    TEST_ASSERT_FALSE_MESSAGE(fabsf(probe.orbit.target.x - target.x) < POSE_EPSILON, "the target moved on");
+    TEST_ASSERT_FALSE_MESSAGE(fabsf(eye_now().x - track_at(probe.path_ms).x) < POSE_EPSILON, "off the track");
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, distance, distance_to_target());
+    TEST_ASSERT_FLOAT_WITHIN(FACING_EPSILON, 1.0F, facing_target());
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, probe.seeks, "the path played on");
+}
+
+static void
+test_a_double_tap_mid_play_puts_the_camera_back_on_the_track(void) {
+    fixture();
+    idle(FRAME_MS);
+    drag_right();
+    lift(CENTRE_X + (DRAG_FRAMES * DRAG_PX));
+    double_tap();
+    TEST_ASSERT_FALSE(lab_path_orbiting(&probe_lab));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, probe.seeks, "it plays on from where it was");
+    expect_at(track_at(probe.path_ms), "back on the track at the path's time");
+    idle(FRAME_MS);
+    expect_at(track_at(probe.path_ms), "the track keeps the camera");
+}
+
+/* However far the zoom reaches, the eye stops its near clearance inside the
+ * wall behind it, still facing the target. */
+static void
+test_a_room_keeps_the_zoom_inside_its_walls(void) {
+    fixture();
+    probe.orbit.room = ROOM;
+    play_to_the_end();
+    zoom_out();
+    const float margin = REACH.near_clearance * camera_lens(probe.camera)->near_z;
+    TEST_ASSERT_GREATER_THAN_FLOAT_MESSAGE(vec3f_length(TRACK_OFFSET), distance_to_target(), "the zoom went out");
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, ROOM.lo.z + margin, eye_now().z);
+    TEST_ASSERT_FLOAT_WITHIN(FACING_EPSILON, 1.0F, facing_target());
 }
 
 /* A seek that holds the path at its end, as "pose" does, leaves it the camera. */
@@ -312,16 +380,19 @@ test_a_path_held_at_its_end_keeps_its_camera(void) {
     idle(2 * FRAME_MS);
     TEST_ASSERT_FALSE(lab_path_ended(&probe_lab));
     drag_right();
-    expect_at(PLAYING_EYE, "the held path still holds the camera");
+    TEST_ASSERT_FALSE(lab_path_orbiting(&probe_lab));
+    expect_at(track_at(PATH_MS - FRAME_MS), "the held path still holds the camera");
 }
 
 void
 run_demo_end_suite(void) {
     RUN_TEST(test_the_ended_path_keeps_the_camera_where_it_left_it);
-    RUN_TEST(test_a_drag_at_the_end_turns_the_camera_about_the_focus);
+    RUN_TEST(test_a_drag_at_the_end_turns_the_camera_about_the_target);
     RUN_TEST(test_a_released_drag_comes_to_rest);
     RUN_TEST(test_a_double_tap_at_the_end_plays_the_path_again);
-    RUN_TEST(test_a_drag_before_the_end_leaves_the_path_its_camera);
+    RUN_TEST(test_a_drag_mid_play_orbits_the_moving_target_at_its_distance);
+    RUN_TEST(test_a_double_tap_mid_play_puts_the_camera_back_on_the_track);
+    RUN_TEST(test_a_room_keeps_the_zoom_inside_its_walls);
     RUN_TEST(test_a_path_held_at_its_end_keeps_its_camera);
 }
 
