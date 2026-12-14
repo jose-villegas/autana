@@ -9,15 +9,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tarfile
 import unittest
-import zipfile
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 REPO = TOOLS.parents[1]
 sys.path.insert(0, str(TOOLS))
 
 from bake import bake  # noqa: E402
-from r3d import build_pack  # noqa: E402
+from r3d import build_pack, tool_export  # noqa: E402
 
 BUILD_PACK = pathlib.Path("launcher/tools/r3d/build_pack.py")
 WATER = REPO / "launcher/demo/water"
@@ -27,6 +27,28 @@ import json, sys
 sys.path.insert(0, sys.argv[1])
 from bake import bake
 print(json.dumps(bake.tool_digests(), sort_keys=True))
+"""
+
+
+# Run in a fresh Python: every file under the checkout (argv[1]) that build_pack.py opens while it packs the
+# scene argv[2] offline, as an audit hook sees it; a bake the cache lacks ends the run after its keys are known.
+OPENED = """
+import json, os, sys
+repo, scene, out = sys.argv[1:4]
+opened = set()
+def hook(event, args):
+    if event == "open" and isinstance(args[0], (str, os.PathLike)):
+        path = os.path.abspath(os.fsdecode(args[0]))
+        if path.startswith(repo + os.sep) and os.path.isfile(path):
+            opened.add(os.path.relpath(path, repo).replace(os.sep, "/"))
+sys.addaudithook(hook)
+sys.path.insert(0, os.path.join(repo, "launcher", "tools"))
+from r3d import build_pack
+try:
+    build_pack.main(["--offline", "-o", out, scene])
+except SystemExit:
+    pass
+print(json.dumps(sorted(opened)))
 """
 
 
@@ -43,18 +65,18 @@ class ExportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.scratch = pathlib.Path(tempfile.mkdtemp(prefix="tool_export_"))
-        cls.archive = cls.scratch / "autana.zip"
+        cls.archive = cls.scratch / "autana.tar.gz"
         cls.bytes = export(cls.archive)
         cls.tree = cls.scratch / "tree"
-        with zipfile.ZipFile(cls.archive) as archive:
-            archive.extractall(cls.tree)
+        with tarfile.open(cls.archive) as archive:
+            archive.extractall(cls.tree, filter="data")
 
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.scratch, ignore_errors=True)
 
     def test_the_same_commit_exports_the_same_bytes(self):
-        self.assertEqual(export(self.scratch / "again.zip"), self.bytes)
+        self.assertEqual(export(self.scratch / "again.tar.gz"), self.bytes)
 
     def test_runs_outside_git(self):
         self.assertFalse((self.tree / ".git").exists())
@@ -64,6 +86,13 @@ class ExportTests(unittest.TestCase):
     def test_keys_bakes_as_the_checkout_does(self):
         self.assertEqual(json.loads(python("-c", DIGESTS, str(self.tree / "launcher/tools"))),
                          json.loads(python("-c", DIGESTS, str(TOOLS))))
+
+    def test_carries_every_file_a_pack_build_opens(self):
+        said = python("-c", OPENED, str(REPO), str(WATER / "water.scene.toml"), str(self.scratch / "packs"))
+        opened = json.loads(said.splitlines()[-1])  # after build_pack.py's own lines
+        read = [path for path in opened if not path.startswith("launcher/demo/") and "__pycache__" not in path]
+        self.assertIn("launcher/bakes.lock", read)
+        self.assertEqual([path for path in read if not tool_export.carried(path)], [])
 
     def test_carries_tomlkit_at_its_pin_with_its_licence(self):
         scene = self.tree / "launcher/tools/scene"
@@ -95,7 +124,9 @@ class OtherCheckoutTests(unittest.TestCase):
 
     def test_a_changed_source_fails_naming_it_and_its_bake(self):
         imported = self.water / "tank.import.toml"
-        imported.write_text(imported.read_text(encoding="utf-8").replace("16384", "8192"), encoding="utf-8")
+        text = imported.read_text(encoding="utf-8")
+        self.assertIn("16384", text)
+        imported.write_text(text.replace("16384", "8192"), encoding="utf-8")
         with self.assertRaises(bake.BakeUnlocked) as raised:
             build_pack.pack_bytes([self.scene], offline=True)
         self.assertIn("tank.bundle", str(raised.exception))

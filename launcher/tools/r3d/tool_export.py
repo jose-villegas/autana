@@ -15,9 +15,9 @@ Beside them, INDEX holds `git ls-files -s`: an unpacked archive is no git
 checkout, and bake.py reads the index from it there. tomlkit, which
 scene/scene_edit.py imports, is carried beside that script at the version
 scene/requirements.txt pins, with its licence, from the Python running this,
-which must have that version. An ARCHIVE ending in .zip is a zip, any other a
-gzipped tarball; entries are sorted and dated alike, so one commit writes
-the same bytes.
+which must have that version. The archive is a gzipped tarball, which the
+system's tar unpacks on Windows as elsewhere; its entries are sorted and
+dated 0, so one commit writes the same bytes.
 """
 
 import gzip
@@ -26,7 +26,6 @@ import io
 import pathlib
 import subprocess
 import tarfile
-import zipfile
 
 from bake import bake
 
@@ -40,8 +39,6 @@ SINGLE_FILES = {bake.LOCK.relative_to(REPO).as_posix(), ".gitmodules", "scripts/
 SCENE_TOOLS = "launcher/tools/scene"
 CARRIED_PACKAGE = "tomlkit"
 LICENCE = f"{SCENE_TOOLS}/{CARRIED_PACKAGE}.LICENSE"
-# A zip's earliest date; a tarball's entries and its gzip header carry 0.
-ZIP_DATE = (1980, 1, 1, 0, 0, 0)
 FILE_MODE = 0o644
 
 
@@ -72,9 +69,8 @@ def carried(path):
 
 def pinned(requirements, name):
     """The exact version `requirements` pins `name` at."""
-    for line in requirements.read_text(encoding="utf-8").splitlines():
-        line = line.split("#", 1)[0].strip()
-        if line.startswith(name + "=="):
+    for line in bake.requirement_lines(requirements):
+        if bake.package_name(line) == name and "==" in line:
             return line.split("==", 1)[1].strip()
     raise ExportError(f"{requirements} pins no {name}==VERSION")
 
@@ -117,20 +113,13 @@ def write(archive, files):
     archive = pathlib.Path(archive)
     archive.parent.mkdir(parents=True, exist_ok=True)
     buffer = io.BytesIO()
-    if archive.name.endswith(".zip"):
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as packed:
-            for name in sorted(files):
-                info = zipfile.ZipInfo(name, ZIP_DATE)
-                info.external_attr = FILE_MODE << 16
-                info.compress_type = zipfile.ZIP_DEFLATED
-                packed.writestr(info, files[name])
-    else:
-        with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as zipped, \
-                tarfile.open(fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT) as packed:
-            for name in sorted(files):
-                info = tarfile.TarInfo(name)
-                info.size, info.mode, info.mtime = len(files[name]), FILE_MODE, 0
-                packed.addfile(info, io.BytesIO(files[name]))
+    # gzip's own header is dated too: 0, as the entries are.
+    with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as zipped, \
+            tarfile.open(fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT) as packed:
+        for name in sorted(files):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = len(files[name]), FILE_MODE, 0
+            packed.addfile(info, io.BytesIO(files[name]))
     data = buffer.getvalue()
     if not (archive.is_file() and archive.read_bytes() == data):
         partial = archive.with_name(archive.name + ".partial")

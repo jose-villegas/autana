@@ -50,7 +50,7 @@ beside it.
 its version: each writer it loads reads its version from the reader's header
 (build/c_header.py read_version), so a reader can tell whether this checkout
 writes the packs it reads. An unversioned format (LMSH) is not covered.
---export writes ARCHIVE (.zip, else .tar.gz): the files of this checkout
+--export writes ARCHIVE, a .tar.gz of the files of this checkout
 the tools read when they run, which run from it unpacked anywhere, with no
 git (r3d/tool_export.py); an application carries it to build packs for its
 own reader's formats.
@@ -260,10 +260,10 @@ def checkout_of(path):
 
 
 def locked_jobs(jobs):
-    """The `jobs` (pack_jobs()'s) whose bakes come from this repository's lock: those of its own sources and
-    of another checkout's. Bake keys read sources by content, never by path, so a source another checkout
+    """The `jobs` (pack_jobs()'s) whose bakes come from this repository's lock: those of a source in a
+    checkout, this one or another. Bake keys read sources by content, never by path, so a source another checkout
     holds unchanged keys as this one's does."""
-    return {path: job for path, job in jobs.items() if path.is_relative_to(REPO) or checkout_of(path) is not None}
+    return {path: job for path, job in jobs.items() if checkout_of(path) is not None}
 
 
 def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
