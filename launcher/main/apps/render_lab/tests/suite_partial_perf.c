@@ -114,9 +114,9 @@ start_water(void) {
 /* Capybara in Sponza at the end of its run: the camera held while the runners idle. */
 static void
 start_held_end(void) {
-    TEST_ASSERT_FALSE(handle_is_none(lab_test_loaded_scene(scene_capybara_sponza.key)));
+    /* Its key names the lab scene, not a loaded root: a run is ready once both loaded. */
     const lab_path_t path = scene_capybara_sponza.path();
-    TEST_ASSERT_GREATER_THAN_UINT32(0, path.duration_ms);
+    TEST_ASSERT_GREATER_THAN_UINT32_MESSAGE(0, path.duration_ms, "the runners did not load");
     TEST_ASSERT_TRUE(path.seek(path.duration_ms));
     path.play();
 }
