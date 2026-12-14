@@ -1935,7 +1935,8 @@ test_a_counter_clockwise_face_toward_the_camera_is_drawn(void) {
 static void
 test_a_lens_fitted_to_half_the_width_keeps_the_view(void) {
     r3d_lit_cluster_t cluster;
-    const r3d_lit_mesh_t mesh = quad_mesh(quad_front, false, NULL, &cluster);
+    r3d_lit_mesh_t* mesh = suite_test_calloc(1, sizeof *mesh);
+    *mesh = quad_mesh(quad_front, false, NULL, &cluster);
     r3d_lens_t lens;
     const render_view_t frame_view =
         render_view_fixture_at(&(fixture_camera_t){{0, 0, -400}, {0, 0, 1}, 0.5f, 1.0f}, (viewport_t){W, H, 0});
@@ -1943,7 +1944,7 @@ test_a_lens_fitted_to_half_the_width_keeps_the_view(void) {
     r3d_lens_fit(&lens, W / 2, H);
     (void)fixture();
     const r3d_span_target_t t = r3d_span_target(color, depth, W / 2, 0, H);
-    (void)draw_quad_mesh(&mesh, &lens, &t);
+    (void)draw_quad_mesh(mesh, &lens, &t);
     TEST_ASSERT_EQUAL_INT(12 * 24, covered());
     for (int y = 12; y < 36; y++) {
         for (int x = 10; x < 22; x++) {

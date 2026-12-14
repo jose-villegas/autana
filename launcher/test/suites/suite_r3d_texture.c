@@ -20,6 +20,7 @@
 #include "render/r3d_span_internal.h"
 #include "render/texture/r3d_span_textured_internal.h"
 #include "render/texture/r3d_texture.h"
+#include "render/texture/r3d_texture_tint.h"
 #include "suites.h"
 #include "test_alloc.h"
 #include "test_pack.h"
@@ -2856,6 +2857,169 @@ test_a_mesh_cuts_when_its_luvs_names_a_mask1_material(void) {
     }
 }
 
+/* Tints (r3d_texture_tint.h): one material, a triangle a hue. Each
+ * triangle has its own three corners in its colour, on chart 0. */
+#define TINT_TRIANGLES_MAX 24
+#define TINT_CODES_ALL     0x55U                          /* code 1, chart 0, in each 2-bit place */
+#define TINT_DARK_GREY     10                             /* a corner under R3D_TEXTURE_TINT_DARK */
+#define TINT_MID_LEVEL     (R3D_TEXTURE_LIGHT_LEVELS / 2) /* under where a saturated hue clips */
+#define TINT_MID_GREY      (R3D_TEXTURE_COLOURS / 2)
+
+typedef struct {
+    r3d_lit_mesh_t mesh;
+    r3d_mesh_texturing_t* texturing;
+    const r3d_texture_tints_t* tints;
+} tint_case_t;
+
+/* `c` over `count` triangles in `colours`, its tints not yet made. */
+static void
+tint_case_open(tint_case_t* c, const uint8_t (*colours)[3], int count) {
+    static uint8_t palette[R3D_TEXTURE_COLOURS * R3D_TEXTURE_PALETTE_STRIDE];
+    for (int i = 0; i < R3D_TEXTURE_COLOURS; i++) {
+        memset(&palette[i * R3D_TEXTURE_PALETTE_STRIDE], i * R3D_TEXTURE_COLOURS, R3D_TEXTURE_TINT_RGB);
+    }
+    uint8_t (*corner)[3] = suite_test_calloc((size_t)count * 3, sizeof *corner);
+    uint16_t (*triangle)[3] = suite_test_calloc((size_t)count, sizeof *triangle);
+    r3d_lit_cluster_t* cluster = suite_test_calloc(1, sizeof *cluster);
+    uint8_t* codes = suite_test_calloc((size_t)count, sizeof *codes);
+    uint8_t (*charts)[R3D_TEXTURE_CHARTS] = suite_test_calloc(1, sizeof *charts);
+    for (int t = 0; t < count; t++) {
+        for (int k = 0; k < 3; k++) {
+            memcpy(corner[(t * 3) + k], colours[t], sizeof corner[0]);
+            triangle[t][k] = (uint16_t)((t * 3) + k);
+        }
+    }
+    memset(codes, TINT_CODES_ALL, (size_t)count);
+    memset(charts[0], R3D_TEXTURE_NONE, sizeof charts[0]);
+    charts[0][0] = 0;
+    *cluster = (r3d_lit_cluster_t){.vertex_count = (uint16_t)(count * 3), .triangle_count = (uint16_t)count};
+    c->mesh = (r3d_lit_mesh_t){.colors = (const uint8_t (*)[3])corner,
+                               .triangles = (const uint16_t (*)[3])triangle,
+                               .clusters = cluster,
+                               .vertex_count = count * 3,
+                               .triangle_count = count,
+                               .cluster_count = 1};
+    r3d_texture_t* material = suite_test_calloc(1, sizeof *material);
+    *material = (r3d_texture_t){.format = R3D_TEXTURE_INDEX4, .size_log2 = 1, .levels = 1, .palette = palette};
+    c->texturing = suite_test_calloc(1, sizeof *c->texturing);
+    *c->texturing = (r3d_mesh_texturing_t){.cluster_material = (const uint8_t (*)[R3D_TEXTURE_CHARTS])charts,
+                                           .triangle_code = codes,
+                                           .materials = material,
+                                           .material_count = 1};
+    c->tints = NULL;
+}
+
+/* `c` over `count` triangles in `colours`, its tints made. */
+static void
+tint_case(tint_case_t* c, const uint8_t (*colours)[3], int count) {
+    tint_case_open(c, colours, count);
+    void* scratch = suite_test_calloc(1, r3d_texture_tints_scratch_bytes(c->texturing, &c->mesh));
+    const size_t bytes = r3d_texture_tints_group(c->texturing, &c->mesh, scratch);
+    c->tints = bytes == 0 ? NULL : r3d_texture_tints_make(c->texturing, &c->mesh, scratch, suite_test_calloc(1, bytes));
+}
+
+/* Triangle `t`'s tint: 0 for its material, else 1 + its tint. */
+static unsigned
+tint_of(const tint_case_t* c, int t) {
+    TEST_ASSERT_NOT_NULL(c->tints);
+    return c->tints->row[t];
+}
+
+static int
+tint_count(const tint_case_t* c) {
+    return c->tints == NULL ? 0 : c->tints->first[1] - c->tints->first[0];
+}
+
+/* Channel `k` (0 red, 1 green, 2 blue) of the mid grey palette colour at
+ * mid light in triangle `t`'s tint, in 5 bits (green halved). */
+static unsigned
+tint_channel(const tint_case_t* c, int t, int k) {
+    TEST_ASSERT_NOT_EQUAL(0, tint_of(c, t));
+    const r3d_texture_t* copy = &c->tints->tinted[tint_of(c, t) - 1];
+    const uint16_t native = rgb565_swap(copy->colormap[TINT_MID_LEVEL][TINT_MID_GREY]);
+    const unsigned channel[3] = {rgb565_r5(native), rgb565_g6(native) >> 1, rgb565_b5(native)};
+    return channel[k];
+}
+
+/* Red and blue triangles, interleaved, on one material take a tint each,
+ * each lit in its own hue. */
+static void
+test_two_hues_on_a_material_take_a_tint_each(void) {
+    uint8_t colours[6][3];
+    for (int t = 0; t < 6; t++) {
+        const uint8_t red[3] = {200, 40, 40};
+        const uint8_t blue[3] = {40, 60, 200};
+        memcpy(colours[t], t % 2 == 0 ? red : blue, sizeof colours[t]);
+    }
+    tint_case_t c;
+    tint_case(&c, (const uint8_t (*)[3])colours, 6);
+    TEST_ASSERT_EQUAL_INT(2, tint_count(&c));
+    TEST_ASSERT_NOT_EQUAL(tint_of(&c, 0), tint_of(&c, 1));
+    for (int t = 2; t < 6; t++) {
+        TEST_ASSERT_EQUAL_UINT(tint_of(&c, t % 2), tint_of(&c, t));
+    }
+    TEST_ASSERT_GREATER_THAN(tint_channel(&c, 0, 2), tint_channel(&c, 0, 0));
+    TEST_ASSERT_GREATER_THAN(tint_channel(&c, 1, 0), tint_channel(&c, 1, 2));
+}
+
+/* `c` over TINT_TRIANGLES_MAX triangles whose colours run evenly from
+ * `from` to `to`, its tints made. */
+static void
+tint_case_run(tint_case_t* c, const uint8_t from[3], const uint8_t to[3]) {
+    uint8_t colours[TINT_TRIANGLES_MAX][3];
+    for (int t = 0; t < TINT_TRIANGLES_MAX; t++) {
+        for (int k = 0; k < 3; k++) {
+            colours[t][k] = (uint8_t)(from[k] + (((to[k] - from[k]) * t) / (TINT_TRIANGLES_MAX - 1)));
+        }
+    }
+    tint_case(c, (const uint8_t (*)[3])colours, TINT_TRIANGLES_MAX);
+}
+
+/* Many triangles in one hue, green this time, share one green tint. */
+static void
+test_one_hue_takes_one_tint(void) {
+    tint_case_t c;
+    tint_case_run(&c, (const uint8_t[3]){40, 180, 50}, (const uint8_t[3]){40, 181, 50});
+    TEST_ASSERT_EQUAL_INT(1, tint_count(&c));
+    TEST_ASSERT_GREATER_THAN(tint_channel(&c, 0, 0), tint_channel(&c, 0, 1));
+    TEST_ASSERT_GREATER_THAN(tint_channel(&c, 0, 2), tint_channel(&c, 0, 1));
+}
+
+/* More hues than R3D_TEXTURE_TINTS take no more tints than that. */
+static void
+test_a_material_takes_at_most_its_tints(void) {
+    tint_case_t c;
+    tint_case_run(&c, (const uint8_t[3]){60, 120, 250}, (const uint8_t[3]){244, 120, 66});
+    TEST_ASSERT_GREATER_THAN(1, tint_count(&c));
+    TEST_ASSERT_LESS_OR_EQUAL(R3D_TEXTURE_TINTS, tint_count(&c));
+}
+
+/* A triangle darker than R3D_TEXTURE_TINT_DARK keeps its material; with
+ * only dark ones the textures take no tints. */
+static void
+test_a_dark_triangle_keeps_its_material(void) {
+    const uint8_t colours[3][3] = {
+        {TINT_DARK_GREY, TINT_DARK_GREY, TINT_DARK_GREY}, {200, 40, 40}, {TINT_DARK_GREY, 0, 0}};
+    tint_case_t c;
+    tint_case(&c, colours, 3);
+    TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, 0));
+    TEST_ASSERT_NOT_EQUAL(0, tint_of(&c, 1));
+    TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, 2));
+    tint_case_t dark;
+    tint_case(&dark, colours, 1);
+    TEST_ASSERT_NULL(dark.tints);
+}
+
+/* A mesh with no vertex colours takes no tints. */
+static void
+test_a_mesh_without_vertex_colours_takes_no_tints(void) {
+    const uint8_t colours[1][3] = {{200, 40, 40}};
+    tint_case_t c;
+    tint_case_open(&c, colours, 1);
+    c.mesh.colors = NULL;
+    TEST_ASSERT_EQUAL_size_t(0, r3d_texture_tints_scratch_bytes(c.texturing, &c.mesh));
+}
+
 void
 run_r3d_texture_suite(void) {
     RUN_TEST(test_textured_covers_what_plain_covers);
@@ -2948,6 +3112,11 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_in_a_morph_a_mask1_chart_is_cut_and_an_index4_one_is_plain);
     RUN_TEST(test_in_a_dither_band_a_mask1_chart_draws_whole_and_cut);
     RUN_TEST(test_a_mesh_cuts_when_its_luvs_names_a_mask1_material);
+    RUN_TEST(test_two_hues_on_a_material_take_a_tint_each);
+    RUN_TEST(test_one_hue_takes_one_tint);
+    RUN_TEST(test_a_material_takes_at_most_its_tints);
+    RUN_TEST(test_a_dark_triangle_keeps_its_material);
+    RUN_TEST(test_a_mesh_without_vertex_colours_takes_no_tints);
 }
 
 SUITE_REGISTER(run_r3d_texture_suite);

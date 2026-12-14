@@ -594,6 +594,7 @@ free_columns(scene_t* scene) {
         scene_mesh_release(&scene->renderers[i]);
         scene_free_kept((void*)scene->renderers[i].opened_curve_errors);
     }
+    scene_free_kept(scene->tint_scratch);
     scene_hierarchy_release(scene);
     scene_free_kept(scene);
 }
