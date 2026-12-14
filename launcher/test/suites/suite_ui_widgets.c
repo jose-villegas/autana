@@ -1328,6 +1328,57 @@ test_changed_ui_over_a_held_expanded_picture_dirties_its_band(void) {
     gfx_reset_for_test();
 }
 
+/* Three rects in three leaf columns apart, the middle one optional. */
+static const mu_Rect STREAM_FIRST = {10, 200, 20, 20};
+static const mu_Rect STREAM_MIDDLE = {150, 200, 20, 20};
+static const mu_Rect STREAM_LAST = {300, 200, 20, 20};
+
+static void
+expanded_stream_frame(bool middle) {
+    gfx_expand_frame(false, NULL, 0);
+    const input_t idle = {0};
+    ui_begin(&idle);
+    if (ui_begin_screen(ui_context(), "Stream", MU_OPT_NOTITLE | MU_OPT_NOFRAME)) {
+        mu_draw_rect(ui_context(), STREAM_FIRST, ui_rgb(MENU_INK));
+        if (middle) {
+            mu_draw_rect(ui_context(), STREAM_MIDDLE, ui_rgb(MENU_INK));
+        }
+        mu_draw_rect(ui_context(), STREAM_LAST, ui_rgb(MENU_INK));
+        mu_end_window(ui_context());
+    }
+    TEST_ASSERT_TRUE(ui_end(UI_NO_BACKGROUND));
+}
+
+/* The dirt now is exactly the leaves of `r`. */
+static void
+assert_dirt_is(mu_Rect r) {
+    gfx_dirty_leaves_t every;
+    memset(every.rows, UINT8_MAX, sizeof every.rows);
+    gfx_dirty_leaves_t expected = {0};
+    gfx_dirty_leaves_add(&expected, &every, (recti_t){r.x, r.y, r.w, r.h});
+    gfx_dirty_leaves_t got;
+    gfx_dirty_leaves(&got);
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(expected.rows, got.rows, GFX_DIRTY_LEAF_ROWS);
+}
+
+/* An element that appears or goes mid-stream dirties its own leaves only,
+ * not the unchanged one after it. */
+static void
+test_an_element_appearing_mid_stream_dirties_only_itself(void) {
+    TEST_ASSERT_TRUE(gfx_init());
+    fixture();
+    TEST_ASSERT_NOT_NULL(gfx_half_picture());
+    expanded_stream_frame(false);
+    gfx_present();
+    expanded_stream_frame(true);
+    assert_dirt_is(STREAM_MIDDLE);
+    gfx_present();
+    expanded_stream_frame(false);
+    assert_dirt_is(STREAM_MIDDLE);
+    gfx_present();
+    gfx_reset_for_test();
+}
+
 static void
 test_closing_the_list_restores_the_pixels_under_it(void) {
     TEST_ASSERT_TRUE(gfx_init());
@@ -1955,6 +2006,7 @@ run_ui_widgets_suite(void) {
     RUN_TEST(test_closing_the_list_restores_the_pixels_under_it);
     RUN_TEST(test_ui_end_in_band_mode_is_replayed_over_each_band);
     RUN_TEST(test_changed_ui_over_a_held_expanded_picture_dirties_its_band);
+    RUN_TEST(test_an_element_appearing_mid_stream_dirties_only_itself);
     RUN_TEST(test_open_list_stays_on_top_during_held_and_idle_partial_frames);
     RUN_TEST(test_open_list_stays_on_top_during_held_and_idle_band_frames);
 #endif
