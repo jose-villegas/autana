@@ -344,27 +344,6 @@ lab_exit(lab_t* lab) {
     gfx_mode_exit();
 }
 
-/* The scene's own steer() and update(), overlapped with the send of the
- * frame drawn last pass, then the app's hook, last so it wins over a scene
- * that places its own camera. A switch or the menu takes effect in
- * lab_frame(), after this, so a scene must cope with a frame() that has no
- * matching update(). */
-void
-lab_update(lab_t* lab, uint32_t dt_ms, const input_t* input) {
-    const lab_scene_t* scene = lab_current(lab);
-    if (!lab->state.menu_open) {
-        if (scene->steer != NULL) {
-            scene->steer(dt_ms, input);
-        }
-        if (scene->update != NULL) {
-            scene->update(dt_ms);
-        }
-    }
-    if (lab->hooks.update_end != NULL) {
-        lab->hooks.update_end(dt_ms);
-    }
-}
-
 /* The showing scene's path, with no scene when it has none or has not loaded. */
 static lab_path_t
 shown_path(const lab_t* lab) {
@@ -449,6 +428,49 @@ void
 lab_play_path(const lab_t* lab) {
     const lab_path_t path = shown_path(lab);
     play_path(&path);
+}
+
+/* Once the path has ended, the finger turns the camera from where the path
+ * left it, and a double tap plays the path again: there it means replay only,
+ * never home. */
+static void
+steer_path_end(lab_t* lab, uint32_t dt_ms, const input_t* input) {
+    lab_state_t* s = &lab->state;
+    const lab_path_t path = shown_path(lab);
+    if (!path.ended) {
+        s->end_orbiting = false;
+        return;
+    }
+    if (!s->end_orbiting) {
+        s->end_orbiting = lab_orbit_take(&s->end_orbit, camera_active(), path.focus, &path.reach);
+    }
+    if (s->end_orbiting && lab_orbit_steer(&s->end_orbit, dt_ms, input, shell_home_edge(), 0)) {
+        s->end_orbiting = false;
+        (void)seek_path(&path, 0, path_duration_ms(&path));
+        play_path(&path);
+    }
+}
+
+/* The scene's own steer() and update(), overlapped with the send of the
+ * frame drawn last pass, then the orbit of a path that has ended, then the
+ * app's hook, last so it wins over a scene that places its own camera. A switch or the menu takes effect in
+ * lab_frame(), after this, so a scene must cope with a frame() that has no
+ * matching update(). */
+void
+lab_update(lab_t* lab, uint32_t dt_ms, const input_t* input) {
+    const lab_scene_t* scene = lab_current(lab);
+    if (!lab->state.menu_open) {
+        if (scene->steer != NULL) {
+            scene->steer(dt_ms, input);
+        }
+        if (scene->update != NULL) {
+            scene->update(dt_ms);
+        }
+        steer_path_end(lab, dt_ms, input);
+    }
+    if (lab->hooks.update_end != NULL) {
+        lab->hooks.update_end(dt_ms);
+    }
 }
 
 /* "pose <ms> | play": the reply to the words after "pose ". */

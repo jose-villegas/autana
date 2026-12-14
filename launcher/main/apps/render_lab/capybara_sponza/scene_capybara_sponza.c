@@ -8,7 +8,9 @@
  * -z side, looking toward the sunlit columns, sees it from a front
  * three-quarter while it idles, turns slowly round toward its back as it
  * runs, never all the way, and back as it comes to rest. Everything is a
- * function of the path's time, so a frame profile seeks it.
+ * function of the path's time, so a frame profile seeks it. Once both have
+ * come to rest the path has ended: the finger turns the camera about the
+ * hero, and a double tap runs it again (lab_path_t.ended).
  */
 #include "apps/render_lab/capybara_sponza/scene_capybara_sponza.h"
 
@@ -64,16 +66,26 @@ TUNE_SETTING(capybara_sponza, contact_strength, CAPYBARA_SPONZA_CONTACT_PERCENT_
 #define RUN_CAMERA_REACH    (0.75F * MATH_PI)
 #define RUN_CAMERA_LOOK_Y   35.0F
 
+/* Once the run has ended, the finger's orbit about the hero's look point: down
+ * to 5 degrees above it, in to half and out to one and a half times where the
+ * run left the camera. */
+static const lab_orbit_reach_t RUN_END_REACH = {
+    .pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE,
+    .zoom_in = 0.5F,
+    .zoom_out = 1.5F,
+    .near_clearance = 2.0F,
+};
+
 /* A clip plays at 0.75 to 1.4 of its speed before the next fits better; a
  * held clip reaches 0.1 m/s past its range (as the herd's). */
-#define RUN_GAIT_RATE_MIN   0.75F
-#define RUN_GAIT_RATE_MAX   1.4F
-#define RUN_GAIT_BAND_MPS   0.1F
+#define RUN_GAIT_RATE_MIN  0.75F
+#define RUN_GAIT_RATE_MAX  1.4F
+#define RUN_GAIT_BAND_MPS  0.1F
 /* The run is scripted, so it stands at exactly 0: any motion walks. */
-#define RUN_GAIT_STOP_MPS   0.0F
-#define RUN_GAIT_STEPS_MAX  8
+#define RUN_GAIT_STOP_MPS  0.0F
+#define RUN_GAIT_STEPS_MAX 8
 /* A seek replays the gait in steps this long to find the clip's time. */
-#define RUN_SEEK_STEP_MS    10U
+#define RUN_SEEK_STEP_MS   10U
 
 typedef struct {
     float scale, lane_z;
@@ -156,13 +168,19 @@ place_runner(const runner_t* runner, motion_profile_at_t at) {
     transform_set_local(runner->root, body);
 }
 
+/* Where the camera looks with the hero at `at`. */
+static vec3f_t
+look_point(float at) {
+    return (vec3f_t){at, RUN_FLOOR_Y + RUN_CAMERA_LOOK_Y, RUN_HERO_LANE_Z};
+}
+
 static void
 place_camera(float at) {
     const float angle = camera_angle(at);
     transformf_t eye = transform_local(camera);
     eye.position = (vec3f_t){at + (RUN_CAMERA_DISTANCE * cosf(angle)), RUN_FLOOR_Y + RUN_CAMERA_HEIGHT,
                              RUN_HERO_LANE_Z - (RUN_CAMERA_DISTANCE * sinf(angle))};
-    transformf_look_at(&eye, (vec3f_t){at, RUN_FLOOR_Y + RUN_CAMERA_LOOK_Y, RUN_HERO_LANE_Z}, vec3f_unit_y());
+    transformf_look_at(&eye, look_point(at), vec3f_unit_y());
     transform_set_local(camera, eye);
 }
 
@@ -358,15 +376,23 @@ scene_capybara_sponza_status(void) {
     return render_lab_copies_status(failure, RUNNER_COUNT);
 }
 
+/* The run's length: until the last runner comes to rest. */
+static uint32_t
+run_duration_ms(void) {
+    return ready() ? (uint32_t)lroundf(motion_profile_duration_s(&runners[SMALL].run) * (float)MATH_MS_PER_S) : 0;
+}
+
 static lab_path_t
 scene_capybara_sponza_path(void) {
-    return (lab_path_t){
-        .scene = runners[HERO].root,
-        .entity = runners[HERO].entity,
-        .seek = seek_run,
-        .play = play_run,
-        .duration_ms =
-            ready() ? (uint32_t)lroundf(motion_profile_duration_s(&runners[SMALL].run) * (float)MATH_MS_PER_S) : 0};
+    const uint32_t duration_ms = run_duration_ms();
+    return (lab_path_t){.scene = runners[HERO].root,
+                        .entity = runners[HERO].entity,
+                        .seek = seek_run,
+                        .play = play_run,
+                        .duration_ms = duration_ms,
+                        .ended = duration_ms > 0 && !held && path_ms >= duration_ms,
+                        .focus = ready() ? look_point(run_at(&runners[HERO], path_ms).at) : vec3f_zero(),
+                        .reach = RUN_END_REACH};
 }
 
 const lab_scene_t scene_capybara_sponza = {.name = "Capybara in Sponza",

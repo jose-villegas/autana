@@ -2,8 +2,10 @@
  * lab_orbit: a lab scene's camera circling one subject, turned by one finger.
  *
  * It circles the subject's bounding sphere at the distance that fits it from
- * every angle (orbit_motion.h); a drag turns it, a double tap brings it home
- * (orbit_motion_touch.h), and it may also turn on its own at a set pace.
+ * every angle (orbit_motion.h), or takes a camera over where it stands; a
+ * drag turns it (orbit_motion_touch.h), and it may also turn on its own at a
+ * set pace. A double tap brings a fitted orbit home; a taken one has no home
+ * of its own and leaves the double tap to its caller.
  */
 #pragma once
 
@@ -17,22 +19,29 @@
 #include "math/geometry/spheref.h"
 #include "scene/entity/entity.h"
 
-/* Where the orbit starts and how far it may go, relative to the subject. */
+/* How far the orbit may go from where it starts. */
+typedef struct {
+    float pitch_min; /* the lowest the eye goes, radians; a taken orbit also reaches where it stood */
+    /* How far a zoom reaches, as multiples of the starting distance: zoom_in
+     * below 1 brings it closer, zoom_out above 1 farther. */
+    float zoom_in, zoom_out;
+    /* Never closer than this many near planes outside the subject, so the
+     * near plane cannot cut into it. */
+    float near_clearance;
+} lab_orbit_reach_t;
+
+/* Where a fitted orbit starts, relative to the subject, and how far it may go
+ * from the distance that fits the sphere. */
 typedef struct {
     float home_yaw, home_pitch; /* radians */
-    float pitch_min;            /* the lowest the eye goes, radians */
-    /* How far a zoom reaches, as multiples of the distance that fits the
-     * sphere: zoom_in below 1 brings it closer, zoom_out above 1 farther. */
-    float zoom_in, zoom_out;
-    /* Never closer than this many near planes outside the sphere, so the
-     * near plane cannot cut into the subject. */
-    float near_clearance;
+    lab_orbit_reach_t reach;
 } lab_orbit_frame_t;
 
 typedef struct {
     orbit_motion_t motion;
     orbit_motion_touch_t touch;
     entity_t camera;
+    bool tap_home; /* a double tap springs it home: fitted, not taken */
 } lab_orbit_t;
 
 /* Fits the orbit to `subject` as `camera`'s lens sees it and places the
@@ -42,10 +51,17 @@ typedef struct {
 bool lab_orbit_fit(lab_orbit_t* orbit, entity_t camera, spheref_t subject, const lab_orbit_frame_t* frame,
                    float home_zoom);
 
+/* Takes `camera` over where it stands, circling `focus` (in the camera's
+ * parent's space, as the fitted orbit places it) at its distance, with the
+ * reach's zoom in multiples of that; it keeps its pose until steered. False
+ * when the camera has no lens or stands on the focus. */
+bool lab_orbit_take(lab_orbit_t* orbit, entity_t camera, vec3f_t focus, const lab_orbit_reach_t* reach);
+
 /* The finger's turn this frame, with `home_edge` (shell_home_edge()) left to
  * the home swipe; then, when `turn_ms` is above 0, a full turn about the
- * subject every `turn_ms`. Places the camera. */
-void lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const input_t* input, gesture_edge_t home_edge, int turn_ms);
+ * subject every `turn_ms`. Places the camera. True when a double tap landed
+ * this frame, which springs a fitted orbit home and leaves a taken one be. */
+bool lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const input_t* input, gesture_edge_t home_edge, int turn_ms);
 
 /* Holds the orbit still at `yaw` and the home pitch, at the zoom-in limit when
  * `closest`, else at the home distance; places the camera. */

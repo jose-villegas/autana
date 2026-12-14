@@ -51,11 +51,6 @@ static size_t app_8bit_free_before_enter;
 #define HOME_HINT_MARGIN 10
 #define HOME_HINT_RGB    0x4A5268
 
-gesture_edge_t
-shell_home_edge(void) {
-    return shell_exit_edge_for_quarter(display_quarter_now());
-}
-
 /* chrome */
 
 static void

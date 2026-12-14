@@ -59,6 +59,8 @@ typedef struct {
     uint32_t fps_frames; /* frames in the fps window so far */
     uint32_t fps_window_ms;
     float fps;
+    bool end_orbiting; /* the path has ended and end_orbit holds the camera (lab_path_t.ended) */
+    lab_orbit_t end_orbit;
 } lab_state_t;
 
 typedef struct {

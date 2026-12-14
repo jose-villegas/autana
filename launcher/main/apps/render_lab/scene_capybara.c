@@ -59,10 +59,13 @@ static const char* TAG = "capybara";
 static const lab_orbit_frame_t CAPYBARA_FRAME = {
     .home_yaw = CAPYBARA_HOME_YAW,
     .home_pitch = CAPYBARA_HOME_PITCH,
-    .pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE,
-    .zoom_in = 0.5F,
-    .zoom_out = 3.0F,
-    .near_clearance = 2.0F,
+    .reach =
+        {
+            .pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE,
+            .zoom_in = 0.5F,
+            .zoom_out = 3.0F,
+            .near_clearance = 2.0F,
+        },
 };
 
 /* The console's named views: side and back are quarter turns on from the

@@ -8,6 +8,7 @@
 #include "app/app_console.h"
 #include "build/build_variant.h"
 #include "input/input.h"
+#include "lab/lab_orbit.h"
 #include "lab/ui/lab_menu_screen.h"
 #include "scene/scene.h"
 
@@ -27,6 +28,13 @@ typedef struct {
     bool (*seek)(uint32_t t_ms);
     void (*play)(void);
     uint32_t duration_ms; /* the seek path's length */
+    /* A path that plays once sets this when it has played to its end and
+     * holds there. The lab then turns the active camera about `focus` with
+     * the finger, within `reach` of where the path left it, and a double tap
+     * plays the path again from its start. */
+    bool ended;
+    vec3f_t focus;
+    lab_orbit_reach_t reach;
 } lab_path_t;
 
 typedef struct lab_scene {
