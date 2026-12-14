@@ -245,14 +245,19 @@ gfx_send_window_count(void) {
     return send_window_count;
 }
 
-/* `buf` is what is about to go to the panel for [x0, x0+w) x [y0, y0+h),
- * already copied out of `present_fb`. */
 void
-send_audit_capture(int x0, int y0, int w, int h, const gfx_color_t* buf) {
+send_window_note(int x0, int y0, int w, int h) {
     if (send_window_count < send_window_capacity) {
         send_window_log[send_window_count++] =
             (gfx_send_window_t){(int16_t)x0, (int16_t)y0, (int16_t)(x0 + w), (int16_t)(y0 + h)};
     }
+}
+
+/* `buf` is what is about to go to the panel for [x0, x0+w) x [y0, y0+h),
+ * already copied out of `present_fb`. */
+void
+send_audit_capture(int x0, int y0, int w, int h, const gfx_color_t* buf) {
+    send_window_note(x0, y0, w, h);
     if (send_shadow == NULL) {
         return;
     }

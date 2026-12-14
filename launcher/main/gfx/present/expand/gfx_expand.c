@@ -154,19 +154,58 @@ expand_blended_rows(int y0, int y1, gfx_color_t* destination) {
     }
 }
 
-void
-expand_rows(int y0, int y1, gfx_color_t* destination) {
+/* Nearest at 2x over the box's columns only; a lower row repeats the row above it. */
+static void
+expand_nearest_box(recti_t box, gfx_color_t* destination) {
+    for (int y = box.y; y < recti_bottom(box); y++) {
+        gfx_color_t* const out = destination + ((size_t)(y - box.y) * GFX_WIDTH) + box.x;
+        if (y > box.y && y % 2 != 0) {
+            /* Library call: one bulk copy of the row above, a row of the box rather than a pixel. */
+            memcpy(out, out - GFX_WIDTH, (size_t)box.w * sizeof(*out));
+        } else {
+            simd_repeat2_u16(out, half_image + ((size_t)(y / 2) * HALF_WIDTH) + (box.x / 2), (size_t)box.w / 2);
+        }
+    }
+}
+
+/* Rows [box.y, bottom) at the panel's pitch in `destination`, the box's
+ * pixels set and the overlay replayed inside it (whole rows: the screen). A blended box doubles
+ * whole rows: its vector step is a half row. */
+static void
+expand_rows_in(recti_t box, gfx_color_t* destination) {
+    const int y0 = box.y;
+    const int y1 = recti_bottom(box);
     GFX_TARGET_STORAGE(1) target_storage;
     gfx_target_of_color(&target_storage.target, destination, GFX_WIDTH, y1 - y0, y0);
     const gfx_target_t* target = &target_storage.target;
     if (frame_blended) {
         expand_blended_rows(y0, y1, destination);
-    } else {
+    } else if (box.w == GFX_WIDTH) {
         gfx_target_paired_rows_shaded(target, &half_target.attachment[0], NULL, 0, NULL, y0, y1 - y0, true, 0,
                                       RGB565_SCALE_UNIT);
+    } else {
+        expand_nearest_box(box, destination);
     }
     if (frame_overlay != NULL) {
-        replay_overlay(frame_overlay, target, y0, y1);
+        replay_overlay(frame_overlay, target, y0, y1, box.w == GFX_WIDTH ? GFX_SCREEN_RECT : box);
+    }
+}
+
+void
+expand_rows(int y0, int y1, gfx_color_t* destination) {
+    expand_rows_in((recti_t){0, y0, GFX_WIDTH, y1 - y0}, destination);
+}
+
+void
+expand_box(recti_t box, gfx_color_t* destination) {
+    expand_rows_in(box, destination);
+    if (box.w == GFX_WIDTH) {
+        return;
+    }
+    /* Packed forward in place: each row moves no later than it sits. */
+    for (int r = 0; r < box.h; r++) {
+        memmove(destination + ((size_t)r * box.w), destination + ((size_t)r * GFX_WIDTH) + box.x,
+                (size_t)box.w * sizeof(*destination));
     }
 }
 

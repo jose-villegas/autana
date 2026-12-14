@@ -40,8 +40,8 @@ bool gfx_send_audit(void);
 /* Pixels the panel was never sent, counted since the audit was last turned on. */
 int64_t gfx_send_audit_uncovered_px(void);
 
-/* Every window a framebuffer send hands the panel (not band mode's or
- * compact pictures' strips), in panel coordinates after the even rounding,
+/* Every window a framebuffer send or an expanded frame's box hands the panel
+ * (not band mode's or indexed pictures' strips), in panel coordinates after the even rounding,
  * recorded into `log` until `capacity` are held; NULL stops. A
  * device test reads where on the panel each send lands. Rides on the send
  * audit's capture, so it costs nothing on the send path while off. */

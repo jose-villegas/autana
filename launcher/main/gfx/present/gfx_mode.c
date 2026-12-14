@@ -65,7 +65,7 @@ gfx_band_end_for_test(void) {
 #endif
 
 void
-replay_overlay(gfx_band_overlay_fn overlay, const gfx_target_t* target, int y0, int y1) {
+replay_overlay(gfx_band_overlay_fn overlay, const gfx_target_t* target, int y0, int y1, recti_t clip) {
     const recti_t saved_clip = gfx_clip_save();
     gfx_target_window(&strip_target.target, target, y0, y1);
     band_render_active = true;
@@ -73,7 +73,7 @@ replay_overlay(gfx_band_overlay_fn overlay, const gfx_target_t* target, int y0, 
 #if !defined(ESP_PLATFORM) || CONFIG_LAUNCHER_DEVELOPMENT
     gfx_present_guard_replaying = true;
 #endif
-    gfx_clip_restore(GFX_SCREEN_RECT);
+    gfx_clip_restore(clip);
     overlay(y0, y1);
     gfx_clip_restore(saved_clip);
 #if !defined(ESP_PLATFORM) || CONFIG_LAUNCHER_DEVELOPMENT
