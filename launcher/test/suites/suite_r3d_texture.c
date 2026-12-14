@@ -3022,13 +3022,16 @@ test_a_mesh_without_vertex_colours_takes_no_tints(void) {
     TEST_ASSERT_EQUAL_size_t(0, r3d_texture_tints_scratch_bytes(c.texturing, &c.mesh));
 }
 
-/* A mesh whose materials have no palette to light takes no scratch. */
+/* A mesh with no INDEX4 material, or none with a palette, takes no scratch. */
 static void
 test_a_mesh_without_an_index4_palette_takes_no_scratch(void) {
     const uint8_t colours[1][3] = {{200, 40, 40}};
     tint_case_t c;
     tint_case_open(&c, colours, 1);
     TEST_ASSERT_NOT_EQUAL(0, r3d_texture_tints_scratch_bytes(c.texturing, &c.mesh));
+    c.material->format = R3D_TEXTURE_MASK1;
+    TEST_ASSERT_EQUAL_size_t(0, r3d_texture_tints_scratch_bytes(c.texturing, &c.mesh));
+    c.material->format = R3D_TEXTURE_INDEX4;
     c.material->palette = NULL;
     TEST_ASSERT_EQUAL_size_t(0, r3d_texture_tints_scratch_bytes(c.texturing, &c.mesh));
 }

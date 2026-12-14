@@ -9574,28 +9574,41 @@ test_a_textured_quad_keeps_its_lights_hue_over_a_grey_tint(void) {
     TEST_ASSERT_GREATER_THAN(0, lit);
 }
 
-/* Out of memory for its tints, textures still turn on and the quad draws
- * its material: each allocation the textures take fails in turn, and the
- * first that leaves the textures on without tints draws the pattern. */
+/* Textures turned on with no memory for the tints draw the material.
+ * The tints' allocations fail one at a time: the scratch is the first
+ * after the textures' own, and the textures stay open with the tints
+ * left out. */
+static void
+check_textures_draw_the_material_without_tints(entity_t red) {
+    TEST_ASSERT_NULL(renderer_mesh(red)->tints);
+    render_textured_pair();
+    TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+}
+
+/* Each tint allocation that fails leaves the textures on, drawing their
+ * material, and keeps nothing; the next pass with memory makes the tints. */
 static void
 test_textures_without_memory_for_tints_draw_the_material(void) {
-    enum { ALLOCATION_LIMIT = 8 };
+    enum { ALLOCATION_LIMIT = 8, TINT_ALLOCATIONS = 2 };
 
     entity_t red;
     show_textured_pair(&red);
-    bool untinted = false;
-    for (int allocation = 0; allocation < ALLOCATION_LIMIT && !untinted; allocation++) {
+    bool on = false;
+    for (int allocation = 0; allocation < ALLOCATION_LIMIT && !on; allocation++) {
         scene_fail_allocation_after = allocation;
-        const bool on = renderer_set_textured(red, true, NULL);
+        on = renderer_set_textured(red, true, NULL);
         scene_fail_allocation_after = -1;
-        untinted = on && renderer_mesh(red)->tints == NULL;
-        if (untinted) {
-            render_textured_pair();
-            TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
-        }
-        TEST_ASSERT_TRUE(renderer_set_textured(red, false, NULL));
     }
-    TEST_ASSERT_TRUE(untinted);
+    TEST_ASSERT_TRUE(on);
+    check_textures_draw_the_material_without_tints(red);
+    for (int allocation = 0; allocation < TINT_ALLOCATIONS; allocation++) {
+        const size_t free_before = memory_free_bytes(MEMORY_APP);
+        scene_fail_allocation_after = allocation;
+        TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+        scene_fail_allocation_after = -1;
+        TEST_ASSERT_EQUAL_size_t(free_before, memory_free_bytes(MEMORY_APP));
+        check_textures_draw_the_material_without_tints(red);
+    }
     TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
     TEST_ASSERT_NOT_NULL(renderer_mesh(red)->tints);
 }
