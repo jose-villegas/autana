@@ -41,10 +41,10 @@ A hook is optional; the lab calls each at one point of its loop.
 
 ## When a path ends
 
-A scene whose path plays once gives it an end (`lab_path_t.end`): the point
-it looks at there and how far an orbit may reach. The lab reads the path's
-own playback, and once it has played to its end, not held by a seek, it takes
-the active camera over where the path left it:
+A scene whose seek path plays once gives it an end (`lab_path_t.end`): the
+point it looks at there and how far an orbit may reach. The lab reads the
+path's own playback (`at_ms`, `held`), and once it has played to its end, not
+held by a seek, it takes the active camera over where the path left it:
 
 | Gesture | Does |
 |---|---|
@@ -52,7 +52,7 @@ the active camera over where the path left it:
 | tap, then drag the second press | zooms: down brings it closer |
 | double tap | plays the path again from its start; here it never springs the orbit home |
 
-A path that loops never reaches its end, and a path with no `end` has no end orbit.
+A path with no `end` has no end orbit; a director's or a clip's path has none yet.
 
 ## Where it sits
 

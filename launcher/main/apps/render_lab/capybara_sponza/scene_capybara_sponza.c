@@ -66,10 +66,6 @@ TUNE_SETTING(capybara_sponza, contact_strength, CAPYBARA_SPONZA_CONTACT_PERCENT_
 #define RUN_CAMERA_REACH    (0.75F * MATH_PI)
 #define RUN_CAMERA_LOOK_Y   35.0F
 
-/* Once the run has ended, the finger's orbit about the hero's look point: down
- * to 5 degrees above it, in to half and out to one and a half times where the
- * run left the camera. */
-
 /* A clip plays at 0.75 to 1.4 of its speed before the next fits better; a
  * held clip reaches 0.1 m/s past its range (as the herd's). */
 #define RUN_GAIT_RATE_MIN   0.75F
@@ -99,7 +95,9 @@ static entity_t camera;
 static gait_step_t steps[RUN_GAIT_STEPS_MAX];
 static gait_t gait;
 static uint32_t path_ms;
-/* Its focus, the hero's look point at the end, is set once the run is built. */
+/* Once the run has ended, the finger's orbit about the hero's look point,
+ * set once the run is built: down to 5 degrees above it, in to half and out
+ * to one and a half times where the run left the camera. */
 static lab_path_end_t run_end = {
     .reach = {.pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE, .zoom_in = 0.5F, .zoom_out = 1.5F, .near_clearance = 2.0F}};
 static bool held; /* a seek holds the run until "pose play" */

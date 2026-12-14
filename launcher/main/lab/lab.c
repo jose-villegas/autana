@@ -430,19 +430,12 @@ lab_play_path(const lab_t* lab) {
     play_path(&path);
 }
 
-/* A path with an end orbit that has played to its end and is not held
- * there by a seek. A looping director wraps and never ends; an animator
- * clip's path has no end orbit yet. */
+/* A seek path with an end orbit that has played to its end and is not held
+ * there by a seek. A director's or a clip's path has no end orbit yet. */
 static bool
 path_ended(const lab_path_t* path) {
-    const uint32_t duration = path_duration_ms(path);
-    if (path->end == NULL || duration == 0) {
-        return false;
-    }
-    if (path->seek != NULL) {
-        return !path->held && path->at_ms >= duration;
-    }
-    return !handle_is_none(path->director) && director_time_ms(path->director) >= duration;
+    return path->end != NULL && path->seek != NULL && path->duration_ms > 0 && !path->held
+           && path->at_ms >= path->duration_ms;
 }
 
 bool

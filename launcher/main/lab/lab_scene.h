@@ -39,8 +39,8 @@ typedef struct {
     /* The seek path's playback: how far along it is, and whether a seek holds it there. */
     uint32_t at_ms;
     bool held;
-    /* Optional: what the camera turns about once a path that plays once has
-     * reached its end (lab_path_ended()); NULL, it has no end orbit. */
+    /* Optional, for a seek path that plays once: what the camera turns about
+     * once it has reached its end (lab_path_ended()); NULL, it has no end orbit. */
     const lab_path_end_t* end;
 } lab_path_t;
 
