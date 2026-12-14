@@ -294,7 +294,7 @@ model. It needs a framebuffer, so it does not run in band mode.
 |---|---|
 | the UI changed | `paint_backdrop` paints the whole screen, then every window is painted over it |
 | the UI is unchanged and the backdrop animates | the backdrop draws its own changed part **before** `ui_end_over()`; the unchanged UI is replayed over just those places, the backdrop first put back there under every command but an opaque rect, so nothing translucent blends over its own last paint |
-| the backdrop also says where it painted | it passes up to `UI_FRESH_MAX` disjoint rects as `fresh` (`ui_fresh_add()`), each painted whole and together holding every changed pixel; the UI is replayed over just those and nothing is put back. `NULL`, or a list that overflowed, falls back to the row above |
+| the backdrop also says where it painted | it passes up to `UI_FRESH_MAX` disjoint rects as `fresh` (`ui_fresh_add()`), each painted whole and together holding every changed pixel; the UI is replayed over just those and nothing is put back. `NULL`, or a list that overflowed, falls back to the row above. A caller with a few places of its own passes them to `ui_end_over_places()` instead |
 | nothing changed | the backdrop must draw nothing: an identical redraw dirties the screen and the launcher stops being free while idle |
 
 Feedback on a press should react to the raw `input_t`, not to the controls: a
