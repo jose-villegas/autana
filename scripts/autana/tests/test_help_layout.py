@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "device" / "tests")
 import isolation  # noqa: E402,F401  (first: keeps the suite out of real records)
 import contextlib
 import io
+import re
 import unittest
 from unittest import mock
 
@@ -152,6 +153,16 @@ class HelpLayoutTests(unittest.TestCase):
                 mock.patch.object(autana, "forward", side_effect=AssertionError("sent to the board")):
             self.assertEqual(autana.console(), 0)
         self.assertIn(autana.help_text(["tune"], prefix=""), out.getvalue())
+
+    def test_a_flag_an_overview_text_names_shows_in_its_entry(self):
+        """A mode the overview mentions is reachable from the overview: each
+        --flag its text names stands in the entry's arguments too."""
+        for _, _, commands in autana.COMMAND_GROUPS:
+            for command in commands:
+                arguments, text = command.brief
+                with self.subTest(command=command.name):
+                    for flag in re.findall(r"--[a-z][a-z-]*", text):
+                        self.assertIn(flag, re.findall(r"--[a-z][a-z-]*", arguments))
 
     def test_a_command_with_its_own_parser_lists_every_option_in_its_help(self):
         """Each command's handler runs once with --help: one that hands its

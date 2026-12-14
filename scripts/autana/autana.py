@@ -2073,7 +2073,7 @@ COMMAND_GROUPS = (
         one("tap", tap, ("<x> <y>", "tap a point on the panel"), "tap <x> <y>", "tap, 50 ms, at a point in pixels of the default screenshot"),
         one("press", press, ("<x> <y> [ms]", "hold a point on the panel"), "press <x> <y> [ms]", "hold a point, as tap reads it; 1000 ms when omitted"),
         one("drag", drag, ("<x0> <y0> <x1> <y1> <ms>", "drag between two points"), "drag <x0> <y0> <x1> <y1> <ms>", "drag between two points, as tap reads them"),
-        Command("button", button, ("<boot|power>", "press or hold the boot or power button"), (
+        Command("button", button, ("<boot|power> [long]", "press the boot or power button, or hold it"), (
             ("button <boot|power> [short]", "press a board button; short when omitted"),
             ("button <boot|power> long", "hold it"))),
         one("reset", reset, ("[--capture]", "reboot the board, and capture the boot if asked"), "reset [--capture [seconds]] [--verbose]",
@@ -2085,7 +2085,7 @@ COMMAND_GROUPS = (
         one("home", home, ("", "back to the launcher"), "home", "back to the launcher"),
     )),
     ("tune", "Tune", (
-        Command("tune", tune, ("[<name> [value]]", "list, show, set or reset the live tunables"), (
+        Command("tune", tune, ("[reset] [<name> [value]]", "list, show or set the live tunables, or reset one"), (
             ("tune [text] [--json]", "list the tunables with ranges; names containing text"),
             ("tune <name> [value]", "show one, or set it on the board (lost on reboot)"),
             ("tune reset <name>", "back to the value the source declares"))),
@@ -2099,7 +2099,7 @@ COMMAND_GROUPS = (
             ("debug imu <ax> <ay> <az>", "raw accelerometer counts; imu quarter <q> turns the screen to display quarter q, imu release hands back to the sensor"))),
     )),
     ("docs", "Docs", (
-        Command("docs", docs, ("<question...>", "search the docs, or ask the local chat model"), (
+        Command("docs", docs, ("[--ask] <question...>", "search the docs; --ask for a short answer from the local chat model"), (
             ("docs <question...>", "the three best sections, excerpted with their path:line, then five more to read on"),
             ("docs --section <path:line>", "one section whole, or path#heading words; --deep adds subsections"),
             ("docs --outline <path>", "a document's headings, with lines and sizes"),
