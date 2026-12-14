@@ -31,7 +31,7 @@ print(json.dumps(bake.tool_digests(), sort_keys=True))
 
 
 # Run in a fresh Python: every file under the checkout (argv[1]) that build_pack.py opens while it packs the
-# scene argv[2] offline, as an audit hook sees it; a bake the cache lacks ends the run after its keys are known.
+# scene argv[2] into argv[3], as an audit hook sees it; a bake the cache lacks is downloaded, so the writers run.
 OPENED = """
 import json, os, sys
 repo, scene, out = sys.argv[1:4]
@@ -45,7 +45,7 @@ sys.addaudithook(hook)
 sys.path.insert(0, os.path.join(repo, "launcher", "tools"))
 from r3d import build_pack
 try:
-    build_pack.main(["--offline", "-o", out, scene])
+    build_pack.main(["-o", out, scene])
 except SystemExit:
     pass
 print(json.dumps(sorted(opened)))
@@ -90,6 +90,7 @@ class ExportTests(unittest.TestCase):
     def test_carries_every_file_a_pack_build_opens(self):
         said = python("-c", OPENED, str(REPO), str(WATER / "water.scene.toml"), str(self.scratch / "packs"))
         opened = json.loads(said.splitlines()[-1])  # after build_pack.py's own lines
+        self.assertTrue((self.scratch / "packs/water.apak").is_file(), said)
         read = [path for path in opened if not path.startswith("launcher/demo/") and "__pycache__" not in path]
         self.assertIn("launcher/bakes.lock", read)
         self.assertEqual([path for path in read if not tool_export.carried(path)], [])
