@@ -1,4 +1,5 @@
-"""Read and edit scene components and camera key files while preserving their TOML layout.
+"""Read and edit scene components and keys files (camera and track form) while preserving their TOML layout, and
+build a clip's TRCK entry.
 
     scene_edit.py read SCENE.scene.toml [--out OUT.json]
     scene_edit.py set SCENE.scene.toml --set NAME.COMPONENT.FIELD=VALUE [...]
@@ -40,6 +41,8 @@ NEW_KEY = "new"
 # file's list as "from"; a row without one is new.
 ROWS = ("keys", "blocks")
 FROM = "from"
+# What binds a track to its target: a set-tracks edit keeps each as the file has it.
+BINDING = ("track", "path", "field")
 FIELDS = ("position", "rotation", "scale")
 AXES = 3
 
@@ -147,6 +150,19 @@ def set_value(table, field, vector):
     item.trivia.trail = table[before].trivia.trail
     # Container.add would put a blank line before a sub-table that follows; inserting after a key adds nothing.
     table.value._insert_after(before, field, item)  # tomlkit is pinned exactly, so its private call holds
+
+
+def checked_origins(path, origins, count):
+    """Refuses unless each of `origins` (None for a new row) is one place in the file's list of `count`."""
+    seen = set()
+    for origin in origins:
+        if origin is None:
+            continue
+        if not isinstance(origin, int) or isinstance(origin, bool) or not 0 <= origin < count:
+            raise Refused(f"{path}: no row {origin!r}; the file's list has {count}")
+        if origin in seen:
+            raise Refused(f"{path}: row {origin} is named twice")
+        seen.add(origin)
 
 
 def save_scene(path, document):
@@ -314,12 +330,7 @@ def apply_keys(path, keys):
     """Writes `keys` ((FROM or None, key) each, in order) as the whole list of the keys file at `path`, or nothing."""
     text = read_text(path)
     held = checked_keys(path, text)["keys"]
-    origins = [origin for origin, _ in keys if origin is not None]
-    for origin in origins:
-        if origin >= len(held):
-            raise Refused(f"{path}: no key {origin}; the file has {len(held)}")
-        if origins.count(origin) > 1:
-            raise Refused(f"{path}: key {origin} is named twice")
+    checked_origins(path, [origin for origin, _ in keys], len(held))
     cut = key_tables(text)
     if cut is None:
         raise Refused(f"{path}: keys are written only as {KEYS_HEADER} tables, one per key")
@@ -352,9 +363,11 @@ def checked_tracks(path, text):
 
 
 def read_tracks(path):
-    """The keys file's animation and tracks, as authored."""
+    """The keys file's animation and tracks, as authored, each row with its place in the file as "from"."""
     values = checked_tracks(path, read_text(path))
-    return dict(animation=values["animation"], tracks=values["tracks"])
+    tracks = [{name: [dict(row, **{FROM: i}) for i, row in enumerate(value)] if name in ROWS else value
+               for name, value in track.items()} for track in values["tracks"]]
+    return dict(animation=values["animation"], tracks=tracks)
 
 
 def given_tracks(text):
@@ -406,26 +419,31 @@ def new_row(row):
     return tomlkit.parse(f"row = {{ {fields} }}")["row"]
 
 
-def edit_rows(array, rows):
-    """The TOML array `array` (a track's keys or blocks) holding `rows`. Rows kept in their places are edited in
-    place, so the array's layout stays; otherwise the array is rebuilt from the kept rows' tables and new ones."""
+def edit_rows(path, array, rows):
+    """The TOML array `array` (a track's keys or blocks) holding `rows`. A row with a "from" edits that row's
+    table, a row without one is a new table, and the file's rows no row names are deleted, so every kept row
+    keeps its comment. Rows named out of the file's order are written by place instead: each table takes the
+    row now at its place, so a comment stays with its place, not its row."""
     origins = [row.get(FROM) for row in rows]
-    for origin in origins:
-        if origin is not None and (not isinstance(origin, int) or not 0 <= origin < len(array)
-                                   or origins.count(origin) > 1):
-            raise Refused(f"--tracks: row {origin!r} is not one place in the file's list of {len(array)}")
+    checked_origins(path, origins, len(array))
     plain_rows = [written({field: value for field, value in row.items() if field != FROM}) for row in rows]
-    if origins == list(range(len(array))):
-        for table, row in zip(array, plain_rows):
-            edited_row(table, row)
+    kept = [origin for origin in origins if origin is not None]
+    if kept == sorted(kept):
+        for place in sorted(set(range(len(array))) - set(kept), reverse=True):
+            del array[place]
+        for place, (origin, row) in enumerate(zip(origins, plain_rows)):
+            if origin is None:
+                array.insert(place, new_row(row))
+            else:
+                edited_row(array[place], row)
         return
-    tables = [edited_row(array[origin], row) if origin is not None else new_row(row)
-              for origin, row in zip(origins, plain_rows)]
-    multiline = "\n" in array.as_string()
-    del array[:]
-    array.extend(tables)
-    if multiline:
-        array.multiline(True)
+    for place, row in enumerate(plain_rows):
+        if place < len(array):
+            edited_row(array[place], row)
+        else:
+            array.append(new_row(row))
+    while len(array) > len(plain_rows):
+        del array[len(array) - 1]
 
 
 def apply_tracks(path, tracks):
@@ -434,20 +452,19 @@ def apply_tracks(path, tracks):
     text = read_text(path)
     held = checked_tracks(path, text)["tracks"]
     if len(tracks) != len(held) or any(track.get(name) != old.get(name) for track, old in zip(tracks, held)
-                                       for name in ("track", "field")):
-        raise Refused(f"{path}: set-tracks keeps the file's tracks, in order; each track and field as the file has")
+                                       for name in BINDING):
+        raise Refused(f"{path}: set-tracks keeps the file's tracks, in order; each track, path and field as the file "
+                      "has")
     document = tomlkit.parse(text)
     for table, track, old in zip(document["tracks"], tracks, held):
         for name, value in track.items():
             if name in ROWS:
                 if name not in old:
                     raise Refused(f"{path}: track {old['track']}.{old['field']} has no {name}")
-                edit_rows(table[name], value)
-            elif name not in ("track", "field") and table.get(name) != value:
+                edit_rows(path, table[name], value)
+            elif name not in BINDING and table.get(name) != value:
                 table[name] = written(value)
-    result = tomlkit.dumps(document)
-    if b"\r\n" in text.encode("utf-8") and "\n" not in text.replace("\r\n", ""):
-        result = result.replace("\r\n", "\n").replace("\n", "\r\n")
+    result = tomlkit.dumps(document)  # tomlkit keeps the file's line ends, new rows' too
     if checked_tracks(path, result)["tracks"] != [written(without_from(track)) for track in tracks]:
         raise Refused(f"{path}: the written file would not read back as the tracks given")
     replace(path, result.encode("utf-8"))

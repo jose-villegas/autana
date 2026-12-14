@@ -324,6 +324,8 @@ scene_director_step(scene_t* scene, uint32_t dt_ms) {
     return applied;
 }
 
+/* Counts fields and enabled tracks up from the director's counts: a load starts them at zero, and the host
+ * editor's rebind (tools/render/edit/director_edit.c) zeroes them before binding again. */
 static scene_failure_t
 bind_director(scene_t* scene, int d, const scene_anim_targets_t* targets) {
     const scene_asset_t* asset = &scene->asset;

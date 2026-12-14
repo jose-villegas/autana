@@ -409,8 +409,8 @@ class KeysEditTests(unittest.TestCase):
         self.assert_refused("0:0:0,1,5", WALK[1], why="expected FROM:T:EX,EY,EZ:LX,LY,LZ")
         self.assert_refused("0:0:0,1:0,1,0", WALK[1], why="3 numbers")
         self.assert_refused("0:x:0,1,5:0,1,0", WALK[1], why="could not convert")
-        self.assert_refused(WALK[0], "9:2.5:5,1,0:0,1,0", why="no key 9")
-        self.assert_refused(WALK[0], "0:2.5:5,1,0:0,1,0", why="key 0 is named twice")
+        self.assert_refused(WALK[0], "9:2.5:5,1,0:0,1,0", why="no row 9")
+        self.assert_refused(WALK[0], "0:2.5:5,1,0:0,1,0", why="row 0 is named twice")
         self.assert_refused(WALK[0], "one:2.5:5,1,0:0,1,0", why="FROM is a key's index in the file, or new")
         self.assert_refused("0:0:0,1,inf:0,1,0", WALK[1], why="finite")
 
@@ -533,7 +533,7 @@ field = "position"
 interp = "cubic"   # smooth
 keys = [
     { t = 0, v = [0, 0, 0] },  # starts on the floor
-    { t = 1, v = [3, 2, 0] },
+    { t = 1, v = [3, 2, 0] },  # the top
     { t = 2, v = [6, 0, 0] },
 ]
 
@@ -549,12 +549,6 @@ def packed_clips(scene):
     packs, _ = build_pack.pack_jobs([scene])
     return {key: build_pack.pack_entry(key, source)[2] for entries in packs.values()
             for key, source in entries.items() if source.name.endswith(clip_name.SUFFIX)}
-
-
-def with_places(tracks):
-    """`tracks` with every row naming its place in the file, as an editor holding the file's rows sends them."""
-    return [{name: [dict(row, **{"from": i}) for i, row in enumerate(value)] if name in ("keys", "blocks") else value
-             for name, value in track.items()} for track in tracks]
 
 
 class TrackEditTests(unittest.TestCase):
@@ -598,8 +592,8 @@ class TrackEditTests(unittest.TestCase):
     def test_read_tracks_lists_the_tracks_as_authored(self):
         tracks = self.tracks()
         self.assertEqual([(t["track"], t["field"]) for t in tracks], [("prop", "position"), ("pet", "clip")])
-        self.assertEqual(tracks[0]["keys"][1], {"t": 1, "v": [3, 2, 0]})
-        self.assertEqual(tracks[1]["blocks"][1], {"t": 1.5, "clip": "walk", "speed": 1.15, "blend_ms": 250})
+        self.assertEqual(tracks[0]["keys"][1], {"t": 1, "v": [3, 2, 0], "from": 1})
+        self.assertEqual(tracks[1]["blocks"][1], {"t": 1.5, "clip": "walk", "speed": 1.15, "blend_ms": 250, "from": 1})
 
     def test_read_tracks_refuses_the_camera_form(self):
         code, _, err = run("read-tracks", DEMO / "butterfly/swing.keys.toml")
@@ -607,11 +601,11 @@ class TrackEditTests(unittest.TestCase):
         self.assertIn("read-keys", err)
 
     def test_the_same_tracks_leave_every_byte(self):
-        self.assertEqual(self.set_tracks(with_places(self.tracks()))[0], 0)
+        self.assertEqual(self.set_tracks(self.tracks())[0], 0)
         self.assertEqual(self.keys.read_bytes(), self.before)
 
     def test_a_moved_value_changes_only_its_number(self):
-        tracks = with_places(self.tracks())
+        tracks = self.tracks()
         tracks[0]["keys"][1]["v"][1] = 2.5
         tracks[1]["blocks"][1]["speed"] = 1.4
         self.assertEqual(self.set_tracks(tracks)[0], 0)
@@ -619,23 +613,93 @@ class TrackEditTests(unittest.TestCase):
         self.assertEqual(self.keys.read_text(), expected)
 
     def test_an_added_key_takes_the_rows_layout_and_the_comments_stay(self):
-        tracks = with_places(self.tracks())
+        tracks = self.tracks()
         tracks[0]["keys"].insert(2, {"t": 1.5, "v": [4.5, 1, 0]})
         self.assertEqual(self.set_tracks(tracks)[0], 0)
         text = self.keys.read_text()
         self.assertIn("# The prop hops over the box.\n", text)
         self.assertIn('interp = "cubic"   # smooth\n', text)
         self.assertIn("{ t = 1.5, v = [4.5, 1, 0] }", text)
+        self.assertIn("{ t = 0, v = [0, 0, 0] },  # starts on the floor\n", text)
         self.assertEqual(tomllib.loads(text)["tracks"][0]["keys"][2], {"t": 1.5, "v": [4.5, 1, 0]})
 
-    def test_a_deleted_key_leaves_the_others(self):
-        tracks = with_places(self.tracks())
+    def test_a_deleted_key_leaves_the_others_and_their_comments(self):
+        tracks = self.tracks()
         del tracks[0]["keys"][1]
         self.assertEqual(self.set_tracks(tracks)[0], 0)
-        self.assertEqual([key["t"] for key in tomllib.loads(self.keys.read_text())["tracks"][0]["keys"]], [0, 2])
+        text = self.keys.read_text()
+        self.assertEqual([key["t"] for key in tomllib.loads(text)["tracks"][0]["keys"]], [0, 2])
+        self.assertIn("{ t = 0, v = [0, 0, 0] },  # starts on the floor\n", text)
+        self.assertIn("keys = [\n", text)
+        self.assertNotIn("# the top", text)
+
+    def test_rows_out_of_the_files_order_are_written_by_place(self):
+        tracks = self.tracks()
+        keys = tracks[0]["keys"]
+        keys[0]["t"], keys[2]["t"] = 2, 0
+        keys.reverse()
+        self.assertEqual(self.set_tracks(tracks)[0], 0)
+        text = self.keys.read_text()
+        self.assertIn("{ t = 0, v = [6, 0, 0] },  # starts on the floor\n", text)
+        self.assertEqual([key["v"] for key in tomllib.loads(text)["tracks"][0]["keys"]],
+                         [[6, 0, 0], [3, 2, 0], [0, 0, 0]])
+
+    def test_blocks_are_edited_added_and_deleted(self):
+        tracks = self.tracks()
+        tracks[1]["blocks"][1]["blend_ms"] = 100
+        tracks[1]["blocks"].append({"t": 1.8, "clip": "idle"})
+        self.assertEqual(self.set_tracks(tracks)[0], 0)
+        blocks = tomllib.loads(self.keys.read_text())["tracks"][1]["blocks"]
+        self.assertEqual(blocks[1]["blend_ms"], 100)
+        self.assertEqual(blocks[2], {"t": 1.8, "clip": "idle"})
+        tracks = self.tracks()
+        del tracks[1]["blocks"][1]
+        self.assertEqual(self.set_tracks(tracks)[0], 0)
+        self.assertEqual([block["t"] for block in tomllib.loads(self.keys.read_text())["tracks"][1]["blocks"]], [0, 1.8])
+
+    def test_a_changed_interpolation_is_written(self):
+        tracks = self.tracks()
+        tracks[0]["interp"] = "linear"
+        self.assertEqual(self.set_tracks(tracks)[0], 0)
+        self.assertEqual(self.keys.read_text(), TRACK_KEYS.replace('interp = "cubic"', 'interp = "linear"'))
+
+    def test_a_row_from_no_place_in_the_file_is_refused(self):
+        for origin in (3, -1, 1.5, True, "0"):
+            tracks = self.tracks()
+            tracks[0]["keys"][1]["from"] = origin
+            self.assert_refused(tracks, why="no row")
+
+    def test_rows_a_track_does_not_have_are_refused(self):
+        tracks = self.tracks()
+        tracks[0]["blocks"] = [{"t": 0, "clip": "idle"}]
+        self.assert_refused(tracks, why="has no blocks")
+
+    def test_tracks_that_are_not_a_track_list_are_refused(self):
+        for given in ("{", "[]", '{"tracks": 1}', '{"tracks": [1]}'):
+            path = self.folder / "tracks.json"
+            path.write_text(given)
+            code, _, err = run("set-tracks", self.keys, "--tracks", path)
+            self.assertEqual(code, 1, given)
+            self.assertIn("--tracks", err)
+            self.assertEqual(self.keys.read_bytes(), self.before)
+
+    def test_a_crlf_file_stays_crlf(self):
+        self.keys.write_bytes(TRACK_KEYS.replace("\n", "\r\n").encode())
+        tracks = self.tracks()
+        tracks[0]["keys"].insert(1, {"t": 0.5, "v": [1, 1, 0]})
+        self.assertEqual(self.set_tracks(tracks)[0], 0)
+        written = self.keys.read_bytes()
+        self.assertNotIn(b"\n", written.replace(b"\r\n", b""))
+        self.assertIn(b"{ t = 0.5, v = [1, 1, 0] }", written)
+
+    def test_trck_leaves_the_keys_file(self):
+        tracks = self.tracks()
+        tracks[0]["keys"][1]["v"][1] = 2.5
+        self.trck(self.keys, tracks)
+        self.assertEqual(self.keys.read_bytes(), self.before)
 
     def test_free_tangents_are_written_on_every_key(self):
-        tracks = with_places(self.tracks())
+        tracks = self.tracks()
         for key in tracks[0]["keys"]:
             key.update({"in": [1, 0, 0], "out": [1, 0.5, 0]})
         self.assertEqual(self.set_tracks(tracks)[0], 0)
@@ -647,16 +711,17 @@ class TrackEditTests(unittest.TestCase):
         self.assert_refused(tracks[:1], why="keeps the file's tracks")
         self.assert_refused(tracks + tracks[:1], why="keeps the file's tracks")
         self.assert_refused([dict(tracks[0], track="box"), tracks[1]], why="keeps the file's tracks")
+        self.assert_refused([dict(tracks[0], path="child"), tracks[1]], why="keeps the file's tracks")
 
     def test_a_result_the_keys_rules_refuse_is_not_written(self):
-        tracks = with_places(self.tracks())
+        tracks = self.tracks()
         tracks[0]["keys"][1]["t"] = 5
         self.assert_refused(tracks, why=re.escape(str(self.keys)))
 
     def test_a_row_named_twice_is_refused(self):
-        tracks = with_places(self.tracks())
+        tracks = self.tracks()
         tracks[0]["keys"][1]["from"] = 0
-        self.assert_refused(tracks, why="not one place")
+        self.assert_refused(tracks, why="named twice")
 
     def test_trck_is_the_packs_entry_on_a_demo_scene(self):
         clips = packed_clips(DEMO / "butterfly/butterfly.scene.toml")
@@ -673,7 +738,7 @@ class TrackEditTests(unittest.TestCase):
         self.assertEqual(self.trck(FIXTURE / "path.keys.toml", tracks), self.trck(FIXTURE / "path.keys.toml"))
 
     def test_trck_of_edited_tracks_is_the_entry_of_the_file_they_save(self):
-        tracks = with_places(self.tracks())
+        tracks = self.tracks()
         tracks[0]["keys"].insert(1, {"t": 0.5, "v": [1, 1, 0]})
         given = self.trck(self.keys, tracks)
         self.assertEqual(self.set_tracks(tracks)[0], 0)

@@ -77,15 +77,28 @@ director_tracks_bytes(entity_t entity, asset_view_t entry, scene_failure_t* why)
     return why->status == SCENE_OK ? layout_for(&blocks).end : 0;
 }
 
-/* Binds every director again from its tracks: binding counts its fields and enabled tracks up from zero, while
- * an animator keeps the driver slot its first binding gave it. */
+/* Binds every director again from its tracks, restoring them all as they were when it fails. Binding counts
+ * fields and enabled tracks up from zero (bind_director in director.c), while an animator keeps the driver slot
+ * its first binding gave it. Once open_edit has passed, only the bind's own scratch allocation can fail, before
+ * it writes any binding, so the snapshot of the directors is the whole state to restore. */
 static scene_failure_t
 rebind(scene_t* scene) {
+    const size_t bytes = sizeof(scene_director_t) * (size_t)scene->asset.director_count;
+    scene_director_t* before = scene_allocate(bytes, MEMORY_APP);
+    if (before == NULL) {
+        return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, "director");
+    }
+    memcpy(before, scene->directors, bytes);
     for (int d = 0; d < scene->asset.director_count; d++) {
         scene->directors[d].field_count = 0;
         scene->directors[d].enabled_count = 0;
     }
-    return scene_director_bind(scene);
+    const scene_failure_t failure = scene_director_bind(scene);
+    if (failure.status != SCENE_OK) {
+        memcpy(scene->directors, before, bytes);
+    }
+    memory_free(before);
+    return failure;
 }
 
 bool
@@ -115,10 +128,7 @@ director_set_tracks(entity_t entity, asset_view_t entry, void* storage, size_t b
     director->slots = block + layout.slots;
     *why = rebind(scene);
     if (why->status != SCENE_OK) {
-        director->tracks = before.tracks;
-        director->times_ms = before.times_ms;
-        director->slots = before.slots;
-        (void)rebind(scene);
+        *director = before;
         return false;
     }
     director_seek(entity, director_time_ms(entity));

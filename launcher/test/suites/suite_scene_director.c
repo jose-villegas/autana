@@ -3887,13 +3887,31 @@ clip_copy(const asset_pack_t* pack, size_t spare, asset_view_t* entry) {
     return copy;
 }
 
-/* An edit that keeps every key count: red's second position key moved, the second block's blend lengthened. */
+/* Edits that fit in the clip's own bytes, so the pack itself can hold each and a scene built from it be the
+ * reference. Red's position track is row 1 (fixture). */
+typedef void (*clip_edit_t)(uint8_t* clip);
+
+/* Red's second position key moved and the second block's blend lengthened: every count kept. */
 static void
 edit_keys(uint8_t* clip) {
     const float moved[] = {5.0F, 1.0F, -2.0F};
     const float blend = SECOND_BLEND - THIRD_BLEND;
     test_pack_put_floats(clip + SUBJECT_VALUES + sizeof moved, moved, sizeof moved / sizeof *moved);
     test_pack_put_floats(clip + BLOCK_BLENDS + sizeof blend, &blend, 1);
+}
+
+/* Red's position track down to its first key, as deleting a key leaves it. */
+static void
+edit_fewer_keys(uint8_t* clip) {
+    const test_track_t fewer = {"red",    POSITION,   ANIM_COMPONENT_TRANSFORM, ANIM_VALUE_VEC3, TIMES, SUBJECT_VALUES,
+                                KEYS - 1, ANIM_LINEAR};
+    test_track_row(clip, 1, &fewer);
+}
+
+/* The clip lengthened past its last key, as a key added later lengthens it. */
+static void
+edit_longer(uint8_t* clip) {
+    test_pack_put32(clip + ANIM_TRACKS_AT_DURATION, DURATION + DURATION / 2);
 }
 
 /* What a director keeps of an editor's tracks, aligned as director_set_tracks asks. */
@@ -3912,8 +3930,9 @@ set_tracks(entity_t root, asset_view_t entry) {
     TEST_ASSERT_TRUE_MESSAGE(director_set_tracks(owner, entry, edit_storage, bytes, &why), why.what);
 }
 
+/* Under every wrap, `edit` set on a loaded scene seeks and plays as a scene loaded from a pack holding it. */
 static void
-test_set_tracks_plays_as_a_pack_built_with_them(void) {
+assert_plays_as_built(clip_edit_t edit) {
     rng_t random;
     rng_seed(&random, RANDOM_SEED);
     for (size_t mode = 0; mode < sizeof DIRECTOR_WRAPS / sizeof *DIRECTOR_WRAPS; mode++) {
@@ -3923,16 +3942,18 @@ test_set_tracks_plays_as_a_pack_built_with_them(void) {
         open_pack(&writer, &pack);
         const entity_t edited = load(&pack);
         asset_view_t entry;
-        edit_keys(clip_copy(&pack, 0, &entry));
+        edit(clip_copy(&pack, 0, &entry));
         director_seek(director_owner(edited), SECOND_START);
         set_tracks(edited, entry);
         TEST_ASSERT_EQUAL_UINT32(SECOND_START, director_time_ms(director_owner(edited)));
         asset_view_t packed;
         TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_find(&pack, CLIP, ANIM_TRACKS_ASSET, &packed));
-        edit_keys((uint8_t*)packed.data); /* the pack now holds the edited clip */
+        edit((uint8_t*)packed.data); /* the pack now holds the edited clip */
         const entity_t built = load(&pack);
+        TEST_ASSERT_EQUAL_UINT32(director_duration_ms(director_owner(built)),
+                                 director_duration_ms(director_owner(edited)));
         for (int i = 0; i < SAMPLES; i++) {
-            const uint32_t target = (uint32_t)rng_below(&random, DURATION + FIRST_START);
+            const uint32_t target = (uint32_t)rng_below(&random, 2 * DURATION + FIRST_START);
             director_seek(director_owner(edited), target);
             director_seek(director_owner(built), target);
             char message[48];
@@ -3953,6 +3974,21 @@ test_set_tracks_plays_as_a_pack_built_with_them(void) {
         }
         release_fixture();
     }
+}
+
+static void
+test_set_tracks_plays_as_a_pack_built_with_them(void) {
+    assert_plays_as_built(edit_keys);
+}
+
+static void
+test_set_tracks_takes_fewer_curve_keys(void) {
+    assert_plays_as_built(edit_fewer_keys);
+}
+
+static void
+test_set_tracks_takes_a_longer_clip(void) {
+    assert_plays_as_built(edit_longer);
 }
 
 static void
@@ -4023,6 +4059,73 @@ test_set_tracks_refuses_another_shape(void) {
     director_seek(director_owner(root), SECOND_START + 1);
     director_seek(director_owner(fresh), SECOND_START + 1);
     assert_director_pose(columns(root), columns(fresh), true, "refused tracks leave the clip's");
+}
+
+/* Editing one director's tracks binds the scene's other director again as it was: its counts kept, and it
+ * plays its clip as a scene with no edit does. */
+static void
+test_set_tracks_leaves_the_other_director(void) {
+    test_pack_t writer;
+    uint8_t* fixture_entry = fixture(&writer, 2, 1, 0, 0, false, CAMERA_NAME, POSITION, DURATION);
+    set_first_constraint_source(fixture_entry, ANCHOR_NAME);
+    keep_first_track(&writer);
+    test_pack_put16(part_row(fixture_entry, SCENE_ASSET_DIRECTOR_BINDINGS) + SCENE_ASSET_DIRECTOR_BINDING_AT_ENTITY,
+                    ANCHOR);
+    asset_pack_t pack;
+    open_pack(&writer, &pack);
+    const entity_t root = load(&pack), fresh = load(&pack);
+    const scene_t* edited = columns(root);
+    const scene_director_t other = edited->directors[1];
+    asset_view_t entry;
+    const float moved[] = {9.0F, 2.0F, -4.0F};
+    test_pack_put_floats(clip_copy(&pack, 0, &entry) + CAMERA_VALUES + sizeof moved, moved, 3);
+    set_tracks(root, entry);
+    TEST_ASSERT_EQUAL_INT(other.field_count, edited->directors[1].field_count);
+    TEST_ASSERT_EQUAL_INT(other.enabled_count, edited->directors[1].enabled_count);
+    const entity_t prop = scene_row_entity(columns(root), SUBJECT);
+    const entity_t fresh_prop = scene_row_entity(columns(fresh), SUBJECT);
+    director_seek(director_owner(root), 0);
+    director_seek(director_owner(fresh), 0);
+    for (uint32_t t = 0; t <= DURATION; t += DURATION / SAMPLES) {
+        director_seek(prop, t);
+        director_seek(fresh_prop, t);
+        assert_same_pose(columns(root), columns(fresh), false, "the other director after an edit");
+    }
+}
+
+/* Refusals after an edit leave the edit: storage missing, misaligned or short, and a bind that cannot allocate. */
+static void
+test_refused_tracks_leave_the_last_edit(void) {
+    test_pack_t writer;
+    weighted_fixture(&writer, ANIM_CLAMP, true);
+    asset_pack_t pack;
+    open_pack(&writer, &pack);
+    const entity_t root = load(&pack);
+    asset_view_t edited, other;
+    edit_keys(clip_copy(&pack, 0, &edited));
+    set_tracks(root, edited);
+    edit_longer(clip_copy(&pack, 0, &other));
+    const entity_t owner = director_owner(root);
+    static uint8_t spare[ARENA_BYTES + 1] __attribute__((aligned(16)));
+    scene_failure_t why;
+    TEST_ASSERT_FALSE(director_set_tracks(owner, other, NULL, sizeof spare, &why));
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_MEMORY, why.status);
+    TEST_ASSERT_FALSE(director_set_tracks(owner, other, spare + 1, ARENA_BYTES, &why));
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_MEMORY, why.status);
+    scene_fail_allocation_after = 0;
+    TEST_ASSERT_FALSE(director_set_tracks(owner, other, spare, sizeof spare, &why));
+    scene_fail_allocation_after = -1;
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_MEMORY, why.status);
+    asset_view_t packed;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_find(&pack, CLIP, ANIM_TRACKS_ASSET, &packed));
+    edit_keys((uint8_t*)packed.data);
+    const entity_t built = load(&pack);
+    TEST_ASSERT_EQUAL_UINT32(director_duration_ms(director_owner(built)), director_duration_ms(owner));
+    for (uint32_t t = 0; t <= 2 * DURATION; t += DURATION / SAMPLES) {
+        director_seek(owner, t);
+        director_seek(director_owner(built), t);
+        assert_director_pose(columns(root), columns(built), true, "refused tracks leave the last edit");
+    }
 }
 #endif
 
@@ -4141,8 +4244,12 @@ suite_scene_director(void) {
     RUN_TEST(test_scne_validates_every_new_table);
 #if !defined(DEVICE_BUILD)
     RUN_TEST(test_set_tracks_plays_as_a_pack_built_with_them);
+    RUN_TEST(test_set_tracks_takes_fewer_curve_keys);
+    RUN_TEST(test_set_tracks_takes_a_longer_clip);
     RUN_TEST(test_set_tracks_takes_more_block_keys);
     RUN_TEST(test_set_tracks_refuses_another_shape);
+    RUN_TEST(test_refused_tracks_leave_the_last_edit);
+    RUN_TEST(test_set_tracks_leaves_the_other_director);
 #endif
     scene_unload_all();
     (void)scene_set_take(lender);
