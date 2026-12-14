@@ -174,7 +174,8 @@ scratch_bytes(int materials, int groups) {
 }
 
 static groups_t
-scratch_at(uint8_t* at, int materials, int groups) {
+scratch_at(void* scratch, int materials, int groups) {
+    uint8_t* at = scratch;
     groups_t g;
     g.centre = (int32_t (*)[CHANNELS])(void*)at;
     at += (size_t)groups * sizeof *g.centre;
@@ -279,22 +280,21 @@ make_tints(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, const grou
     return out;
 }
 
-bool
-r3d_texture_tints_make(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, r3d_texture_tint_heap_t heap,
-                       r3d_texture_tints_t** out) {
-    *out = NULL;
+size_t
+r3d_texture_tints_scratch_bytes(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh) {
     const int materials = t->material_count;
-    if (mesh->colors == NULL || materials > (UINT16_MAX / R3D_TEXTURE_TINTS) - 1) {
-        return true;
+    if (mesh->colors == NULL || materials == 0 || materials > (UINT16_MAX / R3D_TEXTURE_TINTS) - 1) {
+        return 0;
     }
-    uint8_t* scratch = heap.take(scratch_bytes(materials, materials * R3D_TEXTURE_TINTS));
-    if (scratch == NULL) {
-        return false;
-    }
+    return scratch_bytes(materials, materials * R3D_TEXTURE_TINTS);
+}
+
+size_t
+r3d_texture_tints_group(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, void* scratch) {
+    const int materials = t->material_count;
     groups_t g = scratch_at(scratch, materials, materials * R3D_TEXTURE_TINTS);
     if (count_bright(t, mesh, g.bright) == 0) {
-        heap.give(scratch);
-        return true;
+        return 0;
     }
     int groups = 0;
     for (int m = 0; m < materials; m++) {
@@ -304,11 +304,16 @@ r3d_texture_tints_make(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh
     }
     g.first[materials] = (uint16_t)groups;
     group(t, mesh, &g);
-    const int tints = keep(t, &g);
-    uint8_t* block = heap.take(tints_bytes(materials, tints, mesh->triangle_count));
-    if (block != NULL) {
-        *out = make_tints(t, mesh, &g, tints, block);
+    return tints_bytes(materials, keep(t, &g), mesh->triangle_count);
+}
+
+r3d_texture_tints_t*
+r3d_texture_tints_make(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, void* scratch, void* block) {
+    const int materials = t->material_count;
+    const groups_t g = scratch_at(scratch, materials, materials * R3D_TEXTURE_TINTS);
+    int tints = 0;
+    for (int k = 0; k < g.first[materials]; k++) {
+        tints += g.kept[k];
     }
-    heap.give(scratch);
-    return block != NULL;
+    return make_tints(t, mesh, &g, tints, block);
 }

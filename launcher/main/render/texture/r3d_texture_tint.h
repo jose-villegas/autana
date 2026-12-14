@@ -30,13 +30,7 @@
 #define R3D_TEXTURE_TINTS     16 /* tints a material takes at most */
 #define R3D_TEXTURE_TINT_DARK 60 /* a triangle's mean r + g + b under which it keeps its material */
 
-/* Where the tints and rows come from and go back to. */
-typedef struct {
-    void* (*take)(size_t bytes); /* aligned for any type, or NULL */
-    void (*give)(void* block);
-} r3d_texture_tint_heap_t;
-
-/* A mesh's tints, in one block from the heap: material m's are tinted[first[m]]
+/* A mesh's tints, in one block its owner gives: material m's are tinted[first[m]]
  * up to tinted[first[m + 1]]; row[t] is triangle t's, 0 for its material,
  * else 1 + its tint of its material's. */
 typedef struct r3d_texture_tints {
@@ -45,14 +39,23 @@ typedef struct r3d_texture_tints {
     const uint8_t* row;    /* one a triangle */
 } r3d_texture_tints_t;
 
-/* Makes `mesh`'s tints over `texturing` into `*out`, one block the heap
- * gives back whole. None, true with `*out` NULL, when the mesh has no
- * vertex colours or no lit triangle on an INDEX4 material with a palette.
- * False when the heap refuses. The tints share the materials' texels and
- * palettes, which must outlive them. Integer arithmetic, so a host replay
- * picks what the board picked. */
-bool r3d_texture_tints_make(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh,
-                            r3d_texture_tint_heap_t heap, r3d_texture_tints_t** out);
+/* Making them takes two steps, so the owner places both blocks: the grouping
+ * in a scratch it may give back once the tints are made, then the tints.
+ * The bytes of the scratch for `texturing`, aligned for int32_t; 0 when the
+ * mesh takes no tints. */
+size_t r3d_texture_tints_scratch_bytes(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh);
+
+/* Groups `mesh`'s lit triangles in `scratch`; the bytes of its tints'
+ * block, aligned for any type, or 0 when no lit triangle is on an INDEX4
+ * material with a palette. */
+size_t r3d_texture_tints_group(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh, void* scratch);
+
+/* Makes the tints grouped in `scratch` into `block`, of the bytes the
+ * grouping gave. The tints share the materials' texels and palettes, which
+ * must outlive them. Integer arithmetic, so a host replay picks what the
+ * board picked. */
+r3d_texture_tints_t* r3d_texture_tints_make(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh,
+                                            void* scratch, void* block);
 
 /* What triangle `triangle` of `mesh`, on chart `chart` of its cluster
  * `cluster`, draws with: its material, or that material in its tint. */
