@@ -50,7 +50,8 @@ def opening_rays(rim, probes, lens, border=0):
         yield batch, regions, np.concatenate(interiors)
 
 
-PIXELS = ("in_front", "behind", "through", "over_wall")
+DEFECTS = ("in_front", "depth_mismatch", "through", "over_wall")
+PIXELS = DEFECTS + ("foreground", "behind")
 TRIANGLES = ("front_triangles", "behind_triangles")
 
 
@@ -59,7 +60,7 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
     from r3d import mesh_bundle
     from r3d.cards.openings.pockets import DEPTH_SHARE
     from r3d.cards.openings.rims import polygon
-    from r3d.leaks import OPENING, see_through_count
+    from r3d.leaks import BEHIND, OPENING, see_through_count
 
     table = []
     side = LEAK_SIDE
@@ -82,15 +83,10 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
             outline = np.rint(outline * inspection.scale) / inspection.scale
             depth = plane.depth(corners).mean()
             reach = DEPTH_SHARE * np.ptp(plane.uv(corners), axis=0).max()
-            centres = inspection.centres
-            z = plane.depth(centres)
-            local = np.flatnonzero(np.abs(z) <= reach)
             rectangle = polygon(plane.uv(corners))
-            faces = local[rectangle.contains_points(plane.uv(centres[local]))]
-            row["front_triangles"] = int((z[faces] < depth).sum())
-            row["behind_triangles"] = len(faces) - row["front_triangles"]
-            offenders = set(faces)
-            objects = set()
+            owned = np.union1d(record["source_triangles"], record.get("front_triangles", ()))
+            offenders, waste = set(), set()
+            objects, foreground_objects = set(), set()
         for batch, regions, inside in opening_rays(outline, probes, lens, OPENING):
             source_hit, source_z, source_face = before.first_hits(*batch)
             drawn_hit, drawn_z, drawn_face = after.first_hits(*batch)
@@ -100,11 +96,25 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
                 ids = np.flatnonzero(inside & hit)
                 points = origins[ids] + rays[ids] * distance[ids, None]
                 offsets = plane.depth(points)
-                front = offsets < depth - STEP
+                front = ids[offsets < depth - STEP]
+                seen = front[source_hit[front]]
+                source_points = origins[seen] + rays[seen] * source_z[seen, None]
+                source_rows = inspection.source_rows[source_face[seen]]
+                foreground = (plane.depth(source_points) < depth - STEP) & ~np.isin(source_rows, owned)
+                defects = seen[~foreground]
+                row["in_front"] += len(defects)
+                offenders.update(face[defects])
+                # Only a nearer rest surface can hide true foreground.
+                visible_front = seen[foreground]
+                mismatch = source_z[visible_front] > BEHIND * distance[visible_front]
+                row["depth_mismatch"] += int(mismatch.sum())
+                offenders.update(face[visible_front[mismatch]])
+                matched = visible_front[~mismatch]
+                row["foreground"] += len(matched)
+                foreground_objects.update(inspection.src.tri_o[source_face[matched]])
                 behind = (offsets > depth + STEP) & (offsets <= reach) & rectangle.contains_points(plane.uv(points))
-                row["in_front"] += int(front.sum())
                 row["behind"] += int(behind.sum())
-                offenders.update(face[ids[front | behind]])
+                waste.update(face[ids[behind]])
                 shown = np.flatnonzero(source_hit & drawn_hit & ~inside)
                 over = shown[(inspection.walls[source_face[shown]] == choice["wall"]) &
                              inspection.cards[drawn_face[shown]]]
@@ -125,6 +135,9 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
                 row["through"] += int(see_through_count(*images.reshape(-1, side, side)))
                 offset += len(pixels)
         if inspection is not None:
+            row["foreground_objects"] = len(foreground_objects)
+            row["front_triangles"] = len(offenders)
+            row["behind_triangles"] = len(waste)
             if offenders:
                 from r3d.fit.copies import nearest_source
 
@@ -190,25 +203,26 @@ def report_opening_leaks(job, scene, bundle):
         rest_cut = CutPageFilter(atlas, rest_faces) if atlas is not None else None
         rest = RayQuery(mesh.points, mesh.vertex_point[mesh.tris[rest_faces]], hit_filter=rest_cut)
         inspection = SimpleNamespace(src=src, planes=planes, walls=wall_faces, cards=card_faces, rest=rest,
-                                     scale=mesh.scale, centres=rest.positions[rest.tris].mean(axis=1))
+                                     scale=mesh.scale, source_rows=np.arange(len(source.tri_v))[keep][visible])
         table = opening_leaks(before, after, eyes, records, camera.half_fov_short_tan, inspection=inspection)
     bundle.with_suffix(REPORT_SUFFIX).write_text(json.dumps(table, indent=2) + "\n", encoding="utf-8")
     totals = {key: sum(row[key] for row in table) for key in PIXELS + TRIANGLES}
     log(f"openings: {len(table)} cards, cards covered by rest: {totals['in_front']} pixels over "
-        f"{sum(bool(row['in_front']) for row in table)} cards, {totals['behind']} behind, "
+        f"{sum(bool(row['in_front']) for row in table)} cards, {totals['foreground']} foreground, "
+        f"{totals['depth_mismatch']} depth mismatch, "
+        f"{totals['behind']} behind (waste hidden by opaque cards), "
         f"{totals['through']} see-through pixels, {totals['over_wall']} card over wall, "
         f"{totals['front_triangles'] + totals['behind_triangles']} rest triangles under cards "
         f"in {time.perf_counter() - started:.2f}s")
     failures = []
     for row in table:
-        if any(row[key] for key in totals):
+        if any(row[key] for key in DEFECTS):
             line = (f"opening {row['opening']}: {row['in_front']} pixels in front, {row['behind']} behind, "
+                    f"{row['depth_mismatch']} depth mismatch, "
                     f"{row['through']} through, {row['over_wall']} over wall, {row['front_triangles']} triangles "
                     f"in front, {row['behind_triangles']} behind, estimated objects {row['estimated_objects']}")
             log(line)
-            # A rectangular prism also contains wall triangles in the corners above an arch.
-            if any(row[key] for key in PIXELS) or row["behind_triangles"]:
-                failures.append(line)
+            failures.append(line)
     if failures:
         raise ValueError("\n".join(failures))
     return table

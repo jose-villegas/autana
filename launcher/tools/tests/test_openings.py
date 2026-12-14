@@ -1085,23 +1085,84 @@ class PipelineTests(unittest.TestCase):
 
     @needs_llvm
     def test_shutter_across_wall(self):
+        import json
+        from bake import produce
         from r3d import mesh_bundle, mesh_import, reference_render
+        from r3d.cards import cards_report
+        from r3d.fit.copies import FAILED
+        from r3d.cards.openings import REPORT_SUFFIX
+        from r3d.cards.openings.ornaments import REACH
+        from r3d.cards.openings.report import report_opening_leaks
         from r3d.import_settings import load_geometry
 
         source, job, scene = self.panel_fixture("paired")
         shutter = np.unique(source.tri_v[source.tri_o == EXTRA])
-        source.p[shutter, 0] = np.where(source.p[shutter, 0] < 0, -1.5, 0.)
-        source.p[shutter, 2] = .25
         load_geometry({"openings": {"metre": UNIT, "choice": "card"}}, job.settings)
         with (patch.object(reference_render, "load_source", return_value=source),
               patch.object(mesh_import, "load_source", return_value=source),
               patch("r3d.mesh_source.load_source", return_value=source),
               patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES)):
+            # Keep both edges of the narrow post distinct on the packed vertex grid.
+            post_scale = 2 / np.ptp(source.p[shutter, 0])
+            with tempfile.TemporaryDirectory() as work, patch.object(job.settings, "position_scale", int(post_scale)):
+                source.p[shutter, 2] = (REACH + .5) * UNIT
+                folder = pathlib.Path(work)
+                mesh_import.write_baked(job, scene, folder, job.asset_name)
+                bundle = mesh_bundle.start_file(job, folder)
+                report = bundle.with_suffix(REPORT_SUFFIX)
+                row, = json.loads(report.read_text())
+                self.assertEqual((row["in_front"], row["front_triangles"]), (0, 0))
+                self.assertGreater(row["foreground"], 0)
+                self.assertGreater(row["behind"], 0)
+                self.assertGreater(row["behind_triangles"], 0)
+                self.assertEqual(row["foreground_objects"], 1)
+                # Cover the packed post from every eye so depth alone fails the audit.
+                recessed = source.p.copy()
+                recessed[shutter, 2] = .25
+                rays = source.p[shutter] - STREET_EYES[:, None]
+                scale = (recessed[shutter, 2] - STREET_EYES[:, None, 2]) / rays[:, :, 2]
+                projected = STREET_EYES[:, None, :2] + rays[:, :, :2] * scale[:, :, None]
+                recessed[shutter, :2] = np.sign(source.p[shutter, :2]) * np.abs(projected).max(axis=(0, 1))
+                with patch.object(source, "p", recessed), self.assertRaisesRegex(ValueError, "depth mismatch"):
+                    report_opening_leaks(job, scene, bundle)
+                row, = json.loads(report.read_text())
+                self.assertEqual(row["in_front"], 0)
+                self.assertGreater(row["depth_mismatch"], 0)
+            source.p[shutter, 0] = np.where(source.p[shutter, 0] < 0, -1.5, 0.)
+            source.p[shutter, 2] = .25
             with (patch("r3d.cards.openings.ornaments.off_wall_parts", return_value=[]),
-                  self.subTest("unclaimed shutter"), self.assertRaisesRegex(ValueError, "opening 0.*pixels.*3")):
-                with tempfile.TemporaryDirectory() as work:
-                    mesh_import.write_baked(job, scene, pathlib.Path(work), job.asset_name)
+                  self.subTest("unclaimed shutter"), tempfile.TemporaryDirectory() as work):
+                folder = pathlib.Path(work)
+                mesh_import.write_baked(job, scene, folder, job.asset_name)
+                row, = json.loads(mesh_bundle.start_file(job, folder).with_suffix(REPORT_SUFFIX).read_text())
+                self.assertGreater(row["foreground"], 0)
+                self.assertEqual(row["foreground_objects"], 1)
+                self.assertEqual((row["in_front"], row["front_triangles"]), (0, 0))
             geometry = mesh_import.bake_geometry(job, scene)
+            # Keep the captured shutter's ownership but leave its faces in the packed rest.
+            with patch("r3d.cards.openings.ornaments.off_wall_parts", return_value=[]):
+                retained = mesh_import.bake_geometry(job, scene)
+            retained.shapes = geometry.shapes
+            with (self.subTest("retained shutter"), tempfile.TemporaryDirectory() as work,
+                  patch.object(mesh_import, "bake_geometry", return_value=retained)):
+                cache = pathlib.Path(work)
+                bake = SimpleNamespace(job=job, scene=scene, key=job.asset_name, kind="mesh")
+                with patch.object(produce.keys, "is_blend", return_value=False), self.assertRaisesRegex(
+                        ValueError, "opening 0.*pixels.*3"):
+                    produce.produce_mesh(bake, cache, {})
+                saved, = (cache / FAILED).glob(f"{bake.key}-*")
+                bundle = mesh_bundle.start_file(job, saved)
+                report = bundle.with_suffix(REPORT_SUFFIX)
+                expected = report.read_bytes()
+                row, = json.loads(expected)
+                self.assertGreater(row["in_front"], 0)
+                self.assertGreater(row["front_triangles"], 0)
+                report.unlink()
+                with (patch.object(cards_report, "load_scene", return_value=scene),
+                      patch.object(cards_report, "scene_mesh_renderer", return_value=job)):
+                    self.assertEqual(cards_report.main([job.asset_name, "--object", job.asset_name,
+                                                        "--audit", str(bundle)]), 1)
+                self.assertEqual(report.read_bytes(), expected)
         record, = mesh_bundle.opening_records(geometry.shapes[0])
         self.assertTrue(record["choice"]["card"])
         self.assertNotIn(EXTRA, geometry.src.tri_o)
