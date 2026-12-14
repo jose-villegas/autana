@@ -929,16 +929,15 @@ idle_frame(raster_rig_t* r, int i) {
     (void)render_context_compose(&f->c[0], f->picture[0], NULL, NULL);
 }
 
-/* A held frame over the budget hands the view back to dynamic resolution;
- * with the card idling on, the view still redraws only the card's tiles and
- * the quiet ones refine. */
-static void
-test_a_held_view_handed_back_keeps_partial_redraw_and_settle(void) {
+/* A held view under dynamic resolution between a full and a half step, the
+ * card idling, handed back by a held frame over the budget. Returns the
+ * clock at that frame: each later frame is HANDED_BACK_TICK on. */
+static int64_t
+hand_back(raster_rig_t* r, const resolution_model_t* model) {
     static const resolution_step_t steps[] = {{W, H}, {W / 2, H / 2}};
-    raster_rig_t* r = fixture(RENDER_SETTLE_FRAME_US_MAX, false, false);
     render_context_t* c = &f->c[0];
     const resolution_config_t config = resolution_config(steps, 2, 2, RENDER_SETTLE_FRAME_US_MAX);
-    render_context_set_dynamic_resolution(c, &config, NULL, 1);
+    render_context_set_dynamic_resolution(c, &config, model, 1);
     clock_fake_set(HANDED_BACK_TICK);
     idle_frame(r, 0);
     clock_fake_set(2 * HANDED_BACK_TICK);
@@ -950,6 +949,17 @@ test_a_held_view_handed_back_keeps_partial_redraw_and_settle(void) {
     clock_fake_script(over_budget, sizeof over_budget / sizeof over_budget[0]);
     idle_frame(r, 2);
     TEST_ASSERT_TRUE(c->still_over);
+    return over_us;
+}
+
+/* A held frame over the budget hands the view back to dynamic resolution;
+ * with the card idling on, the view still redraws only the card's tiles and
+ * the quiet ones refine. */
+static void
+test_a_held_view_handed_back_keeps_partial_redraw_and_settle(void) {
+    raster_rig_t* r = fixture(RENDER_SETTLE_FRAME_US_MAX, false, false);
+    render_context_t* c = &f->c[0];
+    const int64_t over_us = hand_back(r, NULL);
     int width = c->raster.width;
     int partial = 0;
     int steps_changed = 0;
@@ -977,23 +987,11 @@ test_a_held_view_handed_back_keeps_partial_redraw_and_settle(void) {
  * model, whose features are a whole frame's, learns nothing from them. */
 static void
 test_a_handed_back_view_teaches_the_predictor_nothing(void) {
-    static const resolution_step_t steps[] = {{W, H}, {W / 2, H / 2}};
     /* Every step fits, at a price a measured frame would move the model off. */
     static const resolution_model_t priced_model = {.base_us = ROW_COST};
     raster_rig_t* r = fixture(RENDER_SETTLE_FRAME_US_MAX, false, false);
     render_context_t* c = &f->c[0];
-    const resolution_config_t config = resolution_config(steps, 2, 2, RENDER_SETTLE_FRAME_US_MAX);
-    render_context_set_dynamic_resolution(c, &config, &priced_model, 1);
-    clock_fake_set(HANDED_BACK_TICK);
-    idle_frame(r, 0);
-    clock_fake_set(2 * HANDED_BACK_TICK);
-    idle_frame(r, 1);
-    const int64_t now_us = 3 * HANDED_BACK_TICK;
-    const int64_t over_us = now_us + config.budget_us + 1;
-    const int64_t over_budget[] = {now_us, now_us, over_us, over_us, over_us};
-    clock_fake_script(over_budget, sizeof over_budget / sizeof over_budget[0]);
-    idle_frame(r, 2);
-    TEST_ASSERT_TRUE(c->still_over);
+    const int64_t over_us = hand_back(r, &priced_model);
     const float scale = c->predict.scale;
     const float offset_us = c->predict.offset_us;
     for (int i = 0; i < HOLD + RENDER_SETTLE_RUNS; i++) {
