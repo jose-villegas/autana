@@ -60,7 +60,8 @@ class CommandGroupTests(unittest.TestCase):
         for _, _, commands in autana.COMMAND_GROUPS:
             for command in commands:
                 self.assertIs(autana.COMMANDS[command.name], command.handler)
-                self.assertIn(f"autana {command.usages[0][0]}", autana.help_text([command.name]))
+                self.assertIn(f"autana {command.usages[0][0]}",
+                              " ".join(autana.help_text([command.name]).split()))
 
     def test_single_usage_constructor_preserves_command_tuple(self):
         for _, _, commands in autana.COMMAND_GROUPS:
@@ -69,7 +70,8 @@ class CommandGroupTests(unittest.TestCase):
                     with self.subTest(command=command.name):
                         usage, what = command.usages[0]
                         self.assertEqual(
-                            autana.one(command.name, command.handler, usage, what), command)
+                            autana.one(command.name, command.handler, command.brief, usage, what),
+                            command)
 
     def test_tone_is_a_test_command_without_a_debug_alias(self):
         self.assertIs(autana.COMMANDS["tone"], autana.tone)

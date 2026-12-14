@@ -38,6 +38,7 @@ from process_tree import launch_process_tree, close_process_tree, install_consol
 from console_protocol import parse_assignment, reply_prefix
 import device_lock  # noqa: E402  (path must be set up first)
 import autana_config  # noqa: E402  (path must be set up first)
+import help_layout  # noqa: E402  (path must be set up first)
 from espressif import idf_note_lines, require_idf  # noqa: E402
 from version import __version__  # noqa: E402
 from device_capture import (BUILD_ID_REQUEST, PERF_SEGMENT, SUITE_LIST_END, SUITE_LIST_REPLY,  # noqa: E402
@@ -994,8 +995,6 @@ def batch(args):
     once and capture several suites `--runs` times (3 when omitted) under
     one lock; always the diagnostics image, since a suite only exists to
     run in one."""
-    print("autana batch: use `autana suite <name>... --flash` - this spelling still works",
-         file=sys.stderr)
     names, rest = [], list(args)
     while rest and not rest[0].startswith("--"):
         names.append(rest.pop(0))
@@ -1884,6 +1883,8 @@ def console(_args=None):
                     print("usage: use [<board>|-]")
             elif verb == "help":
                 print(help_text(rest, prefix=""))
+            elif verb in COMMANDS and asks_help(rest):
+                print(help_text([help_topic(verb)], prefix=""))
             elif verb in COMMANDS and verb != "console":
                 run_command(COMMANDS[verb], rest, command_words([verb, *rest]), flags)
             else:
@@ -1896,11 +1897,13 @@ def console(_args=None):
                 print(stop.code)
 
 
-Command = namedtuple("Command", "name handler usages")
+# A command: its name, its handler, the one line the bare `autana help`
+# gives it, and its (synopsis, what it does) usages for its own help.
+Command = namedtuple("Command", "name handler brief usages")
 
 
-def one(name, handler, usage, what):
-    return Command(name, handler, ((usage, what),))
+def one(name, handler, brief, usage, what):
+    return Command(name, handler, brief, ((usage, what),))
 
 
 def alias(old, new, handler):
@@ -1951,21 +1954,21 @@ LOCK_USAGES = (
 # Written into docs/cli/ by cli_reference.py, one page per group.
 COMMAND_GROUPS = (
     ("lock", "Sharing the board", (
-        Command("devices", devices, (("devices [--json]", "short ids, serials, ports and availability; the same JSON as status --json"),)),
-        Command("status", status, (("status [--json]", "every board and the heavy key: holder, command, since when, estimated free time and queue"),)),
-        Command("lock", lock, LOCK_USAGES),
+        Command("devices", devices, "the boards plugged in: short ids, serials, ports, availability", (("devices [--json]", "short ids, serials, ports and availability; the same JSON as status --json"),)),
+        Command("status", status, "who holds each board and the heavy key, and who waits", (("status [--json]", "every board and the heavy key: holder, command, since when, estimated free time and queue"),)),
+        Command("lock", lock, "run under, take, wait for, release or hand over a board", LOCK_USAGES),
     )),
     ("build", "Build and flash", (
-        Command("build", build, (
+        Command("build", build, "build an image; no board needed", (
             ("build [rel|dev|diag] [--perf-scope [--frame-laps]] [--layout-seed N] [--hot-tunables] [--configure]",
              "build without a board lock; dev when omitted; --layout-seed N (with --perf-scope) pads the layout, 0 is the plain build; --frame-laps adds the laps inside the frame stages; --hot-tunables adds live hot-path knobs; --configure only writes sdkconfig and compile_commands.json"),
             ("build diag --check", "the diagnostics build plus the complexity ratchet, no board"))),
-        one("flash", flash, "flash [rel|dev|diag] [--quiet] [--perf-scope [--frame-laps]] [--layout-seed N] [--hot-tunables]",
+        one("flash", flash, "build, then flash under the lock", "flash [rel|dev|diag] [--quiet] [--perf-scope [--frame-laps]] [--layout-seed N] [--hot-tunables]",
             "build, then flash under the lock; dev when omitted; --quiet logs only; --perf-scope (diag) builds the perf-scoped image, --frame-laps adds the laps inside its frame stages; --layout-seed N (with --perf-scope) pads the layout"),
-        one("buildid", buildid, "buildid [--json]", "the BUILD_ID the board runs, to check against what was flashed"),
+        one("buildid", buildid, "the BUILD_ID the board runs", "buildid [--json]", "the BUILD_ID the board runs, to check against what was flashed"),
     )),
     ("tests", "Tests", (
-        Command("suite", suite, (
+        Command("suite", suite, "run registered test suites, or list them", (
             ("suite <name>... [seconds] [--runs N] [--flash] [--perf-scope] [--layout-seed N] [--hot-tunables] [--verbose]",
              "run suites under one lock, N times each (1 when omitted); seconds caps each capture "
              "(1800 when omitted); --flash builds and flashes the diagnostics image first, so nobody flashes between captures; "
@@ -1978,78 +1981,81 @@ COMMAND_GROUPS = (
             ("suite <name> --set NAME=VALUE",
              "set a tunable before each capture; --set repeats"),
             ("suite list [text] [--json]", "the registered suites; [on request] ones run only by name"))),
-        one("selftest", selftest, "selftest [seconds] [--verbose]",
+        one("selftest", selftest, "flash the diagnostics image and run every suite", "selftest [seconds] [--verbose]",
             "build the autorun diagnostics image, flash, run every suite to SELFTEST_COMPLETE or a capture deadline"),
-        one("melody", melody, "melody [volume] [--check] [--internal] [--json]",
+        one("melody", melody, "play the test phrase, or check every note", "melody [volume] [--check] [--internal] [--json]",
             "development builds: play the phrase, or check every note with --check; --internal selects silent codec feedback"),
-        one("tone", tone, "tone <hz> <ms> [volume] [--pulse MS] [--internal] [--json]",
+        one("tone", tone, "play a tone and measure whether it was heard", "tone <hz> <ms> [volume] [--pulse MS] [--internal] [--json]",
             "development builds: measure <hz> over <ms> at volume % (firmware default 30) and report the level against a silence baseline, whether it was heard and the measured frequency; --pulse MS limits playback within the measurement window; --internal uses silent codec feedback"),
     )),
     ("watch", "Watch the board", (
-        one("monitor", monitor, "monitor [seconds] [--follow] [--stream] [--elf PATH]",
+        one("monitor", monitor, "the board's console, live or for some seconds", "monitor [seconds] [--follow] [--stream] [--elf PATH]",
             "in a terminal the console live, until Ctrl+C or for seconds; piped it needs seconds or --follow and prints only errors and FRAME_WATCH warnings unless --stream; exits 1 on a crash or reboot"),
-        Command("coredump", coredump, (
+        Command("coredump", coredump, "save and decode the last panic's core dump", (
             ("coredump [--elf PATH]", "the last panic's core dump, saved to the records and decoded against the build that crashed; resets the board"),
             ("coredump --core FILE [--elf PATH]", "decode a saved dump; no board"),
             ("coredump --erase", "clear the dump so the next crash's is told apart; resets the board"),)),
-        one("mic", mic, "mic record <ms> [--settle ms] [--at offset reg value | --at offset tone hz duration_ms gain]... -o take.wav [--json]",
+        one("mic", mic, "record microphone PCM and codec state", "mic record <ms> [--settle ms] [--at offset reg value | --at offset tone hz duration_ms gain]... -o take.wav [--json]",
             "record microphone PCM and codec state; --at offsets are ms from take start; negative offsets fall in settling"),
-        one("codec", codec, "codec <reg> [value]",
+        one("codec", codec, "read or write one codec register", "codec <reg> [value]",
             "development builds: read, or write then read back, one codec register (hex or decimal)"),
-        Command("screenshot", screenshot, (
+        Command("screenshot", screenshot, "the panel as a PNG plus a JSON state snapshot", (
             ("screenshot [--as-shown|--framebuffer] [-o PATH]", "PATH.png plus a PATH.json state snapshot; landscape by default"),
             ("screenshot --frames N -o PATH", "N frames as PATH-00 on: the loop is frozen and stepped a frame between captures, then resumed"),)),
-        one("video", video, "video -o PATH [--fps N] [--seconds S]",
+        one("video", video, "the live panel as an H.264 MP4", "video -o PATH [--fps N] [--seconds S]",
             "live panel windows to an H.264 MP4 plus frames.csv; stdin lines go to the board; development builds"),
-        one("record", record, "record [-o PATH] [--seconds S]",
+        one("record", record, "each frame's render input as records", "record [-o PATH] [--seconds S]",
             "each frame's render input as records (FRAMEREC), to PATH or stdout; console lines from stdin go to the board, so FREEZE, STEP and RESUME pause and step it, and it stops when stdin ends; with --seconds it reads no stdin and stops after S seconds; development builds"),
-        one("time", board_time, "time [--read] [--json]",
+        one("time", board_time, "set the board's clock from the host, or read it", "time [--read] [--json]",
             "synchronize the wall clock to the host; --read only queries it; development builds"),
-        Command("battery", battery, (
+        Command("battery", battery, "voltage, charge state and the battery history", (
             ("battery [--json]", "fresh voltage, percentage, USB, charge phase and flow, plus raw PMU status bytes; development builds"),
             ("battery --log [--json]", "persistent battery records oldest first (JSON is an array); reasons: periodic, transition, boot, shutdown-warning; development builds"),
             ("battery --log --clear", "erase the battery history namespace"))),
-        Command("heap", heap, (
+        Command("heap", heap, "free memory and low-water marks", (
             ("heap [psram|app] [--json]", "free bytes, largest block, total and low-water mark of the internal DMA pool (MEMORY_DMA), of PSRAM, or of the running app's heap; development builds"),
             ("heap reset", "restart the low-water marks, so the next reading's min covers only what ran since"),
         )),
-        Command("perf", perf, (
+        Command("perf", perf, "count a hardware event on one frame_cost bracket", (
             ("perf", "the frame_cost names seen and the counter events"),
             ("perf <name> [event] [seconds]",
              "count one event (insn when omitted) on one frame_cost bracket for seconds (10 when omitted); prints cycles avg/min/max, n and cycles per event"),
             ("perf off", "disarm the counters"))),
-        one("framewatch", framewatch, "framewatch", "the frame watch as JSON: allocations, frees and log lines repeating frame after frame"),
+        one("framewatch", framewatch, "allocations and log lines repeating every frame", "framewatch", "the frame watch as JSON: allocations, frees and log lines repeating frame after frame"),
     )),
     ("drive", "Drive", (
-        one("play", play, "play <pack>/<name> [loop] [gain]", "play a pack sound; alias for sound play"),
-        Command("sound", sound, (
+        one("console", console, "a session: commands, or lines sent to the board",
+            "console", "a session with the board: each line is an autana command, or is sent to the "
+            "board as typed, under the lock for that line only; `autana` alone starts one too"),
+        one("play", play, "play a pack sound; short for sound play", "play <pack>/<name> [loop] [gain]", "play a pack sound; alias for sound play"),
+        Command("sound", sound, "play, stop and measure sounds", (
             ("sound play <pack>/<name> [loop] [gain]",
              "play a sound from a pack; a bare name means the engine pack; gain is a percent, full gain when omitted; development builds"),
             ("sound stop [voice|all]", "stop a voice or all voices; all when omitted"),
             ("sound stats", "voice states, dropped commands, amplifier state and RAM sizes"),
             ("sound onset <event> [hz] [gain]", "measure amplifier, start, stop and steal transients"))),
-        one("tap", tap, "tap <x> <y>", "tap, 50 ms, at a point in pixels of the default screenshot"),
-        one("press", press, "press <x> <y> [ms]", "hold a point, as tap reads it; 1000 ms when omitted"),
-        one("drag", drag, "drag <x0> <y0> <x1> <y1> <ms>", "drag between two points, as tap reads them"),
-        Command("button", button, (
+        one("tap", tap, "tap a point on the panel", "tap <x> <y>", "tap, 50 ms, at a point in pixels of the default screenshot"),
+        one("press", press, "hold a point on the panel", "press <x> <y> [ms]", "hold a point, as tap reads it; 1000 ms when omitted"),
+        one("drag", drag, "drag between two points", "drag <x0> <y0> <x1> <y1> <ms>", "drag between two points, as tap reads them"),
+        Command("button", button, "press or hold the boot or power button", (
             ("button <boot|power> [short]", "press a board button; short when omitted"),
             ("button <boot|power> long", "hold it"))),
-        one("reset", reset, "reset [--capture [seconds]] [--verbose]",
+        one("reset", reset, "reboot the board, and capture the boot if asked", "reset [--capture [seconds]] [--verbose]",
             "reboot and wait for USB serial; --capture records the boot (20 s when omitted)"),
-        Command("apps", apps, (
+        Command("apps", apps, "the registered apps, and which is running", (
             ("apps", "the registered apps, and which is running"),
             ("apps --json", "the same, as JSON"))),
-        one("open", open_app, "open <name>", "enter an app; a case-insensitive, unambiguous prefix"),
-        one("home", home, "home", "back to the launcher"),
+        one("open", open_app, "enter an app", "open <name>", "enter an app; a case-insensitive, unambiguous prefix"),
+        one("home", home, "back to the launcher", "home", "back to the launcher"),
     )),
     ("tune", "Tune", (
-        Command("tune", tune, (
+        Command("tune", tune, "list, show, set or reset the live tunables", (
             ("tune [text] [--json]", "list the tunables with ranges; names containing text"),
             ("tune <name> [value]", "show one, or set it on the board (lost on reboot)"),
             ("tune reset <name>", "back to the value the source declares"))),
     )),
     ("debug", "Debug", (
-        Command("debug", debug, (
+        Command("debug", debug, "freeze and step the frame loop; raw touch and IMU input", (
             ("debug freeze", "stop the frame loop where it is"),
             ("debug resume", "run it again"),
             ("debug step [N]", "advance N frames while frozen; 1 when omitted"),
@@ -2057,7 +2063,7 @@ COMMAND_GROUPS = (
             ("debug imu <ax> <ay> <az>", "raw accelerometer counts; imu quarter <q> turns the screen to display quarter q, imu release hands back to the sensor"))),
     )),
     ("docs", "Docs", (
-        Command("docs", docs, (
+        Command("docs", docs, "search the docs, or ask the local chat model", (
             ("docs <question...>", "the three best sections, excerpted with their path:line, then five more to read on"),
             ("docs --section <path:line>", "one section whole, or path#heading words; --deep adds subsections"),
             ("docs --outline <path>", "a document's headings, with lines and sizes"),
@@ -2069,22 +2075,19 @@ COMMAND_GROUPS = (
 # a hidden group in full, same as any other topic.
 HIDDEN_GROUPS = {"debug"}
 
-# Old spellings kept working, see alias()'s own docstring. "batch" moved
-# to suite() itself (its translation is not a plain forward) so it is not
-# here; the remaining aliases forward directly to their handler.
+# Old spellings kept working, see alias()'s own docstring; each forwards
+# to its handler, and its help is the new spelling's.
 RENAMED_VERBS = {
     "freeze": ("debug freeze", freeze), "resume": ("debug resume", resume),
     "step": ("debug step", step), "touch": ("debug touch", touch), "imu": ("debug imu", imu),
+    "batch": ("suite <name>... --flash", batch),
 }
 
 COMMANDS = {command.name: command.handler
             for _, _, commands in COMMAND_GROUPS for command in commands}
-COMMANDS["console"] = console
-COMMANDS["batch"] = batch
 COMMANDS.update({old: alias(old, new, handler) for old, (new, handler) in RENAMED_VERBS.items()})
 HELP_TOPICS = [key for key, _, _ in COMMAND_GROUPS] + [
     command.name for _, _, commands in COMMAND_GROUPS for command in commands] + ["flags", "config"]
-USAGE_WIDTH = 34
 
 # (flag, what it does, the commands that take it), left out of every command's
 # own usage line (`autana help flags` instead) since most commands take most
@@ -2108,17 +2111,13 @@ BOARD_FLAGS = (
 )
 
 
-def board_flags_text(prefix=""):
-    width = max(len(flag) for flag, _, _ in BOARD_FLAGS)
-    lines = ["--wait, --owner, --board (-b) and --project are global: they go anywhere on the "
-             "line, and docs/cli/Settings.md has their defaults.",
-             "",
-             "Flags (on top of each command's own usage above)"]
-    for flag, summary, commands in BOARD_FLAGS:
-        lines.append(f"  {flag:<{width}}  {summary}")
-        lines.append(f"  {'':<{width}}  on: {commands}")
-    if not prefix:
-        lines.append("")
+def board_flags_text():
+    lines = help_layout.wrap("--wait, --owner, --board (-b) and --project are global: they go "
+                             "anywhere on the line, and docs/cli/Settings.md has their defaults.",
+                             "", "")
+    lines += ["", "Flags, on top of each command's own usage"]
+    lines += help_layout.rows([pair for flag, summary, commands in BOARD_FLAGS
+                               for pair in ((flag, summary), ("", f"on: {commands}"))])
     return "\n".join(lines)
 
 
@@ -2134,56 +2133,82 @@ QUICKSTART = (
 )
 
 
-def quickstart_text(prefix):
-    width = max(len(prefix + synopsis) for synopsis, _ in QUICKSTART)
-    lines = ["Most used"]
-    for synopsis, summary in QUICKSTART:
-        lines.append(f"  {prefix + synopsis:<{width}}  {summary}")
+def overview_text(prefix):
+    """The bare `autana help`: the quickstart, then one line per command
+    under its group, the global flags, and where the details are."""
+    lines = ["Most used", *help_layout.rows([(prefix + synopsis, summary)
+                                             for synopsis, summary in QUICKSTART]), ""]
+    shown = [(title, key, commands) for key, title, commands in COMMAND_GROUPS
+             if key not in HIDDEN_GROUPS]
+    column = max(len(command.name) for _, _, commands in shown for command in commands)
+    for title, key, commands in shown:
+        lines.append(f"{title} ({key})")
+        lines += help_layout.rows([(f"{command.name:<{column}}", command.brief)
+                                   for command in commands])
+        lines.append("")
+    lines.append("Global flags, anywhere on the line")
+    lines += help_layout.rows([("--wait SECONDS", "how long to wait for the board; 0 fails at once"),
+                               ("--owner NAME", "label this run in the lock"),
+                               ("--board SERIAL", "which board, when several are plugged in")])
+    lines += ["", "Help"]
+    session = [("use [<board>|-]", "show, pin or clear the session board"),
+               ("quit", "leave the session")] if not prefix else []
+    lines += help_layout.rows([
+        (f"{prefix}help <group|command>", "one group or command in full; or <command> --help"),
+        (f"{prefix}help flags", "the shared flags and the commands that take them"),
+        (f"{prefix}help config", "the settings autana.local.toml can hold"),
+        *session])
     return "\n".join(lines)
 
 
+def usage_lines(prefix, command):
+    """`command`'s usages: each synopsis wrapped under its own arguments,
+    then what it does, indented below it."""
+    hang = " " * (len("  " + prefix + command.name) + 1)
+    lines = []
+    for synopsis, summary in command.usages:
+        lines += help_layout.wrap(prefix + synopsis, "  ", hang)
+        lines += help_layout.wrap(summary, "      ", "      ")
+    return lines
+
+
+def help_topic(verb):
+    """The help topic for `verb`: itself, or the new spelling's command
+    for an old one (RENAMED_VERBS)."""
+    return RENAMED_VERBS[verb][0].split()[0] if verb in RENAMED_VERBS else verb
+
+
+def asks_help(args):
+    """Whether `args` hold -h or --help before any `--`."""
+    words = args[:args.index("--")] if "--" in args else args
+    return "-h" in words or "--help" in words
+
+
 def help_text(args, prefix="autana "):
-    """Every group, or the one group or command `args` names, or the shared
-    board flags for `args == ["flags"]`. With no args, leads with the
-    five-line quickstart and leaves out a hidden group (HIDDEN_GROUPS);
-    `autana help <that group>` still shows it in full."""
+    """The overview for no args, else the one group or command `args`
+    names in full, or the shared flags or the settings file for `flags` or
+    `config`. A hidden group (HIDDEN_GROUPS) is left out of the overview
+    but shows in full when named."""
     topic = args[0] if args else None
+    if topic is None:
+        return overview_text(prefix)
     if topic == "flags":
-        return board_flags_text(prefix).rstrip()
+        return board_flags_text()
     if topic == "config":
         return autana_config.help_text()
-    lines = [quickstart_text(prefix), ""] if topic is None else []
+    lines = []
     for key, title, commands in COMMAND_GROUPS:
-        if topic is None and key in HIDDEN_GROUPS:
-            continue
-        if topic not in (None, key):
+        if topic != key:
             commands = [command for command in commands if command.name == topic]
             if not commands:
                 continue
         lines.append(f"{title} ({key})")
         for command in commands:
-            for synopsis, summary in command.usages:
-                usage = prefix + synopsis
-                if len(usage) > USAGE_WIDTH:
-                    lines.append(f"  {usage}")
-                    usage = ""
-                lines.append(f"  {usage:{USAGE_WIDTH}}  {summary}")
+            lines += usage_lines(prefix, command)
         lines.append("")
     if not lines:
-        return f"no command or group '{topic}'; groups: " + ", ".join(
-            key for key, _, _ in COMMAND_GROUPS)
-    if topic is None:
-        if not prefix:
-            lines.append("use [<board>|-]  show, pin or clear the session board")
-        lines.append(f"{prefix}--wait SECONDS <command>  how long to wait for the board; 0 fails "
-                     "at once")
-        lines.append(f"{prefix}--owner NAME <command>    label this run in the lock")
-        lines.append(f"{prefix}--board SERIAL <command>  which board, when several are plugged in")
-        lines.append(f"{prefix}help flags    --wait/--owner/--board/--out/--expect-build-id/--project, which "
-                     "commands take them, and how the lock owner and its wait are set")
-        lines.append(f"{prefix}help config   the settings a project's autana.local.toml can hold")
-        lines.append(f"{prefix}help [topic]  one group or command"
-                     + ("" if prefix else "; quit leaves the session"))
+        return "\n".join(help_layout.wrap(f"no command or group '{topic}'; groups: " + ", ".join(
+            key for key, _, _ in COMMAND_GROUPS), "", "  "))
     return "\n".join(lines).rstrip()
 
 
@@ -2317,6 +2342,9 @@ def applied(flags):
 def main():
     install_console_interrupt_handler()
     flags, argv = pop_globals(sys.argv[1:])
+    if argv and argv[0] in COMMANDS and asks_help(argv[1:]):
+        print(help_text([help_topic(argv[0])]))
+        sys.exit(0)
     if not argv or argv[0] == "console":
         session_flags.update(flags)
         sys.exit(console())

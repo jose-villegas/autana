@@ -12,6 +12,8 @@ import os
 import re
 from pathlib import Path
 
+import help_layout
+
 CONFIG_NAME = "autana.local.toml"
 # Private channels autana fills for its own children; never settings. The
 # project a running command acts on, so a child reads the file of the checkout
@@ -56,11 +58,11 @@ def project_dir():
 
 
 def help_text():
-    lines = [f"{CONFIG_NAME} in the project folder holds per-checkout settings; "
-             "gitignored, optional.", ""]
-    for key, (kind, meaning) in KEYS.items():
-        lines.append(f"  {key:<11} {kind.__name__:<5} {meaning}")
-    return "\n".join(lines)
+    intro = (f"{CONFIG_NAME} in the project folder holds per-checkout settings; "
+             "gitignored, optional.")
+    width = max(len(key) for key in KEYS)
+    return "\n".join([*help_layout.wrap(intro, "", ""), "", *help_layout.rows(
+        [(f"{key:<{width}}  {kind.__name__:<4}", meaning) for key, (kind, meaning) in KEYS.items()])])
 
 
 def string(text, at, fail):
