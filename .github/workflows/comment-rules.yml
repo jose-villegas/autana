@@ -400,12 +400,12 @@ jobs:
           path: launcher/test/build/run-tool-tests.*.times
           key: tool-tests-windows-times-${{ github.run_id }}
           enableCrossOsArchive: true
+      # The shards' own logs stay: a rerun of one failed shard reads the other's from the first attempt.
       - uses: actions/upload-artifact/merge@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tool-tests-windows-log
           pattern: tool-tests-windows-log-*
           separate-directories: true
-          delete-merged: true
           retention-days: 14
       - name: The shards ran every test file once
         if: ${{ !cancelled() }}
