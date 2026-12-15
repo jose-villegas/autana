@@ -206,7 +206,7 @@ class Bake:
     job: object = dataclasses.field(default=None, compare=False, repr=False)
     scene: object = dataclasses.field(default=None, compare=False, repr=False)
     stages: dict = dataclasses.field(default=None, compare=False, repr=False)
-    packed: bool = dataclasses.field(default=True, compare=False)  # a pack holds it: not an export or a fit's start
+    packed: bool = dataclasses.field(default=True, compare=False)  # a pack holds it: not an export, a fit's start or its levels
     start: object = dataclasses.field(default=None, compare=False, repr=False)  # a fit's start Bake
     reference: object = dataclasses.field(default=None, compare=False, repr=False)  # a fit's reference set Bake
     texture: object = dataclasses.field(default=None, compare=False, repr=False)  # the texture Bake colours draw with

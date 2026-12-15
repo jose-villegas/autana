@@ -1,19 +1,20 @@
 """Least squares for a drawn scene's stored colours, its geometry and textures fixed (Kavan et al. 2011).
 
 A pixel shows one triangle: its three colour rows blended by the pixel's barycentrics, times the texel over ONE where
-it draws textured (render/texture/r3d_span_textured.c). Those are display values, so a training pixel is one linear
-equation in three rows per channel. Every pixel of a triangle shares its rows, so a view only adds to that triangle's
+it draws textured: the textured span's own sum but for its 32 light levels and shared hues (render/texture/). Those are
+display values, so a training pixel is one linear equation in three rows per channel. Every pixel of a triangle shares its rows, so a view only adds to that triangle's
 sums and no equation is kept."""
 from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
 import numpy as np
 
-from r3d.geometry import face_normals
+from r3d.geometry import barycentric, face_normals
 from r3d.objects.instances import place
 from r3d.poses import camera_rays
 from r3d.process_budget import cores_available
 from r3d.ray_query import RayQuery
+from r3d.reference_set import BOARD_SCALE
 from r3d.texture import texture_asset, uv_transfer
 
 # Rounds of reweighting by 1 / (error + ERROR_FLOOR): the sum of errors, not of squares, so a pixel the reference
@@ -22,8 +23,6 @@ ROUNDS = 3
 ERROR_FLOOR = 4.0
 # Each row's fitted colour counts as this many pixels showing the row alone: it holds the rows few pixels see.
 PRIOR_PIXELS = 1.0
-# The renderer draws this many pixels per reference pixel along a side (fit/stage.py renders the references at half).
-DRAWN_PER_PIXEL = 2
 CHUNK = 1 << 20  # pixels summed at a time
 CG_TOLERANCE = 1e-5
 CG_ROUNDS = 400
@@ -99,6 +98,16 @@ def _cut(stored, drawn, number):
         uv.append(drawn[item.shape][0][shown])
         texture.append(drawn[item.shape][1][shown])
         counted.append(first[shape.cluster[shown]] & (number <= last))
+    if stored.curves is not None:
+        # The board draws the curves too, so they hide what is behind them.
+        tubes = len(stored.curves.tris)
+        points.append(stored.curves.points)
+        tris.append(np.asarray(stored.curves.tris) + base)
+        double.append(np.ones(tubes, dtype=bool))
+        rows.append(np.zeros((2, tubes, 3), dtype=np.int64))
+        uv.append(np.zeros((tubes, 3, 2), dtype=np.float32))
+        texture.append(np.full(tubes, -1, dtype=np.int32))
+        counted.append(np.zeros(tubes, dtype=bool))
     points, tris = np.concatenate(points), np.concatenate(tris)
     return Cut(points, tris, face_normals(points, tris)[0], np.concatenate(double), np.concatenate(rows, axis=1),
                np.concatenate(uv), np.concatenate(texture), np.concatenate(counted))
@@ -134,14 +143,9 @@ def cut_pixels(cut, textures, views):
 
 def _barycentrics(cut, tri, origin, direction):
     """Where rays cross the planes of their triangles, outside them too."""
-    a, b, c = (cut.points[cut.tris[tri, corner]] for corner in range(3))
-    normal = np.cross(b - a, c - a)
-    distance = np.einsum("ij,ij->i", a - origin, normal) / np.einsum("ij,ij->i", direction, normal)
-    where = origin + distance[:, None] * direction
-    size = np.einsum("ij,ij->i", normal, normal)
-    first = np.einsum("ij,ij->i", np.cross(b - where, c - where), normal) / size
-    second = np.einsum("ij,ij->i", np.cross(c - where, a - where), normal) / size
-    return np.stack([first, second, 1 - first - second], axis=1)
+    corners, normal = cut.points[cut.tris[tri]], cut.normal[tri]
+    distance = np.einsum("ij,ij->i", corners[:, 0] - origin, normal) / np.einsum("ij,ij->i", direction, normal)
+    return barycentric(corners, origin + distance[:, None] * direction)
 
 
 def _neighbour(width, height, lens, pose, pixels, axis):
@@ -156,7 +160,7 @@ def _texels(cut, textures, tri, bary, origin, steps):
     """The texel each pixel draws, at the mip level r3d_span_textured.c's pick_level takes."""
     uv = np.einsum("ij,ijk->ik", bary, cut.uv[tri])
     moved = [np.einsum("ij,ijk->ik", _barycentrics(cut, tri, origin, direction), cut.uv[tri]) - uv for direction in steps]
-    longest = np.maximum(*((step ** 2).sum(axis=1) for step in moved)) / DRAWN_PER_PIXEL ** 2
+    longest = np.maximum(*((step ** 2).sum(axis=1) for step in moved)) / BOARD_SCALE ** 2
     wanted = np.floor(0.5 * np.log2(np.maximum(longest, 1.0))).astype(np.int64)
     out = np.empty((len(tri), 3), dtype=np.uint8)
     for index in np.unique(cut.texture[tri]):

@@ -14,9 +14,14 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from asset.asset_pack import build_pack, parse_pack  # noqa: E402
 from r3d import lcol_asset, mesh_bundle  # noqa: E402
 from r3d.colours import colour_solve, colours_stage, stored_colours  # noqa: E402
+from r3d.curves import curve_format  # noqa: E402
+from r3d.curves.curve_asset import write_curves  # noqa: E402
+from r3d.curves.curve_fit import Curve  # noqa: E402
+from r3d.fit.copies import placed_curves  # noqa: E402
 from r3d.lit_mesh import build_lit_mesh, bundle_entries, finest, read_bundle_mesh  # noqa: E402
 from r3d.lod.bake_levels import bake_lit_mesh  # noqa: E402
 from r3d.poses import camera_rays  # noqa: E402
+from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.reference_set import fit_sets, poses_text  # noqa: E402
 from r3d.texture import texture_asset as ltex, uv_transfer as luvs  # noqa: E402
 from r3d_env import needs_llvm  # noqa: E402
@@ -33,10 +38,12 @@ EYES = ((0.0, 0.0), (0.3, -0.2), (-0.25, 0.35))
 TEXTURE_SIDE = 16
 PALETTE = ((176, 160, 144), (80, 96, 112))
 FITTED = 128
+CURVE_SHOWN = (255.0, 230.0, 0.0)
+CURVE = Curve(np.array([[-HALF, 2.0, 1.0], [HALF, 2.0, 1.0]]), np.full(2, 0.15), np.tile([1.0, 0.8, 0.0], (2, 1)))
 SKY_X, SKY = 2.4, (150.0, 190.0, 230.0)  # past here the references show sky, where the fitted mesh still has surface
 # Display steps of 255, and a pull to the fitted colours weak enough that the rows reach their own within them.
 CLOSE = 5.0
-WEAK_PRIOR = 0.05
+WEAK_PRIOR = 0.01
 
 
 def square(half, count):
@@ -72,6 +79,8 @@ def picture(eye, textured):
     for place, colour in zip(COPY_PLACES, COPY_COLOURS):
         shown[(np.abs(meets(COPY_Z) - place) < COPY_HALF).all(axis=1)] = colour
     normal = np.tile([0.0, 0.0, 1.0], (SIZE * SIZE, 1))
+    tube = placed_curves([CURVE], False)
+    shown[RayQuery(tube.points, tube.tris).first_hits(origin, direction)[0]] = CURVE_SHOWN
     sky = x > SKY_X
     shown[sky], normal[sky] = SKY, 0.0
     return (np.clip(np.rint(shown), 0, 255).astype(np.uint8).reshape(SIZE, SIZE, 3),
@@ -83,6 +92,8 @@ def fitted_bundle():
     points, tris = square(HALF, GRID)
     entries = bundle_entries(REST, build_lit_mesh(points, np.full(points.shape, FITTED), tris, np.zeros(len(tris)),
                                                   mesh_builder=bake_lit_mesh))
+    scale = read_bundle_mesh(entries, REST).position_scale
+    entries.append((REST + curve_format.NAME_SUFFIX, curve_format.TYPE, write_curves([CURVE], scale)))
     points, tris = square(COPY_HALF, 1)
     entries += bundle_entries(COPY, build_lit_mesh(points, np.full(points.shape, FITTED), tris, np.zeros(len(tris)),
                                                    colourless=True))
@@ -125,6 +136,26 @@ def solved(textured):
             mock.patch.object(colour_solve, "PRIOR_PIXELS", WEAK_PRIOR):
         write_references(pathlib.Path(work), textured)
         return bundle, colours_stage.colours(bundle, work, checker_pack(bundle) if textured else None)
+
+
+
+@needs_llvm
+class MipTests(unittest.TestCase):
+    def test_a_pixel_reads_the_level_the_board_picks(self):
+        # One texel a unit, seen straight on: the board takes level 1 once its pixel, half a reference one, covers two.
+        texels_a_pixel = 2 * LENS / SIZE
+        limit = 4 / texels_a_pixel
+        points = np.array([[-1.0, -1.0, 0.0], [3.0, -1.0, 0.0], [-1.0, 3.0, 0.0]]) * 2 * limit
+        tris = np.array([[0, 1, 2]])
+        cut = colour_solve.Cut(points, tris, np.array([[0.0, 0.0, 1.0]]), np.zeros(1, dtype=bool),
+                               np.zeros((2, 1, 3), dtype=int), points[tris][..., :2], np.zeros(1, dtype=int),
+                               np.ones(1, dtype=bool))
+        levels = [[np.full((8, 8, 3), 10, np.uint8), np.full((4, 4, 3), 20, np.uint8)]]
+        blank = np.zeros((SIZE, SIZE, 3))
+        for height, texel in ((0.98 * limit, 10), (1.02 * limit, 20)):
+            with self.subTest(level=texel):
+                view = (SIZE, SIZE, LENS, (0.0, 0.0, height, 0.0, 0.0, -1.0), blank.astype(np.uint8), blank)
+                np.testing.assert_array_equal(colour_solve.cut_pixels(cut, levels, [view]).pattern, texel)
 
 
 @needs_llvm

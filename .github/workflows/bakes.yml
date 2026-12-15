@@ -3,10 +3,11 @@ name: Bakes
 # The expensive bakes (launcher/tools/bake/bake.py), run on main's pushes and when a branch requests them. A push to
 # a branch runs only the hosted lock check: it fails while launcher/bakes.lock lacks a row, naming the run to request
 # once it is the branch's turn to lock, `gh workflow run bakes.yml --ref <branch>`. In that run the CPU job bakes
-# every mesh, fit's levels, texture and colours, and sound the lock has no row for, and the reference job traces and packs every missing
-# reference set in one job; both upload the files; the author runs `bake.py lock --from-run N` with that run and
-# commits the lock. A run that makes a fit's colours runs the sky-through-walls flythrough and the see-through check against
-# the source on their finest level in the CPU job, so a fit that opens holes fails before it is locked. A mesh's
+# every mesh, fit's levels, texture and colours, and sound the lock has no row for, and the reference job traces and
+# packs every missing reference set in one job; both upload the files; the author runs `bake.py lock --from-run N`
+# with that run and commits the lock. A run that makes a fit's colours runs the sky-through-walls flythrough and the
+# see-through check against the source on their finest level in the CPU job, so a fit that opens holes fails before it
+# is locked. A mesh's
 # bytes differ between CPU models and a reference set's, traced on the CUDA GPU, between GPU models, so every job
 # that makes a bake runs on the one self-hosted runner that makes the fits, gpu-legion (docs/assets/Bakes.md), where
 # these jobs and the fits queue behind each other. A push never

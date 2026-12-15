@@ -291,7 +291,16 @@ Every level is solved over the same views. Clusters share no rows, so `covering_
 round of coarsening, and a cluster's pixels count in the first cut that draws it. A copied
 shape's rows are solved once per colour set, over every copy that draws the set. Masked copies keep their colours, since the references leave out what they replace.
 
-Points, triangles, UVs, textures and copies keep their bytes, so the frame costs the same.
+Curves are drawn in front of what they hide and keep their colours. Points, triangles, UVs, textures and copies keep
+their bytes.
+
+The board's textured span differs from this sum in three ways the solve leaves out:
+
+| Board | Solve |
+|---|---|
+| light in 32 dithered levels | the exact light |
+| the hue of the triangle's tint group, at most 16 a material | each row's own hue |
+| from `far_level` on, the corners' mean without the pattern | the pattern at every level |
 
 ## A flat fit
 

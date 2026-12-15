@@ -2,12 +2,15 @@
 
 A row is a smooth mesh's vertex or a flat one's triangle, on its front or its back. The rest's rows are in its LMSH;
 a copied shape's are in its LCOL, once per colour set, shared by every copy that draws the set."""
+from functools import reduce
 from typing import NamedTuple
 
 import numpy as np
 
 from r3d import lcol_asset, mesh_bundle
-from r3d.fit.copies import drawn_copies
+from r3d.curves.curve_asset import read_curves
+from r3d.curves.curve_format import NAME_SUFFIX, TYPE as CURVE_TYPE
+from r3d.fit.copies import drawn_copies, joined, placed_curves
 from r3d.lit_mesh import RGB_CHANNELS, back_rows, filled_back, mesh_blob, read_bundle_mesh
 from r3d.mesh_asset import LOD_NONE, back_runs
 
@@ -39,6 +42,7 @@ class StoredColours(NamedTuple):
     placements: list
     sets: dict             # {(shape, colour set): slice of `rgb`}
     rgb: np.ndarray        # (rows, 3) display values, 0..255
+    curves: object         # the bundle's curves as one mesh of tubes, None without any: drawn, not solved
 
 
 def covering_cuts(mesh):
@@ -93,7 +97,10 @@ def stored_colours(bundle):
         first = keep((index[name], row["colour_set"]), lcol_asset.unpack_rows(encoding, stored[row["colour_set"]]))
         placements.append(Placement(index[name], np.asarray(row["matrix"], dtype=np.float64),
                                     np.asarray(row["position"], dtype=np.float64), first))
-    return StoredColours(entries, copies, shapes, placements, sets, np.concatenate(rgb))
+    tubes = [placed_curves(read_curves(blob, read_bundle_mesh(entries, name.removesuffix(NAME_SUFFIX)).position_scale), False)
+             for name, kind, blob in entries if kind == CURVE_TYPE]
+    return StoredColours(entries, copies, shapes, placements, sets, np.concatenate(rgb),
+                         reduce(joined, tubes) if tubes else None)
 
 
 def _shape(name, mesh, flat, has_back, encoding):
