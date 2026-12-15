@@ -12,7 +12,6 @@ import numpy as np
 from r3d.geometry import barycentric, face_normals
 from r3d.objects.instances import place
 from r3d.poses import camera_rays
-from r3d.process_budget import cores_available
 from r3d.ray_query import RayQuery
 from r3d.reference_set import BOARD_SCALE
 from r3d.texture import texture_asset, uv_transfer
@@ -214,7 +213,7 @@ def _triangle_sums(cut, seen, colours):
     sides = 2 * len(cut.tris)
     products, targets = np.zeros((sides, 3, len(PAIRS))), np.zeros((sides, 3, 3))
     parts = [slice(start, start + CHUNK) for start in range(0, len(seen.corner), CHUNK)]
-    with ThreadPoolExecutor(cores_available()) as threads:
+    with ThreadPoolExecutor() as threads:
         for product, target in threads.map(lambda part: _chunk_sums(cut, seen, colours, part, sides), parts):
             products += product
             targets += target
