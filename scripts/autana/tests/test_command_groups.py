@@ -60,7 +60,8 @@ class CommandGroupTests(unittest.TestCase):
         for _, _, commands in autana.COMMAND_GROUPS:
             for command in commands:
                 self.assertIs(autana.COMMANDS[command.name], command.handler)
-                self.assertIn(f"autana {command.usages[0][0]}", autana.help_text([command.name]))
+                self.assertIn(command.usages[0][0],
+                              " ".join(autana.help_text([command.name]).split()))
 
     def test_single_usage_constructor_preserves_command_tuple(self):
         for _, _, commands in autana.COMMAND_GROUPS:
@@ -69,11 +70,13 @@ class CommandGroupTests(unittest.TestCase):
                     with self.subTest(command=command.name):
                         usage, what = command.usages[0]
                         self.assertEqual(
-                            autana.one(command.name, command.handler, usage, what), command)
+                            autana.one(command.name, command.handler, command.synopsis, command.brief, usage, what,
+                                       command.arguments),
+                            command)
 
     def test_tone_is_a_test_command_without_a_debug_alias(self):
         self.assertIs(autana.COMMANDS["tone"], autana.tone)
-        self.assertIn("autana tone <hz> <ms> [volume] [--pulse MS] [--internal] [--json]", autana.help_text(["tests"]))
+        self.assertIn(" tone <hz> <ms> [volume] [--pulse MS] [--internal] [--json]", autana.help_text(["tests"]))
         self.assertNotIn("tone", autana.DEBUG_VERBS)
         self.assertNotIn("debug tone", autana.help_text(["debug"]))
         with self.assertRaises(SystemExit):
@@ -81,13 +84,15 @@ class CommandGroupTests(unittest.TestCase):
 
     def test_help_narrows_to_a_group_or_a_command(self):
         tests = autana.help_text(["tests"])
-        self.assertIn("autana selftest", tests)
-        self.assertNotIn("autana flash", tests)
-        self.assertEqual(autana.help_text(["tap"]).splitlines()[1].split()[:2], ["autana", "tap"])
+        self.assertIn("\n selftest", tests)
+        self.assertNotIn("\n flash", tests)
+        self.assertEqual(autana.help_text(["tap"]).splitlines()[1].split()[:2], ["tap", "<x>"])
         self.assertIn("no command or group", autana.help_text(["nope"]))
 
-    def test_session_help_drops_the_prefix(self):
-        self.assertIn("\n  debug freeze", autana.help_text(["debug"], prefix=""))
+    def test_session_help_adds_the_session_commands(self):
+        self.assertIn(" quit ", autana.help_text([], prefix=""))
+        self.assertNotIn(" quit ", autana.help_text([]))
+        self.assertEqual(autana.help_text(["debug"], prefix=""), autana.help_text(["debug"]))
 
     def test_autana_help_prints_the_groups_but_not_a_hidden_one(self):
         stream = io.StringIO()
@@ -98,22 +103,22 @@ class CommandGroupTests(unittest.TestCase):
         text = stream.getvalue()
         for key, title, _ in autana.COMMAND_GROUPS:
             if key in autana.HIDDEN_GROUPS:
-                self.assertNotIn(title, text)
+                self.assertNotIn(title.lower(), text)
             else:
-                self.assertIn(title, text)
+                self.assertIn(title.lower(), text)
 
     def test_a_hidden_group_still_shows_in_full_when_asked_by_name(self):
         for key in autana.HIDDEN_GROUPS:
             title = next(title for k, title, _ in autana.COMMAND_GROUPS if k == key)
-            self.assertNotIn(title, autana.help_text([]))
-            self.assertIn(title, autana.help_text([key]))
+            self.assertNotIn(title.lower(), autana.help_text([]))
+            self.assertIn(title.lower(), autana.help_text([key]))
 
     def test_the_quickstart_leads_the_bare_help(self):
         text = autana.help_text([])
-        self.assertTrue(text.startswith("Most used"))
+        self.assertIn("most used:", text)
         for synopsis, _ in autana.QUICKSTART:
-            self.assertIn(f"autana {synopsis}", text)
-        self.assertLess(text.index("Most used"), text.index("Build and flash"))
+            self.assertIn(f" {synopsis}", text)
+        self.assertLess(text.index("most used:"), text.index("build and flash"))
 
     def test_help_topics_complete(self):
         self.assertEqual(autana.completion_candidates("help te", "te"), ["tests"])
@@ -137,7 +142,7 @@ class CommandGroupTests(unittest.TestCase):
             self.assertIn(commands, text)
 
     def test_top_level_help_points_at_help_flags(self):
-        self.assertIn("autana help flags", autana.help_text([]))
+        self.assertIn(" help flags", autana.help_text([]))
 
 
 if __name__ == "__main__":

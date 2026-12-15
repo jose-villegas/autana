@@ -36,6 +36,9 @@ flowchart LR
 | Sharing the board | [Device-Lock.md](Device-Lock.md) |
 | Sessions and settings | [Sessions.md](Sessions.md), [Settings.md](Settings.md) |
 
+`autana help` gives each command one line under its group;
+`autana help <group>` or `autana <command> --help` gives the usages in full.
+
 ## I want to...
 
 | Goal | Command |
