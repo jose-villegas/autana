@@ -243,8 +243,8 @@ class DocImageFailureTest(unittest.TestCase):
             demo.touch()
             images = root / "docs/images/render"
             images.mkdir(parents=True)
-            # A word of a comment in render_doc_images.sh is no claim.
-            self.assertIn("# Two frames settle the window", (tools / "render_doc_images.sh").read_text(encoding="utf-8"))
+            with (tools / "render_doc_images.sh").open("a", encoding="utf-8", newline="\n") as script:
+                script.write("# A word of a comment is no claim, also where its sentence ends: settle.\n")
             for stem in ("gallery-depth", "gallery-missing", "unknown-depth", "settle",
                          "gallery-small-fill-smooth", "gallery-small-fill-fast-diff",
                          "gallery-small-fill-dither-diff", "gallery-small-fill-grain-diff"):

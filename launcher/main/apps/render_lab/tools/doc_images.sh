@@ -57,8 +57,10 @@ contact_images() {
 }
 
 # One held view before and after its quiet tiles refine: settle_pair NAME SCENE [renderer options].
-# Frame SETTLE_FRAMES is past the hold, so both pictures are the same frame.
-SETTLE_FRAMES=38
+# Every tile has refined by the default hold plus RENDER_SETTLE_RUNS frames.
+settle_hold=$(sed -n 's/^hold_frames = \([0-9]*\).*/\1/p' launcher/main/render/settings/default.render.toml)
+settle_runs=$(sed -n 's/^#define RENDER_SETTLE_RUNS  *\([0-9]*\).*/\1/p' launcher/main/render/settle/render_settle.h)
+SETTLE_FRAMES=$((${settle_hold:?} + ${settle_runs:?}))
 settle_pair() {
     name=$1
     scene=$2
@@ -73,7 +75,7 @@ settle_pair() {
 }
 
 settle_images() {
-    settle_pair sponza sponza --console "0:pose 0" --tune render.partial_redraw=1
+    settle_pair sponza sponza --console "0:pose 0"
     settle_pair wall stress-settle
     run "$PYTHON" launcher/tools/render/render_compare.py --out "$RENDER_OUT/settle.png" \
         --row "Held Sponza view" "$W/settle-sponza-live.bmp" "$W/settle-sponza-settled.bmp" \

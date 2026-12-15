@@ -167,8 +167,9 @@ case "${1:-}" in
     --check) CHECK=1 ;;
     --orphans)
         # Cheap enough for a pull request: nothing is rendered. An image is claimed
-        # when its name up to the first dot appears in the script that makes the
-        # launcher images, the scene scripts, or an app's doc_images.sh; when the
+        # when its name up to the first dot appears in the code, or its file name in
+        # a comment, of the script that makes the launcher images, the scene scripts,
+        # or an app's doc_images.sh; when the
         # demo script spells it ${ID}-... or ends it with a loop variable, which
         # claims any name under that prefix (${ID}-view-$view); or when a producer
         # declares it (figures_runner.py list --outputs).
@@ -179,7 +180,7 @@ case "${1:-}" in
         declared=$("$PYTHON" launcher/tools/docs/figures_runner.py list --outputs) || exit 2
         image_scripts="launcher/tools/render/render_doc_images.sh $(ls launcher/tools/render/scenes/*.sh 2>/dev/null || true)
             launcher/tools/render/doc_images_demo.sh launcher/tools/render/doc_import_examples.py $app_image_scripts"
-        # A comment claims an image only by its file name: any word of prose could be some image's stem.
+        # Any word of prose could be some image's stem, so a comment must give the file name.
         # shellcheck disable=SC2086 # a list of paths without spaces
         code=$(grep -hv '^[[:space:]]*#' $image_scripts)
         for image in $(cd "$IMAGES" && find . -type f | sed 's|^\./||' | LC_ALL=C sort); do
@@ -197,7 +198,7 @@ case "${1:-}" in
                         continue
                     fi ;;
             esac
-            if ! printf '%s\n' "$code" | grep -qF -- "$stem" && ! grep -qF -- "$stem." $image_scripts; then
+            if ! printf '%s\n' "$code" | grep -qF -- "$stem" && ! grep -qF -- "${image##*/}" $image_scripts; then
                 claimed=0
                 # A name an app's loop ends with its variable, as render-lab-stress-$key.
                 prefix=$stem
