@@ -211,14 +211,14 @@ class DocImageFailureTest(unittest.TestCase):
     def test_driver_supplies_all_four_demo_arguments(self):
         source = (ROOT / "launcher/tools/render/render_doc_images.sh").read_text()
         assignments = [line for line in source.splitlines() if line.startswith(("DEMO_SCENE=", "DEMO_OBJECT="))]
-        calls = [line for line in source.splitlines() if line.startswith('run bash "$TOOLS_DIR/doc_images_demo.sh"')]
+        calls = [line for line in source.splitlines() if line.startswith('attempt bash "$TOOLS_DIR/doc_images_demo.sh"')]
         demo_object = next(line for line in assignments if line.startswith("DEMO_OBJECT=")).split("=", 1)[1]
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             stub = root / "doc_images_demo.sh"
             stub.write_text('printf "%s\\n" "$@" > argv\n')
             script = (ROOT / "scripts/lib/run.sh").read_text() + '\nTOOLS_DIR=.\nOUT=out\nWORK=work\n'
-            script += "\n".join(assignments + calls)
+            script += 'attempt() { run "$@"; }\n' + "\n".join(assignments + calls)
             done = subprocess.run(["sh", "-c", script], cwd=root, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual((root / "argv").read_text().splitlines(),
@@ -243,7 +243,9 @@ class DocImageFailureTest(unittest.TestCase):
             demo.touch()
             images = root / "docs/images/render"
             images.mkdir(parents=True)
-            for stem in ("gallery-depth", "gallery-missing", "unknown-depth",
+            with (tools / "render_doc_images.sh").open("a", encoding="utf-8", newline="\n") as script:
+                script.write("# A word of a comment is no claim, also where its sentence ends: settle.\n")
+            for stem in ("gallery-depth", "gallery-missing", "unknown-depth", "settle",
                          "gallery-small-fill-smooth", "gallery-small-fill-fast-diff",
                          "gallery-small-fill-dither-diff", "gallery-small-fill-grain-diff"):
                 (images / f"{stem}.gif").touch()
@@ -254,6 +256,7 @@ class DocImageFailureTest(unittest.TestCase):
             self.assertNotIn("orphan render/gallery-small-fill-", done.stdout)
             self.assertIn("orphan render/gallery-missing.gif", done.stdout)
             self.assertIn("orphan render/unknown-depth.gif", done.stdout)
+            self.assertIn("orphan render/settle.gif", done.stdout)
 
     def test_scratch_bake_packs_the_replacement_and_renders_its_object(self):
         with tempfile.TemporaryDirectory() as directory:

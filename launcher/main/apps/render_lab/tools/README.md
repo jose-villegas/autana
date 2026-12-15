@@ -342,26 +342,13 @@ measure the default settle hold plus `RENDER_SETTLE_RUNS` frames.
 
 The settle preset pauses its camera and samples the same pose throughout.
 Its `render.partial_redraw` setting enables kept rows even in the perf suite.
-Both columns capture frame 38, with settle disabled in the Live column.
+Both columns capture the same frame, with settle disabled in the Live column.
 
 ![Live and settled Sponza and textured planes, with amplified difference](../../../../../docs/images/render/settle.png)
 
 ![Silhouette, arch and texture detail before and after settling](../../../../../docs/images/render/settle.crops.png)
 
-```sh
-launcher/main/apps/render_lab/tools/render_lab_render_host.sh --build-only -o /tmp/settle
-/tmp/settle/render_lab_render --quarter 1 --no-hud --scene stress-settle --frames 38 \
-    --live-tune render.settle_frame_us=0 -o /tmp/settle/live.ppm
-/tmp/settle/render_lab_render --quarter 1 --no-hud --scene stress-settle --frames 38 -o /tmp/settle/settled.ppm
-/tmp/settle/render_lab_render --quarter 1 --no-hud --scene sponza-fitted-full --console '0:pose 0' \
-    --tune render.partial_redraw=1 --tune render.settle_frame_us=0 --frames 38 -o /tmp/settle/sponza-live.ppm
-/tmp/settle/render_lab_render --quarter 1 --no-hud --scene sponza-fitted-full --console '0:pose 0' \
-    --tune render.partial_redraw=1 --tune render.settle_frame_us=1 --frames 38 -o /tmp/settle/sponza-settled.ppm
-python launcher/tools/render/render_compare.py --out docs/images/render/settle.png \
-    --row 'Held Sponza view' /tmp/settle/sponza-live.ppm /tmp/settle/sponza-settled.ppm \
-    --row 'Held textured wall' /tmp/settle/live.ppm /tmp/settle/settled.ppm \
-    --label-a Live --label-b Settled --crops 2
-```
+`settle_images` in [doc_images.sh](doc_images.sh) makes both.
 
 Static copies retain the pack's mesh and its scene-owned PSRAM arrays.
 Dynamic copies also use PSRAM and the same packed-int16 transform loop;
