@@ -1262,6 +1262,53 @@ test_a_changed_ui_repaints_only_its_ink(void) {
     assert_a_changed_ui_repaints_only_its_ink(true);
 }
 
+/* A list of rows over UI_BACKGROUND in the framebuffer, the first row's
+ * check flipping: what a settings screen does when one value changes. */
+#define LIST_ROWS 8
+
+static recti_t list_flipped_row;
+
+static void
+list_frame(bool first_on) {
+    const input_t idle = {0};
+    ui_begin(&idle);
+    ui_screen();
+    for (int i = 0; i < LIST_ROWS; i++) {
+        const recti_t row = ui_next();
+        bool on = i == 0 ? first_on : true;
+        (void)ui_toggle(row, "Row", &on);
+        if (i == 0) {
+            list_flipped_row = row;
+        }
+    }
+    (void)ui_end(UI_BACKGROUND);
+}
+
+/* One changed row of a window over a background goes again over its own
+ * place only: it leaves what a whole repaint leaves, and marks nothing a
+ * strip below it. */
+static void
+test_a_changed_row_repaints_only_its_own_place(void) {
+    face_fixture();
+    gfx_color_t* changed = face_frame;
+    list_frame(true);
+    gfx_present();
+    for (int step = 1; step <= LIST_ROWS; step++) {
+        const bool on = step % 2 == 0;
+        list_frame(on);
+        const int below = recti_bottom(list_flipped_row) + GFX_DIRTY_STRIP_HEIGHT;
+        TEST_ASSERT_FALSE_MESSAGE(gfx_region_dirty(0, below, GFX_WIDTH, GFX_HEIGHT - below),
+                                  "a changed row marks only its own place");
+        memcpy(changed, gfx_framebuffer(), GFX_FRAMEBUFFER_BYTES);
+        ui_invalidate();
+        list_frame(on);
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(gfx_framebuffer(), changed, GFX_FRAMEBUFFER_BYTES,
+                                         "a changed row leaves what a whole repaint leaves");
+        gfx_present();
+    }
+    face_fixture_end();
+}
+
 /* Places that touch along an edge share no pixel and stay; one more than
  * the list holds, or one sharing a pixel, overflows it; an empty one is no
  * place. */
@@ -2104,6 +2151,7 @@ run_ui_widgets_suite(void) {
     RUN_TEST(test_fresh_places_past_the_max_replay_as_a_whole_repaint);
     RUN_TEST(test_fresh_places_sharing_a_row_replay_as_a_whole_repaint);
     RUN_TEST(test_a_changed_ui_repaints_only_its_ink);
+    RUN_TEST(test_a_changed_row_repaints_only_its_own_place);
     RUN_TEST(test_the_fresh_list_keeps_disjoint_places_only);
     RUN_TEST(test_closing_the_list_restores_the_pixels_under_it);
     RUN_TEST(test_ui_end_in_band_mode_is_replayed_over_each_band);
