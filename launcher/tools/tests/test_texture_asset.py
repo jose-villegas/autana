@@ -287,6 +287,23 @@ class TexturedEntriesTests(unittest.TestCase):
         self.assertEqual(decoded.materials.tolist(), [[0, luvs.NONE]])
         self.assertEqual(list(decoded.codes), [1, luvs.PLAIN])
 
+    def back_layer_codes(self, gap):
+        """The codes of fake_scene()'s quad with an untextured layer facing away laid on it and its own source `gap`
+        behind."""
+        mesh, source = fake_scene()
+        own = source.p - [0.0, 0.0, gap]
+        source.p = np.concatenate([own, source.p])
+        source.tri_v = np.concatenate([source.tri_v, source.tri_v[:, ::-1] + 4])
+        source.tri_m = np.array([0, 0, 1, 1])
+        source.uv, source.tri_t = np.tile(source.uv, (2, 1)), source.tri_v
+        return list(luvs.decode(luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2]).codes)
+
+    def test_a_nearer_layer_facing_away_does_not_take_a_triangles_material(self):
+        self.assertEqual(self.back_layer_codes(gap=0.05), [1, 1])
+
+    def test_a_layer_further_than_the_agreement_angle_tilts_the_triangle_is_not_its_source(self):
+        self.assertEqual(self.back_layer_codes(gap=0.5), [luvs.PLAIN, luvs.PLAIN])
+
     def test_triangle_off_chart_0s_plane_takes_chart_1(self):
         mesh, source = fake_scene()
         # The second triangle folded up out of the first's plane, in the baked mesh and the source alike, so both

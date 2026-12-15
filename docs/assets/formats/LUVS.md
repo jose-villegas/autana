@@ -41,6 +41,7 @@ title Header, 36 bytes at 0, one cell a byte
 | Vertices | 4 | u32, the mesh's |
 | Clusters | 8 | u32, the mesh's |
 | Triangles | 12 | u32, the mesh's |
+| Source | A triangle lies on its nearest source triangle's material. When that one faces another way (a thin wall's other skin), it takes the nearest facing its way, within the distance a triangle of its area departs from its plane at the agreement angle |
 | UV count | 16 | u32, the vertices' and the chart 1 UVs after them |
 | UVs | `uvs_off` | `uv_count` × {i16 u, v}, 1/16 texel of level 0, whole texture sides dropped |
 | Shifts | `shifts_off` | `cluster_count` × i32: a vertex's chart 1 UV is UV `vertex + shift` |

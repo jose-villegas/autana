@@ -13,7 +13,7 @@ import fnmatch
 import numpy as np
 
 from build.c_header import read_define
-from r3d.geometry import face_normals, nearest_triangles, triangle_search
+from r3d.geometry import closest_point_on_triangles, face_normals, nearest_triangles, triangle_search
 from r3d.texture import luvs_layout, texture_asset
 from r3d.texture.luvs_layout import (CHARTS, HEADER, MATERIALS_MAX, NAME_SUFFIX, NONE, OWNER, PAIR, TEXTURE_SUFFIX,
                                      TRIANGLES_PER_BYTE, VERSION, name_for_mesh, texture_name)
@@ -27,6 +27,7 @@ SHIFT = np.dtype(luvs_layout.SHIFT.format)
 # A baked triangle takes its nearest source triangle's material, and draws textured on a chart, when their normals
 # agree within this.
 NORMAL_DEGREES = 10.0
+NO_SOURCE = -1
 
 
 @dataclasses.dataclass
@@ -71,14 +72,39 @@ def material_search(source):
     return triangle_search(points[tris]), normals
 
 
+def facing_sources(centres, normals, areas, triangles, source_normal, agree):
+    """Per baked triangle, the nearest source triangle to its centre facing its way, or NO_SOURCE: no further than a
+    triangle of its area departs from its plane when tilted by NORMAL_DEGREES."""
+    near, best = np.full(len(centres), NO_SOURCE), np.sqrt(areas) * np.tan(np.radians(NORMAL_DEGREES))
+    for tree, owner, radius in triangles.groups:
+        balls = tree.query_ball_point(centres, best + radius.max(), return_sorted=False)
+        query = np.repeat(np.arange(len(centres)), [len(ball) for ball in balls])
+        found = np.concatenate([[], *balls]).astype(int)
+        keep = np.linalg.norm(centres[query] - tree.data[found], axis=1) - radius[found] <= best[query]
+        keep &= np.einsum("ij,ij->i", source_normal[owner[found]], normals[query]) >= agree
+        query, found = query[keep], owner[found[keep]]
+        _, distance = closest_point_on_triangles(centres[query], *triangles.corners[found].transpose(1, 0, 2))
+        order = np.lexsort((found, distance, query))
+        order = order[np.unique(query[order], return_index=True)[1]]
+        order = order[distance[order] <= best[query[order]]]
+        near[query[order]], best[query[order]] = found[order], distance[order]
+    return near
+
+
 def nearest_materials(points, tris, source, search=None):
-    """Nearest source triangle, its material, normal agreement, baked area and face normals for every baked triangle."""
+    """Nearest source triangle, its material, normal agreement, baked area and face normals for every baked triangle.
+    A triangle whose nearest source faces another way (a thin wall's other skin) takes the nearest one facing its way
+    within facing_sources()'s reach."""
     points, tris = np.asarray(points, dtype=np.float64), np.asarray(tris)
     triangles, source_normal = material_search(source) if search is None else search
     near, _bary, _distance = nearest_triangles(points[tris].mean(axis=1), triangles)
     baked_normal, area = face_normals(points, tris)
     agree = np.cos(np.radians(NORMAL_DEGREES))
     facing = (baked_normal * source_normal[near]).sum(axis=1) >= agree
+    away = np.flatnonzero(~facing & (area > 0))
+    found = facing_sources(points[tris[away]].mean(axis=1), baked_normal[away], area[away], triangles, source_normal, agree)
+    away, found = away[found != NO_SOURCE], found[found != NO_SOURCE]
+    near[away], facing[away] = found, True
     return near, np.asarray(source.tri_m)[near], facing, area, baked_normal, source_normal, agree
 
 
