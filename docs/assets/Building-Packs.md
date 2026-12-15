@@ -40,6 +40,10 @@ name would be a shared asset, a pack of its own the others depend on; that
 loader is not built, so `build_pack.py` refuses such a tree and names the
 entry.
 
+`build_pack.py` exits 3 when it refuses a file: a setting it does not know, as
+in a file written for another version, a value out of range, or broken TOML. Any
+other failure, such as a bake that is not available, exits another status.
+
 ## Tools
 
 | Tool | Does |
