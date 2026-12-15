@@ -1,0 +1,16 @@
+# A director playing a track-form timeline over a camera and a prop: a scene
+# whose pack holds a track-form clip. The prop draws the butterfly demo's body.
+[[objects]]
+name = "camera"
+position = [0.0, 1.0, 10.0]
+[objects.camera]
+half_fov_short_tan = 0.5
+near_z = 0.5
+[objects.director]
+timeline = "path"
+bind = { prop = "prop", camera = "camera" }
+
+[[objects]]
+name = "prop"
+[objects.mesh_renderer]
+mesh = "../../../demo/butterfly/butterfly_body.import.toml"

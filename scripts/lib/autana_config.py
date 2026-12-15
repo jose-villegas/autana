@@ -56,11 +56,13 @@ def project_dir():
 
 
 def help_text():
-    lines = [f"{CONFIG_NAME} in the project folder holds per-checkout settings; "
-             "gitignored, optional.", ""]
-    for key, (kind, meaning) in KEYS.items():
-        lines.append(f"  {key:<11} {kind.__name__:<5} {meaning}")
-    return "\n".join(lines)
+    # Imported here: the build scripts read settings and never print help.
+    import help_layout
+    intro = (f"{CONFIG_NAME} in the project folder holds per-checkout settings; "
+             "gitignored, optional.")
+    width = max(len(key) for key in KEYS)
+    return "\n".join([*help_layout.wrap(intro, "", ""), "", *help_layout.section("settings", [
+        (f"{key:<{width}}  {kind.__name__}", meaning) for key, (kind, meaning) in KEYS.items()])])
 
 
 def string(text, at, fail):

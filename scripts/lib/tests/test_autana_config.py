@@ -68,7 +68,7 @@ class Reading(ConfigTest):
             self.assertTrue(key.rpartition(".")[2] in text, f"{key} is not in {DOCUMENT.name}")
 
     def test_help_lists_every_key_with_its_meaning(self):
-        text = autana_config.help_text()
+        text = " ".join(autana_config.help_text().split())
         for key, (_, meaning) in autana_config.KEYS.items():
             self.assertIn(key, text)
             self.assertIn(meaning, text)
