@@ -27,12 +27,12 @@ changed entry marks its old and new rect.
 
 ```mermaid
 flowchart LR
-    BUILD["ui_end(background)"] --> SAME{"a window's commands<br/>differ, or one gone?"}
-    SAME -->|no| DIRT["repaint the windows<br/>only where the frame<br/>is already dirty"]
-    SAME -->|yes| KEPT{"a last frame<br/>kept to compare?"}
-    KEPT -->|yes| DIFF["entries against last frame's:<br/>changed ones mark<br/>old rect and new"]
-    DIFF --> AREA["each window there: background,<br/>then commands, in painting order"]
-    KEPT -->|"no, or ui_invalidate()"| WINDOW["repaint each changed window<br/>and any above it that overlaps"]
+    BUILD["ui_end(background)"] --> KEPT{"own last frame kept,<br/>not invalidated?"}
+    KEPT -->|no| WINDOW["repaint each changed window,<br/>or every one after<br/>ui_invalidate(), and any<br/>above it that overlaps"]
+    KEPT -->|yes| SAME{"the same<br/>frame?"}
+    SAME -->|no| DIFF["changed entries mark<br/>old rect and new"]
+    SAME -->|yes| DIRT["repaint the marks and<br/>what is already dirty:<br/>each window's background,<br/>then its commands"]
+    DIFF --> DIRT
 ```
 
 A monospace text that changed only characters marks just those glyphs. In

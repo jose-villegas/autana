@@ -569,13 +569,19 @@ take_vanished_canvases(mu_Rect* out) {
             present[slot] = true;
         }
     }
+    /* A window that comes back paints anew, though it says what it last said. */
+    for (int slot = 0; slot < MU_CONTAINERPOOL_SIZE; slot++) {
+        if (!present[slot]) {
+            ui_canvas_hash[slot] = 0;
+        }
+    }
     return ui_canvas_marks_take_vanished(&ui_canvas_marks, present, out, MU_CONTAINERPOOL_SIZE);
 }
 
 /* Clearing a vanished rect marks it dirty, so whatever overlaps it repaints
  * in mark_changed_canvases(). With no background to clear to, the app
  * underneath is asked for a full redraw instead. */
-static int
+static void
 clear_vanished_canvases(uint32_t background_rgb) {
     mu_Rect vanished[MU_CONTAINERPOOL_SIZE];
     const int n = take_vanished_canvases(vanished);
@@ -586,7 +592,6 @@ clear_vanished_canvases(uint32_t background_rgb) {
             gfx_request_full_redraw();
         }
     }
-    return n;
 }
 
 /* Clears the canvas's rect to the background, not the screen; in a replay,
@@ -691,7 +696,7 @@ any_translucent_face(int n) {
 
 /* Out of line like the helpers above: inlined, its frame and
  * repaint_changed_places()'s would ride under every paint. */
-static __attribute__((noinline)) bool framebuffer_ui_changes(int n, uint32_t background_rgb, bool vanished,
+static __attribute__((noinline)) bool framebuffer_ui_changes(int n, uint32_t background_rgb,
                                                              gfx_dirty_leaves_t* changed);
 
 bool
@@ -715,9 +720,9 @@ ui_end(uint32_t background_rgb) {
     const int n = ui_ctx.root_list.idx;
     bool repaint[MU_ROOTLIST_SIZE] = {false};
 
-    const bool vanished = clear_vanished_canvases(background_rgb) > 0;
+    clear_vanished_canvases(background_rgb);
     bool drew;
-    if (background_rgb != UI_NO_BACKGROUND && framebuffer_ui_changes(n, background_rgb, vanished, &end_changed)) {
+    if (background_rgb != UI_NO_BACKGROUND && framebuffer_ui_changes(n, background_rgb, &end_changed)) {
         drew = repaint_changed_places(n, background_rgb, &end_changed);
     } else {
         if (background_rgb == UI_NO_BACKGROUND) {
@@ -1282,40 +1287,40 @@ bin_canvases(uint32_t background_rgb) {
     }
 }
 
-/* Whether any canvas's commands differ from its last paint. */
-static bool
-any_canvas_changed(int n) {
+/* The whole frame over its background, in painting order: each canvas's slot,
+ * place and commands. Two frames with the same key draw the same pixels. */
+static uint64_t
+hash_framebuffer_ui(int n, uint32_t background_rgb) {
+    uint64_t h = name_hash64_n(NAME_HASH64_OFFSET_BASIS, &background_rgb, sizeof background_rgb);
+    h = name_hash64_n(h, &ui_text_style, sizeof ui_text_style);
     for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
-        if (canvas_itself_changed(ui_ctx.root_list.items[i])) {
-            return true;
-        }
+        const mu_Container* cnt = ui_ctx.root_list.items[i];
+        const int slot = (int)(cnt - ui_ctx.containers);
+        const mu_Rect phys = canvas_physical_rect(cnt);
+        const uint64_t commands = hash_canvas(cnt);
+        h = name_hash64_n(h, &slot, sizeof slot);
+        h = name_hash64_n(h, &phys, sizeof phys);
+        h = name_hash64_n(h, &commands, sizeof commands);
     }
-    return false;
+    return h;
 }
 
 /* ui_end()'s frame over a background against the last it kept: true, with
  * the leaves whose pixels may differ in `changed`, when there is one to
- * compare against. With no canvas changed and none gone, the kept frame is
- * this one and nothing is binned. */
+ * compare against. A frame with the kept one's key is that frame, and
+ * nothing is binned. */
 static __attribute__((noinline)) bool
-framebuffer_ui_changes(int n, uint32_t background_rgb, bool vanished, gfx_dirty_leaves_t* changed) {
+framebuffer_ui_changes(int n, uint32_t background_rgb, gfx_dirty_leaves_t* changed) {
+    static uint64_t kept_key;
     *changed = (gfx_dirty_leaves_t){0};
-    if (ui_shown_owner == UI_SHOWN_FRAMEBUFFER && !ui_invalidated && !vanished && !any_canvas_changed(n)) {
+    const uint64_t key = hash_framebuffer_ui(n, background_rgb);
+    if (ui_shown_owner == UI_SHOWN_FRAMEBUFFER && !ui_invalidated && key == kept_key) {
         return true;
     }
+    kept_key = key;
     bin_canvases(background_rgb);
     const bool diffed = advance_shown(UI_SHOWN_FRAMEBUFFER, changed) && !ui_invalidated;
     ui_band_bin_count = 0;
-    if (diffed) {
-        /* Every canvas is drawn as described once the changed places are:
-         * a canvas changed nowhere visible repaints nowhere yet is current. */
-        for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
-            const int slot = (int)(ui_ctx.root_list.items[i] - ui_ctx.containers);
-            if (slot >= 0 && slot < MU_CONTAINERPOOL_SIZE) {
-                ui_canvas_hash[slot] = hash_canvas(ui_ctx.root_list.items[i]);
-            }
-        }
-    }
     return diffed;
 }
 
