@@ -650,8 +650,9 @@ send_one_row(int row, int* queued) {
 
 /* An expanded frame's box: the half picture doubled into it and the overlay
  * replayed over it, packed and sent as one window. Same return contract as
- * send_fb_rows(). */
-static bool
+ * send_fb_rows(). Not inlined, so its expand's frames stay off
+ * run_present_expanded()'s. */
+static __attribute__((noinline)) bool
 send_expanded_box(recti_t box) {
     box = recti_from_edges(mathi_even_floor(box.x), mathi_even_floor(box.y), mathi_even_ceil(recti_right(box)),
                            mathi_even_ceil(recti_bottom(box)));
@@ -710,16 +711,12 @@ run_present_strips(bool (*send_rows)(int y0, int y1)) {
 static dirty_send_t expanded_sends[DIRTY_SENDS_PER_ROW_MAX];
 
 /* An expanded frame sends each dirty row's boxes (dirty_row_sends()), not
- * the whole strip; the cell overlays border whole strips, so with one on it
- * sends as compact pictures do. */
+ * the whole strip. With a cell overlay on, run_present_normal() sends whole
+ * strips instead, as compact pictures do: the overlays border whole strips. */
 static __attribute__((noinline)) void
 run_present_expanded(void) {
     int queued = 0;
 #if CONFIG_LAUNCHER_DEVELOPMENT
-    if (overlay_any_on()) {
-        run_present_strips(send_picture_rows);
-        return;
-    }
     overlay_take_off_last_borders(send_picture_rows, &queued);
 #endif
     for (int row = 0; row < STRIP_COUNT; row++) {
@@ -770,6 +767,12 @@ run_present_normal(void) {
     panel_clock_apply();
     present_send_failed = false;
     if (gfx_frame_expanded()) {
+#if CONFIG_LAUNCHER_DEVELOPMENT
+        if (overlay_any_on()) {
+            run_present_strips(send_picture_rows);
+            return;
+        }
+#endif
         run_present_expanded();
         return;
     }

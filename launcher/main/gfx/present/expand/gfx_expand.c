@@ -168,8 +168,9 @@ expand_nearest_box(recti_t box, gfx_color_t* destination) {
 /* Rows [box.y, bottom) at the panel's pitch in `destination`, the box's
  * pixels set and the overlay replayed inside it (whole rows: the screen). A
  * blended box doubles whole rows, its vector step being a half row, so two
- * boxes in one row blend it twice. */
-static void
+ * boxes in one row blend it twice. Inlined into both callers: one frame
+ * fewer under the overlay replay, the deepest chain a present has. */
+static inline __attribute__((always_inline)) void
 expand_rows_in(recti_t box, gfx_color_t* destination) {
     const int y0 = box.y;
     const int y1 = recti_bottom(box);
