@@ -15,6 +15,7 @@ A transform orbits a target, with direct steering, a decaying fling and a critic
 | `orbit_motion_init` | At home, still, with default half-lives; clamps home to limits |
 | `orbit_motion_update` | Advances by seconds; held steering cancels a reset |
 | `orbit_motion_pose` | Transform with +z facing the target and +x level |
+| `orbit_motion_state_from` | The state whose pose stands at a given eye: the inverse of `orbit_motion_pose` |
 | `orbit_motion_fit_distance` | Distance that fits a sphere in the lens with padding around each half-axis |
 
 | Constant | Purpose |
@@ -43,7 +44,8 @@ The pose's +z faces the target; the speed strip tracks both turns.
 ![3D orbit with pose axes, a fading trail and pitch-limit circles through held steering, fling and reset to home; signed yaw and pitch speeds below](../images/kinematics/orbit-fling.gif)
 
 After release, speed halves every $`h`$ seconds (`ORBIT_MOTION_FLING_HALF_LIFE_S`),
-each angle stepped by `follow_coast` ([Follow](Follow.md#coast)).
+each angle stepped by `follow_coast` ([Follow](Follow.md#coast)). A speed below
+`ORBIT_MOTION_COAST_REST` stops dead, so a fling ends on a pose that holds still.
 
 Zoom stores $`\ell=\ln d`$. A zoom turn $`z`$ adds to $`\ell`$, so
 $`d_{\mathrm{new}}/d_{\mathrm{old}}=e^z`$ at any starting distance.

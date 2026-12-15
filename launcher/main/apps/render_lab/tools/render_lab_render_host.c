@@ -1,7 +1,6 @@
 /* The host harness enters the registered screen with synthetic time and
  * input. Hardware-facing entry code links here because it needs no board
- * access. shell_home_edge returns the bottom edge because synthetic input has
- * no home gesture. */
+ * access. */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -363,12 +362,6 @@ options(int argc, char** argv) {
            && (small_fill == NULL || small_fill_from_name(small_fill))
            && (scale == NULL || render_host_set_tunable("render_lab.scale", atoi(scale)))
            && tune_options(argc, argv, "--tune");
-}
-
-/* No finger touches a host render, so no touch ever lands near this edge. */
-gesture_edge_t
-shell_home_edge(void) {
-    return GESTURE_EDGE_BOTTOM;
 }
 
 static bool

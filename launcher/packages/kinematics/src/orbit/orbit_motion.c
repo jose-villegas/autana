@@ -72,6 +72,15 @@ spring_home(orbit_motion_t* orbit, float dt) {
     }
 }
 
+/* follow_coast(), stopped dead below ORBIT_MOTION_COAST_REST. */
+static void
+coast(float* x, float* v, float dt, float half_life) {
+    follow_coast(x, v, dt, half_life);
+    if (fabsf(*v) < ORBIT_MOTION_COAST_REST) {
+        *v = 0.0F;
+    }
+}
+
 /* Keeps yaw in one turn and stops whatever runs into a limit. */
 static void
 hold_to_limits(orbit_motion_t* orbit) {
@@ -96,9 +105,9 @@ orbit_motion_update(orbit_motion_t* orbit, const orbit_motion_input_t* input, fl
         if (orbit->resetting) {
             spring_home(orbit, dt_s);
         } else {
-            follow_coast(&orbit->at.yaw, &orbit->velocity.yaw, dt_s, orbit->fling_half_life_s);
-            follow_coast(&orbit->at.pitch, &orbit->velocity.pitch, dt_s, orbit->fling_half_life_s);
-            follow_coast(&orbit->at.log_dist, &orbit->velocity.log_dist, dt_s, orbit->fling_half_life_s);
+            coast(&orbit->at.yaw, &orbit->velocity.yaw, dt_s, orbit->fling_half_life_s);
+            coast(&orbit->at.pitch, &orbit->velocity.pitch, dt_s, orbit->fling_half_life_s);
+            coast(&orbit->at.log_dist, &orbit->velocity.log_dist, dt_s, orbit->fling_half_life_s);
         }
     }
     hold_to_limits(orbit);
@@ -116,6 +125,15 @@ orbit_motion_pose(const orbit_motion_t* orbit) {
     transformf_rotate_around(&pose, orbit->target, quatf_rotate(pose.rotation, vec3f_unit_x()), orbit->at.pitch);
     transformf_rotate_around(&pose, orbit->target, up, orbit->at.yaw);
     return pose;
+}
+
+/* The pose stands at target + d (sin yaw cos pitch, sin pitch, cos yaw cos pitch). */
+orbit_motion_state_t
+orbit_motion_state_from(vec3f_t target, vec3f_t eye) {
+    const vec3f_t offset = vec3f_sub(eye, target);
+    const float distance = vec3f_length(offset);
+    return (orbit_motion_state_t){atan2f(offset.x, offset.z), asinf(mathf_clamp(offset.y / distance, -1.0F, 1.0F)),
+                                  logf(distance)};
 }
 
 /* A sphere of radius r at distance d spans the cone of half-angle asin(r/d),
