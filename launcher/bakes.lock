@@ -12,10 +12,10 @@ host = "Linux x86_64"
 [[bake]]
 output = "bistro.street_fitted_full.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
-key = "2f7e30b9560f7041266da7498f93a420e177258522148b13fa1852794d77ab63"
-sha256 = "cb244d27010ad4be13aa450bd72697713de6bd49d5a7db8be98e41ce3900682d"
+key = "a4a26bc1ce48b4bc3ea12a4e517eaaed2c97829664f54e0aa3263b8e7f4ab105"
+sha256 = "51528ef124e7113e6ea7b94be250a259c131962186b81a3abedad0a72e18252d"
 size = 2035810
-run = 49095237762
+run = 49624939430
 host = "Linux x86_64"
 
 [[bake]]
@@ -27,6 +27,15 @@ size = 1906162
 run = 49092793291
 host = "Linux x86_64"
 gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
+
+[[bake]]
+output = "bistro.street_fitted_full.levels.bundle"
+source = "launcher/demo/bistro/bistro.scene.toml"
+key = "2f7e30b9560f7041266da7498f93a420e177258522148b13fa1852794d77ab63"
+sha256 = "cb244d27010ad4be13aa450bd72697713de6bd49d5a7db8be98e41ce3900682d"
+size = 2035810
+run = 49095237762
+host = "Linux x86_64"
 
 [[bake]]
 output = "bistro.street_fitted_full.reference.tar.xz"
@@ -122,10 +131,10 @@ host = "Linux x86_64"
 [[bake]]
 output = "sponza.atrium_fitted_full.bundle"
 source = "launcher/demo/sponza/sponza.scene.toml"
-key = "2ce663a6e19c36e57d2e885715d2f2604763a7309fac2024f8b88a5a06dfe8be"
-sha256 = "8833dade6a9f10f5a29ffa8e8463eff6afcd1a23347a7bdc9222a5b19023a975"
+key = "131209010eb4fa74fdc7820341687b79a5e4a552abb677c65b3a401d6aac76c5"
+sha256 = "c8b1d2ca131424a7600fd62136439c50c18613c3822dc8667f7e968263811c7f"
 size = 1006404
-run = 49095237762
+run = 49624939430
 host = "Linux x86_64"
 
 [[bake]]
@@ -137,6 +146,15 @@ size = 643972
 run = 49092793291
 host = "Linux x86_64"
 gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
+
+[[bake]]
+output = "sponza.atrium_fitted_full.levels.bundle"
+source = "launcher/demo/sponza/sponza.scene.toml"
+key = "2ce663a6e19c36e57d2e885715d2f2604763a7309fac2024f8b88a5a06dfe8be"
+sha256 = "8833dade6a9f10f5a29ffa8e8463eff6afcd1a23347a7bdc9222a5b19023a975"
+size = 1006404
+run = 49095237762
+host = "Linux x86_64"
 
 [[bake]]
 output = "sponza.atrium_fitted_full.reference.tar.xz"
