@@ -54,6 +54,10 @@ writes the packs it reads. An unversioned format (LMSH) is not covered.
 the tools read when they run, which run from it unpacked anywhere, with no
 git (r3d/tool_export.py); an application carries it to build packs for its
 own reader's formats.
+It exits 3 when a file it was given, or one that file names, is refused: a
+setting it does not know, a value out of range, broken TOML. Anything else
+that fails, a wrong argument or a bake that is not available among them, exits
+another status, so a caller can tell them apart without reading the message.
 --pack-of prints the pack that holds entry ID. Run from the repository
 root; standard library only, and no mesh or sound is baked. Packs are build
 products, never committed.
@@ -104,6 +108,23 @@ FETCHED = (mesh_bundle.SUFFIX, SOUND)
 FOLDER_PACK = ".pack.toml"
 PACK_DEVELOPMENT, PACK_RENDER = "development", "render"
 PACK_SUFFIX = ".apak"
+# The exit status for a refused input file, and what its readers raise.
+REFUSED_STATUS = 3
+REFUSED = (SettingsError, PackError, tracks_asset.TracksError, scene_asset.SceneError, image_asset.ImageError,
+           icons_asset.IconsError, sound_asset.SoundError, tomllib.TOMLDecodeError)
+
+
+class ArgumentError(SettingsError):
+    """The command names something that is not there."""
+
+
+def naming(load, path):
+    """load(path), with a refusal saying what was being read: `path`, or a file it names."""
+    try:
+        return load(path)
+    except (SettingsError, tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        said = str(error)
+        raise SettingsError(said if str(path) in said else f"while reading {path}: {said}") from error
 
 
 def input_files(paths):
@@ -126,10 +147,12 @@ def input_files(paths):
                     if not demo.is_dir():
                         raise SettingsError(f"{manifest}: no demo folder for {name!r}")
                     pending.append(demo)
+        elif not path.exists():
+            raise ArgumentError(f"{path}: no such file or folder")
         elif path.name.endswith((*ROOTS, FOLDER_PACK)):
             found.add(path)
         else:
-            raise SettingsError(f"{path}: not an .import.toml, a .scene.toml, an .anim.toml, an .image.toml, "
+            raise ArgumentError(f"{path}: not an .import.toml, a .scene.toml, an .anim.toml, an .image.toml, "
                                 "an .icons.toml, a .curve.toml, a .sound.toml, a .pack.toml or a folder")
     return sorted(found)
 
@@ -202,14 +225,14 @@ def pack_jobs(paths, development=True):
     roots, placed, jobs = {}, set(), {}
     for path in files:
         if path.name.endswith(SCENE):
-            scene = load_scene(path)
+            scene = naming(load_scene, path)
             placed.update(item.settings.path for item in scene.renderers)
             roots[path] = scene_entries(path, scene)
             jobs.update((item.asset_path.resolve(), (item, scene, path)) for item in scene.renderers)
             placed.update(source.resolve() for source in roots[path].values() if source.name.endswith(CLIP))
     for path in files:
         if path.name.endswith(IMPORT) and path.resolve() not in placed:
-            settings = load_import_settings(path)
+            settings = naming(load_import_settings, path)
             imports = albedo_jobs(settings)
             roots[path] = {item.asset_name: item.asset_path for item in imports}
             jobs.update((item.asset_path.resolve(), (item, None, path)) for item in imports)
@@ -283,7 +306,7 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
         mesh, _, file = item.partition("=")
         holder = next((entries for entries in packs.values() if mesh in entries), None)
         if holder is None or not holder[mesh].name.endswith((mesh_bundle.SUFFIX,)):
-            raise SettingsError(f"--replace {mesh}: no such mesh")
+            raise ArgumentError(f"--replace {mesh}: no such mesh")
         replaced[mesh] = pathlib.Path(file)
     locked = locked_jobs(jobs)
     owner = {source.resolve(): name for name, entries in packs.items() for source in entries.values()}
@@ -324,7 +347,7 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
         entries.update((mesh, file) for mesh, file in replaced.items() if mesh in entries)
     missing = [str(source) for sources in packs.values() for source in sources.values() if not source.is_file()]
     if missing:
-        raise SettingsError("no baked mesh at " + ", ".join(missing) + "; run mesh_import.py first")
+        raise bake.BakeMissing("no baked mesh at " + ", ".join(missing) + "; run mesh_import.py first")
     result = {}
     for name, sources in sorted(packs.items()):
         texture_packs = {found.start.tree.resolve(): fetched[found.tree.resolve()].read_bytes()
@@ -623,14 +646,12 @@ def main(argv=None):
             pathlib.Path(args.skip_unlocked).write_text("".join(f"{name}\n" for name in unlocked), newline="\n")
         for name in write_packs(pathlib.Path(args.out), packs, pathlib.Path(args.image) if args.image else None):
             print(f"wrote {name}{PACK_SUFFIX} ({len(packs[name])} bytes): " + ", ".join(sorted(parse_pack(packs[name]))))
-    except (SettingsError, PackError, tracks_asset.TracksError, scene_asset.SceneError,
-            image_asset.ImageError, icons_asset.IconsError, sound_asset.SoundError) as error:
+    except ArgumentError as error:
         parser.error(str(error))
-    except Exception as error:
-        from bake import bake
-
-        if not isinstance(error, bake.BakeMissing):
-            raise
+    except REFUSED as error:
+        print(f"build_pack.py: {error}", file=sys.stderr)
+        return REFUSED_STATUS
+    except bake.BakeMissing as error:
         print(f"build_pack.py: {error}", file=sys.stderr)
         return 2
     return 0
