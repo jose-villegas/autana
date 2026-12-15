@@ -453,7 +453,9 @@ Byte comparisons use frame generation off and a fixed or declared size.
 
 A scene script's renderer (`render_scene.sh`) has no wall clock: its
 `timing_now_us()` is the frame's elapsed time, so the same command draws the
-same pixels on every run and machine. A program linking `render_host` itself
+same pixels on every run and machine. Drawing then costs no time, so frame
+generation, dynamic resolution and settling choose differently from the board.
+A program linking `render_host` itself
 reads the real clock unless it defines `TIMING_SIMULATED`.
 
 `stream_render.sh --stream FILE --check -o out.bmp` redraws a frame recording

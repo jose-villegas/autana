@@ -73,6 +73,18 @@ class EngineDocImageFailureTest(unittest.TestCase):
         self.assertRegex(result.stdout, r"failed sh -c .*broken_check")
         self.assertIn("broken_check", result.stderr)
 
+    def test_a_failed_renders_picture_is_not_converted_by_the_next_step(self):
+        result = self.run_failure(
+            'mkdir -p "$WORK" "$OUT"\n'
+            'attempt sh -c "echo bad > $WORK/still.bmp; exit 1"\n'
+            'attempt cp "$WORK/still.bmp" "$OUT/still.png"\n'
+            'attempt sh -c "echo made: $(ls "$OUT")"\n'
+            'finish_steps 0\n'
+        )
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertNotIn("made: still.png", result.stdout)
+        self.assertRegex(result.stdout, r"failed sh -c [^\n]*\nfailed cp ")
+
     def test_without_a_failed_step_the_comparison_is_the_exit(self):
         self.assertEqual(self.run_failure('mkdir -p "$WORK" "$OUT"\nattempt true\nfinish_steps 1\n').returncode, 1)
 

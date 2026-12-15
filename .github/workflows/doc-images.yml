@@ -149,7 +149,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/rendered-docs"
           cp -a launcher/tools/results/doc_images/out/cpu "$RUNNER_TEMP/rendered-docs/cpu"
-          cp "$RUNNER_TEMP/changed.txt" "$RUNNER_TEMP/rendered-docs/changed.txt"
+          cp "$RUNNER_TEMP/changed.txt" "$RUNNER_TEMP/failed.txt" "$RUNNER_TEMP/rendered-docs/"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         id: package
         with:
@@ -253,6 +253,8 @@ jobs:
           code=$?
           set -e
           if [ "$code" -eq 3 ]; then
+            # With a failed step the rest matching main does not say the failed images do.
+            [ "${{ needs.refresh.result }}" = success ] || exit 0
             python scripts/ci/refresh_pr.py close \
               "Every rendered image and generated table already matches main; nothing left to refresh."
             exit 0
@@ -265,6 +267,12 @@ jobs:
             echo "| Image or table | Change |"
             echo "|---|---|"
             sed -e 's/^changed \([^:]*\): \(.*\)$/| `\1` | \2 |/' "$RUNNER_TEMP/changed.txt" | sed 's/^changed \(.*\)$/| `\1` | regenerated table |/'
+            if [ -s "$RUNNER_TEMP/rendered-docs/failed.txt" ]; then
+              echo
+              echo "Some steps failed, so their images are not refreshed here:"
+              echo
+              sed 's/^/    /' "$RUNNER_TEMP/rendered-docs/failed.txt"
+            fi
           } > "$RUNNER_TEMP/body.md"
 
           python scripts/ci/refresh_pr.py sync 'docs: refresh rendered images' "$RUNNER_TEMP/body.md"

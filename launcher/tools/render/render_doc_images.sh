@@ -109,7 +109,8 @@ FAILED_STEPS=$WORK/failed-steps.txt
 
 # A step that makes images: its failure is recorded and the script goes on.
 # What a failed step wrote is dropped, since a check after the write may be
-# what failed; one that exits SOME_FAILED has kept only its good images.
+# what failed, and its work files with it, so a step that converts them fails
+# too. One that exits SOME_FAILED has kept only its good images.
 attempt() {
     : > "$WORK/step-started"
     attempt_code=0
@@ -117,7 +118,8 @@ attempt() {
     [ "$attempt_code" != 0 ] || return 0
     echo "failed $*" >> "$FAILED_STEPS"
     [ "$attempt_code" = "$SOME_FAILED" ] ||
-        find "$OUT" -type f -newer "$WORK/step-started" -exec rm -f {} +
+        find "$OUT" "$WORK" -type f -newer "$WORK/step-started" ! -name '*.log' ! -path "$FAILED_STEPS" \
+            -exec rm -f {} +
 }
 
 # A command run with its output sent to a log leaves its error and run's
