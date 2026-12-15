@@ -174,7 +174,7 @@ class LatticeTests(unittest.TestCase):
             if not report['accepted']:
                 rest = mesh_import.selection.rest_geometry(job, None, isolated, plan, carve=False,
                                                            recorder=mesh_import.NULL_RECORDER)
-                self.assertEqual(rest.shown[-1].sum(), report['geometry_drawn'])
+                self.assertEqual(rest.shown[-1].sum(), report['held_triangles'])
 
 
 
@@ -493,6 +493,7 @@ class ThinUnitTests(unittest.TestCase):
                 patch.object(mesh_import, 'load_source', return_value=source), \
                 patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
                 patch.object(emit, 'make_shape', side_effect=make), \
+                patch('r3d.cards.fidelity.score_groups', return_value=(0., {0: (len(railing_rows), 1., 0.)})), \
                 patch.object(mesh_import.selection, 'thin', wraps=mesh_import.selection.thin) as thin, \
                 patch.object(mesh_import, 'simplify', side_effect=InterruptedError), self.assertRaises(InterruptedError):
             mesh_import.bake_geometry(job, None)
@@ -720,7 +721,7 @@ class ThinUnitTests(unittest.TestCase):
         self.assertIn(f"budget {budget} + {int(np.ceil(budget * RATE_STEP_SHARE))}", log.getvalue())
         self.assertIn("rate", plan.reports["leaf"])
 
-    def test_floor_rejection_returns_all_bars_and_masked_copies_to_unheld_geometry(self):
+    def test_rd_rejection_returns_all_bars_and_masked_copies_without_scored_floors(self):
         for kind in ('barred', 'material', 'fallback'):
             masked = kind != 'barred'
             settings, count = self.source_fixture(masked=masked, offsets=(0., 2 * BAR_COUNT * BAR_PITCH))
@@ -742,7 +743,8 @@ class ThinUnitTests(unittest.TestCase):
 
             with self.subTest(kind=kind), contextlib.redirect_stderr(io.StringIO()) as capture, \
                     patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
-                    patch.object(emit, 'make_shape', side_effect=fit):
+                    patch.object(emit, 'make_shape', side_effect=fit), \
+                    patch('r3d.cards.fidelity.score_groups', return_value=(0., {0: (count, 1., 0.)})):
                 cut = alpha_tested(source.textures)
                 plan = mesh_import.selection.select_source(job, None, source, cut, carve=False)
                 self.assertEqual(len(plan.accepted), 0)
@@ -755,6 +757,45 @@ class ThinUnitTests(unittest.TestCase):
                 self.assertFalse(rest.shown[-1].any())
                 if masked:
                     self.assertIn(f'fallback share={count} spent=0 accepted=0', capture.getvalue())
+
+    @needs_llvm
+    def test_masked_geometry_draws_bars_and_leaves_openings_at_probe_distance(self):
+        from r3d.cards.fidelity import card_arm
+
+        settings, count = self.source_fixture(masked=True)
+        settings.cards.never = ['leaf']
+        settings.simplify = SimpleNamespace(dense_edge=BAR_COUNT * BAR_PITCH, colour_deviation=1., seal_seams=False)
+        job, = albedo_jobs(settings)
+        job.renderer.variant.triangles = round(count / CARD_FALLBACK_SHARE)
+        pose = np.array([0., 0., PROBE_DISTANCE, 0., 0., -1.])
+        views = ProbeViews([pose], [], {'spacing': PROBE_DISTANCE})
+        with patch.object(emit.probes, 'select', return_value=views):
+            geometry = mesh_import.bake_geometry(job, None)
+        self.assertFalse(geometry.mesh_report['cards']['leaf']['accepted'])
+        src = load_source(settings)
+        unit, = decide.source_units(src, settings.alpha_keep)
+        group, = decide.unit_candidates(src, dict(enumerate(decide.unit_copies(src, [unit]))))
+        masks = [(group, shape, None) for shape in geometry.shapes or ()]
+        geometry.shapes = []
+        _, query = card_arm(src, masks, geometry)
+        x = (np.arange(1, 2 * BAR_COUNT) - BAR_COUNT) * BAR_PITCH / 2
+        rays = np.column_stack([x, np.full_like(x, -BAR_HEIGHT / 4), np.full_like(x, -PROBE_DISTANCE)])
+        hits, _, _ = query.first_hits(np.tile(pose[:3], (len(x), 1)), rays)
+        np.testing.assert_array_equal(hits, np.arange(len(x)) % 2 == 0)
+
+    def test_rejected_row_keeps_its_bars_through_the_shared_collapse(self):
+        settings, count = self.source_fixture(wall=True)
+        settings.simplify = SimpleNamespace(dense_edge=BAR_COUNT * BAR_PITCH, colour_deviation=1., seal_seams=False)
+        job, = albedo_jobs(settings)
+        job.renderer.variant.triangles = count // 2
+        with patch.object(emit, 'carded', return_value=([], {})):
+            geometry = mesh_import.bake_geometry(job, None)
+        points = geometry.positions[geometry.tris]
+        bars = points[np.all(np.abs(points[:, :, 2]) <= BAR_DEPTH, axis=1)]
+        centres = (np.arange(BAR_COUNT) + .5 - BAR_COUNT / 2) * BAR_PITCH
+        for centre in centres:
+            member = bars[np.all(abs(bars[:, :, 0] - centre) < BAR_PITCH / 2, axis=1)]
+            self.assertTrue(len(member) and np.ptp(member[:, :, 1]) >= BAR_HEIGHT)
 
     def test_visible_unclaimed_opaque_barred_unit_stays_geometry(self):
         settings, _ = self.source_fixture(wall=True)

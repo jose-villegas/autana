@@ -84,7 +84,25 @@ def bayer(side):
     return matrix
 
 
-def mask_texture(pages_bits, levels):
+def mask_ranks(blocks, parts, coverage, screen):
+    """Rank equal blocks across the dominant bars. One-block-wide parts need the full screen along them."""
+    import numpy as np
+
+    def changes(axis):
+        edges = np.diff(blocks, axis=axis).sum(axis=(1, 3))
+        return np.bincount(parts.ravel(), weights=edges.ravel())
+
+    across_rows, across_columns = changes(1), changes(3)
+    corner = coverage[:-1, :-1]
+    square = ((corner > 0) & (corner < 1) & (corner == coverage[1:, :-1])
+              & (corner == coverage[:-1, 1:]) & (corner == coverage[1:, 1:]))
+    wide = np.isin(parts, parts[:-1, :-1][square])
+    ranks = np.where(wide & (across_rows > across_columns)[parts], screen[:, :1], screen)
+    ranks = np.where(wide & (across_columns > across_rows)[parts], screen[:1, :], ranks)
+    return ranks
+
+
+def mask_texture(pages_bits, levels, *, directional=False):
     """Apportion the rounded page coverage among eight-connected parts by largest remainder."""
     import numpy as np
     from scipy.ndimage import generate_binary_structure, label
@@ -98,7 +116,8 @@ def mask_texture(pages_bits, levels):
     for level in range(1, levels):
         block = 1 << level
         side = len(bits) // block
-        coverage = bits.reshape(side, block, side, block).mean(axis=(1, 3))
+        blocks = bits.reshape(side, block, side, block)
+        coverage = blocks.mean(axis=(1, 3))
         parts, count = label(coverage, neighbours)
         sums = np.bincount(parts.ravel(), weights=coverage.ravel(), minlength=count + 1)[1:]
         quotas = sums.astype(int)
@@ -106,7 +125,10 @@ def mask_texture(pages_bits, levels):
         quotas[np.argsort(quotas - sums, kind="stable")[:extra]] += 1
 
         candidates = np.flatnonzero(parts)
-        order = np.lexsort((bayer(side).flat[candidates], -coverage.flat[candidates], parts.flat[candidates]))
+        screen = bayer(side)
+        ranks = mask_ranks(blocks, parts, coverage, screen) if directional else screen
+        order = np.lexsort((screen.flat[candidates], ranks.flat[candidates],
+                            -coverage.flat[candidates], parts.flat[candidates]))
         sizes = np.bincount(parts.ravel())[1:]
         starts = np.cumsum(sizes) - sizes
         mip = np.zeros_like(coverage, dtype=int)

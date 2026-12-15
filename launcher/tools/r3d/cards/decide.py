@@ -285,33 +285,41 @@ def unit_triangle_cap(unit, budget, source_total):
     return max(len(QUAD_TRIANGLES) * side_splits(width) * side_splits(height), cap)
 
 
+def card_wins(drawn, score, rate):
+    saving, card_error, geometry_error = score
+    return card_error - geometry_error < rate * (saving - drawn)
+
+
 def price_cards(src, accepted, units, returned, fidelity=None):
     """Keep profitable groups in fit order and report decisions in order of net saving."""
     matches = (report['match'] for _, _, report in accepted)
     rows = [np.flatnonzero(mask) for mask in matched_triangles(src, matches, units=units)]
     costs = [report['drawn'] for _, _, report in accepted]
-    savings, keep = group_savings(src, rows, costs)
-    details = {}
-    if fidelity is not None and keep.any():
+    if not accepted:
+        return []
+    if fidelity is None:
+        prices, keep = group_savings(src, rows, costs)
+        savings = prices[:, 0]
+        details = [f" (at {FLOOR_SHARE}: {fine})" for fine in prices[:, 1]]
+    else:
+        keep = np.ones(len(rows), bool)
         rate, scores = fidelity(accepted, rows, keep)
+        savings = np.zeros(len(rows), int)
+        details = [''] * len(rows)
         for i, (geometry, card_error, geometry_error) in scores.items():
             report = accepted[i][2]
             report.update(geometry_drawn=geometry, card_de=card_error, geometry_de=geometry_error, rate=rate)
+            savings[i] = geometry
             details[i] = (f" N {costs[i]}/{geometry} D {card_error:.3f}/{geometry_error:.3f} "
                           f"lambda {rate:.6g}")
-            keep[i] = card_error - geometry_error < rate * (geometry - costs[i])
-        survivors = np.flatnonzero(keep)
-        if details and len(survivors) < len(details) and len(survivors):
-            savings[survivors], keep[survivors] = group_savings(
-                src, [rows[i] for i in survivors], [costs[i] for i in survivors])
-    for i in sorted(range(len(accepted)), key=lambda i: savings[i][0] - costs[i]):
+            keep[i] = card_wins(costs[i], scores[i], rate)
+    for i in sorted(range(len(accepted)), key=lambda i: savings[i] - costs[i]):
         group, _, report = accepted[i]
-        saving, fine = savings[i]
         material = src.names[group.material]
         name = report.get('group', material)
         objects = len(np.unique(src.tri_o[rows[i]]))
-        log(f"cards: group {name} material {material} objects {objects} drawn {costs[i]} saves {saving} "
-            f"(at {FLOOR_SHARE}: {fine}){details.get(i, '')} -> {'card' if keep[i] else 'geometry'}")
+        log(f"cards: group {name} material {material} objects {objects} drawn {costs[i]} saves {savings[i]}"
+            f"{details[i]} -> {'card' if keep[i] else 'geometry'}")
         if not keep[i]:
             if returned is not None:
                 returned[rows[i]] = True

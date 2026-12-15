@@ -7,7 +7,7 @@ import pathlib
 import sys
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 
@@ -80,12 +80,51 @@ class CardPriceTest(unittest.TestCase):
                 self.assertIn(f'D {card:.3f}/{geometry:.3f}', log)
                 self.assertEqual(reports['sheet']['accepted'], bool(expected))
 
+    def test_more_expensive_card_can_buy_a_larger_distortion_reduction(self):
+        rate = 1.
+        score = Mock(return_value=(rate, {0: (CARD_TRIANGLES, 0., rate * CROSSED_TRIANGLES)}))
+        kept, _, log = self.select(*plate(1), fidelity=score)
+        self.assertEqual(kept, ['sheet'])
+        self.assertIn(f'N {CROSSED_TRIANGLES}/{CARD_TRIANGLES}', log)
+
     def test_rate_divides_by_drawn_change_not_budget_step(self):
         from r3d.cards.fidelity import marginal_rate
 
         low, high = (100, 40.), (104, 30.)
         self.assertEqual(marginal_rate(low, high), 2.5)
         self.assertEqual(marginal_rate(low, low), 0.)
+
+    def test_scoring_settles_the_group_and_measures_the_rate_with_its_returned_floor(self):
+        from r3d.cards import fidelity
+
+        p, t = sphere()
+        src = SimpleNamespace(p=p, tri_v=t, tri_o=np.zeros(len(t), int), object_names=['sphere'])
+        views = SimpleNamespace(held_out=[None], face_lens=None)
+        rows = [np.arange(len(t))]
+        group = SimpleNamespace(copies=[None], unit=None)
+        target = MAX_FLOOR_SHARE
+        cost = floor_saving(Piece('sphere', p, t, 1), None, target)
+        accepted = [(group, dict(tris=t[:cost], rule={}), dict(drawn=cost))]
+        seen = []
+
+        def allocations(selected, returned, step, held=()):
+            seen.append((len(selected), int(returned.sum()), len(held)))
+            for extra in (0, step):
+                yield SimpleNamespace(mesh_report=dict(floor_share=target, scene_total=cost + extra))
+
+        errors = [[CROSSED_TRIANGLES], [0.], [CARD_TRIANGLES], [0.]]
+        with patch.object(fidelity, 'probe_views', return_value=views), patch.object(fidelity, 'probe_face'), \
+                patch.object(fidelity, 'probe_source', return_value=[None]), \
+                patch.object(fidelity, 'geometry_arm', return_value=(SimpleNamespace(tris=t), None)), \
+                patch.object(fidelity, 'compare_group', return_value=(0., 0.)), \
+                patch.object(fidelity, 'card_arm', return_value=(SimpleNamespace(tris=src.tri_v), None)), \
+                patch.object(fidelity, 'distortion', side_effect=errors):
+            rate, scores = fidelity.score_groups(src, accepted, rows, np.ones(1, bool),
+                                                 SimpleNamespace(alpha_keep=None), None, None, CARD_TRIANGLES,
+                                                 allocations)
+        self.assertEqual(seen, [(1, 0, 0), (0, len(t), 1)])
+        self.assertEqual(scores[0][0], cost)
+        self.assertEqual(rate, CARD_TRIANGLES)
 
     def test_dense_plate_returns_to_geometry_at_break_even(self):
         kept, reports, _ = self.select(*plate())

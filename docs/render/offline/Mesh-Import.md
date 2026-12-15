@@ -227,8 +227,8 @@ group becomes a double-sided shape with vertex colours,
 | Material candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
 | Group | An uncarved material fits as one group. When a mesh rule carves part of the material, split by source object and match rigid copies within the carved and uncarved sets. |
 | Acceptance | Each group must meet the coverage (`CARD_COVERED_MIN`), spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. Material cards also require coverage per object. |
-| Drawn cost | Keep a group only if it frees more floor triangles at `MAX_FLOOR_SHARE` than all its copies draw, pricing survivors again whenever groups return to geometry. |
-| Fidelity | Compare the card with its geometry floor at the measured cost of a drawn triangle. Reprice the remaining groups after any rejection. |
+| Drawn cost | At the allocation share, subtract the floor of the remaining object from its floor with the group. Sum over owners and subtract the triangles all card copies draw. |
+| Fidelity | Score every fitted group. A card that costs extra triangles must reduce held-out error by more than their measured price. |
 | Lattices | An opaque welded part must meet the depth and fill limits and show regular gaps between slender parallel members on the median scanline across either principal axis. An opening claim on any face excludes the whole part. |
 | Rows | Fit parallel bars and thin pickets with nearby rails first. If a group fails planarity, split it by picket plane normal and offset. Each run needs at least `UNIT_BARS_MIN` members. |
 | Fit order | Only accepted rows reserve triangles. Material cards can claim the rest, including rejected rows. A connected, fully masked part with visible texture gets a fallback unit fit if no material card claims any of its triangles. |
@@ -245,6 +245,9 @@ A tie keeps geometry.
 
 The comparison uses unlit colours and the same Gaussian blur as `render_compare`.
 Each connected member has its own floor at the settled share. A welded lattice must retain its bar count and separate openings.
+
+When a masked quad wins as geometry, its original faces carry a MASK1 page sampled at their source UVs.
+Under budget pressure, visible slender bars in unclaimed rows get two-sided rectangles held through the shared collapse.
 
 Two allocations of the same provisional selection measure the drop in total held-out error per extra drawn triangle.
 The second raises the limits by `RATE_STEP_SHARE` of the drawn budget. Without extra triangles the rate is zero.
@@ -313,8 +316,14 @@ The same seen-area weights and coverage threshold apply to slab and crossed card
 | Slab hits | Fit cards use their final slab half-depth (`epsilon`). Crossed cards use the group's full extent along the plane normal. |
 | Corner albedo | Mask quadrants supply corner albedos, which receive bake light. |
 | Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |
-| Mip coverage | Card pages preserve the level-zero covered fraction by sharing texels among connected parts and ranking blocks by coverage, then Bayer order ([LTEX](../../assets/formats/LTEX.md)). |
+| Mip coverage | Card pages preserve the level-zero covered fraction by sharing texels among connected parts and ranking blocks by coverage, then direction and Bayer order ([LTEX](../../assets/formats/LTEX.md)). |
 | Unit sampling | The nearest training eye sets the slab and texel sizes in panel pixels. Unit depth caps the slab. Bar width and page size bound the texel size. Any supersample hit keeps the texel. |
+
+On a unit mask, a square of equally covered partial blocks can turn bars into a checkerboard.
+The importer counts source transitions along each axis and breaks ties across the bars first.
+Both half-size masks below have the same coverage.
+
+![A striped mask and its half-size mips with two different tie orders](../images/unit-mask-ties.png)
 
 Copies share a mesh and pages per handedness. Each prototype has its own
 `<shape_id>.uvs` and `<shape_id>.t<k>` bundle entries.

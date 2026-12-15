@@ -7,12 +7,14 @@ import numpy as np
 
 from r3d import log, mesh_bundle
 from r3d.cards import decide as card_decide, emit as card_emit
+from r3d.cards.units import UNIT_SLENDERNESS
 from r3d.curves.thin_parts import thin_parts_at
 from r3d.geometry import closed_shells, edge_uses, face_normals, grouped_indices, weld_keeping
 from r3d.import_settings import SettingsError, far_skin_region, thinned_triangles
 from r3d.light import mean_area, visible_from_region
 from r3d.lit_mesh import POSITION_SCALE
 from r3d.mesh_source import with_triangles
+from r3d.objects import stand_ins
 from r3d.objects.carve import free_repeats
 from r3d.objects.stacked_copies import stacked_copies
 from r3d.ray_query import RayQuery
@@ -126,14 +128,40 @@ class StandInOwnership:
         self.labels.append(label)
 
 
-def shown_at_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen, stacked):
+def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
+    """A shared object floor can spend every triangle on the wall behind a row of bars."""
+    local = np.full(len(plan.returned), -1)
+    local[rest_rows] = np.arange(len(rest_rows))
+    for unit in plan.units:
+        for member in unit.members:
+            rows = local[member]
+            if (np.any(rows < 0) or plan.returned[member].any() or not seen[rows].any()
+                    or held[rows].any() or np.any(tri_m[rows] != tri_m[rows[0]])):
+                continue
+            if len(rows) <= len(stand_ins.RECTANGLE_TRIS):
+                held[rows] = True
+                continue
+            axes = unit.axes[:, [2, 0, 1]]
+            frame = (points[np.unique(tri_v[rows])] - unit.centre) @ axes
+            depth, width, length = np.ptp(frame, axis=0)
+            if not width or max(width, depth) * UNIT_SLENDERNESS > length:
+                continue
+            corners, faces = stand_ins.rectangle(unit.centre, axes, frame.min(axis=0), frame.max(axis=0))
+            seen[rows] = False
+            yield corners, faces, tri_m[rows[:len(faces)]], owners[rows[:len(faces)]]
+
+
+def shown_at_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen, stacked, bars):
     """Retain the scored members of a geometry winner through the subsequent shared collapse."""
-    if not plan.floors:
+    if not plan.floors.meshes and not bars:
         return points, (tri_v[seen], tri_m[seen], owners[seen], held[seen])
     replaced = np.zeros_like(plan.returned)
     meshes = []
     offset = len(points)
-    for rows, mesh, objects in plan.floors:
+    for corners, faces, materials, objects in bars:
+        meshes.append((corners, faces + offset, materials, objects, np.ones(len(faces), bool)))
+        offset += len(corners)
+    for rows, mesh, objects in plan.floors.meshes:
         replaced[rows] = True
         keep = ~np.isin(objects, stacked)
         meshes.append((mesh.positions, mesh.tris[keep] + offset, mesh.materials[keep], objects[keep],
@@ -283,7 +311,10 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         seen &= ~excluded
         if curve_parts and not seen.any():
             raise ValueError(f"{job.asset_name}: every shown triangle is thin; its curves need a mesh to belong to")
-        points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects)
+        bars = []
+        if settings.simplify and floor and floor < seen_for_thinning and units:
+            bars = list(bar_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen))
+        points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects, bars)
         step["triangles_out"] = len(shown[0])
     return SimpleNamespace(src=src, light_src=light_src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
@@ -301,7 +332,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         units = card_decide.source_units(src, settings.alpha_keep, dropped=dropped)
     plan = SimpleNamespace(kept=kept, keep=keep, rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
                            dropped=dropped, units=units, ownership=StandInOwnership(len(src.tri_v)),
-                           returned=np.zeros(len(src.tri_v), bool), floors=[],
+                           returned=np.zeros(len(src.tri_v), bool), floors=SimpleNamespace(meshes=[], masked=[]),
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
     if settings.cards is None:
         return plan
@@ -336,12 +367,13 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
                                           tri_o=src.tri_o[target.keep])
             target.masked_objects = np.setdiff1d(src.tri_o, target.kept.tri_o)
 
-    def allocations(accepted, rejected, step):
+    def allocations(accepted, rejected, step, held):
         from r3d.mesh_import import allocated_geometry
 
         trial = copy(plan)
         trial.accepted = accepted
         trial.returned = rejected
+        trial.floors = SimpleNamespace(meshes=held)
         restore(trial)
         claim(trial, accepted)
         unlit = copy(job)
@@ -363,8 +395,11 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         src, settings, scene, selected, budget=job.renderer.variant.triangles, units=units,
         thinning=thinning if settings.simplify else None, returned=plan.returned, recorder=recorder,
         allocations=allocations if settings.simplify else None, floors=plan.floors if settings.simplify else None)
-    plan.floors = [item for item in plan.floors if plan.returned[item[0][0]]]
-    if plan.returned.any():
+    for group, _, _ in plan.floors.masked:
+        for member in group.units.values():
+            plan.returned[member.unit.triangles] = False
+    plan.accepted.extend(plan.floors.masked)
+    if plan.returned.any() or plan.floors.masked:
         restore(plan)
         claimed = 0
     claim(plan, plan.accepted[claimed:])

@@ -1,11 +1,16 @@
 """Compare a placed card group with its geometry floor on visible held-out probe pixels."""
 
+from functools import cache
+from types import SimpleNamespace
+
 import numpy as np
 from PIL import Image
 from scipy.ndimage import label
 
 from r3d import log
 from r3d.cards.bake import KEEP_COVERAGE
+from r3d.cards.decide import card_wins
+from r3d.cards.floor_saving import group_savings, settle_cards
 from r3d.cards.pages import PAGE_MASK_SIDE
 from r3d.cards.units import lattice_members
 from r3d.cards.volume import replace_with_cards
@@ -14,7 +19,7 @@ from r3d.leaks import view_batches
 from r3d.light import AlphaTest, encode_srgb8, hit_albedo
 from r3d.mesh_source import with_triangles
 from r3d.objects import stand_ins
-from r3d.objects.allocate import FLOOR_REFINE_STEPS, MAX_FLOOR_SHARE, REFINE_SLACK, Piece, cap, sample_error
+from r3d.objects.allocate import FLOOR_REFINE_STEPS, FLOOR_SHARE, REFINE_SLACK, Piece, cap, sample_error
 from r3d.objects.detail import MAX_ERROR_SHRINK, level
 from r3d.objects.view_raster import polygon_mask
 from r3d.ray_query import RayQuery
@@ -145,7 +150,7 @@ def distortion(references, arms, *, context=None):
     return totals
 
 
-def compare_group(src, group, shape, rows, references, query, geometry):
+def compare_group(src, group, shape, rows, references, query, geometry, masked=None):
     """Compare the two arms only on faces with a visible source hit on the group."""
     targets = np.zeros(len(src.tri_v) + 1, bool)
     targets[rows] = True
@@ -165,39 +170,106 @@ def compare_group(src, group, shape, rows, references, query, geometry):
         return depth, background
 
     if not visible:
-        return len(geometry.tris), 0., 0.
-    arms = [card_arm(src, [(group, shape, None)]), (geometry, RayQuery(geometry.positions, geometry.tris))]
-    return len(geometry.tris), *map(float, distortion(visible, arms, context=context))
+        return 0., 0.
+    alternative = (card_arm(src, [masked]) if masked is not None else
+                   (geometry, RayQuery(geometry.positions, geometry.tris)))
+    arms = [card_arm(src, [(group, shape, None)]), alternative]
+    return tuple(map(float, distortion(visible, arms, context=context)))
 
 
 def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allocations, floors=None):
-    """Measure one marginal price on the provisional allocation before comparing individual groups."""
+    """Price all groups on held-out faces, settling the floor share against the chosen geometry."""
+    from r3d.cards.emit import masked_floor
+
     probes = probe_views(settings, scene, source=src, query=query)
     side = probe_face(settings)
     views = [(side, side, probes.face_lens, pose) for pose in probes.held_out]
     references = list(probe_source(src, query, views, side))
-    share, rate = MAX_FLOOR_SHARE, 0.
-    if allocations is not None and budget and references:
+    costs = [report.get('drawn', len(shape['tris']) * len(group.copies)) for group, shape, report in accepted]
+    masks = {}
+    if floors is not None:
+        for i, (group, shape, _) in enumerate(accepted):
+            masked = masked_floor(src, group, shape['rule'], settings.alpha_keep)
+            if masked is not None:
+                masks[i] = masked
+
+    @cache
+    def prices(share):
+        savings, _ = group_savings(src, rows, shares=(share,))
+        scores, meshes = {}, {}
+        for i, (group, shape, _) in enumerate(accepted):
+            geometry = None
+            if i not in masks:
+                geometry, owners = geometry_arm(src, group, rows[i], share)
+                meshes[i] = rows[i], geometry, owners
+            errors = compare_group(src, group, shape, rows[i], references, query, geometry, masks.get(i))
+            scores[i] = int(savings[i, 0]), *errors
+        return scores, meshes
+
+    def choose(share):
+        nonlocal priced
+        priced = share
+        scores, _ = prices(share)
+        return tuple(card_wins(cost, scores[i], rate) for i, cost in enumerate(costs))
+
+    def selection(choice, share):
+        if all(choice):
+            return [], []
+        _, meshes = prices(share)
+        held = [mesh for i, mesh in meshes.items() if not choice[i]]
+        textured = [mask for i, mask in masks.items() if not choice[i]]
+        return held, textured
+
+    @cache
+    def measure(choice, share):
+        if allocations is None or not budget or not references:
+            return SimpleNamespace(floor_share=share, rate=0.)
         step = int(np.ceil(budget * RATE_STEP_SHARE))
-        selected = [accepted[i] for i in np.flatnonzero(keep)]
+        selected = [accepted[i] for i in np.flatnonzero(choice)]
+        held, textured = selection(choice, share)
         returned = np.zeros(len(src.tri_v), bool)
-        for i in np.flatnonzero(~keep):
-            returned[rows[i]] = True
+        for ids, _, _ in held:
+            returned[ids] = True
+        selected.extend(textured)
         samples = []
-        for scene in allocations(selected, returned, step):
+        for allocated in allocations(selected, returned, step, held):
             if not samples:
-                share = scene.mesh_report.get('floor_share', share)
-            arm = card_arm(src, selected, scene)
+                settled = allocated.mesh_report.get('floor_share', share)
+            arm = card_arm(src, selected, allocated)
             error, = distortion(references, [arm])
-            samples.append((scene.mesh_report.get('scene_total', len(arm[0].tris)), float(error)))
-            del scene, arm
-        rate = marginal_rate(*samples)
-        log(f"cards: budget {budget} + {step}, held-out faces {len(views)}, (drawn, D) {samples}, lambda {rate:.6g}")
-    scores = {}
-    for i in np.flatnonzero(keep):
-        group, shape, _ = accepted[i]
-        geometry, owners = geometry_arm(src, group, rows[i], share)
-        scores[i] = compare_group(src, group, shape, rows[i], references, query, geometry)
-        if floors is not None:
-            floors.append((rows[i], geometry, owners))
+            samples.append((allocated.mesh_report.get('scene_total', len(arm[0].tris)), float(error)))
+            del allocated, arm
+        measured = marginal_rate(*samples)
+        log(f"cards: budget {budget} + {step}, held-out faces {len(views)}, (drawn, D) {samples}, "
+            f"floor {settled:g}, lambda {measured:.6g}")
+        return SimpleNamespace(floor_share=settled, rate=measured)
+
+    def allocate(choice):
+        nonlocal rate
+        allocation = measure(choice, priced)
+        result = SimpleNamespace(floor_share=allocation.floor_share, rate=allocation.rate,
+                                 priced=priced, estimate=rate)
+        rate = allocation.rate
+        return result
+
+    rate = measure(tuple(keep), FLOOR_SHARE).rate
+    priced = FLOOR_SHARE
+    tried = set()
+    while rate not in tried:
+        tried.add(rate)
+        choice, allocation = settle_cards(choose, allocate)
+        share, rate = allocation.floor_share, allocation.rate
+        if choose(share) == choice:
+            break
+        # A different measured price can change a choice even at the same share. On a cycle keep the
+        # choice that actually produced the returned allocation.
+        if allocation.priced != share or rate in tried:
+            share, rate = allocation.priced, allocation.estimate
+            break
+    scores, meshes = prices(share)
+    for i, (_, _, report) in enumerate(accepted):
+        report['floor_share'] = share
+        report['held_triangles'] = masks[i][2]['drawn'] if i in masks else len(meshes[i][1].tris)
+    if floors is not None:
+        floors.meshes, floors.masked = selection(choice, share)
     return rate, scores

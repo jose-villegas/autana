@@ -45,17 +45,19 @@ class ThinUnit:
     bar_width: float | None = None
     planar: int = 0
     lattice: bool = False
+    members: tuple = ()
 
     @property
     def is_row(self):
         return self.lattice or self.bars + self.planar > 0
 
 
-def box_unit(rows, points, axes, bars, width=None, planar=0, lattice=False):
+def box_unit(rows, points, axes, bars, width=None, planar=0, lattice=False, members=()):
     origin = points.mean(axis=0)
     local = (points - origin) @ axes
     lo, hi = local.min(axis=0), local.max(axis=0)
-    return ThinUnit(np.sort(rows), origin + ((hi + lo) / 2) @ axes.T, axes, (hi - lo) / 2, bars, width, planar, lattice)
+    return ThinUnit(np.sort(rows), origin + ((hi + lo) / 2) @ axes.T, axes, (hi - lo) / 2, bars, width, planar,
+                    lattice, members)
 
 
 def bar_rows(centres, directions, lengths, normals, slender, *, depths=None):
@@ -124,7 +126,9 @@ def planar_rows(part_rows, points):
         width = float(np.median(widths[members]))
         spacing = float(np.median(spacings[members]))
         bars = len(parts) - len(planar)
-        core = box_unit(np.concatenate([part_rows[i] for i in parts]), vertices, axes, bars, width, len(planar))
+        stock = tuple(part_rows[candidates[i]] for i in members[slender[members]])
+        core = box_unit(np.concatenate([part_rows[i] for i in parts]), vertices, axes, bars, width, len(planar),
+                        members=stock)
         cores.append((parts, core, spacing))
         return True
 
@@ -148,7 +152,7 @@ def planar_rows(part_rows, points):
             del free[i]
         joined = parts + rails
         out.append(box_unit(np.concatenate([part_rows[i] for i in joined]), np.concatenate([points[i] for i in joined]),
-                            core.axes, core.bars, core.bar_width, core.planar))
+                            core.axes, core.bars, core.bar_width, core.planar, members=core.members))
     return out
 
 

@@ -15,6 +15,17 @@ from tests.r3d_env import needs_llvm  # noqa: E402
 
 
 class PageTests(unittest.TestCase):
+    def test_equal_coverage_bars_keep_their_direction_instead_of_a_checkerboard(self):
+        side = 1 << (texture_asset.MASK1_SIZE_LOG2_MIN + 2)
+        bars = np.indices((side, side))[1] % 2 == 0
+        for bits in (bars, bars.T):
+            page = texture_asset.mask_texture(bits, CARD_MIP_LEVELS, directional=True)
+            for level in page.levels[1:]:
+                mip = np.asarray(level)
+                self.assertEqual(mip.mean(), bits.mean())
+                axis = 0 if bits is bars else 1
+                self.assertFalse(np.diff(mip, axis=axis).any())
+
     def test_padding_nonoverlap_and_overflow(self):
         side = 1 << texture_asset.SIZE_LOG2_MAX
         padding = 1 << (CARD_MIP_LEVELS - 1)

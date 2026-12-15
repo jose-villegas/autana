@@ -3,11 +3,11 @@
 import numpy as np
 
 from r3d import log
-from r3d.cards.bake import QUAD_TRIANGLES, bake_card, corner_colours, silhouette_rule
+from r3d.cards.bake import MIN_TEXELS, QUAD_TRIANGLES, bake_card, corner_colours, silhouette_rule
 from r3d.cards.choose import card_batches, material_samples, probe_weights, split_cards
 from r3d.cards import decide
 from r3d.cards.switch_inputs import bake_inputs
-from r3d.geometry import compact
+from r3d.geometry import compact, face_normals
 from r3d.import_settings import active_mesh_rules, seal_camera
 from r3d.mesh_source import alpha_kept_source, with_triangles
 from r3d.objects.instances import place
@@ -335,7 +335,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
                                            minlength=max(objects, default=0) + 1)[objects]
         shortfall = np.maximum(0, CARD_COVERED_MIN * object_area - represented_area).sum()
         if total_area and shortfall == 0 and len(masks) != scored_count:
-            shape = masked_shape(name, material, positions, colours, masks, planes)
+            shape = masked_shape(name, material, positions, colours, masks, planes, directional=unit)
             silhouette, ring_iou = measure_silhouettes(shape)
             scored_count = len(masks)
             if decide.volume_passes(silhouette, ring_iou):
@@ -346,7 +346,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
         except StopIteration:
             break
     if len(masks) != scored_count:
-        shape = masked_shape(name, material, positions, colours, masks, planes)
+        shape = masked_shape(name, material, positions, colours, masks, planes, directional=unit)
         silhouette, ring_iou = measure_silhouettes(shape)
     distribution = (dict(zip(SIDE_PERCENTILES, np.percentile(long_sides, list(SIDE_PERCENTILES.values())).tolist()))
                     if long_sides else {})
@@ -383,10 +383,10 @@ def card_corners(card, mask, albedo, coverage, kd, texture, *, tinted=False):
     return positions, rgb * (np.asarray(kd) if texture is not None else albedo_from_uv(None, kd, rgb, None))
 
 
-def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE):
+def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE, directional=False):
     """Pack a snapshot of the baked quads for scoring and mesh emission."""
     pages, rects = pack_pages(masks, side=side)
-    textures = [mask_texture(page, CARD_MIP_LEVELS) for page in pages]
+    textures = [mask_texture(page, CARD_MIP_LEVELS, directional=directional) for page in pages]
     # Keep the max corner inside the last texel: the next UV unit samples the empty page border.
     uvs = np.concatenate([QUAD_CORNERS * [width * UV_SCALE - 1, height * UV_SCALE - 1] +
                           [x * UV_SCALE, y * UV_SCALE] for page, x, y, width, height in rects])
@@ -398,6 +398,52 @@ def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE
                 vertex_uvs=uvs, pages=textures, page_of_card=[r[0] for r in rects],
                 name=name, rule=dict(match=dict(material=name)),
                 labels=labels)
+
+
+def masked_floor(src, group, rule, keep_alpha):
+    """Keep the original two faces and their cutouts when a masked quad wins as geometry."""
+    ids = group.triangles
+    if group.unit is None or group.unit.is_row or len(ids) != len(QUAD_TRIANGLES):
+        return None
+    material = group.material
+    texture = src.textures[material]
+    if texture is None or keep_alpha is None or np.any(src.tri_m[ids] != material):
+        return None
+    faces = src.tri_v[ids]
+    outer = ~np.isin(faces[0], faces[1])
+    if outer.sum() != 1 or len(np.unique(faces)) != len(QUAD_CORNERS):
+        return None
+    first = np.roll(faces[0], -outer.argmax())
+    last, = faces[1][~np.isin(faces[1], first)]
+    vertices = np.append(first, last)
+    points = src.p[vertices]
+    lengths = np.linalg.norm(points[1:3] - points[0], axis=1)
+    if not lengths.min():
+        return None
+    width, height = np.maximum(MIN_TEXELS, np.rint(lengths * PAGE_MASK_SIDE / lengths.max()).astype(int))
+    y, x = np.indices((height, width))
+    x, y = (x + .5) / width, (y + .5) / height
+    lower = x + y <= 1
+    uv = np.empty((height, width, src.uv.shape[1]))
+    for row, inside, a, b in zip(ids, (lower, ~lower), (x, 1 - x), (y, 1 - y)):
+        corners = src.tri_v[row]
+        indices = vertices if row == ids[0] else vertices[::-1]
+        order = (indices[:3, None] == corners).argmax(axis=1)
+        bary = np.column_stack([1 - a[inside] - b[inside], a[inside], b[inside]])
+        uv[inside] = bary @ src.uv[src.tri_t[row, order]]
+    rgba = texture.sample(uv.reshape(-1, 2), np.zeros(width * height)).reshape(height, width, -1)
+    mask = rgba[:, :, 3] >= keep_alpha
+    if not mask.any():
+        return None
+    name = src.names[material]
+    tint = src.materials.get(name, {}).get('Kd', (1., 1., 1.))
+    colours = corner_colours(mask, rgba[:, :, :3], rgba[:, :, 3]) * tint
+    copy = group.copies[0]
+    local = place(points - copy.position, copy.linear.T, 0.)
+    normal = face_normals(local, QUAD_TRIANGLES)[0][0]
+    shape = masked_shape(name, material, [local], [colours], [mask], [dict(n=normal)], directional=True)
+    shape['rule'] = rule
+    return group, shape, dict(drawn=len(ids) * len(group.copies), triangles=len(ids) * len(group.prototypes()))
 
 
 def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None,

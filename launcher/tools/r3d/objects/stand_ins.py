@@ -67,14 +67,20 @@ def _frame(points):
 BOX_TRIANGLES = len(BOX_FACES)
 
 
+def rectangle(centre, axes, low, high):
+    """Two-sided plate through the middle of a box in its local frame."""
+    middle = (low[0] + high[0]) / 2
+    corners = np.array([[middle, low[1], low[2]], [middle, high[1], low[2]],
+                        [middle, high[1], high[2]], [middle, low[1], high[2]]])
+    return corners @ axes.T + centre, RECTANGLE_TRIS
+
+
 def oriented_box(points):
     """Fit a box in the plate frame, with a two-sided rectangle for coplanar points."""
     centre, axes, low, high = _frame(points)
     extent = high - low
     if extent[0] <= extent[-1] * np.finfo(axes.dtype).eps:
-        corners = np.array([[low[0], low[1], low[2]], [low[0], high[1], low[2]],
-                            [low[0], high[1], high[2]], [low[0], low[1], high[2]]])
-        return corners @ axes.T + centre, RECTANGLE_TRIS
+        return rectangle(centre, axes, low, high)
     corners = np.array(list(product(*zip(low, high))))
     faces = BOX_FACES if np.linalg.det(axes) > 0 else BOX_FACES[:, ::-1]
     return corners @ axes.T + centre, faces
