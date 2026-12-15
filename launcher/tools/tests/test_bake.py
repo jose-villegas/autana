@@ -1941,6 +1941,11 @@ class LockTests(unittest.TestCase):
         self.assertIn("n" * 64, problems[0])
         self.assertIn("nothing needs it", problems[1])
 
+    def test_a_path_that_is_not_there_is_said_in_one_line(self):
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+            self.assertEqual(bake.main(["check", str(self.root / "absent")]), 1)
+        self.assertIn("no such file or folder", said.getvalue())
+
     def test_a_branch_push_names_the_run_to_request_and_a_bake_run_names_itself(self):
         found = [bake_of("n" * 64, self.tree)]
         cases = {
