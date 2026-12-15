@@ -412,11 +412,11 @@ class SourceTests(unittest.TestCase):
         path = self.write("clips/walk.anim.toml", 'source = "probe.glb"\nanimation = "clip"\n')
         self.assertEqual(sorted(build_pack.pack_bytes([path])), ["walk"])
 
-    def test_a_bad_clip_ends_build_pack_with_a_usage_error_naming_it(self):
+    def test_build_pack_refuses_a_bad_clip_naming_it(self):
         bad = self.write("clips/bad.anim.toml", 'source = "probe.glb"\nanimation = "nope"\n')
-        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, self.assertRaises(SystemExit) as stop:
-            build_pack.main(["-o", str(self.root / "out"), str(bad)])
-        self.assertEqual(stop.exception.code, 2)
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            status = build_pack.main(["-o", str(self.root / "out"), str(bad)])
+        self.assertEqual(status, build_pack.REFUSED_STATUS)
         self.assertIn("nope", stderr.getvalue())
 
     def test_two_clip_files_with_one_stem_are_refused(self):
