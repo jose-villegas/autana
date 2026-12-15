@@ -84,6 +84,9 @@ typedef enum {
     UI_TEXT_SHADOWED,  /* a single offset halo, down-right */
 } ui_text_style_t;
 
+/* How far a halo reaches past the ink, each way: one panel pixel. */
+#define UI_TEXT_HALO_PX 1
+
 void ui_init(void);
 
 /* Start a UI frame: touch becomes the controls' pointer events. A NULL

@@ -140,6 +140,14 @@ enum {
         A(C(RECT_ZERO), P##_area(P##_NEGATIVE_H));                                                                     \
     }                                                                                                                  \
                                                                                                                        \
+    static void test_##P##_equals_needs_every_field(void) {                                                            \
+        TEST_ASSERT_TRUE(P##_equals(P##_R, P##_R));                                                                    \
+        TEST_ASSERT_FALSE(P##_equals(P##_R, (P##_t){P##_R.x + C(RECT_STEP), P##_R.y, P##_R.w, P##_R.h}));              \
+        TEST_ASSERT_FALSE(P##_equals(P##_R, (P##_t){P##_R.x, P##_R.y + C(RECT_STEP), P##_R.w, P##_R.h}));              \
+        TEST_ASSERT_FALSE(P##_equals(P##_R, (P##_t){P##_R.x, P##_R.y, P##_R.w + C(RECT_STEP), P##_R.h}));              \
+        TEST_ASSERT_FALSE(P##_equals(P##_R, (P##_t){P##_R.x, P##_R.y, P##_R.w, P##_R.h + C(RECT_STEP)}));              \
+    }                                                                                                                  \
+                                                                                                                       \
     static void test_##P##_union_of_two_empty_rects_is_empty_with_no_negative_size(void) {                             \
         const P##_t pairs[][2] = {{P##_NEGATIVE_W, P##_NEGATIVE_H}, {P##_NEGATIVE_H, P##_NEGATIVE_W}};                 \
         for (size_t i = 0; i < sizeof pairs / sizeof pairs[0]; i++) {                                                  \
@@ -167,6 +175,7 @@ suite_recti(void) {
     RUN_TEST(test_rectf_negative_sizes_are_empty_and_hold_nothing);
     RUN_TEST(test_rectf_union_of_two_empty_rects_is_empty_with_no_negative_size);
     RUN_TEST(test_rectf_area_is_width_times_height_and_zero_when_empty);
+    RUN_TEST(test_rectf_equals_needs_every_field);
     RUN_TEST(test_recti_right_and_bottom_are_exclusive);
     RUN_TEST(test_recti_from_edges_round_trips_and_crossed_edges_are_empty);
     RUN_TEST(test_recti_contains_holds_the_left_and_top_edges_only);
@@ -177,6 +186,7 @@ suite_recti(void) {
     RUN_TEST(test_recti_negative_sizes_are_empty_and_hold_nothing);
     RUN_TEST(test_recti_union_of_two_empty_rects_is_empty_with_no_negative_size);
     RUN_TEST(test_recti_area_is_width_times_height_and_zero_when_empty);
+    RUN_TEST(test_recti_equals_needs_every_field);
     RUN_TEST(test_rects_right_and_bottom_are_exclusive);
     RUN_TEST(test_rects_from_edges_round_trips_and_crossed_edges_are_empty);
     RUN_TEST(test_rects_contains_holds_the_left_and_top_edges_only);
@@ -187,6 +197,7 @@ suite_recti(void) {
     RUN_TEST(test_rects_negative_sizes_are_empty_and_hold_nothing);
     RUN_TEST(test_rects_union_of_two_empty_rects_is_empty_with_no_negative_size);
     RUN_TEST(test_rects_area_is_width_times_height_and_zero_when_empty);
+    RUN_TEST(test_rects_equals_needs_every_field);
     RUN_TEST(test_rectx_right_and_bottom_are_exclusive);
     RUN_TEST(test_rectx_from_edges_round_trips_and_crossed_edges_are_empty);
     RUN_TEST(test_rectx_contains_holds_the_left_and_top_edges_only);
@@ -197,6 +208,7 @@ suite_recti(void) {
     RUN_TEST(test_rectx_negative_sizes_are_empty_and_hold_nothing);
     RUN_TEST(test_rectx_union_of_two_empty_rects_is_empty_with_no_negative_size);
     RUN_TEST(test_rectx_area_is_width_times_height_and_zero_when_empty);
+    RUN_TEST(test_rectx_equals_needs_every_field);
 }
 
 SUITE_REGISTER(suite_recti);

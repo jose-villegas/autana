@@ -38,7 +38,7 @@ _Static_assert(GFX_WIDTH == BOARD_PANEL_WIDTH && GFX_HEIGHT == BOARD_PANEL_HEIGH
  * places it: clones inherit the attribute; a mapping names only the original.
  * run_present is noinline so flash callers cannot inline its body out of IRAM.
  * Development overlays and send auditing make dev and diag larger.
- * IRAM budget: release 2345 B, dev 2722 B, diag 2722 B */
+ * IRAM budget: release 1534 B, dev 1988 B, diag 1988 B */
 #define GFX_PRESENT_IRAM_ATTR IRAM_ATTR
 static const char* TAG = "gfx";
 #else
@@ -603,33 +603,16 @@ send_partial_band(int y0, int y1, int* queued) {
     return true;
 }
 
-/* See gfx_dirty.h file comment */
-
-/* Yellow; see gather_and_send()'s comment */
-static void
-send_run(int run_start, int run_end, int box_x0, int box_x1, int box_y0, int box_y1, int split_n, const int* split_x0,
-         const int* split_x1, int* queued) {
-    if (split_n == 0) {
-        gather_and_send(box_x0, box_y0, box_x1, box_y1, run_start, run_end, false, queued, RGB565BE(0xFFFF00));
-        return;
-    }
-
-    for (int i = 0; i < split_n; i++) {
-        gather_and_send(split_x0[i], box_y0, split_x1[i], box_y1, run_start, run_end, true, queued, RGB565BE(0xFFFF00));
-    }
-}
-
 static inline bool
 panel_clock_is_fast(void) {
     return panel_clock_applied_hz == GFX_PANEL_CLOCK_FAST_HZ;
 }
 
-/* Box [x0, x1) x [y0, y1) of strip `row` as one full-width send: just its
- * rows when the box is full width and shorter than the strip, else the
- * whole strip. */
+/* Full-width rows `box` of strip `row` (dirty_row_sends() decided which):
+ * just those rows when shorter than the strip, else the whole strip. */
 static void
-send_rows_full_width(int row, int x0, int x1, int y0, int y1, int* queued) {
-    if (x0 == 0 && x1 == GFX_WIDTH && y0 < y1 && y1 - y0 < STRIP_HEIGHT && send_partial_band(y0, y1, queued)) {
+send_rows_full_width(int row, recti_t box, int* queued) {
+    if (box.h < STRIP_HEIGHT && send_partial_band(box.y, recti_bottom(box), queued)) {
 #if CONFIG_LAUNCHER_DEVELOPMENT
         dev_strips_sent_partial++;
 #endif
@@ -641,55 +624,51 @@ send_rows_full_width(int row, int x0, int x1, int y0, int y1, int* queued) {
     send_full_row(row, queued);
 }
 
-/* Cells merge into transactions; gaps remain. Falls back to full row for
- * large parts. */
+/* Cells merge into transactions; gaps remain (dirty_row_sends()). At the
+ * fast clock the panel can land a partial-width window a column off, so
+ * there every send is full-width rows. Yellow borders: see
+ * gather_and_send(). */
 static void
 send_one_row(int row, int* queued) {
-    /* At the fast clock the panel can land a partial-width window a column off. */
-    if (panel_clock_is_fast()) {
-        int x0;
-        int x1;
-        int y0;
-        int y1;
-        run_box(row, 0, GRID_COLS, &x0, &x1, &y0, &y1);
-        send_rows_full_width(row, 0, GFX_WIDTH, y0, y1, queued);
+    dirty_send_t sends[DIRTY_SENDS_PER_ROW_MAX];
+    const int n = dirty_row_sends(row, panel_clock_is_fast(), sends);
+    if (n == 1 && sends[0].rows) {
+        send_rows_full_width(row, sends[0].box, queued);
         return;
     }
-    int run_start[GRID_COLS];
-    int run_end[GRID_COLS];
-    int box_x0[GRID_COLS];
-    int box_x1[GRID_COLS];
-    int box_y0[GRID_COLS];
-    int box_y1[GRID_COLS];
-    int split_n[GRID_COLS];
-    int split_x0[GRID_COLS][LEAF_REFINE_MAX_RUNS];
-    int split_x1[GRID_COLS][LEAF_REFINE_MAX_RUNS];
-    const int n = collect_dirty_runs(row, run_start, run_end);
-
-    for (int r = 0; r < n; r++) {
-        run_box(row, run_start[r], run_end[r], &box_x0[r], &box_x1[r], &box_y0[r], &box_y1[r]);
-        split_n[r] = plan_run(row, run_start[r], run_end[r], box_y0[r], box_y1[r], split_x0[r], split_x1[r]);
-
-        if (split_n[r] == 0) {
-            const size_t area = (size_t)(box_x1[r] - box_x0[r]) * (size_t)(box_y1[r] - box_y0[r]);
-            if (area > GATHER_MAX_PIXELS) {
-                /* See send_partial_band(). Full-width box means row's only
-                 * run: safe to return. */
-                send_rows_full_width(row, box_x0[r], box_x1[r], box_y0[r], box_y1[r], queued);
-                return;
-            }
-        }
-    }
-
 #if CONFIG_LAUNCHER_DEVELOPMENT
     if (n > 0) {
         dev_strips_sent_gathered++;
     }
 #endif
-    for (int r = 0; r < n; r++) {
-        send_run(run_start[r], run_end[r], box_x0[r], box_x1[r], box_y0[r], box_y1[r], split_n[r], split_x0[r],
-                 split_x1[r], queued);
+    for (int i = 0; i < n; i++) {
+        const recti_t b = sends[i].box;
+        gather_and_send(b.x, b.y, recti_right(b), recti_bottom(b), sends[i].run_start, sends[i].run_end,
+                        sends[i].refined, queued, RGB565BE(0xFFFF00));
     }
+}
+
+/* An expanded frame's box: the half picture doubled into it and the overlay
+ * replayed over it, packed and sent as one window. Same return contract as
+ * send_fb_rows(). Not inlined, so its expand's frames stay off
+ * run_present_expanded()'s. */
+static __attribute__((noinline)) bool
+send_expanded_box(recti_t box) {
+    box = recti_from_edges(mathi_even_floor(box.x), mathi_even_floor(box.y), mathi_even_ceil(recti_right(box)),
+                           mathi_even_ceil(recti_bottom(box)));
+    assert(box.y / STRIP_HEIGHT == (recti_bottom(box) - 1) / STRIP_HEIGHT && "a box fits one strip's slot");
+    gfx_color_t* const slot = strip_bounce[strip_bounce_next];
+    strip_bounce_next = (strip_bounce_next + 1) % STRIP_BOUNCE_SLOTS;
+    expand_box(box, slot);
+#if CONFIG_LAUNCHER_DEVELOPMENT
+    send_window_note(box.x, box.y, box.w, box.h);
+#endif
+    const esp_err_t err = gfx_panel_send(box.x, box.y, recti_right(box), recti_bottom(box), slot);
+    if (err == ESP_OK) {
+        return true;
+    }
+    note_send_failure(err);
+    return false;
 }
 
 /* Persistent compact pictures send whole dirty strips. Interlace requires
@@ -716,6 +695,38 @@ run_present_strips(bool (*send_rows)(int y0, int y1)) {
 #if CONFIG_LAUNCHER_DEVELOPMENT
         strip_overlay_row = -1;
 #endif
+        dirty_row_sent(row);
+    }
+    dirty_frame_sent();
+    for (int i = 0; i < queued; i++) {
+        xSemaphoreTake(strip_sent, portMAX_DELAY);
+    }
+    if (present_send_failed) {
+        mark_all_dirty_now();
+    }
+}
+
+/* A dirty row's boxes, planned for one expanded frame at a time: kept off
+ * the stack, which the overlay replay under each box's expand also needs. */
+static dirty_send_t expanded_sends[DIRTY_SENDS_PER_ROW_MAX];
+
+/* An expanded frame sends each dirty row's boxes (dirty_row_sends()), not
+ * the whole strip. With a cell overlay on, run_present_normal() sends whole
+ * strips instead, as compact pictures do: the overlays border whole strips. */
+static __attribute__((noinline)) void
+run_present_expanded(void) {
+    int queued = 0;
+#if CONFIG_LAUNCHER_DEVELOPMENT
+    overlay_take_off_last_borders(send_picture_rows, &queued);
+#endif
+    for (int row = 0; row < STRIP_COUNT; row++) {
+        if (!dirty_row_is_dirty(row)) {
+            continue;
+        }
+        const int n = dirty_row_sends(row, panel_clock_is_fast(), expanded_sends);
+        for (int i = 0; i < n; i++) {
+            queued += send_expanded_box(expanded_sends[i].box) ? 1 : 0;
+        }
         dirty_row_sent(row);
     }
     dirty_frame_sent();
@@ -755,7 +766,17 @@ static void GFX_PRESENT_IRAM_ATTR
 run_present_normal(void) {
     panel_clock_apply();
     present_send_failed = false;
-    if (gfx_frame_expanded() || current_mode.layout == GFX_LAYOUT_INDEXED) {
+    if (gfx_frame_expanded()) {
+#if CONFIG_LAUNCHER_DEVELOPMENT
+        if (overlay_any_on()) {
+            run_present_strips(send_picture_rows);
+            return;
+        }
+#endif
+        run_present_expanded();
+        return;
+    }
+    if (current_mode.layout == GFX_LAYOUT_INDEXED) {
         run_present_strips(send_picture_rows);
         return;
     }

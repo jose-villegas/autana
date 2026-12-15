@@ -35,8 +35,10 @@ flowchart TB
     PAINT --> OVER["also repaint any<br/>window above it<br/>that overlaps"]
 ```
 
-Band mode has no framebuffer to hash against, so it hashes shapes by row
-range, per band (`ui_band_hash`, `ui/ui.c`).
+Band mode and an expanded frame have no framebuffer to hash against, so
+each frame's drawn entries are compared with the last frame's, in stream
+order, and a changed entry marks its old and new rect. A monospace text
+that changed only characters marks just those glyphs (`mark_changed_ui_entries`, `ui/ui.c`).
 
 | Rule | Why |
 |---|---|

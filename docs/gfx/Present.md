@@ -6,15 +6,21 @@
 flowchart LR
     FB["framebuffer<br/>dirty boxes and interlace"] --> ROW["gather_and_send<br/>send_fb_rows"]
     RAW["raw full frame"] --> ROW
-    PIC["indexed and expanded<br/>half-resolution pictures"] --> EXP["send_picture_rows"]
+    PIC["indexed picture<br/>or a debug overlay on"] --> EXP["send_picture_rows<br/>whole strips"]
+    HALF["expanded half picture"] --> BOX["dirty_row_sends<br/>send_expanded_box"]
     BAND["band frame"] --> SUB["gfx_band_submit"]
     ROW --> SEND["gfx_panel_send"]
     EXP --> SEND
+    BOX --> SEND
     SUB --> SEND
     SEND --> LCD["esp_lcd_panel_draw_bitmap"]
     SEND -->|"capture on, send OK"| CAP["gfx_panel_capture_window<br/>one PSRAM image"]
     CAP --> TX["console_stream"]
 ```
+
+An expanded frame sends each dirty strip's boxes, the cells and leaves
+`dirty_row_sends()` plans as the framebuffer path does, each doubled into a
+bounce slot by `expand_box()` with the overlay replayed inside it.
 
 [`gfx_panel.c`](../../launcher/main/gfx/present/gfx_panel.c) owns every panel
 send and byte count. The framebuffer audit stays before overlays at its
