@@ -2,7 +2,7 @@
 
 import math
 from bisect import bisect_left, bisect_right
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from functools import cache, cached_property
 from multiprocessing import get_all_start_methods, get_context, set_forkserver_preload
@@ -67,6 +67,8 @@ REPEAT_SHADING_AGREEMENT = 0.5
 SPLIT_RATE = 0.09
 # Leave part of each budget after fixed triangles for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
+# Small card batches cost less to sample locally than to start the worker processes.
+FLOOR_POOL_TRIANGLES = 1024
 # The simplifier takes a float32 error.
 ERROR_RESOLUTION = float(np.finfo(np.float32).eps)
 BISECTION_TOLERANCE = 1e-3
@@ -331,6 +333,30 @@ def _outline_piece(index):
     return _worker_pieces[index]._outline_floor
 
 
+@contextmanager
+def _measurement_pool(pieces):
+    with ExitStack() as stack:
+        @cache
+        def pool():
+            load_library()
+            method = "forkserver" if "forkserver" in get_all_start_methods() else "spawn"
+            if method == "forkserver":
+                set_forkserver_preload([__name__, "r3d.simplify"])
+            directory = stack.enter_context(TemporaryDirectory(prefix="r3d-allocation-"))
+            path = Path(directory) / "pieces"
+            return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(path, write_mapped(path, pieces)),
+                                                   context=get_context(method)))
+
+        need_outlines = sorted((i for i, piece in enumerate(pieces)
+                                if "_outline_floor" not in piece.__dict__ and not piece.constant),
+                               key=lambda i: -len(pieces[i].triangles))
+        if len(need_outlines) > 1:
+            for index, floor in zip(need_outlines, pool().map(_outline_piece, need_outlines)):
+                pieces[index].__dict__["_outline_floor"] = floor
+
+        yield pool
+
+
 def _measure(pieces, limits, pool=None):
     tasks, pending, floors = [], [], {}
     for index, (piece, limit) in enumerate(zip(pieces, limits)):
@@ -374,11 +400,29 @@ def piece_error(piece, error, share=FLOOR_SHARE) -> float:
     return min(error, cap(piece, share))
 
 
+def _needs_measurement(piece, error):
+    errors, counts = piece._measured_curve
+    return len(counts) < bisect_right(errors, error)
+
+
+def measure_floors(pieces, share):
+    """Fill missing floor samples once per piece. The caller interns pieces by source rows."""
+    unique = {id(piece): piece for piece in pieces if piece is not None}
+    pending = [piece for piece in unique.values()
+               if not piece._measured_curve[1] or _needs_measurement(piece, cap(piece, share))]
+    if pending:
+        parallel = sum(len(piece.triangles) for piece in pending) >= FLOOR_POOL_TRIANGLES
+        with _measurement_pool(pending) if parallel else nullcontext() as pool:
+            _measure(pending, [cap(piece, share) for piece in pending], pool)
+    return len(pending)
+
+
 def piece_count(piece, error, share=FLOOR_SHARE) -> int:
     """Count a piece at its capped error, excluding faces charged separately."""
     error = piece_error(piece, error, share)
     piece = piece.at_error(error, share)
-    _measure((piece,), (error,))
+    if _needs_measurement(piece, error):
+        _measure((piece,), (error,))
     errors, counts = piece._measured_curve
     return counts[bisect_right(errors, error) - 1]
 
@@ -468,25 +512,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
 
     floor_drawn = None if drawn is None else FLOOR_BUDGET_SHARE * (drawn - fixed[0])
     floor_stored = None if stored is None else FLOOR_BUDGET_SHARE * (stored - fixed[1])
-    with ExitStack() as stack:
-        @cache
-        def pool():
-            load_library()
-            method = "forkserver" if "forkserver" in get_all_start_methods() else "spawn"
-            if method == "forkserver":
-                set_forkserver_preload([__name__, "r3d.simplify"])
-            directory = stack.enter_context(TemporaryDirectory(prefix="r3d-allocation-"))
-            path = Path(directory) / "pieces"
-            return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(path, write_mapped(path, pieces)),
-                                                   context=get_context(method)))
-
-        need_outlines = sorted((i for i, piece in enumerate(pieces)
-                                if "_outline_floor" not in piece.__dict__ and not piece.constant),
-                               key=lambda i: -len(pieces[i].triangles))
-        if len(need_outlines) > 1:
-            for index, floor in zip(need_outlines, pool().map(_outline_piece, need_outlines)):
-                pieces[index].__dict__["_outline_floor"] = floor
-
+    with _measurement_pool(pieces) as pool:
         for share in FLOOR_SHARES:
             caps = [cap(piece, share) for piece in pieces]
             high = max(caps, default=0.0)

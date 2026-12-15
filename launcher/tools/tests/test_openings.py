@@ -1,5 +1,6 @@
 """Geometric opening cards on synthetic walls and interiors."""
 
+import hashlib
 import os
 import pathlib
 import runpy
@@ -344,6 +345,32 @@ class PipelineTests(unittest.TestCase):
                  for row in record.get("source_triangles", ())]
         self.assertFalse(np.intersect1d(rear, freed).size, "visible back-face triangles were freed")
 
+    def test_shared_rest_measured_once_across_drops_and_repricing(self):
+        from r3d.cards.emit import QUAD_TRIANGLES
+        from r3d.cards.openings.choice import chosen_cards
+        from r3d.objects import allocate
+        from test_card_floor_saving import plate
+
+        points, faces = plate(cells=2)
+        cost = len(QUAD_TRIANGLES)
+        left, keep, drop = np.split(np.arange(len(faces)), [cost, len(faces) - cost])
+        rest, first, second, whole = (allocate.Piece("wall", points, faces[rows], 1, constant=True)
+                                      for rows in (left, np.r_[left, keep], np.r_[left, drop], np.arange(len(faces))))
+
+        def coverage(active):
+            if active == (0,):
+                return [(0, None, keep, cost, 0., [(whole, second)])], None
+            return [(0, None, keep, cost, 0., [(first, rest)]),
+                    (1, None, drop, cost, 0., [(second, rest)])], None
+
+        with patch.object(allocate, "_measure", wraps=allocate._measure) as measure:
+            for share in (*allocate.FLOOR_SHARES[:2], allocate.FLOOR_SHARE):
+                result = chosen_cards(coverage, 2, len(faces), "card", share)
+                self.assertEqual(result.indices, (0,))
+                self.assertEqual([p.floor_saved for p in result.prices], [len(keep), len(drop)])
+        batches = [[id(piece) for piece in call.args[0]] for call in measure.call_args_list]
+        self.assertEqual(batches, [[id(first), id(rest), id(second)], [id(whole)]])
+
     @needs_llvm
     def test_openings_ignore_camera_path(self):
         from r3d import import_settings, mesh_bundle, mesh_import
@@ -368,6 +395,10 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual((flight.call_count, sample.call_count), (0, 0))
         with self.subTest("moving the path"):
             self.assertTrue(bundles[0] == bundles[1], "the camera path changed the opening bundle")
+        self.assertEqual(hashlib.sha256(bundles[0]).hexdigest(),
+                         "65881218f9192afe8644a2cf89d3d24964763fd562b9212e045ef4c95f0b8e0c")
+        prices = [record["choice"] for shape in geometry.shapes for record in mesh_bundle.opening_records(shape)]
+        self.assertEqual([(p["card"], p["floor_saved"]) for p in prices], [(True, 54), (True, 50), (True, 74)])
 
     @needs_llvm
     def test_opaque_opening_pipeline(self):

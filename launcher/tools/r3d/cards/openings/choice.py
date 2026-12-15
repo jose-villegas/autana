@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
+from time import perf_counter
 from typing import NamedTuple
 
 import numpy as np
@@ -10,7 +11,7 @@ from r3d import log
 from r3d.cards.floor_saving import floor_saving
 from r3d.cards.openings.pockets import COVERAGE_SAMPLES, card_query, verify_coverage
 from r3d.geometry import compact, grouped_indices, weld_map
-from r3d.objects.allocate import Piece
+from r3d.objects.allocate import Piece, measure_floors
 from r3d.ray_query import LAUNCH, STEP, chunks
 from r3d.surface_samples import uniform_barycentric
 
@@ -167,12 +168,15 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
 
 def chosen_cards(coverage, count, triangles, choice, share):
     """Remove unprofitable cards until every survivor pays for its distinct faces at this share."""
+    seconds = measured = 0
     choices = [None] * count
     active = tuple(range(count))
     while active:
         freed = np.zeros(triangles, dtype=bool)
         kept = []
         offers, sizing = coverage(active)
+        start = perf_counter()
+        measured += measure_floors((piece for *_, pairs in offers for pair in pairs for piece in pair), share)
         for index, pocket, saved, cost, shift, pairs in offers:
             floor = sum(floor_saving(whole, rest, share) for whole, rest in pairs)
             card = floor > cost and (choice == "card" or (choice == "auto" and shift <= PARALLAX_LIMIT))
@@ -180,8 +184,10 @@ def chosen_cards(coverage, count, triangles, choice, share):
             if card:
                 kept.append((index, pocket))
                 freed[saved] = True
+        seconds += perf_counter() - start
         log(f"openings round: {len(kept)} of {len(active)} cards kept, {freed.sum()} freed")
         if len(kept) == len(active) or not kept:
+            log(f"openings pricing: share {share:g}, {measured} pieces measured in {seconds:.3f}s")
             for index, result in enumerate(choices):
                 log(f"openings pocket {index}: source saved {result.saved}, floor saved {result.floor_saved}, "
                     f"cost {result.cost}, parallax {result.parallax_px:g} px, {'kept' if result.card else 'dropped'}")
