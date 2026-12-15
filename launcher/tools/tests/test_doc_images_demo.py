@@ -211,14 +211,14 @@ class DocImageFailureTest(unittest.TestCase):
     def test_driver_supplies_all_four_demo_arguments(self):
         source = (ROOT / "launcher/tools/render/render_doc_images.sh").read_text()
         assignments = [line for line in source.splitlines() if line.startswith(("DEMO_SCENE=", "DEMO_OBJECT="))]
-        calls = [line for line in source.splitlines() if line.startswith('run bash "$TOOLS_DIR/doc_images_demo.sh"')]
+        calls = [line for line in source.splitlines() if line.startswith('attempt bash "$TOOLS_DIR/doc_images_demo.sh"')]
         demo_object = next(line for line in assignments if line.startswith("DEMO_OBJECT=")).split("=", 1)[1]
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             stub = root / "doc_images_demo.sh"
             stub.write_text('printf "%s\\n" "$@" > argv\n')
             script = (ROOT / "scripts/lib/run.sh").read_text() + '\nTOOLS_DIR=.\nOUT=out\nWORK=work\n'
-            script += "\n".join(assignments + calls)
+            script += 'attempt() { run "$@"; }\n' + "\n".join(assignments + calls)
             done = subprocess.run(["sh", "-c", script], cwd=root, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual((root / "argv").read_text().splitlines(),

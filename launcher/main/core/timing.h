@@ -7,7 +7,9 @@
  * is inline: on the board a read is the one call to the high-resolution
  * timer it would be without this header. A host reads standard C's wall
  * clock: enough for a test's elapsed time, but it can step, so only the
- * board's clock is monotonic.
+ * board's clock is monotonic. A build that draws pictures defines
+ * TIMING_SIMULATED and supplies the clock, so a draw that adapts to its own
+ * cost gives the same picture on every machine.
  */
 #pragma once
 
@@ -15,6 +17,8 @@
 
 #ifdef ESP_PLATFORM
 #include "esp_timer.h"
+#elif defined(TIMING_SIMULATED)
+int64_t timing_simulated_us(void);
 #else
 #include <time.h>
 #endif
@@ -25,6 +29,8 @@ static inline __attribute__((always_inline)) int64_t
 timing_now_us(void) {
 #ifdef ESP_PLATFORM
     return esp_timer_get_time();
+#elif defined(TIMING_SIMULATED)
+    return timing_simulated_us();
 #else
     struct timespec now;
     (void)timespec_get(&now, TIME_UTC);

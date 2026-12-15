@@ -56,6 +56,26 @@ class EngineDocImageFailureTest(unittest.TestCase):
         self.assertNotIn("healthy_render_line", result.stderr)
         self.assertNotIn("app/still.log", result.stderr)
 
+    def test_a_failed_step_drops_only_its_own_images_and_is_named(self):
+        result = self.run_failure(
+            'mkdir -p "$WORK" "$OUT"\n'
+            'attempt sh -c "echo good > $OUT/before.png"\n'
+            'sleep 1\n'
+            'attempt sh -c "echo bad > $OUT/wrong.png; echo broken_check >&2; exit 1" > "$WORK/step.log" 2>&1\n'
+            'attempt sh -c "echo good > $OUT/after.png; exit $SOME_FAILED"\n'
+            'ls "$OUT"\n'
+            'finish_steps 0\n'
+        )
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("before.png", result.stdout)
+        self.assertIn("after.png", result.stdout)
+        self.assertNotIn("wrong.png\n", result.stdout)
+        self.assertRegex(result.stdout, r"failed sh -c .*broken_check")
+        self.assertIn("broken_check", result.stderr)
+
+    def test_without_a_failed_step_the_comparison_is_the_exit(self):
+        self.assertEqual(self.run_failure('mkdir -p "$WORK" "$OUT"\nattempt true\nfinish_steps 1\n').returncode, 1)
+
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")
 class FigureBakesTest(unittest.TestCase):

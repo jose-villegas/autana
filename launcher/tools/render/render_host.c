@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 
 #include "console/console_tune.h"
+#include "core/timing.h"
 #include "core/tune.h"
 #include "display/display.h"
 #include "draw/draw.h"
@@ -26,6 +27,7 @@
 #include "gfx/present/gfx_mode.h"
 #include "gfx/present/gfx_present.h"
 #include "gfx/target/gfx_color.h"
+#include "math/scalar/units.h"
 #include "render_video.h"
 #include "render_watch.h"
 #include "ui/layout/ui_transform.h"
@@ -770,6 +772,16 @@ const provider_frame_t*
 render_host_frame(void) {
     return &host.frame;
 }
+
+#ifdef TIMING_SIMULATED
+/* Past zero, which callers keep for "no time yet". */
+#define SIMULATED_START_US MATH_US_PER_S
+
+int64_t
+timing_simulated_us(void) {
+    return SIMULATED_START_US + ((int64_t)host.frame.elapsed_ms * MATH_US_PER_MS);
+}
+#endif
 
 /* The drawn frame's row of --poses: where the active camera stood. A frame
  * with no active camera has no pose, so it writes no row. */
