@@ -8,8 +8,8 @@ import numpy as np
 
 from r3d import lcol_asset, mesh_bundle
 from r3d.fit.copies import drawn_copies
-from r3d.lit_mesh import RGB_CHANNELS, back_rows, filled_back, mesh_blob, object_cuts, read_bundle_mesh
-from r3d.mesh_asset import back_runs
+from r3d.lit_mesh import RGB_CHANNELS, back_rows, filled_back, mesh_blob, read_bundle_mesh
+from r3d.mesh_asset import LOD_NONE, back_runs
 
 
 class Shape(NamedTuple):
@@ -20,7 +20,7 @@ class Shape(NamedTuple):
     back: np.ndarray
     double: np.ndarray
     cluster: np.ndarray    # each triangle's
-    cuts: tuple            # cluster masks, each a whole surface, that together draw every cluster
+    cuts: tuple            # covering_cuts()
     encoding: int | None   # the LCOL's, None for the rest
 
 
@@ -42,20 +42,21 @@ class StoredColours(NamedTuple):
 
 
 def covering_cuts(mesh):
-    """The fewest of object_cuts() that draw every cluster. A cluster is drawn over one unbroken run of them, so
-    taking the last cut of the run that ends first, until every run holds one, is minimal."""
-    masks = object_cuts(mesh)
-    drawn = np.asarray(masks)
-    last = len(masks) - 1 - np.argmax(drawn[::-1], axis=0)
-    last[~drawn.any(axis=0)] = -1
-    chosen = []
-    for cut in np.unique(last[last >= 0]):
-        waiting = last == cut
-        if chosen:
-            waiting &= ~drawn[chosen].any(axis=0)
-        if waiting.any():
-            chosen.append(int(cut))
-    return tuple(masks[cut] for cut in chosen)
+    """((drawn, first) cluster masks): cut k draws the whole surface from the clusters made by k rounds of coarsening,
+    or by fewer where they went no further, so there is one cut per level. `first` marks those no earlier cut draws."""
+    if mesh.lod is None:
+        every = np.ones(len(mesh.clusters), dtype=bool)
+        return ((every, every),)
+    own, parent = (np.where(ids == LOD_NONE, -1, ids) for ids in np.asarray(mesh.lod, dtype=np.int64).T)
+    children = [own[(parent == group) & (own >= 0)] for group in range(len(mesh.groups))]
+    # The last entry, which -1 reads, is the finest clusters' round.
+    made_by = np.zeros(len(mesh.groups) + 1, dtype=np.int64)
+    # LLOD enclosure guarantees that every parent has a strictly larger radius than its children.
+    for group in np.argsort(np.asarray(mesh.groups)[:, 3], kind="stable"):
+        made_by[group] = 1 + made_by[children[group]].max(initial=0)
+    made = made_by[own]
+    gone = np.where(parent < 0, made_by.max() + 1, made_by[parent])
+    return tuple(((made <= cut) & (cut < gone), made == cut) for cut in range(made.max() + 1))
 
 
 def stored_colours(bundle):

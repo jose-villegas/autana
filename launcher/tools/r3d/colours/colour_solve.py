@@ -18,8 +18,8 @@ from r3d.texture import texture_asset, uv_transfer
 # shows another surface in (an outline the mesh does not keep) does not pull its triangle's colours.
 ROUNDS = 3
 ERROR_FLOOR = 4.0
-# Each row's pull to its fitted colour, over the mean row's weight: it holds the rows few pixels see.
-PRIOR = 0.02
+# Each row's fitted colour counts as this many pixels showing the row alone: it holds the rows few pixels see.
+PRIOR_PIXELS = 6.0
 # The renderer draws this many pixels per reference pixel along a side (fit/stage.py renders the references at half).
 DRAWN_PER_PIXEL = 2
 CG_TOLERANCE = 1e-5
@@ -36,10 +36,11 @@ class Cut(NamedTuple):
     rows: np.ndarray       # (2, triangles, 3): from the front, from behind
     uv: np.ndarray         # (triangles, 3, 2) level 0 texels
     texture: np.ndarray    # index into `textures`, -1 plain
+    counted: np.ndarray    # (triangles,) whether this cut's pixels count: an earlier cut draws the others
 
 
 class Pixels(NamedTuple):
-    """The pixels of every view that show a triangle of one cut."""
+    """The pixels of every view that show a counted triangle of one cut."""
     corner: np.ndarray     # triangle, plus the triangle count when seen from behind
     bary: np.ndarray       # (pixels, 2) float32, the first two corners'
     pattern: np.ndarray    # (pixels, 3) uint8, ONE where plain
@@ -76,12 +77,15 @@ def _levels(entry):
 
 
 def _cut(stored, drawn, number):
-    points, tris, double, rows, uv, texture = [], [], [], [], [], []
+    points, tris, double, rows, uv, texture, counted = [], [], [], [], [], [], []
     base = 0
     for item in stored.placements:
         shape = stored.shapes[item.shape]
         mesh = shape.mesh
-        shown = np.flatnonzero(shape.cuts[number % len(shape.cuts)][shape.cluster])
+        # A shape with fewer levels stays at its coarsest, which then counts in no later cut.
+        last = len(shape.cuts) - 1
+        clusters, first = shape.cuts[min(number, last)]
+        shown = np.flatnonzero(clusters[shape.cluster])
         local = mesh.pos / float(mesh.position_scale)
         points.append(local if item.matrix is None else place(local, item.matrix, item.position))
         tris.append(np.asarray(mesh.tris)[shown] + base)
@@ -90,9 +94,10 @@ def _cut(stored, drawn, number):
         rows.append(np.stack([shape.front[shown], shape.back[shown]]) + item.first_row)
         uv.append(drawn[item.shape][0][shown])
         texture.append(drawn[item.shape][1][shown])
+        counted.append(first[shape.cluster[shown]] & (number <= last))
     points, tris = np.concatenate(points), np.concatenate(tris)
     return Cut(points, tris, face_normals(points, tris)[0], np.concatenate(double), np.concatenate(rows, axis=1),
-               np.concatenate(uv), np.concatenate(texture))
+               np.concatenate(uv), np.concatenate(texture), np.concatenate(counted))
 
 
 def cut_pixels(cut, textures, views):
@@ -107,6 +112,8 @@ def cut_pixels(cut, textures, views):
             drawn = front | cut.double[tri]
             tri, ray, front = tri[drawn], ray[drawn], front[drawn]
             active[ray] = False
+            counts = cut.counted[tri]
+            tri, ray, front = tri[counts], ray[counts], front[counts]
             bary = _barycentrics(cut, tri, origin[ray], direction[ray])
             pattern = np.full((len(tri), 3), texture_asset.ONE, dtype=np.uint8)
             on = np.flatnonzero(cut.texture[tri] >= 0)
@@ -221,9 +228,7 @@ def _solve_channel(rows, products, targets, fitted, start):
     normal = coo_matrix((np.concatenate(values), (np.concatenate(first), np.concatenate(second))),
                         shape=(count, count)).tocsr()
     diagonal = normal.diagonal()
-    if not diagonal.any():
-        return fitted
-    pull = PRIOR * diagonal[diagonal > 0].mean()
+    pull = PRIOR_PIXELS / ERROR_FLOOR
     right = np.bincount(rows.ravel(), targets.ravel(), count) + pull * fitted
     solved, stopped = cg(normal + diags(np.full(count, pull)), right, x0=start, rtol=CG_TOLERANCE, maxiter=CG_ROUNDS,
                          M=diags(1.0 / (diagonal + pull)))

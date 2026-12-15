@@ -35,7 +35,7 @@ PALETTE = ((176, 160, 144), (80, 96, 112))
 FITTED = 128
 # Display steps of 255, and a pull to the fitted colours weak enough that the rows reach their own within them.
 CLOSE = 5.0
-WEAK_PRIOR = 1e-3
+WEAK_PRIOR = 0.05
 
 
 def square(half, count):
@@ -115,7 +115,7 @@ def solved(textured):
     """(the fitted bundle, the stage's bundle)."""
     bundle = fitted_bundle()
     with tempfile.TemporaryDirectory() as work, mock.patch.object(colours_stage, "log"), \
-            mock.patch.object(colour_solve, "PRIOR", WEAK_PRIOR):
+            mock.patch.object(colour_solve, "PRIOR_PIXELS", WEAK_PRIOR):
         write_references(pathlib.Path(work), textured)
         return bundle, colours_stage.colours(bundle, work, checker_pack(bundle) if textured else None)
 
@@ -168,12 +168,18 @@ class ColoursStageTests(unittest.TestCase):
 
 
 class StoredColoursTests(unittest.TestCase):
-    def test_every_cluster_is_drawn_in_a_cut(self):
+    def test_every_cut_is_the_whole_surface_and_each_cluster_counts_in_one(self):
         mesh = read_bundle_mesh(mesh_bundle.decode(fitted_bundle())[0], REST)
         cuts = stored_colours.covering_cuts(mesh)
         self.assertFalse(finest(mesh).all(), "the fixture has no coarser level")
         self.assertGreater(len(cuts), 1)
-        self.assertTrue(np.any(cuts, axis=0).all())
+        np.testing.assert_array_equal(np.sum([first for _, first in cuts], axis=0), 1)
+        tops = mesh.pos / mesh.position_scale
+        cluster = np.repeat(np.arange(len(mesh.clusters)), [row[3] for row in mesh.clusters])
+        for drawn, first in cuts:
+            self.assertFalse((first & ~drawn).any())
+            a, b, c = tops[mesh.tris[drawn[cluster]]].transpose(1, 0, 2)
+            self.assertAlmostEqual(np.cross(b - a, c - a)[:, 2].sum() / 2, (2 * HALF) ** 2, delta=1.0)
 
     def test_writing_back_the_stored_colours_keeps_the_bytes(self):
         bundle = fitted_bundle()
@@ -182,13 +188,15 @@ class StoredColoursTests(unittest.TestCase):
 
     def test_a_row_no_pixel_shows_keeps_its_colour(self):
         cut = colour_solve.Cut(np.eye(3), np.array([[0, 1, 2]]), np.zeros((1, 3)), np.zeros(1, dtype=bool),
-                               np.array([[[0, 1, 2]], [[0, 1, 2]]]), np.zeros((1, 3, 2)), np.array([-1]))
+                               np.array([[[0, 1, 2]], [[0, 1, 2]]]), np.zeros((1, 3, 2)), np.array([-1]),
+                               np.ones(1, dtype=bool))
         rgb = np.array([[10.0] * 3, [20.0] * 3, [30.0] * 3, [40.0] * 3])
         pixels = colour_solve.Pixels(np.zeros(3, dtype=np.int32), np.eye(3, 2, dtype=np.float32),
                                      np.full((3, 3), ltex.ONE, np.uint8), np.full((3, 3), 90, np.uint8))
         out = colour_solve.solve(rgb, [cut], [pixels])
         np.testing.assert_allclose(out[3], 40.0)
-        self.assertGreater(out[:3].min(), 80.0)
+        # One pixel each against the pull's: solved, but held near the fitted colours.
+        self.assertTrue(((out[:3] > rgb[:3]) & (out[:3] < 50)).all())
 
 
 if __name__ == "__main__":

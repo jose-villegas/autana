@@ -284,10 +284,10 @@ $`x_p`$, its texel over `ONE`, or 1 where it draws plain. Both sides are display
 |---|---|
 | $`T_p`$ | the reference's pixel; a pixel showing a back face reads the back colours |
 | $`r_p`$ | the pixel's error with the last round's colours, and $`r_0`$ is `ERROR_FLOOR`: pixels where the mesh shows another surface than the reference count for little |
-| $`C^0`$, $`\mu`$ | the fitted colours, and `PRIOR` times a row's mean weight: rows few pixels see keep their fitted colours |
+| $`C^0`$, $`\mu`$ | the fitted colours, counted as `PRIOR_PIXELS` exact pixels of a row: rows few pixels see keep them |
 
-Every level is solved, drawn by itself over the same views: the cuts `covering_cuts` picks together draw every
-cluster. A copied shape's rows are solved once per colour set, over every copy that draws the set. Masked copies keep
+Every level is solved over the same views. Clusters share no rows, so `covering_cuts` draws the surface once per
+round of coarsening, and a cluster's pixels count in the first cut that draws it. A copied shape's rows are solved once per colour set, over every copy that draws the set. Masked copies keep
 their colours, since the references leave out what they replace.
 
 Points, triangles, UVs, textures and copies keep their bytes, so the frame costs the same.
