@@ -9634,16 +9634,22 @@ make_cut_ltex(uint8_t* b) {
     }
 }
 
-/* Adds red's material of `kind` to `pack`. */
+/* Adds material `name` of `kind` to `pack`. */
 static void
-add_red_material(test_pack_t* pack, texture_kind_t kind) {
+add_material(test_pack_t* pack, const char* name, texture_kind_t kind) {
     const uint32_t bytes = kind == TEXTURE_CUT ? CUT_LTEX_BYTES : TEXTURED_LTEX_BYTES;
-    uint8_t* entry = test_pack_add(pack, "red" R3D_TEXTURE_MATERIAL_SUFFIX "0", R3D_TEXTURE_ASSET, bytes);
+    uint8_t* entry = test_pack_add(pack, name, R3D_TEXTURE_ASSET, bytes);
     if (kind == TEXTURE_CUT) {
         make_cut_ltex(entry);
     } else {
         make_textured_ltex(entry);
     }
+}
+
+/* Adds red's material of `kind` to `pack`. */
+static void
+add_red_material(test_pack_t* pack, texture_kind_t kind) {
+    add_material(pack, "red" R3D_TEXTURE_MATERIAL_SUFFIX "0", kind);
 }
 
 static void
@@ -9809,6 +9815,97 @@ test_has_textures_reads_the_pack_mesh(void) {
     TEST_ASSERT_FALSE(renderer_has_textures(ENTITY_NONE));
     TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
     TEST_ASSERT_TRUE(renderer_has_textures(red));
+}
+
+/* Shows, in the fixture, a textured red quad carrying a green one, textured by `*child` or with no textures when NULL. */
+static void
+show_textured_family(const texture_kind_t* child, entity_t* red, entity_t* green) {
+    enum { CHILD_ENTRIES = 2 }; /* its LUVS and its material */
+
+    const scene_spec_t* family = spec_named("test_family");
+    const int entries = TEXTURED_PACK_ENTRIES + (child != NULL ? CHILD_ENTRIES : 0);
+    test_pack_t pack = test_pack_begin(fx.bytes, PACK_MAX, entries);
+    make_quad_entry(test_pack_add(&pack, "red", R3D_LIT_MESH_ASSET, QUAD_BYTES), UINT8_MAX, 0, 0, 1);
+    make_quad_entry(test_pack_add(&pack, "green", R3D_LIT_MESH_ASSET, QUAD_BYTES), 0, UINT8_MAX, 0, 1);
+    make_scene_entry(test_pack_add(&pack, family->id, SCENE_ASSET, scene_entry_size(family)), family);
+    make_textured_luvs(
+        test_pack_add(&pack, "red" R3D_TEXTURE_UVS_NAME_SUFFIX, R3D_TEXTURE_UVS_ASSET, TEXTURED_LUVS_BYTES));
+    add_red_material(&pack, TEXTURE_PATTERN);
+    if (child != NULL) {
+        make_textured_luvs(
+            test_pack_add(&pack, "green" R3D_TEXTURE_UVS_NAME_SUFFIX, R3D_TEXTURE_UVS_ASSET, TEXTURED_LUVS_BYTES));
+        add_material(&pack, "green" R3D_TEXTURE_MATERIAL_SUFFIX "0", *child);
+    }
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_open(&fx.pack, fx.bytes, test_pack_finish(&pack)));
+    const entity_t scene = show(family->id);
+    *red = entity_find(scene, name_hash("red"));
+    *green = entity_find(scene, name_hash("green"));
+}
+
+/* Asserts whether `red` and `green` draw with textures after `red` takes `on`. */
+static void
+check_family_textured(entity_t red, bool on, entity_t green, bool green_drawn) {
+    TEST_ASSERT_TRUE(renderer_set_textured(red, on, NULL));
+    TEST_ASSERT_EQUAL(on, renderer_mesh(red)->texturing != NULL);
+    TEST_ASSERT_EQUAL(green_drawn, renderer_mesh(green)->texturing != NULL);
+}
+
+static void
+test_textures_turn_on_and_off_for_a_renderer_under_the_entity(void) {
+    const texture_kind_t kind = TEXTURE_PATTERN;
+    entity_t red;
+    entity_t green;
+    fixture();
+    show_textured_family(&kind, &red, &green);
+    check_family_textured(red, true, green, true);
+    check_family_textured(red, false, green, false);
+}
+
+static void
+test_a_renderer_without_textures_under_the_entity_is_passed_over(void) {
+    entity_t red;
+    entity_t green;
+    fixture();
+    show_textured_family(NULL, &red, &green);
+    check_family_textured(red, true, green, false);
+    check_family_textured(red, false, green, false);
+}
+
+static void
+test_a_cut_under_the_entity_stays_on(void) {
+    const texture_kind_t kind = TEXTURE_CUT;
+    entity_t red;
+    entity_t green;
+    fixture();
+    show_textured_family(&kind, &red, &green);
+    check_family_textured(red, true, green, true);
+    check_family_textured(red, false, green, true);
+}
+
+/* The child's textures are refused memory: the call says so, its parent keeps its own, and asking again with
+ * memory gives the child them. */
+static void
+test_a_renderer_under_the_entity_out_of_memory_is_reported(void) {
+    enum { MEMORY_REFUSALS_MAX = 8 };
+
+    const texture_kind_t kind = TEXTURE_PATTERN;
+    entity_t red;
+    entity_t green;
+    fixture();
+    scene_failure_t why = {0};
+    bool reported = false;
+    for (int allocation = 0; !reported; allocation++) {
+        TEST_ASSERT_LESS_THAN_INT(MEMORY_REFUSALS_MAX, allocation);
+        scene_unload_all();
+        show_textured_family(&kind, &red, &green);
+        scene_fail_allocation_after = allocation;
+        const bool on = renderer_set_textured(red, true, &why);
+        scene_fail_allocation_after = -1;
+        reported = !on && renderer_mesh(red)->texturing != NULL;
+    }
+    TEST_ASSERT_EQUAL_INT(SCENE_ERR_MEMORY, why.status);
+    TEST_ASSERT_NULL(renderer_mesh(green)->texturing);
+    check_family_textured(red, true, green, true);
 }
 
 /* Another mesh does not draw or keep the textures opened for the one it
@@ -10145,6 +10242,10 @@ run_scene_suite(void) {
     RUN_TEST(test_a_textured_quad_keeps_its_lights_hue_over_a_grey_tint);
     RUN_TEST(test_textures_without_memory_for_tints_draw_the_material);
     RUN_TEST(test_has_textures_reads_the_pack_mesh);
+    RUN_TEST(test_textures_turn_on_and_off_for_a_renderer_under_the_entity);
+    RUN_TEST(test_a_renderer_without_textures_under_the_entity_is_passed_over);
+    RUN_TEST(test_a_cut_under_the_entity_stays_on);
+    RUN_TEST(test_a_renderer_under_the_entity_out_of_memory_is_reported);
     RUN_TEST(test_a_mesh_of_other_counts_is_not_drawn_with_the_old_meshs_textures);
     RUN_TEST(test_a_mesh_of_the_same_counts_opens_its_textures_again_after_the_swap);
     RUN_TEST(test_a_mesh_with_face_colours_draws_textured_triangles_plain);

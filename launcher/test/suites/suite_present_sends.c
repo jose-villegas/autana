@@ -255,6 +255,7 @@ test_present_expanded_frame_sends_a_change_as_its_box(void) {
     gfx_present();
     const gfx_send_window_t sent = log[0];
     free(log);
+    gfx_mode_exit(); /* frees the half picture */
 
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, windows, "the change did not go out as one send");
     TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_floor(box.x), sent.x0, "the send starts left of the box");
