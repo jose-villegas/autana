@@ -273,7 +273,8 @@ apply_settings(void) {
 /* The bake's box in the camera's parent's space, where the orbit turns. */
 static box3f_t
 room_of(entity_t bake) {
-    const transformf_t parent = transform_world(entity_parent(camera)), world = transform_world(bake);
+    const transformf_t parent = transform_world(entity_parent(camera));
+    const transformf_t world = transform_world(bake);
     const transformf_t in_parent = transformf_relative(&parent, &world);
     const mat4f_t model = transformf_compute_matrix(&in_parent);
     return r3d_lit_mesh_world_bounds(renderer_mesh(bake), &model);
