@@ -157,7 +157,7 @@ expand_nearest_box(recti_t box, gfx_color_t* destination) {
     for (int y = box.y; y < recti_bottom(box); y++) {
         gfx_color_t* const out = destination + ((size_t)(y - box.y) * GFX_WIDTH) + box.x;
         if (y > box.y && y % 2 != 0) {
-            /* Library call: one bulk copy of the row above, a row of the box rather than a pixel. */
+            /* One bulk copy of the row above, a row of the box rather than a pixel. */
             memcpy(out, out - GFX_WIDTH, (size_t)box.w * sizeof(*out));
         } else {
             simd_repeat2_u16(out, half_image + ((size_t)(y / 2) * HALF_WIDTH) + (box.x / 2), (size_t)box.w / 2);

@@ -247,17 +247,20 @@ test_present_expanded_frame_sends_a_change_as_its_box(void) {
     gfx_present();
     const recti_t box = {BOX_X + 1, BOX_Y + 1, BOX_W, BOX_H};
     gfx_expand_frame(false, &box, 1);
-    gfx_send_window_t log[WINDOWS_MAX];
+    gfx_send_window_t* const log = malloc((WINDOWS_MAX) * sizeof *log);
+    TEST_ASSERT_NOT_NULL(log);
     const int windows = present_logged(log);
     gfx_set_panel_clock_hz(restore_hz);
     gfx_mark_all_dirty();
     gfx_present();
+    const gfx_send_window_t sent = log[0];
+    free(log);
 
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, windows, "the change did not go out as one send");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_floor(box.x), log[0].x0, "the send starts left of the box");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_ceil(recti_right(box)), log[0].x1, "the send ends right of the box");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_floor(box.y), log[0].y0, "the send starts above the box");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_ceil(recti_bottom(box)), log[0].y1, "the send ends below the box");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_floor(box.x), sent.x0, "the send starts left of the box");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_ceil(recti_right(box)), sent.x1, "the send ends right of the box");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_floor(box.y), sent.y0, "the send starts above the box");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_ceil(recti_bottom(box)), sent.y1, "the send ends below the box");
 }
 
 void
