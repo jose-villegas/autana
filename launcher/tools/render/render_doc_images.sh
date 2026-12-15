@@ -177,6 +177,11 @@ case "${1:-}" in
         . "$ROOT/scripts/lib/python.sh"
         PYTHON=$(find_python) || exit 2
         declared=$("$PYTHON" launcher/tools/docs/figures_runner.py list --outputs) || exit 2
+        image_scripts="launcher/tools/render/render_doc_images.sh $(ls launcher/tools/render/scenes/*.sh 2>/dev/null || true)
+            launcher/tools/render/doc_images_demo.sh launcher/tools/render/doc_import_examples.py $app_image_scripts"
+        # A comment claims an image only by its file name: any word of prose could be some image's stem.
+        # shellcheck disable=SC2086 # a list of paths without spaces
+        code=$(grep -hv '^[[:space:]]*#' $image_scripts)
         for image in $(cd "$IMAGES" && find . -type f | sed 's|^\./||' | LC_ALL=C sort); do
             case "$image" in render/gpu/*|render/meshlets/*) continue ;; esac
             if printf '%s\n' "$declared" | grep -qxF -- "$image"; then
@@ -192,8 +197,7 @@ case "${1:-}" in
                         continue
                     fi ;;
             esac
-            if ! grep -qF -- "$stem" "$TOOLS_DIR/render_doc_images.sh" "$TOOLS_DIR"/scenes/*.sh "$TOOLS_DIR/doc_images_demo.sh" "$TOOLS_DIR/doc_import_examples.py" \
-                $app_image_scripts; then
+            if ! printf '%s\n' "$code" | grep -qF -- "$stem" && ! grep -qF -- "$stem." $image_scripts; then
                 claimed=0
                 # A name an app's loop ends with its variable, as render-lab-stress-$key.
                 prefix=$stem

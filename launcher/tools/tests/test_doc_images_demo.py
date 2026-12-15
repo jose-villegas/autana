@@ -243,7 +243,9 @@ class DocImageFailureTest(unittest.TestCase):
             demo.touch()
             images = root / "docs/images/render"
             images.mkdir(parents=True)
-            for stem in ("gallery-depth", "gallery-missing", "unknown-depth",
+            # A word of a comment in render_doc_images.sh is no claim.
+            self.assertIn("# Two frames settle the window", (tools / "render_doc_images.sh").read_text(encoding="utf-8"))
+            for stem in ("gallery-depth", "gallery-missing", "unknown-depth", "settle",
                          "gallery-small-fill-smooth", "gallery-small-fill-fast-diff",
                          "gallery-small-fill-dither-diff", "gallery-small-fill-grain-diff"):
                 (images / f"{stem}.gif").touch()
@@ -254,6 +256,7 @@ class DocImageFailureTest(unittest.TestCase):
             self.assertNotIn("orphan render/gallery-small-fill-", done.stdout)
             self.assertIn("orphan render/gallery-missing.gif", done.stdout)
             self.assertIn("orphan render/unknown-depth.gif", done.stdout)
+            self.assertIn("orphan render/settle.gif", done.stdout)
 
     def test_scratch_bake_packs_the_replacement_and_renders_its_object(self):
         with tempfile.TemporaryDirectory() as directory:

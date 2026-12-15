@@ -56,6 +56,31 @@ contact_images() {
 
 }
 
+# One held view before and after its quiet tiles refine: settle_pair NAME SCENE [renderer options].
+# Frame SETTLE_FRAMES is past the hold, so both pictures are the same frame.
+SETTLE_FRAMES=38
+settle_pair() {
+    name=$1
+    scene=$2
+    shift 2
+    for look in live settled; do
+        settle_us=1
+        [ "$look" = settled ] || settle_us=0
+        run "$W/render_lab_render" --quarter 1 --no-hud --scene "$scene" --frames "$SETTLE_FRAMES" "$@" \
+            --live-tune render.settle_frame_us="$settle_us" -o "$W/settle-$name-$look.bmp" \
+            > "$W/settle-$name-$look-console.log" 2> "$W/settle-$name-$look.log"
+    done
+}
+
+settle_images() {
+    settle_pair sponza sponza --console "0:pose 0" --tune render.partial_redraw=1
+    settle_pair wall stress-settle
+    run "$PYTHON" launcher/tools/render/render_compare.py --out "$RENDER_OUT/settle.png" \
+        --row "Held Sponza view" "$W/settle-sponza-live.bmp" "$W/settle-sponza-settled.bmp" \
+        --row "Held textured wall" "$W/settle-wall-live.bmp" "$W/settle-wall-settled.bmp" \
+        --label-a Live --label-b Settled --crops 2 > "$W/settle-compare.log"
+}
+
 if [ "${3:-}" = --contacts-only ]; then
     run sh launcher/main/apps/render_lab/tools/render_lab_render_host.sh --build-only -o "$W" > "$W/scenes.log"
     contact_images
@@ -101,6 +126,7 @@ for key in $(sed -n 's/^ *X([A-Z_]*, "\([^"]*\)".*/\1/p' launcher/main/apps/rend
 done
 
 contact_images
+settle_images
 
 # The biggest herd walking for 12 s at its own pace, so each gait's feet keep
 # to the ground, while the orbit makes a fifth of a turn. The camera starts at
