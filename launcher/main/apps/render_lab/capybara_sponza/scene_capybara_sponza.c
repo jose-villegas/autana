@@ -273,14 +273,10 @@ apply_settings(void) {
 /* The bake's box in the camera's parent's space, where the orbit turns. */
 static box3f_t
 room_of(entity_t bake) {
-    const mat4f_t model = transform_world_matrix(bake);
-    const box3f_t world = r3d_lit_mesh_world_bounds(renderer_mesh(bake), &model);
-    const transformf_t parent = transform_world(entity_parent(camera));
-    box3f_t room = box3f_empty();
-    for (int k = 0; k < BOX3_CORNERS; k++) {
-        room = box3f_extend(room, transformf_inverse_point(&parent, box3f_corner(world, k)));
-    }
-    return room;
+    const transformf_t parent = transform_world(entity_parent(camera)), world = transform_world(bake);
+    const transformf_t in_parent = transformf_relative(&parent, &world);
+    const mat4f_t model = transformf_compute_matrix(&in_parent);
+    return r3d_lit_mesh_world_bounds(renderer_mesh(bake), &model);
 }
 
 /* Sponza with its bake drawn textured, its camera held still for the run to place. */

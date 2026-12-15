@@ -141,6 +141,7 @@
     /* The distance along `direction` (not zero) from `from` to where it leaves the box: the least of each moving      \
      * axis's (face - from_k) / direction_k; zero when `from` is outside it or it is empty. */ \
     static inline T P##_ray_exit(P##_t b, V##_t from, V##_t direction) {                                                 \
+        assert(!V##_equal(direction, V##_zero()));                                                                       \
         if (!P##_contains_point(b, from)) {                                                                              \
             return OPS##_zero();                                                                                         \
         }                                                                                                                \
