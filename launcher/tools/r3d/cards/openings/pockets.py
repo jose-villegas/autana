@@ -7,7 +7,7 @@ import numpy as np
 
 from r3d import log
 from r3d.cards.openings.holes import DEPTH, Hole
-from r3d.cards.openings.rims import Rim, hole_rim, wall_rims
+from r3d.cards.openings.rims import Rim, hole_rim, quad_axes, wall_rims
 from r3d.ray_query import LAUNCH, STEP, RayQuery, chunks
 
 # Depth in metres beyond which a hit counts toward the pocket's deep share.
@@ -76,8 +76,7 @@ class Pocket:
 
     @cached_property
     def axes(self):
-        edges = self.outline[[1, -1]] - self.outline[0]
-        return edges / np.linalg.norm(edges, axis=1, keepdims=True)
+        return quad_axes(self.outline)
 
     def behind_wall(self, eyes, wall, tick=STEP):
         """Project the foremost possible cut edge onto a quad one output tick behind the wall."""

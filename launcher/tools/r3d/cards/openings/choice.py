@@ -76,14 +76,19 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
     """Trace once per candidate set and retain measured pieces across floor shares."""
     from r3d.cards.openings.capture import picture_size, probe_pixels
     from r3d.cards.openings.emit import budget_scale, picture_tiles, rim_mesh
+    from r3d.cards.openings.ornaments import FACE, pocket_faces, volume_cuts
     from r3d.cards.openings.street import nearest_opening_eye
     from r3d.cards.pages import PAGE_CONTENT_SIDE
+    from r3d.geometry import triangle_search
     from r3d.simplify import object_groups
 
     _, welded = weld_map(src.p.astype(np.float32), tolerance=None)
     groups = object_groups(src.p, src.tri_v, src.tri_o, welded=welded)
     pieces = grouped_indices(groups)
+    place = tick is not None and choice != "fit"
+    search = triangle_search(src.p[src.tri_v]) if place else None
     active, meshes, parallax = [], [], []
+    enclosed, fragments = [], []
     seen = np.zeros((len(detected), len(eyes)), dtype=bool)
     for index, pocket in enumerate(detected):
         rows = np.union1d(pocket.front, pocket.tris)
@@ -94,9 +99,20 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
         parallax.append((len(rows), shifts[pick]))
         log(f"openings plane {index}: {shifts} px, picked {pick}")
         pocket = replace(pocket, card_depth=depths[pick])
+        whole, partial_rows = [], []
+        if place:
+            wall = pocket.hole.plane.tris
+            placed = pocket.behind_wall(eyes, src.p[src.tri_v[wall]].reshape(-1, 3), tick)
+            for row, section in volume_cuts(placed, pocket_faces(placed, search), wall):
+                (whole if section.covers(FACE) else partial_rows).append(row)
+        # Charge only complete rows. The wall cut leaves each crossing face's exterior in the rest.
+        enclosed.append(np.asarray(whole, dtype=int))
+        fragments.append(np.asarray(partial_rows, dtype=int))
+        if partial_rows:
+            pocket = replace(pocket, tris=np.setdiff1d(pocket.tris, fragments[-1]))
         active.append(pocket)
         meshes.append(rim_mesh(pocket))
-    all_rows = np.unique(np.concatenate([p.tris for p in detected]))
+    all_rows = np.unique(np.concatenate([p.tris for p in active]))
     corners = src.p[src.tri_v[all_rows]]
     weights = uniform_barycentric(np.random.default_rng(seed), (len(corners), COVERAGE_SAMPLES))
     samples = np.einsum("tsv,tvc->tsc", weights, corners)
@@ -120,8 +136,9 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
             f"{rays} source rays and {reached} card rays traced")
         removed = np.zeros(len(src.tri_v), dtype=bool)
         owned = []
-        for pocket in candidates:
+        for index, pocket in zip(indices, candidates, strict=True):
             rows_owned = np.union1d(pocket.front, pocket.tris[covered[pocket.tris]])
+            rows_owned = np.union1d(rows_owned, enclosed[index])
             owned.append(rows_owned[~removed[rows_owned]])
             removed[rows_owned] = True
         rests = {}
@@ -139,9 +156,11 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
                 left, rest = rests[group]
                 whole = np.union1d(left, saved[local]).astype(np.intp, copy=False)
                 pairs.append((piece(group, whole.tobytes()), rest))
-            kept = replace(pocket, tris=np.intersect1d(pocket.tris, saved),
-                           front=np.intersect1d(pocket.front, saved), visible_eyes=np.flatnonzero(mask))
-            if tick is not None and choice != "fit":
+            interior = np.intersect1d(pocket.tris, saved)
+            kept = replace(pocket, tris=interior,
+                           front=np.union1d(np.setdiff1d(saved, interior), fragments[index]),
+                           visible_eyes=np.flatnonzero(mask))
+            if place:
                 eye = nearest_opening_eye(kept, eyes, source)
                 if eye is None:
                     eye = eyes[np.argmin(np.linalg.norm(eyes - kept.centre, axis=1))]
@@ -151,7 +170,7 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
             offers.append((index, kept, saved, len(mesh[2]), shift, pairs))
 
         sizing = None
-        if tick is not None and choice != "fit":
+        if place:
             placed = [row[1] for row in offers]
             pitches = [probe_pixels(p, eyes, focal_px)[0] for p in placed]
             sizes = [picture_size(p.loops[0], pitch) for p, pitch in zip(placed, pitches, strict=True)]

@@ -6,7 +6,7 @@ import numpy as np
 from shapely import Polygon, STRtree, convex_hull, intersects_xy, multipoints
 
 from r3d.cards.openings.walls import LAYER
-from r3d.geometry import WELD_TOLERANCE, grouped_indices, part_labels, weld_map
+from r3d.geometry import WELD_TOLERANCE, grouped_indices, part_labels, triangle_search, triangles_within, weld_map
 
 # A wall face within its plane bin cannot also be an ornament.
 WALL_LAYER = LAYER
@@ -118,17 +118,121 @@ def grow_assemblies(src, pockets, reserved, planes):
     return grown
 
 
+# Coordinates in the source triangle, along its two edges from the first corner.
+BASIS = np.array([[0., 0.], [1., 0.], [0., 1.]])
+FACE = Polygon(BASIS)
+
+
+def face_coordinates(face, polygon):
+    """Express a projected polygon in the source triangle's barycentric chart."""
+    from shapely.affinity import affine_transform
+
+    inverse = np.linalg.inv((face[1:] - face[0]).T)
+    return affine_transform(polygon, [*inverse.flat, *(-inverse @ face[0])])
+
+
+def slab_section(face, depth, aperture, far):
+    """Pull the aperture prism back to the triangle, including faces edge-on to the wall."""
+    from shapely import LineString, MultiPoint, get_parts, union_all
+
+    def half_space(values):
+        inside = values >= 0
+        if inside.all():
+            return FACE
+        if not inside.any():
+            return Polygon()
+        a = np.flatnonzero(inside != np.roll(inside, -1))
+        b = (a + 1) % len(values)
+        fraction = values[a] / (values[a] - values[b])
+        cross = BASIS[a] + fraction[:, None] * (BASIS[b] - BASIS[a])
+        return MultiPoint(np.vstack((BASIS[inside], cross))).convex_hull
+
+    slab = half_space(depth).intersection(half_space(far - depth))
+    if not slab.area:
+        return Polygon()
+    edges = (face[1:] - face[0]).T
+    if np.linalg.matrix_rank(edges) == len(edges):
+        return slab.intersection(face_coordinates(face, aperture))
+
+    axis = np.ptp(face, axis=0).argmax()
+    values = face[:, axis]
+    line = LineString(face[[values.argmin(), values.argmax()]])
+    strips = []
+    for part in get_parts(line.intersection(aperture).difference(aperture.boundary)):
+        if part.length:
+            lo, hi = part.bounds[axis::len(edges)]
+            strips.append(half_space(values - lo).intersection(half_space(hi - values)))
+    return slab.intersection(union_all(strips))
+
+
+def pocket_faces(pocket, search):
+    """Bound the retained ring and the volume cut by the actual quad and wall depth."""
+    from shapely import intersects
+
+    plane = pocket.hole.plane
+    quad, = pocket.loops
+    near = -pocket.reach
+    far = max(0., pocket.card_depth)
+    centre = quad.mean(axis=0)
+    middle = (near + far) / 2
+    point = centre @ np.array([plane.u, plane.v]) + (plane.d0 - middle) * plane.n
+    radius = np.hypot(np.linalg.norm(quad - centre, axis=1).max(), far - middle)
+    rows = triangles_within(search, point, radius + WELD_TOLERANCE)
+    corners = search.corners[rows]
+    depth = plane.depth(corners)
+    uv = plane.uv(corners)
+    local = (uv - centre) @ pocket.axes.T
+    extent = np.ptp(quad @ pocket.axes.T, axis=0) / 2 + WELD_TOLERANCE
+    near_quad = ((local.max(axis=1) >= -extent) & (local.min(axis=1) <= extent)).all(axis=1)
+    near_quad &= (depth.max(axis=1) >= near) & (depth.min(axis=1) <= far)
+    indices = np.flatnonzero(near_quad)
+    footprints = convex_hull(multipoints(uv[indices]))
+    keep = intersects(Polygon(quad), footprints)
+    indices = indices[keep]
+    return rows[indices], uv[indices], depth[indices], footprints[keep]
+
+
+def volume_cuts(pocket, nearby, wall):
+    """Non-wall sections in the open aperture. A reveal along its boundary stays."""
+    from shapely import covers, relate_pattern
+
+    rows, uv, depths, footprints = nearby
+    aperture = Polygon(pocket.aperture)
+    in_slab = (depths.max(axis=1) >= 0) & (depths.min(axis=1) <= pocket.card_depth)
+    # Interior contact excludes jambs and fins flush with the aperture boundary.
+    indices = np.flatnonzero(in_slab & ~np.isin(rows, wall) & relate_pattern(footprints, aperture, "T********"))
+    whole = ((depths[indices].min(axis=1) >= 0) & (depths[indices].max(axis=1) <= pocket.card_depth)
+             & covers(aperture, footprints[indices]))
+    for i, full in zip(indices, whole, strict=True):
+        section = FACE if full else slab_section(uv[i], depths[i], aperture, pocket.card_depth)
+        if section.area:
+            yield rows[i], section
+
+
 def cut_wall(src, cards, replaced):
-    """Clip each wall face once against the union of its captures, retaining its winding and UVs."""
-    from shapely import constrained_delaunay_triangles, dwithin, points as xy, union_all
+    """Cut the wall and intersecting surfaces once per face, retaining winding and UVs."""
+    from shapely import area, constrained_delaunay_triangles, dwithin, intersects, points as xy, union_all
     from r3d.mesh_source import with_triangles
 
     cuts = {}
+    search = triangle_search(src.p[src.tri_v]) if len(src.tri_v) else None
     remap = np.cumsum(~replaced) - 1
     for pocket, rim in cards:
         plane = pocket.hole.plane
         polygon = Polygon(pocket.aperture)
         wall = remap[plane.tris[~replaced[plane.tris]]]
+        if search is not None and (pocket.card_depth > 0 or np.any(pocket.lip)):
+            nearby = pocket_faces(pocket, search)
+            rows, _, depths, footprints = nearby
+            sections = dict(volume_cuts(pocket, nearby, wall))
+            # Pin faces covering the lip or meeting the rim from in front. Deeper layers keep their cut pins.
+            skin = (np.abs(depths) <= WALL_LAYER * plane.unit).all(axis=1)
+            proud = (depths.min(axis=1) < 0) & intersects(footprints, polygon.boundary)
+            ring = rows[(skin | proud | np.isin(rows, wall)) & (area(footprints) > 0)]
+            ring = np.setdiff1d(ring, list(sections))
+            rim["points"].extend(src.p[np.unique(src.tri_v[ring])].tolist())
+            for row, section in sections.items():
+                cuts.setdefault(row, []).append((BASIS, section, rim))
         uv = plane.uv(src.p[src.tri_v[wall]])
         lo, hi = pocket.box.reshape(2, 2)
         vertices = np.unique(src.tri_v[wall])
@@ -139,11 +243,16 @@ def cut_wall(src, cards, replaced):
             # Boundary-only contact can carry a rim corner in the middle of a long wall edge.
             overlap = Polygon(face).intersection(polygon)
             if overlap.area or overlap.length:
-                cuts.setdefault(row, (face, []))[1].append((polygon, rim))
-    if not cuts:
-        return src, np.empty(0, dtype=int)
+                cuts.setdefault(row, []).append((face, polygon, rim))
     rows, weights = [], []
-    for row, (face, polygons) in cuts.items():
+    for row, sections in cuts.items():
+        face = sections[0][0]
+        if all(np.array_equal(uv, face) for uv, _, _ in sections):
+            polygons = [(polygon, rim) for _, polygon, rim in sections]
+        else:
+            # One source face can meet openings on different planes.
+            face = BASIS
+            polygons = [(face_coordinates(uv, polygon), rim) for uv, polygon, rim in sections]
         triangle = Polygon(face)
         outside = triangle.difference(union_all([polygon for polygon, _ in polygons]))
         for piece in constrained_delaunay_triangles(outside).geoms:
@@ -159,8 +268,12 @@ def cut_wall(src, cards, replaced):
             rows.append(row)
     for _, rim in cards:
         border = np.asarray(rim["points"])
+        if not len(border):
+            continue
         first, _ = weld_map(border)
         rim["points"] = border[first].tolist()
+    if not cuts:
+        return src, np.empty(0, dtype=int)
     removed = np.array(list(cuts))
     keep = np.setdiff1d(np.arange(len(src.tri_v)), removed)
     owners = np.concatenate((keep, np.asarray(rows, dtype=int)))

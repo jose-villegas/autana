@@ -396,7 +396,7 @@ class PipelineTests(unittest.TestCase):
         with self.subTest("moving the path"):
             self.assertTrue(bundles[0] == bundles[1], "the camera path changed the opening bundle")
         self.assertEqual(hashlib.sha256(bundles[0]).hexdigest(),
-                         "65881218f9192afe8644a2cf89d3d24964763fd562b9212e045ef4c95f0b8e0c")
+                         "5f4d134cb1543454cf75a942e12a23bf174f2bd520ca8b953ffd2bffc9287874")
         prices = [record["choice"] for shape in geometry.shapes for record in mesh_bundle.opening_records(shape)]
         self.assertEqual([(p["card"], p["floor_saved"]) for p in prices], [(True, 54), (True, 50), (True, 74)])
 
@@ -414,6 +414,16 @@ class PipelineTests(unittest.TestCase):
         with (record_captures() as captured,
               patch.object(mesh_import, "switch_inputs", return_value=(panel, 1., 1.))):
             geometry = mesh_import.bake_geometry(job, scene, carve=True)
+        ratios = np.concatenate([np.ptp(p.loops[0] @ p.axes.T, axis=0) / np.ptp(p.aperture @ p.axes.T, axis=0)
+                                 for p, _, _ in captured])
+        from r3d.cards.openings.rims import rim_locks, rim_ticks
+        from r3d.objects import allocate
+
+        scale = job.settings.position_scale
+        locks = rim_locks(np.rint(geometry.positions * scale), rim_ticks(geometry.shapes, scale))
+        rest = allocate.Piece("rest", geometry.positions, geometry.tris, 1, vertex_lock=locks)
+        print("stress floors", [(share, allocate.drawn_floor(rest, share)) for share in allocate.FLOOR_SHARES])
+        print("stress spans", np.percentile(ratios, [0, 50, 90, 100]), "rest", len(geometry.tris))
         self.assertEqual(len(captured), 3)
         from r3d.cards.emit import QUAD_TRIANGLES
         self.assertEqual(len(geometry.shapes[0]["tris"]), len(captured) * len(QUAD_TRIANGLES))
@@ -865,6 +875,163 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue(card.first_hits(origins, rays)[0].all())
         print("floor wall", len(faces), "card", len(triangles), "leaks", leaks)
         self.assertEqual(leaks, {0: 0})
+
+    def test_rim_lock_inherits_split_edges(self):
+        from r3d import mesh_bundle
+        from r3d.cards.openings.emit import rim_mesh
+        from r3d.cards.openings.rims import rim_locks, rim_ticks
+        from r3d.lit_mesh import POSITION_SCALE
+
+        pocket, _ = self.cut_fixture()
+        points, _, _ = rim_mesh(pocket)
+        rim = dict(points=points.tolist(), polygons=[pocket.aperture.tolist()])
+        record = {mesh_bundle.OPENING_RIM: rim, "corners": points.tolist(), "source_triangles": [],
+                  "choice": {"quad": pocket.loops[0].tolist()}}
+        midpoints = (points + np.roll(points, 1, axis=0)) / 2
+        ticks = np.vstack((points, midpoints, points.mean(axis=0))) * POSITION_SCALE
+        held = rim_locks(ticks, rim_ticks([record], POSITION_SCALE))
+        self.assertTrue(held[:-1].all())
+        self.assertFalse(held[-1])
+
+    def test_pocket_volume_crossing_faces(self):
+        from dataclasses import replace
+        from r3d.cards.openings.ornaments import cut_wall
+        from r3d.geometry import face_normals
+
+        pocket, source = self.cut_fixture()
+        pocket = replace(pocket, card_depth=.04)
+        # One sheet crosses the right jamb. A perpendicular fin crosses both depth limits.
+        extra = np.array([[1., 0., -.02], [3., 0., -.02], [1., .5, -.02],
+                          [0., 0., .04], [0., .5, -.04], [0., 0., -.08]])
+        source.tri_v = np.vstack((source.tri_v, len(source.p) + np.arange(len(extra)).reshape(-1, 3)))
+        source.p = np.vstack((source.p, extra))
+        source.colors, source.uv, source.tri_t = source.p, source.p[:, :2], source.tri_v
+        source.tri_o = np.arange(len(source.tri_v))
+        source.tri_m = np.zeros(len(source.tri_v), dtype=int)
+        cut, _ = cut_wall(source, [(pocket, dict(points=[]))], np.zeros(len(source.tri_v), dtype=bool))
+        normal, area = face_normals(cut.p, cut.tri_v)
+        original, _ = face_normals(source.p, source.tri_v)
+        np.testing.assert_allclose(normal, original[cut.tri_o])
+        np.testing.assert_allclose(cut.uv[cut.tri_t], cut.p[cut.tri_v, :2])
+        sheet, fin = source.tri_o[-2:]
+        self.assertAlmostEqual(area[cut.tri_o == sheet].sum(), .125)
+        depths = pocket.hole.plane.depth(cut.p[cut.tri_v[cut.tri_o == fin]])
+        epsilon = np.finfo(float).eps
+        self.assertTrue(((depths.max(axis=1) <= epsilon) |
+                         (depths.min(axis=1) >= pocket.card_depth - epsilon)).all(), depths)
+        self.assertTrue((depths < 0.).any() and (depths > pocket.card_depth).any())
+
+    @needs_llvm
+    def test_pocket_volume_capture(self):
+        from dataclasses import replace
+        from r3d.cards.openings.choice import opening_candidates
+        from r3d.objects.allocate import FLOOR_SHARE
+        from r3d.ray_query import RayQuery, STEP
+
+        pocket, source = self.cut_fixture()
+        source.p[:, 2] = -.04
+        source.tri_o = np.full(len(source.tri_v), WALL)
+        sheet = source.p * [.25, .25, .5]
+        for owner, points in ((SCREEN, sheet * [1., 1., .5]), (EXTRA, sheet), (INTERIOR, sheet - [0., 0., 1.])):
+            source.tri_v = np.vstack((source.tri_v, source.tri_v[:2] + len(source.p)))
+            source.p = np.vstack((source.p, points))
+            source.tri_o = np.r_[source.tri_o, owner, owner]
+        screen = np.flatnonzero(source.tri_o == SCREEN)
+        hidden = np.flatnonzero(source.tri_o == EXTRA)
+        pocket = replace(pocket, front=screen, tris=np.flatnonzero(source.tri_o == INTERIOR))
+        query = RayQuery(source.p, source.tri_v)
+        price = opening_candidates(source, [pocket], query, STREET_EYES, 1, 24., "card", tick=STEP)
+        choice = price(FLOOR_SHARE)
+        (_, kept), = choice.kept
+        self.assertTrue(choice.owned[hidden].all())
+        self.assertTrue(np.isin(hidden, kept.front).all())
+
+    @needs_llvm
+    def test_pocket_volume(self):
+        from dataclasses import replace
+        from shapely import Polygon, constrained_delaunay_triangles, linestrings, polygons, union_all
+        from r3d import mesh_bundle, simplify
+        from r3d.cards.openings.emit import rim_mesh
+        from r3d.cards.openings.ornaments import cut_wall
+        from r3d.cards.openings.report import opening_leaks
+        from r3d.cards.openings.rims import rim_ticks
+        from r3d.lit_mesh import POSITION_SCALE
+        from r3d.objects import allocate
+        from r3d.ray_query import RayQuery
+
+        scale = 100 * POSITION_SCALE
+        pocket, source = self.cut_fixture()
+        # The neighbouring skin carries a shallow scallop between the original corner pins.
+        x = np.linspace(-2., 2., 17)
+        top = np.column_stack((x, 1. + .06 * np.resize([0., 1., 0., -1.], len(x))))
+        arch = np.vstack((top, [2., -1.], [-2., -1.]))
+        wall = Polygon(source.p[:, :2], [arch])
+        pieces = constrained_delaunay_triangles(wall)
+        xy = np.concatenate([np.asarray(t.exterior.coords)[:-1] for t in pieces.geoms])
+        points = np.column_stack((xy, np.zeros(len(xy))))
+        faces = np.arange(len(points)).reshape(-1, 3)
+        points, faces, _ = simplify.densify(points, faces, np.zeros(len(faces), dtype=int), 1.)
+        eyes = np.array([[0., y, 2.25] for y in np.linspace(-1., 1., 7)])
+        plane = replace(pocket.hole.plane, tris=np.flatnonzero(points[faces, 1].max(axis=1) <= -1.))
+        pocket = replace(pocket, hole=replace(pocket.hole, plane=plane), footprint=plane.uv(
+            np.column_stack((arch, np.zeros(len(arch))))), card_depth=.04, lip=.2)
+        card, _, quad = rim_mesh(pocket)
+        front = card.copy()
+        front[:, 2] = -.01
+        for share in (None, *allocate.FLOOR_SHARES):
+            hidden = share is None
+            with self.subTest(hidden=hidden, share=share):
+                sheet = front * [.5, .5, 1.] - [0., 0., .02]
+                source.p = np.vstack((points, sheet)) if hidden else points
+                source.tri_v = np.vstack((faces, quad + len(points))) if hidden else faces
+                source.tri_m = np.zeros(len(source.tri_v), dtype=int)
+                source.tri_o = (np.arange(len(source.tri_v)) >= len(faces)).astype(int)
+                source.object_names = ("wall", "sheet")
+                source.uv, source.colors, source.tri_t = source.p[:, :2], source.p, source.tri_v
+                corners = np.column_stack((pocket.rim.polygons[0], np.zeros(len(pocket.rim.polygons[0]))))
+                rim = dict(points=corners.tolist(), polygons=[pocket.aperture.tolist()])
+                cut, _ = cut_wall(source, [(pocket, rim)], np.zeros(len(source.tri_v), dtype=bool))
+                record = {mesh_bundle.OPENING_RIM: rim, "corners": card.tolist(),
+                          "source_triangles": list(range(len(source.tri_v), len(source.tri_v) + len(quad))),
+                          "choice": {"wall": 0, "quad": pocket.loops[0].tolist()}}
+
+                def floor(pieces, *args):
+                    error = max(piece.outline_limit for piece in pieces)
+                    return allocate.SharedError(error, {p.name: allocate.piece_count(p, error, share)
+                                                         for p in pieces}, share)
+
+                if hidden:
+                    # Inspect the source cut before simplification can discard the independent sheet.
+                    pos, rest = cut.p, cut.tri_v
+                else:
+                    with patch.object(allocate, "allocate", floor):
+                        pos, _, rest, _ = simplify.simplify(
+                            cut.p, cut.colors, cut.tri_v, cut.tri_m, len(cut.tri_v), colour_deviation=1.,
+                            locked_ticks=rim_ticks([record], scale), position_scale=scale,
+                            allocation=simplify.Allocation())
+                original = SimpleNamespace(p=np.vstack((source.p, front)),
+                                           tri_v=np.vstack((source.tri_v, quad + len(source.p))),
+                                           tri_o=np.r_[source.tri_o, np.zeros(len(quad), dtype=int)],
+                                           object_names=source.object_names)
+                before = RayQuery(original.p, original.tri_v)
+                after = RayQuery(np.vstack((pos, card)), np.vstack((rest, quad + len(pos))))
+                inspection = SimpleNamespace(planes=[plane], scale=scale, src=original,
+                                             source_rows=np.arange(len(original.tri_v)),
+                                             walls=np.where(np.arange(len(original.tri_v)) < len(faces), 0, -1),
+                                             cards=np.arange(len(rest) + len(quad)) >= len(rest),
+                                             rest=RayQuery(pos, rest))
+                row, = opening_leaks(before, after, eyes, [record], 1., inspection=inspection)
+                print("pocket floor", hidden, share, len(faces), len(cut.tri_v), len(rest), row)
+                with self.subTest("in front"):
+                    self.assertEqual(row["in_front"], 0)
+                with self.subTest("over wall"):
+                    self.assertEqual(row["over_wall"], 0)
+                with self.subTest("rim edges"):
+                    edges = np.stack((pos[rest], pos[np.roll(rest, 1, axis=1)]), axis=2)
+                    border = union_all(linestrings(edges[..., :2].reshape(-1, 2, 2)))
+                    opening = Polygon(arch)
+                    self.assertAlmostEqual(opening.boundary.difference(border).length, 0.)
+                    self.assertAlmostEqual(opening.intersection(union_all(polygons(pos[rest, :2]))).area, 0.)
 
     @staticmethod
     def cut_fixture():
@@ -1423,8 +1590,15 @@ class PipelineTests(unittest.TestCase):
                 self.assertTrue(Polygon(card.outline).covers(Polygon(plane.uv(rim))))
         with self.subTest("full assembly"):
             self.assertEqual(np.count_nonzero(geometry.src.tri_o != WALL), 0)
-        with self.subTest("same selection"):
-            np.testing.assert_array_equal(picture.call_args.kwargs["triangles"], np.flatnonzero(source.tri_o != WALL))
+        with self.subTest("capture includes the offset wall sliver"):
+            aperture = Polygon(card.aperture)
+            corners = source.p[source.tri_v]
+            crossing = [i for i in np.flatnonzero(source.tri_o == WALL)
+                        if (plane.depth(corners[i]) <= card.card_depth).all()
+                        and Polygon(plane.uv(corners[i])).intersection(aperture).area > 0]
+            self.assertTrue(crossing)
+            expected = np.union1d(np.flatnonzero(source.tri_o != WALL), crossing)
+            np.testing.assert_array_equal(picture.call_args.kwargs["triangles"], expected)
 
     @needs_llvm
     def test_whole_window(self):
