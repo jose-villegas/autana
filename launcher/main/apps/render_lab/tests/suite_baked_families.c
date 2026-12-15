@@ -10,6 +10,7 @@
 #include "apps/render_lab/sponza_content.h"
 #include "apps/render_lab/tests/scene_suite.h"
 #include "core/memory.h"
+#include "render/texture/r3d_texture.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 
@@ -54,6 +55,40 @@ test_every_family_leaves_a_profiled_visit_its_room(void) {
     }
 }
 
+/* Turns `bake`'s textures `on` and asserts every part under it took the
+ * setting; returns how many. A cut, such as a leaf card, draws either way. */
+static int
+check_parts_textured(entity_t bake, bool on) {
+    int parts = 0;
+    TEST_ASSERT_TRUE_MESSAGE(renderer_set_textured(bake, on, NULL), entity_name(bake));
+    TEST_ASSERT_EQUAL_MESSAGE(on, renderer_mesh(bake)->texturing != NULL, entity_name(bake));
+    for (entity_t e = entity_next(bake, ENTITY_NONE); !handle_is_none(e); e = entity_next(bake, e)) {
+        const r3d_mesh_texturing_t* drawn = renderer_has_textures(e) ? renderer_mesh(e)->texturing : NULL;
+        const bool cuts = drawn != NULL && r3d_texture_texturing_cuts(drawn);
+        if (renderer_has_textures(e) && !cuts) {
+            TEST_ASSERT_EQUAL_MESSAGE(on, drawn != NULL, entity_name(e));
+            parts++;
+        }
+    }
+    return parts;
+}
+
+/* Every part of a bake, a renderer each, takes the setting, not only the first. */
+static void
+test_textures_turn_on_and_off_for_every_part_of_a_bake(void) {
+    int parts = 0;
+    for (int f = 0; f < BAKED_FAMILY_COUNT; f++) {
+        const scene_baked_t* family = baked_families[f];
+        scene_suite_t loaded = scene_suite_load(family->scene);
+        TEST_ASSERT_FALSE_MESSAGE(handle_is_none(loaded.scene), family->scene);
+        const entity_t bake = entity_find(loaded.scene, name_hash(family->bake));
+        parts += check_parts_textured(bake, true);
+        parts += check_parts_textured(bake, false);
+        scene_suite_release(&loaded);
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, parts);
+}
+
 static void
 test_only_the_bistro_family_skips_hidden_clusters(void) {
     for (int f = 0; f < BAKED_FAMILY_COUNT; f++) {
@@ -66,6 +101,7 @@ static void
 run_baked_families_suite(void) {
     RUN_TEST(test_only_the_bistro_family_skips_hidden_clusters);
     RUN_TEST(test_every_family_places_its_bake_and_its_camera);
+    RUN_TEST(test_textures_turn_on_and_off_for_every_part_of_a_bake);
     RUN_TEST(test_every_family_leaves_a_profiled_visit_its_room);
 }
 

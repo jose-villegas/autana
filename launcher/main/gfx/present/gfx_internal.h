@@ -33,9 +33,8 @@ bool gfx_set_clear_on_send(bool on, gfx_color_t colour);
 const gfx_target_t* gfx_present_target(void);
 /* True while a band or an overlay replay is drawn; draw marks nothing dirty then. */
 bool gfx_present_in_band(void);
-/* Save and restore the clip verbatim, including empty boxes. Restore does not
- * clamp; callers must supply a saved clip or a screen-intersected box. */
-recti_t gfx_clip_save(void);
+/* Restore a clip verbatim, including an empty box (gfx_clip() saves it). It
+ * does not clamp; callers supply a saved clip or a screen-intersected box. */
 void gfx_clip_restore(recti_t clip);
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
@@ -67,8 +66,8 @@ extern gfx_mode_t current_mode;
 
 bool alloc_full_framebuffer(void);
 /* A frame overlay drawn over rows [y0, y1) of `target`, through the band
- * strip, as band mode draws one. */
-void replay_overlay(gfx_band_overlay_fn overlay, const gfx_target_t* target, int y0, int y1);
+ * strip, as band mode draws one, its pixels clipped to `clip`. */
+void replay_overlay(gfx_band_overlay_fn overlay, const gfx_target_t* target, int y0, int y1, recti_t clip);
 
 /* modes/indexed/gfx_indexed.c: the index image and its tables. Begin takes
  * the granted grid: false, holding nothing, when the grid is empty or its
@@ -78,9 +77,11 @@ void indexed_end(void);
 gfx_indexed_frame_t indexed_frame(void);
 
 /* expand/gfx_expand.c: an expanded frame, the half picture doubled into rows
- * [y0, y1), with the frame overlay replayed over them; and its end, after
- * the present. */
+ * [y0, y1), with the frame overlay replayed over them; the same for a box of
+ * one strip (even edges), packed at its own width; and its end, after the
+ * present. */
 void expand_rows(int y0, int y1, gfx_color_t* destination);
+void expand_box(recti_t box, gfx_color_t* destination);
 void clear_expanded_frame(bool free_picture);
 #ifndef ESP_PLATFORM
 /* gfx_reset_for_test(): no expanded frame, picture or overlay. */
@@ -113,6 +114,7 @@ bool send_fb_rows(int y0, int y1);
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 extern int64_t dev_bytes_sent;
+extern int dev_windows_sent;
 #endif
 
 #if CONFIG_LAUNCHER_DEVELOPMENT
@@ -140,6 +142,8 @@ void mark_strip_overlay(gfx_color_t* slot, int row);
 bool send_row_with_overlays(int row, int y);
 void overlay_take_off_last_borders(bool (*send_rows)(int y0, int y1), int* queued);
 void send_audit_capture(int x0, int y0, int w, int h, const gfx_color_t* buf);
+/* Records a window in the send-window log (gfx_set_send_window_log()). */
+void send_window_note(int x0, int y0, int w, int h);
 void send_audit_check(void);
 #endif
 #endif
