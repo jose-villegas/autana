@@ -25,7 +25,7 @@ gfx_get_windows_sent(void) {
 #endif
 
 /* Avoids instruction-cache misses on every panel window.
- * IRAM budget: release 32 B, dev 108 B, diag 108 B */
+ * IRAM budget: release 32 B, dev 128 B, diag 128 B */
 int IRAM_ATTR
 gfx_panel_send(int x0, int y0, int x1, int y1, const gfx_color_t* rgb565be) {
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
