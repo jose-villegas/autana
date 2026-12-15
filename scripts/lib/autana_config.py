@@ -12,8 +12,6 @@ import os
 import re
 from pathlib import Path
 
-import help_layout
-
 CONFIG_NAME = "autana.local.toml"
 # Private channels autana fills for its own children; never settings. The
 # project a running command acts on, so a child reads the file of the checkout
@@ -58,6 +56,8 @@ def project_dir():
 
 
 def help_text():
+    # Imported here: the build scripts read settings and never print help.
+    import help_layout
     intro = (f"{CONFIG_NAME} in the project folder holds per-checkout settings; "
              "gitignored, optional.")
     width = max(len(key) for key in KEYS)
