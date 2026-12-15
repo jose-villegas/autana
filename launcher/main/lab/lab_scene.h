@@ -8,11 +8,22 @@
 #include "app/app_console.h"
 #include "build/build_variant.h"
 #include "input/input.h"
+#include "lab/lab_orbit.h"
 #include "lab/ui/lab_menu_screen.h"
 #include "scene/scene.h"
 
 /* The longest status line a scene's `status` hook returns, its NUL included. */
 #define LAB_STATUS_LEN 48
+
+/* What a path's camera orbits when the finger takes it off the track: the
+ * target, which the scene moves as the path plays, and how far the orbit may
+ * go (lab_orbit_take()). All in the camera's parent's space; an empty room
+ * (box3f_empty()) leaves the reach's zoom_out to bound it. */
+typedef struct {
+    vec3f_t target;
+    lab_orbit_reach_t reach;
+    box3f_t room;
+} lab_path_orbit_t;
 
 /* What the scene plays along a clip: the entity animated, in its loaded scene. */
 typedef struct {
@@ -27,6 +38,13 @@ typedef struct {
     bool (*seek)(uint32_t t_ms);
     void (*play)(void);
     uint32_t duration_ms; /* the seek path's length */
+    /* The seek path's playback: how far along it is, and whether a seek holds it there. */
+    uint32_t at_ms;
+    bool held;
+    /* Optional, for a seek path that plays once: what a drag turns the camera
+     * about, off the track, while it plays and once it has ended
+     * (lab_state_t.off_track); NULL, the finger leaves the camera to the path. */
+    const lab_path_orbit_t* orbit;
 } lab_path_t;
 
 typedef struct lab_scene {

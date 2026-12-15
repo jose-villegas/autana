@@ -101,6 +101,8 @@ from r3d.import_settings import (  # noqa: E402
 )
 
 LOCK = REPO / "launcher" / "bakes.lock"
+# The git index an unpacked build_pack.py --export carries (r3d/tool_export.py).
+INDEX = REPO / "launcher" / "tools" / "git-index.txt"
 RELEASE_TAG = "bakes"
 RELEASE_URL = f"https://github.com/jose-villegas/autana/releases/download/{RELEASE_TAG}/"
 API_URL = "https://api.github.com/repos/jose-villegas/autana"
@@ -222,8 +224,21 @@ def digest(value):
 
 
 def git_lines(*args):
-    return subprocess.run(["git", "-C", str(REPO), *args], check=True, capture_output=True,
-                          text=True, stdin=subprocess.DEVNULL).stdout.splitlines()
+    """git's lines for `args`; in a tree unpacked from build_pack.py --export, which is no checkout,
+    the same lines read from the index it carries (INDEX): `ls-files -s`, `ls-files *.py` and
+    `ls-files -- FOLDER`, the three this tool asks."""
+    if (REPO / ".git").exists() or not INDEX.is_file():
+        return subprocess.run(["git", "-C", str(REPO), *args], check=True, capture_output=True,
+                              text=True, stdin=subprocess.DEVNULL).stdout.splitlines()
+    rows = INDEX.read_text(encoding="utf-8").splitlines()
+    paths = [row.partition("\t")[2] for row in rows]
+    if args == ("ls-files", "-s"):
+        return rows
+    if args == ("ls-files", "*.py"):
+        return [path for path in paths if path.endswith(".py")]
+    if args[:2] == ("ls-files", "--") and len(args) == 3:
+        return [path for path in paths if path.startswith(args[2].rstrip("/") + "/")]
+    raise SettingsError(f"git {' '.join(args)}: {relative(INDEX)} answers only the index's listings")
 
 
 @functools.cache

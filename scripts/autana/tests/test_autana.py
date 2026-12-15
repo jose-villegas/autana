@@ -2243,8 +2243,8 @@ class BatchAliasTests(unittest.TestCase):
         with mock.patch.object(autana, "resolve_project", return_value="C:/wt"), \
              mock.patch.object(autana, "call_device", return_value=0), \
              contextlib.redirect_stderr(stream):
-            autana.batch(["run_gfx_suite"])
-        self.assertIn("autana batch: use `autana suite", stream.getvalue())
+            autana.COMMANDS["batch"](["run_gfx_suite"])
+        self.assertEqual(stream.getvalue().count("autana batch: use `autana suite"), 1)
 
     def test_defaults_to_three_runs_and_flashes(self):
         with project_call() as called, \
@@ -2348,7 +2348,7 @@ class RenamedVerbAliasTests(unittest.TestCase):
 
     def test_the_real_handlers_are_wired_up(self):
         expected = {"freeze": autana.freeze, "resume": autana.resume, "step": autana.step, "touch": autana.touch,
-                   "imu": autana.imu}
+                   "imu": autana.imu, "batch": autana.batch}
         self.assertEqual({old: handler for old, (_, handler) in autana.RENAMED_VERBS.items()},
                          expected)
 

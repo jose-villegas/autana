@@ -16,6 +16,7 @@ static shell_system_t scene_system = {
     .update = scene_shell_render,
     .compose = scene_shell_compose,
     .app_exit = scene_unload_all,
+    .invalidate = scene_shell_forget_picture,
     .overlaps_present = scene_has_active_camera,
 };
 

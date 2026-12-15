@@ -3,8 +3,9 @@
  * distance, whatever entity it belongs to; the camera fit keeps a sphere
  * inside the padded picture from every angle, through the raster's own
  * lens; flings and resets move the same at any frame rate; a reset settles
- * at home the short way round without overshooting; the limits stop what
- * runs into them.
+ * at home the short way round without overshooting; a fling comes to rest
+ * exactly; the limits stop what runs into them; a pose taken back to its
+ * state stands where it stood.
  */
 
 #include <math.h>
@@ -33,6 +34,9 @@
 #define FINE_STEPS    50
 #define STATE_EPSILON 1.0E-4F
 #define SETTLE_S      2.0F
+/* Long enough for the fastest fling here to slow below ORBIT_MOTION_COAST_REST:
+ * DRAG_TURN / FRAME_S halves past it in under 11 half-lives. */
+#define REST_S        (11.0F * ORBIT_MOTION_FLING_HALF_LIFE_S)
 
 static const vec3f_t TARGET = {0.0F, 0.4F, 0.2F};
 
@@ -345,6 +349,33 @@ test_orbit_motion_a_reset_turns_the_short_way_round(void) {
 }
 
 void
+test_orbit_motion_a_fling_comes_to_rest_exactly(void) {
+    orbit_motion_t orbit = orbit_at(0.0F, 0.0F);
+    drag(&orbit, DRAG_TURN, DRAG_TURN, DRAG_FRAMES);
+    coast(&orbit, REST_S, (int)(REST_S / FRAME_S));
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, orbit.velocity.yaw);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, orbit.velocity.pitch);
+    const orbit_motion_state_t rested = orbit.at;
+    coast(&orbit, FRAME_S, 1);
+    TEST_ASSERT_EQUAL_MEMORY(&rested, &orbit.at, sizeof rested);
+}
+
+void
+test_orbit_motion_state_from_a_pose_stands_where_it_stood(void) {
+    static const orbit_motion_state_t states[] = {
+        {0.0F, 0.0F, 0.5F}, {1.2F, 0.4F, 1.0F}, {-2.5F, -0.7F, -0.3F}, {3.0F, 1.2F, 2.0F}};
+    for (size_t i = 0; i < sizeof states / sizeof states[0]; i++) {
+        orbit_motion_t orbit;
+        orbit_motion_init(&orbit, TARGET, states[i],
+                          (orbit_motion_limits_t){-ORBIT_MOTION_PITCH_LIMIT, ORBIT_MOTION_PITCH_LIMIT, -10.0F, 10.0F});
+        const orbit_motion_state_t back = orbit_motion_state_from(TARGET, orbit_motion_pose(&orbit).position);
+        TEST_ASSERT_FLOAT_WITHIN(STATE_EPSILON, states[i].yaw, back.yaw);
+        TEST_ASSERT_FLOAT_WITHIN(STATE_EPSILON, states[i].pitch, back.pitch);
+        TEST_ASSERT_FLOAT_WITHIN(STATE_EPSILON, states[i].log_dist, back.log_dist);
+    }
+}
+
+void
 test_orbit_motion_a_finger_cancels_a_reset(void) {
     orbit_motion_t orbit = orbit_at(0.0F, 0.0F);
     drag(&orbit, DRAG_TURN, 0.0F, DRAG_FRAMES);
@@ -369,6 +400,8 @@ run_orbit_motion_suite(void) {
     RUN_TEST(test_orbit_motion_a_reset_settles_exactly_at_home_without_overshooting);
     RUN_TEST(test_orbit_motion_a_reset_turns_the_short_way_round);
     RUN_TEST(test_orbit_motion_a_finger_cancels_a_reset);
+    RUN_TEST(test_orbit_motion_a_fling_comes_to_rest_exactly);
+    RUN_TEST(test_orbit_motion_state_from_a_pose_stands_where_it_stood);
     RUN_TEST(test_orbit_motion_a_held_zoom_moves_the_distance_by_the_finger_without_turning);
     RUN_TEST(test_orbit_motion_a_zoom_fling_moves_the_same_in_one_step_as_in_many);
     RUN_TEST(test_orbit_motion_a_zoom_stops_at_both_limits);

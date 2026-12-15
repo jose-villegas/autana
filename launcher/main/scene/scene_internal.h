@@ -417,6 +417,11 @@ void* scene_allocate_kept(size_t bytes);
 void* scene_allocate_kept_optional(size_t bytes);
 void scene_free_kept(void* block);
 
+/* Whether the last scene_compose() composed a picture, read right after it:
+ * a paused scene composes none, and the last one's rects are not this
+ * frame's. */
+bool scene_composed(void);
+
 /* Copies static renderer `index`'s arrays (positions, triangles, colours) and
  * its batch's copy places not yet resident into one block from
  * scene_allocate_kept(), and points it, and every renderer sharing an array,
@@ -529,6 +534,10 @@ scene_row_t scene_director_target(const scene_asset_t* asset, const scene_asset_
 scene_failure_t scene_director_check_blocks(const scene_asset_t* asset, const scene_asset_director_t* director,
                                             const anim_tracks_t* tracks, scene_director_blocks_t* blocks);
 scene_failure_t scene_director_bind(scene_t* scene);
+
+/* The director component on `entity` and, through `owner`, its scene; NULL when `entity` has none. */
+scene_director_t* scene_director_find(entity_t entity, scene_t** owner);
+
 bool scene_director_step(scene_t* scene, uint32_t dt_ms);
 /* An animator or light now exists on `entity`: adds it to `staged` once. A
  * skin needs its entity's skeleton animator, so its entity is staged already. */

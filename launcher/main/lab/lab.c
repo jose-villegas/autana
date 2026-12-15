@@ -18,6 +18,8 @@
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
 #include "scene/entity/entity.h"
+#include "scene/scene_shell.h"
+#include "scene/transform/transform.h"
 #include "ui/ui.h"
 
 /* How long a scene's name stays on screen after the scene is entered. The
@@ -217,6 +219,21 @@ hud_showing(const lab_t* lab) {
     return lab->show_hud && (BUILD_VARIANT_DEVELOPMENT_OR_HOST || lab->state.title_ms > 0);
 }
 
+/* Ends the frame's UI over the scene: over a picture in the full framebuffer
+ * it puts the picture back under what of the UI changed and keeps it, so the
+ * scene composes only what changed; over any other it paints over what is
+ * there. With nothing drawn, a UI that just went comes off the picture. */
+static void
+end_scene_ui(void) {
+    recti_t composed;
+    if (!scene_shell_backdrop_ready(&composed)) {
+        ui_end(UI_NO_BACKGROUND);
+        return;
+    }
+    (void)ui_end_over_places(scene_shell_backdrop, &composed, recti_is_empty(composed) ? 0 : 1);
+    scene_shell_keep_picture();
+}
+
 /* The scene changes underneath every frame, so the HUD has no opaque window. */
 static void
 draw_hud(const lab_t* lab, const input_t* input) {
@@ -231,7 +248,7 @@ draw_hud(const lab_t* lab, const input_t* input) {
 #endif
     };
     lab_hud_screen_draw(&state);
-    ui_end(UI_NO_BACKGROUND);
+    end_scene_ui();
 }
 
 /* Its lists are static: the menu draws on the main task alone, whose stack
@@ -335,6 +352,9 @@ lab_frame(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     }
     if (hud) {
         draw_hud(lab, input);
+    } else {
+        ui_begin(input);
+        end_scene_ui();
     }
 }
 
@@ -342,27 +362,6 @@ void
 lab_exit(lab_t* lab) {
     exit_scene(lab);
     gfx_mode_exit();
-}
-
-/* The scene's own steer() and update(), overlapped with the send of the
- * frame drawn last pass, then the app's hook, last so it wins over a scene
- * that places its own camera. A switch or the menu takes effect in
- * lab_frame(), after this, so a scene must cope with a frame() that has no
- * matching update(). */
-void
-lab_update(lab_t* lab, uint32_t dt_ms, const input_t* input) {
-    const lab_scene_t* scene = lab_current(lab);
-    if (!lab->state.menu_open) {
-        if (scene->steer != NULL) {
-            scene->steer(dt_ms, input);
-        }
-        if (scene->update != NULL) {
-            scene->update(dt_ms);
-        }
-    }
-    if (lab->hooks.update_end != NULL) {
-        lab->hooks.update_end(dt_ms);
-    }
 }
 
 /* The showing scene's path, with no scene when it has none or has not loaded. */
@@ -451,8 +450,97 @@ lab_play_path(const lab_t* lab) {
     play_path(&path);
 }
 
-/* "pose <ms> | play": the reply to the words after "pose ". */
-static void
+/* What the orbit needs of the showing path: its orbit, NULL when it has none
+ * or a seek holds it; whether it has ended; and the seek and play that run
+ * it again. A director's or a clip's path has no orbit yet. */
+typedef struct {
+    const lab_path_orbit_t* orbit;
+    bool ended;
+    bool (*seek)(uint32_t t_ms);
+    void (*play)(void);
+} orbited_path_t;
+
+/* Out of line, so the path's copy is gone before the orbit steers or the
+ * path runs again. */
+static __attribute__((noinline)) orbited_path_t
+orbited_path(const lab_t* lab) {
+    const lab_path_t path = shown_path(lab);
+    if (path.orbit == NULL || path.seek == NULL || path.held) {
+        return (orbited_path_t){0};
+    }
+    return (orbited_path_t){path.orbit, path.duration_ms > 0 && path.at_ms >= path.duration_ms, path.seek, path.play};
+}
+
+bool
+lab_path_ended(const lab_t* lab) {
+    return orbited_path(lab).ended;
+}
+
+/* The finger on a path with an orbit. On the track the orbit is taken from
+ * the path's camera each frame; a drag that moves it takes the camera off,
+ * to follow the target as the path plays on, as it does once the path has
+ * ended. A double tap returns to the authored camera: back on the track, or
+ * the ended path, returned to be played again from its start. Out of line,
+ * so its frame is gone while the path runs again. */
+static __attribute__((noinline)) orbited_path_t
+steer_path_orbit(lab_t* lab, uint32_t dt_ms, const input_t* input) {
+    lab_state_t* s = &lab->state;
+    lab_orbit_t* orbit = &s->path_orbit;
+    const orbited_path_t path = orbited_path(lab);
+    if (path.orbit == NULL) {
+        s->off_track = false;
+        return (orbited_path_t){0};
+    }
+    const entity_t camera = camera_active();
+    const transformf_t track = transform_local(camera);
+    if (!s->off_track) {
+        const lab_path_orbit_t* o = path.orbit;
+        if (!lab_orbit_take(orbit, camera, o->target, &o->reach, box3f_is_empty(o->room) ? NULL : &o->room)) {
+            return (orbited_path_t){0};
+        }
+        s->off_track = path.ended;
+    }
+    lab_orbit_follow(orbit, path.orbit->target);
+    const lab_orbit_step_t step = lab_orbit_steer(orbit, dt_ms, input, shell_home_edge(), 0);
+    s->off_track = s->off_track || step.steered;
+    if (step.double_tap) {
+        s->off_track = false;
+    }
+    if (!s->off_track) {
+        transform_set_local(camera, track); /* the path's own camera, not the orbit's copy of it */
+    }
+    return step.double_tap && path.ended ? path : (orbited_path_t){0};
+}
+
+/* The scene's own steer() and update(), overlapped with the send of the
+ * frame drawn last pass, then the orbit of a path the finger has taken off its track, then the
+ * app's hook, last so it wins over a scene that places its own camera. A switch or the menu takes effect in
+ * lab_frame(), after this, so a scene must cope with a frame() that has no
+ * matching update(). */
+void
+lab_update(lab_t* lab, uint32_t dt_ms, const input_t* input) {
+    const lab_scene_t* scene = lab_current(lab);
+    if (!lab->state.menu_open) {
+        if (scene->steer != NULL) {
+            scene->steer(dt_ms, input);
+        }
+        if (scene->update != NULL) {
+            scene->update(dt_ms);
+        }
+        const orbited_path_t again = steer_path_orbit(lab, dt_ms, input);
+        if (again.seek != NULL) {
+            (void)again.seek(0);
+            again.play();
+        }
+    }
+    if (lab->hooks.update_end != NULL) {
+        lab->hooks.update_end(dt_ms);
+    }
+}
+
+/* "pose <ms> | play": the reply to the words after "pose ". Out of line, so
+ * its path copy is not on lab_console()'s frame under a scene's console. */
+static __attribute__((noinline)) void
 pose_console(const lab_t* lab, const char* rest) {
     const char* tag = lab->reply_tag;
     const bool play = strcmp(rest, "play") == 0;

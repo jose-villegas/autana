@@ -1,0 +1,26 @@
+# The timeline fixture's clip: a cubic position with its own tangents, a
+# rotation and a lens, so trck covers each value width and both tangent forms.
+animation = "path"
+
+[[tracks]]
+track = "prop"
+field = "position"
+interp = "cubic"
+offset = { position = [0, 2, 0] }
+keys = [
+    { t = 0, v = [0, 0, 0], in = [0, 0, 0], out = [3, 1, 0] },
+    { t = 1.5, v = [3, 1, 0], in = [2, 0, 0], out = [2, 0, 0] },
+    { t = 3, v = [6, 0, 0], in = [3, -1, 0], out = [0, 0, 0] },
+]
+
+[[tracks]]
+track = "prop"
+field = "rotation"
+interp = "linear"
+keys = [{ t = 0, v = [0, 0, 0, 1] }, { t = 3, v = [0, 0.7071068, 0, 0.7071068] }]
+
+[[tracks]]
+track = "camera"
+field = "half_fov_short_tan"
+interp = "cubic"
+keys = [{ t = 0, v = 0.25 }, { t = 3, v = 0.75 }]
