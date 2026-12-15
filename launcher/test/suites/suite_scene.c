@@ -4667,7 +4667,6 @@ test_a_paused_expanded_scene_marks_nothing(void) {
     TEST_ASSERT_TRUE(gfx_frame_expanded());
     TEST_ASSERT_FALSE(gfx_region_dirty(0, 0, GFX_WIDTH, GFX_HEIGHT));
     gfx_present();
-    scene_set_paused(false);
 }
 
 static void
