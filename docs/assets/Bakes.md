@@ -17,7 +17,7 @@ signed in). **A build with a cold cache needs the network once**; offline, it
 fails naming every mesh it cannot get. Files land in the cache by rename, so
 builds running side by side never read half a file.
 
-A mesh, a fit's reference set, its fit and its levels count only the functions, classes and constants their
+A mesh, a fit's reference set, its fit, its levels and its colours count only the functions, classes and constants their
 entry functions reach (`bake/code_units.py`), so an edit to a helper a stage never runs keeps its bake. The
 other stages count everything their entry scripts import.
 
@@ -25,7 +25,7 @@ other stages count everything their entry scripts import.
 |---|---|
 | A helper the stage never reaches | nothing |
 | A reached line edited, renamed or moved | that stage, and the fit when it is the reference set (the fit names its key) |
-| A start's or fit's code, with the same bytes out | only that bake: the fit and levels keys name the bytes they read |
+| A start's or fit's code, with the same bytes out | only that bake: the fit, levels and colours keys name the bytes they read |
 
 A branch that changes what a mesh is made from gets its bake from the
 Bakes workflow when it asks for one. A push runs only the lock check, on a hosted runner: it passes at once when
@@ -54,7 +54,7 @@ files can be locked, so every locked file can be published from main. The except
 row (`seeded = true`), written by `bake.py lock --seed` from the files the tree
 held: its bytes were carried over, not made by the code its key names, and
 `check` lists such rows until a run makes their keys again. A seed skips a
-levels bake whose fit it has not locked yet; the CPU run makes it afterwards. A row a run wrote
+levels, texture or colours bake whose input it has not locked yet; the CPU run makes it afterwards. A row a run wrote
 names its `host`, the system and machine that made the bytes, since a bake
 repeats byte for byte only on one kind of host (a Linux and a Windows Blender
 export of the same `.blend` differ in the last bit of some animation keys).
@@ -97,14 +97,16 @@ and copies manifest, including when no shapes are carved.
 | CPU start | `<entry>.start.bundle` | Source and import recipe |
 | GPU reference set | `<entry>.reference.tar.xz` | Source, scene light and camera, pose size and spacing |
 | GPU fit | `<entry>.fit.bundle` | Locked start and reference set bytes; rest without levels |
-| CPU levels | `<entry>.bundle` | Locked fit and start bytes, `lod`, meshlet size, and the camera region and near plane |
+| CPU levels | `<entry>.levels.bundle` | Locked fit and start bytes, `lod`, meshlet size, and the camera region and near plane |
+| CPU texture, with `textures` | `<entry>.texture.pack` | Locked levels bytes, the textures and the source |
+| CPU colours | `<entry>.bundle` | Locked levels, reference set and texture bytes |
 
-The fit trains only the rest. Both later stages pass copy meshes, colour
-sets and the [MCOP manifest](formats/MCOP.md) through unchanged. Only the final
+The later stages pass copy meshes and the [MCOP manifest](formats/MCOP.md) through unchanged. The
+[colours stage](../render/offline/Appearance-Fit.md#the-colours-stage) replaces only colours. Only the final
 bundle enters the scene pack.
 
 Camera-path references live in the held-out scoring cache, keyed by sampled poses.
-The bake lock covers the probe references, start, fit and levels.
+The bake lock covers the probe references, start, fit, levels, texture and colours.
 
 SH incident-radiance grids are a CPU bake kind, `sh_probes`, requested by a
 scene's sibling `<scene>.probes.toml`. They produce one `.shpr` payload per scene,
@@ -114,7 +116,7 @@ keyed independently of mesh and reference bakes. See
 ## The bakes runner
 
 One self-hosted runner, labelled `gpu-legion`, makes every bake: the Bakes jobs
-that make one (meshes, exports, sounds, levels, reference sets)
+that make one (meshes, exports, sounds, levels, textures, colours, reference sets)
 and the Bakes GPU fits. It is one instance, so a CPU bake and a fit queue behind
 each other. A fit runs in its fit environment, `~/gpu/env`
 ([r3d README](../../launcher/tools/r3d/README.md)); a Bakes job makes a venv of
