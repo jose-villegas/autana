@@ -381,6 +381,15 @@ typedef struct {
     gfx_dirty_leaves_t left;
 } replay_area_t;
 
+/* ui_end_over_places()'s area, off the main task's stack: the UI ends on
+ * that task alone, one frame at a time. */
+static replay_area_t over_area;
+/* Its leaf sets, off the stack the same way: this frame's ink, every leaf,
+ * and the leaves the backdrop goes back over. */
+static gfx_dirty_leaves_t over_ink;
+static gfx_dirty_leaves_t over_every;
+static gfx_dirty_leaves_t over_under;
+
 /* In a replay, a command is drawn again only over the replay's area.
  * Anywhere else its last paint still stands, and a translucent one drawn
  * there again would blend over itself. */
@@ -684,11 +693,12 @@ ui_ink(int n, const gfx_dirty_leaves_t* within, bool opaque_rects, gfx_dirty_lea
     }
 }
 
-/* Puts the backdrop back over every run of `leaves`. */
-static void
-backdrop_over(ui_backdrop_fn paint_backdrop, gfx_dirty_leaves_t leaves) {
+/* Puts the backdrop back over every run of `leaves`, taking them. Inline:
+ * its pointer call stays its caller's. */
+static inline __attribute__((always_inline)) void
+backdrop_over(ui_backdrop_fn paint_backdrop, gfx_dirty_leaves_t* leaves) {
     recti_t area;
-    while (gfx_dirty_leaves_take(&leaves, GFX_SCREEN_RECT, &area)) {
+    while (gfx_dirty_leaves_take(leaves, GFX_SCREEN_RECT, &area)) {
         paint_backdrop(area);
     }
 }
@@ -727,37 +737,37 @@ ui_end_over_places(ui_backdrop_fn paint_backdrop, const recti_t* fresh, int coun
     /* A replay draws nothing outside its area, so a canvas goes again only
      * where the area reaches it; above it, a canvas the area misses keeps
      * its pixels. */
-    replay_area_t area = {.fresh = fresh, .fresh_count = count};
+    replay_area_t* area = &over_area;
+    memset(area, 0, sizeof *area);
+    area->fresh = fresh;
+    area->fresh_count = count;
     /* Unchanged commands ink what they inked last frame. */
-    const bool inked = changed || !ink_known;
-    gfx_dirty_leaves_t ink = ink_last;
-    if (inked) {
-        gfx_dirty_leaves_t every;
-        memset(&every, UINT8_MAX, sizeof every);
-        ui_ink(n, &every, true, &ink);
+    if (changed || !ink_known) {
+        memset(&over_every, UINT8_MAX, sizeof over_every);
+        ui_ink(n, &over_every, true, &over_ink);
     }
     const bool whole = changed && (ui_invalidated || !ink_known);
     if (whole) {
         paint_backdrop(GFX_SCREEN_RECT);
     } else if (changed) {
         /* Outside the old ink and the new there is no UI to wipe or redraw. */
-        area.fresh = NULL;
-        area.dirt = ink_last;
-        gfx_dirty_leaves_add(&area.dirt, &ink, GFX_SCREEN_RECT);
-        backdrop_over(paint_backdrop, area.dirt);
-    } else if (area.fresh == NULL) {
-        gfx_dirty_leaves(&area.dirt);
+        area->fresh = NULL;
+        area->dirt = ink_last;
+        gfx_dirty_leaves_add(&area->dirt, &over_ink, GFX_SCREEN_RECT);
+        over_under = area->dirt;
+        backdrop_over(paint_backdrop, &over_under);
+    } else if (area->fresh == NULL) {
+        gfx_dirty_leaves(&area->dirt);
         /* The backdrop goes back under every command there but an opaque
          * rect, so each blends over the backdrop alone. */
-        gfx_dirty_leaves_t under;
-        ui_ink(n, &area.dirt, false, &under);
-        backdrop_over(paint_backdrop, under);
+        ui_ink(n, &area->dirt, false, &over_under);
+        backdrop_over(paint_backdrop, &over_under);
     }
     for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
-        repaint[i] = whole || canvas_in_area(ui_ctx.root_list.items[i], &area);
+        repaint[i] = whole || canvas_in_area(ui_ctx.root_list.items[i], area);
     }
-    const bool drew = repaint_marked_canvases(n, repaint, UI_NO_BACKGROUND, whole ? NULL : &area);
-    ink_last = ink;
+    const bool drew = repaint_marked_canvases(n, repaint, UI_NO_BACKGROUND, whole ? NULL : area);
+    ink_last = over_ink;
     ink_known = true;
 
     ui_invalidated = false;
