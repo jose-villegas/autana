@@ -798,11 +798,11 @@ class PipelineTests(unittest.TestCase):
         from r3d.cards.openings.rims import rim_ticks
         from r3d.lit_mesh import POSITION_SCALE
         from r3d.objects import allocate
-        from r3d.ray_query import RayQuery
+        from r3d.ray_query import STEP, RayQuery
 
         def floor(pieces, *args):
             piece, = pieces
-            share = allocate.FLOOR_SHARE
+            share = allocate.FLOOR_SHARES[-2]
             error = allocate.cap(piece, share)
             print("floor", error)
             return allocate.SharedError(error, {piece.name: allocate.piece_count(piece, error, share)}, share)
@@ -830,7 +830,12 @@ class PipelineTests(unittest.TestCase):
         plane = replace(pocket.hole.plane, tris=source.tri_o)
         pocket = replace(pocket, hole=replace(pocket.hole, plane=plane), card_depth=.55)
         eyes = np.array([[3., 0., 2.], [-3., 0., 2.], [2.1, 0., 2 * LAYER]])
-        points, _, triangles = rim_mesh(pocket.behind_wall(eyes, source.p))
+        grazing = [16., 0., LAYER + 2 * STEP]
+        probes = np.vstack((eyes, grazing))
+        placed = pocket.behind_wall(probes, source.p)
+        with self.subTest("grazing extent"):
+            self.assertTrue((placed.lip <= np.ptp(arch, axis=0) + STEP).all(), placed.lip)
+        points, _, triangles = rim_mesh(placed)
         rim = dict(points=rim_mesh(replace(pocket, card_depth=0.))[0].tolist())
         record = {mesh_bundle.OPENING_RIM: rim, "source_triangles": [], "choice": {"wall": 0}}
         cut, _ = cut_wall(source, [(pocket, rim)], np.zeros(len(source.tri_v), dtype=bool))
@@ -842,13 +847,14 @@ class PipelineTests(unittest.TestCase):
         from r3d.poses import camera_rays
         from r3d.cards.openings.report import LEAK_SIDE
         before = RayQuery(source.p, source.tri_v)
-        leaks = opening_leaks(before, after, eyes, [record], 1.)
+        leaks = opening_leaks(before, after, probes, [record], 1.)
         over = 0
-        for eye in eyes:
+        for eye in probes:
             origins, directions = camera_rays(LEAK_SIDE, LEAK_SIDE, 1., eye, -eye, 1)
             wall_hit = before.first_hits(origins, directions)[0]
             hit, _, ids = after.first_hits(origins, directions)
             over += np.count_nonzero(wall_hit & hit & (ids >= len(faces)))
+        print("card over wall", over, "lip", placed.lip.max())
         with self.subTest("card over wall"):
             self.assertEqual(over, 0)
         targets = arch @ np.array([plane.u, plane.v]) + LAYER * plane.n
@@ -1306,6 +1312,13 @@ class PipelineTests(unittest.TestCase):
                 self.assertGreater(row["behind"], 0)
                 self.assertGreater(row["behind_triangles"], 0)
                 self.assertEqual(row["foreground_objects"], 1)
+                # A wider packed silhouette hides extra rays without entering the pocket.
+                narrow = source.p.copy()
+                narrow[shutter, 0] *= .5
+                with self.subTest("foreground drift"), patch.object(source, "p", narrow):
+                    drift, = report_opening_leaks(job, scene, bundle)
+                    self.assertGreater(drift["foreground_drift"], 0)
+                    self.assertEqual(drift["foreground"] + drift["foreground_drift"], row["foreground"])
                 # Cover the packed post from every eye so depth alone fails the audit.
                 recessed = source.p.copy()
                 recessed[shutter, 2] = .25

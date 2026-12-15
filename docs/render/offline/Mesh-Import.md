@@ -515,8 +515,8 @@ prototype mesh once, including mirrored and sidedness variants.
 | `REFINE_SLACK` | Refinement stops within 1% of a budget. |
 | `REFINE_STEPS` | At most eight rounds of extra measurements. |
 
-The importer measures outline limits and floor counts with opening rim locks released.
-Both counting and collapse keep those locks below the floor error of the piece and release them at or above it.
+The importer pins opening rims when measuring outline limits and floor counts.
+Collapse keeps the same pins at every error so the wall stays outside the cut.
 
 The importer chooses the smallest grid share whose floors fit both floor budgets.
 It adds geometric midpoints only for pieces whose count changes across the

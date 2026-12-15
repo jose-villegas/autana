@@ -51,7 +51,7 @@ def opening_rays(rim, probes, lens, border=0):
 
 
 DEFECTS = ("in_front", "depth_mismatch", "through", "over_wall")
-PIXELS = DEFECTS + ("foreground", "behind")
+PIXELS = DEFECTS + ("foreground", "foreground_drift", "behind")
 TRIANGLES = ("front_triangles", "behind_triangles")
 
 
@@ -60,8 +60,10 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
     from r3d import mesh_bundle
     from r3d.cards.openings.pockets import DEPTH_SHARE
     from r3d.cards.openings.rims import polygon
+    from r3d.geometry import nearest_triangles, triangle_search
     from r3d.leaks import BEHIND, OPENING, see_through_count
 
+    search = None
     table = []
     side = LEAK_SIDE
     for index, record in enumerate(records):
@@ -85,6 +87,10 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
             reach = DEPTH_SHARE * np.ptp(plane.uv(corners), axis=0).max()
             rectangle = polygon(plane.uv(corners))
             owned = np.union1d(record["source_triangles"], record.get("front_triangles", ()))
+            aperture = polygon(uv)
+            owned_faces = np.isin(inspection.source_rows, owned)
+            source = inspection.src
+            foremost = plane.depth(source.p[source.tri_v[owned_faces]].reshape(-1, 3)).min(initial=depth)
             offenders, waste = set(), set()
             objects, foreground_objects = set(), set()
         for batch, regions, inside in opening_rays(outline, probes, lens, OPENING):
@@ -96,12 +102,23 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
                 ids = np.flatnonzero(inside & hit)
                 points = origins[ids] + rays[ids] * distance[ids, None]
                 offsets = plane.depth(points)
-                front = ids[offsets < depth - STEP]
-                seen = front[source_hit[front]]
+                front = offsets < depth - STEP
+                seen_local = np.flatnonzero(front & source_hit[ids])
+                seen = ids[seen_local]
                 source_points = origins[seen] + rays[seen] * source_z[seen, None]
-                source_rows = inspection.source_rows[source_face[seen]]
-                foreground = (plane.depth(source_points) < depth - STEP) & ~np.isin(source_rows, owned)
-                defects = seen[~foreground]
+                foreground = (plane.depth(source_points) < depth - STEP) & ~owned_faces[source_face[seen]]
+                front[seen_local[foreground]] = False
+                local = np.flatnonzero(front)
+                at_fault = ((offsets[local] >= foremost) &
+                            aperture.contains_points(plane.uv(points[local])))
+                # Outside the pocket, only displacement of its own surfaces or wall can implicate the card.
+                if not at_fault.all():
+                    if search is None:
+                        search = triangle_search(source.p[source.tri_v])
+                    nearest, _, _ = nearest_triangles(points[local[~at_fault]], search)
+                    at_fault[~at_fault] = owned_faces[nearest] | (inspection.walls[nearest] == choice["wall"])
+                defects = ids[local[at_fault]]
+                row["foreground_drift"] += len(local) - len(defects)
                 row["in_front"] += len(defects)
                 offenders.update(face[defects])
                 # Only a nearer rest surface can hide true foreground.
@@ -141,7 +158,6 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
             if offenders:
                 from r3d.fit.copies import nearest_source
 
-                source = inspection.src
                 nearest = nearest_source(source.p, source.tri_v, inspection.rest.positions,
                                          inspection.rest.tris[sorted(offenders)])
                 objects.update(source.tri_o[nearest])
@@ -209,7 +225,7 @@ def report_opening_leaks(job, scene, bundle):
     totals = {key: sum(row[key] for row in table) for key in PIXELS + TRIANGLES}
     log(f"openings: {len(table)} cards, cards covered by rest: {totals['in_front']} pixels over "
         f"{sum(bool(row['in_front']) for row in table)} cards, {totals['foreground']} foreground, "
-        f"{totals['depth_mismatch']} depth mismatch, "
+        f"{totals['foreground_drift']} foreground drift, {totals['depth_mismatch']} depth mismatch, "
         f"{totals['behind']} behind (waste hidden by opaque cards), "
         f"{totals['through']} see-through pixels, {totals['over_wall']} card over wall, "
         f"{totals['front_triangles'] + totals['behind_triangles']} rest triangles under cards "
@@ -218,7 +234,7 @@ def report_opening_leaks(job, scene, bundle):
     for row in table:
         if any(row[key] for key in DEFECTS):
             line = (f"opening {row['opening']}: {row['in_front']} pixels in front, {row['behind']} behind, "
-                    f"{row['depth_mismatch']} depth mismatch, "
+                    f"{row['foreground_drift']} foreground drift, {row['depth_mismatch']} depth mismatch, "
                     f"{row['through']} through, {row['over_wall']} over wall, {row['front_triangles']} triangles "
                     f"in front, {row['behind_triangles']} behind, estimated objects {row['estimated_objects']}")
             log(line)

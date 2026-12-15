@@ -1,9 +1,9 @@
 """Allocate drawn and stored triangles by a shared shape error."""
 
 import math
-from bisect import bisect_left, bisect_right
+from bisect import bisect_right
 from contextlib import ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import cache, cached_property
 from multiprocessing import get_all_start_methods, get_context, set_forkserver_preload
 from pathlib import Path
@@ -96,17 +96,7 @@ class Piece:
     measure: Callable | None = None
     fixed: int = 0
     constant: bool = False
-    rim: np.ndarray | None = None
     vertex_lock: np.ndarray | None = None
-
-    @cached_property
-    def _locked(self):
-        # Keep a separate running minimum so an unlocked floor trial cannot cheapen a finer sample.
-        return replace(self, rim=None, vertex_lock=self.rim)
-
-    def at_error(self, error, share):
-        """Use the locked curve strictly below the floor selected by this trial."""
-        return self._locked if self.rim is not None and error < cap(self, share) else self
 
     def _candidate(self, error):
         if self.constant:
@@ -115,10 +105,7 @@ class Piece:
             source = self._surface
             triangles = level(source.positions, self.triangles, error, source=source, vertex_lock=self.vertex_lock)
             return self.positions, triangles, max(len(triangles), self.minimum)
-        if self.vertex_lock is None:
-            positions, triangles, _ = self.measure(error)
-        else:
-            positions, triangles, _ = self.measure(error, rim=self.vertex_lock)
+        positions, triangles, _ = self.measure(error)
         return positions, triangles, len(triangles) - self.fixed
 
     def count(self, error):
@@ -420,7 +407,6 @@ def measure_floors(pieces, share):
 def piece_count(piece, error, share=FLOOR_SHARE) -> int:
     """Count a piece at its capped error, excluding faces charged separately."""
     error = piece_error(piece, error, share)
-    piece = piece.at_error(error, share)
     if _needs_measurement(piece, error):
         _measure((piece,), (error,))
     errors, counts = piece._measured_curve
@@ -432,9 +418,8 @@ def drawn_floor(piece, share) -> int:
     return piece.copies * piece_count(piece, math.inf, share)
 
 
-def sample_error(piece, error, share=FLOOR_SHARE) -> float:
+def sample_error(piece, error) -> float:
     """Finest measured error that reaches the count available at an already capped error."""
-    piece = piece.at_error(error, share)
     _measure((piece,), (error,))
     errors, counts = piece._measured_curve
     count = counts[bisect_right(errors, error) - 1]
@@ -459,23 +444,17 @@ def _refine(pieces, below, best):
         if below.counts[piece.name] == best.counts[piece.name]:
             continue
         limit = piece_error(piece, best.error, best.floor_share)
-        finer = piece.at_error(below.error, best.floor_share)
-        errors, counts = finer._measured_curve
-        if finer is not piece.at_error(limit, best.floor_share):
-            # The upper endpoint belongs to the free curve. Refine up to it on the locked side.
-            high = bisect_left(errors, limit)
-            b = limit
-        else:
-            high = bisect_right(errors, limit) - 1
-            b = errors[high]
+        errors, counts = piece._measured_curve
+        high = bisect_right(errors, limit) - 1
+        b = errors[high]
         if high <= 0:
             continue
         a = errors[high - 1]
-        _measure((finer,), (a,))
+        _measure((piece,), (a,))
         middle = math.sqrt(a * b) if a else b / 2
         if not a < middle < b:
             continue
-        count, matches = finer._sample(middle)
+        count, matches = piece._sample(middle)
         count = min(counts[high - 1], count) if matches else counts[high - 1]
         errors.insert(high, middle)
         counts.insert(high, count)

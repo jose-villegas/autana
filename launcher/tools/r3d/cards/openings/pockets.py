@@ -92,7 +92,9 @@ class Pocket:
             delta = (plane.uv(eyes[front])[:, None] - self.outline[[0, 2]]) @ self.axes.T
             outward = delta * np.array([[1.], [-1.]])
             slope = np.maximum(0., outward / distance[front, None, None]).max(axis=0)
-            lip += (depth - near) * slope
+            # Limit grazing displacement to one aperture crossing along each card axis.
+            span = np.ptp(self.aperture @ self.axes.T, axis=0)
+            lip += np.minimum((depth - near) * slope, span)
         return replace(self, card_depth=depth, lip=lip)
 
     @cached_property
