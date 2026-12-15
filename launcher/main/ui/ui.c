@@ -703,6 +703,28 @@ backdrop_over(ui_backdrop_fn paint_backdrop, gfx_dirty_leaves_t* leaves) {
     }
 }
 
+/* Where the replay's area needs it, the backdrop back first: the whole
+ * screen, a changed UI's old ink and new (outside them there is no UI to
+ * wipe or redraw), or under every command over the dirt but an opaque rect,
+ * so each blends over the backdrop alone. Inline: its pointer calls stay
+ * its caller's. */
+static inline __attribute__((always_inline)) void
+put_back_backdrop(int n, ui_backdrop_fn paint_backdrop, bool changed, bool whole, replay_area_t* area) {
+    if (whole) {
+        paint_backdrop(GFX_SCREEN_RECT);
+    } else if (changed) {
+        area->fresh = NULL;
+        area->dirt = ink_last;
+        gfx_dirty_leaves_add(&area->dirt, &over_ink, GFX_SCREEN_RECT);
+        over_under = area->dirt;
+        backdrop_over(paint_backdrop, &over_under);
+    } else if (area->fresh == NULL) {
+        gfx_dirty_leaves(&area->dirt);
+        ui_ink(n, &area->dirt, false, &over_under);
+        backdrop_over(paint_backdrop, &over_under);
+    }
+}
+
 /* A UI that is unchanged and only drawn under (the backdrop animating) is
  * replayed over just the places the backdrop painted fresh, or, without
  * them, over the dirt that left, the backdrop first put back under it. Once
@@ -747,22 +769,7 @@ ui_end_over_places(ui_backdrop_fn paint_backdrop, const recti_t* fresh, int coun
         ui_ink(n, &over_every, true, &over_ink);
     }
     const bool whole = changed && (ui_invalidated || !ink_known);
-    if (whole) {
-        paint_backdrop(GFX_SCREEN_RECT);
-    } else if (changed) {
-        /* Outside the old ink and the new there is no UI to wipe or redraw. */
-        area->fresh = NULL;
-        area->dirt = ink_last;
-        gfx_dirty_leaves_add(&area->dirt, &over_ink, GFX_SCREEN_RECT);
-        over_under = area->dirt;
-        backdrop_over(paint_backdrop, &over_under);
-    } else if (area->fresh == NULL) {
-        gfx_dirty_leaves(&area->dirt);
-        /* The backdrop goes back under every command there but an opaque
-         * rect, so each blends over the backdrop alone. */
-        ui_ink(n, &area->dirt, false, &over_under);
-        backdrop_over(paint_backdrop, &over_under);
-    }
+    put_back_backdrop(n, paint_backdrop, changed, whole, area);
     for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
         repaint[i] = whole || canvas_in_area(ui_ctx.root_list.items[i], area);
     }
