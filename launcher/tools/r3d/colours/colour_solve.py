@@ -21,7 +21,7 @@ from r3d.texture import texture_asset, uv_transfer
 ROUNDS = 3
 ERROR_FLOOR = 4.0
 # Each row's fitted colour counts as this many pixels showing the row alone: it holds the rows few pixels see.
-PRIOR_PIXELS = 300.0
+PRIOR_PIXELS = 1.0
 # The renderer draws this many pixels per reference pixel along a side (fit/stage.py renders the references at half).
 DRAWN_PER_PIXEL = 2
 CHUNK = 1 << 20  # pixels summed at a time
