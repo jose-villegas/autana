@@ -1388,6 +1388,98 @@ test_changed_ui_over_a_held_expanded_picture_dirties_its_band(void) {
     gfx_reset_for_test();
 }
 
+/* An expanded frame over an unchanged picture whose UI draws `rects`, after
+ * a clip to `clip` when there is one. */
+static void
+expanded_rects_frame(const mu_Rect* clip, const mu_Rect* rects, int count) {
+    gfx_expand_frame(false, NULL, 0);
+    const input_t idle = {0};
+    ui_begin(&idle);
+    if (ui_begin_screen(ui_context(), "Rects", MU_OPT_NOTITLE | MU_OPT_NOFRAME)) {
+        if (clip != NULL) {
+            mu_set_clip(ui_context(), *clip);
+        }
+        for (int i = 0; i < count; i++) {
+            mu_draw_rect(ui_context(), rects[i], ui_rgb(MENU_INK));
+        }
+        mu_end_window(ui_context());
+    }
+    TEST_ASSERT_TRUE(ui_end(UI_NO_BACKGROUND));
+}
+
+/* The dirt now is exactly the leaves of `r`. */
+static void
+assert_dirt_is(mu_Rect r) {
+    gfx_dirty_leaves_t every;
+    memset(every.rows, UINT8_MAX, sizeof every.rows);
+    gfx_dirty_leaves_t expected = {0};
+    gfx_dirty_leaves_add(&expected, &every, (recti_t){r.x, r.y, r.w, r.h});
+    gfx_dirty_leaves_t got;
+    gfx_dirty_leaves(&got);
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(expected.rows, got.rows, GFX_DIRTY_LEAF_ROWS);
+}
+
+/* Frames without the change, with it, and without it again: the dirt is
+ * exactly `dirt` both times it changes. */
+static void
+assert_change_dirties(void (*frame)(bool changed), mu_Rect dirt) {
+    TEST_ASSERT_TRUE(gfx_init());
+    fixture();
+    TEST_ASSERT_NOT_NULL(gfx_half_picture());
+    frame(false);
+    gfx_present();
+    frame(true);
+    assert_dirt_is(dirt);
+    gfx_present();
+    frame(false);
+    assert_dirt_is(dirt);
+    gfx_present();
+    gfx_reset_for_test();
+}
+
+/* Three rects in three leaf columns apart, the middle one optional. */
+static const mu_Rect STREAM_FIRST = {10, 200, 20, 20};
+static const mu_Rect STREAM_MIDDLE = {150, 200, 20, 20};
+static const mu_Rect STREAM_LAST = {300, 200, 20, 20};
+
+static void
+stream_frame(bool middle) {
+    const mu_Rect all[] = {STREAM_FIRST, STREAM_MIDDLE, STREAM_LAST};
+    const mu_Rect ends[] = {STREAM_FIRST, STREAM_LAST};
+    if (middle) {
+        expanded_rects_frame(NULL, all, (int)(sizeof all / sizeof all[0]));
+    } else {
+        expanded_rects_frame(NULL, ends, (int)(sizeof ends / sizeof ends[0]));
+    }
+}
+
+/* An element that appears or goes mid-stream dirties its own leaves only,
+ * not the unchanged one after it. */
+static void
+test_an_element_appearing_mid_stream_dirties_only_itself(void) {
+    assert_change_dirties(stream_frame, STREAM_MIDDLE);
+}
+
+/* Two rects over two leaf columns, one leaf row pair each, and a clip over
+ * the first one's first column; the second lies outside it. */
+static const mu_Rect CLIPPED_RECT = {276, 200, 40, 20};
+static const mu_Rect CLIPPED_RECT_BELOW = {276, 224, 40, 20};
+static const mu_Rect CLIPPED_BOTH = {276, 200, 40, 44};
+static const mu_Rect CLIPPED_CLIP = {276, 200, 20, 20};
+
+static void
+clip_frame(bool clipped) {
+    const mu_Rect rects[] = {CLIPPED_RECT, CLIPPED_RECT_BELOW};
+    expanded_rects_frame(clipped ? &CLIPPED_CLIP : NULL, rects, (int)(sizeof rects / sizeof rects[0]));
+}
+
+/* A clip that appears or goes before unchanged rects changes every one of
+ * them: both whole rects are dirty, not just the clip's own. */
+static void
+test_a_clip_appearing_before_unchanged_rects_dirties_them(void) {
+    assert_change_dirties(clip_frame, CLIPPED_BOTH);
+}
+
 static void
 test_closing_the_list_restores_the_pixels_under_it(void) {
     TEST_ASSERT_TRUE(gfx_init());
@@ -2016,6 +2108,8 @@ run_ui_widgets_suite(void) {
     RUN_TEST(test_closing_the_list_restores_the_pixels_under_it);
     RUN_TEST(test_ui_end_in_band_mode_is_replayed_over_each_band);
     RUN_TEST(test_changed_ui_over_a_held_expanded_picture_dirties_its_band);
+    RUN_TEST(test_an_element_appearing_mid_stream_dirties_only_itself);
+    RUN_TEST(test_a_clip_appearing_before_unchanged_rects_dirties_them);
     RUN_TEST(test_open_list_stays_on_top_during_held_and_idle_partial_frames);
     RUN_TEST(test_open_list_stays_on_top_during_held_and_idle_band_frames);
 #endif

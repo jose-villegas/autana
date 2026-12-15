@@ -510,6 +510,77 @@ test_plan_run_rejects_a_split_over_the_gather_budget(void) {
     TEST_ASSERT_EQUAL_INT(0, n);
 }
 
+/* a row's sends (dirty_row_sends()) */
+
+/* A glyph-sized mark inside one leaf, as a changed HUD digit leaves. */
+#define GLYPH_X 30
+#define GLYPH_Y (STRIP_HEIGHT + 20)
+#define GLYPH_W 18
+#define GLYPH_H 18
+
+static void
+assert_box(recti_t want, recti_t got) {
+    TEST_ASSERT_EQUAL_INT(want.x, got.x);
+    TEST_ASSERT_EQUAL_INT(want.y, got.y);
+    TEST_ASSERT_EQUAL_INT(want.w, got.w);
+    TEST_ASSERT_EQUAL_INT(want.h, got.h);
+}
+
+/* One small change is one send of exactly its box, not its strip. */
+static void
+test_row_sends_a_small_change_as_its_own_box(void) {
+    fixture();
+    const recti_t glyph = {GLYPH_X, GLYPH_Y, GLYPH_W, GLYPH_H};
+    dirty_mark(glyph.x, glyph.y, glyph.w, glyph.h);
+    dirty_send_t sends[DIRTY_SENDS_PER_ROW_MAX];
+    TEST_ASSERT_EQUAL_INT(1, dirty_row_sends(1, false, sends));
+    TEST_ASSERT_FALSE(sends[0].rows);
+    assert_box(glyph, sends[0].box);
+}
+
+/* At the fast clock the same change goes as full-width rows over its own rows only. */
+static void
+test_row_sends_full_width_rows_over_just_the_changed_rows(void) {
+    fixture();
+    dirty_mark(GLYPH_X, GLYPH_Y, GLYPH_W, GLYPH_H);
+    dirty_send_t sends[DIRTY_SENDS_PER_ROW_MAX];
+    TEST_ASSERT_EQUAL_INT(1, dirty_row_sends(1, true, sends));
+    TEST_ASSERT_TRUE(sends[0].rows);
+    assert_box((recti_t){0, GLYPH_Y, GFX_WIDTH, GLYPH_H}, sends[0].box);
+}
+
+/* Changes in two columns with a clean one between are two sends. */
+static void
+test_row_sends_changes_apart_as_two_boxes(void) {
+    fixture();
+    const recti_t left = {GLYPH_X, GLYPH_Y, GLYPH_W, GLYPH_H};
+    const recti_t right = {(2 * COL_WIDTH) + GLYPH_X, GLYPH_Y, GLYPH_W, GLYPH_H};
+    dirty_mark(left.x, left.y, left.w, left.h);
+    dirty_mark(right.x, right.y, right.w, right.h);
+    dirty_send_t sends[DIRTY_SENDS_PER_ROW_MAX];
+    TEST_ASSERT_EQUAL_INT(2, dirty_row_sends(1, false, sends));
+    assert_box(left, sends[0].box);
+    assert_box(right, sends[1].box);
+}
+
+/* A run past the gather budget is sent as the whole strip; full width, just its rows. */
+static void
+test_row_sends_a_change_past_the_budget_as_rows(void) {
+    fixture();
+    dirty_mark(0, STRIP_HEIGHT, (2 * COL_WIDTH) + 1, STRIP_HEIGHT);
+    dirty_send_t sends[DIRTY_SENDS_PER_ROW_MAX];
+    TEST_ASSERT_EQUAL_INT(1, dirty_row_sends(1, false, sends));
+    TEST_ASSERT_TRUE(sends[0].rows);
+    assert_box((recti_t){0, STRIP_HEIGHT, GFX_WIDTH, STRIP_HEIGHT}, sends[0].box);
+
+    fixture();
+    const int rows = (GATHER_MAX_PIXELS / GFX_WIDTH) + 1;
+    dirty_mark(0, GLYPH_Y, GFX_WIDTH, rows);
+    TEST_ASSERT_EQUAL_INT(1, dirty_row_sends(1, false, sends));
+    TEST_ASSERT_TRUE(sends[0].rows);
+    assert_box((recti_t){0, GLYPH_Y, GFX_WIDTH, rows}, sends[0].box);
+}
+
 /* per-row reset, once a row has been sent */
 
 static void
@@ -823,6 +894,10 @@ run_gfx_dirty_suite(void) {
     RUN_TEST(test_run_box_unions_every_cell_in_the_run);
     RUN_TEST(test_plan_run_finds_a_real_gap_inside_one_cell);
     RUN_TEST(test_plan_run_rejects_a_split_over_the_gather_budget);
+    RUN_TEST(test_row_sends_a_small_change_as_its_own_box);
+    RUN_TEST(test_row_sends_full_width_rows_over_just_the_changed_rows);
+    RUN_TEST(test_row_sends_changes_apart_as_two_boxes);
+    RUN_TEST(test_row_sends_a_change_past_the_budget_as_rows);
 
     RUN_TEST(test_row_sent_clears_only_that_rows_leaves);
     RUN_TEST(test_row_sent_resets_cell_boxes_to_empty);

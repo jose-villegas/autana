@@ -6,7 +6,8 @@
  * present: a strip bordered by the last present and dirty again is sent once
  * with the new borders, not resent clean first; a quiet strip is resent clean
  * once, to wipe its old borders. Only last present's borders come off: a box
- * resent to take them off is not bordered again. */
+ * resent to take them off is not bordered again. An expanded frame sends a
+ * small change as its own box, not its strip. */
 #include "suites.h"
 
 #ifdef DEVICE_BUILD
@@ -234,6 +235,34 @@ test_present_overlay_takes_off_only_the_last_borders(void) {
                                              "box A went out again: its take-off was bordered and recorded");
 }
 
+/* The expanded picture doubled into one changed box goes out as that box
+ * alone, even edges and all, not the 368x64 strip around it. */
+void
+test_present_expanded_frame_sends_a_change_as_its_box(void) {
+    TEST_ASSERT_EQUAL_INT_MESSAGE(GFX_LAYOUT_FULL_FB, gfx_mode_current()->layout, "the test needs a half picture");
+    TEST_ASSERT_NOT_NULL(gfx_half_picture());
+    const int restore_hz = gfx_panel_clock_hz();
+    gfx_set_panel_clock_hz(GFX_PANEL_CLOCK_SLOW_HZ);
+    gfx_mark_all_dirty();
+    gfx_present();
+    const recti_t box = {BOX_X + 1, BOX_Y + 1, BOX_W, BOX_H};
+    gfx_expand_frame(false, &box, 1);
+    gfx_send_window_t* const log = malloc((WINDOWS_MAX) * sizeof *log);
+    TEST_ASSERT_NOT_NULL(log);
+    const int windows = present_logged(log);
+    gfx_set_panel_clock_hz(restore_hz);
+    gfx_mark_all_dirty();
+    gfx_present();
+    const gfx_send_window_t sent = log[0];
+    free(log);
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, windows, "the change did not go out as one send");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_floor(box.x), sent.x0, "the send starts left of the box");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_ceil(recti_right(box)), sent.x1, "the send ends right of the box");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_floor(box.y), sent.y0, "the send starts above the box");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(mathi_even_ceil(recti_bottom(box)), sent.y1, "the send ends below the box");
+}
+
 void
 run_present_sends_suite(void) {
     RUN_TEST(test_present_fast_clock_sends_full_width_rows);
@@ -241,6 +270,7 @@ run_present_sends_suite(void) {
     RUN_TEST(test_present_overlay_sends_each_dirty_strip_once);
     RUN_TEST(test_present_overlay_resends_quiet_strips_clean_once);
     RUN_TEST(test_present_overlay_takes_off_only_the_last_borders);
+    RUN_TEST(test_present_expanded_frame_sends_a_change_as_its_box);
 }
 
 #endif

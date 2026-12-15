@@ -168,7 +168,7 @@ ui_text_passes(ui_text_style_t style, ui_text_pass_t* out, int max) {
             if (max < UI_TEXT_SHADOW_PASSES) {
                 return 0;
             }
-            out[0] = (ui_text_pass_t){1, 1, false};
+            out[0] = (ui_text_pass_t){UI_TEXT_HALO_PX, UI_TEXT_HALO_PX, false};
             out[1] = (ui_text_pass_t){0, 0, true};
             return UI_TEXT_SHADOW_PASSES;
 
@@ -176,6 +176,7 @@ ui_text_passes(ui_text_style_t style, ui_text_pass_t* out, int max) {
             if (max < UI_TEXT_MAX_PASSES) {
                 return 0;
             }
+
             /* One pixel each way, in screen space. This mirrors an app's own
          * hand-rolled label-outline code exactly, including the order:
          * that code is the precedent this style generalises, and it is
@@ -184,8 +185,10 @@ ui_text_passes(ui_text_style_t style, ui_text_pass_t* out, int max) {
          * four cardinals: at DRAW_GLYPH_SCALE 2 each
          * font pixel is a 2x2 block, so skipping the diagonals leaves a
          * notch at every block corner rather than a clean edge. */
+            enum { H = UI_TEXT_HALO_PX };
+
             static const int offsets[8][2] = {
-                {-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1},
+                {-H, -H}, {0, -H}, {H, -H}, {-H, 0}, {H, 0}, {-H, H}, {0, H}, {H, H},
             };
             for (int i = 0; i < 8; i++) {
                 out[i] = (ui_text_pass_t){offsets[i][0], offsets[i][1], false};

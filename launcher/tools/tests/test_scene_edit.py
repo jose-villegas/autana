@@ -5,6 +5,7 @@ import io
 import json
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
 import tomlkit
@@ -744,6 +745,18 @@ class TrackEditTests(unittest.TestCase):
         self.assertEqual(self.set_tracks(tracks)[0], 0)
         self.assertEqual(given, self.trck(self.keys))
         self.assertNotEqual(given, self.trck(FIXTURE / "path.keys.toml"))
+
+
+class StartTests(unittest.TestCase):
+    """What a scene_edit.py run pays before its command: the host editor runs one each time it opens a scene."""
+
+    def test_reading_loads_no_writer(self):
+        # A fresh interpreter: this file's own imports have loaded both already.
+        loaded = subprocess.run([sys.executable, "-c", "import sys; from scene import scene_edit; "
+                                 "print(sorted({'r3d.build_pack', 'bake.bake'} & set(sys.modules)))"],
+                                cwd=pathlib.Path(__file__).resolve().parents[1], capture_output=True, text=True,
+                                check=True)
+        self.assertEqual(loaded.stdout.strip(), "[]", "the commands that write or pack import these themselves")
 
 
 if __name__ == "__main__":

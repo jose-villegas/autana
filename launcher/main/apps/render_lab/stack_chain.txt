@@ -42,7 +42,8 @@ indirect suite_capybara_perf.c:report_stage : suite_capybara_perf.c:skin_slice s
 indirect suite_capybara_perf.c:test_animation_and_frame_cost suite_capybara_perf.c:test_console_gallop_blends_and_skins suite_scene_switch.c:show_scene suite_scene_switch.c:test_dynamic_resolution_toggle_follows_the_showing_scene suite_water_perf.c:test_water_tour_stages : render_lab_console
 indirect suite_render_lab_fly.c:console : render_lab_console
 indirect suite_layout_perf.c:pass : app_render_lab.c:render_lab_update app_render_lab.c:render_lab_frame
-indirect suite_partial_perf.c:play : suite_partial_perf.c:start_gallop suite_partial_perf.c:start_water suite_partial_perf.c:start_flythrough
+indirect suite_partial_perf.c:play : suite_partial_perf.c:start_gallop suite_partial_perf.c:start_water suite_partial_perf.c:start_held_end suite_partial_perf.c:start_flythrough
+indirect suite_partial_perf.c:start_held_end : scene_capybara_sponza_path seek_run play_run
 indirect scene_water.c:water_split>job_run_steered scene_water.c:rebuild_surface>job_run_steered : scene_water.c:job_range_run
 indirect suite_partial_perf.c:start_gallop : render_lab_console
 

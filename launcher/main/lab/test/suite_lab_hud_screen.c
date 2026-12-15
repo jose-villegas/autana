@@ -1,14 +1,20 @@
 /*
  * Portable suite: the HUD's layout and fade, read from the face frame the
  * REAL lab_hud_screen_draw() builds. The host renders of the HUD are
- * unpinned (the scene under it is float), so these are what pin it.
+ * unpinned (the scene under it is float), so these are what pin it. Over a
+ * held expanded picture, a reading that changes one digit dirties only that
+ * digit's glyph and its outline.
  */
 
+#include <string.h>
 #include "suites.h"
 #include "unity.h"
 
 #include "asset/asset_store.h"
 #include "gfx/gfx.h"
+#include "gfx/present/gfx_mode.h"
+#include "gfx/present/gfx_present.h"
+#include "gfx/present/gfx_test.h"
 #include "lab/ui/lab_hud_screen.h"
 #include "ui/layout/ui_transform.h"
 #include "ui/ui.h"
@@ -36,6 +42,76 @@ drawn(const char* s) {
     TEST_ASSERT_TRUE_MESSAGE(ui_probe_text(s, &r), s);
     return r;
 }
+
+#ifndef DEVICE_BUILD
+/* Two readings one digit apart, that digit's index in the line and the line it ends as. */
+#define HUD_FPS_BEFORE     30.1F
+#define HUD_FPS_AFTER      30.2F
+#define HUD_FPS_DIGIT      4
+#define HUD_FPS_AFTER_TEXT " 30.2 fps"
+
+/* Rows the scene rewrites under the HUD in a frame where it moves. */
+static const recti_t SCENE_ROWS = {0, GFX_HEIGHT / 2, GFX_WIDTH, GFX_HEIGHT / 4};
+
+/* One HUD frame over an expanded picture that rewrote `scene` (none when
+ * empty), keeping the UI's history of the frames before. */
+static void
+expanded_hud_frame(float fps, recti_t scene) {
+    gfx_expand_frame(false, &scene, recti_is_empty(scene) ? 0 : 1);
+    ui_set_transform(ui_transform_quarter_turn(0, GFX_WIDTH, GFX_HEIGHT));
+    ui_begin(NULL);
+    lab_hud_screen_draw(&(lab_hud_screen_state_t){.fps_value = fps, .scene_title = HUD_TITLE});
+    ui_end_for_bands(UI_NO_BACKGROUND);
+}
+
+/* `r` grown by the HUD text's halo each way. */
+static recti_t
+outlined(recti_t r) {
+    return (recti_t){r.x - UI_TEXT_HALO_PX, r.y - UI_TEXT_HALO_PX, r.w + (2 * UI_TEXT_HALO_PX),
+                     r.h + (2 * UI_TEXT_HALO_PX)};
+}
+
+/* From a HUD reading HUD_FPS_BEFORE, one frame at HUD_FPS_AFTER over a
+ * scene that rewrote `scene`: the dirt is that digit's glyph and outline
+ * and the scene's rows, not the rows of the line or its band. */
+static void
+assert_one_digit_change(recti_t scene) {
+    TEST_ASSERT_TRUE(gfx_init());
+    ui_init();
+    TEST_ASSERT_NOT_NULL(gfx_half_picture());
+    expanded_hud_frame(HUD_FPS_BEFORE, recti_empty());
+    gfx_present();
+    expanded_hud_frame(HUD_FPS_BEFORE, recti_empty());
+    TEST_ASSERT_FALSE_MESSAGE(gfx_region_dirty(0, 0, GFX_WIDTH, GFX_HEIGHT), "an unchanged HUD dirtied the panel");
+    gfx_present();
+
+    expanded_hud_frame(HUD_FPS_AFTER, scene);
+    const recti_t line = drawn(HUD_FPS_AFTER_TEXT);
+    const int glyph_w = line.w / (int)strlen(HUD_FPS_AFTER_TEXT);
+    const recti_t digit = outlined((recti_t){line.x + (HUD_FPS_DIGIT * glyph_w), line.y, glyph_w, line.h});
+    gfx_dirty_leaves_t every;
+    memset(every.rows, UINT8_MAX, sizeof every.rows);
+    gfx_dirty_leaves_t expected = {0};
+    gfx_dirty_leaves_add(&expected, &every, digit);
+    gfx_dirty_leaves_add(&expected, &every, scene);
+    gfx_dirty_leaves_t got;
+    gfx_dirty_leaves(&got);
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(expected.rows, got.rows, GFX_DIRTY_LEAF_ROWS);
+    gfx_present();
+    gfx_reset_for_test();
+}
+
+static void
+test_one_digit_change_dirties_only_its_glyph(void) {
+    assert_one_digit_change(recti_empty());
+}
+
+/* The same in a frame where the scene moves and rewrites rows elsewhere. */
+static void
+test_one_digit_change_over_a_moving_scene_dirties_only_its_glyph(void) {
+    assert_one_digit_change(SCENE_ROWS);
+}
+#endif
 
 /* The status line sits under the fps line, and is absent without a status. */
 static void
@@ -86,6 +162,10 @@ run_lab_hud_screen_suite(void) {
     RUN_TEST(test_status_stacks_under_fps);
     RUN_TEST(test_title_row_follows_corner_boxes);
     RUN_TEST(test_title_fades_alone);
+#ifndef DEVICE_BUILD
+    RUN_TEST(test_one_digit_change_dirties_only_its_glyph);
+    RUN_TEST(test_one_digit_change_over_a_moving_scene_dirties_only_its_glyph);
+#endif
 }
 
 SUITE_REGISTER(run_lab_hud_screen_suite);

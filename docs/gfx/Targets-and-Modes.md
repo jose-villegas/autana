@@ -126,7 +126,7 @@ gfx's own PSRAM that costs 82 KB while a full-framebuffer app runs.
   `gfx_expand_frame()` with the rows the frame recomposed: all of them,
   or under partial redraw only those that changed. A paused or undrawn
   scene keeps its last picture.
-- Presentation doubles it into send strips until `gfx_present_wait()` completes.
+- Presentation doubles each dirty box into a send until `gfx_present_wait()` completes.
   Raw framebuffer drawing is guarded during that interval, except in double mode,
   which has no expanded frames.
 - `ui_end()` bins commands instead of drawing into it. The shell queues its home

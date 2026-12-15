@@ -632,6 +632,61 @@ run_box(int row, int start, int end, int* x0, int* x1, int* y0, int* y1) {
     }
 }
 
+/* One send of a strip row: a box packed and sent as one window, or, with
+ * `rows`, full-width rows sent straight from the frame (just the box's rows
+ * when it is full width and shorter than the strip, else the whole strip). */
+typedef struct {
+    recti_t box;
+    int run_start, run_end; /* the cell columns it covers */
+    bool refined;           /* split from its run by the leaves */
+    bool rows;
+} dirty_send_t;
+
+#define DIRTY_SENDS_PER_ROW_MAX (GRID_COLS * LEAF_REFINE_MAX_RUNS)
+
+/* Strip `row`'s sends: its dirty cells merged into runs, each run's union
+ * box split by the leaves where that pays (plan_run()). `full_width` (the
+ * fast panel clock) and a run past GATHER_MAX_PIXELS send full-width rows
+ * instead, as one send for the row. Returns how many. */
+static inline int
+dirty_row_sends(int row, bool full_width, dirty_send_t* out) {
+    int x0;
+    int x1;
+    int y0;
+    int y1;
+    if (full_width) {
+        run_box(row, 0, GRID_COLS, &x0, &x1, &y0, &y1);
+        out[0] = (dirty_send_t){recti_from_edges(0, y0, GFX_WIDTH, y1), 0, GRID_COLS, false, true};
+        return 1;
+    }
+    int run_start[GRID_COLS];
+    int run_end[GRID_COLS];
+    const int runs = collect_dirty_runs(row, run_start, run_end);
+    int n = 0;
+    for (int r = 0; r < runs; r++) {
+        run_box(row, run_start[r], run_end[r], &x0, &x1, &y0, &y1);
+        int split_x0[LEAF_REFINE_MAX_RUNS];
+        int split_x1[LEAF_REFINE_MAX_RUNS];
+        const int splits = plan_run(row, run_start[r], run_end[r], y0, y1, split_x0, split_x1);
+        if (splits == 0 && (size_t)(x1 - x0) * (size_t)(y1 - y0) > GATHER_MAX_PIXELS) {
+            /* Full width: the row's only run, its own rows; else the whole strip. */
+            const bool own_rows = x0 == 0 && x1 == GFX_WIDTH;
+            const recti_t box = own_rows ? recti_from_edges(0, y0, GFX_WIDTH, y1)
+                                         : (recti_t){0, row * STRIP_HEIGHT, GFX_WIDTH, STRIP_HEIGHT};
+            out[0] = (dirty_send_t){box, run_start[r], run_end[r], false, true};
+            return 1;
+        }
+        if (splits == 0) {
+            out[n++] = (dirty_send_t){recti_from_edges(x0, y0, x1, y1), run_start[r], run_end[r], false, false};
+        }
+        for (int i = 0; i < splits; i++) {
+            out[n++] = (dirty_send_t){recti_from_edges(split_x0[i], y0, split_x1[i], y1), run_start[r], run_end[r],
+                                      true, false};
+        }
+    }
+    return n;
+}
+
 /* Resets one row's cell boxes and leaves to "nothing yet", once
  * gfx_present() has sent it; next frame's marking calls union against
  * this, so each cell has to start from empty rather than keep growing
