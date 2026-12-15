@@ -114,17 +114,17 @@ REFUSED = (SettingsError, PackError, tracks_asset.TracksError, scene_asset.Scene
            icons_asset.IconsError, sound_asset.SoundError, tomllib.TOMLDecodeError)
 
 
-class ArgumentError(ValueError):
+class ArgumentError(SettingsError):
     """The command names something that is not there."""
 
 
-def read_source(load, path):
-    """load(path), with a refusal naming the file."""
+def naming(load, path):
+    """load(path), with a refusal saying what was being read: `path`, or a file it names."""
     try:
         return load(path)
     except (SettingsError, tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         said = str(error)
-        raise SettingsError(said if str(path) in said else f"{path}: {said}") from error
+        raise SettingsError(said if str(path) in said else f"while reading {path}: {said}") from error
 
 
 def input_files(paths):
@@ -225,14 +225,14 @@ def pack_jobs(paths, development=True):
     roots, placed, jobs = {}, set(), {}
     for path in files:
         if path.name.endswith(SCENE):
-            scene = read_source(load_scene, path)
+            scene = naming(load_scene, path)
             placed.update(item.settings.path for item in scene.renderers)
             roots[path] = scene_entries(path, scene)
             jobs.update((item.asset_path.resolve(), (item, scene, path)) for item in scene.renderers)
             placed.update(source.resolve() for source in roots[path].values() if source.name.endswith(CLIP))
     for path in files:
         if path.name.endswith(IMPORT) and path.resolve() not in placed:
-            settings = read_source(load_import_settings, path)
+            settings = naming(load_import_settings, path)
             imports = albedo_jobs(settings)
             roots[path] = {item.asset_name: item.asset_path for item in imports}
             jobs.update((item.asset_path.resolve(), (item, None, path)) for item in imports)
