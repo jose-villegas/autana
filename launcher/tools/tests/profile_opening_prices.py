@@ -36,7 +36,7 @@ if __name__ == "__main__":
         offers = []
         for i in active:
             whole = Piece("wall", *compact(points, faces[np.union1d(left, pockets[i])]), 1)
-            offers.append((i, None, pockets[i], len(QUAD_TRIANGLES), 0., [(whole, rest)]))
+            offers.append((i, None, pockets[i], len(QUAD_TRIANGLES), 0., [(whole, rest)], []))
         print("batch triangles", (len(active) + 1) * len(left) + sum(len(pockets[i]) for i in active))
         return offers, None
 

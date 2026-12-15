@@ -141,67 +141,18 @@ def quad_axes(loop):
     return edges / np.linalg.norm(edges, axis=1, keepdims=True)
 
 
-class RimTicks(np.ndarray):
-    """Output vertices with the rim segments that may be split after cutting."""
-    segments: np.ndarray
-
-
-def rim_segments(record):
-    """Lift aperture edges to their cut supports using the quad's two wall axes."""
-    quad = record.get("choice", {}).get("quad")
-    if quad is None or "corners" not in record:
-        return []
-    corners, quad = np.asarray(record["corners"]), np.asarray(quad)
-    rim = record[OPENING_RIM]
-    points = np.asarray(rim["points"])
-    uv = points @ quad_axes(corners).T @ quad_axes(quad)
-    segments = []
-    for loop in rim["polygons"]:
-        for a, b in zip(loop, np.roll(loop, -1, axis=0)):
-            edge = b - a
-            length = np.linalg.norm(edge)
-            if length <= WELD_TOLERANCE:
-                continue
-            along = (uv - a) @ (edge / length)
-            gap = np.linalg.norm(uv - a - along[:, None] * (edge / length), axis=1)
-            ids = np.flatnonzero((gap <= WELD_TOLERANCE) & (along >= -WELD_TOLERANCE)
-                                 & (along <= length + WELD_TOLERANCE))
-            ordered = points[ids[np.argsort(along[ids])]]
-            segments.extend(zip(ordered[:-1], ordered[1:]))
-    return segments
-
-
 def rim_ticks(rows, position_scale):
     """The bundle's source rim positions in mesh output ticks, or None without openings."""
     records = [record for row in rows for record in opening_records(row)]
     records.extend(getattr(rows, "rims", ()))
-    points = [record[OPENING_RIM]["points"] for record in records if "source_triangles" in record]
+    points = [record[OPENING_RIM]["points"] for record in records
+              if "source_triangles" in record and len(record[OPENING_RIM]["points"])]
     if not points:
         return None
-    ticks = np.unique(np.rint(np.concatenate(points) * position_scale).astype(np.int64), axis=0).view(RimTicks)
-    edges = [edge for record in records if "source_triangles" in record for edge in rim_segments(record)]
-    ticks.segments = np.rint(np.asarray(edges) * position_scale)
-    return ticks
+    return np.unique(np.rint(np.concatenate(points) * position_scale).astype(np.int64), axis=0)
 
 
 def rim_locks(ticks, rim_ticks):
-    """Keep rim points and vertices introduced by conforming edge splits in output ticks."""
+    """Meshoptimizer collapses border runs along the border between fixed corners."""
     _, ids = weld_map(np.concatenate((ticks, rim_ticks)), tolerance=None)
-    locked = np.isin(ids[:len(ticks)], ids[len(ticks):])
-    segments = getattr(rim_ticks, "segments", ())
-    if len(segments) and len(ticks):
-        from scipy.spatial import cKDTree
-
-        tree = cKDTree(ticks)
-        # Rounding a split point to the output grid moves it by at most half a cell diagonal.
-        tolerance = np.sqrt(ticks.shape[1]) / 2
-        for a, b in segments:
-            edge = b - a
-            length = np.linalg.norm(edge)
-            if not length:
-                continue
-            nearby = tree.query_ball_point((a + b) / 2, length / 2 + tolerance)
-            delta = ticks[nearby] - a
-            t = np.clip(delta @ edge / (edge @ edge), 0., 1.)
-            locked[nearby] |= np.linalg.norm(delta - t[:, None] * edge, axis=1) <= tolerance
-    return locked
+    return np.isin(ids[:len(ticks)], ids[len(ticks):])

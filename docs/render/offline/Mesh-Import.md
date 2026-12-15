@@ -348,12 +348,16 @@ Within half the longer span in depth, the outer rim absorbs same-side outlines p
 Welded frames grow to their outer boundary before pricing, stopping at parts that reach the wall perimeter.
 
 Every surviving pocket records its rim, source triangles freed and estimated drawn floor saving.
-A card pays when the saving exceeds its triangle count.
+The cost includes the tiles and each affected group's floor increase from cutting and pinning the aperture.
+The logged saving subtracts that increase. A card pays when the net saving exceeds the tile count.
 
 Pricing starts at the allocator's `FLOOR_SHARE` and can overestimate savings if allocation selects a coarser share.
 Each card adds its faces back to the remaining pieces for comparison. Survivors are priced again after each drop.
 
-Only cards pin their outline corners and wall-edge crossings during simplification, fitting and LOD.
+Cards pin outline corners during simplification, fitting and LOD. Straight border runs collapse between corners.
+
+The lip projects the foremost local wall depth onto the card from visible probes, with one tick of padding.
+Each side can grow by at most one aperture span. Distant relief cannot set the front edge of the opening.
 
 | `choice` | When a pocket gets a card |
 | --- | --- |

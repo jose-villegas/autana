@@ -359,9 +359,9 @@ class PipelineTests(unittest.TestCase):
 
         def coverage(active):
             if active == (0,):
-                return [(0, None, keep, cost, 0., [(whole, second)])], None
-            return [(0, None, keep, cost, 0., [(first, rest)]),
-                    (1, None, drop, cost, 0., [(second, rest)])], None
+                return [(0, None, keep, cost, 0., [(whole, second)], [])], None
+            return [(0, None, keep, cost, 0., [(first, rest)], []),
+                    (1, None, drop, cost, 0., [(second, rest)], [])], None
 
         with patch.object(allocate, "_measure", wraps=allocate._measure) as measure:
             for share in (*allocate.FLOOR_SHARES[:2], allocate.FLOOR_SHARE):
@@ -396,9 +396,10 @@ class PipelineTests(unittest.TestCase):
         with self.subTest("moving the path"):
             self.assertTrue(bundles[0] == bundles[1], "the camera path changed the opening bundle")
         self.assertEqual(hashlib.sha256(bundles[0]).hexdigest(),
-                         "5f4d134cb1543454cf75a942e12a23bf174f2bd520ca8b953ffd2bffc9287874")
+                         "02e54ee008fd641d44f27130e12469cbf2a85926ddc2d75a43496230b9883eef")
         prices = [record["choice"] for shape in geometry.shapes for record in mesh_bundle.opening_records(shape)]
-        self.assertEqual([(p["card"], p["floor_saved"]) for p in prices], [(True, 54), (True, 50), (True, 74)])
+        self.assertEqual([(p["card"], p["floor_saved"], p["cost"]) for p in prices],
+                         [(True, 54, 2), (True, 44, 8), (True, 70, 6)])
 
     @needs_llvm
     def test_opaque_opening_pipeline(self):
@@ -876,7 +877,90 @@ class PipelineTests(unittest.TestCase):
         print("floor wall", len(faces), "card", len(triangles), "leaks", leaks)
         self.assertEqual(leaks, {0: 0})
 
-    def test_rim_lock_inherits_split_edges(self):
+    @needs_llvm
+    def test_tessellated_wall_ring_floor(self):
+        from dataclasses import replace
+        from r3d import mesh_bundle
+        from r3d.cards.openings.emit import opening_mesh, rim_mesh
+        from r3d.cards.openings.ornaments import cut_wall
+        from r3d.cards.openings.report import opening_leaks
+        from r3d.cards.openings.rims import rim_locks, rim_ticks
+        from r3d.lit_mesh import POSITION_SCALE
+        from r3d.objects import allocate
+        from r3d.ray_query import RayQuery
+
+        from test_card_floor_saving import plate
+
+        rectangles, allowance = 6, 10
+        scale = POSITION_SCALE * 100
+        pocket, source = self.cut_fixture()
+        points, source.tri_v = plate(cells=37)
+        source.p = (points[:, [0, 2, 1]] - [.5, .5, 0.]) * [16., 4., 1.]
+        count = len(source.tri_v)
+        self.assertGreaterEqual(count, 2000)
+        source.tri_m = source.tri_o = np.zeros(count, dtype=int)
+        source.uv, source.colors, source.tri_t = source.p[:, :2], source.p, source.tri_v
+        plane = replace(pocket.hole.plane, tris=np.arange(count))
+        eyes = np.array([[x, 0., 4.] for x in (-7., 0., 7.)])
+        records, cuts, meshes = [], [], []
+        shares = (allocate.FLOOR_SHARE, *allocate.FLOOR_SHARES[-2:])
+        plain = allocate.Piece("plain", source.p, source.tri_v, 1)
+        baseline = np.array([allocate.drawn_floor(plain, share) for share in shares])
+        floors = [baseline]
+        for index in range(rectangles + 1):
+            loop = [[-.75, -.875], [.75, -.875]]
+            loop += ([[.75, .375], [.5, .75], [0., .875], [-.5, .75], [-.75, .375]]
+                     if index == rectangles else [[.75, .875], [-.75, .875]])
+            aperture = np.asarray(loop) + [2 * index - rectangles, 0.]
+            placed = replace(pocket, hole=replace(pocket.hole, plane=plane), footprint=aperture)
+            placed = placed.behind_wall(eyes, source.p, 1 / scale)
+            meshes.append(rim_mesh(placed))
+            rim = dict(points=[], polygons=[aperture.tolist()])
+            cuts.append((placed, rim))
+            records.append({mesh_bundle.OPENING_RIM: rim, "corners": meshes[-1][0].tolist(),
+                            "source_triangles": (count + index * len(meshes[-1][2])
+                                                 + np.arange(len(meshes[-1][2]))).tolist(),
+                            "choice": {"wall": 0, "quad": placed.loops[0].tolist()}})
+            cut, _ = cut_wall(source, cuts, np.zeros(count, dtype=bool))
+            locks = rim_locks(np.rint(cut.p * scale), rim_ticks(records, scale))
+            piece = allocate.Piece("wall", cut.p, cut.tri_v, 1, vertex_lock=locks)
+            floors.append([allocate.drawn_floor(piece, share) for share in shares])
+
+        cards = opening_mesh(meshes)
+        original = SimpleNamespace(object_names=("wall",), p=np.vstack((cut.p, cards["positions"])),
+                                   tri_v=np.vstack((cut.tri_v, cards["tris"] + len(cut.p))))
+        original.tri_o = np.zeros(len(original.tri_v), dtype=int)
+        before = RayQuery(original.p, original.tri_v)
+        inspection = SimpleNamespace(planes=[plane], scale=scale, src=original,
+                                     source_rows=np.r_[np.arange(len(cut.tri_v)) - len(cut.tri_v),
+                                                       count + np.arange(len(cards["tris"]))],
+                                     walls=np.where(np.arange(len(original.tri_v)) < len(cut.tri_v), 0, -1))
+        for slot, share in enumerate(shares):
+            pos, faces, _ = piece._candidate(allocate.cap(piece, share))
+            inspection.rest = RayQuery(pos, faces)
+            drawn = np.vstack((faces, cards["tris"] + len(pos)))
+            inspection.cards = np.arange(len(drawn)) >= len(faces)
+            after = RayQuery(np.vstack((pos, cards["positions"])), drawn)
+            errors = opening_leaks(before, after, eyes, records, 1., inspection=inspection)
+            pixels = [sum(row[key] for row in errors) for key in ("in_front", "through", "over_wall")]
+            print("wall share", share, baseline[slot], floors[-1][slot], np.diff(floors, axis=0)[:, slot], pixels)
+            with self.subTest(share=share):
+                self.assertEqual(pixels, [0, 0, 0])
+                self.assertLessEqual(floors[-1][slot], baseline[slot] + rectangles * allowance)
+
+    def test_lip_ignores_distant_wall_relief(self):
+        from r3d.lit_mesh import POSITION_SCALE
+
+        pocket, source = self.cut_fixture()
+        tick = 1 / POSITION_SCALE
+        distant = source.p + [np.ptp(source.p[:, 0]), 0., tick]
+        eyes = np.array([[8., 0., 1.]])
+        local = source.p[source.tri_v]
+        wall = np.vstack((local, distant[source.tri_v]))
+        placed = pocket.behind_wall(eyes, wall, tick)
+        np.testing.assert_allclose(placed.lip, pocket.behind_wall(eyes, local, tick).lip)
+
+    def test_rim_lock_releases_split_edges(self):
         from r3d import mesh_bundle
         from r3d.cards.openings.emit import rim_mesh
         from r3d.cards.openings.rims import rim_locks, rim_ticks
@@ -890,7 +974,8 @@ class PipelineTests(unittest.TestCase):
         midpoints = (points + np.roll(points, 1, axis=0)) / 2
         ticks = np.vstack((points, midpoints, points.mean(axis=0))) * POSITION_SCALE
         held = rim_locks(ticks, rim_ticks([record], POSITION_SCALE))
-        self.assertTrue(held[:-1].all())
+        self.assertTrue(held[:len(points)].all())
+        self.assertFalse(held[len(points):-1].any())
         self.assertFalse(held[-1])
 
     def test_pocket_volume_crossing_faces(self):
@@ -942,6 +1027,13 @@ class PipelineTests(unittest.TestCase):
         query = RayQuery(source.p, source.tri_v)
         price = opening_candidates(source, [pocket], query, STREET_EYES, 1, 24., "card", tick=STEP)
         choice = price(FLOOR_SHARE)
+        result, = choice.prices
+        self.assertGreater(result.cost, result.saved)
+        self.assertEqual(result.floor_saved, 0)
+        self.assertFalse(result.card)
+        # Inspect cross-object ownership independently of this small card's price.
+        with patch("r3d.cards.openings.choice.ring_cost", return_value=0):
+            choice = price(FLOOR_SHARE)
         (_, kept), = choice.kept
         self.assertTrue(choice.owned[hidden].all())
         self.assertTrue(np.isin(hidden, kept.front).all())
@@ -1062,7 +1154,7 @@ class PipelineTests(unittest.TestCase):
         expected = np.array([[-2, -1], [-1, -1], [2, -1], [2, 1], [1, 1], [-2, 1]])
         print(f"cut border {len(ids)} vertices, {len(ring)} edges")
         self.assertEqual(len(ids), len(expected))
-        self.assertEqual(len(rim["points"]), len(expected))
+        self.assertEqual(len(rim["points"]), len(pocket.aperture))
         np.testing.assert_array_equal(degree, 2)
         distance, order = cKDTree(cut.p[ids, :2]).query(expected)
         np.testing.assert_allclose(distance, 0., atol=np.finfo(float).eps * len(ids))
@@ -1444,7 +1536,9 @@ class PipelineTests(unittest.TestCase):
         self.assertAlmostEqual(choice.prices[0].parallax_px, 0.)
 
     @needs_llvm
-    def test_shutter_across_wall(self):
+    # Exercise the audit even when the small shutter assembly cannot pay for its cut.
+    @patch("r3d.cards.openings.choice.ring_cost", return_value=0)
+    def test_shutter_across_wall(self, _ring_cost):
         import json
         from bake import produce
         from r3d import mesh_bundle, mesh_import, reference_render
@@ -1550,7 +1644,10 @@ class PipelineTests(unittest.TestCase):
             shapes, capture = place(price(FLOOR_SHARE))
         record, = mesh_bundle.opening_records(shapes[0])
         choice = record["choice"]
-        self.assertEqual(choice["cost"], choice["floor_saved"])
+        # The split alone ties the gross saving. The ring is charged once against it.
+        ring = choice["saved"] - choice["floor_saved"]
+        self.assertGreater(ring, 0)
+        self.assertEqual(choice["cost"] - ring, choice["saved"])
         self.assertFalse(choice["card"])
         self.assertIsNone(capture)
 
@@ -1631,7 +1728,9 @@ class PipelineTests(unittest.TestCase):
                 np.testing.assert_array_equal(freed, inside & (source.tri_o != WALL))
 
     @needs_llvm
-    def test_framed_choice_and_cut(self):
+    # Isolate the parallax threshold and wall cut from the ring price.
+    @patch("r3d.cards.openings.choice.ring_cost", return_value=0)
+    def test_framed_choice_and_cut(self, _ring_cost):
         from r3d import mesh_import, mesh_bundle, reference_render
         from r3d.import_settings import load_geometry
         from r3d.fit.copies import fixed_occluders

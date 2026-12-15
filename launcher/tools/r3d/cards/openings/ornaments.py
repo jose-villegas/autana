@@ -211,34 +211,33 @@ def volume_cuts(pocket, nearby, wall):
 
 def cut_wall(src, cards, replaced):
     """Cut the wall and intersecting surfaces once per face, retaining winding and UVs."""
-    from shapely import area, constrained_delaunay_triangles, dwithin, intersects, points as xy, union_all
+    from shapely import constrained_delaunay_triangles, dwithin, points as xy, union_all
     from r3d.mesh_source import with_triangles
 
     cuts = {}
+    supports = []
     search = triangle_search(src.p[src.tri_v]) if len(src.tri_v) else None
     remap = np.cumsum(~replaced) - 1
     for pocket, rim in cards:
         plane = pocket.hole.plane
         polygon = Polygon(pocket.aperture)
         wall = remap[plane.tris[~replaced[plane.tris]]]
+        adjacent = np.empty(0, dtype=int)
         if search is not None and (pocket.card_depth > 0 or np.any(pocket.lip)):
             nearby = pocket_faces(pocket, search)
-            rows, _, depths, footprints = nearby
-            sections = dict(volume_cuts(pocket, nearby, wall))
-            # Pin faces covering the lip or meeting the rim from in front. Deeper layers keep their cut pins.
+            # A second skin can supply corners missing from the detected plane.
+            rows, _, depths, _ = nearby
             skin = (np.abs(depths) <= WALL_LAYER * plane.unit).all(axis=1)
-            proud = (depths.min(axis=1) < 0) & intersects(footprints, polygon.boundary)
-            ring = rows[(skin | proud | np.isin(rows, wall)) & (area(footprints) > 0)]
-            ring = np.setdiff1d(ring, list(sections))
-            rim["points"].extend(src.p[np.unique(src.tri_v[ring])].tolist())
-            for row, section in sections.items():
+            adjacent = rows[skin]
+            for row, section in volume_cuts(pocket, nearby, wall):
                 cuts.setdefault(row, []).append((BASIS, section, rim))
         uv = plane.uv(src.p[src.tri_v[wall]])
         lo, hi = pocket.box.reshape(2, 2)
-        vertices = np.unique(src.tri_v[wall])
+        near = ((uv.max(axis=1) >= lo) & (uv.min(axis=1) <= hi)).all(axis=1)
+        supports.append(np.union1d(wall[near], adjacent))
+        vertices = np.unique(src.tri_v[supports[-1]])
         border = dwithin(polygon.boundary, xy(plane.uv(src.p[vertices])), WELD_TOLERANCE)
         rim["points"].extend(src.p[vertices[border]].tolist())
-        near = ((uv.max(axis=1) >= lo) & (uv.min(axis=1) <= hi)).all(axis=1)
         for row, face in zip(wall[near], uv[near], strict=True):
             # Boundary-only contact can carry a rim corner in the middle of a long wall edge.
             overlap = Polygon(face).intersection(polygon)
@@ -266,12 +265,26 @@ def cut_wall(src, cards, replaced):
                 rim["points"].extend((basis[on_edge] @ src.p[src.tri_v[row]]).tolist())
             weights.append(basis)
             rows.append(row)
-    for _, rim in cards:
+    for pocket, rim in cards:
         border = np.asarray(rim["points"])
         if not len(border):
             continue
+        outline = Polygon(pocket.aperture).simplify(WELD_TOLERANCE)
+        corners = multipoints(np.asarray(outline.exterior.coords)[:-1])
+        uv = pocket.hole.plane.uv(border)
+        border = border[dwithin(corners, xy(uv), WELD_TOLERANCE)]
         first, _ = weld_map(border)
         rim["points"] = border[first].tolist()
+    # Coincident wedges make a border ambiguous to the permissive simplifier.
+    used = np.unique(src.tri_v[np.concatenate(supports)]) if supports else []
+    key = src.p[used]
+    if src.colors is not None:
+        key = np.column_stack((key, src.colors[used]))
+    first, inverse = weld_map(key, tolerance=None)
+    if len(first) < len(used):
+        remap = np.arange(len(src.p))
+        remap[used] = used[first[inverse]]
+        src = with_triangles(src, remap[src.tri_v], src.tri_t, src.tri_m)
     if not cuts:
         return src, np.empty(0, dtype=int)
     removed = np.array(list(cuts))

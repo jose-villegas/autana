@@ -575,8 +575,8 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
             clipped, removed = cut_wall(kept_src, cuts, replaced)
             if len(removed):
                 drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(kept_src.tri_o, clipped.tri_o))
-                kept_src = clipped
-                tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
+            kept_src = clipped
+            tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
     rim = None
     if opening_shapes:
         from r3d.cards.openings.rims import rim_ticks

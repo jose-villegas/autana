@@ -83,6 +83,13 @@ class Pocket:
         plane = self.hole.plane
         depths = plane.depth(wall)
         near = depths.min()
+        if wall.ndim == 3:
+            # Only faces reaching the aperture can supply its foremost edge.
+            uv = plane.uv(wall)
+            lo, hi = self.box.reshape(2, 2)
+            local = ((uv.max(axis=1) >= lo) & (uv.min(axis=1) <= hi)).all(axis=1)
+            if local.any():
+                near = depths[local].min()
         depth = depths.max() + tick * np.abs(plane.n).sum()
         distance = near - plane.depth(eyes)
         front = distance > STEP
