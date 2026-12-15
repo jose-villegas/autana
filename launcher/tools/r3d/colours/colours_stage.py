@@ -30,7 +30,7 @@ def colours(bundle, references, texture_pack=None):
 
 
 def training_views(folder, sets):
-    """(width, height, lens, pose, picture) of every pose of the (poses file, picture folder) pairs `sets`."""
+    """(width, height, lens, pose, picture, normal) of every pose of the (poses file, picture folder) pairs `sets`."""
     from PIL import Image
 
     views = []
@@ -41,5 +41,6 @@ def training_views(folder, sets):
             raise SettingsError(f"{pictures_name}: {len(pictures)} pictures for {len(poses)} poses")
         for pose, path in zip(poses, pictures):
             with Image.open(path) as picture:
-                views.append((width, height, lens, pose, np.asarray(picture.convert("RGB"))))
+                views.append((width, height, lens, pose, np.asarray(picture.convert("RGB")),
+                              np.load(path.with_suffix(".normal.npy"))))
     return views

@@ -48,6 +48,7 @@ class Pixels(NamedTuple):
     bary: np.ndarray       # (pixels, 2) float32, the first two corners'
     pattern: np.ndarray    # (pixels, 3) uint8, ONE where plain
     shown: np.ndarray      # (pixels, 3) uint8, the reference
+    facing: np.ndarray     # (pixels,) float32 cosine between the triangle and the reference's surface, 0 at its sky
 
 
 def scene_cuts(stored, texture_entries):
@@ -104,10 +105,11 @@ def _cut(stored, drawn, number):
 
 
 def cut_pixels(cut, textures, views):
-    """The Pixels of `cut` over `views`, an iterable of (width, height, lens, pose, (height, width, 3) picture)."""
+    """The Pixels of `cut` over `views`, an iterable of (width, height, lens, pose, picture, normal): the reference's
+    pixels and its normals turned to the eye, both (height, width, 3)."""
     query = RayQuery(cut.points, cut.tris)
     found = []
-    for width, height, lens, pose, picture in views:
+    for width, height, lens, pose, picture, normal in views:
         origin, direction = camera_rays(width, height, lens, pose[:3], pose[3:6], 1)
         active = np.ones(len(origin), dtype=bool)
         for tri, ray, _where in query.hit_rounds(origin, direction, active):
@@ -118,13 +120,15 @@ def cut_pixels(cut, textures, views):
             counts = cut.counted[tri]
             tri, ray, front = tri[counts], ray[counts], front[counts]
             bary = _barycentrics(cut, tri, origin[ray], direction[ray])
+            facing = np.einsum("ij,ij->i", cut.normal[tri], normal.reshape(-1, 3)[ray]) * np.where(front, 1, -1)
             pattern = np.full((len(tri), 3), texture_asset.ONE, dtype=np.uint8)
             on = np.flatnonzero(cut.texture[tri] >= 0)
             if len(on):
                 steps = [_neighbour(width, height, lens, pose, ray[on], axis) for axis in (0, 1)]
                 pattern[on] = _texels(cut, textures, tri[on], bary[on], origin[ray[on]], steps)
             found.append(Pixels((tri + np.where(front, 0, len(cut.tris))).astype(np.int32),
-                                bary[:, :2].astype(np.float32), pattern, picture.reshape(-1, 3)[ray]))
+                                bary[:, :2].astype(np.float32), pattern, picture.reshape(-1, 3)[ray],
+                                np.maximum(facing, 0).astype(np.float32)))
     return Pixels(*(np.concatenate(column) for column in zip(*found)))
 
 
@@ -217,7 +221,7 @@ def _chunk_sums(cut, seen, colours, part, sides):
     products, targets = np.empty((sides, 3, len(PAIRS))), np.empty((sides, 3, 3))
     shown, corner = seen.shown[part].astype(np.float64), seen.corner[part]
     error = np.linalg.norm(np.clip(blended(cut, seen, colours, part), 0, 255) - shown, axis=1)
-    trust, weight, factor = 1.0 / (error + ERROR_FLOOR), _weights(seen, part), _factor(seen, part)
+    trust, weight, factor = seen.facing[part] / (error + ERROR_FLOOR), _weights(seen, part), _factor(seen, part)
     for channel in range(3):
         squared = trust * factor[:, channel] ** 2
         for k, (i, j) in enumerate(PAIRS):

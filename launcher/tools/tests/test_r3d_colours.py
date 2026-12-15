@@ -33,6 +33,7 @@ EYES = ((0.0, 0.0), (0.3, -0.2), (-0.25, 0.35))
 TEXTURE_SIDE = 16
 PALETTE = ((176, 160, 144), (80, 96, 112))
 FITTED = 128
+SKY_X, SKY = 2.4, (150.0, 190.0, 230.0)  # past here the references show sky, where the fitted mesh still has surface
 # Display steps of 255, and a pull to the fitted colours weak enough that the rows reach their own within them.
 CLOSE = 5.0
 WEAK_PRIOR = 0.05
@@ -60,7 +61,7 @@ def texel_factor(x, y):
 
 
 def picture(eye, textured):
-    """What a view from `eye` shows, worked out from the planes alone."""
+    """(pixels, normals) a view from `eye` shows, worked out from the planes alone."""
     origin, direction = camera_rays(SIZE, SIZE, LENS, (*eye, EYE_Z), (0.0, 0.0, -1.0), 1)
 
     def meets(z):
@@ -70,7 +71,11 @@ def picture(eye, textured):
     shown = rest_colour(x, y) * (texel_factor(x, y) if textured else 1.0)
     for place, colour in zip(COPY_PLACES, COPY_COLOURS):
         shown[(np.abs(meets(COPY_Z) - place) < COPY_HALF).all(axis=1)] = colour
-    return np.clip(np.rint(shown), 0, 255).astype(np.uint8).reshape(SIZE, SIZE, 3)
+    normal = np.tile([0.0, 0.0, 1.0], (SIZE * SIZE, 1))
+    sky = x > SKY_X
+    shown[sky], normal[sky] = SKY, 0.0
+    return (np.clip(np.rint(shown), 0, 255).astype(np.uint8).reshape(SIZE, SIZE, 3),
+            normal.reshape(SIZE, SIZE, 3).astype(np.float32))
 
 
 def fitted_bundle():
@@ -108,7 +113,9 @@ def write_references(folder, textured):
     (folder / poses).write_text(poses_text(SIZE, SIZE, LENS, 0.1, [(*eye, EYE_Z, 0.0, 0.0, -1.0) for eye in EYES]))
     (folder / pictures).mkdir()
     for index, eye in enumerate(EYES):
-        Image.fromarray(picture(eye, textured)).save(folder / pictures / f"{index:04d}.png")
+        pixels, normals = picture(eye, textured)
+        Image.fromarray(pixels).save(folder / pictures / f"{index:04d}.png")
+        np.save(folder / pictures / f"{index:04d}.normal.npy", normals)
 
 
 def solved(textured):
@@ -132,7 +139,7 @@ class ColoursStageTests(unittest.TestCase):
         x, y, _ = (mesh.pos / mesh.position_scale).T
         # A row under a copy is seen by no view.
         hidden = np.any([np.maximum(np.abs(x - px), np.abs(y - py)) < 2 * COPY_HALF for px, py in COPY_PLACES], axis=0)
-        return mesh, (np.maximum(np.abs(x), np.abs(y)) < SEEN) & ~hidden, rest_colour(x, y)
+        return mesh, (np.maximum(np.abs(x), np.abs(y)) < SEEN) & (x < SKY_X) & ~hidden, rest_colour(x, y)
 
     def assert_rest_colours(self, bundle):
         mesh, seen, truth = self.seen_rows(bundle)
@@ -146,6 +153,14 @@ class ColoursStageTests(unittest.TestCase):
 
     def test_textured_rows_of_every_level_take_the_colours_the_references_were_drawn_from(self):
         self.assert_rest_colours(self.after)
+
+    def test_a_surface_over_the_references_sky_does_not_take_its_colour(self):
+        mesh = read_bundle_mesh(mesh_bundle.decode(self.after)[0], REST)
+        x, y, _ = (mesh.pos / mesh.position_scale).T
+        level = np.repeat(finest(mesh), [row[1] for row in mesh.clusters])
+        over = level & (x > SKY_X + 2 * HALF / GRID) & (x < SEEN) & (np.abs(y) < SEEN)
+        self.assertTrue(over.any())
+        np.testing.assert_array_equal(mesh.rgb[over], FITTED)
 
     def test_a_renderer_without_textures_solves_too(self):
         self.assert_rest_colours(solved(textured=False)[1])
@@ -192,7 +207,8 @@ class StoredColoursTests(unittest.TestCase):
                                np.ones(1, dtype=bool))
         rgb = np.array([[10.0] * 3, [20.0] * 3, [30.0] * 3, [40.0] * 3])
         pixels = colour_solve.Pixels(np.zeros(3, dtype=np.int32), np.eye(3, 2, dtype=np.float32),
-                                     np.full((3, 3), ltex.ONE, np.uint8), np.full((3, 3), 90, np.uint8))
+                                     np.full((3, 3), ltex.ONE, np.uint8), np.full((3, 3), 90, np.uint8),
+                                     np.ones(3, dtype=np.float32))
         out = colour_solve.solve(rgb, [cut], [pixels])
         np.testing.assert_allclose(out[3], 40.0)
         # One pixel each against the pull's: solved, but held near the fitted colours.
