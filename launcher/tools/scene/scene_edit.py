@@ -27,7 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from anim import keys_file, tracks_asset  # noqa: E402
 from bake import bake  # noqa: E402
 from gltf.gltf_read import KEYS_SUFFIX  # noqa: E402
-from r3d import build_pack, import_settings  # noqa: E402
+from r3d import import_settings  # noqa: E402
 from r3d.settings_cli import Refused, add_reader, emit, read_text  # noqa: E402
 
 SCENE_SUFFIX = ".scene.toml"
@@ -484,6 +484,9 @@ def clip_entry(path, tracks=None):
         keys.write_text(tomlkit.dumps(values), encoding="utf-8")
         clip = pathlib.Path(folder) / "edited.anim.toml"
         clip.write_text(tomlkit.dumps(dict(source=keys.name, animation=values["animation"])), encoding="utf-8")
+        # Here, not at the top: every other command runs without its imports (the host editor runs one a scene open).
+        from r3d import build_pack
+
         try:
             return build_pack.pack_entry(tracks_asset.clip_id(clip), clip)[2]
         except (import_settings.SettingsError, ValueError) as error:
