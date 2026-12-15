@@ -4,6 +4,7 @@ A pixel shows one triangle: its three colour rows blended by the pixel's barycen
 it draws textured (render/texture/r3d_span_textured.c). Those are display values, so a training pixel is one linear
 equation in three rows per channel. Every pixel of a triangle shares its rows, so a view only adds to that triangle's
 sums and no equation is kept."""
+from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
 import numpy as np
@@ -11,6 +12,7 @@ import numpy as np
 from r3d.geometry import face_normals
 from r3d.objects.instances import place
 from r3d.poses import camera_rays
+from r3d.process_budget import cores_available
 from r3d.ray_query import RayQuery
 from r3d.texture import texture_asset, uv_transfer
 
@@ -19,9 +21,10 @@ from r3d.texture import texture_asset, uv_transfer
 ROUNDS = 3
 ERROR_FLOOR = 4.0
 # Each row's fitted colour counts as this many pixels showing the row alone: it holds the rows few pixels see.
-PRIOR_PIXELS = 6.0
+PRIOR_PIXELS = 300.0
 # The renderer draws this many pixels per reference pixel along a side (fit/stage.py renders the references at half).
 DRAWN_PER_PIXEL = 2
+CHUNK = 1 << 20  # pixels summed at a time
 CG_TOLERANCE = 1e-5
 CG_ROUNDS = 400
 PAIRS = ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))
@@ -197,23 +200,31 @@ def _factor(seen, part):
     return seen.pattern[part] / float(texture_asset.ONE)
 
 
-def _triangle_sums(cut, seen, colours, chunk=1 << 22):
+def _triangle_sums(cut, seen, colours):
     """Each triangle side's sums over its pixels: (sides, channels, PAIRS) of weight products, and (sides, channels, 3)
-    of weight times reference."""
+    of weight times reference. Chunks add up in pixel order, so the bytes do not depend on the thread count."""
     sides = 2 * len(cut.tris)
     products, targets = np.zeros((sides, 3, len(PAIRS))), np.zeros((sides, 3, 3))
-    for start in range(0, len(seen.corner), chunk):
-        part = slice(start, start + chunk)
-        shown, corner = seen.shown[part].astype(np.float64), seen.corner[part]
-        error = np.linalg.norm(np.clip(blended(cut, seen, colours, part), 0, 255) - shown, axis=1)
-        trust, weight, factor = 1.0 / (error + ERROR_FLOOR), _weights(seen, part), _factor(seen, part)
-        for channel in range(3):
-            squared = trust * factor[:, channel] ** 2
-            for k, (i, j) in enumerate(PAIRS):
-                products[:, channel, k] += np.bincount(corner, squared * weight[:, i] * weight[:, j], sides)
-            target = trust * factor[:, channel] * shown[:, channel]
-            for i in range(3):
-                targets[:, channel, i] += np.bincount(corner, target * weight[:, i], sides)
+    parts = [slice(start, start + CHUNK) for start in range(0, len(seen.corner), CHUNK)]
+    with ThreadPoolExecutor(cores_available()) as threads:
+        for product, target in threads.map(lambda part: _chunk_sums(cut, seen, colours, part, sides), parts):
+            products += product
+            targets += target
+    return products, targets
+
+
+def _chunk_sums(cut, seen, colours, part, sides):
+    products, targets = np.empty((sides, 3, len(PAIRS))), np.empty((sides, 3, 3))
+    shown, corner = seen.shown[part].astype(np.float64), seen.corner[part]
+    error = np.linalg.norm(np.clip(blended(cut, seen, colours, part), 0, 255) - shown, axis=1)
+    trust, weight, factor = 1.0 / (error + ERROR_FLOOR), _weights(seen, part), _factor(seen, part)
+    for channel in range(3):
+        squared = trust * factor[:, channel] ** 2
+        for k, (i, j) in enumerate(PAIRS):
+            products[:, channel, k] = np.bincount(corner, squared * weight[:, i] * weight[:, j], sides)
+        target = trust * factor[:, channel] * shown[:, channel]
+        for i in range(3):
+            targets[:, channel, i] = np.bincount(corner, target * weight[:, i], sides)
     return products, targets
 
 
