@@ -1109,6 +1109,23 @@ ui_clear_band_overlay(void) {
     ui_band_overflow = 0;
 }
 
+/* A command's entry: a clip changes what follows inside it; a command of no
+ * known extent, anything. */
+static ui_band_entry_t
+command_entry(mu_Command* cmd) {
+    ui_band_entry_t entry = {.kind = UI_BAND_ENTRY_COMMAND, .cmd = cmd};
+    mu_Rect rect = {0};
+    entry.always = !command_rect(cmd, &rect);
+    if (!entry.always) {
+        entry.rect = ui_recti_from_mu(rect);
+    } else if (cmd->type == MU_COMMAND_CLIP) {
+        entry.rect = command_clip(cmd);
+    } else {
+        entry.rect = GFX_SCREEN_RECT;
+    }
+    return entry;
+}
+
 void
 ui_end_for_bands(uint32_t background_rgb) {
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
@@ -1134,13 +1151,7 @@ ui_end_for_bands(uint32_t background_rgb) {
 
         mu_Command* cmd = NULL;
         while (next_canvas_command(cnt, &cmd)) {
-            ui_band_entry_t entry = {.kind = UI_BAND_ENTRY_COMMAND, .cmd = cmd};
-            mu_Rect rect = {0};
-            entry.always = !command_rect(cmd, &rect);
-            /* A clip changes what follows inside it; a command of no known extent, anything. */
-            entry.rect = !entry.always                  ? ui_recti_from_mu(rect)
-                         : cmd->type == MU_COMMAND_CLIP ? command_clip(cmd)
-                                                        : GFX_SCREEN_RECT;
+            const ui_band_entry_t entry = command_entry(cmd);
             (void)bin_entry(&entry);
         }
 
