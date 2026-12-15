@@ -1,4 +1,5 @@
-"""Read and edit scene components and camera key files while preserving their TOML layout.
+"""Read and edit scene components and keys files (camera and track form) while preserving their TOML layout, and
+build a clip's TRCK entry.
 
     scene_edit.py read SCENE.scene.toml [--out OUT.json]
     scene_edit.py set SCENE.scene.toml --set NAME.COMPONENT.FIELD=VALUE [...]
@@ -6,6 +7,9 @@
     scene_edit.py remove-component SCENE.scene.toml NAME COMPONENT
     scene_edit.py read-keys PATH.keys.toml [--out OUT.json]
     scene_edit.py set-keys PATH.keys.toml --key FROM:T:EX,EY,EZ:LX,LY,LZ [...]
+    scene_edit.py read-tracks PATH.keys.toml [--out OUT.json]
+    scene_edit.py set-tracks PATH.keys.toml --tracks TRACKS.json
+    scene_edit.py trck PATH.keys.toml [--tracks TRACKS.json] --out OUT.trck
 """
 
 import argparse
@@ -14,6 +18,7 @@ import math
 import pathlib
 import re
 import sys
+import tempfile
 import tomllib
 
 import tomlkit
@@ -22,7 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from anim import keys_file, tracks_asset  # noqa: E402
 from bake import bake  # noqa: E402
 from gltf.gltf_read import KEYS_SUFFIX  # noqa: E402
-from r3d import import_settings  # noqa: E402
+from r3d import build_pack, import_settings  # noqa: E402
 from r3d.settings_cli import Refused, add_reader, emit, read_text  # noqa: E402
 
 SCENE_SUFFIX = ".scene.toml"
@@ -32,6 +37,12 @@ KEYS_HEADER = "[[keys]]"
 KEYS_HEADER_LINE = re.compile(r"""\s*\[\[\s*(keys|"keys"|'keys')\s*\]\]\s*(#.*)?""")
 KEY_FIELDS = ("t", "eye", "look_at")
 NEW_KEY = "new"
+# A track's rows: curve keys, or a clip track's blocks. Each row given to set-tracks may name its place in the
+# file's list as "from"; a row without one is new.
+ROWS = ("keys", "blocks")
+FROM = "from"
+# What binds a track to its target: a set-tracks edit keeps each as the file has it.
+BINDING = ("track", "path", "field")
 FIELDS = ("position", "rotation", "scale")
 AXES = 3
 
@@ -139,6 +150,19 @@ def set_value(table, field, vector):
     item.trivia.trail = table[before].trivia.trail
     # Container.add would put a blank line before a sub-table that follows; inserting after a key adds nothing.
     table.value._insert_after(before, field, item)  # tomlkit is pinned exactly, so its private call holds
+
+
+def checked_origins(path, origins, count):
+    """Refuses unless each of `origins` (None for a new row) is one place in the file's list of `count`."""
+    seen = set()
+    for origin in origins:
+        if origin is None:
+            continue
+        if not isinstance(origin, int) or isinstance(origin, bool) or not 0 <= origin < count:
+            raise Refused(f"{path}: no row {origin!r}; the file's list has {count}")
+        if origin in seen:
+            raise Refused(f"{path}: row {origin} is named twice")
+        seen.add(origin)
 
 
 def save_scene(path, document):
@@ -306,12 +330,7 @@ def apply_keys(path, keys):
     """Writes `keys` ((FROM or None, key) each, in order) as the whole list of the keys file at `path`, or nothing."""
     text = read_text(path)
     held = checked_keys(path, text)["keys"]
-    origins = [origin for origin, _ in keys if origin is not None]
-    for origin in origins:
-        if origin >= len(held):
-            raise Refused(f"{path}: no key {origin}; the file has {len(held)}")
-        if origins.count(origin) > 1:
-            raise Refused(f"{path}: key {origin} is named twice")
+    checked_origins(path, [origin for origin, _ in keys], len(held))
     cut = key_tables(text)
     if cut is None:
         raise Refused(f"{path}: keys are written only as {KEYS_HEADER} tables, one per key")
@@ -333,6 +352,142 @@ def apply_keys(path, keys):
     if checked_keys(path, written)["keys"] != [key for _, key in keys]:
         raise Refused(f"{path}: the written file would not read back as the keys given")
     replace(path, written.encode("utf-8"))
+
+
+def checked_tracks(path, text):
+    """The track-form keys file text's values, refused unless keys_file builds a clip from them."""
+    values = checked_keys(path, text)
+    if "tracks" not in values:
+        raise Refused(f"{path}: not a track-form keys file; read-keys reads the camera form")
+    return values
+
+
+def read_tracks(path):
+    """The keys file's animation and tracks, as authored, each row with its place in the file as "from"."""
+    values = checked_tracks(path, read_text(path))
+    tracks = [{name: [dict(row, **{FROM: i}) for i, row in enumerate(value)] if name in ROWS else value
+               for name, value in track.items()} for track in values["tracks"]]
+    return dict(animation=values["animation"], tracks=tracks)
+
+
+def given_tracks(text):
+    """The tracks of the JSON set-tracks and trck are given, shaped as read-tracks prints it; refused unless its
+    tracks are a list of tables."""
+    try:
+        tracks = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise Refused(f"--tracks: {error}") from error
+    tracks = tracks.get("tracks") if isinstance(tracks, dict) else None
+    if not isinstance(tracks, list) or not all(isinstance(track, dict) for track in tracks):
+        raise Refused('--tracks: expected {"tracks": [...]}, as read-tracks prints it')
+    return tracks
+
+
+def without_from(track):
+    """`track` as the file holds it: its rows without their "from"."""
+    return {name: [{field: value for field, value in row.items() if field != FROM} for row in value]
+            if name in ROWS else value for name, value in track.items()}
+
+
+def written(value):
+    """`value` as the keys files write it: whole numbers without a point, at any depth."""
+    if isinstance(value, float):
+        return plain(value)
+    if isinstance(value, list):
+        return [written(item) for item in value]
+    if isinstance(value, dict):
+        return {name: written(item) for name, item in value.items()}
+    return value
+
+
+def edited_row(table, row):
+    """The inline table `table` holding `row`'s fields: changed numbers written element by element, missing
+    fields added, fields `row` lacks removed."""
+    for field in [field for field in table if field not in row]:
+        del table[field]
+    for field, value in row.items():
+        if isinstance(value, list) and field in table and len(table[field]) == len(value):
+            write_changed(table[field], value)
+        elif field not in table or table[field] != value:
+            table[field] = value
+    return table
+
+
+def new_row(row):
+    """`row` as an inline table in the keys files' layout: { t = 1, v = [0, 0, 0] }."""
+    fields = ", ".join(f"{field} = {tomlkit.item(value).as_string()}" for field, value in row.items())
+    return tomlkit.parse(f"row = {{ {fields} }}")["row"]
+
+
+def edit_rows(path, array, rows):
+    """The TOML array `array` (a track's keys or blocks) holding `rows`. A row with a "from" edits that row's
+    table, a row without one is a new table, and the file's rows no row names are deleted, so every kept row
+    keeps its comment. Rows named out of the file's order are written by place instead: each table takes the
+    row now at its place, so a comment stays with its place, not its row."""
+    origins = [row.get(FROM) for row in rows]
+    checked_origins(path, origins, len(array))
+    plain_rows = [written({field: value for field, value in row.items() if field != FROM}) for row in rows]
+    kept = [origin for origin in origins if origin is not None]
+    if kept == sorted(kept):
+        for place in sorted(set(range(len(array))) - set(kept), reverse=True):
+            del array[place]
+        for place, (origin, row) in enumerate(zip(origins, plain_rows)):
+            if origin is None:
+                array.insert(place, new_row(row))
+            else:
+                edited_row(array[place], row)
+        return
+    for place, row in enumerate(plain_rows):
+        if place < len(array):
+            edited_row(array[place], row)
+        else:
+            array.append(new_row(row))
+    while len(array) > len(plain_rows):
+        del array[len(array) - 1]
+
+
+def apply_tracks(path, tracks):
+    """Writes `tracks` as the track-form keys file's tracks, or nothing. The tracks stay the file's, in its order:
+    each track's rows, interpolation and numbers change; adding, removing or rebinding a track is refused."""
+    text = read_text(path)
+    held = checked_tracks(path, text)["tracks"]
+    if len(tracks) != len(held) or any(track.get(name) != old.get(name) for track, old in zip(tracks, held)
+                                       for name in BINDING):
+        raise Refused(f"{path}: set-tracks keeps the file's tracks, in order; each track, path and field as the file "
+                      "has")
+    document = tomlkit.parse(text)
+    for table, track, old in zip(document["tracks"], tracks, held):
+        for name, value in track.items():
+            if name in ROWS:
+                if name not in old:
+                    raise Refused(f"{path}: track {old['track']}.{old['field']} has no {name}")
+                edit_rows(path, table[name], value)
+            elif name not in BINDING and table.get(name) != value:
+                table[name] = written(value)
+    result = tomlkit.dumps(document)  # tomlkit keeps the file's line ends, new rows' too
+    if checked_tracks(path, result)["tracks"] != [written(without_from(track)) for track in tracks]:
+        raise Refused(f"{path}: the written file would not read back as the tracks given")
+    replace(path, result.encode("utf-8"))
+
+
+def clip_entry(path, tracks=None):
+    """The TRCK entry bytes a pack holds for the clip of the keys file at `path`, with its tracks `tracks` when
+    given: build_pack's own entry, made from a copy of the file and a .anim.toml beside it in a scratch folder."""
+    values = checked_keys(path, read_text(path))
+    if tracks is not None:
+        if "tracks" not in values:
+            raise Refused(f"{path}: --tracks needs a track-form keys file")
+        values["tracks"] = [written(without_from(track)) for track in tracks]
+        checked_keys(path, tomlkit.dumps(values))
+    with tempfile.TemporaryDirectory() as folder:
+        keys = pathlib.Path(folder) / path.name
+        keys.write_text(tomlkit.dumps(values), encoding="utf-8")
+        clip = pathlib.Path(folder) / "edited.anim.toml"
+        clip.write_text(tomlkit.dumps(dict(source=keys.name, animation=values["animation"])), encoding="utf-8")
+        try:
+            return build_pack.pack_entry(tracks_asset.clip_id(clip), clip)[2]
+        except (import_settings.SettingsError, ValueError) as error:
+            raise Refused(f"{path}: {error}") from error
 
 
 def replace(path, data):
@@ -363,6 +518,14 @@ def main(argv=None):
     set_keys.add_argument("keys")
     set_keys.add_argument("--key", dest="keys_given", action="append", required=True,
                           metavar="FROM:T:EX,EY,EZ:LX,LY,LZ")
+    add_reader(commands, "read-tracks", "keys", "print a track-form keys file's tracks as JSON")
+    set_tracks = commands.add_parser("set-tracks", help="write a track-form keys file's tracks")
+    set_tracks.add_argument("keys")
+    set_tracks.add_argument("--tracks", required=True, metavar="TRACKS.json")
+    entry = commands.add_parser("trck", help="write the TRCK entry a pack holds for a keys file's clip")
+    entry.add_argument("keys")
+    entry.add_argument("--tracks", metavar="TRACKS.json", help="the tracks to build instead of the file's")
+    entry.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "read":
@@ -375,6 +538,13 @@ def main(argv=None):
                              assignments)
         elif args.command == "read-keys":
             emit(json.dumps(read_keys(keys_path(args.keys))), args.out)
+        elif args.command == "read-tracks":
+            emit(json.dumps(read_tracks(keys_path(args.keys))), args.out)
+        elif args.command == "set-tracks":
+            apply_tracks(keys_path(args.keys), given_tracks(read_text(pathlib.Path(args.tracks))))
+        elif args.command == "trck":
+            tracks = given_tracks(read_text(pathlib.Path(args.tracks))) if args.tracks else None
+            pathlib.Path(args.out).write_bytes(clip_entry(keys_path(args.keys), tracks))
         else:
             path = keys_path(args.keys)
             apply_keys(path, [parse_key(text) for text in args.keys_given])
