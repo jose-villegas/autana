@@ -29,10 +29,10 @@ bool renderer_set_skin(entity_t entity, const char* skin_id, scene_failure_t* wh
 
 /* Draws the entity's static renderer, and every textured one under it (a mesh
  * packed in parts is a renderer a part), with its pack mesh's textures
- * (render/texture/) when `on`, else plain; under it a cut stays on. They open
- * once per mesh id, at load when they cut, else at the first `on`, until the
- * scene unloads. False, with the reason in `why` unless NULL, when a texture
- * is missing, does not open or fit, or the entity's own cut would draw plain. */
+ * (render/texture/) when `on`, else plain; under it a cut stays on. Textures
+ * stay open until the scene unloads. False, with the reason in `why` unless
+ * NULL, when the entity has no static renderer or textures, its own cut would
+ * draw plain, or some do not open or fit; those before keep the change. */
 bool renderer_set_textured(entity_t entity, bool on, scene_failure_t* why);
 
 /* Whether the entity's static renderer's pack mesh has textures for
