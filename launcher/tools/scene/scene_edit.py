@@ -25,7 +25,6 @@ import tomlkit
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from anim import keys_file, tracks_asset  # noqa: E402
-from bake import bake  # noqa: E402
 from gltf.gltf_read import KEYS_SUFFIX  # noqa: E402
 from r3d import import_settings  # noqa: E402
 from r3d.settings_cli import Refused, add_reader, emit, read_text  # noqa: E402
@@ -484,7 +483,7 @@ def clip_entry(path, tracks=None):
         keys.write_text(tomlkit.dumps(values), encoding="utf-8")
         clip = pathlib.Path(folder) / "edited.anim.toml"
         clip.write_text(tomlkit.dumps(dict(source=keys.name, animation=values["animation"])), encoding="utf-8")
-        # Here, not at the top: every other command runs without its imports (the host editor runs one a scene open).
+        # Here, not at the top: the commands that only read, the host editor's on each scene open, start without it.
         from r3d import build_pack
 
         try:
@@ -495,6 +494,9 @@ def clip_entry(path, tracks=None):
 
 def replace(path, data):
     """`path` holds `data`, all of it or none, through bake.place's write by rename."""
+    # Here, not at the top, as clip_entry's build_pack: the commands that only read start without it.
+    from bake import bake
+
     try:
         bake.place(data, path)
     except bake.BakeMissing as error:
