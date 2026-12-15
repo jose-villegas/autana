@@ -54,6 +54,10 @@ writes the packs it reads. An unversioned format (LMSH) is not covered.
 the tools read when they run, which run from it unpacked anywhere, with no
 git (r3d/tool_export.py); an application carries it to build packs for its
 own reader's formats.
+It exits 3 when a file it was given, or one that file names, is refused: a
+setting it does not know, a value out of range, broken TOML. Anything else
+that fails, a wrong argument or a bake that is not available among them, exits
+another status, so a caller can tell them apart without reading the message.
 --pack-of prints the pack that holds entry ID. Run from the repository
 root; standard library only, and no mesh or sound is baked. Packs are build
 products, never committed.
@@ -104,6 +108,10 @@ FETCHED = (mesh_bundle.SUFFIX, SOUND)
 FOLDER_PACK = ".pack.toml"
 PACK_DEVELOPMENT, PACK_RENDER = "development", "render"
 PACK_SUFFIX = ".apak"
+# The exit status for a refused input file, and what its readers raise.
+REFUSED_STATUS = 3
+REFUSED = (SettingsError, PackError, tracks_asset.TracksError, scene_asset.SceneError, image_asset.ImageError,
+           icons_asset.IconsError, sound_asset.SoundError, tomllib.TOMLDecodeError)
 
 
 def input_files(paths):
@@ -324,7 +332,7 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
         entries.update((mesh, file) for mesh, file in replaced.items() if mesh in entries)
     missing = [str(source) for sources in packs.values() for source in sources.values() if not source.is_file()]
     if missing:
-        raise SettingsError("no baked mesh at " + ", ".join(missing) + "; run mesh_import.py first")
+        raise bake.BakeMissing("no baked mesh at " + ", ".join(missing) + "; run mesh_import.py first")
     result = {}
     for name, sources in sorted(packs.items()):
         texture_packs = {found.start.tree.resolve(): fetched[found.tree.resolve()].read_bytes()
@@ -623,9 +631,9 @@ def main(argv=None):
             pathlib.Path(args.skip_unlocked).write_text("".join(f"{name}\n" for name in unlocked), newline="\n")
         for name in write_packs(pathlib.Path(args.out), packs, pathlib.Path(args.image) if args.image else None):
             print(f"wrote {name}{PACK_SUFFIX} ({len(packs[name])} bytes): " + ", ".join(sorted(parse_pack(packs[name]))))
-    except (SettingsError, PackError, tracks_asset.TracksError, scene_asset.SceneError,
-            image_asset.ImageError, icons_asset.IconsError, sound_asset.SoundError) as error:
-        parser.error(str(error))
+    except REFUSED as error:
+        print(f"build_pack.py: {error}", file=sys.stderr)
+        return REFUSED_STATUS
     except Exception as error:
         from bake import bake
 
