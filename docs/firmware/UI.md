@@ -21,24 +21,25 @@ compares intent.
 ## One window is one canvas
 
 microui groups commands by root container, each with its own rect. Each
-window is hashed, repainted and band-marked on its own, so a live readout
-does not repaint a static toolbar in another window.
+frame's drawn entries, background fills and commands with the clip they
+draw under, are compared with the last frame's, in stream order, and a
+changed entry marks its old and new rect.
 
 ```mermaid
-flowchart TB
-    BUILD["ui_end()"] --> HASH["hash each window's<br/>command range"]
-    HASH --> CMP{"differs from<br/>last paint?"}
-    CMP -->|no| DIRTY{"its bands already<br/>dirty underneath?"}
-    CMP -->|yes| PAINT["repaint this canvas"]
-    DIRTY -->|no| SKIP(("skip<br/><i>no draw, no transfer</i>"))
-    DIRTY -->|yes| PAINT
-    PAINT --> OVER["also repaint any<br/>window above it<br/>that overlaps"]
+flowchart LR
+    BUILD["ui_end(background)"] --> SAME{"a window's commands<br/>differ, or one gone?"}
+    SAME -->|no| DIRT["repaint the windows<br/>only where the frame<br/>is already dirty"]
+    SAME -->|yes| KEPT{"a last frame<br/>kept to compare?"}
+    KEPT -->|yes| DIFF["entries against last frame's:<br/>changed ones mark<br/>old rect and new"]
+    DIFF --> AREA["each window there: background,<br/>then commands, in painting order"]
+    KEPT -->|"no, or ui_invalidate()"| WINDOW["repaint each changed window<br/>and any above it that overlaps"]
 ```
 
-Band mode and an expanded frame have no framebuffer to hash against, so
-each frame's drawn entries are compared with the last frame's, in stream
-order, and a changed entry marks its old and new rect. A monospace text
-that changed only characters marks just those glyphs (`mark_changed_ui_entries`, `ui/ui.c`).
+A monospace text that changed only characters marks just those glyphs. In
+band mode and an expanded frame the marks go to the bands the panel is sent
+from (`mark_changed_ui_entries`); in the framebuffer, to the places ui_end()
+paints again. A UI with no background of its own falls back to whole
+windows, and so does a frame whose entries overflow the kept history.
 
 | Rule | Why |
 |---|---|
