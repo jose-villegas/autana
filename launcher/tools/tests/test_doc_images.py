@@ -56,12 +56,13 @@ class EngineDocImageFailureTest(unittest.TestCase):
         self.assertNotIn("healthy_render_line", result.stderr)
         self.assertNotIn("app/still.log", result.stderr)
 
+    # A failing step sleeps before it writes: Linux stamps files written within one clock tick alike.
     def test_a_failed_step_drops_only_its_own_images_and_is_named(self):
         result = self.run_failure(
             'mkdir -p "$WORK" "$OUT"\n'
             'attempt sh -c "echo good > $OUT/before.png"\n'
             'sleep 1\n'
-            'attempt sh -c "echo bad > $OUT/wrong.png; echo broken_check >&2; exit 1" > "$WORK/step.log" 2>&1\n'
+            'attempt sh -c "sleep 1; echo bad > $OUT/wrong.png; echo broken_check >&2; exit 1" > "$WORK/step.log" 2>&1\n'
             'attempt sh -c "echo good > $OUT/after.png; exit $SOME_FAILED"\n'
             'ls "$OUT"\n'
             'finish_steps 0\n'
@@ -76,7 +77,7 @@ class EngineDocImageFailureTest(unittest.TestCase):
     def test_a_failed_renders_picture_is_not_converted_by_the_next_step(self):
         result = self.run_failure(
             'mkdir -p "$WORK" "$OUT"\n'
-            'attempt sh -c "echo bad > $WORK/still.bmp; exit 1"\n'
+            'attempt sh -c "sleep 1; echo bad > $WORK/still.bmp; exit 1"\n'
             'attempt cp "$WORK/still.bmp" "$OUT/still.png"\n'
             'attempt sh -c "echo made: $(ls "$OUT")"\n'
             'finish_steps 0\n'

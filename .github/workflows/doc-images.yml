@@ -269,7 +269,7 @@ jobs:
             sed -e 's/^changed \([^:]*\): \(.*\)$/| `\1` | \2 |/' "$RUNNER_TEMP/changed.txt" | sed 's/^changed \(.*\)$/| `\1` | regenerated table |/'
             if [ -s "$RUNNER_TEMP/rendered-docs/failed.txt" ]; then
               echo
-              echo "Some steps failed, so their images are not refreshed here:"
+              echo "Not clean in this run; a failed step's images are not refreshed here:"
               echo
               sed 's/^/    /' "$RUNNER_TEMP/rendered-docs/failed.txt"
             fi
