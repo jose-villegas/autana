@@ -705,10 +705,13 @@ run_present_strips(bool (*send_rows)(int y0, int y1)) {
     }
 }
 
+/* A dirty row's boxes, planned for one expanded frame at a time: kept off
+ * the stack, which the overlay replay under each box's expand also needs. */
+static dirty_send_t expanded_sends[DIRTY_SENDS_PER_ROW_MAX];
+
 /* An expanded frame sends each dirty row's boxes (dirty_row_sends()), not
  * the whole strip; the cell overlays border whole strips, so with one on it
- * sends as compact pictures do. Not inlined, so the plan's scratch stays off
- * run_present_normal()'s stack. */
+ * sends as compact pictures do. */
 static __attribute__((noinline)) void
 run_present_expanded(void) {
     int queued = 0;
@@ -723,10 +726,9 @@ run_present_expanded(void) {
         if (!dirty_row_is_dirty(row)) {
             continue;
         }
-        dirty_send_t sends[DIRTY_SENDS_PER_ROW_MAX];
-        const int n = dirty_row_sends(row, panel_clock_is_fast(), sends);
+        const int n = dirty_row_sends(row, panel_clock_is_fast(), expanded_sends);
         for (int i = 0; i < n; i++) {
-            queued += send_expanded_box(sends[i].box) ? 1 : 0;
+            queued += send_expanded_box(expanded_sends[i].box) ? 1 : 0;
         }
         dirty_row_sent(row);
     }

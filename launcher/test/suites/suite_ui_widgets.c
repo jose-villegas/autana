@@ -1328,22 +1328,20 @@ test_changed_ui_over_a_held_expanded_picture_dirties_its_band(void) {
     gfx_reset_for_test();
 }
 
-/* Three rects in three leaf columns apart, the middle one optional. */
-static const mu_Rect STREAM_FIRST = {10, 200, 20, 20};
-static const mu_Rect STREAM_MIDDLE = {150, 200, 20, 20};
-static const mu_Rect STREAM_LAST = {300, 200, 20, 20};
-
+/* An expanded frame over an unchanged picture whose UI draws `rects`, after
+ * a clip to `clip` when there is one. */
 static void
-expanded_stream_frame(bool middle) {
+expanded_rects_frame(const mu_Rect* clip, const mu_Rect* rects, int count) {
     gfx_expand_frame(false, NULL, 0);
     const input_t idle = {0};
     ui_begin(&idle);
-    if (ui_begin_screen(ui_context(), "Stream", MU_OPT_NOTITLE | MU_OPT_NOFRAME)) {
-        mu_draw_rect(ui_context(), STREAM_FIRST, ui_rgb(MENU_INK));
-        if (middle) {
-            mu_draw_rect(ui_context(), STREAM_MIDDLE, ui_rgb(MENU_INK));
+    if (ui_begin_screen(ui_context(), "Rects", MU_OPT_NOTITLE | MU_OPT_NOFRAME)) {
+        if (clip != NULL) {
+            mu_set_clip(ui_context(), *clip);
         }
-        mu_draw_rect(ui_context(), STREAM_LAST, ui_rgb(MENU_INK));
+        for (int i = 0; i < count; i++) {
+            mu_draw_rect(ui_context(), rects[i], ui_rgb(MENU_INK));
+        }
         mu_end_window(ui_context());
     }
     TEST_ASSERT_TRUE(ui_end(UI_NO_BACKGROUND));
@@ -1361,22 +1359,45 @@ assert_dirt_is(mu_Rect r) {
     TEST_ASSERT_EQUAL_HEX16_ARRAY(expected.rows, got.rows, GFX_DIRTY_LEAF_ROWS);
 }
 
+/* Frames without the change, with it, and without it again: the dirt is
+ * exactly `dirt` both times it changes. */
+static void
+assert_change_dirties(void (*frame)(bool changed), mu_Rect dirt) {
+    TEST_ASSERT_TRUE(gfx_init());
+    fixture();
+    TEST_ASSERT_NOT_NULL(gfx_half_picture());
+    frame(false);
+    gfx_present();
+    frame(true);
+    assert_dirt_is(dirt);
+    gfx_present();
+    frame(false);
+    assert_dirt_is(dirt);
+    gfx_present();
+    gfx_reset_for_test();
+}
+
+/* Three rects in three leaf columns apart, the middle one optional. */
+static const mu_Rect STREAM_FIRST = {10, 200, 20, 20};
+static const mu_Rect STREAM_MIDDLE = {150, 200, 20, 20};
+static const mu_Rect STREAM_LAST = {300, 200, 20, 20};
+
+static void
+stream_frame(bool middle) {
+    const mu_Rect all[] = {STREAM_FIRST, STREAM_MIDDLE, STREAM_LAST};
+    const mu_Rect ends[] = {STREAM_FIRST, STREAM_LAST};
+    if (middle) {
+        expanded_rects_frame(NULL, all, (int)(sizeof all / sizeof all[0]));
+    } else {
+        expanded_rects_frame(NULL, ends, (int)(sizeof ends / sizeof ends[0]));
+    }
+}
+
 /* An element that appears or goes mid-stream dirties its own leaves only,
  * not the unchanged one after it. */
 static void
 test_an_element_appearing_mid_stream_dirties_only_itself(void) {
-    TEST_ASSERT_TRUE(gfx_init());
-    fixture();
-    TEST_ASSERT_NOT_NULL(gfx_half_picture());
-    expanded_stream_frame(false);
-    gfx_present();
-    expanded_stream_frame(true);
-    assert_dirt_is(STREAM_MIDDLE);
-    gfx_present();
-    expanded_stream_frame(false);
-    assert_dirt_is(STREAM_MIDDLE);
-    gfx_present();
-    gfx_reset_for_test();
+    assert_change_dirties(stream_frame, STREAM_MIDDLE);
 }
 
 /* Two rects over two leaf columns, one leaf row pair each, and a clip over
@@ -1387,37 +1408,16 @@ static const mu_Rect CLIPPED_BOTH = {276, 200, 40, 44};
 static const mu_Rect CLIPPED_CLIP = {276, 200, 20, 20};
 
 static void
-expanded_clip_frame(bool clipped) {
-    gfx_expand_frame(false, NULL, 0);
-    const input_t idle = {0};
-    ui_begin(&idle);
-    if (ui_begin_screen(ui_context(), "Clip", MU_OPT_NOTITLE | MU_OPT_NOFRAME)) {
-        if (clipped) {
-            mu_set_clip(ui_context(), CLIPPED_CLIP);
-        }
-        mu_draw_rect(ui_context(), CLIPPED_RECT, ui_rgb(MENU_INK));
-        mu_draw_rect(ui_context(), CLIPPED_RECT_BELOW, ui_rgb(MENU_INK));
-        mu_end_window(ui_context());
-    }
-    TEST_ASSERT_TRUE(ui_end(UI_NO_BACKGROUND));
+clip_frame(bool clipped) {
+    const mu_Rect rects[] = {CLIPPED_RECT, CLIPPED_RECT_BELOW};
+    expanded_rects_frame(clipped ? &CLIPPED_CLIP : NULL, rects, (int)(sizeof rects / sizeof rects[0]));
 }
 
 /* A clip that appears or goes before unchanged rects changes every one of
  * them: both whole rects are dirty, not just the clip's own. */
 static void
 test_a_clip_appearing_before_unchanged_rects_dirties_them(void) {
-    TEST_ASSERT_TRUE(gfx_init());
-    fixture();
-    TEST_ASSERT_NOT_NULL(gfx_half_picture());
-    expanded_clip_frame(false);
-    gfx_present();
-    expanded_clip_frame(true);
-    assert_dirt_is(CLIPPED_BOTH);
-    gfx_present();
-    expanded_clip_frame(false);
-    assert_dirt_is(CLIPPED_BOTH);
-    gfx_present();
-    gfx_reset_for_test();
+    assert_change_dirties(clip_frame, CLIPPED_BOTH);
 }
 
 static void

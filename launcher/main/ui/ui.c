@@ -1016,11 +1016,58 @@ mark_entry_change(const ui_band_entry_t* now, const ui_band_shown_t* now_shown, 
     mark_rect(now_shown->rect);
 }
 
+/* This frame's drawing entries kept into `now`, each with the clip in force:
+ * clips and resets draw nothing themselves, so a changed clip changes every
+ * entry under it. Returns their count. */
+static int
+keep_shown(ui_band_shown_t* now, char* text) {
+    int used = 0;
+    int count = 0;
+    recti_t clip = GFX_SCREEN_RECT;
+    for (int i = 0; i < ui_band_bin_count; i++) {
+        const ui_band_entry_t* e = &ui_band_bin[i];
+        if (e->kind == UI_BAND_ENTRY_CLIP_RESET) {
+            clip = GFX_SCREEN_RECT;
+        } else if (e->kind == UI_BAND_ENTRY_COMMAND && e->cmd->type == MU_COMMAND_CLIP) {
+            clip = e->rect;
+        } else {
+            now[count] = shown_of(e, clip, text, &used);
+            now[count++].bin_at = (uint16_t)i;
+        }
+    }
+    return count;
+}
+
+/* Last frame's kept entries against this frame's in stream order, each
+ * change marked at its own rect. One entry inserted or removed is seen one
+ * ahead and marks only itself. */
+static void
+mark_shown_changes(const ui_band_shown_t* was, int was_count, const char* was_text, const ui_band_shown_t* now,
+                   int now_count) {
+    int i = 0; /* last frame's entry */
+    int j = 0; /* this frame's */
+    while (i < was_count && j < now_count) {
+        if (j + 1 < now_count && !shown_same(&now[j], &was[i]) && shown_same(&now[j + 1], &was[i])) {
+            mark_rect(now[j++].rect); /* inserted before was[i] */
+        } else if (i + 1 < was_count && !shown_same(&now[j], &was[i]) && shown_same(&now[j], &was[i + 1])) {
+            mark_rect(was[i++].rect); /* removed before now[j] */
+        } else {
+            mark_entry_change(&ui_band_bin[now[j].bin_at], &now[j], &was[i], was_text);
+            i++;
+            j++;
+        }
+    }
+    for (; i < was_count; i++) {
+        mark_rect(was[i].rect);
+    }
+    for (; j < now_count; j++) {
+        mark_rect(now[j].rect);
+    }
+}
+
 /* The UI's half of the dirty decision in band mode and in an expanded frame:
- * this frame's entries against the last's in stream order, each change
- * marked at its own rect. One entry inserted or removed is seen one ahead and
- * marks only itself. With no last frame, or an overflowed bin, every band is
- * marked whole. */
+ * what changed since the last frame, marked where it changed. With no last
+ * frame, or an overflowed bin, every band is marked whole. */
 static void
 mark_changed_ui_entries(void) {
     const gfx_mode_t* const mode = gfx_mode_current();
@@ -1034,47 +1081,12 @@ mark_changed_ui_entries(void) {
         ui_band_shown_valid = false;
         return;
     }
-    const ui_band_shown_t* const was = ui_band_shown[side];
-    ui_band_shown_t* const now = ui_band_shown[!side];
-    /* Clips and resets draw nothing themselves: they are kept as part of
-     * each entry under them, so a changed clip changes all those entries. */
-    int used = 0;
-    int now_count = 0;
-    recti_t clip = GFX_SCREEN_RECT;
-    for (int i = 0; i < ui_band_bin_count; i++) {
-        const ui_band_entry_t* e = &ui_band_bin[i];
-        if (e->kind == UI_BAND_ENTRY_CLIP_RESET) {
-            clip = GFX_SCREEN_RECT;
-        } else if (e->kind == UI_BAND_ENTRY_COMMAND && e->cmd->type == MU_COMMAND_CLIP) {
-            clip = e->rect;
-        } else {
-            now[now_count] = shown_of(e, clip, ui_band_shown_text[!side], &used);
-            now[now_count++].bin_at = (uint16_t)i;
-        }
-    }
+    const int now_count = keep_shown(ui_band_shown[!side], ui_band_shown_text[!side]);
     if (!ui_band_shown_valid) {
         gfx_mark_dirty(0, 0, mode->width, mode->height);
     } else {
-        int i = 0; /* last frame's entry */
-        int j = 0; /* this frame's */
-        while (i < ui_band_shown_count && j < now_count) {
-            if (j + 1 < now_count && !shown_same(&now[j], &was[i]) && shown_same(&now[j + 1], &was[i])) {
-                mark_rect(now[j++].rect); /* inserted before was[i] */
-            } else if (i + 1 < ui_band_shown_count && !shown_same(&now[j], &was[i])
-                       && shown_same(&now[j], &was[i + 1])) {
-                mark_rect(was[i++].rect); /* removed before now[j] */
-            } else {
-                mark_entry_change(&ui_band_bin[now[j].bin_at], &now[j], &was[i], ui_band_shown_text[side]);
-                i++;
-                j++;
-            }
-        }
-        for (; i < ui_band_shown_count; i++) {
-            mark_rect(was[i].rect);
-        }
-        for (; j < now_count; j++) {
-            mark_rect(now[j].rect);
-        }
+        mark_shown_changes(ui_band_shown[side], ui_band_shown_count, ui_band_shown_text[side], ui_band_shown[!side],
+                           now_count);
     }
     ui_band_shown_side = !side;
     ui_band_shown_count = now_count;
