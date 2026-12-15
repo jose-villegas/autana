@@ -32,6 +32,7 @@
 
 #include <assert.h>
 #include <limits.h>
+#include <string.h>
 
 #include "esp_log.h"
 
@@ -374,6 +375,10 @@ typedef struct {
     gfx_dirty_leaves_t left;
 } replay_area_t;
 
+/* ui_end_over_places()'s area, off the main task's stack: the UI ends on
+ * that task alone, one frame at a time. */
+static replay_area_t over_area;
+
 /* In a replay, a command is drawn again only over the replay's area.
  * Anywhere else its last paint still stands, and a translucent one drawn
  * there again would blend over itself. */
@@ -713,17 +718,20 @@ ui_end_over_places(ui_backdrop_fn paint_backdrop, const recti_t* fresh, int coun
     /* A replay draws nothing outside its area, so a canvas goes again only
      * where the area reaches it; above it, a canvas the area misses keeps
      * its pixels. */
-    replay_area_t area = {.fresh = fresh, .fresh_count = count};
+    replay_area_t* area = &over_area;
+    memset(area, 0, sizeof *area);
+    area->fresh = fresh;
+    area->fresh_count = count;
     if (changed) {
         paint_backdrop(GFX_SCREEN_RECT);
-    } else if (area.fresh == NULL) {
-        gfx_dirty_leaves(&area.dirt);
-        backdrop_under_replay(n, paint_backdrop, &area.dirt);
+    } else if (area->fresh == NULL) {
+        gfx_dirty_leaves(&area->dirt);
+        backdrop_under_replay(n, paint_backdrop, &area->dirt);
     }
     for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
-        repaint[i] = changed || canvas_in_area(ui_ctx.root_list.items[i], &area);
+        repaint[i] = changed || canvas_in_area(ui_ctx.root_list.items[i], area);
     }
-    const bool drew = repaint_marked_canvases(n, repaint, UI_NO_BACKGROUND, changed ? NULL : &area);
+    const bool drew = repaint_marked_canvases(n, repaint, UI_NO_BACKGROUND, changed ? NULL : area);
 
     ui_invalidated = false;
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
