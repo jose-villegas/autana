@@ -54,8 +54,12 @@
 #include "ui/ui_internal.h"
 
 static uint32_t ui_band_fallbacks;
-/* The kept band history (mark_changed_ui_entries()) holds the last frame. */
-static bool ui_band_shown_valid;
+
+/* Which UI end kept the shown history: each compares only against a last
+ * frame of its own. */
+typedef enum { UI_SHOWN_NONE, UI_SHOWN_BANDS, UI_SHOWN_FRAMEBUFFER } ui_shown_owner_t;
+
+static ui_shown_owner_t ui_shown_owner;
 
 /* The leaves the last ui_end_over() paint's commands covered, while that
  * paint is what the framebuffer holds (ink_known): where a changed UI has
@@ -390,6 +394,20 @@ static replay_area_t over_area;
  * and the leaves the backdrop goes back over. */
 static gfx_dirty_leaves_t over_ink;
 static gfx_dirty_leaves_t over_every;
+/* ui_end()'s leaves whose pixels its frame changed, off the stack the same way. */
+static gfx_dirty_leaves_t end_changed;
+
+/* Every leaf of the screen: the `within` that keeps all of an area. */
+static const gfx_dirty_leaves_t*
+every_leaf(void) {
+    static bool filled;
+    if (!filled) {
+        memset(&over_every, UINT8_MAX, sizeof over_every);
+        filled = true;
+    }
+    return &over_every;
+}
+
 static gfx_dirty_leaves_t over_under;
 
 /* In a replay, a command is drawn again only over the replay's area.
@@ -551,6 +569,12 @@ take_vanished_canvases(mu_Rect* out) {
             present[slot] = true;
         }
     }
+    /* A window that comes back paints anew, though it says what it last said. */
+    for (int slot = 0; slot < MU_CONTAINERPOOL_SIZE; slot++) {
+        if (!present[slot]) {
+            ui_canvas_hash[slot] = 0;
+        }
+    }
     return ui_canvas_marks_take_vanished(&ui_canvas_marks, present, out, MU_CONTAINERPOOL_SIZE);
 }
 
@@ -570,6 +594,23 @@ clear_vanished_canvases(uint32_t background_rgb) {
     }
 }
 
+/* Clears the canvas's rect to the background, not the screen; in a replay,
+ * only where its area lies. Everything gfx draws marks its own bands, so
+ * nothing else needs marking here. */
+static void
+clear_canvas(const mu_Container* cnt, uint32_t background_rgb, const replay_area_t* area) {
+    const recti_t phys = ui_recti_from_mu(canvas_physical_rect(cnt));
+    if (area == NULL) {
+        draw_rect(phys.x, phys.y, phys.w, phys.h, RGB565BE(background_rgb));
+        return;
+    }
+    over_under = area->dirt;
+    recti_t under;
+    while (gfx_dirty_leaves_take(&over_under, phys, &under)) {
+        draw_rect(under.x, under.y, under.w, under.h, RGB565BE(background_rgb));
+    }
+}
+
 static bool
 repaint_marked_canvases(int n, const bool* repaint, uint32_t background_rgb, replay_area_t* area) {
     bool drew = false;
@@ -580,11 +621,8 @@ repaint_marked_canvases(int n, const bool* repaint, uint32_t background_rgb, rep
         }
         const mu_Container* cnt = ui_ctx.root_list.items[i];
 
-        /* Clear only this canvas's rect, not the screen. Everything gfx draws
-         * marks its own bands, so nothing else needs marking here. */
         if (background_rgb != UI_NO_BACKGROUND) {
-            const mu_Rect phys = canvas_physical_rect(cnt);
-            draw_rect(phys.x, phys.y, phys.w, phys.h, RGB565BE(background_rgb));
+            clear_canvas(cnt, background_rgb, area);
         }
 
         paint_canvas(cnt, area);
@@ -597,6 +635,22 @@ repaint_marked_canvases(int n, const bool* repaint, uint32_t background_rgb, rep
         drew = true;
     }
     return drew;
+}
+
+/* Over a background, ui_end() goes again only over the places its frame
+ * changed and the dirt under it: each canvas there, its background and then
+ * its commands, in painting order, so what is left is a whole repaint's. */
+static __attribute__((noinline)) bool
+repaint_changed_places(int n, uint32_t background_rgb, const gfx_dirty_leaves_t* changed) {
+    replay_area_t* area = &over_area;
+    memset(area, 0, sizeof *area);
+    gfx_dirty_leaves(&area->dirt);
+    gfx_dirty_leaves_add(&area->dirt, changed, GFX_SCREEN_RECT);
+    bool repaint[MU_ROOTLIST_SIZE] = {false};
+    for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
+        repaint[i] = canvas_in_area(ui_ctx.root_list.items[i], area);
+    }
+    return repaint_marked_canvases(n, repaint, background_rgb, area);
 }
 
 void
@@ -640,6 +694,11 @@ any_translucent_face(int n) {
 }
 #endif
 
+/* Out of line like the helpers above: inlined, its frame and
+ * repaint_changed_places()'s would ride under every paint. */
+static __attribute__((noinline)) bool framebuffer_ui_changes(int n, uint32_t background_rgb,
+                                                             gfx_dirty_leaves_t* changed);
+
 bool
 ui_end(uint32_t background_rgb) {
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
@@ -662,13 +721,20 @@ ui_end(uint32_t background_rgb) {
     bool repaint[MU_ROOTLIST_SIZE] = {false};
 
     clear_vanished_canvases(background_rgb);
-    mark_changed_canvases(n, repaint);
-    assert(background_rgb != UI_NO_BACKGROUND || !any_translucent_face(n));
-    propagate_repaint_over_overlaps(n, repaint);
-    const bool drew = repaint_marked_canvases(n, repaint, background_rgb, NULL);
+    bool drew;
+    if (background_rgb != UI_NO_BACKGROUND && framebuffer_ui_changes(n, background_rgb, &end_changed)) {
+        drew = repaint_changed_places(n, background_rgb, &end_changed);
+    } else {
+        if (background_rgb == UI_NO_BACKGROUND) {
+            ui_shown_owner = UI_SHOWN_NONE;
+        }
+        mark_changed_canvases(n, repaint);
+        assert(background_rgb != UI_NO_BACKGROUND || !any_translucent_face(n));
+        propagate_repaint_over_overlaps(n, repaint);
+        drew = repaint_marked_canvases(n, repaint, background_rgb, NULL);
+    }
 
     ui_invalidated = false;
-    ui_band_shown_valid = false; /* this frame's UI went to the framebuffer */
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
     if (began_us != 0) {
         report_band_stats(0, timing_now_us() - began_us);
@@ -768,8 +834,7 @@ ui_end_over_places(ui_backdrop_fn paint_backdrop, const recti_t* fresh, int coun
     area->fresh_count = count;
     /* Unchanged commands ink what they inked last frame. */
     if (changed || !ink_known) {
-        memset(&over_every, UINT8_MAX, sizeof over_every);
-        ui_ink(n, &over_every, true, &over_ink);
+        ui_ink(n, every_leaf(), true, &over_ink);
     }
     const bool whole = changed && (ui_invalidated || !ink_known);
     put_back_backdrop(n, paint_backdrop, changed, whole, area);
@@ -781,7 +846,7 @@ ui_end_over_places(ui_backdrop_fn paint_backdrop, const recti_t* fresh, int coun
     ink_known = true;
 
     ui_invalidated = false;
-    ui_band_shown_valid = false; /* this frame's UI went to the framebuffer */
+    ui_shown_owner = UI_SHOWN_NONE; /* this frame's UI went to the framebuffer */
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
     if (began_us != 0) {
         report_band_stats(0, timing_now_us() - began_us);
@@ -1040,9 +1105,16 @@ shown_of(const ui_band_entry_t* e, recti_t clip, char* text, int* used) {
     return shown;
 }
 
+/* Marks `r` changed: into `sink`'s leaves, which ui_end() in the framebuffer
+ * then paints again, or with a NULL sink into the gfx dirt. */
 static void
-mark_rect(recti_t r) {
-    if (!recti_is_empty(r)) {
+mark_rect(gfx_dirty_leaves_t* sink, recti_t r) {
+    if (recti_is_empty(r)) {
+        return;
+    }
+    if (sink != NULL) {
+        gfx_dirty_leaves_add(sink, every_leaf(), r);
+    } else {
         gfx_mark_dirty(r.x, r.y, r.w, r.h);
     }
 }
@@ -1056,8 +1128,8 @@ shown_same(const ui_band_shown_t* a, const ui_band_shown_t* b) {
 /* Entry `now` drew `was`'s place last frame: marks the pixels that may differ.
  * A monospace text that changed only characters marks only their glyphs. */
 static void
-mark_entry_change(const ui_band_entry_t* now, const ui_band_shown_t* now_shown, const ui_band_shown_t* was,
-                  const char* was_text) {
+mark_entry_change(gfx_dirty_leaves_t* sink, const ui_band_entry_t* now, const ui_band_shown_t* now_shown,
+                  const ui_band_shown_t* was, const char* was_text) {
     if (shown_same(now_shown, was)) {
         return;
     }
@@ -1065,13 +1137,13 @@ mark_entry_change(const ui_band_entry_t* now, const ui_band_shown_t* now_shown, 
         && recti_equals(now_shown->rect, was->rect) && strlen(now->cmd->text.str) == was->text_len) {
         for (int i = 0; i < was->text_len; i++) {
             if (now->cmd->text.str[i] != was_text[was->text_at + i]) {
-                mark_rect(ui_recti_from_mu(text_span(now->cmd, i, 1)));
+                mark_rect(sink, ui_recti_from_mu(text_span(now->cmd, i, 1)));
             }
         }
         return;
     }
-    mark_rect(was->rect);
-    mark_rect(now_shown->rect);
+    mark_rect(sink, was->rect);
+    mark_rect(sink, now_shown->rect);
 }
 
 /* This frame's drawing entries kept into `now`, each with the clip in force:
@@ -1100,27 +1172,50 @@ keep_shown(ui_band_shown_t* now, char* text) {
  * change marked at its own rect. One entry inserted or removed is seen one
  * ahead and marks only itself. */
 static void
-mark_shown_changes(const ui_band_shown_t* was, int was_count, const char* was_text, const ui_band_shown_t* now,
-                   int now_count) {
+mark_shown_changes(gfx_dirty_leaves_t* sink, const ui_band_shown_t* was, int was_count, const char* was_text,
+                   const ui_band_shown_t* now, int now_count) {
     int i = 0; /* last frame's entry */
     int j = 0; /* this frame's */
     while (i < was_count && j < now_count) {
         if (j + 1 < now_count && !shown_same(&now[j], &was[i]) && shown_same(&now[j + 1], &was[i])) {
-            mark_rect(now[j++].rect); /* inserted before was[i] */
+            mark_rect(sink, now[j++].rect); /* inserted before was[i] */
         } else if (i + 1 < was_count && !shown_same(&now[j], &was[i]) && shown_same(&now[j], &was[i + 1])) {
-            mark_rect(was[i++].rect); /* removed before now[j] */
+            mark_rect(sink, was[i++].rect); /* removed before now[j] */
         } else {
-            mark_entry_change(&ui_band_bin[now[j].bin_at], &now[j], &was[i], was_text);
+            mark_entry_change(sink, &ui_band_bin[now[j].bin_at], &now[j], &was[i], was_text);
             i++;
             j++;
         }
     }
     for (; i < was_count; i++) {
-        mark_rect(was[i].rect);
+        mark_rect(sink, was[i].rect);
     }
     for (; j < now_count; j++) {
-        mark_rect(now[j].rect);
+        mark_rect(sink, now[j].rect);
     }
+}
+
+/* Keeps this frame's bin as `self`'s shown history, marking into `sink`
+ * (NULL: the gfx dirt) what changed since `self`'s last frame. False when
+ * there was no such frame to compare against, or the bin overflowed and
+ * nothing is kept. */
+static bool
+advance_shown(ui_shown_owner_t self, gfx_dirty_leaves_t* sink) {
+    if (ui_band_overflow != 0 || !ui_band_shown_ready()) {
+        ui_shown_owner = UI_SHOWN_NONE;
+        return false;
+    }
+    const int side = ui_band_shown_side;
+    const int now_count = keep_shown(ui_band_shown[!side], ui_band_shown_text[!side]);
+    const bool diffed = ui_shown_owner == self;
+    if (diffed) {
+        mark_shown_changes(sink, ui_band_shown[side], ui_band_shown_count, ui_band_shown_text[side],
+                           ui_band_shown[!side], now_count);
+    }
+    ui_band_shown_side = !side;
+    ui_band_shown_count = now_count;
+    ui_shown_owner = self;
+    return diffed;
 }
 
 /* The UI's half of the dirty decision in band mode and in an expanded frame:
@@ -1130,34 +1225,21 @@ static void
 mark_changed_ui_entries(void) {
     const gfx_mode_t* const mode = gfx_mode_current();
     if (mode->layout != GFX_LAYOUT_BANDS && !gfx_frame_expanded()) {
-        ui_band_shown_valid = false;
+        ui_shown_owner = UI_SHOWN_NONE;
         return;
     }
-    const int side = ui_band_shown_side;
-    if (ui_band_overflow != 0 || !ui_band_shown_ready()) {
+    if (!advance_shown(UI_SHOWN_BANDS, NULL)) {
         gfx_mark_dirty(0, 0, mode->width, mode->height);
-        ui_band_shown_valid = false;
-        return;
     }
-    const int now_count = keep_shown(ui_band_shown[!side], ui_band_shown_text[!side]);
-    if (!ui_band_shown_valid) {
-        gfx_mark_dirty(0, 0, mode->width, mode->height);
-    } else {
-        mark_shown_changes(ui_band_shown[side], ui_band_shown_count, ui_band_shown_text[side], ui_band_shown[!side],
-                           now_count);
-    }
-    ui_band_shown_side = !side;
-    ui_band_shown_count = now_count;
-    ui_band_shown_valid = true;
 }
 
 void
 ui_clear_band_overlay(void) {
     /* The last frame bound no UI: what the one before drew has gone. Seen here,
      * a UI that stops drawing clears one frame after its last. */
-    if (!ui_band_active && ui_band_shown_valid) {
+    if (!ui_band_active && ui_shown_owner == UI_SHOWN_BANDS) {
         for (int i = 0; i < ui_band_shown_count; i++) {
-            mark_rect(ui_band_shown[ui_band_shown_side][i].rect);
+            mark_rect(NULL, ui_band_shown[ui_band_shown_side][i].rect);
         }
         ui_band_shown_count = 0;
     }
@@ -1184,6 +1266,64 @@ command_entry(mu_Command* cmd) {
     return entry;
 }
 
+/* Every canvas into a fresh bin in painting order: its background, if it has
+ * one, its commands, then its clip reset. */
+static void
+bin_canvases(uint32_t background_rgb) {
+    ui_band_bin_count = 0;
+    ui_band_overflow = 0;
+    for (int i = 0; i < ui_ctx.root_list.idx && i < MU_ROOTLIST_SIZE; i++) {
+        const mu_Container* cnt = ui_ctx.root_list.items[i];
+        if (background_rgb != UI_NO_BACKGROUND) {
+            bin_fill_rect(canvas_physical_rect(cnt), ui_rgb(background_rgb));
+        }
+        mu_Command* cmd = NULL;
+        while (next_canvas_command(cnt, &cmd)) {
+            const ui_band_entry_t entry = command_entry(cmd);
+            (void)bin_entry(&entry);
+        }
+        const ui_band_entry_t reset = {.kind = UI_BAND_ENTRY_CLIP_RESET, .cmd = cnt->tail, .always = true};
+        (void)bin_entry(&reset);
+    }
+}
+
+/* The whole frame over its background, in painting order: each canvas's slot,
+ * place and commands. Two frames with the same key draw the same pixels. */
+static uint64_t
+hash_framebuffer_ui(int n, uint32_t background_rgb) {
+    uint64_t h = name_hash64_n(NAME_HASH64_OFFSET_BASIS, &background_rgb, sizeof background_rgb);
+    h = name_hash64_n(h, &ui_text_style, sizeof ui_text_style);
+    for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
+        const mu_Container* cnt = ui_ctx.root_list.items[i];
+        const int slot = (int)(cnt - ui_ctx.containers);
+        const mu_Rect phys = canvas_physical_rect(cnt);
+        const uint64_t commands = hash_canvas(cnt);
+        h = name_hash64_n(h, &slot, sizeof slot);
+        h = name_hash64_n(h, &phys, sizeof phys);
+        h = name_hash64_n(h, &commands, sizeof commands);
+    }
+    return h;
+}
+
+/* ui_end()'s frame over a background against the last it kept: true, with
+ * the leaves whose pixels may differ in `changed`, when there is one to
+ * compare against. A frame with the kept one's key is that frame, and
+ * nothing is binned. */
+static __attribute__((noinline)) bool
+framebuffer_ui_changes(int n, uint32_t background_rgb, gfx_dirty_leaves_t* changed) {
+    static uint64_t kept_key;
+    *changed = (gfx_dirty_leaves_t){0};
+    const uint64_t key = hash_framebuffer_ui(n, background_rgb);
+    if (ui_shown_owner == UI_SHOWN_FRAMEBUFFER && !ui_invalidated && key == kept_key) {
+        return true;
+    }
+    kept_key = key;
+    bin_canvases(background_rgb);
+    const bool diffed = advance_shown(UI_SHOWN_FRAMEBUFFER, changed) && !ui_invalidated;
+    ui_band_bin_count = 0;
+    return diffed;
+}
+
 void
 ui_end_for_bands(uint32_t background_rgb) {
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
@@ -1191,31 +1331,12 @@ ui_end_for_bands(uint32_t background_rgb) {
     const int64_t began_us = band_stats_frames > 0 ? timing_now_us() : 0;
 #endif
     ui_band_active = true;
-    ui_band_overflow = 0;
     ui_band_fallbacks = 0;
     ui_band_background = background_rgb;
     ui_end_commands();
     FRAME_COST_BEGIN(paint_from);
 
-    ui_band_bin_count = 0;
-    const int n = ui_ctx.root_list.idx;
-
-    for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
-        const mu_Container* cnt = ui_ctx.root_list.items[i];
-
-        if (background_rgb != UI_NO_BACKGROUND) {
-            bin_fill_rect(canvas_physical_rect(cnt), ui_rgb(background_rgb));
-        }
-
-        mu_Command* cmd = NULL;
-        while (next_canvas_command(cnt, &cmd)) {
-            const ui_band_entry_t entry = command_entry(cmd);
-            (void)bin_entry(&entry);
-        }
-
-        const ui_band_entry_t reset = {.kind = UI_BAND_ENTRY_CLIP_RESET, .cmd = cnt->tail, .always = true};
-        (void)bin_entry(&reset);
-    }
+    bin_canvases(background_rgb);
 
     for (int i = 0; i < extra_rect_count; i++) {
         const ui_extra_rect_t* r = &extra_rects[i];
