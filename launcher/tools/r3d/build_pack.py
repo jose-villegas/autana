@@ -114,6 +114,19 @@ REFUSED = (SettingsError, PackError, tracks_asset.TracksError, scene_asset.Scene
            icons_asset.IconsError, sound_asset.SoundError, tomllib.TOMLDecodeError)
 
 
+class ArgumentError(ValueError):
+    """The command names something that is not there."""
+
+
+def read_source(load, path):
+    """load(path), with a refusal naming the file."""
+    try:
+        return load(path)
+    except (SettingsError, tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        said = str(error)
+        raise SettingsError(said if str(path) in said else f"{path}: {said}") from error
+
+
 def input_files(paths):
     """The import, scene, clip, image, curve, sound and icon set files under `paths` and app-selected demos;
     manifests inside DEMO are refused, and each folder is searched once."""
@@ -134,10 +147,12 @@ def input_files(paths):
                     if not demo.is_dir():
                         raise SettingsError(f"{manifest}: no demo folder for {name!r}")
                     pending.append(demo)
+        elif not path.exists():
+            raise ArgumentError(f"{path}: no such file or folder")
         elif path.name.endswith((*ROOTS, FOLDER_PACK)):
             found.add(path)
         else:
-            raise SettingsError(f"{path}: not an .import.toml, a .scene.toml, an .anim.toml, an .image.toml, "
+            raise ArgumentError(f"{path}: not an .import.toml, a .scene.toml, an .anim.toml, an .image.toml, "
                                 "an .icons.toml, a .curve.toml, a .sound.toml, a .pack.toml or a folder")
     return sorted(found)
 
@@ -210,14 +225,14 @@ def pack_jobs(paths, development=True):
     roots, placed, jobs = {}, set(), {}
     for path in files:
         if path.name.endswith(SCENE):
-            scene = load_scene(path)
+            scene = read_source(load_scene, path)
             placed.update(item.settings.path for item in scene.renderers)
             roots[path] = scene_entries(path, scene)
             jobs.update((item.asset_path.resolve(), (item, scene, path)) for item in scene.renderers)
             placed.update(source.resolve() for source in roots[path].values() if source.name.endswith(CLIP))
     for path in files:
         if path.name.endswith(IMPORT) and path.resolve() not in placed:
-            settings = load_import_settings(path)
+            settings = read_source(load_import_settings, path)
             imports = albedo_jobs(settings)
             roots[path] = {item.asset_name: item.asset_path for item in imports}
             jobs.update((item.asset_path.resolve(), (item, None, path)) for item in imports)
@@ -291,7 +306,7 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
         mesh, _, file = item.partition("=")
         holder = next((entries for entries in packs.values() if mesh in entries), None)
         if holder is None or not holder[mesh].name.endswith((mesh_bundle.SUFFIX,)):
-            raise SettingsError(f"--replace {mesh}: no such mesh")
+            raise ArgumentError(f"--replace {mesh}: no such mesh")
         replaced[mesh] = pathlib.Path(file)
     locked = locked_jobs(jobs)
     owner = {source.resolve(): name for name, entries in packs.items() for source in entries.values()}
@@ -631,14 +646,12 @@ def main(argv=None):
             pathlib.Path(args.skip_unlocked).write_text("".join(f"{name}\n" for name in unlocked), newline="\n")
         for name in write_packs(pathlib.Path(args.out), packs, pathlib.Path(args.image) if args.image else None):
             print(f"wrote {name}{PACK_SUFFIX} ({len(packs[name])} bytes): " + ", ".join(sorted(parse_pack(packs[name]))))
+    except ArgumentError as error:
+        parser.error(str(error))
     except REFUSED as error:
         print(f"build_pack.py: {error}", file=sys.stderr)
         return REFUSED_STATUS
-    except Exception as error:
-        from bake import bake
-
-        if not isinstance(error, bake.BakeMissing):
-            raise
+    except bake.BakeMissing as error:
         print(f"build_pack.py: {error}", file=sys.stderr)
         return 2
     return 0

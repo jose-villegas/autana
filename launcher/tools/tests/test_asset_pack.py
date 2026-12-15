@@ -198,7 +198,7 @@ class BuilderTests(unittest.TestCase):
             write_mesh(root / "scratch.bundle", (9, 3, -7), name="one")
             packs = build_pack.pack_bytes([root / "a"], [f"one={root / 'scratch.bundle'}"])
             self.assertEqual(contents(packs), {"a": {"one": to_engine(LIT_MESH, mesh_entry((9, 3, -7)))}})
-            with self.assertRaisesRegex(SettingsError, "no such mesh"):
+            with self.assertRaisesRegex(build_pack.ArgumentError, "no such mesh"):
                 build_pack.pack_bytes([root / "a"], ["other=x.bundle"])
 
     def test_a_mesh_never_baked_names_the_command_to_run(self):
@@ -223,15 +223,20 @@ class BuilderTests(unittest.TestCase):
                     code, said = status(root / name)
                     self.assertEqual(code, build_pack.REFUSED_STATUS)
                     self.assertIn(reason, said)
+                    self.assertIn(f"{name}.scene.toml", said)
                     self.assertNotIn("usage:", said)
             # A bake that is not there is no refusal of the file.
             import_file(root / "unbaked", "one.import.toml", "one")
             code, said = status(root / "unbaked")
             self.assertNotIn(code, (0, build_pack.REFUSED_STATUS))
             self.assertIn("mesh_import.py", said)
-            with self.assertRaises(SystemExit) as wrong, contextlib.redirect_stderr(io.StringIO()):
-                build_pack.main(["--no-such-flag"])
-            self.assertNotEqual(wrong.exception.code, build_pack.REFUSED_STATUS)
+            # Nor is a command that names what is not there.
+            import_file(root / "good", "two.import.toml", "two")
+            write(root / "notes.txt", "")
+            for name, *args in (("absent.scene.toml",), ("absent",), ("notes.txt",), ("good", "--replace", "other=x.bundle")):
+                with self.subTest(name), self.assertRaises(SystemExit) as wrong:
+                    status(root / name, *args)
+                self.assertEqual(wrong.exception.code, 2)
 
     def test_the_command_writes_each_pack_and_the_image_and_drops_stale_packs(self):
         with tempfile.TemporaryDirectory() as directory:
