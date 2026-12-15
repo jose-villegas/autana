@@ -581,6 +581,8 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
     if opening_shapes:
         from r3d.cards.openings.rims import rim_ticks
 
+        for shape in opening_shapes:
+            mesh_bundle.validate_openings(shape[mesh_bundle.OPENINGS])
         rim = rim_ticks(opening_shapes, position_scale)
     src = kept_src
     # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn

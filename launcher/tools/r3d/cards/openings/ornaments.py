@@ -266,13 +266,15 @@ def cut_wall(src, cards, replaced):
             weights.append(basis)
             rows.append(row)
     for pocket, rim in cards:
-        border = np.asarray(rim["points"])
-        if not len(border):
-            continue
+        # The aperture owns its corners even where no wall survives. Keep off-plane supports locked too.
+        plane = pocket.hole.plane
         outline = Polygon(pocket.aperture).simplify(WELD_TOLERANCE)
-        corners = multipoints(np.asarray(outline.exterior.coords)[:-1])
-        uv = pocket.hole.plane.uv(border)
-        border = border[dwithin(corners, xy(uv), WELD_TOLERANCE)]
+        corners = np.asarray(outline.exterior.coords)[:-1]
+        border = corners @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
+        if rim["points"]:
+            supports_at_rim = np.asarray(rim["points"])
+            match = dwithin(multipoints(corners), xy(plane.uv(supports_at_rim)), WELD_TOLERANCE)
+            border = np.vstack((supports_at_rim[match], border))
         first, _ = weld_map(border)
         rim["points"] = border[first].tolist()
     # Coincident wedges make a border ambiguous to the permissive simplifier.

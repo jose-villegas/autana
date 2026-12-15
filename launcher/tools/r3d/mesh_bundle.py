@@ -199,7 +199,7 @@ def validate_openings(records, *, fit_only=False):
     """Check both forms of opening metadata, including legacy cards without a choice."""
     if not isinstance(records, list) or not records:
         raise PackError("mesh bundle opening records are invalid")
-    for record in records:
+    for index, record in enumerate(records):
         if not isinstance(record, dict):
             raise PackError("mesh bundle opening record is invalid")
         keys = set(record) - {"choice", "corners"}
@@ -213,7 +213,10 @@ def validate_openings(records, *, fit_only=False):
             choice = record["choice"]
             if not isinstance(choice, dict) or choice.get("card") is not card:
                 raise PackError("mesh bundle opening choice is invalid")
-        validate_source_metadata(record)
+        try:
+            validate_source_metadata(record)
+        except PackError as error:
+            raise PackError(f"opening {index}: {error}") from error
 
 
 def decode_manifest(data):

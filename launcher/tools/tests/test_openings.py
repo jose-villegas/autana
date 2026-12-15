@@ -883,11 +883,9 @@ class PipelineTests(unittest.TestCase):
         from r3d import mesh_bundle
         from r3d.cards.openings.emit import opening_mesh, rim_mesh
         from r3d.cards.openings.ornaments import cut_wall
-        from r3d.cards.openings.report import opening_leaks
         from r3d.cards.openings.rims import rim_locks, rim_ticks
         from r3d.lit_mesh import POSITION_SCALE
         from r3d.objects import allocate
-        from r3d.ray_query import RayQuery
 
         from test_card_floor_saving import plate
 
@@ -926,7 +924,16 @@ class PipelineTests(unittest.TestCase):
             piece = allocate.Piece("wall", cut.p, cut.tri_v, 1, vertex_lock=locks)
             floors.append([allocate.drawn_floor(piece, share) for share in shares])
 
-        cards = opening_mesh(meshes)
+        for slot, share in enumerate(shares):
+            with self.subTest(share=share):
+                self.check_floor(cut, opening_mesh(meshes), count, plane, scale, eyes, records, piece, share)
+                self.assertLessEqual(floors[-1][slot], baseline[slot] + rectangles * allowance)
+
+    def check_floor(self, cut, cards, count, plane, scale, eyes, records, piece, share):
+        from r3d.cards.openings.report import DEFECTS, opening_leaks
+        from r3d.objects import allocate
+        from r3d.ray_query import RayQuery
+
         original = SimpleNamespace(object_names=("wall",), p=np.vstack((cut.p, cards["positions"])),
                                    tri_v=np.vstack((cut.tri_v, cards["tris"] + len(cut.p))))
         original.tri_o = np.zeros(len(original.tri_v), dtype=int)
@@ -935,18 +942,99 @@ class PipelineTests(unittest.TestCase):
                                      source_rows=np.r_[np.arange(len(cut.tri_v)) - len(cut.tri_v),
                                                        count + np.arange(len(cards["tris"]))],
                                      walls=np.where(np.arange(len(original.tri_v)) < len(cut.tri_v), 0, -1))
-        for slot, share in enumerate(shares):
-            pos, faces, _ = piece._candidate(allocate.cap(piece, share))
-            inspection.rest = RayQuery(pos, faces)
-            drawn = np.vstack((faces, cards["tris"] + len(pos)))
-            inspection.cards = np.arange(len(drawn)) >= len(faces)
-            after = RayQuery(np.vstack((pos, cards["positions"])), drawn)
-            errors = opening_leaks(before, after, eyes, records, 1., inspection=inspection)
-            pixels = [sum(row[key] for row in errors) for key in ("in_front", "through", "over_wall")]
-            print("wall share", share, baseline[slot], floors[-1][slot], np.diff(floors, axis=0)[:, slot], pixels)
-            with self.subTest(share=share):
-                self.assertEqual(pixels, [0, 0, 0])
-                self.assertLessEqual(floors[-1][slot], baseline[slot] + rectangles * allowance)
+        pos, faces, _ = piece._candidate(allocate.cap(piece, share))
+        inspection.rest = RayQuery(pos, faces)
+        drawn = np.vstack((faces, cards["tris"] + len(pos)))
+        inspection.cards = np.arange(len(drawn)) >= len(faces)
+        after = RayQuery(np.vstack((pos, cards["positions"])), drawn)
+        errors = opening_leaks(before, after, eyes, records, 1., inspection=inspection)
+        self.assertEqual(len(errors), len(records))
+        for row in errors:
+            for key in (*DEFECTS, "behind"):
+                self.assertEqual(row[key], 0, row)
+
+    @needs_llvm
+    def test_aperture_corners_at_floor(self):
+        from dataclasses import replace
+        from r3d import mesh_bundle
+        from r3d.cards.openings.emit import opening_mesh, rim_mesh
+        from r3d.cards.openings.ornaments import cut_wall
+        from r3d.cards.openings.rims import rim_locks, rim_ticks
+        from r3d.geometry import WELD_TOLERANCE
+        from r3d.objects import allocate
+        from test_mesh_bundle import bundle_fixture
+
+        for case in ("adjacent", "freed", "quad"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as work:
+                pocket, source = self.cut_fixture()
+                plane = pocket.hole.plane
+                half_width = np.ptp(pocket.aperture[:, 0]) / 2
+                offsets = (-half_width, half_width) if case == "adjacent" else (0.,)
+                pockets = [replace(pocket, footprint=pocket.aperture + [x, 0.]) for x in offsets]
+                # The shared strip is entirely inside the two apertures. Keep a separate wall for the floor.
+                wall = source.p.copy()
+                if case == "adjacent":
+                    source.p[:, :2] = np.sign(wall[:, :2]) * np.ptp(pocket.aperture, axis=0) / 4
+                elif case == "quad":
+                    # The supporting skin sits off the nominal plane.
+                    source.p[:, 2] = -2 * WELD_TOLERANCE
+                source.tri_v = np.vstack((source.tri_v, source.tri_v + len(wall)))
+                source.p = np.vstack((source.p, wall + [0., 2 * np.ptp(wall[:, 1]), 0.]))
+                count = len(source.tri_v)
+                replaced = np.zeros(count, dtype=bool)
+                replaced[plane.tris] = case == "freed"
+                source.tri_t = source.tri_v = source.tri_v[~replaced]
+                source.tri_m = source.tri_o = np.zeros(len(source.tri_v), dtype=int)
+                source.uv, source.colors = source.p[:, :2], source.p
+                meshes = [rim_mesh(p) for p in pockets]
+                cards = opening_mesh(meshes)
+                cuts, records = [], []
+                for i, (p, mesh) in enumerate(zip(pockets, meshes, strict=True)):
+                    rim = dict(points=p.rim.points.tolist(), polygons=[p.aperture.tolist()])
+                    cuts.append((p, rim))
+                    records.append({mesh_bundle.OPENING_RIM: rim, "corners": mesh[0].tolist(),
+                                    "source_triangles": (count + i * len(mesh[2]) + np.arange(len(mesh[2]))).tolist(),
+                                    "stand_in_objects": [0],
+                                    "choice": {"wall": 0, "card": True, "quad": p.loops[0].tolist()}})
+                cut, _ = cut_wall(source, cuts, replaced)
+                data, *_ = bundle_fixture(work, positions=cards["positions"], triangles=cards["tris"])
+                entries, copies = mesh_bundle.decode(data)
+                copies[0][mesh_bundle.OPENINGS] = records
+                _, decoded = mesh_bundle.decode(mesh_bundle.encode(entries, copies))
+                records = mesh_bundle.opening_records(decoded[0])
+                layers = 2 if case == "quad" else 1
+                for p, record in zip(pockets, records, strict=True):
+                    points = record[mesh_bundle.OPENING_RIM]["points"]
+                    self.assertEqual(len(points), layers * len(p.aperture))
+                scale = 1 / WELD_TOLERANCE
+                ticks = rim_ticks(decoded, scale)
+                self.assertTrue(rim_locks(np.rint(cards["positions"] * scale), ticks).all())
+                locks = rim_locks(np.rint(cut.p * scale), ticks)
+                piece = allocate.Piece("wall", cut.p, cut.tri_v, 1, vertex_lock=locks)
+                self.check_floor(cut, cards, count, plane, scale, STREET_EYES, records, piece, allocate.FLOOR_SHARE)
+
+    @needs_llvm
+    def test_invalid_rim_before_allocation(self):
+        from asset.asset_pack import PackError
+        from r3d import mesh_import
+        from r3d.cards.openings import ornaments
+        from r3d.objects import allocate
+
+        scene = self.scene()
+        job, = scene.renderers
+        job.settings.openings.choice = "card"
+        cut = ornaments.cut_wall
+
+        def corrupt(source, cuts, replaced):
+            result = cut(source, cuts, replaced)
+            if replaced.any():
+                cuts[1][1]["points"] = []
+            return result
+
+        with (patch.object(ornaments, "cut_wall", side_effect=corrupt),
+              patch.object(allocate, "allocate", side_effect=AssertionError("allocated invalid rim")),
+              self.assertRaisesRegex(PackError, "opening 1.*rim")):
+            mesh_import.bake_geometry(job, scene, carve=True)
 
     def test_lip_ignores_distant_wall_relief(self):
         from r3d.lit_mesh import POSITION_SCALE
