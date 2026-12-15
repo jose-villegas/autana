@@ -20,7 +20,7 @@ indirect raster.c:set_up_curves>job_run_steered : raster.c:curve_setup_slice
 indirect raster.c:set_up_curves : app_arena_take
 indirect r3d_lit_mesh.c:open_curves : scene.c:take_curve_errors
 indirect scene_animation.c:job_range_run : scene_animation.c:animate_slice scene_animation.c:skin_slice
-indirect raster_upscale_picture>job_run_steered : raster.c:upscale_slice
+indirect raster.c:upscale_destination_rows>job_run_steered : raster.c:upscale_slice
 indirect draw_slice : clear_color raster_attachment_clear_zero raster_cull_view.c:clear raster_overdraw.c:clear
 indirect raster_show : raster_meshlets.c:show depth_show tiles_show raster_cull_view.c:show raster_overdraw.c:show raster_copies.c:show
 indirect raster_show_map : raster_meshlets.c:pixel_color raster_overdraw.c:pixel_color raster_copies.c:pixel_color
@@ -30,7 +30,7 @@ indirect job_run_core1 : finalize_settling_worker mark_liquid_neighbourhoods_wor
 indirect replay_overlay : shell_frame_overlay ui_replay_band
 indirect job_dispatch job_on_worker_started : frame_watch_add_task
 indirect overlay_take_off_last_borders : send_fb_rows send_picture_rows
-indirect ui_end_over : ui_ridge_paint
+indirect ui_end_over_places : ui_ridge_paint scene_shell_backdrop
 indirect icon_walk_blocks : ui_transform_icon_emit
 indirect ui_transform_icon_emit : ui.c:icon_fill_emit
 indirect scene_skin_range : r3d_skin_clusters_lit r3d_skin_clusters_renormalised r3d_skin_clusters_table
@@ -57,6 +57,7 @@ indirect shell_step_app : sand_update sand_frame input_lab_frame settings_frame 
 indirect shell_systems_app_enter : render_app_enter shell_test_system_app_enter
 indirect shell_systems_app_exit : asset_store_app_exit scene_unload_all pending_tokens_cancel console_sound_release_views shell_test_system_app_exit
 indirect shell_systems_compose : scene_shell_compose shell_test_system_compose
+indirect shell_systems_invalidate : scene_shell_forget_picture
 indirect shell_systems_overlap_present : scene_has_active_camera shell_test_system_overlap
 indirect shell_systems_poll : asset_store_step scene_step
 indirect sound_mixer_device.c:capture_hold : audio_in_open capture_close

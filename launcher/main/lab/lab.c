@@ -18,6 +18,7 @@
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
 #include "scene/entity/entity.h"
+#include "scene/scene_shell.h"
 #include "scene/transform/transform.h"
 #include "ui/ui.h"
 
@@ -218,6 +219,21 @@ hud_showing(const lab_t* lab) {
     return lab->show_hud && (BUILD_VARIANT_DEVELOPMENT_OR_HOST || lab->state.title_ms > 0);
 }
 
+/* Ends the frame's UI over the scene: over a picture in the full framebuffer
+ * it puts the picture back under what of the UI changed and keeps it, so the
+ * scene composes only what changed; over any other it paints over what is
+ * there. With nothing drawn, a UI that just went comes off the picture. */
+static void
+end_scene_ui(void) {
+    recti_t composed;
+    if (!scene_shell_backdrop_ready(&composed)) {
+        ui_end(UI_NO_BACKGROUND);
+        return;
+    }
+    (void)ui_end_over_places(scene_shell_backdrop, &composed, recti_is_empty(composed) ? 0 : 1);
+    scene_shell_keep_picture();
+}
+
 /* The scene changes underneath every frame, so the HUD has no opaque window. */
 static void
 draw_hud(const lab_t* lab, const input_t* input) {
@@ -232,7 +248,7 @@ draw_hud(const lab_t* lab, const input_t* input) {
 #endif
     };
     lab_hud_screen_draw(&state);
-    ui_end(UI_NO_BACKGROUND);
+    end_scene_ui();
 }
 
 /* Its lists are static: the menu draws on the main task alone, whose stack
@@ -336,6 +352,9 @@ lab_frame(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     }
     if (hud) {
         draw_hud(lab, input);
+    } else {
+        ui_begin(input);
+        end_scene_ui();
     }
 }
 

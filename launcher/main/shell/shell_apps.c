@@ -158,6 +158,7 @@ shell_apply_full_redraw(const app_t* app) {
         return;
     }
     gfx_full_redraw_clear_pending();
+    shell_systems_invalidate();
     if (app != NULL) {
         if (app->invalidate != NULL) {
             app->invalidate();

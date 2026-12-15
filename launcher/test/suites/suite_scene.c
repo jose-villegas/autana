@@ -4121,7 +4121,7 @@ test_the_scratch_is_the_finest_steps_raster_block(void) {
     const raster_attachment_t* const attached[] = {&view_pixels};
     finest.attachments = attached;
     finest.attachment_count = 1;
-    const size_t needed = raster_scratch_bytes(&finest);
+    const size_t needed = raster_scratch_bytes(&finest) + RENDER_COMPOSE_AGAIN_ROW_BYTES;
     TEST_ASSERT_EQUAL_UINT(needed, c->scratch_bytes);
     TEST_ASSERT_TRUE(taken >= c->scratch_bytes);
 }
@@ -4286,6 +4286,129 @@ test_a_framebuffer_painted_over_after_compose_shows_the_scene_next_frame(void) {
     scene_shell_render(16);
     scene_shell_compose(16);
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), gfx_framebuffer()[centre]);
+}
+
+/* Where scene_ui_frame() draws its window. */
+static const mu_Rect SCENE_UI_WINDOW = {11, 19, 200, 110};
+
+/* One frame's UI over the shell's picture, a window or nothing, ended as
+ * scene_shell.h says a UI that keeps the picture ends. */
+static void
+scene_ui_frame(bool window) {
+    const input_t input = {0};
+    ui_begin(&input);
+    if (window) {
+        mu_Context* ctx = ui_context();
+        mu_begin_window_ex(ctx, "over scene", SCENE_UI_WINDOW,
+                           MU_OPT_NOTITLE | MU_OPT_NORESIZE | MU_OPT_NOCLOSE | MU_OPT_NOFRAME);
+        mu_draw_rect(ctx, SCENE_UI_WINDOW, ui_rgb(0xAABBCC));
+        mu_end_window(ctx);
+    }
+    recti_t composed;
+    if (!scene_shell_backdrop_ready(&composed)) {
+        ui_end(UI_NO_BACKGROUND);
+        return;
+    }
+    (void)ui_end_over_places(scene_shell_backdrop, &composed, recti_is_empty(composed) ? 0 : 1);
+    scene_shell_keep_picture();
+}
+
+static void
+kept_picture_fixture(void) {
+    expanded_fixture();
+    ui_init();
+    render_context_t* context = render_context_main();
+    render_settings_t settings = *render_context_settings(context);
+    settings.partial_redraw = true;
+    render_context_set_settings(context, &settings);
+    render_context_set_scale(context, 100);
+}
+
+/* A UI ended over the picture keeps it: the next frame, nothing moved,
+ * composes no row, leaving what was painted over it. One not ended so, or a
+ * full redraw, has the next compose write every row again. */
+static void
+test_a_kept_picture_composes_only_what_changed(void) {
+    kept_picture_fixture();
+    const size_t beside = (size_t)(GFX_HEIGHT / 2) * GFX_WIDTH;
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    const gfx_color_t scene_beside = gfx_framebuffer()[beside];
+    scene_ui_frame(false);
+
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    gfx_framebuffer()[beside] = SENTINEL; /* painted over, and kept */
+    scene_ui_frame(false);
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    TEST_ASSERT_EQUAL_HEX16(SENTINEL, gfx_framebuffer()[beside]);
+
+    /* Not ended over the picture: the next compose writes every row. */
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    TEST_ASSERT_EQUAL_HEX16(scene_beside, gfx_framebuffer()[beside]);
+
+    /* Kept, then a full redraw: the next compose writes every row too. */
+    scene_ui_frame(false);
+    gfx_framebuffer()[beside] = SENTINEL;
+    scene_shell_forget_picture();
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    TEST_ASSERT_EQUAL_HEX16(scene_beside, gfx_framebuffer()[beside]);
+}
+
+/* A UI that went comes off a kept picture, even on a frame whose camera
+ * composed nothing: the rows an earlier compose wrote are not this frame's. */
+static void
+test_a_ui_gone_over_a_frame_that_composed_nothing_comes_off(void) {
+    kept_picture_fixture();
+    const size_t inside = ((size_t)(SCENE_UI_WINDOW.y + 1) * GFX_WIDTH) + (size_t)SCENE_UI_WINDOW.x + 1;
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    const gfx_color_t scene_inside = gfx_framebuffer()[inside];
+    scene_ui_frame(true);
+    TEST_ASSERT_NOT_EQUAL(scene_inside, gfx_framebuffer()[inside]);
+
+    entity_t scene = loaded_root(0);
+    entity_set_enabled(entity_find(scene, name_hash("red")), false);
+    entity_set_enabled(entity_find(scene, name_hash("green")), false);
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    scene_ui_frame(false);
+    TEST_ASSERT_EQUAL_HEX16(scene_inside, gfx_framebuffer()[inside]);
+}
+
+/* A half picture is not painted over by the UI: the next frame, nothing
+ * moved, composes no row. */
+static void
+test_a_still_half_picture_composes_no_row(void) {
+    kept_picture_fixture();
+    render_context_set_scale(render_context_main(), 50);
+    scene_shell_render(16);
+    TEST_ASSERT_TRUE(scene_shell_compose_drawn());
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    TEST_ASSERT_TRUE(gfx_frame_expanded());
+    const render_context_frame_t frame = render_context_frame(render_context_main());
+    TEST_ASSERT_EQUAL_INT(frame.rows_first, frame.rows_end);
+}
+
+/* A scene torn down after its compose leaves nothing to compose again from. */
+static void
+test_a_dropped_picture_cannot_be_composed_again(void) {
+    kept_picture_fixture();
+    render_context_t* context = render_context_main();
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    TEST_ASSERT_TRUE(render_context_can_compose_again(context, gfx_framebuffer()));
+    render_context_forget(context);
+    TEST_ASSERT_FALSE(render_context_can_compose_again(context, gfx_framebuffer()));
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    TEST_ASSERT_TRUE(render_context_can_compose_again(context, gfx_framebuffer()));
+    render_context_drop_scratch(context);
+    TEST_ASSERT_FALSE(render_context_can_compose_again(context, gfx_framebuffer()));
 }
 
 /* An expanded frame marks its rects dirty, not the rows between them. */
@@ -10125,6 +10248,10 @@ run_scene_suite(void) {
     RUN_TEST(test_an_expanded_frame_marks_only_its_rects);
     RUN_TEST(test_expanded_frame_lifecycle_and_raw_draw_guard);
     RUN_TEST(test_a_framebuffer_painted_over_after_compose_shows_the_scene_next_frame);
+    RUN_TEST(test_a_kept_picture_composes_only_what_changed);
+    RUN_TEST(test_a_ui_gone_over_a_frame_that_composed_nothing_comes_off);
+    RUN_TEST(test_a_dropped_picture_cannot_be_composed_again);
+    RUN_TEST(test_a_still_half_picture_composes_no_row);
     RUN_TEST(test_blended_expand_blends_within_seams_and_doubles_across_them);
     RUN_TEST(test_expanded_overlay_resets_and_restores_clip);
     RUN_TEST(test_ui_replay_over_expanded_scene_matches_full_frame);

@@ -40,6 +40,9 @@ typedef struct shell_system {
     void (*app_enter)(const asset_pack_t* pack);
     /* The running app has exited: free what was held on its behalf. */
     void (*app_exit)(void);
+    /* A full redraw was requested (gfx_request_full_redraw()): drop whatever
+     * says the framebuffer still holds this system's last output. */
+    void (*invalidate)(void);
     /* True when the app's frame must be presented a pass late, so update()
      * has the send to overlap; NULL means never. */
     bool (*overlaps_present)(void);
@@ -60,6 +63,7 @@ void shell_systems_update(uint32_t dt_ms);
 void shell_systems_compose(uint32_t dt_ms);
 void shell_systems_app_enter(const asset_pack_t* pack);
 void shell_systems_app_exit(void);
+void shell_systems_invalidate(void);
 bool shell_systems_overlap_present(void);
 
 /* For tests: makes `head` the list and returns the one it replaced, so a
