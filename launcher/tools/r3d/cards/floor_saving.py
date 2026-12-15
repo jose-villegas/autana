@@ -6,7 +6,7 @@ import numpy as np
 
 from r3d.geometry import compact, grouped_indices
 from r3d.meshopt import load_library
-from r3d.objects.allocate import FLOOR_SHARE, MAX_FLOOR_SHARE, Piece, drawn_floor
+from r3d.objects.allocate import FLOOR_SHARE, FLOOR_SHARES, MAX_FLOOR_SHARE, Piece, drawn_floor
 from r3d.worker_pool import worker_pool
 
 # Starting workers costs more than measuring a few small objects locally.
@@ -77,25 +77,27 @@ def group_savings(src, rows, costs=None, *, shares=(MAX_FLOOR_SHARE, FLOOR_SHARE
     return savings, active
 
 
-def settle_cards(choose, allocate):
+def settle_cards(choose, allocate, *, initial=None, trials=len(FLOOR_SHARES)):
     """Return the choice from choose(share) and the SharedError from allocate(choice).
 
-    Choices must support comparison with ==. Reprice at each new share and allocate again only if the choice
-    changes. Shares come from the finite FLOOR_SHARES grid. Keep the current pair if the share holds.
-    If shares cycle, return the stored pair whose allocation settled at the finest share.
+    Reprice when the share or the measured rate moves. On a cycle or at the trial limit,
+    keep the pair that settled at the finest share.
     """
-    share = FLOOR_SHARE
+    share = initial.floor_share if initial is not None else FLOOR_SHARE
+    rate = getattr(initial, 'rate', None)
     results = {}
     choice = choose(share)
-    while True:
+    for _ in range(trials):
         allocation = allocate(choice)
-        if allocation.floor_share == share:
+        results[share, rate] = choice, allocation
+        settled = allocation.floor_share, getattr(allocation, 'rate', None)
+        if settled == (share, rate):
             return choice, allocation
-        results[share] = choice, allocation
-        share = allocation.floor_share
-        if share in results:
-            return min(results.values(), key=lambda pair: pair[1].floor_share)
+        if settled in results or len(results) == trials:
+            break
+        share, rate = settled
         repriced = choose(share)
         if repriced == choice:
             return choice, allocation
         choice = repriced
+    return min(results.values(), key=lambda pair: pair[1].floor_share)

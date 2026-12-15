@@ -31,7 +31,8 @@ UNIT_PLANARITY_MAX = 0.25
 LATTICE_SCAN_SHARE = 0.60
 LATTICE_MEMBERS_MIN = 5
 LATTICE_ASPECT_MIN = 8.
-LATTICE_GAP_CV_MAX = 0.35
+# Maximum coefficient of variation for lattice gaps and the widths of repeated bars.
+UNIT_REPEAT_CV_MAX = 0.35
 LATTICE_FILL_MAX = 0.80
 
 
@@ -126,7 +127,10 @@ def planar_rows(part_rows, points):
         width = float(np.median(widths[members]))
         spacing = float(np.median(spacings[members]))
         bars = len(parts) - len(planar)
-        stock = tuple(part_rows[candidates[i]] for i in members[slender[members]])
+        narrow = members[slender[members]]
+        stock = ()
+        if bars >= UNIT_BARS_MIN and widths[narrow].std() <= UNIT_REPEAT_CV_MAX * widths[narrow].mean():
+            stock = tuple(part_rows[candidates[i]] for i in narrow)
         core = box_unit(np.concatenate([part_rows[i] for i in parts]), vertices, axes, bars, width, len(planar),
                         members=stock)
         cores.append((parts, core, spacing))
@@ -170,7 +174,7 @@ def lattice_members(mask, across, along):
     ends = np.nonzero(edges < 0)[1]
     width = np.median(ends - starts) * across / mask.shape[1]
     gaps = (starts[1:] - ends[:-1])[np.diff(lines) == 0]
-    if along < LATTICE_ASPECT_MIN * width or gaps.std() > LATTICE_GAP_CV_MAX * gaps.mean():
+    if along < LATTICE_ASPECT_MIN * width or gaps.std() > UNIT_REPEAT_CV_MAX * gaps.mean():
         return None
     return members, float(width)
 

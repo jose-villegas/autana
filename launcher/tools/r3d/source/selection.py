@@ -7,6 +7,8 @@ import numpy as np
 
 from r3d import log, mesh_bundle
 from r3d.cards import decide as card_decide, emit as card_emit
+from r3d.cards.bake import KEEP_ANY_COVERAGE
+from r3d.cards.choose import probe_rays
 from r3d.cards.units import UNIT_SLENDERNESS
 from r3d.curves.thin_parts import thin_parts_at
 from r3d.geometry import closed_shells, edge_uses, face_normals, grouped_indices, weld_keeping
@@ -17,7 +19,9 @@ from r3d.mesh_source import with_triangles
 from r3d.objects import stand_ins
 from r3d.objects.carve import free_repeats
 from r3d.objects.stacked_copies import stacked_copies
+from r3d.poses import focal_px
 from r3d.ray_query import RayQuery
+from r3d.reference_set import probe_face, probe_views
 from r3d.repair import seal_tolerance
 from r3d.source import midsurface
 from r3d.thin import pieces, thin, thin_keep
@@ -132,23 +136,39 @@ def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
     """A shared object floor can spend every triangle on the wall behind a row of bars."""
     local = np.full(len(plan.returned), -1)
     local[rest_rows] = np.arange(len(rest_rows))
+    candidates = []
     for unit in plan.units:
+        if not unit.is_row:
+            continue
         for member in unit.members:
             rows = local[member]
             if (np.any(rows < 0) or plan.returned[member].any() or not seen[rows].any()
                     or held[rows].any() or np.any(tri_m[rows] != tri_m[rows[0]])):
-                continue
-            if len(rows) <= len(stand_ins.RECTANGLE_TRIS):
-                held[rows] = True
                 continue
             axes = unit.axes[:, [2, 0, 1]]
             frame = (points[np.unique(tri_v[rows])] - unit.centre) @ axes
             depth, width, length = np.ptp(frame, axis=0)
             if not width or max(width, depth) * UNIT_SLENDERNESS > length:
                 continue
-            corners, faces = stand_ins.rectangle(unit.centre, axes, frame.min(axis=0), frame.max(axis=0))
-            seen[rows] = False
-            yield corners, faces, tri_m[rows[:len(faces)]], owners[rows[:len(faces)]]
+            rectangle = stand_ins.rectangle(unit.centre, axes, frame.min(axis=0), frame.max(axis=0))
+            candidates.append((rows, width, rectangle))
+    if not candidates:
+        return
+    views, side = plan.bar_views()
+    centres = np.array([corners.mean(axis=0) for _, _, (corners, _) in candidates])
+    nearest = np.full(len(centres), np.inf)
+    for ids, depth, _, _ in probe_rays(centres, [*views.training, *views.held_out], views.face_lens):
+        np.minimum.at(nearest, ids, depth)
+    # A strip crossing one pixel covers its projected width's share of that pixel.
+    pixel = nearest / focal_px(side, side, views.face_lens)
+    for (rows, width, (corners, faces)), size in zip(candidates, pixel):
+        if width < KEEP_ANY_COVERAGE * size:
+            continue
+        if len(rows) <= len(faces):
+            held[rows] = True
+            continue
+        seen[rows] = False
+        yield corners, faces, tri_m[rows[:len(faces)]], owners[rows[:len(faces)]]
 
 
 def shown_at_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen, stacked, bars):
@@ -330,9 +350,16 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     units = []
     if settings.cards is not None or dropped.any():
         units = card_decide.source_units(src, settings.alpha_keep, dropped=dropped)
+    floors = SimpleNamespace(meshes=[], masked=[], probes=None)
+
+    def bar_views():
+        if floors.probes is None:
+            floors.probes = probe_views(settings, scene, source=src)
+        return floors.probes, probe_face(settings)
+
     plan = SimpleNamespace(kept=kept, keep=keep, rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
                            dropped=dropped, units=units, ownership=StandInOwnership(len(src.tri_v)),
-                           returned=np.zeros(len(src.tri_v), bool), floors=SimpleNamespace(meshes=[], masked=[]),
+                           returned=np.zeros(len(src.tri_v), bool), floors=floors, bar_views=bar_views,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
     if settings.cards is None:
         return plan
@@ -382,6 +409,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         variant = unlit.renderer.variant = copy(job.renderer.variant)
         # Both solves use exactly the same visible rows, thinning and fixed card bill.
         trial.rest = rest_geometry(unlit, scene, src, trial, carve=carve, recorder=NULL_RECORDER)
+        floor_share = None
         for extra in (0, step):
             variant.triangles += extra
             if getattr(variant, 'ceiling', None) is not None:
@@ -389,7 +417,10 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             # Missing-object floors claim rows during each allocation.
             selection = copy(trial)
             selection.ownership = deepcopy(trial.ownership)
-            yield allocated_geometry(unlit, scene, src, selection, carve, measure=True)
+            geometry = allocated_geometry(unlit, scene, src, selection, carve, measure=True, floor_share=floor_share)
+            floor_share = geometry.mesh_report.get('floor_share')
+            yield geometry
+            del geometry
 
     plan.accepted, plan.reports = card_emit.carded(
         src, settings, scene, selected, budget=job.renderer.variant.triangles, units=units,

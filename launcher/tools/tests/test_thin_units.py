@@ -179,6 +179,41 @@ class LatticeTests(unittest.TestCase):
 
 
 class ThinUnitTests(unittest.TestCase):
+    def test_only_resolved_row_members_get_a_floor_including_two_face_bars(self):
+        from dataclasses import replace
+        from r3d.cards.bake import KEEP_ANY_COVERAGE
+        from r3d.poses import focal_px
+        from r3d.source.selection import bar_floors
+
+        mesh = railing()
+        unit, = find_parts(mesh)
+        t = mesh.faces
+        rows = np.arange(len(t))
+        owners = np.zeros(len(t), int)
+        side = emit.probes.PROBE_FACE
+        distance = BAR_WIDTH * focal_px(side, side, FACE_LENS) / KEEP_ANY_COVERAGE
+        for scale, row, expected in ((2, True, False), (.5, False, False), (.5, True, True)):
+            pose = np.array([0., 0., distance * scale, 0., 0., -1.])
+            views = ProbeViews([pose], [], {})
+            short = unit.members[0][-len(emit.QUAD_TRIANGLES):]
+            candidate = replace(unit, bars=unit.bars if row else 0, members=(short, *unit.members[1:]))
+            held = np.zeros(len(t), bool)
+            plan = SimpleNamespace(units=[candidate], returned=held.copy(), bar_views=lambda: (views, side))
+            bars = list(bar_floors(plan, rows, mesh.vertices, t, owners, owners, held, ~held))
+            self.assertEqual(bool(bars), expected)
+            self.assertEqual(held[short].all(), expected)
+
+    def test_irregular_stock_does_not_reserve_separate_floors(self):
+        mesh = railing()
+        unit, = find_parts(mesh)
+        for member in unit.members[::2]:
+            ids = np.unique(mesh.faces[member])
+            x = mesh.vertices[ids, 0]
+            mesh.vertices[ids, 0] = x.mean() + (x - x.mean()) / UNIT_BARS_MIN
+        mixed, = find_parts(mesh)
+        self.assertEqual(mixed.bars, BAR_COUNT)
+        self.assertFalse(mixed.members)
+
     def test_planar_pickets_share_one_unit_with_both_rails(self):
         mesh = railing(count=PICKET_COUNT, pitch=2 * PICKET_SIZE[0], size=PICKET_SIZE)
         groups = find_parts(mesh)
@@ -788,7 +823,9 @@ class ThinUnitTests(unittest.TestCase):
         settings.simplify = SimpleNamespace(dense_edge=BAR_COUNT * BAR_PITCH, colour_deviation=1., seal_seams=False)
         job, = albedo_jobs(settings)
         job.renderer.variant.triangles = count // 2
-        with patch.object(emit, 'carded', return_value=([], {})):
+        pose = np.array([0., 0., PROBE_DISTANCE, 0., 0., -1.])
+        with patch.object(emit, 'carded', return_value=([], {})), \
+                patch.object(mesh_import.selection, 'probe_views', return_value=ProbeViews([pose], [], {})):
             geometry = mesh_import.bake_geometry(job, None)
         points = geometry.positions[geometry.tris]
         bars = points[np.all(np.abs(points[:, :, 2]) <= BAR_DEPTH, axis=1)]

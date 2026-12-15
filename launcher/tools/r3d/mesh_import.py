@@ -254,7 +254,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     return geometry
 
 
-def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, measure=False):
+def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, measure=False, floor_share=None):
     """Allocate a fixed source selection, stopping before far levels for rate measurements."""
     settings, renderer = job.settings, job.renderer
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
@@ -362,7 +362,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
             allocation = Allocation(
                 tri_o=owners, object_names=src.object_names, material_names=src.names, selection=selected,
                 double_sided=double_sided,
-                ceiling=ceiling, fixed=card_triangles,
+                ceiling=ceiling, fixed=card_triangles, floor_share=floor_share,
                 split_rate=allocate.SPLIT_RATE if getattr(renderer, "fit", None) is not None else 0.0,
                 shade=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m, occluder, bounce, **kw))
                       if job.bake else None,

@@ -94,6 +94,106 @@ class CardPriceTest(unittest.TestCase):
         self.assertEqual(marginal_rate(low, high), 2.5)
         self.assertEqual(marginal_rate(low, low), 0.)
 
+    def test_non_improving_rate_logs_zero(self):
+        from r3d.cards.fidelity import marginal_rate
+
+        for error in (1., 2.):
+            with self.subTest(error=error), contextlib.redirect_stderr(io.StringIO()) as capture:
+                self.assertEqual(marginal_rate((1, 1.), (2, error)), 0.)
+                self.assertIn('lambda', capture.getvalue())
+
+    def test_extra_budget_keeps_the_base_floor_even_when_finer_floors_fit(self):
+        from r3d import mesh_import
+        from r3d.cards.fidelity import RATE_STEP_SHARE, marginal_rate
+        from r3d.source import selection
+
+        p, t = sphere()
+        piece = Piece('sphere', p, t, 1)
+        limit = math.ceil(drawn_floor(piece, FLOOR_SHARE) / FLOOR_BUDGET_SHARE) - 1
+        step = math.ceil(limit * RATE_STEP_SHARE)
+        base = allocate([piece], limit, limit)
+        self.assertLess(allocate([piece], limit + step, limit + step).floor_share, base.floor_share)
+        src = SimpleNamespace(p=p, tri_v=t, tri_o=np.zeros(len(t), int), textures=[None])
+        variant = SimpleNamespace(triangles=limit, ceiling=limit)
+        job = SimpleNamespace(settings=SimpleNamespace(cards=True, simplify=True, alpha_keep=None),
+                              renderer=SimpleNamespace(variant=variant))
+
+        def solve(job, *args, measure, floor_share=None):
+            v = job.renderer.variant
+            result = allocate([piece], v.triangles, v.ceiling, floor_share=floor_share)
+            # Fill the residual budget to isolate the share change from flat steps on the sphere's curve.
+            return SimpleNamespace(mesh_report=dict(floor_share=result.floor_share, scene_total=v.triangles))
+
+        def price(*args, allocations, returned, **kwargs):
+            low, high = [a.mesh_report for a in allocations([], returned, step, [])]
+            self.assertGreater(high['scene_total'], low['scene_total'])
+            # A change in the floor adds distortion unrelated to the extra triangles.
+            penalty = step if high['floor_share'] != low['floor_share'] else 0
+            samples = (low['scene_total'], 1.), (high['scene_total'], penalty)
+            self.assertGreater(marginal_rate(*samples), 0.)
+            self.assertEqual(high['floor_share'], base.floor_share)
+            return [], {}
+
+        with patch.object(emit, 'card_rules', return_value=(src, np.ones(len(t), bool), {})), \
+                patch.object(decide, 'source_units', return_value=[]), patch.object(emit, 'carded', price), \
+                patch.object(selection, 'rest_geometry'), patch.object(mesh_import, 'allocated_geometry', solve):
+            selection.select_source(job, None, src, None, carve=False)
+
+    def priced_choice(self, costs, seen, *, minimum=1, rates=None):
+        from r3d.cards import fidelity
+
+        views = SimpleNamespace(held_out=[None], face_lens=None)
+        p, t = plate(1)
+        src = SimpleNamespace(p=p, tri_v=t)
+        scores = np.array([[saving] for saving, _, _ in costs])
+
+        def allocations(selected, returned, step, held):
+            share = FLOOR_SHARES[len(seen)] if rates else FLOOR_SHARE
+            seen.append(len(selected))
+            if len(selected) < minimum:
+                allocate([], 0, 0, fixed=(len(held), len(held)))
+            for extra in (0, step):
+                yield SimpleNamespace(mesh_report=dict(floor_share=share, scene_total=len(selected) + extra))
+
+        def price(accepted, rows, keep):
+            return fidelity.score_groups(src, accepted, rows, keep, None, None, None, CROSSED_TRIANGLES, allocations)
+
+        with patch.object(fidelity, 'probe_views', return_value=views), patch.object(fidelity, 'probe_face'), \
+                patch.object(fidelity, 'probe_source', return_value=[None]), \
+                patch.object(fidelity, 'group_savings', return_value=(scores, None)), \
+                patch.object(fidelity, 'geometry_arm', return_value=(SimpleNamespace(tris=t), None)), \
+                patch.object(fidelity, 'compare_group', side_effect=[pair[1:] for pair in costs] * len(FLOOR_SHARES)), \
+                patch.object(fidelity, 'card_arm', return_value=(SimpleNamespace(tris=t), None)), \
+                patch.object(fidelity, 'distortion', side_effect=lambda refs, arms: [next(errors)]):
+            errors = iter(value for rate in rates or [1.] * len(FLOOR_SHARES) for value in (rate, 0.))
+            return self.select(p, t, np.arange(len(t)) if len(costs) > 1 else None, fidelity=price)
+
+    def test_infeasible_geometry_raises_price_and_keeps_a_feasible_choice(self):
+        seen = []
+        saving = CROSSED_TRIANGLES + 1
+        kept, reports, log = self.priced_choice([(saving, 2., 0.), (saving, 4., 0.)], seen)
+        self.assertEqual(seen, [2, 0, 1])
+        self.assertEqual(kept, ['centre'])
+        self.assertGreater(reports['centre']['rate'], 2.)
+        self.assertIn('infeasible', log)
+
+    def test_all_cards_remain_available_when_no_price_can_choose_them(self):
+        kept, _, _ = self.priced_choice([(CARD_TRIANGLES, 1., 0.)], [])
+        self.assertEqual(kept, ['sheet'])
+
+    def test_infeasible_retry_reuses_all_cards(self):
+        seen = []
+        saving = CROSSED_TRIANGLES + 1
+        kept, _, _ = self.priced_choice([(saving, 2., 0.), (saving, 4., 0.)], seen, minimum=2)
+        self.assertEqual(seen, [2, 0, 1])
+        self.assertEqual(kept, ['centre', 'rim'])
+
+    def test_changing_rate_and_share_bound_the_number_of_pairs(self):
+        seen = []
+        saving = CROSSED_TRIANGLES + 1
+        self.priced_choice([(saving, 2., 0.), (saving, 4., 0.)], seen, minimum=0, rates=[1., 3., 1., 3., 1.])
+        self.assertLessEqual(len(seen), 3)
+
     def test_scoring_settles_the_group_and_measures_the_rate_with_its_returned_floor(self):
         from r3d.cards import fidelity
 

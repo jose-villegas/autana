@@ -312,7 +312,7 @@ def price_cards(src, accepted, units, returned, fidelity=None):
             savings[i] = geometry
             details[i] = (f" N {costs[i]}/{geometry} D {card_error:.3f}/{geometry_error:.3f} "
                           f"lambda {rate:.6g}")
-            keep[i] = card_wins(costs[i], scores[i], rate)
+            keep[i] = report.get('budget_fallback', False) or card_wins(costs[i], scores[i], rate)
     for i in sorted(range(len(accepted)), key=lambda i: savings[i] - costs[i]):
         group, _, report = accepted[i]
         material = src.names[group.material]

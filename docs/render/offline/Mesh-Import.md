@@ -244,13 +244,21 @@ The importer minimises `D + lambda * N` per group<sup>[[173]](../../Citations.md
 A tie keeps geometry.
 
 The comparison uses unlit colours and the same Gaussian blur as `render_compare`.
-Each connected member has its own floor at the settled share. A welded lattice must retain its bar count and separate openings.
+Each connected member of a scored group has its own geometry floor. A welded lattice must retain its bar count and separate openings.
 
 When a masked quad wins as geometry, its original faces carry a MASK1 page sampled at their source UVs.
-Under budget pressure, visible slender bars in unclaimed rows get two-sided rectangles held through the shared collapse.
 
-Two allocations of the same provisional selection measure the drop in total held-out error per extra drawn triangle.
-The second raises the limits by `RATE_STEP_SHARE` of the drawn budget. Without extra triangles the rate is zero.
+An unclaimed row needs at least `UNIT_BARS_MIN` slender bars with a width coefficient of variation
+at most `UNIT_REPEAT_CV_MAX` to reserve individual floors. Other members stay in the shared collapse.
+
+The importer projects each visible bar's width at its centre depth in the nearest probe face containing that centre.
+At `KEEP_ANY_COVERAGE` pixels or wider, it holds a two-sided rectangle or the source faces if they cost no more.
+
+Two allocations measure the drop in held-out error per extra drawn triangle. The second keeps the first floor share
+and raises both limits by `RATE_STEP_SHARE` of the drawn budget.
+
+If the second allocation draws no extra triangles or fails to reduce error, the importer logs a zero price.
+The samples show no gain to credit against the cost of extra geometry.
 
 Lattice masks project the full depth onto the principal plane. The middle scanlines avoid the end rails.
 `units.py` sets the scan range, minimum member count and aspect, maximum gap variation, depth and fill.
@@ -337,9 +345,12 @@ chart. No `textures.toml` entry is needed.
 | Unit match | `unit` lists pairs of source object name and zero-based unit index within that object. A material match lists accepted rows in `exclude_units` using the same pairs. Each source triangle belongs to at most one stand-in. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
-For floor savings, `settle_cards` starts at `FLOOR_SHARE`, reprices cards at each new share
-and reallocates only if the choice changes. If shares cycle, it returns the allocation
-that settled at the finest share and the card choice that produced it.
+`settle_cards` starts at the all-card share and price. It reprices when either changes and stops
+when the choice holds. On a cycle or at `PRICE_TRIALS`, it keeps the choice that produced the finest feasible share.
+
+If a choice exceeds the budget, the importer raises lambda past the lower median break-even price
+of the remaining triangle-saving cards. It tries that choice once, then falls back to the measured
+all-card selection. That selection must fit.
 
 The CSV reports coverage, spill, IoU, accepted and rest object counts, and
 stored and drawn triangle costs per group. Generate it with

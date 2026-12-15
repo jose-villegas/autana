@@ -1,6 +1,7 @@
 """Compare a placed card group with its geometry floor on visible held-out probe pixels."""
 
 from functools import cache
+from math import inf, nextafter
 from types import SimpleNamespace
 
 import numpy as np
@@ -19,7 +20,7 @@ from r3d.leaks import view_batches
 from r3d.light import AlphaTest, encode_srgb8, hit_albedo
 from r3d.mesh_source import with_triangles
 from r3d.objects import stand_ins
-from r3d.objects.allocate import FLOOR_REFINE_STEPS, FLOOR_SHARE, REFINE_SLACK, Piece, cap, sample_error
+from r3d.objects.allocate import FLOOR_REFINE_STEPS, FLOOR_SHARE, REFINE_SLACK, BudgetError, Piece, cap, sample_error
 from r3d.objects.detail import MAX_ERROR_SHRINK, level
 from r3d.objects.view_raster import polygon_mask
 from r3d.ray_query import RayQuery
@@ -29,6 +30,8 @@ from render.colour_maths import blurred_delta_e
 
 # Move beyond the allocator's refinement slack on either side of the measured interval.
 RATE_STEP_SHARE = 2 * REFINE_SLACK
+# Allow a choice and one correction after the all-card measurement. Each trial solves the entire scene twice.
+PRICE_TRIALS = 2
 
 
 def member_floor(p, rgb, t, material, lattice, share):
@@ -96,7 +99,11 @@ def geometry_arm(src, group, rows, share):
 def marginal_rate(base, extra):
     """Fall in summed blurred dE per additional triangle actually drawn. A flat count buys no improvement."""
     drawn = extra[0] - base[0]
-    return (base[1] - extra[1]) / drawn if drawn > 0 else 0.
+    fall = base[1] - extra[1]
+    if drawn <= 0 or fall <= 0:
+        log(f"cards: drawn change {drawn}, D fall {fall:g}, no measured gain per extra triangle, lambda 0")
+        return 0.
+    return fall / drawn
 
 
 def probe_source(src, query, views, side):
@@ -181,7 +188,11 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
     """Price all groups on held-out faces, settling the floor share against the chosen geometry."""
     from r3d.cards.emit import masked_floor
 
-    probes = probe_views(settings, scene, source=src, query=query)
+    probes = getattr(floors, 'probes', None)
+    if probes is None:
+        probes = probe_views(settings, scene, source=src, query=query)
+        if floors is not None:
+            floors.probes = probes
     side = probe_face(settings)
     views = [(side, side, probes.face_lens, pose) for pose in probes.held_out]
     references = list(probe_source(src, query, views, side))
@@ -246,29 +257,48 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
 
     def allocate(choice):
         nonlocal rate
-        allocation = measure(choice, priced)
+        allocation = initial if all(choice) else measure(choice, priced)
         result = SimpleNamespace(floor_share=allocation.floor_share, rate=allocation.rate,
                                  priced=priced, estimate=rate)
         rate = allocation.rate
         return result
 
-    rate = measure(tuple(keep), FLOOR_SHARE).rate
-    priced = FLOOR_SHARE
-    tried = set()
-    while rate not in tried:
-        tried.add(rate)
-        choice, allocation = settle_cards(choose, allocate)
-        share, rate = allocation.floor_share, allocation.rate
-        if choose(share) == choice:
-            break
-        # A different measured price can change a choice even at the same share. On a cycle keep the
-        # choice that actually produced the returned allocation.
-        if allocation.priced != share or rate in tried:
-            share, rate = allocation.priced, allocation.estimate
-            break
+    initial = measure(tuple(keep), FLOOR_SHARE)
+    rate, priced = initial.rate, initial.floor_share
+    fallback = False
+    try:
+        choice, allocation = settle_cards(choose, allocate, initial=initial, trials=PRICE_TRIALS)
+    except BudgetError as error:
+        log(f"cards: infeasible at lambda {rate:.6g}: {error}")
+        # Bisect the remaining positive-saving switches by rank. Step past the tie, which favours geometry.
+        scores, _ = prices(priced)
+        switches = sorted((card - geometry) / (saving - costs[i])
+                          for i, (saving, card, geometry) in scores.items()
+                          if saving > costs[i] and not card_wins(costs[i], scores[i], rate))
+        fallback = True
+        if switches:
+            rate = nextafter(max(rate, switches[(len(switches) - 1) // 2]), inf)
+            log(f"cards: retry at lambda {rate:.6g}")
+            choice = choose(priced)
+            try:
+                allocation = allocate(choice)
+                fallback = False
+            except BudgetError as error:
+                log(f"cards: infeasible at lambda {rate:.6g}: {error}")
+        if fallback:
+            # Some cards cost more than their geometry. No finite price need select every card.
+            log("cards: using the feasible all-card allocation")
+            choice = tuple(keep)
+            share = initial.floor_share
+    if not fallback:
+        share, rate = allocation.priced, allocation.rate
+        if choose(share) != choice:
+            rate = allocation.estimate
     scores, meshes = prices(share)
     for i, (_, _, report) in enumerate(accepted):
         report['floor_share'] = share
+        if fallback:
+            report['budget_fallback'] = True
         report['held_triangles'] = masks[i][2]['drawn'] if i in masks else len(meshes[i][1].tris)
     if floors is not None:
         floors.meshes, floors.masked = selection(choice, share)

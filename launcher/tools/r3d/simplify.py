@@ -112,6 +112,7 @@ class Allocation:
     held: object = None
     stand_ins: dict | None = None
     defer_skirts: bool = False
+    floor_share: float | None = None
     skirts: SkirtEdges | None = field(init=False, default=None)
 
 
@@ -742,7 +743,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     for trial in range(ALLOCATION_TRIALS):
         splits = allocate.Splits(allocation.split_rate, split_pieces, held_count + rest_excess)
         budget = allocate.allocate(pieces, triangles, allocation.ceiling,
-                                   tuple(count + rest_excess for count in fixed), costs, splits)
+                                   tuple(count + rest_excess for count in fixed), costs, splits, allocation.floor_share)
         capped = {group: allocate.cap(piece, budget.floor_share) for group, piece in rest_pieces.items()
                   if budget.error and allocate.cap(piece, budget.floor_share) < budget.error}
         carved_passes = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks,
