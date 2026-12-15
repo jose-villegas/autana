@@ -88,10 +88,13 @@ static bool still;                           /* scene_herd_hold(): the next ente
  * a zoom reaches in among the copies and out to twice the fitting distance. */
 static const lab_orbit_frame_t HERD_FRAME = {
     .home_pitch = 15.0F * MATH_RADIANS_PER_DEGREE,
-    .pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE,
-    .zoom_in = 0.25F,
-    .zoom_out = 2.0F,
-    .near_clearance = 2.0F,
+    .reach =
+        {
+            .pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE,
+            .zoom_in = 0.25F,
+            .zoom_out = 2.0F,
+            .near_clearance = 2.0F,
+        },
 };
 
 /* What the panel says in place of the triangle count when the scene could not load. */

@@ -8,7 +8,10 @@
  * -z side, looking toward the sunlit columns, sees it from a front
  * three-quarter while it idles, turns slowly round toward its back as it
  * runs, never all the way, and back as it comes to rest. Everything is a
- * function of the path's time, so a frame profile seeks it.
+ * function of the path's time, so a frame profile seeks it. A drag takes
+ * the camera off that track to orbit the hero as it runs, within Sponza's
+ * walls, and a double tap brings it back; once both have come to rest the
+ * path has ended, and a double tap runs it again (lab_path_t.orbit).
  */
 #include "apps/render_lab/capybara_sponza/scene_capybara_sponza.h"
 
@@ -29,11 +32,13 @@
 #include "math/scalar/math_const.h"
 #include "math/scalar/units.h"
 #include "render/context/render_context.h"
+#include "render/r3d_lit_mesh.h"
 #include "scene/animator/animator.h"
 #include "scene/animator/gait.h"
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
 #include "scene/entity/entity.h"
+#include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "scene/transform/transform.h"
 #include "ui/ui.h"
@@ -93,6 +98,12 @@ static entity_t camera;
 static gait_step_t steps[RUN_GAIT_STEPS_MAX];
 static gait_t gait;
 static uint32_t path_ms;
+/* The finger's orbit about the hero's look point, which follows the hero:
+ * down to 5 degrees above it, in to half where the drag took the camera,
+ * and out as far as Sponza's walls, which the room (the bake's box, set at
+ * enter) keeps the near plane twice its depth inside. */
+static lab_path_orbit_t run_orbit = {
+    .reach = {.pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE, .zoom_in = 0.5F, .near_clearance = 2.0F}};
 static bool held; /* a seek holds the run until "pose play" */
 
 /* What the panel says in place of the triangle count when the scene could not load. */
@@ -156,13 +167,19 @@ place_runner(const runner_t* runner, motion_profile_at_t at) {
     transform_set_local(runner->root, body);
 }
 
+/* Where the camera looks with the hero at `at`. */
+static vec3f_t
+look_point(float at) {
+    return (vec3f_t){at, RUN_FLOOR_Y + RUN_CAMERA_LOOK_Y, RUN_HERO_LANE_Z};
+}
+
 static void
 place_camera(float at) {
     const float angle = camera_angle(at);
     transformf_t eye = transform_local(camera);
     eye.position = (vec3f_t){at + (RUN_CAMERA_DISTANCE * cosf(angle)), RUN_FLOOR_Y + RUN_CAMERA_HEIGHT,
                              RUN_HERO_LANE_Z - (RUN_CAMERA_DISTANCE * sinf(angle))};
-    transformf_look_at(&eye, (vec3f_t){at, RUN_FLOOR_Y + RUN_CAMERA_LOOK_Y, RUN_HERO_LANE_Z}, vec3f_unit_y());
+    transformf_look_at(&eye, look_point(at), vec3f_unit_y());
     transform_set_local(camera, eye);
 }
 
@@ -176,9 +193,21 @@ pick_at(const runner_t* runner, gait_pick_t current, uint32_t t_ms) {
     return gait_pick(&gait, current, ahead);
 }
 
+/* The run's length: until the last runner comes to rest. */
+static uint32_t
+run_duration_ms(void) {
+    return ready() ? (uint32_t)lroundf(motion_profile_duration_s(&runners[SMALL].run) * (float)MATH_MS_PER_S) : 0;
+}
+
+/* The run `dt_ms` on, held at its end: there it stops placing anything, so
+ * the camera is the lab's (lab_path_t.orbit). */
 static void
 advance(uint32_t dt_ms) {
-    path_ms += dt_ms;
+    const uint32_t end_ms = run_duration_ms();
+    if (path_ms >= end_ms) {
+        return;
+    }
+    path_ms = path_ms + dt_ms < end_ms ? path_ms + dt_ms : end_ms;
     for (int i = 0; i < RUNNER_COUNT; i++) {
         runner_t* runner = &runners[i];
         place_runner(runner, run_at(runner, path_ms));
@@ -186,6 +215,7 @@ advance(uint32_t dt_ms) {
         gait_apply(runner->entity, &gait, runner->applied, pick);
         runner->applied = pick;
     }
+    run_orbit.target = look_point(run_at(&runners[HERO], path_ms).at);
     place_camera(run_at(&runners[HERO], path_ms).at);
 }
 
@@ -214,6 +244,7 @@ seek_run(uint32_t t_ms) {
         seek_runner(&runners[i], t_ms);
     }
     path_ms = t_ms;
+    run_orbit.target = look_point(run_at(&runners[HERO], t_ms).at);
     place_camera(run_at(&runners[HERO], t_ms).at);
     held = true;
     return true;
@@ -239,6 +270,16 @@ apply_settings(void) {
 #endif
 }
 
+/* The bake's box in the camera's parent's space, where the orbit turns. */
+static box3f_t
+room_of(entity_t bake) {
+    const transformf_t parent = transform_world(entity_parent(camera));
+    const transformf_t world = transform_world(bake);
+    const transformf_t in_parent = transformf_relative(&parent, &world);
+    const mat4f_t model = transformf_compute_matrix(&in_parent);
+    return r3d_lit_mesh_world_bounds(renderer_mesh(bake), &model);
+}
+
 /* Sponza with its bake drawn textured, its camera held still for the run to place. */
 static bool
 load_sponza(void) {
@@ -257,6 +298,7 @@ load_sponza(void) {
         fail("no Sponza camera");
         return false;
     }
+    run_orbit.room = room_of(bake);
     /* Posed once now, and paused: its flight no longer moves it. */
     director_seek(camera, 0);
     director_pause(camera);
@@ -360,13 +402,15 @@ scene_capybara_sponza_status(void) {
 
 static lab_path_t
 scene_capybara_sponza_path(void) {
-    return (lab_path_t){
-        .scene = runners[HERO].root,
-        .entity = runners[HERO].entity,
-        .seek = seek_run,
-        .play = play_run,
-        .duration_ms =
-            ready() ? (uint32_t)lroundf(motion_profile_duration_s(&runners[SMALL].run) * (float)MATH_MS_PER_S) : 0};
+    const uint32_t duration_ms = run_duration_ms();
+    return (lab_path_t){.scene = runners[HERO].root,
+                        .entity = runners[HERO].entity,
+                        .seek = seek_run,
+                        .play = play_run,
+                        .duration_ms = duration_ms,
+                        .at_ms = path_ms,
+                        .held = held,
+                        .orbit = &run_orbit};
 }
 
 const lab_scene_t scene_capybara_sponza = {.name = "Capybara in Sponza",

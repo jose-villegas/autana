@@ -9,11 +9,13 @@ indirect lab.c:enter_scene : scene_baked_enter scene_capybara_enter render_lab_d
 indirect lab_frame : scene_baked_status
 indirect lab_frame : scene_capybara_frame capybara_status
 indirect lab_update : scene_capybara_steer render_lab_fly_frame
+indirect lab_update : scene_capybara_sponza.c:seek_run scene_capybara_sponza.c:play_run
 indirect lab_console : scene_capybara_console render_lab_fly_console
-indirect lab_path_duration_ms lab.c:shown_path : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path
-indirect lab.c:seek_path : scene_herd.c:seek_walk scene_stress.c:seek_flap
-indirect lab_seek_path : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path scene_herd.c:seek_walk scene_stress.c:seek_flap
-indirect lab_play_path : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path scene_herd.c:play_walk scene_stress.c:play_flap
+indirect lab_path_duration_ms lab.c:shown_path : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path scene_capybara_sponza_path
+indirect lab.c:seek_path : scene_herd.c:seek_walk scene_stress.c:seek_flap scene_capybara_sponza.c:seek_run
+indirect lab_seek_path : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path scene_capybara_sponza_path scene_herd.c:seek_walk scene_stress.c:seek_flap scene_capybara_sponza.c:seek_run
+indirect lab_play_path : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path scene_capybara_sponza_path scene_herd.c:play_walk scene_stress.c:play_flap scene_capybara_sponza.c:play_run
+indirect lab.c:pose_console : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path scene_capybara_sponza_path scene_herd.c:seek_walk scene_stress.c:seek_flap scene_capybara_sponza.c:seek_run scene_herd.c:play_walk scene_stress.c:play_flap scene_capybara_sponza.c:play_run
 indirect lab_menu_screen_draw : scene_capybara_controls render_lab_settings_draw
 indirect ui_toggle_id : measure_text_height
 indirect lab_test_enter : app_render_lab.c:render_lab_enter
