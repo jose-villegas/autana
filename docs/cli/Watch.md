@@ -10,7 +10,7 @@ watch` lists the same commands.
 | `autana coredump [--elf PATH]` | the last panic's core dump, saved to the records and decoded against the build that crashed; resets the board |
 | `autana coredump --core FILE [--elf PATH]` | decode a saved dump; no board |
 | `autana coredump --erase` | clear the dump so the next crash's is told apart; resets the board |
-| `autana mic record <ms> [--settle ms] [--at offset reg value \| --at offset tone hz duration_ms gain]... -o take.wav [--json]` | record microphone PCM and codec state; --at offsets are ms from take start; negative offsets fall in settling |
+| `autana mic record <ms> [--settle ms] [--at offset reg value \| --at offset tone hz duration_ms gain]... -o take.wav [--json]` | record microphone PCM and codec state |
 | `autana codec <reg> [value]` | development builds: read, or write then read back, one codec register (hex or decimal) |
 | `autana screenshot [--as-shown\|--framebuffer] [-o PATH]` | PATH.png plus a PATH.json state snapshot; landscape by default |
 | `autana screenshot --frames N -o PATH` | N frames as PATH-00 on: the loop is frozen and stepped a frame between captures, then resumed |
@@ -26,6 +26,24 @@ watch` lists the same commands.
 | `autana perf <name> [event] [seconds]` | count one event (insn when omitted) on one frame_cost bracket for seconds (10 when omitted); prints cycles avg/min/max, n and cycles per event |
 | `autana perf off` | disarm the counters |
 | `autana framewatch` | the frame watch as JSON: allocations, frees and log lines repeating frame after frame |
+
+| `autana mic` option | What it does |
+|---|---|
+| `--settle MS` | settling before the take starts |
+| `--at WORD...` | offset ms from take start; negative offsets fall in settling; followed by reg value or tone hz duration_ms gain |
+| `-o, --out PATH` | the WAV to write |
+| `--json` | the take's summary as JSON |
+
+| `autana video` option | What it does |
+|---|---|
+| `-o, --out PATH` | the MP4; frames.csv lands beside it |
+| `--fps N` | frames per second to capture |
+| `--seconds S` | stop after S seconds |
+
+| `autana record` option | What it does |
+|---|---|
+| `-o, --out PATH` | write the records here; stdout when omitted |
+| `--seconds S` | stop after S seconds, reading no stdin |
 <!-- /generated: cli-watch -->
 
 Where a coredump lands and how to read it:
