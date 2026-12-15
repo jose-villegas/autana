@@ -1,13 +1,27 @@
 """Re-measure a simplified prototype's surface error."""
 
-from functools import cached_property
+import ctypes
+from functools import cache, cached_property
+from pathlib import Path
 
 import numpy as np
 
+from native.shared_library import build_shared, find_compiler
 from r3d.geometry import bounds_diagonal, nearest_triangles, triangle_search
-from r3d.meshopt import merge_vertex_locks, simplify_to_error, vertex_locks
+from r3d.meshopt import CACHE, merge_vertex_locks, simplify_to_error, vertex_locks
 
 MAX_ERROR_SHRINK = 0.5
+SURFACE_LIMIT = Path(__file__).with_name("surface_limit.cpp")
+
+
+@cache
+def surface_limit():
+    library = build_shared(SURFACE_LIMIT.stem, CACHE, [SURFACE_LIMIT],
+                           find_compiler("CXX", ("c++", "g++", "clang++"), "C++"), flags=("-ffp-contract=off",))
+    function = library.surface_limit
+    function.argtypes = (ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_double)
+    function.restype = ctypes.c_double
+    return function
 
 
 def level(positions, triangles, error, *, source=None, vertex_lock=None):
@@ -38,9 +52,23 @@ def surface_error(source_positions, source_triangles, positions, triangles):
 class SourceSurface:
     """Source flap locks, samples and nearest-triangle results reusable across a piece's candidates."""
 
-    def __init__(self, positions, triangles):
+    def __init__(self, positions, triangles, *, index_only=False):
         self.positions = positions
         self.triangles = triangles
+        self.index_only = index_only
+
+    def index_limit(self, triangles, limit):
+        """Only removed vertices can have nonzero distance in either direction."""
+        if not len(triangles):
+            return max(limit, self.diagonal)
+        removed = np.zeros(len(self.positions), dtype=bool)
+        removed[self.triangles] = True
+        removed[triangles] = False
+        points = np.ascontiguousarray(self.positions[removed], dtype=np.float64).reshape(-1, 3)
+        if not len(points):
+            return limit
+        corners = np.ascontiguousarray(self.positions[triangles], dtype=np.float64).reshape(-1, 3, 3)
+        return surface_limit()(points.ctypes.data, len(points), corners.ctypes.data, len(corners), limit)
 
     @cached_property
     def flap_locks(self):
@@ -104,7 +132,7 @@ class SourceSurface:
             points, faces, _ = candidate
             if points is self.positions and faces is self.triangles:
                 return candidate, 0.0
-            moved = self.error(points, faces)
+            moved = self.index_limit(faces, error) if self.index_only else self.error(points, faces)
             if moved <= error:
                 return candidate, moved
             if asked == 0.0:

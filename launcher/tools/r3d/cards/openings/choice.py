@@ -168,7 +168,7 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
 
 def chosen_cards(coverage, count, triangles, choice, share):
     """Remove unprofitable cards until every survivor pays for its distinct faces at this share."""
-    seconds = measured = 0
+    seconds = measured = measured_triangles = 0
     choices = [None] * count
     active = tuple(range(count))
     while active:
@@ -176,7 +176,10 @@ def chosen_cards(coverage, count, triangles, choice, share):
         kept = []
         offers, sizing = coverage(active)
         start = perf_counter()
-        measured += measure_floors((piece for *_, pairs in offers for pair in pairs for piece in pair), share)
+        pieces = (piece for *_, pairs in offers for pair in pairs for piece in pair)
+        batch, faces = measure_floors(pieces, share)
+        measured += batch
+        measured_triangles += faces
         for index, pocket, saved, cost, shift, pairs in offers:
             floor = sum(floor_saving(whole, rest, share) for whole, rest in pairs)
             card = floor > cost and (choice == "card" or (choice == "auto" and shift <= PARALLAX_LIMIT))
@@ -187,7 +190,8 @@ def chosen_cards(coverage, count, triangles, choice, share):
         seconds += perf_counter() - start
         log(f"openings round: {len(kept)} of {len(active)} cards kept, {freed.sum()} freed")
         if len(kept) == len(active) or not kept:
-            log(f"openings pricing: share {share:g}, {measured} pieces measured in {seconds:.3f}s")
+            log(f"openings pricing: share {share:g}, {measured} pieces measured in {seconds:.3f}s, "
+                f"{measured_triangles} triangles")
             for index, result in enumerate(choices):
                 log(f"openings pocket {index}: source saved {result.saved}, floor saved {result.floor_saved}, "
                     f"cost {result.cost}, parallax {result.parallax_px:g} px, {'kept' if result.card else 'dropped'}")

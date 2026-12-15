@@ -2,8 +2,8 @@
 
 import math
 from bisect import bisect_right
-from contextlib import ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
 from multiprocessing import get_all_start_methods, get_context, set_forkserver_preload
 from pathlib import Path
@@ -19,7 +19,7 @@ from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.mapped_file import read_mapped, write_mapped
 from r3d.meshopt import load_library
-from r3d.objects.detail import SourceSurface, level
+from r3d.objects.detail import SourceSurface, level, surface_limit
 from r3d.objects.view_raster import coverage_width, mask_iou, outline_fill, outline_spill, outline_thickness, polygon_depth
 from r3d.worker_pool import worker_pool
 
@@ -97,6 +97,7 @@ class Piece:
     fixed: int = 0
     constant: bool = False
     vertex_lock: np.ndarray | None = None
+    _prices: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def _candidate(self, error):
         if self.constant:
@@ -217,8 +218,10 @@ class Piece:
                 return False
         return True
 
-    def _sample(self, error):
+    def _sample(self, error, *, beat=math.inf):
         positions, triangles, count = self._candidate(error)
+        if count >= beat:
+            return count, False
         if (self.constant or not len(self.triangles) or not self.diagonal
                 or (positions is self.positions and triangles is self.triangles)):
             return count, True
@@ -321,7 +324,7 @@ def _outline_piece(index):
 
 
 @contextmanager
-def _measurement_pool(pieces):
+def _measurement_pool(pieces, *, outlines=True):
     with ExitStack() as stack:
         @cache
         def pool():
@@ -334,6 +337,9 @@ def _measurement_pool(pieces):
             return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(path, write_mapped(path, pieces)),
                                                    context=get_context(method)))
 
+        if not outlines:
+            yield pool
+            return
         need_outlines = sorted((i for i, piece in enumerate(pieces)
                                 if "_outline_floor" not in piece.__dict__ and not piece.constant),
                                key=lambda i: -len(pieces[i].triangles))
@@ -392,16 +398,52 @@ def _needs_measurement(piece, error):
     return len(counts) < bisect_right(errors, error)
 
 
+def _price_piece(task):
+    index, share = task
+    original = _worker_pieces[index]
+    # Release the surface and raster caches as soon as this worker finishes the piece.
+    piece = replace(original)
+    if "_outline_floor" in original.__dict__:
+        piece.__dict__["_outline_floor"] = original._outline_floor
+    if not piece.constant and len(piece.triangles):
+        piece.__dict__["_surface"] = SourceSurface(piece.positions - piece.positions[0], piece.triangles,
+                                                  index_only=True)
+    limit = cap(piece, share)
+    floor, count = piece._outline_floor
+    previous = max((error for error in original._prices if error <= limit), default=None)
+    if previous is not None:
+        best = original._prices[previous]
+    else:
+        best = count if floor == 0 else piece.count(0.)
+        previous = 0.
+    if floor <= limit:
+        best = min(best, count)
+    # Counts need not be monotone. Coarse candidates usually win, so try them first.
+    for error in reversed(piece._measured_curve[0]):
+        if previous < error <= limit and error != floor:
+            candidate, matches = piece._sample(error, beat=best)
+            if matches:
+                best = candidate
+    return piece._outline_floor, limit, best
+
+
 def measure_floors(pieces, share):
     """Fill missing floor samples once per piece. The caller interns pieces by source rows."""
     unique = {id(piece): piece for piece in pieces if piece is not None}
-    pending = [piece for piece in unique.values()
-               if not piece._measured_curve[1] or _needs_measurement(piece, cap(piece, share))]
-    if pending:
-        parallel = sum(len(piece.triangles) for piece in pending) >= FLOOR_POOL_TRIANGLES
-        with _measurement_pool(pending) if parallel else nullcontext() as pool:
-            _measure(pending, [cap(piece, share) for piece in pending], pool)
-    return len(pending)
+    pending = [piece for piece in unique.values() if "_outline_floor" not in piece.__dict__
+               or (cap(piece, share) not in piece._prices and _needs_measurement(piece, cap(piece, share)))]
+    triangles = sum(len(piece.triangles) for piece in pending)
+    if triangles >= FLOOR_POOL_TRIANGLES:
+        surface_limit()
+        pending.sort(key=lambda piece: -len(piece.triangles))
+        with _measurement_pool(pending, outlines=False) as pool:
+            tasks = ((index, share) for index in range(len(pending)))
+            for piece, (floor, limit, best) in zip(pending, pool().map(_price_piece, tasks), strict=True):
+                piece.__dict__["_outline_floor"] = floor
+                piece._prices[limit] = best
+    elif pending:
+        _measure(pending, [cap(piece, share) for piece in pending])
+    return len(pending), triangles
 
 
 def piece_count(piece, error, share=FLOOR_SHARE) -> int:
@@ -415,6 +457,8 @@ def piece_count(piece, error, share=FLOOR_SHARE) -> int:
 
 def drawn_floor(piece, share) -> int:
     """The drawn triangles the floor check charges a piece at `share`: its count at its cap, once per copy."""
+    if piece._prices and (limit := cap(piece, share)) in piece._prices:
+        return piece.copies * piece._prices[limit]
     return piece.copies * piece_count(piece, math.inf, share)
 
 

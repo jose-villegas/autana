@@ -253,6 +253,14 @@ class LevelTest(unittest.TestCase):
 @unittest.skipIf(np is None, "needs the r3d environment")
 class SurfaceErrorTest(unittest.TestCase):
 
+    def test_index_only_limit_returns_exact_overrun_for_retries(self):
+        points, faces = sphere()
+        source = detail.SourceSurface(points, faces)
+        for kept in (faces[::2], faces[:len(faces) // 2]):
+            moved = source.error(points, kept)
+            for limit in (0., moved / 2, moved, moved * 2):
+                self.assertEqual(source.index_limit(kept, limit), max(limit, moved))
+
     def test_a_surface_moved_by_a_distance_errs_by_that_distance(self):
         positions, tris = sphere()
         self.assertAlmostEqual(detail.surface_error(positions, tris, positions * 1.1, tris), 0.1, places=6)

@@ -4,7 +4,7 @@ import math
 import pathlib
 import sys
 import unittest
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 
@@ -42,6 +42,26 @@ def split(positions, triangles, carded, copies=1):
 
 
 class FloorSavingTest(unittest.TestCase):
+    def test_pockets_with_identical_local_indices_keep_their_own_floor(self):
+        from r3d.objects.allocate import measure_floors
+
+        # Two pockets have the same topology. Only one has a raised centre.
+        points, faces = plate(cells=4)
+        raised = points.copy()
+        raised[len(points) // 2, 1] = 1.
+        rest = Piece("wall", points, faces, 1)
+        pocket = faces + len(points)
+        both = np.vstack((faces, pocket))
+        flat, peak = (Piece("wall", np.vstack((points, back + [2., 0., 0.])), both, 1)
+                      for back in (points, raised))
+        expected = [floor_saving(Piece(p.name, p.positions, p.triangles, 1),
+                                 Piece(rest.name, points, faces, 1), FLOOR_SHARE) for p in (flat, peak)]
+        self.assertNotEqual(*expected)
+        with patch("r3d.objects.allocate.FLOOR_POOL_TRIANGLES", 1):
+            measured = measure_floors([flat, rest, peak, rest], FLOOR_SHARE)
+        self.assertEqual([floor_saving(p, rest, FLOOR_SHARE) for p in (flat, peak)], expected)
+        self.assertEqual(measured, (3, len(faces) + 2 * len(both)))
+
     def test_card_breaking_even_at_the_settled_share_stays_in_geometry(self):
         positions, triangles = sphere()
         whole, rest = split(positions, triangles, positions[triangles].mean(axis=1)[:, 1] > 0.0)
