@@ -70,7 +70,7 @@ class CommandGroupTests(unittest.TestCase):
                     with self.subTest(command=command.name):
                         usage, what = command.usages[0]
                         self.assertEqual(
-                            autana.one(command.name, command.handler, command.brief, usage, what,
+                            autana.one(command.name, command.handler, command.synopsis, command.brief, usage, what,
                                        command.arguments),
                             command)
 

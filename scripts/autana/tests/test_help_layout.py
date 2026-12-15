@@ -134,7 +134,7 @@ class HelpLayoutTests(unittest.TestCase):
             if key in autana.HIDDEN_GROUPS:
                 continue
             for command in commands:
-                arguments, text = command.brief
+                arguments, text = command.synopsis, command.brief
                 with self.subTest(command=command.name):
                     entry = f"{command.name} {arguments}".rstrip()
                     self.assertEqual(bare.count(f" {entry} {text}"), 1)
@@ -159,7 +159,7 @@ class HelpLayoutTests(unittest.TestCase):
         --flag its text names stands in the entry's arguments too."""
         for _, _, commands in autana.COMMAND_GROUPS:
             for command in commands:
-                arguments, text = command.brief
+                arguments, text = command.synopsis, command.brief
                 with self.subTest(command=command.name):
                     for flag in re.findall(r"--[a-z][a-z-]*", text):
                         self.assertIn(flag, re.findall(r"--[a-z][a-z-]*", arguments))

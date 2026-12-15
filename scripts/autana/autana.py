@@ -1916,15 +1916,15 @@ def console(_args=None):
                 print(stop.code)
 
 
-# A command: its name, its handler, the (arguments, what it does) entry the
-# bare `autana help` gives it after its name, the usages its own help gives
-# in full, and, for a handler that parses with argparse, the function that
+# A command: its name, its handler, the synopsis (after the name) and the
+# brief the bare `autana help` gives it, the usages its own help gives in
+# full, and, for a handler that parses with argparse, the function that
 # builds that parser, whose options its help lists too.
-Command = namedtuple("Command", "name handler brief usages arguments", defaults=(None,))
+Command = namedtuple("Command", "name handler synopsis brief usages arguments", defaults=(None,))
 
 
-def one(name, handler, brief, usage, what, arguments=None):
-    return Command(name, handler, brief, ((usage, what),), arguments)
+def one(name, handler, synopsis, brief, usage, what, arguments=None):
+    return Command(name, handler, synopsis, brief, ((usage, what),), arguments)
 
 
 def option_rows(parser):
@@ -1991,21 +1991,21 @@ LOCK_USAGES = (
 # Written into docs/cli/ by cli_reference.py, one page per group.
 COMMAND_GROUPS = (
     ("lock", "Sharing the board", (
-        Command("devices", devices, ("[--json]", "the boards plugged in, with short ids and serials"), (("devices [--json]", "short ids, serials, ports and availability; the same JSON as status --json"),)),
-        Command("status", status, ("[--json]", "who holds each board and the heavy key, and who waits"), (("status [--json]", "every board and the heavy key: holder, command, since when, estimated free time and queue"),)),
-        Command("lock", lock, ("<verb> ...", "run under, take, release or hand over a board"), LOCK_USAGES),
+        Command("devices", devices, "[--json]", "the boards plugged in, with short ids and serials", (("devices [--json]", "short ids, serials, ports and availability; the same JSON as status --json"),)),
+        Command("status", status, "[--json]", "who holds each board and the heavy key, and who waits", (("status [--json]", "every board and the heavy key: holder, command, since when, estimated free time and queue"),)),
+        Command("lock", lock, "<verb> ...", "run under, take, release or hand over a board", LOCK_USAGES),
     )),
     ("build", "Build and flash", (
-        Command("build", build, ("[rel|dev|diag]", "build an image; no board needed"), (
+        Command("build", build, "[rel|dev|diag]", "build an image; no board needed", (
             ("build [rel|dev|diag] [--perf-scope [--frame-laps]] [--layout-seed N] [--hot-tunables] [--configure]",
              "build without a board lock; dev when omitted; --layout-seed N (with --perf-scope) pads the layout, 0 is the plain build; --frame-laps adds the laps inside the frame stages; --hot-tunables adds live hot-path knobs; --configure only writes sdkconfig and compile_commands.json"),
             ("build diag --check", "the diagnostics build plus the complexity ratchet, no board"))),
-        one("flash", flash, ("[rel|dev|diag]", "build, then flash under the lock"), "flash [rel|dev|diag] [--quiet] [--perf-scope [--frame-laps]] [--layout-seed N] [--hot-tunables]",
+        one("flash", flash, "[rel|dev|diag]", "build, then flash under the lock", "flash [rel|dev|diag] [--quiet] [--perf-scope [--frame-laps]] [--layout-seed N] [--hot-tunables]",
             "build, then flash under the lock; dev when omitted; --quiet logs only; --perf-scope (diag) builds the perf-scoped image, --frame-laps adds the laps inside its frame stages; --layout-seed N (with --perf-scope) pads the layout"),
-        one("buildid", buildid, ("[--json]", "the BUILD_ID the board runs"), "buildid [--json]", "the BUILD_ID the board runs, to check against what was flashed"),
+        one("buildid", buildid, "[--json]", "the BUILD_ID the board runs", "buildid [--json]", "the BUILD_ID the board runs, to check against what was flashed"),
     )),
     ("tests", "Tests", (
-        Command("suite", suite, ("<name>... | list", "run registered test suites, or list them"), (
+        Command("suite", suite, "<name>... | list", "run registered test suites, or list them", (
             ("suite <name>... [seconds] [--runs N] [--flash] [--perf-scope] [--layout-seed N] [--hot-tunables] [--verbose]",
              "run suites under one lock, N times each (1 when omitted); seconds caps each capture "
              "(1800 when omitted); --flash builds and flashes the diagnostics image first, so nobody flashes between captures; "
@@ -2018,81 +2018,81 @@ COMMAND_GROUPS = (
             ("suite <name> --set NAME=VALUE",
              "set a tunable before each capture; --set repeats"),
             ("suite list [text] [--json]", "the registered suites; [on request] ones run only by name"))),
-        one("selftest", selftest, ("[seconds]", "flash the diagnostics image and run every suite"), "selftest [seconds] [--verbose]",
+        one("selftest", selftest, "[seconds]", "flash the diagnostics image and run every suite", "selftest [seconds] [--verbose]",
             "build the autorun diagnostics image, flash, run every suite to SELFTEST_COMPLETE or a capture deadline"),
-        one("melody", melody, ("[--check]", "play the test phrase, or check every note"), "melody [volume] [--check] [--internal] [--json]",
+        one("melody", melody, "[--check]", "play the test phrase, or check every note", "melody [volume] [--check] [--internal] [--json]",
             "development builds: play the phrase, or check every note with --check; --internal selects silent codec feedback"),
-        one("tone", tone, ("<hz> <ms> [volume]", "play a tone and measure whether it was heard"), "tone <hz> <ms> [volume] [--pulse MS] [--internal] [--json]",
+        one("tone", tone, "<hz> <ms> [volume]", "play a tone and measure whether it was heard", "tone <hz> <ms> [volume] [--pulse MS] [--internal] [--json]",
             "development builds: measure <hz> over <ms> at volume % (firmware default 30) and report the level against a silence baseline, whether it was heard and the measured frequency; --pulse MS limits playback within the measurement window; --internal uses silent codec feedback"),
     )),
     ("watch", "Watch the board", (
-        one("monitor", monitor, ("[seconds]", "the board's console, live or for some seconds"), "monitor [seconds] [--follow] [--stream] [--elf PATH]",
+        one("monitor", monitor, "[seconds]", "the board's console, live or for some seconds", "monitor [seconds] [--follow] [--stream] [--elf PATH]",
             "in a terminal the console live, until Ctrl+C or for seconds; piped it needs seconds or --follow and prints only errors and FRAME_WATCH warnings unless --stream; exits 1 on a crash or reboot"),
-        Command("coredump", coredump, ("[--erase]", "save and decode the last panic's core dump"), (
+        Command("coredump", coredump, "[--erase]", "save and decode the last panic's core dump", (
             ("coredump [--elf PATH]", "the last panic's core dump, saved to the records and decoded against the build that crashed; resets the board"),
             ("coredump --core FILE [--elf PATH]", "decode a saved dump; no board"),
             ("coredump --erase", "clear the dump so the next crash's is told apart; resets the board"),)),
-        one("mic", mic, ("record <ms> -o PATH", "record microphone PCM and codec state"), "mic record <ms> [--settle ms] [--at offset reg value | --at offset tone hz duration_ms gain]... -o take.wav [--json]",
+        one("mic", mic, "record <ms> -o PATH", "record microphone PCM and codec state", "mic record <ms> [--settle ms] [--at offset reg value | --at offset tone hz duration_ms gain]... -o take.wav [--json]",
             "record microphone PCM and codec state", arguments=mic_arguments),
-        one("codec", codec, ("<reg> [value]", "read or write one codec register"), "codec <reg> [value]",
+        one("codec", codec, "<reg> [value]", "read or write one codec register", "codec <reg> [value]",
             "development builds: read, or write then read back, one codec register (hex or decimal)"),
-        Command("screenshot", screenshot, ("[-o PATH]", "the panel as a PNG plus a JSON state snapshot"), (
+        Command("screenshot", screenshot, "[-o PATH]", "the panel as a PNG plus a JSON state snapshot", (
             ("screenshot [--as-shown|--framebuffer] [-o PATH]", "PATH.png plus a PATH.json state snapshot; landscape by default"),
             ("screenshot --frames N -o PATH", "N frames as PATH-00 on: the loop is frozen and stepped a frame between captures, then resumed"),)),
-        one("video", video, ("-o PATH", "the live panel as an H.264 MP4"), "video -o PATH [--fps N] [--seconds S]",
+        one("video", video, "-o PATH", "the live panel as an H.264 MP4", "video -o PATH [--fps N] [--seconds S]",
             "live panel windows to an H.264 MP4 plus frames.csv; stdin lines go to the board; development builds", arguments=video_arguments),
-        one("record", record, ("[-o PATH]", "each frame's render input as records"), "record [-o PATH] [--seconds S]",
+        one("record", record, "[-o PATH]", "each frame's render input as records", "record [-o PATH] [--seconds S]",
             "each frame's render input as records (FRAMEREC), to PATH or stdout; console lines from stdin go to the board, so FREEZE, STEP and RESUME pause and step it, and it stops when stdin ends; with --seconds it reads no stdin and stops after S seconds; development builds", arguments=record_arguments),
-        one("time", board_time, ("[--read]", "set the board's clock from the host, or read it"), "time [--read] [--json]",
+        one("time", board_time, "[--read]", "set the board's clock from the host, or read it", "time [--read] [--json]",
             "synchronize the wall clock to the host; --read only queries it; development builds"),
-        Command("battery", battery, ("[--log]", "voltage, charge state and the battery history"), (
+        Command("battery", battery, "[--log]", "voltage, charge state and the battery history", (
             ("battery [--json]", "fresh voltage, percentage, USB, charge phase and flow, plus raw PMU status bytes; development builds"),
             ("battery --log [--json]", "persistent battery records oldest first (JSON is an array); reasons: periodic, transition, boot, shutdown-warning; development builds"),
             ("battery --log --clear", "erase the battery history namespace"))),
-        Command("heap", heap, ("[psram|app|reset]", "free memory and low-water marks"), (
+        Command("heap", heap, "[psram|app|reset]", "free memory and low-water marks", (
             ("heap [psram|app] [--json]", "free bytes, largest block, total and low-water mark of the internal DMA pool (MEMORY_DMA), of PSRAM, or of the running app's heap; development builds"),
             ("heap reset", "restart the low-water marks, so the next reading's min covers only what ran since"),
         )),
-        Command("perf", perf, ("[<name>|off]", "count a hardware event on one frame_cost bracket"), (
+        Command("perf", perf, "[<name>|off]", "count a hardware event on one frame_cost bracket", (
             ("perf", "the frame_cost names seen and the counter events"),
             ("perf <name> [event] [seconds]",
              "count one event (insn when omitted) on one frame_cost bracket for seconds (10 when omitted); prints cycles avg/min/max, n and cycles per event"),
             ("perf off", "disarm the counters"))),
-        one("framewatch", framewatch, ("", "allocations and log lines repeating every frame"), "framewatch", "the frame watch as JSON: allocations, frees and log lines repeating frame after frame"),
+        one("framewatch", framewatch, "", "allocations and log lines repeating every frame", "framewatch", "the frame watch as JSON: allocations, frees and log lines repeating frame after frame"),
     )),
     ("drive", "Drive", (
-        one("console", console, ("", "a session: commands, or lines sent to the board"),
+        one("console", console, "", "a session: commands, or lines sent to the board",
             "console", "a session with the board: each line is an autana command, or is sent to the "
             "board as typed, under the lock for that line only; `autana` alone starts one too"),
-        one("play", play, ("<pack>/<name>", "play a pack sound; short for sound play"), "play <pack>/<name> [loop] [gain]", "play a pack sound; alias for sound play"),
-        Command("sound", sound, ("<verb> ...", "play, stop and measure sounds"), (
+        one("play", play, "<pack>/<name>", "play a pack sound; short for sound play", "play <pack>/<name> [loop] [gain]", "play a pack sound; alias for sound play"),
+        Command("sound", sound, "<verb> ...", "play, stop and measure sounds", (
             ("sound play <pack>/<name> [loop] [gain]",
              "play a sound from a pack; a bare name means the engine pack; gain is a percent, full gain when omitted; development builds"),
             ("sound stop [voice|all]", "stop a voice or all voices; all when omitted"),
             ("sound stats", "voice states, dropped commands, amplifier state and RAM sizes"),
             ("sound onset <event> [hz] [gain]", "measure amplifier, start, stop and steal transients"))),
-        one("tap", tap, ("<x> <y>", "tap a point on the panel"), "tap <x> <y>", "tap, 50 ms, at a point in pixels of the default screenshot"),
-        one("press", press, ("<x> <y> [ms]", "hold a point on the panel"), "press <x> <y> [ms]", "hold a point, as tap reads it; 1000 ms when omitted"),
-        one("drag", drag, ("<x0> <y0> <x1> <y1> <ms>", "drag between two points"), "drag <x0> <y0> <x1> <y1> <ms>", "drag between two points, as tap reads them"),
-        Command("button", button, ("<boot|power> [long]", "press the boot or power button, or hold it"), (
+        one("tap", tap, "<x> <y>", "tap a point on the panel", "tap <x> <y>", "tap, 50 ms, at a point in pixels of the default screenshot"),
+        one("press", press, "<x> <y> [ms]", "hold a point on the panel", "press <x> <y> [ms]", "hold a point, as tap reads it; 1000 ms when omitted"),
+        one("drag", drag, "<x0> <y0> <x1> <y1> <ms>", "drag between two points", "drag <x0> <y0> <x1> <y1> <ms>", "drag between two points, as tap reads them"),
+        Command("button", button, "<boot|power> [long]", "press the boot or power button, or hold it", (
             ("button <boot|power> [short]", "press a board button; short when omitted"),
             ("button <boot|power> long", "hold it"))),
-        one("reset", reset, ("[--capture]", "reboot the board, and capture the boot if asked"), "reset [--capture [seconds]] [--verbose]",
+        one("reset", reset, "[--capture]", "reboot the board, and capture the boot if asked", "reset [--capture [seconds]] [--verbose]",
             "reboot and wait for USB serial; --capture records the boot (20 s when omitted)"),
-        Command("apps", apps, ("[--json]", "the registered apps, and which is running"), (
+        Command("apps", apps, "[--json]", "the registered apps, and which is running", (
             ("apps", "the registered apps, and which is running"),
             ("apps --json", "the same, as JSON"))),
-        one("open", open_app, ("<name>", "enter an app"), "open <name>", "enter an app; a case-insensitive, unambiguous prefix"),
-        one("home", home, ("", "back to the launcher"), "home", "back to the launcher"),
+        one("open", open_app, "<name>", "enter an app", "open <name>", "enter an app; a case-insensitive, unambiguous prefix"),
+        one("home", home, "", "back to the launcher", "home", "back to the launcher"),
     )),
     ("tune", "Tune", (
-        Command("tune", tune, ("[reset] [<name> [value]]", "list, show or set the live tunables, or reset one"), (
+        Command("tune", tune, "[reset] [<name> [value]]", "list, show or set the live tunables, or reset one", (
             ("tune [text] [--json]", "list the tunables with ranges; names containing text"),
             ("tune <name> [value]", "show one, or set it on the board (lost on reboot)"),
             ("tune reset <name>", "back to the value the source declares"))),
     )),
     ("debug", "Debug", (
-        Command("debug", debug, ("<verb> ...", "freeze and step the frame loop; raw touch and IMU input"), (
+        Command("debug", debug, "<verb> ...", "freeze and step the frame loop; raw touch and IMU input", (
             ("debug freeze", "stop the frame loop where it is"),
             ("debug resume", "run it again"),
             ("debug step [N]", "advance N frames while frozen; 1 when omitted"),
@@ -2100,7 +2100,7 @@ COMMAND_GROUPS = (
             ("debug imu <ax> <ay> <az>", "raw accelerometer counts; imu quarter <q> turns the screen to display quarter q, imu release hands back to the sensor"))),
     )),
     ("docs", "Docs", (
-        Command("docs", docs, ("[--ask] <question...>", "search the docs; --ask for a short answer from the local chat model"), (
+        Command("docs", docs, "[--ask] <question...>", "search the docs; --ask for a short answer from the local chat model", (
             ("docs <question...>", "the three best sections, excerpted with their path:line, then five more to read on"),
             ("docs --section <path:line> [--deep]", "one section; see the options below"),
             ("docs --outline <path>", "a document's headings"),
@@ -2182,8 +2182,8 @@ def overview_text(prefix):
     for key, title, commands in COMMAND_GROUPS:
         if key not in HIDDEN_GROUPS:
             lines += ["", *help_layout.section(f"{title.lower()} ({key})",
-                                               [(f"{command.name} {command.brief[0]}".rstrip(),
-                                                 command.brief[1]) for command in commands])]
+                                               [(f"{command.name} {command.synopsis}".rstrip(),
+                                                 command.brief) for command in commands])]
     session = [("use [<board>|-]", "show, pin or clear the session board"),
                ("quit", "leave the session")] if not prefix else []
     lines += ["", *help_layout.section("help", [
