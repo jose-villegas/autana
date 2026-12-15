@@ -19,10 +19,12 @@
 #include "app/app.h"
 #include "apps/render_lab/capybara_content.h"
 #include "apps/render_lab/tests/scene_suite.h"
+#include "display/display.h"
 #include "gfx/gfx.h"
 #include "input/input.h"
 #include "input/mapping/orbit_motion_touch.h"
 #include "lab/lab.h"
+#include "math/linear/affine2x.h"
 #include "math/scalar/units.h"
 #include "scene/camera/camera.h"
 #include "scene/transform/transform.h"
@@ -179,14 +181,25 @@ fixture(void) {
     TEST_ASSERT_FALSE_MESSAGE(handle_is_none(probe.camera), "the capybara scene or its camera did not load");
 }
 
+/* The panel pixel `dx` right of and `dy` below the centre of the picture as
+ * the shell holds it: a gesture means the same at every quarter turn. */
+static vec2i_t
+held_at(int dx, int dy) {
+    const affine2x_t turn = affine2x_quarter_turn(display_quarter_now(), GFX_WIDTH, GFX_HEIGHT);
+    const affine2x_t axes = {turn.x_axis, turn.y_axis, {0, 0}};
+    const vec2i_t along = affine2x_map_pixel(&axes, (vec2i_t){dx, dy});
+    return (vec2i_t){CENTRE_X + along.x, CENTRE_Y + along.y};
+}
+
+/* A finger pressed at the centre, now `dx`, `dy` from it as the picture is held. */
 static input_t
-finger(bool pressed, bool down, bool released, int x, int y) {
+finger(bool pressed, bool down, bool released, int dx, int dy) {
     input_t in = {0};
     in.pressed = pressed;
     in.down = down;
     in.released = released;
-    in.press = (vec2i_t){CENTRE_X, CENTRE_Y};
-    in.point = (vec2i_t){x, y};
+    in.press = held_at(0, 0);
+    in.point = held_at(dx, dy);
     return in;
 }
 
@@ -212,25 +225,25 @@ play_to_the_end(void) {
 /* Lands at the centre and moves right DRAG_PX a frame for DRAG_FRAMES; still held. */
 static void
 drag_right(void) {
-    const input_t down = finger(true, true, false, CENTRE_X, CENTRE_Y);
+    const input_t down = finger(true, true, false, 0, 0);
     step(&down);
     for (int i = 1; i <= DRAG_FRAMES; i++) {
-        const input_t moved = finger(false, true, false, CENTRE_X + (i * DRAG_PX), CENTRE_Y);
+        const input_t moved = finger(false, true, false, i * DRAG_PX, 0);
         step(&moved);
     }
 }
 
 static void
-lift(int x) {
-    const input_t up = finger(false, false, true, x, CENTRE_Y);
+lift(int dx) {
+    const input_t up = finger(false, false, true, dx, 0);
     step(&up);
 }
 
 static void
 tap(void) {
-    const input_t down = finger(true, true, false, CENTRE_X, CENTRE_Y);
+    const input_t down = finger(true, true, false, 0, 0);
     step(&down);
-    lift(CENTRE_X);
+    lift(0);
 }
 
 /* Lets a tap before it pass for one of its own. */
@@ -245,10 +258,10 @@ double_tap(void) {
 static void
 zoom_out(void) {
     tap();
-    const input_t down = finger(true, true, false, CENTRE_X, CENTRE_Y);
+    const input_t down = finger(true, true, false, 0, 0);
     step(&down);
     for (int i = 1; i <= ZOOM_FRAMES; i++) {
-        input_t moved = finger(false, true, false, CENTRE_X, CENTRE_Y - (i * ZOOM_PX));
+        input_t moved = finger(false, true, false, 0, -(i * ZOOM_PX));
         step(&moved);
     }
 }
@@ -302,7 +315,7 @@ test_a_released_drag_comes_to_rest(void) {
     fixture();
     play_to_the_end();
     drag_right();
-    lift(CENTRE_X + (DRAG_FRAMES * DRAG_PX));
+    lift(DRAG_FRAMES * DRAG_PX);
     idle(REST_MS);
     const transformf_t rested = transform_local(probe.camera);
     TEST_ASSERT_EQUAL_FLOAT(0.0F, probe_lab.state.path_orbit.motion.velocity.yaw);
@@ -316,7 +329,7 @@ test_a_double_tap_at_the_end_plays_the_path_again(void) {
     fixture();
     play_to_the_end();
     drag_right();
-    lift(CENTRE_X + (DRAG_FRAMES * DRAG_PX));
+    lift(DRAG_FRAMES * DRAG_PX);
     double_tap();
     TEST_ASSERT_EQUAL_INT(1, probe.seeks);
     TEST_ASSERT_EQUAL_UINT32(0, probe.seek_ms);
@@ -335,7 +348,7 @@ test_a_drag_mid_play_orbits_the_moving_target_at_its_distance(void) {
     TEST_ASSERT_TRUE_MESSAGE(probe_lab.state.off_track, "the drag took the camera off the track");
     const float distance = distance_to_target();
     const vec3f_t target = probe.orbit.target;
-    lift(CENTRE_X + (DRAG_FRAMES * DRAG_PX));
+    lift(DRAG_FRAMES * DRAG_PX);
     idle(PATH_MS / 2);
     TEST_ASSERT_FALSE_MESSAGE(fabsf(probe.orbit.target.x - target.x) < POSE_EPSILON, "the target moved on");
     TEST_ASSERT_FALSE_MESSAGE(fabsf(eye_now().x - track_at(probe.path_ms).x) < POSE_EPSILON, "off the track");
@@ -349,7 +362,7 @@ test_a_double_tap_mid_play_puts_the_camera_back_on_the_track(void) {
     fixture();
     idle(FRAME_MS);
     drag_right();
-    lift(CENTRE_X + (DRAG_FRAMES * DRAG_PX));
+    lift(DRAG_FRAMES * DRAG_PX);
     double_tap();
     TEST_ASSERT_FALSE(probe_lab.state.off_track);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, probe.seeks, "it plays on from where it was");
