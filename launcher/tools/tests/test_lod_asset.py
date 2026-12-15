@@ -48,17 +48,20 @@ class LodAssetTests(unittest.TestCase):
         self.assertNotEqual(before["levels"], other_bytes["levels"])
         self.assertFalse(any("r3d/lod/" in path.as_posix() for path in bake.stage_files("fit")))
 
-    def test_mesh_bakes_are_bundles_and_fits_have_three_stages(self):
+    def test_mesh_bakes_are_bundles_and_fits_have_four_stages(self):
         from bake import bake
         from test_bake import AnyStart
         rows = bake.bakes(starts=AnyStart())
-        self.assertTrue(all(row.suffix == ".bundle" for row in rows if row.kind in ("mesh", "fit", "levels")))
+        self.assertTrue(all(row.suffix == ".bundle" for row in rows if row.kind in ("mesh", "fit", "levels", "colours")))
         fit = next(row for row in rows if row.kind == "fit")
         self.assertFalse(fit.packed)
         self.assertTrue(fit.output.endswith(".fit.bundle"))
         level = next(row for row in rows if row.kind == "levels")
-        self.assertTrue(level.packed)
+        self.assertFalse(level.packed)
         self.assertEqual(level.start.kind, "fit")
+        drawn = next(row for row in rows if row.kind == "colours")
+        self.assertTrue(drawn.packed)
+        self.assertEqual(drawn.start.kind, "levels")
 
     def test_plain_writer_emits_only_a_bundle(self):
         import tempfile

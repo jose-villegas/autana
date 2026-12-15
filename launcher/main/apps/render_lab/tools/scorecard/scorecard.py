@@ -131,7 +131,7 @@ def measure_scene(key, path, capture, output, viewer, sky_binary, assets, pack_s
     folder = output / key
     folder.mkdir(parents=True, exist_ok=True)
     captures = scene_captures(capture, key)
-    drawn_bakes = {renderer.object.name: locked[renderer.object.name, "levels" if renderer.renderer.fit else "mesh"]
+    drawn_bakes = {renderer.object.name: locked[renderer.object.name, bake.drawn_kind(renderer)]
                    for renderer in scene.renderers if renderer.bake}
     with timed_row(key, "see-through"):
         see_through = dict(pixels=sum(measure_see_through(scene, sources, drawn_bakes, camera_flight=camera_flight)),
@@ -204,7 +204,7 @@ def pack_scenes(scenes, host):
             packs = pack_bytes(paths)
             write_packs(host / key, packs)
             locked = {(item.job.object.name, item.kind): item for item in bake.bakes(paths)
-                      if item.kind in ("fit", "levels") or (item.kind == "mesh" and item.packed)}
+                      if item.kind in ("fit", "colours") or (item.kind == "mesh" and item.packed)}
             packed[key] = len(packs[key]), locked
     return packed
 

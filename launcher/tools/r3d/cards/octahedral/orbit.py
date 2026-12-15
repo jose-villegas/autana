@@ -27,6 +27,7 @@ from r3d.cards.impostor import MASK_CUT, make_impostor, shape_sphere  # noqa: E4
 from r3d.cards.octahedral.compare import carved_object, prototypes  # noqa: E402
 from r3d.cards.octahedral.views import PLANE_AXES, UP_AXIS, make_view_impostor  # noqa: E402
 from r3d.cards.volume import replace_with_cards  # noqa: E402
+from r3d.geometry import barycentric  # noqa: E402
 from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.light import AlphaTest, albedo_from_uv, encode_srgb8  # noqa: E402
 from r3d.mesh_source import load_source, with_triangles  # noqa: E402
@@ -65,17 +66,6 @@ def trace(query, eye, centre, radius):
     origins, directions = camera_rays(ORBIT_PIXELS, ORBIT_PIXELS, lens, eye, (centre - eye) / distance, 1)
     hit, along, tri = query.first_hits(origins, directions)
     return hit, tri, origins + directions * along[:, None]
-
-
-def barycentric(corners, points):
-    """Barycentric weights (N x 3) of `points` in the triangles `corners` (N x 3 x 3)."""
-    a, b, c = corners[:, 0], corners[:, 1], corners[:, 2]
-    e1, e2, d = b - a, c - a, points - a
-    d11, d12, d22 = (e1 * e1).sum(1), (e1 * e2).sum(1), (e2 * e2).sum(1)
-    d31, d32 = (d * e1).sum(1), (d * e2).sum(1)
-    det = np.where(np.abs(d11 * d22 - d12 * d12) > 0, d11 * d22 - d12 * d12, 1.0)
-    v, w = (d22 * d31 - d12 * d32) / det, (d11 * d32 - d12 * d31) / det
-    return np.column_stack([1 - v - w, v, w])
 
 
 def source_albedo(model, tri, points):

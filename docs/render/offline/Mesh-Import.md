@@ -403,7 +403,7 @@ Each `[[objects.meshes]]` rule carves out matching source objects:
 Overlapping rules are rejected. A carved bake also carves rigid repeats whose copies touch nothing.
 
 The scene fit trains the rest and the unmasked copies' colours. Coarse copy rows take colours from the nearest
-finest rows on each stored side.
+finest rows on each stored side. The [colours stage](Appearance-Fit.md#the-colours-stage) then solves both again.
 
 Collapses price geometry alone for stand-ins, carved shapes, and small rest objects restored by
 `_Collapse.keep_objects` through `shape_at_floor`.
