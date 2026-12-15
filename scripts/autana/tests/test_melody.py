@@ -90,7 +90,7 @@ class MelodyTests(unittest.TestCase):
 
     def test_usage_and_registration(self):
         self.assertIs(autana.COMMANDS["melody"], autana.melody)
-        self.assertIn("autana melody", autana.help_text(["tests"]))
+        self.assertIn(" melody [volume]", autana.help_text(["tests"]))
         for args in (["--internal"], ["-1"], ["1", "2"], ["--check", "--check"], ["--wat"]):
             with self.assertRaises(SystemExit), mock.patch.object(autana, "send") as send:
                 autana.melody(args)

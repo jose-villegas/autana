@@ -665,22 +665,33 @@ def repo_root():
     return Path(__file__).resolve().parents[2]
 
 
-def main(argv=None, root=None):
+def arguments(prog="docs_search"):
+    """The command line main() reads; autana's docs command lists it too."""
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__.split("\n")[0])
+    parser.add_argument("question", nargs="*")
+    parser.add_argument("--section", metavar="PATH:LINE",
+                        help="one section whole, or path#heading words")
+    parser.add_argument("--deep", action="store_true", help="with --section, its subsections too")
+    parser.add_argument("--outline", metavar="PATH", help="a document's headings, with lines and sizes")
+    parser.add_argument("--eval", action="store_true",
+                        help="rank the evaluation questions and score the ranking")
+    parser.add_argument("--expect", choices=("hybrid", "lexical"),
+                        help="with --eval, fail a run that searched the other way")
+    parser.add_argument("--ask", action="store_true", help="a short answer from the local chat model")
+    parser.add_argument("--top", type=int, default=3, metavar="N", help="sections excerpted (3)")
+    parser.add_argument("--more", type=int, default=5, metavar="N",
+                        help="further sections named to read on (5)")
+    parser.add_argument("--budget", type=int, default=1800, metavar="CHARS",
+                        help="excerpt characters shared by the top sections (1800)")
+    parser.add_argument("--json", action="store_true", help="the answer as JSON")
+    parser.add_argument("--lexical", action="store_true", help="exact words only, no embeddings")
+    return parser
+
+
+def main(argv=None, root=None, prog="docs_search"):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    parser = argparse.ArgumentParser(prog="docs_search", description=__doc__.split("\n")[0])
-    parser.add_argument("question", nargs="*")
-    parser.add_argument("--section")
-    parser.add_argument("--deep", action="store_true")
-    parser.add_argument("--outline")
-    parser.add_argument("--eval", action="store_true")
-    parser.add_argument("--expect", choices=("hybrid", "lexical"))
-    parser.add_argument("--ask", action="store_true")
-    parser.add_argument("--top", type=int, default=3)
-    parser.add_argument("--more", type=int, default=5)
-    parser.add_argument("--budget", type=int, default=1800)
-    parser.add_argument("--json", action="store_true")
-    parser.add_argument("--lexical", action="store_true")
+    parser = arguments(prog)
     args = parser.parse_args(argv)
     try:
         autana_config.load(root or repo_root())

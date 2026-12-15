@@ -39,10 +39,17 @@ def cell(text):
 
 
 def group_table(commands):
+    """The group's usages, then the options of each command whose handler
+    has its own parser, as `autana help` lists them."""
     rows = ["| Command | What it does |", "|---|---|"]
     for command in commands:
         for synopsis, summary in command.usages:
             rows.append(f"| `{cell('autana ' + synopsis)}` | {cell(summary)} |")
+    for command in commands:
+        if command.arguments:
+            rows += ["", f"| `autana {command.name}` option | What it does |", "|---|---|"]
+            rows += [f"| `{cell(option)}` | {cell(summary)} |"
+                     for option, summary in autana.option_rows(command.arguments())]
     return "\n".join(rows)
 
 

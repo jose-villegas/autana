@@ -30,9 +30,9 @@ fill_target(scene_target_t* target) {
  * no expansion but a framebuffer, handed to the UI to paint over. Not
  * inlined, for the same reason. */
 static __attribute__((noinline)) void
-finish_compose(bool expanded, const scene_target_t* target) {
+finish_compose(bool expanded, bool composed, const scene_target_t* target) {
     recti_t rects[RASTER_RECTS_MAX];
-    const int count = render_context_rects(render_context_main(), rects);
+    const int count = composed ? render_context_rects(render_context_main(), rects) : 0;
     if (expanded) {
         const bool blended = render_context_upscale_filter(render_context_main()) == UPSCALE_FILTER_SURFACE;
         gfx_expand_frame(blended, rects, count);
@@ -65,7 +65,7 @@ compose_picture(uint32_t dt_ms, bool drawn) {
         drawn ? render_context_compose(render_context_main(), target.pixels, target.half_pixels, target.half_seams)
               : scene_compose(dt_ms, display_quarter_now(), &target);
     note_shown(expanded, &target);
-    finish_compose(expanded, &target);
+    finish_compose(expanded, drawn || scene_composed(), &target);
     return expanded;
 }
 

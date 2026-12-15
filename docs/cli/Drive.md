@@ -6,6 +6,7 @@ lists the same commands.
 <!-- generated: cli-drive check: python scripts/autana/cli_reference.py --check -->
 | Command | What it does |
 |---|---|
+| `autana console` | a session with the board: each line is an autana command, or is sent to the board as typed, under the lock for that line only; `autana` alone starts one too |
 | `autana play <pack>/<name> [loop] [gain]` | play a pack sound; alias for sound play |
 | `autana sound play <pack>/<name> [loop] [gain]` | play a sound from a pack; a bare name means the engine pack; gain is a percent, full gain when omitted; development builds |
 | `autana sound stop [voice\|all]` | stop a voice or all voices; all when omitted |

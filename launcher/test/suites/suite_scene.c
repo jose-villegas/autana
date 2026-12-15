@@ -4690,6 +4690,20 @@ test_paused_or_empty_expanded_scene_retains_its_picture(void) {
     TEST_ASSERT_FALSE(scene_compose(16, 0, &half));
 }
 
+/* A paused expanded scene composes nothing, so its frame marks nothing: the
+ * panel keeps the picture and only what paints over it is sent. */
+static void
+test_a_paused_expanded_scene_marks_nothing(void) {
+    expanded_picture();
+    gfx_present();
+    scene_set_paused(true);
+    scene_shell_render(16);
+    scene_shell_compose(16);
+    TEST_ASSERT_TRUE(gfx_frame_expanded());
+    TEST_ASSERT_FALSE(gfx_region_dirty(0, 0, GFX_WIDTH, GFX_HEIGHT));
+    gfx_present();
+}
+
 static void
 test_expanded_frame_without_ui_does_not_replay_the_previous_hud(void) {
     expanded_picture();
@@ -10145,6 +10159,7 @@ run_scene_suite(void) {
 #ifndef DEVICE_BUILD
     RUN_TEST(test_shell_expanded_pass_replays_build_mark_without_raw_writes);
     RUN_TEST(test_paused_or_empty_expanded_scene_retains_its_picture);
+    RUN_TEST(test_a_paused_expanded_scene_marks_nothing);
     RUN_TEST(test_expanded_scene_in_separate_picture_matches_upscale);
     RUN_TEST(test_an_expanded_frame_marks_only_its_rects);
     RUN_TEST(test_expanded_frame_lifecycle_and_raw_draw_guard);

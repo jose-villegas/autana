@@ -14,8 +14,8 @@ autana docs --outline docs/testing/QEMU.md                 # headings, lines, si
 autana docs --ask can an app call vTaskDelay inside frame     # a written answer, with sources
 ```
 
-`python scripts/docs/docs_search.py` takes the same arguments, plus `--json`,
-`--top N`, `--budget CHARS` and `--lexical`.
+`python scripts/docs/docs_search.py` takes the same arguments; the options
+table below lists them all.
 
 ## Commands
 
@@ -25,9 +25,23 @@ autana docs --ask can an app call vTaskDelay inside frame     # a written answer
 | Command | What it does |
 |---|---|
 | `autana docs <question...>` | the three best sections, excerpted with their path:line, then five more to read on |
-| `autana docs --section <path:line>` | one section whole, or path#heading words; --deep adds subsections |
-| `autana docs --outline <path>` | a document's headings, with lines and sizes |
-| `autana docs --ask <question...>` | a short answer from the local chat model |
+| `autana docs --section <path:line> [--deep]` | one section; see the options below |
+| `autana docs --outline <path>` | a document's headings |
+| `autana docs --ask <question...>` | the local chat model's answer |
+
+| `autana docs` option | What it does |
+|---|---|
+| `--section PATH:LINE` | one section whole, or path#heading words |
+| `--deep` | with --section, its subsections too |
+| `--outline PATH` | a document's headings, with lines and sizes |
+| `--eval` | rank the evaluation questions and score the ranking |
+| `--expect {hybrid,lexical}` | with --eval, fail a run that searched the other way |
+| `--ask` | a short answer from the local chat model |
+| `--top N` | sections excerpted (3) |
+| `--more N` | further sections named to read on (5) |
+| `--budget CHARS` | excerpt characters shared by the top sections (1800) |
+| `--json` | the answer as JSON |
+| `--lexical` | exact words only, no embeddings |
 <!-- /generated: cli-docs -->
 
 ## What it reads
