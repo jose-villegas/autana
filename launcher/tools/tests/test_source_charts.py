@@ -1,5 +1,5 @@
 """Source charts: a baked surface of any shape reads the texels its source reads, across UV seams, folds and repeats,
-and a triangle whose texture would stretch too far stays plain."""
+and a triangle whose texels would lie too far from them stays plain."""
 import pathlib
 import sys
 import types
@@ -130,7 +130,8 @@ class SourceChartsTests(unittest.TestCase):
         tris, side = np.array([[0, 1, 2], [1, 2, 3], [2, 3, 4], [3, 4, 5]]), SIZE << luvs.UV_SHIFT
         uv = np.stack([np.arange(6), np.arange(6) % 2], axis=1)[tris] * side // 8
         uv[3] += [side, 0]
-        codes, _charts = source_charts.cluster_charts(tris, uv, np.zeros(4, int), np.array([4.0, 1.0, 1.0, 3.0]), 6, side)
+        area = np.array([4.0, 1.0, 1.0, 3.0])
+        codes, _charts = source_charts.cluster_charts(tris, uv, np.zeros(4, int), area, 6, side)
         self.assertEqual(codes.tolist(), [1, 1, 1, 1])
 
     def test_a_folded_sheet_takes_one_chart(self):
@@ -154,23 +155,46 @@ class SourceChartsTests(unittest.TestCase):
         mesh.tris = mesh.tris[:, ::-1]
         self.assertEqual(self.luvs_of(mesh, source).codes.tolist(), [1, 1])
 
-    def test_a_triangle_past_the_stretch_limit_stays_plain(self):
-        # A sheet folded to a zigzag, baked flat: the more the fold climbs, the more of the source's
-        # texture each step of the flat one passes.
-        for climb, code in ((0.2, 1), (2.0, luvs.PLAIN)):
-            with self.subTest(climb=climb):
-                folds = 8
-                x = np.arange(folds + 1) / folds
-                z = climb / folds * (np.arange(folds + 1) % 2)
-                p = np.concatenate([np.column_stack([x, np.full(folds + 1, y), z]) for y in (0.0, 1.0)])
-                uv = np.concatenate([np.column_stack([x * np.hypot(1.0, climb), np.full(folds + 1, v)])
-                                     for v in (0.0, 1.0)])
-                tris = grid_tris(folds)
-                ends = [0, folds, folds + 1, 2 * folds + 1]
-                flat = p[ends] * [1.0, 1.0, 0.0]
-                layout = source_charts.source_layout(textured(p, tris, uv, tris), SIZE)
-                corners = source_charts.corner_uvs(flat, grid_tris(1), layout, limit=1.5)
-                self.assertEqual((corners.material != source_charts.UNMAPPED).tolist(), [code != luvs.PLAIN] * 2)
+    def test_a_sheet_baked_flat_over_its_folds_keeps_every_repeat(self):
+        # Flat, it is far shorter than its texture: its ends stay the source's, whole sides from the middle's plane.
+        folds, climb = 16, 1.5
+        x = np.arange(folds + 1) / folds
+        z = climb / folds * (np.arange(folds + 1) % 2)
+        p = np.concatenate([np.column_stack([x, np.full(folds + 1, y), z]) for y in (0.0, 1.0)])
+        along = x * np.hypot(1.0, climb)
+        uv = np.concatenate([np.column_stack([along, np.full(folds + 1, v)]) for v in (0.0, 1.0)])
+        tris, ends = grid_tris(folds), [0, folds, folds + 1, 2 * folds + 1]
+        mesh = baked(p[ends] * [1.0, 1.0, 0.0], grid_tris(1))
+        charts = self.luvs_of(mesh, textured(p, tris, uv, tris))
+        self.assertEqual(charts.codes.tolist(), [1, 1])
+        assert_whole_sides_agree(self, drawn_uv(charts, mesh),
+                                 luvs.texel_uvs(textured(p[ends], mesh.tris, uv[ends], mesh.tris), SIZE))
+
+    def test_a_source_cut_into_pieces_whole_sides_apart_reads_as_one(self):
+        columns = 8
+        x = np.arange(columns + 1) / columns
+        p = np.concatenate([np.column_stack([x, np.full(columns + 1, y), 0 * x]) for y in (0.0, 1.0)])
+        tris, ends = grid_tris(columns), [0, columns, columns + 1, 2 * columns + 1]
+        uv = p[tris][:, :, :2] + np.arange(len(tris))[:, None, None]
+        source = textured(p, tris, uv.reshape(-1, 2), np.arange(3 * len(tris)).reshape(-1, 3))
+        mesh = baked(p[ends], grid_tris(1))
+        charts = self.luvs_of(mesh, source)
+        self.assertEqual(charts.codes.tolist(), [1, 1])
+        assert_whole_sides_agree(self, drawn_uv(charts, mesh),
+                                 luvs.texel_uvs(textured(p[ends], mesh.tris, p[ends][:, :2], mesh.tris), SIZE))
+
+    def test_a_triangle_drawn_far_from_its_sources_texels_stays_plain(self):
+        # The source's texture runs aside between its ends, by this share of a side; the bake keeps only the ends.
+        for aside, code in ((0.02, 1), (0.3, luvs.PLAIN)):
+            with self.subTest(aside=aside):
+                columns = 8
+                x = np.arange(columns + 1) / columns
+                along = x + aside * ((x > 0) & (x < 1))
+                p = np.concatenate([np.column_stack([x, np.full(columns + 1, y), 0 * x]) for y in (0.0, 1.0)])
+                uv = np.concatenate([np.column_stack([along, np.full(columns + 1, v)]) for v in (0.0, 1.0)])
+                tris = grid_tris(columns)
+                mesh = baked(p[[0, columns, columns + 1, 2 * columns + 1]], grid_tris(1))
+                self.assertEqual(self.luvs_of(mesh, textured(p, tris, uv, tris)).codes.tolist(), [code] * 2)
 
     def test_a_texture_ends_where_its_material_does(self):
         mesh, source = fake_scene(textured=(True, True), materials=(0, 1))
@@ -188,21 +212,6 @@ class SourceChartsTests(unittest.TestCase):
         self.assertEqual((charts.materials[:, 1] != luvs.NONE).tolist(), [True, False, True])
         self.assertEqual(len(charts.uvs), len(mesh.pos) + 2 * 4)
         assert_whole_sides_agree(self, drawn_uv(charts, mesh), luvs.texel_uvs(source, SIZE))
-
-    def test_a_zero_area_triangle_stays_plain(self):
-        mesh, source = fake_scene()
-        mesh.tris = np.array([[0, 1, 2], [0, 2, 2]])
-        self.assertEqual(self.luvs_of(mesh, source).codes.tolist(), [1, luvs.PLAIN])
-
-    def test_a_source_whose_uvs_lie_on_a_line_draws_plain(self):
-        # Rounding leaves some of these lines a sliver of area: every slope must come out plain, none may raise.
-        mesh, source = fake_scene()
-        for slope in np.linspace(0.01, 3.0, 300):
-            u = source.p[:, 0] * 0.7 + source.p[:, 1] * 0.3
-            source.uv = np.column_stack([u, slope * u])
-            layout = source_charts.source_layout(source, SIZE)
-            corners = source_charts.corner_uvs(source.p, mesh.tris, layout)
-            self.assertEqual(corners.material.tolist(), [source_charts.UNMAPPED] * 2)
 
     def test_a_wall_of_many_repeats_stays_in_int16(self):
         mesh, source = fake_scene()

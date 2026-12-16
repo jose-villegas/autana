@@ -3,8 +3,8 @@
 A chart is one material and one UV per vertex of its cluster. A triangle takes the piece of the source's UV layout
 nearest its centre, and each corner the UV of that piece's surface nearest it, or of the triangle's own source plane
 where a UV seam lies between. Triangles whose shared corners agree share a chart; at a UV seam, a repeat's jump or
-another material they need the cluster's next one. Those left over, and those the texture would stretch over past
-STRETCH_LIMIT, draw plain. Reading attributes back off the source after simplification is Cignoni et al. 1998's. The
+another material they need the cluster's next one. Those left over, and those whose texels lie past ERROR_LIMIT from
+the source's, draw plain. Reading attributes back off the source after simplification is Cignoni et al. 1998's. The
 LUVS entry they go in belongs to uv_transfer.py."""
 from typing import NamedTuple
 
@@ -15,8 +15,11 @@ from r3d.texture import texture_asset
 from r3d.texture.uv_transfer import (CHARTS, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs, drawn_tint,
                                      matched, name_for_mesh, pack_luvs, texel_uvs, texture_name)
 
-# How many times farther or shorter a step over a baked triangle may go on the source, by its UVs, than on the triangle.
-STRETCH_LIMIT = 2.0
+# Texels a triangle's drawn UVs may lie from its source's, the median over SAMPLES.
+ERROR_LIMIT = 4.0
+# Barycentric points inside a triangle, over its corners, its edges and its middle.
+SAMPLES = np.array([[4, 1, 1], [1, 4, 1], [1, 1, 4], [5, 5, 2], [2, 5, 5], [5, 2, 5], [4, 4, 4]], dtype=np.float64)
+SAMPLES /= SAMPLES.sum(axis=1, keepdims=True)
 # A corner_uvs() triangle that draws plain.
 UNMAPPED = -1
 # Stored units (1/16 texel) two pieces' UVs at one vertex may differ by and still share a chart: one texel.
@@ -60,23 +63,20 @@ def source_layout(source, size):
     return SourceLayout(triangle_search(corners[spans]), texels[spans], piece[spans], material[spans], size)
 
 
-# The least sine squared between two directions that still span an area, in float64.
+# The least sine squared between two edges that still span an area, in float64.
 SLIVER = 1e-12
-
-
-def _inverse(gram):
-    """The inverses of (n, 2, 2) products of two directions with themselves; NaN where they span no area."""
-    a, b, c = gram[:, 0, 0], gram[:, 0, 1], gram[:, 1, 1]
-    det = a * c - b * b
-    det = np.where(det > SLIVER * a * c, det, np.nan)
-    return np.stack([np.stack([c, -b], axis=1), np.stack([-b, a], axis=1)], axis=1) / det[:, None, None]
 
 
 def _gradients(corners, uv):
     """Each triangle's texels per unit along space's axes, (n, 2, 3); NaN for one without area."""
     edges = np.stack([corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]], axis=1)
     steps = np.stack([uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]], axis=1)
-    return np.einsum("nic,nij,njk->nck", steps, _inverse(np.einsum("nik,njk->nij", edges, edges)), edges)
+    gram = np.einsum("nik,njk->nij", edges, edges)
+    a, b, c = gram[:, 0, 0], gram[:, 0, 1], gram[:, 1, 1]
+    det = a * c - b * b
+    det = np.where(det > SLIVER * a * c, det, np.nan)
+    inverse = np.stack([np.stack([c, -b], axis=1), np.stack([-b, a], axis=1)], axis=1) / det[:, None, None]
+    return np.einsum("nic,nij,njk->nck", steps, inverse, edges)
 
 
 def _plane_uvs(points, corners, uv):
@@ -84,21 +84,16 @@ def _plane_uvs(points, corners, uv):
     return uv[:, 0] + np.einsum("nck,nk->nc", _gradients(corners, uv), points - corners[:, 0])
 
 
-def _stretch(corners, uv, source_corners, source_uv):
-    """How far each triangle's texture stretches or squeezes against the source's, 1 not at all; NaN without area on
-    either side."""
-    source = _gradients(source_corners, source_uv)
-    back = _inverse(np.einsum("nck,ndk->ncd", source, source))
-    # A step on the baked triangle, through its UVs, is this step on the source.
-    moved = np.einsum("nck,ncd,ndl->nkl", source, back, _gradients(corners, uv))
-    good = np.isfinite(moved).all(axis=(1, 2))
-    out = np.full(len(corners), np.nan)
-    longest, shortest = np.linalg.svd(moved[good], compute_uv=False)[:, :2].T
-    out[good] = np.maximum(longest, 1.0 / np.maximum(shortest, np.finfo(np.float64).tiny))
-    return out
+def _texels_off(corners, uv, layout):
+    """Each triangle's median distance in texels, over SAMPLES, from its UVs to those of the source surface nearest."""
+    at = np.einsum("sk,nkc->nsc", SAMPLES, corners)
+    under = nearest_triangles(at.reshape(-1, 3), layout.search)[0]
+    wanted = _plane_uvs(at.reshape(-1, 3), layout.search.corners[under], layout.texels[under]).reshape(*at.shape[:2], 2)
+    off = np.einsum("sk,nkd->nsd", SAMPLES, uv) - wanted
+    return np.median(np.linalg.norm(off - np.rint(off / layout.size) * layout.size, axis=2), axis=1)
 
 
-def corner_uvs(points, tris, layout, limit=STRETCH_LIMIT):
+def corner_uvs(points, tris, layout, limit=ERROR_LIMIT):
     """The CornerUvs of the triangles `tris` over `points`, in the source's frame."""
     corners = points[tris]
     near = nearest_triangles(corners.mean(axis=1), layout.search)[0]
@@ -122,7 +117,7 @@ def corner_uvs(points, tris, layout, limit=STRETCH_LIMIT):
     straight, across = (np.linalg.norm((each - beside).mean(axis=1), axis=1) for each in (uv, moved))
     crossed = (across < straight)[:, None] & (moved != uv).any(axis=2)
     uv = np.where(crossed[:, :, None], beside, uv)
-    return CornerUvs(uv, np.where(_stretch(corners, uv, under, texels) <= limit, layout.material[near], UNMAPPED))
+    return CornerUvs(uv, np.where(_texels_off(corners, uv, layout) <= limit, layout.material[near], UNMAPPED))
 
 
 class _Chart:
@@ -180,7 +175,7 @@ def cluster_charts(tris, uv, material, area, vertices, side):
     return codes, charts
 
 
-def source_luvs(mesh, layout, material_ids, limit=STRETCH_LIMIT):
+def source_luvs(mesh, layout, material_ids, limit=ERROR_LIMIT):
     """The Luvs of `mesh` (lit_mesh.read_lit_mesh's) over its source's `layout`, in the bake's frame, for source
     materials `material_ids`."""
     if len(material_ids) > MATERIALS_MAX:
