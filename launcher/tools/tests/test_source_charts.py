@@ -18,8 +18,8 @@ SCALE = 1000
 SIDES, SOURCE_SIDES = 8, 64
 # Texels a drawn corner may lie from the source's: a source facet's plane carried across a coarse side.
 NEAR_TEXELS = 1.0
-# Texels a stored UV's rounding may move one read off the source's own corner.
-STORED_TEXELS = 1.0 / (1 << luvs.UV_SHIFT)
+# Texels a UV read off the source's own corner may lie from it.
+EXACT_TEXELS = 1e-6
 
 
 def textured(p, tri_v, uv, tri_t, tri_m=None, names=("Cloth",)):
@@ -100,11 +100,11 @@ class SourceChartsTests(unittest.TestCase):
                 mesh = baked(p, tris)
                 charts = self.luvs_of(mesh, source)
                 self.assertTrue((charts.codes != luvs.PLAIN).all())
-                drawn, expected = drawn_uv(charts, mesh), luvs.texel_uvs(textured(p, tris, uv, tri_t), SIZE)
-                assert_whole_sides_agree(self, drawn, expected)
+                expected = luvs.texel_uvs(textured(p, tris, uv, tri_t), SIZE)
+                assert_whole_sides_agree(self, drawn_uv(charts, mesh), expected)
                 # Only the corner across the seam is carried there on a plane; the rest are read off the surface.
-                off = drawn - expected
-                carried = np.abs(off - np.rint(off / SIZE) * SIZE).max(axis=2) > STORED_TEXELS
+                off = source_charts.corner_uvs(p, tris, source_charts.source_layout(source, SIZE)).uv - expected
+                carried = np.abs(off - np.rint(off / SIZE) * SIZE).max(axis=2) > EXACT_TEXELS
                 self.assertLessEqual(int(carried.sum(axis=1).max()), 1)
 
     def test_touching_pieces_keep_their_own_uvs_at_the_edge_they_share(self):
