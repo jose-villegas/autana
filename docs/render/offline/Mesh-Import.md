@@ -63,8 +63,10 @@ The empty exclude clears the clone's default exclusion for this pull.
 
 A model too large to commit or to trace is first reduced to an OBJ by
 [`source/reduce_source.py`](../../../launcher/tools/r3d/source/reduce_source.py),
-which keeps its objects and textures; the import's `simplify` then starts
-from that OBJ.
+which keeps its objects, their copies and textures; the import's `simplify` then
+starts from that OBJ. With `--gate SCENE`,
+[`source/source_gate.py`](../../../launcher/tools/r3d/source/source_gate.py) compares
+it with the original from the scene's probe views, and what went missing is reduced less.
 
 #### output
 

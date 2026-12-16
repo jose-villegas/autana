@@ -17,6 +17,8 @@ except ImportError:
 
 GRID = 10  # quads per side of the flat object
 CARD = 1.0  # the small object's side, in model units
+SLATS, SLAT_STEPS = 6, 8  # a blind: open tubes one unit thick and four deep, five apart
+SLAT_SECTION = ((0, 0), (1, 0), (1, 4), (0, 4))
 
 
 def write_source(directory):
@@ -112,9 +114,34 @@ class ReduceSourceTest(unittest.TestCase):
         self.assertTrue(all((np.abs(source - p).max(axis=1) < 1e-3).any() for p in reduced))
         self.assertEqual(after, sum(len(t) for t in groups(root / "out" / "m.obj").values()))
 
-    def test_a_coarser_error_for_a_material_prunes_its_small_pieces_alone(self):
+    def test_an_error_larger_than_a_piece_keeps_the_piece(self):
         root, _ = self.reduce(0.01, ["leaf=" + str(4 * CARD)])
-        self.assertEqual(set(groups(root / "out" / "m.obj")), {"sheet"})
+        self.assertEqual(groups(root / "out" / "m.obj")["card"], ["leaf", "leaf"])
+
+    def test_thin_slats_thinner_than_the_error_stay_apart_and_keep_their_size(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = pathlib.Path(directory.name)
+        lines = ["mtllib m.mtl", "vt 0 0"]
+        for slat in range(SLATS):
+            for x in range(SLAT_STEPS + 1):
+                lines += [f"v {10 * x} {5 * slat + y} {z}" for y, z in SLAT_SECTION]
+        lines += ["o blind", "usemtl a"]
+        for slat in range(SLATS):
+            for x in range(SLAT_STEPS):
+                for k in range(4):
+                    ring = 4 * (slat * (SLAT_STEPS + 1) + x)
+                    a, b = ring + k + 1, ring + (k + 1) % 4 + 1
+                    lines += [f"f {a}/1 {b}/1 {b + 4}/1", f"f {a}/1 {b + 4}/1 {a + 4}/1"]
+        (root / "m.obj").write_text("\n".join(lines) + "\n")
+        (root / "m.mtl").write_text("newmtl a\nKd 1 1 1\n")
+        before, after = reduce_source.reduce(root, "m", root / "out", 5.0)
+        corners = object_positions(root / "out" / "m.obj")["blind"]
+        self.assertLess(after, before)
+        for slat in range(SLATS):
+            own = corners[np.abs(corners[:, 1] - 5 * slat) < 2]
+            self.assertTrue(len(own), f"slat {slat} is gone")
+            np.testing.assert_allclose(np.ptp(own, axis=0)[[0, 2]], [10 * SLAT_STEPS, 4], atol=0.5)
 
     def test_parts_that_repeat_across_differing_objects_reduce_once_and_stay_copies(self):
         directory = tempfile.TemporaryDirectory()
