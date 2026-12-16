@@ -185,14 +185,16 @@ def place(query, normals, lo, hi, spacing, near, seed, walls=None, ground=False,
 
 
 def ground_spacing(query, normals, lo, hi, spacing, near, seed, walls):
-    """`spacing`, tightened until the cells over ground hold as many probes as all cells hold at `spacing`: what is
-    refused outside the scene is spent inside it. The probes stay under PROBE_COUNT_MAX; the cells may pass it."""
+    """`spacing`, tightened until the cells over ground hold about as many probes as all cells hold at `spacing`: what
+    is refused outside the scene is spent inside it. PROBE_COUNT_MAX bounds those probes, not the cells."""
     wanted = np.count_nonzero(place(query, normals, lo, hi, spacing, near, seed)[1] == "kept")
+    tried = []
     while True:
         state = place(query, normals, lo, hi, spacing, near, seed, walls, ground=True, behind=False)[1]
         kept = np.count_nonzero(state == "kept")
+        tried.append((abs(kept - wanted), -spacing))
         if kept >= wanted or not kept:
-            return spacing
+            return -min(tried)[1]
         spacing *= min((kept / wanted) ** (1 / 3), SPACING_STEP)
 
 

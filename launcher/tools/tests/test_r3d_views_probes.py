@@ -186,8 +186,7 @@ class ProbeInsideTests(unittest.TestCase):
         self.assertEqual(full["spacing"], 1.0, "a floor under every cell still tightened the spacing")
         self.assertEqual(full["outside"], 0)
         self.assertLess(half["spacing"], 1.0)
-        self.assertGreaterEqual(kept["half"], kept["full"])
-        self.assertLess(kept["half"], 1.5 * kept["full"], "the spacing tightened past what the count needs")
+        self.assertLess(abs(kept["half"] - kept["full"]), 0.2 * kept["full"], kept)
 
     def test_a_source_without_ground_keeps_the_probes_around_it(self):
         record = self.training(0.01).record["train"]
