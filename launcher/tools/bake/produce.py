@@ -16,6 +16,7 @@ deleted.
 """
 
 import copy
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -244,11 +245,19 @@ class PoseStore:
     """Traced poses in this cache's reference-poses/, one keyed_folder per pose: a digest of the pose as
     reference_set.poses_text writes it (its size, lens and pose line), `key` (bake.py's "reference_pose" stage key:
     everything else its render reads) and trace_machine(). reference_render.render_sets traces only the poses it
-    lacks."""
+    lacks. With `trace_key` (the "traced_pose" key, which leaves out the card choice) `traced` finds a pose by the
+    hidden faces its rays cross instead, so a new card choice traces only the poses that see it."""
 
-    def __init__(self, cache, key):
+    def __init__(self, cache, key, trace_key=None):
         self.root = pathlib.Path(cache) / REFERENCE_POSES
-        self.key = keys.digest([key, *trace_machine()])
+        machine = trace_machine()
+        self.key = keys.digest([key, *machine])
+        self.trace_key = trace_key and keys.digest([trace_key, *machine])
+
+    def traced(self, width, height, lens, pose, crossed):
+        faces = hashlib.sha256(crossed.astype("<i8").tobytes()).hexdigest()
+        return self.root / keys.digest(["traced pose", self.trace_key, width, height, repr(lens),
+                                        [repr(float(value)) for value in pose], faces])
 
     def folder(self, width, height, lens, near, pose):
         from r3d.reference_set import poses_text
@@ -256,7 +265,7 @@ class PoseStore:
         return self.root / keys.digest(["reference pose", self.key, poses_text(width, height, lens, near, [pose])])
 
 
-def reference_set(key, job, scene, cache, fresh=None, pose_key=None):
+def reference_set(key, job, scene, cache, fresh=None, pose_key=None, trace_key=None):
     """The reference set of `job`'s fit under its reference `key` in this cache, prepared there when it has none; or,
     given `fresh`, a run's own folder, in that one, so a run made again never replaces a set another may be
     reading. Given `pose_key` and no `fresh`, its poses come from this cache's PoseStore; without one (a doc stage's
@@ -268,7 +277,7 @@ def reference_set(key, job, scene, cache, fresh=None, pose_key=None):
 
     folder = pathlib.Path(fresh) / key if fresh else reference_folder(cache, key)
     reused = (folder / DONE).is_file()
-    store = PoseStore(cache, pose_key) if pose_key and not fresh else None
+    store = PoseStore(cache, pose_key, trace_key) if pose_key and not fresh else None
 
     keyed_folder(folder, lambda partial: prepare_references(reference_inputs(job, scene), partial, store, progressed))
     read_references(folder)
@@ -291,7 +300,8 @@ def held_out_set(job, scene, cache, tools=None, poses=None, camera_flight=None):
         raise keys.SettingsError("held-out scoring requires a fitted renderer and a camera path")
     folder = reference_folder(cache, keys.held_out_key(job, scene, tools, poses, camera_flight=camera_flight))
     inputs = reference_inputs(job, scene)
-    store = PoseStore(cache, keys.stage_keys(job, scene, tools)["reference_pose"])
+    stages = keys.stage_keys(job, scene, tools)
+    store = PoseStore(cache, stages["reference_pose"], stages["traced_pose"])
 
     def render(partial):
         poses, reference = (partial / name for name in HELD_OUT)
@@ -322,7 +332,8 @@ def produce_reference(bake, cache, fresh_references):
     from r3d.reference_set import pack_references, reference_inputs
 
     require_reference_variant(bake.output)
-    folder = reference_set(bake.key, bake.job, bake.scene, cache, fresh_references, bake.stages.get("reference_pose"))
+    folder = reference_set(bake.key, bake.job, bake.scene, cache, fresh_references, bake.stages.get("reference_pose"),
+                           bake.stages.get("traced_pose"))
     with tempfile.TemporaryDirectory() as work:
         target = pathlib.Path(work) / bake.output
         target.write_bytes(pack_references(folder, reference_inputs(bake.job, bake.scene).sets()))

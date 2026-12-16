@@ -4,8 +4,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from r3d import log
 from r3d.geometry import closest_point_on_triangles, face_normals, triangle_search, triangles_near
+from r3d.lit_mesh import POSITION_SCALE
+from r3d.mesh_source import with_triangles
 from r3d.objects.contact import PAIR_BATCH
+from r3d.repair import seal_tolerance
+from r3d.worker_pool import NULL_RECORDER
 
 # Faces closer to parallel than this cosine (2.6 degrees) are one surface to the depth test, which tells layers apart
 # only along their normal.
@@ -85,3 +90,21 @@ def stacked_copies(p, tris, objects, tolerance, *, materials=None):
             kept[obj] = False
             kept_by[int(obj)] = int(objects[by[mine][live][0]])
     return StackedCopies(~kept[objects], kept_by)
+
+
+def unique_source(src, settings, recorder=NULL_RECORDER):
+    """Use one surface for all claims, including camera matches reconstructed from a bundle."""
+    if getattr(src, "tri_o", None) is None:
+        return src, np.empty(0, dtype=int)
+    scale = getattr(settings, "position_scale", None) or POSITION_SCALE
+    with recorder.step("stacked copies", len(src.tri_v)) as step:
+        copies = stacked_copies(src.p, src.tri_v, src.tri_o, seal_tolerance(scale),
+                                materials=getattr(src, 'tri_m', None))
+        for obj, covering in copies.kept_by.items():
+            log(f"stacked copies: {src.object_names[obj]} lies on {src.object_names[covering]}")
+        if copies.drop.any():
+            keep = ~copies.drop
+            uv = None if src.tri_t is None else src.tri_t[keep]
+            src = with_triangles(src, src.tri_v[keep], uv, src.tri_m[keep], tri_o=src.tri_o[keep])
+        step["triangles_out"] = len(src.tri_v)
+    return src, np.asarray(sorted(copies.kept_by), dtype=int)

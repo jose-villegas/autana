@@ -601,6 +601,30 @@ class StageTests(unittest.TestCase):
         self.assertTrue({"reference_source", "lit_source", "reference_variant", "REFERENCE_NORMALS", "write_pose"}
                         <= reached, reached)
 
+    def test_a_card_price_keeps_the_traced_poses_and_a_source_change_does_not(self):
+        units, _ = bake.stage_units("traced_pose")
+        reached = {name for unit in units for name in unit.names}
+        self.assertTrue({"load_source", "unique_source", "traceable", "crossed_faces", "write_pose"} <= reached)
+        choice = {"select_source", "price_cards", "card_wins", "sweep_rate", "compare_group", "score_groups",
+                  "price_strips", "find_units"}
+        self.assertFalse(choice & reached, "the choice of cards keys no traced pose")
+        chosen, _ = bake.stage_units("reference_pose")
+        self.assertLessEqual(choice, {name for unit in chosen for name in unit.names})
+
+        job, scene = fitted_job()
+        before = bake.stage_keys(job, scene, TOOL_KEYS)
+        cheaper = copy.deepcopy(job)
+        cheaper.renderer.variant.triangles += 1
+        cheaper.settings.cards = types.SimpleNamespace(never=("leaf",))
+        after = bake.stage_keys(cheaper, scene, TOOL_KEYS)
+        self.assertNotEqual(after["reference_pose"], before["reference_pose"])
+        self.assertEqual(after["traced_pose"], before["traced_pose"])
+        resampled = copy.deepcopy(job)
+        resampled.renderer.fit.samples += 1
+        self.assertNotEqual(bake.stage_keys(resampled, scene, TOOL_KEYS)["traced_pose"], before["traced_pose"])
+        with mock.patch.object(bake, "source_digest", return_value="another source"):
+            self.assertNotEqual(bake.stage_keys(job, scene, TOOL_KEYS)["traced_pose"], before["traced_pose"])
+
     def test_modules_reached_through_sys_path_are_in_the_stages_that_import_them(self):
         for stage in ("mesh", "reference", "fit"):
             self.assertIn("device/gfx_color.py", self.names(stage), stage)

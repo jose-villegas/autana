@@ -146,6 +146,11 @@ STAGES = {
     # One traced pose of a reference set (produce.PoseStore): the source it is traced from and its trace and files.
     "reference_pose": ("r3d/reference_render.py:reference_source", "r3d/reference_render.py:REFERENCE_NORMALS",
                        "r3d/reference_render.py:write_pose", CARD_ALLOCATION, *CARD_PROBES),
+    # The same without the card choice, whose effect on one pose is the hidden faces its rays cross.
+    "traced_pose": ("r3d/reference_render.py:loaded", "r3d/reference_render.py:traceable",
+                    "r3d/reference_render.py:reference_variant",
+                    "r3d/reference_render.py:crossed_faces", "r3d/reference_render.py:REFERENCE_NORMALS",
+                    "r3d/reference_render.py:write_pose"),
     "fit": ("r3d/fit/stage.py:fit", "r3d/reference_set.py:unpack_references"),
     "levels": ("r3d/lod/levels_stage.py:levels",),
     "colours": ("r3d/colours/colours_stage.py:colours", "r3d/reference_set.py:unpack_references"),
@@ -737,6 +742,18 @@ def pose_recipe(recipe):
     return {name: value for name, value in recipe.items() if name != "probes"}
 
 
+# What decides which faces the cards hide, and nothing else a traced pose reads.
+CARD_CHOICE = ("triangle_budget", "triangle_ceiling", "visibility", "probes")
+CARD_CHOICE_SETTINGS = ("cards", "simplify")
+
+
+def traced_recipe(recipe):
+    """What one traced pose reads besides its own pose text and the hidden faces its rays cross."""
+    kept = {name: value for name, value in recipe.items() if name not in CARD_CHOICE}
+    kept["settings"] = {name: value for name, value in recipe["settings"].items() if name not in CARD_CHOICE_SETTINGS}
+    return kept
+
+
 def stage_keys(job, scene, tools, starts=None):
     """A mesh key or the start, reference, fit and levels keys of a fitted renderer. `starts` maps
     dependency keys to locked byte digests; each later key waits while its inputs' bytes are unknown.
@@ -751,6 +768,7 @@ def stage_keys(job, scene, tools, starts=None):
         reference = digest(["reference", recipe, tools["reference"]])
         traced = pose_recipe(recipe)
         reference_pose = digest(["reference pose", traced, tools["reference_pose"]])
+        traced_pose = digest(["traced pose", traced_recipe(recipe), tools["traced_pose"]])
         start_sha256 = None if starts is None or start is None else starts.get(start)
         reference_sha256 = None if starts is None else starts.get(reference)
         fit_settings = fit_recipe(job.renderer.fit)
@@ -765,6 +783,7 @@ def stage_keys(job, scene, tools, starts=None):
         levels = None if fit_sha256 is None else digest(
             ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), camera, tools["levels"]])
         keys = {"start": start, "start_sha256": start_sha256, "reference": reference, "reference_pose": reference_pose,
+                "traced_pose": traced_pose,
                 "reference_sha256": reference_sha256, "fit": fit, "fit_sha256": fit_sha256, "levels": levels}
     return keys
 
@@ -907,7 +926,8 @@ def bakes_in(packs, jobs, starts=None):
                     output=f"{entry}{REFERENCE_MARKER}{REFERENCE_SUFFIX}", source=asker, holder=holder,
                     kind="reference", key=keys["reference"], suffix=REFERENCE_SUFFIX,
                     tree=source.with_name(f"{entry}{REFERENCE_MARKER}{REFERENCE_SUFFIX}"), job=job, scene=scene,
-                    stages={"reference": keys["reference"], "reference_pose": keys["reference_pose"]},
+                    stages={"reference": keys["reference"], "reference_pose": keys["reference_pose"],
+                            "traced_pose": keys["traced_pose"]},
                     packed=False))
                 fitted = Bake(output=f"{entry}{FIT_MARKER}{suffix}", source=asker, holder=holder, kind="fit",
                               key=keys["fit"], suffix=suffix, tree=source.with_name(f"{entry}{FIT_MARKER}{suffix}"),

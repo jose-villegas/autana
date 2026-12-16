@@ -22,7 +22,7 @@ from r3d.mesh_source import with_triangles
 from r3d.objects import stand_ins
 from r3d.objects.allocate import BudgetError
 from r3d.objects.carve import free_repeats
-from r3d.objects.stacked_copies import stacked_copies
+from r3d.objects.stacked_copies import stacked_copies, unique_source
 from r3d.poses import focal_px
 from r3d.ray_query import RayQuery
 from r3d.reference_set import probe_face, probe_views
@@ -358,24 +358,6 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
                            points=points, shown=shown, visible_rows=visible_rows, bars=bars,
                            aggregates=aggregates)
-
-
-def unique_source(src, settings, recorder=NULL_RECORDER):
-    """Use one surface for all claims, including camera matches reconstructed from a bundle."""
-    if getattr(src, "tri_o", None) is None:
-        return src, np.empty(0, dtype=int)
-    scale = getattr(settings, "position_scale", None) or POSITION_SCALE
-    with recorder.step("stacked copies", len(src.tri_v)) as step:
-        copies = stacked_copies(src.p, src.tri_v, src.tri_o, seal_tolerance(scale),
-                                materials=getattr(src, 'tri_m', None))
-        for obj, covering in copies.kept_by.items():
-            log(f"stacked copies: {src.object_names[obj]} lies on {src.object_names[covering]}")
-        if copies.drop.any():
-            keep = ~copies.drop
-            uv = None if src.tri_t is None else src.tri_t[keep]
-            src = with_triangles(src, src.tri_v[keep], uv, src.tri_m[keep], tri_o=src.tri_o[keep])
-        step["triangles_out"] = len(src.tri_v)
-    return src, np.asarray(sorted(copies.kept_by), dtype=int)
 
 
 def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_names=None):

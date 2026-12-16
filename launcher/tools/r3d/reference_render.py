@@ -20,6 +20,7 @@ import os
 import pathlib
 import shutil
 import sys
+from functools import partial
 from typing import NamedTuple
 
 import numpy as np
@@ -35,6 +36,7 @@ from r3d.light import (AlphaTest, coincident_faces, device_light, device_occlusi
                        to_srgb8,
                        turned_frame)
 from r3d.mesh_source import load_source, path_light_for, camera_filter
+from r3d.objects.stacked_copies import unique_source
 from r3d.poses import camera_rays, read_poses
 from r3d.ray_query import RayQuery, chunks, joined, rows, vectors
 
@@ -164,6 +166,29 @@ def primary_hits(source, job, pose, width, height, lens, samples):
     return origin, direction, found.where, found.rays, found.faces, found.normal, found.bary, found.double
 
 
+def crossed_faces(source, job, pose, width, height, lens, samples):
+    """The hidden faces the pose's camera rays pass on their way to what they draw, ascending. Hiding these alone
+    draws the same hits, so with the source they settle the pose's picture, whatever else is hidden."""
+    hidden = source.camera_hidden
+    crossed = np.zeros(len(hidden), bool)
+    origin, direction = camera_rays(width, height, lens, pose[:3], pose[3:], samples)
+    double_materials = [source.names.index(name) for name in job.settings.double_sided]
+    try:
+        while len(origin):
+            source.camera_hidden = crossed
+            found = drawn_hit_rows(source, double_materials, origin, direction)
+            # A ray meets a face and its reversed twin as one: either may be the side that hides.
+            sides = np.column_stack([found.faces, source.twin[found.faces]])
+            new = (sides >= 0) & hidden[sides] & ~crossed[sides]
+            crossed = crossed.copy()
+            crossed[sides[new]] = True
+            rays = found.rays[new.any(axis=1)]
+            origin, direction = origin[rays], direction[rays]
+    finally:
+        source.camera_hidden = hidden
+    return np.flatnonzero(crossed)
+
+
 def trace(source, job, scene, pose, width, height, lens, samples, denoise=False):
     """(linear RGB, share of each pixel's subpixels that hit the mesh, the
     world-space shading normal per pixel turned toward the eye, averaged over
@@ -261,25 +286,39 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, varian
     bounce light onto the surfaces behind them."""
     settings = job.settings
     selecting_cards = hide_cards and hidden_cards is None and settings.cards is not None
-    source = load_source(settings, np.float64 if lit or selecting_cards else np.float32)
     renderer_variant = getattr(getattr(job, 'renderer', None), 'variant', None)
     budget = getattr(renderer_variant, 'triangles', None)
-    from r3d.source.selection import select_source, unique_source
+    from r3d.source.selection import select_source
 
     rules = {}
-    if selecting_cards and settings.simplify and budget is not None:
+    planned = selecting_cards and settings.simplify and budget is not None
+
+    def selected(source):
         from r3d.obj import alpha_tested
 
+        nonlocal hidden_cards
         plan = select_source(job, scene, source, alpha_tested(source.textures), carve=True)
         hidden_cards = [shape['rule']['match'] for _, shape, _ in plan.accepted]
-        source = plan.source
-        del plan
-    else:
-        source, _ = unique_source(source, settings)
-        if selecting_cards and settings.meshes:
-            _, _, rules = card_emit.card_rules(source, settings, carve=True)
+        return plan.source
+
+    source = loaded(settings, np.float64 if lit or selecting_cards else np.float32, selected if planned else None)
+    if selecting_cards and not planned and settings.meshes:
+        _, _, rules = card_emit.card_rules(source, settings, carve=True)
     source.camera_hidden = (camera_hidden(source, settings, scene, hidden_cards, rules=rules, budget=budget)
                             if hide_cards else np.zeros(len(source.tri_v), bool))
+    return traceable(source, job, scene, lit, variant)
+
+
+def loaded(settings, dtype, selected=None):
+    """The import's source with each surface once. `selected` drops the repeats itself, before it chooses cards."""
+    source = load_source(settings, dtype)
+    return unique_source(source, settings)[0] if selected is None else selected(source)
+
+
+def traceable(source, job, scene, lit=True, variant=None):
+    """`source` with what its rays and shading read: the alpha test, normals, twins and, when lit, its ray query and
+    bounced light."""
+    settings = job.settings
     source.alpha_test = AlphaTest(source, settings.alpha_keep) if settings.alpha_keep is not None else None
     source.corner_normals = corner_normals(source.p, source.tri_v)
     source.twin = coincident_faces(source.p, source.tri_v)[0]
@@ -334,6 +373,7 @@ def render_sets(inputs, sets, store=None, progress=None, *, hidden_cards=None):
     `reference_source`. Given a pose `store` (bake/produce.PoseStore), each pose
     is traced once per store folder: a pose the store holds is taken from it, the others are traced and put in it as
     each finishes, so a run cut short keeps the poses it traced, and each set folder is assembled from the store.
+    Another card choice looks each pose up again by the hidden faces its own rays cross (crossed_faces).
     The poses are traced in this process (trace_here). progress() runs once per traced pose, store or not: a caller
     under a stage guard passes its progress call."""
     if store is not None:
@@ -351,16 +391,37 @@ def render_sets(inputs, sets, store=None, progress=None, *, hidden_cards=None):
             target.mkdir(exist_ok=True)
         plans.append((out, target, folders, missing, [poses[index] for index in missing], (width, height, lens)))
 
+    shared = {}
+
+    def share(source, job, plan):
+        """Takes from the store each missing pose of `plan` that another card choice traced with the same faces
+        crossed; returns the plan of the rest."""
+        out, target, folders, missing, poses, size = plan
+        left = []
+        for index, pose in zip(missing, poses):
+            held = store.traced(*size, pose, crossed_faces(source, job, pose, *size, inputs.samples))
+            if (held / DONE).is_file():
+                read_references(held)
+                keyed_folder(folders[index], partial(copy_pose, held))
+            else:
+                shared[folders[index]] = held
+                left.append((index, pose))
+        print(f"worker reference_poses out={out} shared={len(missing) - len(left)} of {len(missing)}", flush=True)
+        return out, target, folders, [index for index, _ in left], [pose for _, pose in left], size
+
     def traced(plan, index):
         """Puts the `index`th traced pose of `plan` in the store, then tells progress."""
         _out, target, folders, missing, _poses, _size = plan
         if store is not None:
-            keyed_folder(folders[missing[index]], lambda folder: [
+            folder = keyed_folder(folders[missing[index]], lambda folder: [
                 os.replace(target / f"{index:04d}{suffix}", folder / f"{POSE_NAME}{suffix}") for suffix in POSE_SUFFIXES])
+            if folder in shared:
+                keyed_folder(shared[folder], partial(copy_pose, folder))
         if progress is not None:
             progress()
 
-    trace_here(inputs, plans, traced, hidden_cards=hidden_cards)
+    trace_here(inputs, plans, traced, hidden_cards=hidden_cards,
+               share=share if store is not None and store.trace_key else None)
     if store is None:
         return
     for out, target, folders, _missing, _poses, _size in plans:
@@ -377,7 +438,13 @@ def reference_source(job, scene, *, hidden_cards=None):
     return lit_source(job, scene, hide_cards=True, hidden_cards=hidden_cards, variant=reference_variant())
 
 
-def trace_here(inputs, plans, traced, *, hidden_cards=None):
+def copy_pose(source, folder):
+    """Link a stored pose's files into the store folder `folder`."""
+    for suffix in POSE_SUFFIXES:
+        link_or_copy(source / f"{POSE_NAME}{suffix}", folder / f"{POSE_NAME}{suffix}")
+
+
+def trace_here(inputs, plans, traced, *, hidden_cards=None, share=None):
     """The poses of `plans` traced in this process, the source loaded and its bounced light built once for all of
     them only when one is missing; traced(plan, index) as each pose's files are written. The bounced-light tracer,
     which holds the source's textures a second time, is dropped before it returns, for the fit that follows in the
@@ -391,6 +458,10 @@ def trace_here(inputs, plans, traced, *, hidden_cards=None):
                 continue
             if source is None:
                 source = reference_source(job, scene, hidden_cards=hidden_cards)
+            if share is not None:
+                plan = out, target, folders, _missing, poses, _size = share(source, job, plan)
+                if not poses:
+                    continue
             peak = render_poses(source, job, scene, poses, width, height, lens, inputs.samples, target,
                                 normals=REFERENCE_NORMALS, done=lambda index, plan=plan: traced(plan, index),
                                 denoise=inputs.denoise)
