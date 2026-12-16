@@ -16,8 +16,11 @@ typedef struct {
 } scene_baked_t;
 
 /* An open street with a far plane, walked and flown over on a loop. */
-#define BISTRO_SCENE  "bistro"
-#define BISTRO_CAMERA "camera"
+#define BISTRO_SCENE          "bistro"
+#define BISTRO_CAMERA         "camera"
+/* How far ahead of the eye a finger's orbit turns: short, so a full turn
+ * swings the eye behind a wall almost nowhere along the path. */
+#define BISTRO_ORBIT_AHEAD_CM 200.0F
 
 extern const scene_baked_t baked_sponza;
 extern const scene_baked_t baked_bistro;
