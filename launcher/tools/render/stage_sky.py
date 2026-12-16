@@ -6,9 +6,10 @@
 
 Give one object's bundles in the order its bakes make them (start, fit, levels), and the first count to grow names the
 step that opens the holes. A pixel counts when its ray and its eight neighbours' meet the source and the bundle shows
-nothing there: outlines that only moved stay out. Bundles are drawn at their finest level, one-sided triangles from
-their front only. POSES.txt is a pose file, such as a reference archive's probes.txt. --out writes a picture a view
-with any: the source's surface grey, its sky black, the opened pixels magenta, the bundles side by side.
+nothing there: outlines that only moved stay out. The source is drawn without the triangles its alpha mask drops, a
+bundle at its finest level, and one-sided triangles from their front only. POSES.txt is a pose file, such as a
+reference archive's probes.txt. --out writes a picture for each view with any: the source's surface grey, its sky
+black, the opened pixels magenta, the bundles side by side.
 Needs Mitsuba with its LLVM or CUDA variant.
 """
 import argparse
@@ -22,25 +23,13 @@ from scipy import ndimage
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d.colours.colour_solve import scene_cuts
 from r3d.colours.stored_colours import stored_colours
-from r3d.geometry import face_normals
 from r3d.import_settings import load_scene, scene_mesh_renderer
-from r3d.light import AlphaTest
-from r3d.mesh_source import load_source
-from r3d.poses import camera_rays, read_poses
-from r3d.ray_query import RayQuery
+from r3d.mesh_source import alpha_kept_source, load_source
+from r3d.poses import read_poses
+from render.pinhole_rays import FrontMesh, front_hits, pose_rays
 
 ROUND_VIEW = np.ones((3, 3), dtype=bool)  # a pixel and its eight neighbours
 OPENED, SURFACE = (255, 0, 255), (96, 96, 96)
-
-
-def first_drawn(query, normals, one_sided, origins, directions):
-    """The triangle each ray sees first, through the backs of one-sided ones; -1 for sky."""
-    seen, looking = np.full(len(origins), -1), np.ones(len(origins), dtype=bool)
-    for tri, ray, _ in query.hit_rounds(origins, directions, looking):
-        drawn = ~one_sided[tri] | (np.einsum("ij,ij->i", normals[tri], directions[ray]) < 0)
-        seen[ray[drawn]] = tri[drawn]
-        looking[ray[drawn]] = False
-    return seen
 
 
 def enclosed(seen, size):
@@ -49,27 +38,20 @@ def enclosed(seen, size):
 
 
 def opened(source, stages, views, size):
-    """(source triangles (views, pixels), sky (stages, views, pixels) bool): `source` and each stage are first_drawn's
-    (query, normals, one_sided), `views` (lens, pose) each."""
+    """(source triangles (views, pixels), sky (stages, views, pixels) bool) of the FrontMeshes `source` and `stages`
+    from each (lens, near, pose) of `views`."""
     behind, sky = [], []
-    for lens, pose in views:
-        rays = camera_rays(size, size, lens, pose[:3], pose[3:6], 1)
-        behind.append(first_drawn(*source, *rays))
+    for lens, near, pose in views:
+        rays = pose_rays(size, size, lens, near, pose)
+        behind.append(front_hits(source, pose[:3], *rays)[0])
         inside = enclosed(behind[-1], size)
-        sky.append([inside & (first_drawn(*stage, *rays) < 0) for stage in stages])
+        sky.append([inside & (front_hits(stage, pose[:3], *rays)[0] < 0) for stage in stages])
     return np.array(behind), np.array(sky).transpose(1, 0, 2)
 
 
-def stage_surface(path):
+def stage_mesh(path):
     cut = scene_cuts(stored_colours(path.read_bytes()), {})[0][0]
-    return RayQuery(cut.points, cut.tris), cut.normal, ~cut.double
-
-
-def source_surface(source, settings):
-    keep = settings.alpha_keep
-    query = RayQuery(source.p, source.tri_v, hit_filter=None if keep is None else AlphaTest(source, keep))
-    one_sided = ~np.isin(source.names, sorted(settings.double_sided))[source.tri_m]
-    return query, face_normals(source.p, source.tri_v)[0], one_sided
+    return FrontMesh(cut.points, cut.tris, cut.double)
 
 
 def report(names, behind, sky, owner, owner_names, most):
@@ -107,10 +89,11 @@ def main(argv=None):
     job = scene_mesh_renderer(load_scene(args.scene), args.object)
     if job is None:
         parser.error(f"{args.object} is no mesh renderer of {args.scene}")
-    source = load_source(job.settings, np.float32)
-    _, _, lens, _, poses = read_poses(args.poses)
-    behind, sky = opened(source_surface(source, job.settings), [stage_surface(path) for path in args.bundles],
-                         [(lens, pose) for pose in poses], args.size)
+    source = alpha_kept_source(load_source(job.settings, np.float32), job.settings.alpha_keep)[0]
+    double = np.isin(source.names, sorted(job.settings.double_sided))[source.tri_m]
+    _, _, lens, near, poses = read_poses(args.poses)
+    behind, sky = opened(FrontMesh(source.p, source.tri_v, double), [stage_mesh(path) for path in args.bundles],
+                         [(lens, near, pose) for pose in poses], args.size)
     names = [path.name for path in args.bundles]
     print("\n".join(report(names, behind, sky, np.asarray(source.tri_o), source.object_names, args.objects)))
     if args.out:

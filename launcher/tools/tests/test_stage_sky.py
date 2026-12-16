@@ -8,8 +8,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 try:
     import numpy as np
 
-    from r3d.geometry import face_normals
     from render import stage_sky
+    from render.pinhole_rays import FrontMesh
 except ImportError:
     np = None
 
@@ -18,11 +18,8 @@ from tests.r3d_env import needs_llvm  # noqa: E402
 SIZE = 24
 
 
-def surface(points, tris, one_sided=True):
-    from r3d.ray_query import RayQuery
-
-    points, tris = np.asarray(points, dtype=float), np.asarray(tris)
-    return RayQuery(points, tris, "llvm_ad_rgb"), face_normals(points, tris)[0], np.full(len(tris), one_sided)
+def surface(points, tris, double=False):
+    return FrontMesh(np.asarray(points, dtype=float), np.asarray(tris), np.full(len(tris), double))
 
 
 @needs_llvm
@@ -30,9 +27,9 @@ def surface(points, tris, one_sided=True):
 class StageSkyTests(unittest.TestCase):
     """A wall of two triangles across the whole view, facing a camera at the origin that looks along +x."""
 
-    WALL = [[2.0, -9.0, -9.0], [2.0, 9.0, -9.0], [2.0, 9.0, 9.0], [2.0, -9.0, 9.0]]
+    WALL = [[2.0, -9.0, -9.0], [2.0, 7.0, -9.0], [2.0, 7.0, 8.0], [2.0, -9.0, 8.0]]  # no pixel on its diagonal
     TRIS = [[0, 2, 1], [0, 3, 2]]
-    VIEWS = [(1.0, np.array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0]))]
+    VIEWS = [(1.0, 0.5, np.array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0]))]
 
     def opened(self, *stages):
         return stage_sky.opened(surface(self.WALL, self.TRIS), stages, self.VIEWS, SIZE)
@@ -46,9 +43,18 @@ class StageSkyTests(unittest.TestCase):
     def test_a_wall_moved_past_the_camera_is_sky_unless_it_has_two_sides(self):
         past = np.array(self.WALL) - (4.0, 0.0, 0.0)
         turned = [tri[::-1] for tri in self.TRIS]
-        _, sky = self.opened(surface(past, self.TRIS), surface(self.WALL, turned), surface(self.WALL, turned, False))
+        _, sky = self.opened(surface(past, self.TRIS), surface(self.WALL, turned), surface(self.WALL, turned, True))
         self.assertEqual([bool(stage.all()) for stage in sky], [True, True, False])
         self.assertFalse(sky[2].any())
+
+    def test_a_drawn_wall_shows_through_the_back_of_one_at_the_same_depth(self):
+        both = [tri[::-1] for tri in self.TRIS] + self.TRIS
+        _, sky = self.opened(surface(self.WALL, both))
+        self.assertFalse(sky.any())
+
+    def test_a_wall_nearer_than_the_near_plane_is_sky(self):
+        _, sky = self.opened(surface(np.array(self.WALL) - (1.75, 0.0, 0.0), self.TRIS))
+        self.assertTrue(sky.all())
 
     def test_an_outline_that_moved_by_a_pixel_does_not_count(self):
         seen = np.full((SIZE, SIZE), 0)
