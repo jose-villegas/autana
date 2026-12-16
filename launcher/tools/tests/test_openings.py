@@ -1733,8 +1733,11 @@ class PipelineTests(unittest.TestCase):
         pinned = np.flatnonzero(rim_locks(np.rint(mesh.points * mesh.scale), rim))
         self.assertGreater(len(pinned), 0)
         size = (128, 128)
-        eye = np.array([2., 1.85, 3.2])
         lens, near = .47, .05
+        # Frame the retained rim even when the other openings stay geometry.
+        points = mesh.points[pinned]
+        eye = (points.min(axis=0) + points.max(axis=0)) / 2
+        eye[2] = points[:, 2].max() + np.ptp(points[:, :2], axis=0).max() / lens
         matrix = projection(eye, np.array([0., 0., -1.]), *size, lens, near)
         renderer = Renderer(mesh.tris, mesh.double, mesh.vertex_point, size, "cuda")
         target = mesh.points.copy()
@@ -1860,12 +1863,29 @@ class PipelineTests(unittest.TestCase):
                 expected = choice.Choice(saved, floor, 2, shift, True, 0, 2, texels, "saving")
                 self.assertEqual(result.prices, [expected])
                 grow = saved > np.count_nonzero(np.isin(src.tri_o, [SCREEN, INTERIOR]))
-                if grow:
-                    self.assertGreater(batches.call_count, 1)
+                self.assertEqual(batches.call_count, 1)
                 self.assertEqual(len(result.kept), 1)
                 _, pocket = result.kept[0]
                 self.assertEqual(pocket.box[1], -1.75 if grow else -1.)
                 self.assertTrue((result.owned[src.tri_o == EXTRA] == grow).all())
+
+    @needs_llvm
+    def test_facade_prices_only_endpoints_together(self):
+        import profile_opening_prices as profile
+        from r3d.cards.openings import choice
+
+        stores = 2
+        with (patch.object(profile, "STORES", stores),
+              patch.object(choice, "measure_floors", wraps=choice.measure_floors) as batches,
+              patch.object(choice, "price_offer", wraps=choice.price_offer) as prices):
+            result = profile.facade()(profile.FLOOR_SHARE)
+        self.assertEqual(len(result.kept), stores)
+        self.assertEqual(batches.call_count, 1)
+        for i, pocket in result.kept:
+            offers = [call.args[0] for call in prices.call_args_list if call.args[0][0] == i]
+            rim, grown = offers
+            self.assertEqual(len(grown[2]) - len(rim[2]), profile.PANELS * len(profile.QUAD_TRIANGLES))
+            self.assertIs(pocket, grown[1])
 
     @needs_llvm
     def test_store_growth_split_loss(self):

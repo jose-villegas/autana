@@ -122,6 +122,19 @@ class FloorSavingTest(unittest.TestCase):
         self.assertGreater(np.count_nonzero(carded), 100 * CARD_TRIANGLES)
         self.assertLessEqual(saving, CARD_TRIANGLES)
 
+        # A hole adds an inner outline even though it removes source faces.
+        from r3d.objects.allocate import measure_floors
+
+        centre = positions.mean(axis=0)
+        half_width = np.ptp(positions[:, 0]) / 4
+        inside = np.max(np.abs(positions[triangles].mean(axis=1) - centre), axis=1) < half_width
+        whole, rest = split(positions, triangles, inside)
+        measure_floors([whole, rest], FLOOR_SHARE)
+        saving = floor_saving(whole, rest, FLOOR_SHARE)
+        direct = [piece_count(piece, math.inf, FLOOR_SHARE) for piece in split(positions, triangles, inside)]
+        self.assertLess(saving, 0)
+        self.assertEqual(saving, direct[0] - direct[1])
+
     def test_replacing_all_of_a_piece_frees_its_floor_once_per_copy(self):
         positions, triangles = sphere()
         whole, rest = split(positions, triangles, np.ones(len(triangles), dtype=bool), COPIES)

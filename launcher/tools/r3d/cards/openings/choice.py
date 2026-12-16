@@ -129,7 +129,6 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
             front = np.union1d(front, np.concatenate([curve_rows[i] for i in painted]))
         return replace(pocket, front=front, painted=tuple(painted), shifted=tuple(shifted), crossing=tuple(crossing))
 
-    @cache
     def candidate(index, selected):
         p = detected[index]
         plane = p.hole.plane
@@ -191,6 +190,7 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
             trials.append((shift, replace(q, visible_eyes=np.flatnonzero(seen))))
         return min(trials, key=lambda trial: trial[0], default=(np.inf, p))
 
+    endpoints = {}
     interned = {}
 
     @cache
@@ -207,7 +207,7 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
                                    p=pos, tri_o=owners, colors=None, uv=())
             cards = []
             for key, lip in cuts:
-                q = candidate(*key)[1]
+                q = endpoints[key][1]
                 plane = q.hole.plane
                 wall = replace(plane, tris=np.flatnonzero(np.isin(rows, plane.tris)))
                 cards.append((replace(q, hole=replace(q.hole, plane=wall), lip=np.reshape(lip, (2, 2))), dict(points=[])))
@@ -226,19 +226,11 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
         return interned[identity]
 
     @cache
-    def footprint(key, lip):
-        shift, p = candidate(*key)
+    def offer(key, lip, nearby, previous, scale):
+        shift, p = endpoints[key]
         if place:
             p = replace(p, lip=np.reshape(lip, (2, 2)))
-        saved = np.union1d(p.front, p.tris)
-        nearby = pocket_faces(p, search, protected)[0] if place else saved[:0]
-        rings = frozenset(groups[np.union1d(nearby, p.fragments)])
-        return p, shift, saved, rings, sorted(rings.union(groups[saved]))
-
-    @cache
-    def cut_groups(key, lip, previous):
-        """Depend only on earlier removals and cuts in groups this footprint touches."""
-        p, shift, wanted, nearby, _ = footprint(key, lip)
+        wanted = np.union1d(p.front, p.tris)
         pairs, rings, changes, claimed = [], [], {}, []
         for group, row_bytes, cuts in previous:
             rows = np.frombuffer(row_bytes, dtype=np.intp)
@@ -259,147 +251,104 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
         saved = np.sort(np.concatenate(claimed)) if claimed else wanted[:0]
         interior = np.intersect1d(p.tris, saved)
         p = replace(p, tris=interior, front=np.setdiff1d(saved, interior))
-        return p, saved, shift, pairs, rings, changes
-
-    @cache
-    def offer(key, lip, previous, scale):
-        p, saved, shift, pairs, rings, _ = cut_groups(key, lip, previous)
         cost = len(RIM_TRIANGLES)
         if place:
             size = picture_size(p.loops[0], pitch(key) * scale)
             p = replace(p, picture=tuple(size))
             cost *= len(picture_tiles(size))
-        return key[0], p, saved, cost, shift, pairs, rings
+        return (key[0], p, saved, cost, shift, pairs, rings), changes
 
     @cache
     def pitch(key):
-        return probe_pixels(candidate(*key)[1], eyes, focal_px)[0]
-
-    @cache
-    def gap(left, right):
-        return lip_constraints(candidate(*left)[1], candidate(*right)[1])
+        return probe_pixels(endpoints[key][1], eyes, focal_px)[0]
 
     @cache
     def original(group):
         return pieces[group].astype(np.intp).tobytes(), ()
 
-    def coverage(keys, constraints, slot=None, prefix=None):
-        """Reuse earlier cuts unless the trial shortens or releases a neighbour's lip."""
-        lips = [()] * len(keys)
+    @cache
+    def coverage(keys):
+        """Apply shared cuts in opening order at the joint lip and texture limits."""
+        pockets = [endpoints[key][1] for key in keys]
         sizing = scale = None
         if place:
-            pockets = [candidate(*key)[1] for key in keys]
-            limits = ((pair[end], weights, half) for pair in sorted(constraints)
-                      for end, weights, half in constraints[pair])
+            limits = ((pair[end], weights, half) for pair in combinations(range(len(keys)), 2)
+                      for end, weights, half in lip_constraints(*(pockets[i] for i in pair)))
             pockets = bounded_lips(pockets, limits)
-            lips = [tuple(p.lip.ravel()) for p in pockets]
             sizing = budget_scale(pockets, [pitch(key) for key in keys], budget)
             scale = sizing[0]
         states, offers = {}, []
-        if prefix is not None and prefix[0] == lips[:slot]:
-            states = prefix[1]
-            first = slot
-        else:
-            first = 0
-        for i in range(first, len(keys)):
-            key, lip = keys[i], lips[i]
-            touched = footprint(key, lip)[-1]
+        for key, p in zip(keys, pockets):
+            local = pocket_faces(p, search, protected)[0] if place else p.tris[:0]
+            nearby = frozenset(groups[np.union1d(local, p.fragments)])
+            touched = sorted(nearby.union(groups[p.front], groups[p.tris]))
             previous = tuple((group, *states.get(group, original(group))) for group in touched)
-            if i == slot:
-                return offer(key, lip, previous, scale), (lips[:slot], states)
-            if slot is None:
-                offers.append(offer(key, lip, previous, scale))
-            states.update(cut_groups(key, lip, previous)[-1])
+            row, changes = offer(key, tuple(p.lip.ravel()) if place else (), nearby, previous, scale)
+            states.update(changes)
+            offers.append(row)
         return offers, sizing
+
+    @cache
+    def grow():
+        start = perf_counter()
+        rims = tuple((i, ()) for i in range(len(detected)))
+        endpoints.update((key, candidate(*key)) for key in rims)
+        log(f"openings timing: coverage {perf_counter() - start:.3f}s")
+        start = perf_counter()
+        grown = list(rims)
+        trials = 0
+        for i, rim in enumerate(rims):
+            if endpoints[rim][0] > PARALLAX_LIMIT:
+                continue
+            best = endpoints[rim]
+            for j in range(len(growth[i])):
+                trials += 1
+                trial = i, (*grown[i][1], j)
+                result = candidate(*trial)
+                if result[0] <= PARALLAX_LIMIT:
+                    grown[i], best = trial, result
+            endpoints[grown[i]] = best
+        log(f"openings timing: growth trials={trials} {perf_counter() - start:.3f}s")
+        return rims, tuple(grown)
 
     def price(share):
         start = perf_counter()
-        priced, measured, reported = {}, set(), {}
-        trials = count = 0
-        tracing = growing = measuring = 0.
+        rims, grown = grow()
+        measured, priced = set(), {}
 
         def batch(rows):
-            nonlocal count, measuring
             pending = {id(p): p for row in rows for pair in row[5] + row[6] for p in pair
                        if p is not None and id(p) not in measured}
             if pending:
                 begin = perf_counter()
-                n, _ = measure_floors(pending.values(), share)
-                measuring += perf_counter() - begin
-                count += n
+                count, _ = measure_floors(pending.values(), share)
+                log(f"openings timing: pieces priced={count} {perf_counter() - begin:.3f}s")
                 measured.update(pending)
+            for row in rows:
+                if id(row) not in priced:
+                    priced[id(row)] = price_offer(row, share, choice)
 
-        def evaluate(row):
-            if id(row) not in priced:
-                batch([row])
-                priced[id(row)] = price_offer(row, share, choice)
-            return priced[id(row)]
+        base, _ = coverage(rims)
+        full, _ = coverage(grown)
+        batch(base + [full[i] for i, key in enumerate(grown) if key != rims[i]])
+        selected = list(rims)
+        for i, key in enumerate(grown):
+            row = base[i]
+            if key != rims[i]:
+                old, new = priced[id(row)], priced[id(full[i])]
+                if new.floor_saved - new.triangles > old.floor_saved - old.triangles:
+                    selected[i], row = key, full[i]
+            report_store(report, i, row[1], priced[id(row)])
 
-        def decide(row):
-            index, pocket = row[:2]
-            result = evaluate(row)
-            if reported.get(index) is not row:
-                report_store(report, index, pocket, result)
-                reported[index] = row
-            return result
+        def joint(indices):
+            rows, sizing = coverage(tuple(selected[i] for i in indices))
+            for_reprice = [row for row in rows if id(row) not in priced]
+            batch(for_reprice)
+            for row in for_reprice:
+                report_store(report, *row[:2], priced[id(row)])
+            return rows, sizing
 
-        def grow(indices):
-            nonlocal trials, tracing, growing
-
-            begin = perf_counter()
-            keys = [(i, ()) for i in indices]
-            constraints = {}
-            if place:
-                for a, b in combinations(range(len(keys)), 2):
-                    if limits := gap(keys[a], keys[b]):
-                        constraints[a, b] = limits
-            offers, sizing = coverage(keys, constraints)
-            tracing += perf_counter() - begin
-            log(f"openings timing: coverage {tracing:.3f}s")
-            batch(offers)
-            begin = perf_counter()
-            priced_before = measuring
-            changed = False
-            for slot, i in enumerate(indices):
-                current, prefix = offers[slot], None
-                if changed or growth[i]:
-                    current, prefix = coverage(keys, constraints, slot)
-                if not growth[i] or current[4] > PARALLAX_LIMIT:
-                    decide(current)
-                    continue
-                old = evaluate(current)
-                for j in range(len(growth[i])):
-                    trials += 1
-                    trial = keys.copy()
-                    trial[slot] = i, (*keys[slot][1], j)
-                    if candidate(*trial[slot])[0] > PARALLAX_LIMIT:
-                        continue
-                    proposed = constraints.copy()
-                    if place:
-                        for other in range(len(keys)):
-                            if other == slot:
-                                continue
-                            a, b = sorted((slot, other))
-                            if limits := gap(trial[a], trial[b]):
-                                proposed[a, b] = limits
-                            else:
-                                proposed.pop((a, b), None)
-                    proposed_row, proposed_prefix = coverage(trial, proposed, slot, prefix)
-                    new = evaluate(proposed_row)
-                    if new.floor_saved - new.triangles > old.floor_saved - old.triangles:
-                        keys, constraints, old = trial, proposed, new
-                        current, prefix = proposed_row, proposed_prefix
-                        changed = True
-                decide(current)
-            if changed:
-                offers, sizing = coverage(keys, constraints)
-                batch(offers)
-            growing += perf_counter() - begin - (measuring - priced_before)
-            return offers, sizing
-
-        result = chosen_cards(grow, len(detected), len(groups), choice, share, evaluate=decide)
-        log(f"openings timing: growth trials={trials} {growing:.3f}s")
-        log(f"openings timing: pieces priced={count} {measuring:.3f}s")
+        result = chosen_cards(joint, len(detected), len(groups), choice, share, evaluate=lambda row: priced[id(row)])
         log(f"openings timing: total share={share:g} {perf_counter() - start:.3f}s")
         return result
 
