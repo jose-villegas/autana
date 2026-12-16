@@ -15,10 +15,10 @@ from r3d.cards.floor_saving import group_savings, settle_cards
 from r3d.cards.pages import PAGE_MASK_SIDE
 from r3d.cards.units import lattice_members
 from r3d.cards.volume import replace_with_cards
-from r3d.geometry import compact, grouped_indices, hit_barycentrics, object_groups, weld_keeping
+from r3d.geometry import compact, corner_normals, grouped_indices, hit_barycentrics, object_groups, weld_keeping
 from r3d.leaks import view_batches
-from r3d.light import AlphaTest, encode_srgb8, hit_albedo
-from r3d.mesh_source import with_triangles
+from r3d.light import AlphaTest, encode_srgb8, hit_albedo, light, to_srgb8
+from r3d.mesh_source import path_light_for, with_triangles
 from r3d.objects import stand_ins
 from r3d.objects.allocate import FLOOR_REFINE_STEPS, FLOOR_SHARE, REFINE_SLACK, BudgetError, Piece, cap, sample_error
 from r3d.objects.detail import MAX_ERROR_SHRINK, level
@@ -106,17 +106,18 @@ def marginal_rate(base, extra):
     return fall / drawn
 
 
-def probe_source(src, query, views, side):
+def probe_source(src, query, views, side, shade):
     """Cache source pixels and first-hit rows once for both allocation renders and all group comparisons."""
     for batch, _, origins, directions in view_batches(views):
         points, rays, hits = query.first_hit(origins, directions)
-        bary = hit_barycentrics(src.p, src.tri_v, hits, points)
+        depth = np.full(len(origins), np.inf)
+        depth[rays] = np.linalg.norm(points - origins[rays], axis=1)
         rgb = np.zeros((len(origins), stand_ins.RGB_CHANNELS), np.uint8)
-        rgb[rays] = encode_srgb8(hit_albedo(src, hits, bary, query=query))
+        rgb[rays] = shade(hits, points, directions[rays])
         rows = np.full(len(origins), -1, int)
         rows[rays] = hits
-        for view, pixels, faces in zip(batch, np.split(rgb, len(batch)), np.split(rows, len(batch))):
-            yield view, Image.fromarray(pixels.reshape(side, side, -1)), faces
+        for view, pixels, faces, distances in zip(batch, *(np.split(a, len(batch)) for a in (rgb, rows, depth))):
+            yield view, Image.fromarray(pixels.reshape(side, side, -1)), faces, distances
 
 
 def card_arm(src, accepted, scene=None):
@@ -132,7 +133,12 @@ def card_arm(src, accepted, scene=None):
     colours = [rgb]
     for group, shape, _ in accepted:
         model = replace_with_cards(model, shape, group.copies, slice(None), nearest=True)
-        colours.append(np.tile(encode_srgb8(shape['albedo']), (len(group.copies), rgb.shape[1] // stand_ins.RGB_CHANNELS)))
+        if 'copies' in shape:
+            colours.extend(mesh[1] for _, mesh in shape['copies'])
+        else:
+            colours.append(np.tile(encode_srgb8(shape['albedo']), (len(group.copies), 1)))
+    width = max(c.shape[1] for c in colours)
+    colours = [np.tile(c, (1, width // c.shape[1])) for c in colours]
     model.nearest_textures = range(1, len(model.textures))
     mesh = stand_ins.StandIn('cards', model.p, np.concatenate(colours), model.tri_v, model.tri_m, None)
     return mesh, RayQuery(model.p, model.tri_v, hit_filter=AlphaTest(model, KEEP_COVERAGE))
@@ -142,10 +148,10 @@ def distortion(references, arms, *, context=None):
     """Sum over whole images so the blur around a missing or extra member counts on both sides of its edge."""
     totals = np.zeros(len(arms))
     offset = 0
-    for batch, _, origins, directions in view_batches([view for view, _, _ in references]):
+    for batch, _, origins, directions in view_batches([ref[0] for ref in references]):
         depth, background = None, 0
         if context is not None:
-            depth, background = context(origins, directions)
+            depth, background = context(origins, directions, references[offset:offset + len(batch)])
         for i, (mesh, query) in enumerate(arms):
             rgb, hit = stand_ins.draw(mesh, query, origins, directions, depth=depth)
             pixels = np.where(hit[:, None], np.rint(rgb * stand_ins.RGB_MAX), background).astype(np.uint8)
@@ -157,22 +163,23 @@ def distortion(references, arms, *, context=None):
     return totals
 
 
-def compare_group(src, group, shape, rows, references, query, geometry, masked=None):
+def compare_group(src, group, shape, rows, references, query, geometry, masked, shade):
     """Compare the two arms only on faces with a visible source hit on the group."""
     targets = np.zeros(len(src.tri_v) + 1, bool)
     targets[rows] = True
     visible = [face for face in references if targets[face[2]].any()]
 
-    def context(origins, directions):
-        active = np.ones(len(origins), bool)
-        depth = np.full(len(active), np.inf)
-        background = np.zeros((len(active), stand_ins.RGB_CHANNELS), np.uint8)
+    def context(origins, directions, batch):
+        active = targets[np.concatenate([ref[2] for ref in batch])]
+        depth = np.concatenate([ref[3] for ref in batch])
+        background = np.concatenate([np.asarray(ref[1]).reshape(-1, stand_ins.RGB_CHANNELS) for ref in batch])
+        depth[active], background[active] = np.inf, 0
         for hits, rays, points in query.hit_rounds(origins, directions, active):
             outside = ~targets[hits]
             rest = rays[outside]
             active[rest] = False
-            bary = hit_barycentrics(src.p, src.tri_v, hits[outside], points[outside])
-            background[rest] = encode_srgb8(hit_albedo(src, hits[outside], bary, query=query))
+            if len(rest):
+                background[rest] = shade(hits[outside], points[outside], directions[rest])
             depth[rest] = np.linalg.norm(points[outside] - origins[rest], axis=1)
         return depth, background
 
@@ -195,7 +202,27 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
             floors.probes = probes
     side = probe_face(settings)
     views = [(side, side, probes.face_lens, pose) for pose in probes.held_out]
-    references = list(probe_source(src, query, views, side))
+    from r3d.mesh_import import shade_cards, shade_placed
+
+    job = getattr(floors, 'job', None)
+    lit = getattr(job, 'bake', None)
+    if lit:
+        normals = corner_normals(src.p, src.tri_v)
+        bounce = path_light_for(src, job, scene)
+
+    def shade(hits, points, directions):
+        bary = hit_barycentrics(src.p, src.tri_v, hits, points)
+        albedo = hit_albedo(src, hits, bary, query=query)
+        if not lit:
+            return encode_srgb8(albedo)
+        n = np.einsum("ij,ijk->ik", bary, normals[hits])
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), np.finfo(float).eps)
+        n[(n * directions).sum(axis=1) > 0] *= -1
+        radiance = light(points, n, np.zeros(len(n), bool), query, scene.lights, lit.ray_offset, bounce,
+                         ao=lit.ao, bounce_intensity=scene.indirect.intensity)
+        return to_srgb8(albedo * radiance, scene.tonemap_white)
+
+    references = list(probe_source(src, query, views, side, shade))
     costs = [report.get('drawn', len(shape['tris']) * len(group.copies)) for group, shape, report in accepted]
     masks = {}
     if floors is not None:
@@ -203,6 +230,10 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
             masked = masked_floor(src, group, shape['rule'], settings.alpha_keep)
             if masked is not None:
                 masks[i] = masked
+
+    if lit:
+        for group, shape, _ in [*accepted, *masks.values()]:
+            shade_cards(src, job, scene, group.placed(), shape, query, bounce)
 
     @cache
     def prices(share):
@@ -213,7 +244,11 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
             if i not in masks:
                 geometry, owners = geometry_arm(src, group, rows[i], share)
                 meshes[i] = rows[i], geometry, owners
-            errors = compare_group(src, group, shape, rows[i], references, query, geometry, masks.get(i))
+                if lit:
+                    mesh, _ = shade_placed(src, job, scene, geometry.positions, geometry.rgb, geometry.tris,
+                                           geometry.materials, query, bounce, preserve_corners=True)
+                    geometry = stand_ins.StandIn('geometry', *mesh, None)
+            errors = compare_group(src, group, shape, rows[i], references, query, geometry, masks.get(i), shade)
             scores[i] = int(savings[i, 0]), *errors
         return scores, meshes
 

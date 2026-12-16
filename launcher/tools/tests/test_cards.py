@@ -832,6 +832,27 @@ class CardTests(unittest.TestCase):
             iou = volume.silhouette_iou(src, group, shape, expected, eyes[:2], settings.alpha_keep, FACE_LENS)
         self.assertEqual(iou, .5)
 
+    def test_lit_price_rejects_a_shadowed_card_that_wins_unlit(self):
+        from r3d.cards import decide, emit, fidelity
+
+        _, src, group, _, points = self.placed_leaf_fixture(blocked=True)
+        group = group.keeping([0])
+        shape = emit.masked_shape('leaf', group.material, [points], [np.ones_like(points)],
+                                  [np.ones((2, 2), bool)], [dict(n=np.array([0., 0., 1.]))])
+        cost = len(shape['tris'])
+        reference = np.full_like(points, fidelity.stand_ins.RGB_MAX)
+
+        def winner(target):
+            with patch.object(fidelity, 'RayQuery'):
+                card, _ = fidelity.card_arm(src, [(group, shape, None)])
+            error = np.abs(card.rgb[:, :target.shape[1]].astype(float) - target).sum()
+            return decide.card_wins(cost, (cost + 1, error, 0.), 1.)
+
+        self.assertTrue(winner(reference))
+        shadow = np.tile(np.zeros_like(reference), 2)
+        shape['copies'] = [(group.copies[0], (points, shadow, shape['tris'], shape['labels']))]
+        self.assertFalse(winner(reference))
+
     def test_shade_cards_fits_opaque_interior_with_buried_corners(self):
         from r3d.cards.emit import masked_shape
         from r3d.import_settings import albedo_jobs, load_bake

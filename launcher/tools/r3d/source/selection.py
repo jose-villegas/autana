@@ -350,7 +350,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     units = []
     if settings.cards is not None or dropped.any():
         units = card_decide.source_units(src, settings.alpha_keep, dropped=dropped)
-    floors = SimpleNamespace(meshes=[], masked=[], probes=None)
+    floors = SimpleNamespace(meshes=[], masked=[], probes=None, job=job)
 
     def bar_views():
         if floors.probes is None:
@@ -403,12 +403,11 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         trial.floors = SimpleNamespace(meshes=held)
         restore(trial)
         claim(trial, accepted)
-        unlit = copy(job)
-        unlit.bake = None
-        unlit.renderer = copy(job.renderer)
-        variant = unlit.renderer.variant = copy(job.renderer.variant)
+        measured = copy(job)
+        measured.renderer = copy(job.renderer)
+        variant = measured.renderer.variant = copy(job.renderer.variant)
         # Both solves use exactly the same visible rows, thinning and fixed card bill.
-        trial.rest = rest_geometry(unlit, scene, src, trial, carve=carve, recorder=NULL_RECORDER)
+        trial.rest = rest_geometry(measured, scene, src, trial, carve=carve, recorder=NULL_RECORDER)
         floor_share = None
         for extra in (0, step):
             variant.triangles += extra
@@ -417,7 +416,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             # Missing-object floors claim rows during each allocation.
             selection = copy(trial)
             selection.ownership = deepcopy(trial.ownership)
-            geometry = allocated_geometry(unlit, scene, src, selection, carve, measure=True, floor_share=floor_share)
+            geometry = allocated_geometry(measured, scene, src, selection, carve, measure=True, floor_share=floor_share)
             floor_share = geometry.mesh_report.get('floor_share')
             yield geometry
             del geometry
