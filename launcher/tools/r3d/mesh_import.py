@@ -27,7 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import face_fit, lcol_asset, mesh_bundle, mesh_asset, log  # noqa: E402
 from r3d.geometry import (  # noqa: E402
-    compact, corner_normals, grouped_indices, vertex_normals, weld_keeping,
+    compact, corner_normals, face_normals, grouped_indices, vertex_normals, weld_keeping,
 )
 from r3d.import_settings import (  # noqa: E402
     IMPOSTOR_ALWAYS, IMPOSTOR_AUTO, IMPOSTOR_NEVER, SettingsError, albedo_jobs, load_import_settings,
@@ -478,22 +478,27 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
 
 def shade_cards(src, job, scene, group, shape, occluder, bounce):
     """Place and light a shared card shape at each copy's world transform."""
+    from r3d.cards.bake import QUAD_TRIANGLES, opaque_samples
+
     albedo = shape['albedo']
+    if job.bake:
+        if 'masks' in shape:
+            face, weights = opaque_samples(shape['masks'], len(QUAD_TRIANGLES) * face_fit.SAMPLES_PER_MEAN_FACE)
+        else:
+            face, weights = face_fit.face_points(shape['positions'], shape['normals'], shape['tris'])[:2]
+        corners = shape['tris'][face]
+        samples = np.einsum("ij,ijk->ik", weights, albedo[corners])
     copies = []
     for instance in group.copies:
         p, faces = place_triangles(shape['positions'], shape['tris'], instance)
-        normals = place(shape['normals'], instance.linear, 0.0)
         if not job.bake:
             colours = np.tile(encode_srgb8(albedo), 2)
-        elif src.names[group.material] in job.settings.double_sided:
-            # Double-sided cards represent leaves facing every way, so both faces take the brighter side.
-            radiance = light(p, normals, np.ones(len(p), bool), occluder, scene.lights,
-                             job.bake.ray_offset, bounce=bounce, ao=job.bake.ao,
-                             bounce_intensity=scene.indirect.intensity)
-            colours = np.tile(to_srgb8(albedo * radiance, scene.tonemap_white), 2)
         else:
-            colours = sided_light(p, normals, np.ones(len(p), bool), albedo, albedo, occluder,
-                                  scene, job, bounce=bounce)
+            points = np.einsum("ij,ijk->ik", weights, p[corners])
+            normals = face_normals(p, faces)[0][face]
+            lit = sided_light(points, normals, np.ones(len(points), bool), samples, samples, occluder,
+                              scene, job, bounce=bounce)
+            colours = face_fit.vertex_colours(len(p), shape['tris'], face, weights, np.ones(len(face)), lit)
         copies.append((instance, (p, colours, faces, shape['labels'])))
     shape['copies'] = copies
 

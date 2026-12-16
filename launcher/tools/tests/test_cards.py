@@ -832,6 +832,32 @@ class CardTests(unittest.TestCase):
             iou = volume.silhouette_iou(src, group, shape, expected, eyes[:2], settings.alpha_keep, FACE_LENS)
         self.assertEqual(iou, .5)
 
+    def test_shade_cards_fits_opaque_interior_with_buried_corners(self):
+        from r3d.cards.emit import masked_shape
+        from r3d.import_settings import albedo_jobs, load_bake
+
+        settings, src, group, _, points = self.placed_leaf_fixture(blocked=True)
+        job = albedo_jobs(settings)[0]
+        job.bake = load_bake(dict(ray_offset=.001, colour_merge_step=1))
+        scene = SimpleNamespace(lights=[], tonemap_white=1., indirect=SimpleNamespace(intensity=1.))
+        mask = np.zeros((SUBDIVISIONS, SUBDIVISIONS), bool)
+        margin = SUBDIVISIONS // 4
+        mask[margin:-margin, margin:-margin] = True
+        shape = masked_shape('leaf', group.material, [points], [np.ones_like(points)], [mask],
+                             [dict(n=np.array([0., 0., 1.]))])
+        copy = group.copies[0]
+
+        def wall(p, normals, *args, **kwargs):
+            local = (p - copy.position) @ copy.linear
+            clear = np.abs(local[:, :2]).max(axis=1) < SIDE * (.5 - margin / SUBDIVISIONS)
+            return np.repeat((clear & (normals[:, 2] > 0))[:, None], points.shape[1], axis=1)
+
+        with patch.object(mesh_import, 'light', wall):
+            mesh_import.shade_cards(src, job, scene, group.keeping([0]), shape, None, None)
+        colours = shape['copies'][0][1][1]
+        np.testing.assert_array_equal(colours[:, :3], to_srgb8(np.ones_like(points), scene.tonemap_white))
+        self.assertFalse(colours[:, 3:].any())
+
     @needs_llvm
     def test_shade_cards_rotates_the_normal_per_copy(self):
         from r3d.cards.emit import QUAD_TRIANGLES

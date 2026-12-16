@@ -395,7 +395,7 @@ def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE
     labels = np.full(len(t), material)
     normal = np.repeat([card['n'] for card in planes], len(QUAD_CORNERS), axis=0)
     return dict(positions=p, tris=t, materials=labels, normals=normal, albedo=np.concatenate(colours),
-                vertex_uvs=uvs, pages=textures, page_of_card=[r[0] for r in rects],
+                masks=tuple(masks), vertex_uvs=uvs, pages=textures, page_of_card=[r[0] for r in rects],
                 name=name, rule=dict(match=dict(material=name)),
                 labels=labels)
 

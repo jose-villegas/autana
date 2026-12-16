@@ -64,6 +64,30 @@ def bake_card(card, query, **sampling):
     return (trimmed, mask, albedo, coverage) if mask.any() else None
 
 
+def opaque_samples(masks, count):
+    """Equal-area strata of opaque texels per quad, in QUAD_TRIANGLES order."""
+    samples = []
+    for index, mask in enumerate(masks):
+        opaque = np.flatnonzero(mask)
+        if not len(opaque):
+            continue
+        if len(opaque) < count:
+            mask = mask.repeat(SUPERSAMPLES, axis=0).repeat(SUPERSAMPLES, axis=1)
+            opaque = np.flatnonzero(mask)
+        size = min(count, len(opaque))
+        # Stagger the strata so equal-length rows do not all sample the same column.
+        golden_ratio = (1 + np.sqrt(5)) / 2
+        phase = (np.arange(size) / golden_ratio + .5) % 1
+        ids = ((np.arange(size) + phase) * len(opaque) / size).astype(int)
+        y, x = np.unravel_index(opaque[ids], mask.shape)
+        u, v = (x + .5) / mask.shape[1], (y + .5) / mask.shape[0]
+        upper = u + v > 1
+        weights = np.where(upper[:, None], np.column_stack([1 - u, 1 - v, u + v - 1]),
+                           np.column_stack([1 - u - v, u, v]))
+        samples.append((index * len(QUAD_TRIANGLES) + upper, weights))
+    return tuple(map(np.concatenate, zip(*samples)))
+
+
 def corner_colours(mask, albedo, coverage):
     height, width = mask.shape
     out = []
