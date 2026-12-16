@@ -1,0 +1,220 @@
+"""A baked mesh's texture charts, cut from its source's own UV layout, so a surface of any shape keeps its mapping.
+
+A chart is one material and one UV per vertex of its cluster. A triangle takes the piece of the source's UV layout
+nearest its centre, and each corner the UV of that piece's surface nearest it, moved by whole texture sides where a
+seam lies between. Triangles whose shared corners agree share a chart; at a UV seam, a repeat's jump or another
+material they need the cluster's next one. Those left over, and those the texture would stretch over past
+STRETCH_LIMIT, draw plain. Reading attributes back off the source after simplification is Cignoni et al. 1998's. The
+LUVS entry they go in belongs to uv_transfer.py."""
+from typing import NamedTuple
+
+import numpy as np
+
+from r3d.geometry import TriangleSearch, corner_edges, face_normals, nearest_triangles, triangle_search, weld_map
+from r3d.texture import texture_asset
+from r3d.texture.uv_transfer import (CHARTS, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs, drawn_tint,
+                                     matched, name_for_mesh, pack_luvs, texel_uvs, texture_name)
+
+# How many times farther or shorter a step over a baked triangle may go on the source, by its UVs, than on the triangle.
+STRETCH_LIMIT = 2.0
+# A corner_uvs() triangle that draws plain.
+UNMAPPED = -1
+# Stored units (1/16 texel) two pieces' UVs at one vertex may differ by and still share a chart: one texel.
+JOIN = 1 << UV_SHIFT
+
+
+class SourceLayout(NamedTuple):
+    search: TriangleSearch
+    texels: np.ndarray    # (triangles, 3, 2) corner UVs in texels
+    piece: np.ndarray     # (triangles,) the connected piece of the UV layout each lies in
+    material: np.ndarray  # (triangles,) source material
+    size: int             # texels a texture side
+
+
+class CornerUvs(NamedTuple):
+    uv: np.ndarray        # (triangles, 3, 2) texels
+    material: np.ndarray  # (triangles,) source material, or UNMAPPED
+
+
+def source_layout(source, size):
+    """The layout of `source` (mesh_source.load_source's): triangles sharing an edge, its UVs and a material are in
+    one piece."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    material, count = np.asarray(source.tri_m), len(source.tri_v)
+    point = weld_map(np.asarray(source.p), None)[1][np.asarray(source.tri_v)]
+    uv = weld_map(np.asarray(source.uv), None)[1][np.asarray(source.tri_t)]
+    _, corner = np.unique(np.stack([point, uv], axis=-1).reshape(-1, 2), axis=0, return_inverse=True)
+    edges = np.sort(corner_edges(corner.reshape(-1, 3)), axis=1)
+    keys = np.column_stack([edges, np.tile(material, 3)])
+    owner = np.tile(np.arange(count), 3)
+    order = np.lexsort(keys.T)
+    same = (keys[order][1:] == keys[order][:-1]).all(axis=1)
+    pairs = owner[order][1:][same], owner[order][:-1][same]
+    graph = coo_matrix((np.ones(len(pairs[0]), dtype=bool), pairs), shape=(count, count))
+    corners = np.asarray(source.p, dtype=np.float64)[np.asarray(source.tri_v)]
+    _, piece = connected_components(graph, directed=False)
+    return SourceLayout(triangle_search(corners), texel_uvs(source, size), piece, material, size)
+
+
+def _gradients(corners, uv):
+    """Each triangle's texels per unit along space's axes, (n, 2, 3); NaN for one without area."""
+    edges = np.stack([corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]], axis=1)
+    gram = np.einsum("nik,njk->nij", edges, edges)
+    a, b, c = gram[:, 0, 0], gram[:, 0, 1], gram[:, 1, 1]
+    det = a * c - b * b
+    det = np.where(det > np.finfo(np.float64).eps * a * c, det, np.nan)
+    inverse = np.stack([np.stack([c, -b], axis=1), np.stack([-b, a], axis=1)], axis=1) / det[:, None, None]
+    return np.einsum("nic,nij,njk->nck", np.stack([uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]], axis=1), inverse, edges)
+
+
+def _plane_uvs(points, corners, uv):
+    """Each point's UV on its own triangle's plane, past the triangle's edges too."""
+    return uv[:, 0] + np.einsum("nck,nk->nc", _gradients(corners, uv), points - corners[:, 0])
+
+
+def _stretch(corners, uv, source_corners, source_uv):
+    """How far each triangle's texture stretches or squeezes against the source's, 1 not at all; NaN without area on
+    either side."""
+    source = _gradients(source_corners, source_uv)
+    along = np.einsum("nck,ndk->ncd", source, source)
+    det = along[:, 0, 0] * along[:, 1, 1] - along[:, 0, 1] ** 2
+    good = det > np.finfo(np.float64).eps * along[:, 0, 0] * along[:, 1, 1]
+    moved = np.full((len(corners), 3, 3), np.nan)
+    baked = _gradients(corners, uv)
+    good &= np.isfinite(baked).all(axis=(1, 2))
+    # A step on the baked triangle, through its UVs, is this step on the source.
+    moved[good] = np.einsum("nck,ncd->nkd", source[good], np.linalg.solve(along[good], baked[good]))
+    out = np.full(len(corners), np.nan)
+    if good.any():
+        longest, shortest = np.linalg.svd(moved[good], compute_uv=False)[:, :2].T
+        out[good] = np.maximum(longest, 1.0 / np.maximum(shortest, np.finfo(np.float64).tiny))
+    return out
+
+
+def corner_uvs(points, tris, layout, limit=STRETCH_LIMIT):
+    """The CornerUvs of the triangles `tris` over `points`, in the source's frame."""
+    corners = points[tris]
+    near = nearest_triangles(corners.mean(axis=1), layout.search)[0]
+    wanted = np.column_stack([np.repeat(layout.piece[near], 3), tris.ravel()])
+    asked, back = np.unique(wanted, axis=0, return_inverse=True)
+    found = np.zeros((len(asked), 2))
+    members = np.argsort(layout.piece, kind="stable")
+    first = np.searchsorted(layout.piece[members], np.arange(layout.piece.max() + 2))
+    for rows in np.split(np.arange(len(asked)), np.flatnonzero(np.diff(asked[:, 0])) + 1):
+        piece = asked[rows[0], 0]
+        own = members[first[piece]:first[piece + 1]]
+        at = points[asked[rows, 1]]
+        under = own[nearest_triangles(at, triangle_search(layout.search.corners[own]))[0]]
+        found[rows] = _plane_uvs(at, layout.search.corners[under], layout.texels[under])
+    uv = found[back.ravel()].reshape(-1, 3, 2)
+    under, texels = layout.search.corners[near], layout.texels[near]
+    beside = np.stack([_plane_uvs(corners[:, k], under, texels) for k in range(3)], axis=1)
+    moved = uv - np.rint((uv - beside) / layout.size) * layout.size
+    # A corner across a seam is whole sides away, and leaving it there puts the triangle's middle on the wrong texels.
+    straight, across = (np.linalg.norm((each - beside).mean(axis=1), axis=1) for each in (uv, moved))
+    uv = np.where((across < straight)[:, None, None], moved, uv)
+    return CornerUvs(uv, np.where(_stretch(corners, uv, under, texels) <= limit, layout.material[near], UNMAPPED))
+
+
+class _Chart:
+    """One material's UV per vertex of a cluster, grown a triangle at a time."""
+
+    def __init__(self, vertices, side):
+        self.uv = np.zeros((vertices, 2), dtype=np.int64)
+        self.held = np.zeros(vertices, dtype=bool)
+        self.side = side
+
+    def takes(self, tri, uv):
+        """Whether the triangle `tri` joins with corner UVs `uv`, moved by whole sides: they agree at every corner the
+        chart holds and the whole still fits int16."""
+        held = self.held[tri]
+        if held.any():
+            k = int(held.argmax())
+            uv = uv + np.rint((self.uv[tri[k]] - uv[k]) / self.side).astype(np.int64) * self.side
+            if np.abs(self.uv[tri] - uv)[held].max() > JOIN:
+                return False
+        every = np.concatenate([self.uv[self.held], uv])
+        if (np.ptp(every, axis=0) > INT16.max - INT16.min - self.side).any():
+            return False
+        new = tri[~held]
+        self.uv[new] = uv[~held]
+        self.held[new] = True
+        return True
+
+    def stored(self):
+        """The UVs, whole sides dropped so they centre on 0: the texture repeats, so they draw the same."""
+        own = self.uv[self.held]
+        middle = (own.min(axis=0) + own.max(axis=0)) / 2
+        return np.where(self.held[:, None], self.uv - np.rint(middle / self.side).astype(np.int64) * self.side, 0)
+
+
+def cluster_charts(tris, uv, material, area, vertices, side):
+    """(code per triangle, [(material, stored UVs)]) of one cluster: `tris` index its `vertices` vertices, `uv` are
+    stored units and `side` a texture side in them. Each chart takes the material with the most area left, its largest
+    triangles first, and grows over the vertices it holds before it starts elsewhere."""
+    codes, charts = np.full(len(tris), PLAIN, dtype=np.uint8), []
+    while len(charts) < CHARTS:
+        left = (codes == PLAIN) & (material != NONE)
+        if not left.any():
+            break
+        chosen = int(np.bincount(material[left], area[left]).argmax())
+        chart = _Chart(vertices, side)
+        waiting = sorted(np.flatnonzero(left & (material == chosen)), key=lambda t: -area[t])
+        while waiting:
+            t = waiting.pop(next((i for i, t in enumerate(waiting) if chart.held[tris[t]].any()), 0))
+            if chart.takes(tris[t], uv[t]):
+                codes[t] = len(charts) + 1
+        if not chart.held.any():
+            break
+        charts.append((chosen, chart.stored()))
+    return codes, charts
+
+
+def source_luvs(mesh, layout, material_ids, limit=STRETCH_LIMIT):
+    """The Luvs of `mesh` (lit_mesh.read_lit_mesh's) over its source's `layout`, in the bake's frame, for source
+    materials `material_ids`."""
+    if len(material_ids) > MATERIALS_MAX:
+        raise ValueError(f"{len(material_ids)} textured materials; LUVS holds {MATERIALS_MAX}")
+    points, tris = np.asarray(mesh.pos, dtype=np.float64) / float(mesh.position_scale), np.asarray(mesh.tris)
+    corners = corner_uvs(points, tris, layout, limit)
+    slot = np.full(max(layout.material.max(), *material_ids) + 1, NONE)
+    slot[list(material_ids)] = np.arange(len(material_ids))
+    material = np.where(corners.material == UNMAPPED, NONE, slot[corners.material])
+    uv = np.rint(np.where((material != NONE)[:, None, None], corners.uv, 0.0) * (1 << UV_SHIFT)).astype(np.int64)
+    area = face_normals(points, tris)[1]
+    uvs, uv_count = [np.zeros((len(points), 2), dtype=np.int16)], len(points)
+    shifts = np.zeros(len(mesh.clusters), dtype=np.int32)
+    materials = np.full((len(mesh.clusters), CHARTS), NONE, dtype=np.uint8)
+    codes = np.full(len(tris), PLAIN, dtype=np.uint8)
+    for c, (vb, vc, tb, tc, *_box) in enumerate(mesh.clusters):
+        own = slice(tb, tb + tc)
+        codes[own], charts = cluster_charts(tris[own] - vb, uv[own], material[own], area[own], vc,
+                                            layout.size << UV_SHIFT)
+        for number, (chosen, stored) in enumerate(charts):
+            materials[c, number] = chosen
+            if number == 0:
+                uvs[0][vb:vb + vc] = stored
+            else:
+                shifts[c] = uv_count - vb
+                uvs.append(stored.astype(np.int16))
+                uv_count += vc
+    return Luvs(np.concatenate(uvs), shifts, materials, codes, len(points), len(material_ids))
+
+
+def source_entries(mesh, mesh_id, source, layout, patterns):
+    """The pack rows (name, type, bytes) texturing `mesh_id` over `source` and its `layout`: one LTEX per source
+    material matching `patterns` that has a texture, and the mesh's LUVS."""
+    textured = [i for i, texture in enumerate(source.textures) if texture is not None]
+    names = [source.names[i] for i in textured]
+    for pattern in patterns:
+        if not matched(names, [pattern]):
+            raise ValueError(f"no textured source material matches {pattern!r}")
+    chosen = [textured[k] for k in matched(names, patterns)]
+    luvs = source_luvs(mesh, layout, chosen)
+    rows = [(texture_name(mesh_id, k), texture_asset.TYPE,
+             texture_asset.pack_ltex(texture_asset.material_texture(source.textures[i].levels[0], layout.size,
+                                                                    drawn_tint(mesh, luvs, k))))
+            for k, i in enumerate(chosen)]
+    return rows + [(name_for_mesh(mesh_id), TYPE, pack_luvs(luvs))]
