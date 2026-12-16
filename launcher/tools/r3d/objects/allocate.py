@@ -400,8 +400,11 @@ def _needs_measurement(piece, error):
 
 def _price_piece(task):
     index, share = task
-    original = _worker_pieces[index]
-    # Release the surface and raster caches as soon as this worker finishes the piece.
+    return _floor_price(_worker_pieces[index], share)
+
+
+def _floor_price(original, share):
+    # Release surface and raster caches as soon as this price is known.
     piece = replace(original)
     if "_outline_floor" in original.__dict__:
         piece.__dict__["_outline_floor"] = original._outline_floor
@@ -441,8 +444,13 @@ def measure_floors(pieces, share):
             for piece, (floor, limit, best) in zip(pending, pool().map(_price_piece, tasks), strict=True):
                 piece.__dict__["_outline_floor"] = floor
                 piece._prices[limit] = best
-    elif pending:
+    elif pending and all(piece.constant for piece in pending):
         _measure(pending, [cap(piece, share) for piece in pending])
+    else:
+        for piece in pending:
+            floor, limit, best = _floor_price(piece, share)
+            piece.__dict__["_outline_floor"] = floor
+            piece._prices[limit] = best
     return len(pending), triangles
 
 

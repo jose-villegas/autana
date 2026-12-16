@@ -138,33 +138,44 @@ class Pocket:
         return u * plane.u + v * plane.v + (plane.d0 - self.card_depth) * plane.n
 
 
-def bounded_lips(pockets):
-    """Split the gap along a separating axis of neighbouring footprints."""
-    from itertools import combinations
+def lip_constraints(first, second):
+    """Only retain separating axes that can shorten either lip."""
     from r3d.cards.openings.walls import AZIMUTH_STEP
 
-    limits = [p.lip.copy() for p in pockets]
+    pockets = first, second
     planes = [p.hole.plane for p in pockets]
     axes = [p.axes @ np.array([wall.u, wall.v]) for p, wall in zip(pockets, planes, strict=True)]
     corners = [p.outline @ np.array([wall.u, wall.v]) + wall.d0 * wall.n
                for p, wall in zip(pockets, planes, strict=True)]
-    for i, j in combinations(range(len(pockets)), 2):
-        if (abs(planes[i].n @ planes[j].n) < np.cos(2 * AZIMUTH_STEP)
-                or np.abs(planes[i].depth(corners[j])).min() > max(pockets[i].reach, pockets[j].reach)):
-            continue
-        directions = np.vstack((axes[i], axes[j]))
-        directions = np.vstack((directions, -directions))
-        gaps = (corners[j] @ directions.T).min(axis=0) - (corners[i] @ directions.T).max(axis=0)
-        axis = gaps.argmax()
-        normal = directions[axis]
-        half = max(0., gaps[axis]) / 2
-        for index, outward in ((i, normal), (j, -normal)):
-            weights = axes[index] @ outward
-            weights = np.maximum(0., np.array([-weights, weights]))
-            extent = (limits[index] * weights).sum()
-            if extent > half:
-                limits[index][weights > 0] *= half / extent
-    return [replace(p, lip=lip) for p, lip in zip(pockets, limits, strict=True)]
+    i, j = 0, 1
+    if (abs(planes[i].n @ planes[j].n) < np.cos(2 * AZIMUTH_STEP)
+            or np.abs(planes[i].depth(corners[j])).min() > max(pockets[i].reach, pockets[j].reach)):
+        return ()
+    directions = np.vstack((axes[i], axes[j]))
+    directions = np.vstack((directions, -directions))
+    gaps = (corners[j] @ directions.T).min(axis=0) - (corners[i] @ directions.T).max(axis=0)
+    axis = gaps.argmax()
+    normal = directions[axis]
+    half = max(0., gaps[axis]) / 2
+    constraints = []
+    for index, outward in ((i, normal), (j, -normal)):
+        weights = axes[index] @ outward
+        weights = np.maximum(0., np.array([-weights, weights]))
+        if (pockets[index].lip * weights).sum() > half:
+            constraints.append((index, weights, half))
+    return constraints
+
+
+def bounded_lips(pockets, constraints):
+    """Apply gap limits in neighbour order, including earlier clips on the same axis."""
+    limits = {}
+    for index, weights, half in constraints:
+        if index not in limits:
+            limits[index] = pockets[index].lip.copy()
+        extent = (limits[index] * weights).sum()
+        if extent > half:
+            limits[index][weights > 0] *= half / extent
+    return [replace(p, lip=limits[i]) if i in limits else p for i, p in enumerate(pockets)]
 
 
 def merge_pockets(detected):

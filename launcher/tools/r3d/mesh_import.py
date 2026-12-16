@@ -21,6 +21,7 @@ from functools import partial
 from itertools import chain as iter_chain
 import pathlib
 import sys
+from time import perf_counter
 from types import SimpleNamespace
 
 import numpy as np
@@ -315,6 +316,7 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     camera = scene.camera.components["camera"] if scene and scene.camera else None
     if camera is None or scene.region is None or job.bake is None:
         raise SettingsError("geometry.openings needs a baked mesh renderer and a scene camera region")
+    started = perf_counter()
     walls = wall_planes(src, unit)
     curves = []
     if getattr(job.settings, "curves", False):
@@ -328,12 +330,14 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     holes = [hole for plane in walls if len(plane.tris) for hole in wall_holes(src, plane)]
     log(f"openings holes: {len(holes)} enclosed openings")
     if not holes:
+        log(f"openings timing: detection {perf_counter() - started:.3f}s")
         log("openings: 0 detected, 0 merged, 0 surviving")
         return None
     src.alpha_test = AlphaTest(src, job.settings.alpha_keep)
     query = RayQuery(src.p, src.tri_v, hit_filter=camera_filter(src))
     detected = pockets(src, holes, query, glass, **({} if flat is None else {"flat": flat}))
     if not detected:
+        log(f"openings timing: detection {perf_counter() - started:.3f}s")
         log("openings: 0 detected, 0 merged, 0 surviving")
         return None
     settings = getattr(job.settings, "openings", None)
@@ -387,7 +391,9 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     focal = focal_px(*size, camera.half_fov_short_tan)
     budget = getattr(settings, "texture_bytes", None)
     price = opening_candidates(src, detected, query, eyes, job.settings.seed, focal, mode, tick=tick, budget=budget,
-                               curve_rows=curve_rows, growth=growth)
+                               curve_rows=curve_rows, growth=growth,
+                               report=log if flat is None else partial(print, flush=True))
+    log(f"openings timing: detection {perf_counter() - started:.3f}s")
 
     def place(choice):
         openings, choices = choice.kept, choice.prices

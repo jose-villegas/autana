@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass, field, replace
 from functools import cache
+from itertools import combinations
+from time import perf_counter
 from typing import NamedTuple
 
 import numpy as np
@@ -74,14 +76,14 @@ class OpeningChoice:
 
 
 def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, tick=None, budget=None,
-                       curve_rows=(), growth=None):
+                       curve_rows=(), growth=None, report=log):
     """Trace once per candidate set and retain measured pieces across floor shares."""
     from shapely import Polygon, covers, intersects_xy, relate_pattern
     from r3d.cards.openings.capture import picture_size, probe_pixels
     from r3d.cards.openings.emit import RIM_TRIANGLES, budget_scale, picture_tiles, rim_mesh
     from r3d.cards.openings.ornaments import FACE, cut_wall, pocket_faces, slab_section, volume_cuts
     from r3d.cards.openings.street import nearest_opening_eye
-    from r3d.cards.openings.pockets import bounded_lips
+    from r3d.cards.openings.pockets import bounded_lips, lip_constraints
     from r3d.cards.openings.rims import rim_locks
     from r3d.mesh_source import with_triangles
     from r3d.geometry import triangle_search, weld_keeping
@@ -189,6 +191,8 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
             trials.append((shift, replace(q, visible_eyes=np.flatnonzero(seen))))
         return min(trials, key=lambda trial: trial[0], default=(np.inf, p))
 
+    interned = {}
+
     @cache
     def piece(group, row_bytes, cuts=()):
         rows = np.frombuffer(row_bytes, dtype=np.intp)
@@ -216,67 +220,188 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
         pos, tris = weld_keeping(pos, tris)
         locks = rim_locks(np.rint(pos / tick), np.rint(rim / tick)) if cuts else np.zeros(len(pos), dtype=bool)
         pos[locks] = np.rint(pos[locks] / tick) * tick
-        return rest_piece(group, pos, np.zeros_like(pos), tris, owners, owners, locks)[0]
+        identity = (group, pos.tobytes(), tris.tobytes(), owners.tobytes(), locks.tobytes())
+        if identity not in interned:
+            interned[identity] = rest_piece(group, pos, np.zeros_like(pos), tris, owners, owners, locks)[0]
+        return interned[identity]
 
     @cache
-    def coverage(keys):
-        shifts, pockets = zip(*(candidate(*key) for key in keys))
-        sizing = None
-        sizes = [None] * len(keys)
+    def footprint(key, lip):
+        shift, p = candidate(*key)
         if place:
-            pockets = bounded_lips(pockets)
-            pitches = [probe_pixels(p, eyes, focal_px)[0] for p in pockets]
-            sizing = budget_scale(pockets, pitches, budget)
-            sizes = [picture_size(p.loops[0], pitch * sizing[0]) for p, pitch in zip(pockets, pitches, strict=True)]
-        removed = np.zeros(len(groups), dtype=bool)
+            p = replace(p, lip=np.reshape(lip, (2, 2)))
+        saved = np.union1d(p.front, p.tris)
+        nearby = pocket_faces(p, search, protected)[0] if place else saved[:0]
+        rings = frozenset(groups[np.union1d(nearby, p.fragments)])
+        return p, shift, saved, rings, sorted(rings.union(groups[saved]))
+
+    @cache
+    def cut_groups(key, lip, previous):
+        """Depend only on earlier removals and cuts in groups this footprint touches."""
+        p, shift, wanted, nearby, _ = footprint(key, lip)
+        pairs, rings, changes, claimed = [], [], {}, []
+        for group, row_bytes, cuts in previous:
+            rows = np.frombuffer(row_bytes, dtype=np.intp)
+            take = np.isin(rows, wanted)
+            if not take.any() and group not in nearby:
+                continue
+            claimed.append(rows[take])
+            left = rows[~take].tobytes()
+            before = piece(group, row_bytes, cuts)
+            rest = piece(group, left, cuts)
+            if before is not None:
+                pairs.append((before, rest))
+            if place and group in nearby and rest is not None:
+                cuts += ((key, lip),)
+                cut = piece(group, left, cuts)
+                rings.append((cut, rest))
+            changes[group] = left, cuts
+        saved = np.sort(np.concatenate(claimed)) if claimed else wanted[:0]
+        interior = np.intersect1d(p.tris, saved)
+        p = replace(p, tris=interior, front=np.setdiff1d(saved, interior))
+        return p, saved, shift, pairs, rings, changes
+
+    @cache
+    def offer(key, lip, previous, scale):
+        p, saved, shift, pairs, rings, _ = cut_groups(key, lip, previous)
+        cost = len(RIM_TRIANGLES)
+        if place:
+            size = picture_size(p.loops[0], pitch(key) * scale)
+            p = replace(p, picture=tuple(size))
+            cost *= len(picture_tiles(size))
+        return key[0], p, saved, cost, shift, pairs, rings
+
+    @cache
+    def pitch(key):
+        return probe_pixels(candidate(*key)[1], eyes, focal_px)[0]
+
+    @cache
+    def gap(left, right):
+        return lip_constraints(candidate(*left)[1], candidate(*right)[1])
+
+    @cache
+    def original(group):
+        return pieces[group].astype(np.intp).tobytes(), ()
+
+    def coverage(keys, constraints, slot=None, prefix=None):
+        """Reuse earlier cuts unless the trial shortens or releases a neighbour's lip."""
+        lips = [()] * len(keys)
+        sizing = scale = None
+        if place:
+            pockets = [candidate(*key)[1] for key in keys]
+            limits = ((pair[end], weights, half) for pair in sorted(constraints)
+                      for end, weights, half in constraints[pair])
+            pockets = bounded_lips(pockets, limits)
+            lips = [tuple(p.lip.ravel()) for p in pockets]
+            sizing = budget_scale(pockets, [pitch(key) for key in keys], budget)
+            scale = sizing[0]
         states, offers = {}, []
-        for key, p, shift, size in zip(keys, pockets, shifts, sizes, strict=True):
-            saved = np.union1d(p.front, p.tris)
-            saved = saved[~removed[saved]]
-            removed[saved] = True
-            interior = np.intersect1d(p.tris, saved)
-            p = replace(p, tris=interior, front=np.setdiff1d(saved, interior))
-            nearby = pocket_faces(p, search, protected)[0] if place else saved[:0]
-            nearby = np.union1d(nearby, p.fragments)
-            pairs, rings = [], []
-            for group in np.unique(groups[np.union1d(saved, nearby)]):
-                rows = pieces[group]
-                before, cuts = states.get(group, (piece(group, rows.astype(np.intp).tobytes()), ()))
-                left = rows[~removed[rows]].astype(np.intp).tobytes()
-                rest = piece(group, left, cuts)
-                if before is not None:
-                    pairs.append((before, rest))
-                if place and np.any(groups[nearby] == group) and rest is not None:
-                    cuts += ((key, tuple(p.lip.ravel())),)
-                    cut = piece(group, left, cuts)
-                    rings.append((cut, rest))
-                    rest = cut
-                states[group] = rest, cuts
-            if place:
-                p = replace(p, picture=tuple(size))
-            cost = len(RIM_TRIANGLES) * (len(picture_tiles(size)) if place else 1)
-            offers.append((key[0], p, saved, cost, shift, pairs, rings))
+        if prefix is not None and prefix[0] == lips[:slot]:
+            states = prefix[1]
+            first = slot
+        else:
+            first = 0
+        for i in range(first, len(keys)):
+            key, lip = keys[i], lips[i]
+            touched = footprint(key, lip)[-1]
+            previous = tuple((group, *states.get(group, original(group))) for group in touched)
+            if i == slot:
+                return offer(key, lip, previous, scale), (lips[:slot], states)
+            if slot is None:
+                offers.append(offer(key, lip, previous, scale))
+            states.update(cut_groups(key, lip, previous)[-1])
         return offers, sizing
 
     def price(share):
+        start = perf_counter()
+        priced, measured, reported = {}, set(), {}
+        trials = count = 0
+        tracing = growing = measuring = 0.
+
+        def batch(rows):
+            nonlocal count, measuring
+            pending = {id(p): p for row in rows for pair in row[5] + row[6] for p in pair
+                       if p is not None and id(p) not in measured}
+            if pending:
+                begin = perf_counter()
+                n, _ = measure_floors(pending.values(), share)
+                measuring += perf_counter() - begin
+                count += n
+                measured.update(pending)
+
+        def evaluate(row):
+            if id(row) not in priced:
+                batch([row])
+                priced[id(row)] = price_offer(row, share, choice)
+            return priced[id(row)]
+
+        def decide(row):
+            index, pocket = row[:2]
+            result = evaluate(row)
+            if reported.get(index) is not row:
+                report_store(report, index, pocket, result)
+                reported[index] = row
+            return result
+
         def grow(indices):
+            nonlocal trials, tracing, growing
+
+            begin = perf_counter()
             keys = [(i, ()) for i in indices]
-            offers, sizing = coverage(tuple(keys))
+            constraints = {}
+            if place:
+                for a, b in combinations(range(len(keys)), 2):
+                    if limits := gap(keys[a], keys[b]):
+                        constraints[a, b] = limits
+            offers, sizing = coverage(keys, constraints)
+            tracing += perf_counter() - begin
+            log(f"openings timing: coverage {tracing:.3f}s")
+            batch(offers)
+            begin = perf_counter()
+            priced_before = measuring
+            changed = False
             for slot, i in enumerate(indices):
-                if offers[slot][4] > PARALLAX_LIMIT:
+                current, prefix = offers[slot], None
+                if changed or growth[i]:
+                    current, prefix = coverage(keys, constraints, slot)
+                if not growth[i] or current[4] > PARALLAX_LIMIT:
+                    decide(current)
                     continue
+                old = evaluate(current)
                 for j in range(len(growth[i])):
+                    trials += 1
                     trial = keys.copy()
                     trial[slot] = i, (*keys[slot][1], j)
                     if candidate(*trial[slot])[0] > PARALLAX_LIMIT:
                         continue
-                    proposed, scale = coverage(tuple(trial))
-                    old, new = [price_offer(row, share, choice) for row in (offers[slot], proposed[slot])]
+                    proposed = constraints.copy()
+                    if place:
+                        for other in range(len(keys)):
+                            if other == slot:
+                                continue
+                            a, b = sorted((slot, other))
+                            if limits := gap(trial[a], trial[b]):
+                                proposed[a, b] = limits
+                            else:
+                                proposed.pop((a, b), None)
+                    proposed_row, proposed_prefix = coverage(trial, proposed, slot, prefix)
+                    new = evaluate(proposed_row)
                     if new.floor_saved - new.triangles > old.floor_saved - old.triangles:
-                        keys, offers, sizing = trial, proposed, scale
+                        keys, constraints, old = trial, proposed, new
+                        current, prefix = proposed_row, proposed_prefix
+                        changed = True
+                decide(current)
+            if changed:
+                offers, sizing = coverage(keys, constraints)
+                batch(offers)
+            growing += perf_counter() - begin - (measuring - priced_before)
             return offers, sizing
 
-        return chosen_cards(grow, len(detected), len(groups), choice, share)
+        result = chosen_cards(grow, len(detected), len(groups), choice, share, evaluate=decide)
+        log(f"openings timing: growth trials={trials} {growing:.3f}s")
+        log(f"openings timing: pieces priced={count} {measuring:.3f}s")
+        log(f"openings timing: total share={share:g} {perf_counter() - start:.3f}s")
+        return result
 
     return price
 
@@ -297,7 +422,18 @@ def price_offer(offer, share, choice):
     return Choice(len(saved), floor - ring, triangles + ring, shift, bool(card), ring, triangles, texels, reason)
 
 
-def chosen_cards(coverage, count, triangles, choice, share):
+def report_store(report, index, p, price):
+    detected = replace(p, envelope=None)
+    rim = np.ptp(detected.outline @ detected.axes.T, axis=0)
+    size = np.ptp(p.outline @ p.axes.T, axis=0)
+    saving = price.floor_saved - price.triangles
+    report(f"openings store: {index} rim={rim} footprint={size} ratio={np.prod(size) / np.prod(rim):g} "
+           f"plane={p.plane_name} depth={p.card_depth:g} shift_px={price.parallax_px:g} rows={price.saved} "
+           f"floor={price.floor_saved + price.ring} ring={price.ring} triangles={price.triangles} "
+           f"texels={price.texels} net={saving} {'kept' if price.card else 'dropped'} {price.reason}")
+
+
+def chosen_cards(coverage, count, triangles, choice, share, *, evaluate=None):
     """Reprice after drops so shared cuts are charged once in opening order."""
     choices, evaluated = [None] * count, [None] * count
     active = tuple(range(count))
@@ -305,11 +441,12 @@ def chosen_cards(coverage, count, triangles, choice, share):
         freed = np.zeros(triangles, dtype=bool)
         kept = []
         offers, sizing = coverage(active)
-        measure_floors((p for row in offers for pair in row[5] + row[6] for p in pair), share)
+        if evaluate is None:
+            measure_floors((p for row in offers for pair in row[5] + row[6] for p in pair), share)
         for row in offers:
             index, pocket, saved = row[:3]
             evaluated[index] = pocket
-            choices[index] = price_offer(row, share, choice)
+            choices[index] = evaluate(row) if evaluate else price_offer(row, share, choice)
             if choices[index].card:
                 kept.append((index, pocket))
                 freed[saved] = True

@@ -1838,19 +1838,30 @@ class PipelineTests(unittest.TestCase):
 
     @needs_llvm
     def test_store_growth(self):
+        from r3d.cards.openings import choice
         from r3d.mesh_import import detect_openings
-        from r3d.objects.allocate import FLOOR_SHARE
+        from r3d.objects import allocate
 
-        for depth, panels, width, grow in ((.8, 24, 1., False), (.05, 24, 1., True),
-                                           (.05, 1, 1., True), (.05, 1, 1.5, True)):
+        cases = ((.8, 24, 1., 64, 36, .27197000930072573, 441),
+                 (.05, 24, 1., 112, 63, 1.7850264409877994, 560),
+                 (.05, 1, 1., 66, 38, 1.8664841491145485, 560),
+                 (.05, 1, 1.5, 66, 38, 1.8664841491145485, 840))
+        for depth, panels, width, saved, floor, shift, texels in cases:
             with self.subTest(depth=depth, panels=panels, width=width):
                 src, job, scene = self.panel_fixture((depth, panels, width))
                 job.settings.openings = SimpleNamespace(choice="auto", ornaments=True)
                 with (patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
                       patch("r3d.mesh_import.switch_inputs", return_value=((30, 30), 1., 1.))):
                     price, _ = detect_openings(src, job, scene, UNIT, np.arange(len(src.tri_v)), (), ())
-                    result = price(FLOOR_SHARE)
-                print("store", depth, panels, result.prices, [p.box for _, p in result.kept])
+                    with (patch.object(choice, "measure_floors", wraps=choice.measure_floors) as batches,
+                          patch.object(allocate, "_measure", wraps=allocate._measure) as samples):
+                        result = price(allocate.FLOOR_SHARE)
+                self.assertEqual(samples.call_count, 0)
+                expected = choice.Choice(saved, floor, 2, shift, True, 0, 2, texels, "saving")
+                self.assertEqual(result.prices, [expected])
+                grow = saved > np.count_nonzero(np.isin(src.tri_o, [SCREEN, INTERIOR]))
+                if grow:
+                    self.assertGreater(batches.call_count, 1)
                 self.assertEqual(len(result.kept), 1)
                 _, pocket = result.kept[0]
                 self.assertEqual(pocket.box[1], -1.75 if grow else -1.)
@@ -1879,17 +1890,35 @@ class PipelineTests(unittest.TestCase):
 
     @needs_llvm
     def test_choice_report(self):
-        from contextlib import redirect_stdout
+        from contextlib import redirect_stderr, redirect_stdout
         from io import StringIO
         from r3d.cards import cards_report
+        from r3d.cards.openings.choice import Choice
+        from r3d.mesh_import import bake_geometry
 
         scene = self.scene()
         job, = scene.renderers
         output = StringIO()
-        with (redirect_stdout(output), patch("r3d.cards.openings.capture.capture_opaque", side_effect=AssertionError)):
+        table = []
+
+        def record(*args, **kwargs):
+            result, flats = bake_geometry(*args, **kwargs)
+            table.extend(result.prices)
+            return result, flats
+
+        with (redirect_stdout(output), redirect_stderr(output), patch.object(cards_report, "bake_geometry", record),
+              patch("r3d.cards.openings.capture.capture_opaque", side_effect=AssertionError)):
             self.assertEqual(cards_report.main([str(scene.path), "--object", job.object.name, "--choice"]), 0)
+        self.assertEqual(table, [
+            Choice(14, 4, 11, 69.55475644809793, False, 7, 4, 100440, "saving too low"),
+            Choice(8, 1, 15, 57.42052149747621, False, 7, 8, 76368, "saving too low"),
+            Choice(20, 24, 0, 46.19210857257469, True, -4, 4, 55428, "saving"),
+        ])
         lines = output.getvalue().splitlines()
-        self.assertTrue(any(line.startswith("openings store:") for line in lines))
+        first = output.getvalue().index
+        self.assertLess(first("openings store:"), first("openings round:"))
+        for stage in ("detection", "coverage", "growth trials=", "pieces priced=", "total"):
+            self.assertIn(f"openings timing: {stage}", output.getvalue())
         self.assertIn("bytes=", lines[-1])
 
     @needs_llvm

@@ -90,7 +90,6 @@ def table(data):
 
 def report_choice(job, scene):
     """Run the import through its first price, before lighting, allocation and capture."""
-    from dataclasses import replace
     from r3d.cards.openings.emit import PAGE_BYTES, picture_tiles
     from r3d.cards.pages import shelf_layout
     from r3d.objects.allocate import FLOOR_SHARE
@@ -100,18 +99,11 @@ def report_choice(job, scene):
     prices = choice.prices if choice else []
     for index, price in enumerate(prices):
         p = choice.evaluated[index]
-        detected = replace(p, envelope=None)
-        rim = np.ptp(detected.outline @ detected.axes.T, axis=0)
-        size = np.ptp(p.outline @ p.axes.T, axis=0)
         saving = price.floor_saved - price.triangles
         if price.card:
             tiles.extend((hi - lo)[::-1] for lo, hi in picture_tiles(p.picture))
             net += saving
             texels += price.texels
-        print(f"openings store: {index} rim={rim} footprint={size} ratio={np.prod(size) / np.prod(rim):g} "
-              f"plane={p.plane_name} depth={p.card_depth:g} shift_px={price.parallax_px:g} rows={price.saved} "
-              f"floor={price.floor_saved + price.ring} ring={price.ring} triangles={price.triangles} "
-              f"texels={price.texels} net={saving} {'kept' if price.card else 'dropped'} {price.reason}")
     for line in flats:
         print(line)
     pages = shelf_layout(tiles)[0] if tiles else 0

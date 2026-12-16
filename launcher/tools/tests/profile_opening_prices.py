@@ -1,5 +1,8 @@
-"""Time first-share pricing on one merged wall with recessed pockets."""
+"""Time first-share pricing on a merged wall or a growing storefront facade (--growth)."""
 
+import sys
+from dataclasses import replace
+from time import perf_counter
 import numpy as np
 
 from test_card_floor_saving import plate
@@ -12,6 +15,36 @@ CELLS = 240
 COLUMNS, ROWS = 5, 4
 HALF_WIDTH = 8
 DEPTH = 12
+STORES = 40
+PANELS = 3
+
+
+def facade():
+    """Repeat the panel fixture along one street, offering each lower panel separately."""
+    from test_openings import EXTRA, WALL, fixture, frontal_pocket
+    from r3d.cards.openings.choice import opening_candidates
+    from r3d.ray_query import RayQuery, STEP
+
+    src = fixture(window=(.05, PANELS, 1.))
+    stride = np.ptp(src.p[:, 0]) + 1.
+    offsets = (np.arange(STORES) - (STORES - 1) / 2) * stride
+    square = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
+    pockets, growth = [], []
+    for i, x in enumerate(offsets):
+        rows = np.arange(len(src.tri_v)) + i * len(src.tri_v)
+        p = frontal_pocket((square - [x, 0.],), len(square), src.p + [x, 0., 0.])
+        plane = replace(p.hole.plane, tris=rows[src.tri_o == WALL])
+        pockets.append(replace(p, hole=replace(p.hole, plane=plane),
+                               tris=rows[(src.tri_o != WALL) & (src.tri_o != EXTRA)]))
+        growth.append(np.split(rows[src.tri_o == EXTRA], PANELS))
+    src.tri_v = np.vstack([src.tri_v + i * len(src.p) for i in range(STORES)])
+    src.p = np.vstack([src.p + [x, 0., 0.] for x in offsets])
+    src.tri_o = np.concatenate([src.tri_o + i * (EXTRA + 1) for i in range(STORES)])
+    src.tri_m = np.tile(src.tri_m, STORES)
+    distance = np.ptp(offsets)
+    eyes = np.array([[0., 0., distance]])
+    return opening_candidates(src, pockets, RayQuery(src.p, src.tri_v), eyes, 1, distance, "auto",
+                              tick=STEP, growth=growth)
 
 
 def wall(cells=CELLS, columns=COLUMNS, rows=ROWS):
@@ -27,7 +60,12 @@ def wall(cells=CELLS, columns=COLUMNS, rows=ROWS):
     return points, faces, pockets
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and "--growth" in sys.argv:
+    price = facade()
+    start = perf_counter()
+    result = price(FLOOR_SHARE)
+    print(f"stores={STORES} kept={len(result.kept)} seconds={perf_counter() - start:.3f}")
+elif __name__ == "__main__":
     points, faces, pockets = wall()
 
     def coverage(active):
