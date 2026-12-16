@@ -261,6 +261,28 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     return geometry
 
 
+def shade_bars(src, bars, job, scene, occluder, bounce):
+    """Fit the two sides of each rectangle to its own member's albedo under the full scene's light."""
+    p = np.concatenate([corners for corners, _, _ in bars])
+    faces = np.concatenate([t + i * len(corners) for i, (corners, t, _) in enumerate(bars)])
+    rows = np.concatenate([member[:len(t)] for _, t, member in bars])
+    normals = vertex_normals(p, faces)
+    face, weights, area, points, turned, spacing = face_fit.face_points(p, normals, faces)
+    samples = np.empty_like(points)
+    for index, (_, _, member) in enumerate(bars):
+        uv = None if src.tri_t is None else src.tri_t[member]
+        own = with_triangles(src, src.tri_v[member], uv, src.tri_m[member])
+        selected = face // len(card_emit.QUAD_TRIANGLES) == index
+        samples[selected] = albedo_at(own, points[selected], spacing[selected], own.tri_m[0])
+    if job.bake:
+        lit = sided_light(points, turned, np.ones(len(points), bool), samples, samples, occluder, scene, job,
+                          bounce=bounce)
+    else:
+        lit = np.tile(encode_srgb8(samples), 2)
+    colours = face_fit.vertex_colours(len(p), faces, face, weights, area, lit)
+    return (p, colours, faces, src.tri_m[rows]), src.tri_o[rows]
+
+
 def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, measure=False, floor_share=None):
     """Allocate a fixed source selection, stopping before far levels for rate measurements."""
     settings, renderer = job.settings, job.renderer
@@ -360,8 +382,18 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
         tri_double = np.concatenate(all_double) if all_double else np.empty(0, dtype=int)
         tri_mat = np.concatenate(all_mat) if all_mat else np.empty(0, dtype=int)
         owners = np.concatenate(all_obj) if all_obj else np.empty(0, dtype=int)
-        missing = required_parts.difference(part_rows(owners, tri_mat))
-        missing_objects = np.setdiff1d(required_owners, owners)
+        represented = set(part_rows(owners, tri_mat))
+        bar_count = 0
+        if rest.bars:
+            if not hasattr(rest, 'lit_bars'):
+                rest.lit_bars = shade_bars(src, rest.bars, job, scene, occluder, bounce)
+            bars, bar_owners = rest.lit_bars
+            bar_count = len(bar_owners)
+            represented.update(part_rows(bar_owners, bars[3]))
+            mesh_report['bar_triangles'] = bar_count
+            log(f"held bars: {len(rest.bars)} rectangles, {bar_count} triangles")
+        missing = required_parts - represented
+        missing_objects = np.setdiff1d(required_owners, [obj for obj, _ in represented])
         stand_ins = {}
         if missing or len(missing_objects):
             available = np.zeros(len(source.tri_v), bool)
@@ -398,7 +430,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                                                                    preserve_corners=True, **kw))
                              if job.bake and carve else None,
                 report=mesh_report, shapes=shapes, held=np.concatenate(all_held) if all_held else None,
-                stand_ins=stand_ins, defer_skirts=not measure and bool(getattr(renderer, "face_samples", None)),
+                bar_count=bar_count, stand_ins=stand_ins, defer_skirts=not measure and bool(getattr(renderer, "face_samples", None)),
                 camera=seal_camera(scene) if steps.seal_seams else None)
             positions, rgb, tris, tri_mat = simplify(
                 positions, rgb.astype(np.float64), tris, tri_mat, renderer.variant.triangles,
@@ -406,10 +438,19 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
             deferred_skirts = allocation.skirts
             rgb = np.clip(np.round(rgb), 0, 255).astype(np.int64)
             tri_double = np.isin(tri_mat, double_sided).astype(np.int64)
+            if bar_count:
+                if rgb.shape[1] == RGB_CHANNELS:
+                    rgb = np.tile(rgb, 2)
+                positions, rgb, tris, tri_mat = _join_passes([(positions, rgb, tris, tri_mat), bars])
+                tri_double = np.r_[tri_double, np.ones(bar_count, int)]
+                allocation.output_owners = np.r_[allocation.output_owners, bar_owners]
+                counts = mesh_report['object_triangles']
+                for obj, rows in grouped_indices(bar_owners).items():
+                    counts[obj] = counts.get(obj, 0) + len(rows)
         step["triangles_out"] = len(tris)
     geometry = SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris,
                                tri_double=tri_double, tri_mat=tri_mat, scale=scale, bounce=bounce,
-                               mesh_report=mesh_report, curves=curves, skirts=deferred_skirts)
+                               mesh_report=mesh_report, curves=curves, skirts=deferred_skirts, bar_count=bar_count)
     if card_report is not None:
         mesh_report['cards'] = card_report
     if len(source_owners):
@@ -588,14 +629,18 @@ def flat_colours(job, scene, geometry, face_samples, **knobs):
                             bounce=geometry.bounce, ao=job.bake.ao, bounce_intensity=scene.indirect.intensity, **knobs)
 
     every = range(len(src.names))
-    if not src.two_sided:
+    bars = getattr(geometry, 'bar_count', 0)
+    if not src.two_sided and not bars:
         return coloured(geometry.tris, every, double_materials, front_albedo)
     # A point of a face has no normal here: its back reads the far skin's nearest point (back_albedo_at()).
     back_albedo = lambda centres, spacing, material: back_albedo_at(  # noqa: E731
         src, centres, None, front_albedo(centres, spacing, material), spacing)
     front = coloured(geometry.tris, every, set(), front_albedo)
     back = coloured(geometry.tris[:, ::-1], sorted(double_materials), set(), back_albedo)
-    return np.concatenate([front, back], axis=1)
+    colours = np.concatenate([front, back], axis=1)
+    if bars:
+        colours[-bars:] = np.rint(geometry.rgb[geometry.tris[-bars:]].mean(axis=1))
+    return colours
 
 
 def finish_skirts(geometry, face_rgb):
@@ -693,6 +738,7 @@ def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recor
         if flat:
             placed = SimpleNamespace(**vars(geometry))
             placed.positions, placed.tris, placed.tri_mat = p, t, labels
+            placed.bar_count = 0
             colours.append(flat_colours(job, scene, placed, job.renderer.face_samples))
         else:
             colours.append(rgb[t].reshape(-1, rgb.shape[1]))

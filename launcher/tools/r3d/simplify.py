@@ -114,6 +114,7 @@ class Allocation:
     defer_skirts: bool = False
     floor_share: float | None = None
     output_owners: object = None
+    bar_count: int = 0
     skirts: SkirtEdges | None = field(init=False, default=None)
 
 
@@ -755,7 +756,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     stand_in_pieces = {obj: allocate.Piece(floor_name(obj), mesh[0], mesh[2], 1, constant=True)
                        for obj, mesh in stand_ins.items()}
     pieces = [*(piece for _, piece in prototypes), *rest_pieces.values(), *stand_in_pieces.values()]
-    held_count = int(np.count_nonzero(held & rest))
+    held_count = int(np.count_nonzero(held & rest)) + allocation.bar_count
     fixed = tuple(count + held_count for count in allocation.fixed)
     costs = None
     rest_excess = 0
@@ -791,9 +792,9 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                                     output_triangles=count, locked_vertices=0, object_triangles={obj: count}))
         rest_count = sum(row['output_triangles'] for row in rest_report) + skirt_triangles
         rest_budget = sum(row['budget'] for row in rest_report)
-        drawn = allocation.fixed[0] + rest_count + sum(row['drawn_triangles'] for row in shared)
-        stored = allocation.fixed[1] + rest_count + sum(row['stored_triangles'] for row in shared)
-        reserve = allocate.split_reserve(rest_count, allocation.split_rate)
+        drawn = allocation.fixed[0] + allocation.bar_count + rest_count + sum(row['drawn_triangles'] for row in shared)
+        stored = allocation.fixed[1] + allocation.bar_count + rest_count + sum(row['stored_triangles'] for row in shared)
+        reserve = allocate.split_reserve(rest_count + allocation.bar_count, allocation.split_rate)
         log(f"  shared error trial {trial + 1}: {budget.error:.6g}, drawn {drawn}/{triangles}, "
             f"stored {stored}/{allocation.ceiling}, split reserve {reserve}")
         if allocate.within(drawn + reserve, stored + reserve, triangles, allocation.ceiling):
@@ -833,7 +834,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                 skirt_triangles = kept_triangles
             drawn -= removed
             stored -= removed
-            reserve = allocate.split_reserve(rest_count - removed, allocation.split_rate)
+            reserve = allocate.split_reserve(rest_count + allocation.bar_count - removed, allocation.split_rate)
         emitted.append((p, c, t, m))
         output_owners.append(owners)
     emitted.extend(stand_ins.values())
@@ -874,6 +875,9 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     if allocation.defer_skirts:
         allocation.skirts = borders
     else:
+        if borders is not None:
+            parents = allocation.output_owners[borders.adjacent]
+            allocation.output_owners = np.r_[allocation.output_owners, np.repeat(parents, skirts.TRIANGLES_PER_QUAD)]
         positions, colours, triangles, materials = skirts.append_skirts(positions, colours, triangles, materials, borders)
     return positions, colours, triangles, materials
 

@@ -165,23 +165,21 @@ def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
     for (rows, width, (corners, faces)), size in zip(candidates, pixel):
         if width < KEEP_ANY_COVERAGE * size:
             continue
+        faces = faces[:len(card_emit.QUAD_TRIANGLES)]
         if len(rows) <= len(faces):
             held[rows] = True
             continue
         seen[rows] = False
-        yield corners, faces, tri_m[rows[:len(faces)]], owners[rows[:len(faces)]]
+        yield corners, faces, rows
 
 
-def shown_at_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen, stacked, bars):
+def shown_at_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen, stacked):
     """Retain the scored members of a geometry winner through the subsequent shared collapse."""
-    if not plan.floors.meshes and not bars:
+    if not plan.floors.meshes:
         return points, (tri_v[seen], tri_m[seen], owners[seen], held[seen])
     replaced = np.zeros_like(plan.returned)
     meshes = []
     offset = len(points)
-    for corners, faces, materials, objects in bars:
-        meshes.append((corners, faces + offset, materials, objects, np.ones(len(faces), bool)))
-        offset += len(corners)
     for rows, mesh, objects in plan.floors.meshes:
         replaced[rows] = True
         keep = ~np.isin(objects, stacked)
@@ -336,11 +334,11 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         bars = []
         if settings.simplify and floor and floor < seen_for_thinning and units:
             bars = list(bar_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen))
-        points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects, bars)
+        points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects)
         step["triangles_out"] = len(shown[0])
     return SimpleNamespace(src=src, light_src=light_src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
-                           points=points, shown=shown, visible_rows=visible_rows,
+                           points=points, shown=shown, visible_rows=visible_rows, bars=bars,
                            aggregates=aggregates)
 
 

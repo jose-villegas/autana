@@ -201,7 +201,49 @@ class ThinUnitTests(unittest.TestCase):
             plan = SimpleNamespace(units=[candidate], returned=held.copy(), bar_views=lambda: (views, side))
             bars = list(bar_floors(plan, rows, mesh.vertices, t, owners, owners, held, ~held))
             self.assertEqual(bool(bars), expected)
+            if expected:
+                self.assertEqual(len(bars), len(candidate.members) - 1)
+                for _, faces, *_ in bars:
+                    self.assertEqual(len(faces), len(emit.QUAD_TRIANGLES))
             self.assertEqual(held[short].all(), expected)
+
+    def test_bar_floor_uses_the_member_even_with_a_wall_at_the_midplane(self):
+        from r3d.objects import stand_ins
+
+        box = soup.box((BAR_WIDTH, BAR_HEIGHT, BAR_DEPTH))
+        rectangle, faces = stand_ins.rectangle(np.zeros(3), np.eye(3)[[2, 0, 1]],
+                                                box.vertices.min(axis=0)[[2, 0, 1]],
+                                                box.vertices.max(axis=0)[[2, 0, 1]])
+        faces = faces[:len(emit.QUAD_TRIANGLES)]
+        p = np.vstack([box.vertices, rectangle])
+        colours = np.zeros_like(p)
+        colours[:len(box.vertices), 0] = 1.
+        colours[len(box.vertices):, 1] = 1.
+        t = np.vstack([box.faces, faces + len(box.vertices)])
+        src = SimpleNamespace(p=p, tri_v=t, tri_m=np.zeros(len(t), int), tri_o=np.zeros(len(t), int),
+                              uv=None, tri_t=None, textures=[None], names=['paint'], materials={}, colors=colours)
+        wall = mesh_import.albedo_at(src, rectangle, np.zeros(len(rectangle)), 0)
+        np.testing.assert_array_equal(wall, colours[len(box.vertices):])
+        bars = [(rectangle, faces, np.arange(len(box.faces)))]
+        (_, rgb, _, _), _ = mesh_import.shade_bars(src, bars, SimpleNamespace(bake=None), None, None, None)
+        expected = np.tile([stand_ins.RGB_MAX, 0, 0], (len(rectangle), 2))
+        np.testing.assert_array_equal(rgb, expected)
+
+    def test_bar_rectangle_budget_and_sidedness_survive_allocation(self):
+        settings, count = self.source_fixture()
+        settings.simplify = SimpleNamespace(dense_edge=BAR_HEIGHT, colour_deviation=1., seal_seams=False)
+        job, = albedo_jobs(settings)
+        job.renderer.variant.triangles = count - 1
+        pose = np.array([0., 0., PROBE_DISTANCE, 0., 0., -1.])
+        views = ProbeViews([pose], [], {})
+        with patch.object(emit, 'carded', return_value=([], {})), \
+                patch.object(mesh_import.selection, 'probe_views', return_value=views):
+            geometry = mesh_import.bake_geometry(job, None)
+        expected = BAR_COUNT * len(emit.QUAD_TRIANGLES)
+        self.assertEqual(geometry.mesh_report['bar_triangles'], expected)
+        self.assertTrue(geometry.tri_double[-expected:].all())
+        self.assertEqual(geometry.mesh_report['scene_total'], len(geometry.tris))
+        self.assertGreaterEqual(geometry.mesh_report['object_triangles'][0]['triangles'], expected)
 
     def test_irregular_stock_does_not_reserve_separate_floors(self):
         mesh = railing()

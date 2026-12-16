@@ -146,7 +146,8 @@ def card_arm(src, accepted, scene=None):
     else:
         meshes = [(scene.positions, scene.rgb, scene.tris, scene.tri_mat)]
         meshes.extend(lit for shape in scene.shapes or () for _, lit in shape['copies'])
-        p, rgb, t, _ = _join_passes(meshes)
+        width = max(c.shape[1] for _, c, _, _ in meshes)
+        p, rgb, t, _ = _join_passes([(p, np.tile(c, (1, width // c.shape[1])), t, m) for p, c, t, m in meshes])
     model = with_triangles(src, t, np.zeros_like(t), np.zeros(len(t), int), p=p, uv=src.uv[:0],
                            textures=[None], colors=None, names=[], materials={})
     colours = [rgb]
