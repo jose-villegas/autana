@@ -459,7 +459,7 @@ lab_play_path(lab_t* lab) {
     play_path(&path);
 }
 
-bool
+__attribute__((noinline)) bool
 lab_path_ended(const lab_t* lab) {
     const lab_path_t path = shown_path(lab);
     return path.duration_ms > 0 && path.at_ms >= path.duration_ms;
@@ -508,10 +508,15 @@ resume_scene(lab_t* lab) {
 
 /* The finger on the showing scene. A drag or a zoom pauses it on the frame
  * shown and turns its camera about the fitted orbit's subject or the path's
- * (lab_path_orbit_t); a double tap lets it go on, or plays an ended path
- * again. A scene with neither orbit is left alone. */
-static void
+ * (lab_path_orbit_t); a double tap lets it go on. A scene with neither orbit
+ * is left alone, as is one whose camera the app has taken. True when the
+ * double tap asks for an ended path again. Out of line, its frame gone before
+ * the path runs again or the scene updates. */
+static __attribute__((noinline)) bool
 steer_scene(lab_t* lab, uint32_t dt_ms, const input_t* input) {
+    if (lab->hooks.camera_taken != NULL && lab->hooks.camera_taken()) {
+        return false;
+    }
     lab_state_t* s = &lab->state;
     const viewport_t panel = {GFX_WIDTH, GFX_HEIGHT, display_quarter_now()};
     const orbit_motion_input_t steering = orbit_motion_touch_step(&s->touch, input, dt_ms, panel, shell_home_edge());
@@ -523,16 +528,13 @@ steer_scene(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     }
     if (steering.reset) {
         resume_scene(lab);
-        if (lab_path_ended(lab)) {
-            (void)lab_seek_path(lab, 0);
-            lab_play_path(lab);
-        }
     }
     if (fitted != NULL) {
         lab_orbit_steer(fitted, dt_ms, &steering, s->finger_paused ? 0 : lab_view_orbit_ms(lab->view));
     } else if (s->finger_paused) {
         lab_orbit_steer(&s->path_orbit, dt_ms, &steering, 0);
     }
+    return steering.reset && lab_path_ended(lab);
 }
 
 /* The finger, then the scene's own update() unless the finger has paused it,
@@ -543,7 +545,10 @@ steer_scene(lab_t* lab, uint32_t dt_ms, const input_t* input) {
 void
 lab_update(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     if (!lab->state.menu_open) {
-        steer_scene(lab, dt_ms, input);
+        if (steer_scene(lab, dt_ms, input)) {
+            (void)lab_seek_path(lab, 0);
+            lab_play_path(lab);
+        }
         const lab_scene_t* scene = lab_current(lab);
         if (scene->update != NULL && !lab->state.finger_paused) {
             scene->update(dt_ms);

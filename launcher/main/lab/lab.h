@@ -38,6 +38,9 @@ typedef struct {
     void (*scene_leaving)(void);
     /* Before a scene's frame(). */
     void (*frame_begin)(const lab_scene_t* scene);
+    /* Whether the app is moving the showing camera itself: the lab then leaves
+     * the finger and its orbit alone. */
+    bool (*camera_taken)(void);
     /* After the finger's orbit and the scene's update(), menu open or not. */
     void (*update_end)(uint32_t dt_ms);
     /* The words after the console word that the lab's own commands did not

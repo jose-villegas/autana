@@ -15,10 +15,13 @@
 #include "apps/render_lab/herd/scene_herd.h"
 #include "apps/render_lab/render_lab.h"
 #include "apps/render_lab/scene_baked.h"
+#include "apps/render_lab/tests/scene_suite.h"
 #include "core/tune.h"
+#include "display/display.h"
 #include "esp_log.h"
 #include "gfx/gfx.h"
 #include "lab/test/lab_test.h"
+#include "math/linear/affine2x.h"
 #include "render/context/render_context.h"
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
@@ -48,15 +51,18 @@ release_fixture(void) {
  * deep chain. */
 static input_t touch;
 
-/* One frame with the finger at `x` on the centre row, landed at the centre. */
+/* One frame with the finger `dx` right of the centre, as the picture is held, where it landed. */
 static __attribute__((noinline)) void
-finger_frame(bool pressed, bool down, bool released, int x) {
+finger_frame(bool pressed, bool down, bool released, int dx) {
+    const affine2x_t turn = affine2x_quarter_turn(display_quarter_now(), GFX_WIDTH, GFX_HEIGHT);
+    const affine2x_t axes = {turn.x_axis, turn.y_axis, {0, 0}};
+    const vec2i_t along = affine2x_map_pixel(&axes, (vec2i_t){dx, 0});
     touch = (input_t){0};
     touch.pressed = pressed;
     touch.down = down;
     touch.released = released;
     touch.press = (vec2i_t){CENTRE_X, CENTRE_Y};
-    touch.point = (vec2i_t){x, CENTRE_Y};
+    touch.point = (vec2i_t){CENTRE_X + along.x, CENTRE_Y + along.y};
     (void)lab_test_frame(false, &touch);
 }
 
@@ -69,8 +75,8 @@ idle(uint32_t ms) {
 
 static void
 tap(void) {
-    finger_frame(true, true, false, CENTRE_X);
-    finger_frame(false, false, true, CENTRE_X);
+    finger_frame(true, true, false, 0);
+    finger_frame(false, false, true, 0);
 }
 
 /* Whether the last frame refined settle tiles: only a held camera's does. */
@@ -117,11 +123,11 @@ expect_eye(vec3f_t expected) {
 /* Lands at the centre and drags right DRAG_PX a frame for DRAG_FRAMES, then lets go. */
 static __attribute__((noinline)) void
 drag(void) {
-    finger_frame(true, true, false, CENTRE_X);
+    finger_frame(true, true, false, 0);
     for (int i = 1; i <= DRAG_FRAMES; i++) {
-        finger_frame(false, true, false, CENTRE_X + (i * DRAG_PX));
+        finger_frame(false, true, false, i * DRAG_PX);
     }
-    finger_frame(false, false, true, CENTRE_X + (DRAG_FRAMES * DRAG_PX));
+    finger_frame(false, false, true, DRAG_FRAMES * DRAG_PX);
 }
 
 typedef struct {
@@ -130,23 +136,12 @@ typedef struct {
     uint32_t clip_ms;
 } moment_t;
 
-/* How far along its clip the scene's animated subject is, time owed to a pose
- * not yet due included; 0 for a scene that animates none. */
-static uint32_t
-clip_ms(entity_t subject) {
-    scene_row_t row;
-    const scene_t* scene = scene_entity_row(subject, &row);
-    if (scene == NULL || scene->animators[row].layer.current.clip == ANIM_LAYER_CLIP_NONE) {
-        return 0;
-    }
-    return scene->animators[row].layer.current.playhead.t_ms + scene->animators[row].owed_ms;
-}
-
 static __attribute__((noinline)) moment_t
 moment(void) {
     const lab_path_t path = lab_current(&render_lab)->path();
     const entity_t director = camera_director(path.entity);
-    return (moment_t){eye(), handle_is_none(director) ? path.at_ms : director_time_ms(director), clip_ms(path.entity)};
+    return (moment_t){eye(), handle_is_none(director) ? path.at_ms : director_time_ms(director),
+                      scene_suite_clip_ms(path.entity)};
 }
 
 /* A swipe stops the scene on the frame shown and turns the camera; it stays
@@ -222,13 +217,13 @@ test_the_ended_demo_orbits_settles_and_replays(void) {
     TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, idle_settling(REST_MS), "the ended demo settles");
     const vec3f_t ended_at = eye();
 
-    finger_frame(true, true, false, CENTRE_X);
+    finger_frame(true, true, false, 0);
     for (int i = 1; i <= DRAG_FRAMES; i++) {
-        finger_frame(false, true, false, CENTRE_X + (i * DRAG_PX));
+        finger_frame(false, true, false, i * DRAG_PX);
         TEST_ASSERT_FALSE_MESSAGE(eye().x == ended_at.x && eye().z == ended_at.z, "the drag turned the camera");
         TEST_ASSERT_FALSE_MESSAGE(settled(), "nothing settles while the drag moves the camera");
     }
-    finger_frame(false, false, true, CENTRE_X + (DRAG_FRAMES * DRAG_PX));
+    finger_frame(false, false, true, DRAG_FRAMES * DRAG_PX);
     TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, idle_settling(REST_MS), "let go, the picture settles again");
     TEST_ASSERT_TRUE_MESSAGE(lab_path_ended(&render_lab), "a drag never replays");
 

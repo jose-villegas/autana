@@ -52,9 +52,21 @@ may turn about (`lab_path_t.orbit`); one with neither leaves the finger nothing.
 | double tap | puts the camera back on the path and the scene goes on from the paused moment; an ended path plays again from its start | springs the camera home, and the scene goes on |
 | single tap | nothing | nothing |
 
-A paused scene stays paused through further swipes. Its clocks stand
-(`scene_hold_time()`), its `update()` is not called, and once a fling has coasted
-to a stop the picture settles.
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Playing
+    Playing --> Paused: drag or zoom
+    Paused --> Paused: drag or zoom
+    Paused --> Playing: double tap
+    Playing --> Ended: a path that plays once
+    Ended --> Paused: drag or zoom
+    Ended --> Playing: double tap, from the start
+```
+
+A paused scene's clocks stand (`scene_hold_time()`) and its `update()` is not
+called, so a clip chosen meanwhile shows at the double tap. The finger does
+nothing while the app holds the camera (`lab_hooks_t.camera_taken`).
 
 | `lab_path_orbit_t` | Is |
 |---|---|

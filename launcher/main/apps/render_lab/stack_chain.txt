@@ -4,18 +4,16 @@ indirect lab_frame : scene_baked_frame
 indirect lab_frame : scene_baked_enter scene_capybara_enter scene_baked_exit scene_capybara_exit
 indirect lab_frame : render_lab_dynres_apply app_render_lab.c:frame_begin app_render_lab.c:leave_scene
 indirect lab_enter : scene_baked_enter scene_capybara_enter render_lab_dynres_apply
-indirect lab_exit : scene_baked_exit scene_capybara_exit app_render_lab.c:leave_scene
+indirect lab.c:exit_scene : scene_baked_exit scene_capybara_exit app_render_lab.c:leave_scene
 indirect lab.c:enter_scene : scene_baked_enter scene_capybara_enter render_lab_dynres_apply
 indirect lab_frame : scene_baked_status
 indirect lab_frame : scene_capybara_frame capybara_status
-indirect lab_update : scene_capybara_sponza_update scene_herd_update scene_stress_update render_lab_fly_frame
-indirect lab.c:fitted_orbit : scene_capybara_orbit scene_herd_orbit
+indirect lab_update : scene_capybara_sponza_update scene_herd_update scene_stress_update scene_water_update render_lab_fly_frame
+indirect lab.c:steer_scene : scene_capybara_orbit scene_herd_orbit render_lab_flying
 indirect lab_console : scene_capybara_console render_lab_fly_console
 indirect lab_path_duration_ms lab.c:shown_path : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path scene_capybara_sponza_path
-indirect lab.c:seek_path : scene_herd.c:seek_walk scene_stress.c:seek_flap scene_capybara_sponza.c:seek_run
 indirect lab_seek_path : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path scene_capybara_sponza_path scene_herd.c:seek_walk scene_stress.c:seek_flap scene_capybara_sponza.c:seek_run
 indirect lab_play_path : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path scene_capybara_sponza_path scene_herd.c:play_walk scene_stress.c:play_flap scene_capybara_sponza.c:play_run
-indirect lab.c:pose_console : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path scene_capybara_sponza_path scene_herd.c:seek_walk scene_stress.c:seek_flap scene_capybara_sponza.c:seek_run scene_herd.c:play_walk scene_stress.c:play_flap scene_capybara_sponza.c:play_run
 indirect lab_menu_screen_draw : scene_capybara_controls render_lab_settings_draw
 indirect ui_toggle_id : measure_text_height
 indirect lab_test_enter : app_render_lab.c:render_lab_enter
@@ -40,6 +38,7 @@ indirect suite_scene_switch.c:test_capybara_sponza_runner_casts_its_silhouette :
 
 indirect suite_capybara_perf.c:report_stage : suite_capybara_perf.c:skin_slice suite_capybara_perf.c:animate_slice suite_capybara_perf.c:step
 indirect suite_capybara_perf.c:test_animation_and_frame_cost suite_capybara_perf.c:test_console_gallop_blends_and_skins suite_scene_switch.c:show_scene suite_scene_switch.c:test_dynamic_resolution_toggle_follows_the_showing_scene suite_water_perf.c:test_water_tour_stages : render_lab_console
+indirect suite_demo_end_device.c:moment : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_capybara_sponza_path
 indirect suite_render_lab_fly.c:console : render_lab_console
 indirect suite_layout_perf.c:pass : app_render_lab.c:render_lab_update app_render_lab.c:render_lab_frame
 indirect suite_partial_perf.c:play : suite_partial_perf.c:start_gallop suite_partial_perf.c:start_water suite_partial_perf.c:start_held_end suite_partial_perf.c:start_flythrough

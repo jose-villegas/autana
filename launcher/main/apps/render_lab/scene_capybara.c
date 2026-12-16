@@ -2,8 +2,8 @@
  * scene_capybara: the capybara on its meadow, orbited by one finger.
  *
  * The camera circles its bounding sphere at the distance that fits it from
- * every angle (lab_orbit_fit()), steered by the lab. The capybara is skinned and lit at run time; the
- * meadow's light is baked.
+ * every angle (lab_orbit_fit()), steered by the lab. The capybara is skinned
+ * and lit at run time; the meadow's light is baked.
  */
 
 #include <math.h>
@@ -148,8 +148,6 @@ static lab_orbit_t*
 scene_capybara_orbit(void) {
     return handle_is_none(capybara) || failure[0] != '\0' ? NULL : &orbit;
 }
-
-/* Every frame already redraws the whole screen. */
 
 /* The shell has already drawn the scene into the framebuffer. */
 static void

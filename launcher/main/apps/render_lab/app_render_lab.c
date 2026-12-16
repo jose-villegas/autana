@@ -51,6 +51,7 @@ lab_t render_lab = {
             .scene_settle = render_lab_dynres_apply,
             .scene_leaving = leave_scene,
             .frame_begin = frame_begin,
+            .camera_taken = render_lab_flying,
             .update_end = render_lab_fly_frame,
             .console = render_lab_fly_console,
             .test_render = render_lab_apply_raster_settings,

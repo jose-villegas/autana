@@ -56,6 +56,8 @@ test_a_flight_crosses_its_scene_in_the_same_time_whatever_its_units(void) {
 #include <math.h>
 
 #include "apps/render_lab/render_lab.h"
+#include "gfx/gfx.h"
+#include "input/input.h"
 #include "lab/test/lab_test.h"
 #include "math/scalar/units.h"
 #include "scene/animator/animator.h"
@@ -295,6 +297,27 @@ test_release_lets_a_playing_clip_move_the_camera_again(void) {
     TEST_ASSERT_TRUE(distance(home->position, camera_position()) > FLY_TOLERANCE);
 }
 
+/* A scene the finger has paused gives its camera up to a flight, which holds
+ * it with the keys let go. */
+static void
+test_a_flight_takes_the_camera_from_the_finger(void) {
+    (void)fixture();
+    const vec2i_t centre = {GFX_WIDTH / 2, GFX_HEIGHT / 2};
+    input_t drag = {.pressed = true, .down = true, .press = centre, .point = centre};
+    lab_test_frame(false, &drag);
+    drag.pressed = false;
+    drag.point.x += DRAG_PIXELS;
+    lab_test_frame(false, &drag);
+    TEST_ASSERT_TRUE(render_lab.state.finger_paused);
+
+    const vec3f_t orbited = camera_position();
+    TEST_ASSERT_TRUE(console(FORWARD_LINE));
+    lab_test_frame(false, NULL);
+    TEST_ASSERT_TRUE(console(STILL_LINE));
+    frames(2);
+    TEST_ASSERT_FLOAT_WITHIN(FLY_TOLERANCE, stride(), distance(orbited, camera_position()));
+}
+
 /* A scene switch ends the flight: the keys held fly nothing in the new scene. */
 static void
 test_a_scene_switch_ends_the_flight(void) {
@@ -325,6 +348,7 @@ run_render_lab_fly_suite(void) {
     RUN_TEST(test_a_flight_with_no_lines_ends_where_it_began);
     RUN_TEST(test_lines_keep_a_flight_past_the_idle_limit);
     RUN_TEST(test_release_lets_a_playing_clip_move_the_camera_again);
+    RUN_TEST(test_a_flight_takes_the_camera_from_the_finger);
     RUN_TEST(test_a_scene_switch_ends_the_flight);
 #endif
 }

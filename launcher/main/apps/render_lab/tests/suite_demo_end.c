@@ -87,6 +87,7 @@ typedef struct {
     int plays;
     lab_path_orbit_t orbit;
     lab_orbit_t fitted;
+    bool camera_taken; /* the app holds the camera */
 } probe_t;
 
 static probe_t probe;
@@ -214,39 +215,30 @@ fitted_path(void) {
     return (lab_path_t){.scene = probe.loaded.scene, .entity = probe.subject};
 }
 
-static const lab_scene_t track_scene = {
-    .key = TRACK_KEY,
-    .family = "Demo end",
-    .name = "Demo end",
-    .enter = probe_enter,
-    .frame = probe_frame,
-    .update = probe_update,
-    .exit = probe_exit,
-    .path = probe_path,
-};
-static const lab_scene_t flight_scene = {
-    .key = FLIGHT_KEY,
-    .family = "Demo flight",
-    .name = "Demo flight",
-    .enter = flight_enter,
-    .frame = probe_frame,
-    .update = count_update,
-    .exit = probe_exit,
-    .path = flight_path,
-};
-static const lab_scene_t fitted_scene = {
-    .key = FITTED_KEY,
-    .family = "Demo fitted",
-    .name = "Demo fitted",
-    .enter = fitted_enter,
-    .frame = probe_frame,
-    .update = count_update,
-    .exit = probe_exit,
-    .orbit = fitted_orbit,
-    .path = fitted_path,
-};
+/* A probe scene; the rest are its path and orbit. */
+#define PROBE_SCENE(key_, name_, enter_, update_, ...)                                                                 \
+    {.key = key_,                                                                                                      \
+     .family = name_,                                                                                                  \
+     .name = name_,                                                                                                    \
+     .enter = enter_,                                                                                                  \
+     .frame = probe_frame,                                                                                             \
+     .update = update_,                                                                                                \
+     .exit = probe_exit,                                                                                               \
+     __VA_ARGS__}
+
+static const lab_scene_t track_scene =
+    PROBE_SCENE(TRACK_KEY, "Demo end", probe_enter, probe_update, .path = probe_path);
+static const lab_scene_t flight_scene =
+    PROBE_SCENE(FLIGHT_KEY, "Demo flight", flight_enter, count_update, .path = flight_path);
+static const lab_scene_t fitted_scene =
+    PROBE_SCENE(FITTED_KEY, "Demo fitted", fitted_enter, count_update, .orbit = fitted_orbit, .path = fitted_path);
 
 static const lab_scene_t* const probe_scenes[] = {&track_scene, &flight_scene, &fitted_scene};
+
+static bool
+camera_taken(void) {
+    return probe.camera_taken;
+}
 
 LAB_VIEW(demo_end_view, "demo_end_probe");
 static lab_t probe_lab = {
@@ -254,6 +246,7 @@ static lab_t probe_lab = {
     .console_word = "demoend",
     .scenes = probe_scenes,
     .scene_count = sizeof probe_scenes / sizeof probe_scenes[0],
+    .hooks = {.camera_taken = camera_taken},
 };
 LAB_REGISTER(probe_lab);
 static const app_t probe_app = {.name = "Demo End Lab", LAB_APP_CALLBACKS(probe_lab)};
@@ -321,15 +314,18 @@ play_to_the_end(void) {
     TEST_ASSERT_TRUE(lab_path_ended(&probe_lab));
 }
 
-/* Lands at the centre and moves right DRAG_PX a frame for DRAG_FRAMES; still held. */
+/* Lands at the centre. */
 static void
-drag_right(void) {
+land(void) {
     const input_t down = finger(true, true, false, 0, 0);
     step(&down);
-    for (int i = 1; i <= DRAG_FRAMES; i++) {
-        const input_t moved = finger(false, true, false, i * DRAG_PX, 0);
-        step(&moved);
-    }
+}
+
+/* Moves the held finger `dx` right of the centre. */
+static void
+slide(int dx) {
+    const input_t moved = finger(false, true, false, dx, 0);
+    step(&moved);
 }
 
 static void
@@ -338,10 +334,18 @@ lift(int dx) {
     step(&up);
 }
 
+/* Lands at the centre and moves right DRAG_PX a frame for DRAG_FRAMES; still held. */
+static void
+drag_right(void) {
+    land();
+    for (int i = 1; i <= DRAG_FRAMES; i++) {
+        slide(i * DRAG_PX);
+    }
+}
+
 static void
 tap(void) {
-    const input_t down = finger(true, true, false, 0, 0);
-    step(&down);
+    land();
     lift(0);
 }
 
@@ -363,8 +367,7 @@ double_tap(void) {
 static void
 zoom_out(void) {
     tap();
-    const input_t down = finger(true, true, false, 0, 0);
-    step(&down);
+    land();
     for (int i = 1; i <= ZOOM_FRAMES; i++) {
         input_t moved = finger(false, true, false, 0, -(i * ZOOM_PX));
         step(&moved);
@@ -401,17 +404,6 @@ static void
 expect_orbiting(vec3f_t point, float distance) {
     TEST_ASSERT_FLOAT_WITHIN_MESSAGE(POSE_EPSILON, distance, distance_to(point), "at its distance");
     TEST_ASSERT_FLOAT_WITHIN_MESSAGE(FACING_EPSILON, 1.0F, facing(point), "facing it");
-}
-
-/* How far into its clip the fitted scene's subject is, time owed to a pose
- * not yet due included. */
-static uint32_t
-clip_ms(void) {
-    scene_row_t row;
-    const scene_t* scene = scene_entity_row(probe.subject, &row);
-    TEST_ASSERT_NOT_NULL(scene);
-    const scene_animator_t* animator = &scene->animators[row];
-    return animator->layer.current.playhead.t_ms + animator->owed_ms;
 }
 
 static void
@@ -595,33 +587,43 @@ test_a_seek_takes_over_from_the_finger(void) {
     TEST_ASSERT_EQUAL_UINT32(1000 + FRAME_MS, probe.path_ms);
 }
 
+/* Where the camera was when the drag found it; static, off the stack under the skinning chain. */
+static transformf_t found;
+
+static __attribute__((noinline)) vec3f_t
+point_ahead(void) {
+    found = transform_local(probe.camera);
+    return vec3f_add(found.position, vec3f_scale(quatf_rotate(found.rotation, vec3f_unit_z()), AHEAD));
+}
+
+static __attribute__((noinline)) void
+expect_back(void) {
+    const transformf_t back = transform_local(probe.camera);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&found, &back, sizeof found, "the camera is where the flight left it");
+}
+
 /* With no subject the camera turns about the point ahead of where the drag
  * found it, and the director's clock stands until the double tap. */
 static void
 test_a_directors_flight_pauses_about_the_point_ahead(void) {
     fixture_on(FLIGHT_KEY);
     idle(FLOWN_MS);
-    const input_t down = finger(true, true, false, 0, 0);
-    step(&down);
-    const transformf_t shown = transform_local(probe.camera);
-    const vec3f_t point = vec3f_add(shown.position, vec3f_scale(quatf_rotate(shown.rotation, vec3f_unit_z()), AHEAD));
+    land();
+    const vec3f_t point = point_ahead();
     const uint32_t shown_ms = director_time_ms(probe.camera);
     TEST_ASSERT_GREATER_THAN_UINT32(0, shown_ms);
-    const input_t moved = finger(false, true, false, DRAG_PX, 0);
-    step(&moved);
+    slide(DRAG_PX);
     lift(DRAG_PX);
     idle(REST_MS);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(shown_ms, director_time_ms(probe.camera), "the flight stands still");
-    TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, distance_to(shown.position));
+    TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, distance_to(found.position));
     expect_orbiting(point, AHEAD);
 
     tap();
-    const input_t again = finger(true, true, false, 0, 0);
+    land();
     const input_t up = finger(false, false, true, 0, 0);
-    step(&again);
     probe_app.update(FRAME_MS, &up);
-    const transformf_t back = transform_local(probe.camera);
-    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&shown, &back, sizeof shown, "the camera is where the flight left it");
+    expect_back();
     scene_render(FRAME_MS, 0, PICTURE_PX, PICTURE_PX);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(shown_ms + FRAME_MS, director_time_ms(probe.camera), "and it flies on");
 }
@@ -655,24 +657,44 @@ test_a_fitted_orbit_pauses_its_subject_and_a_double_tap_brings_both_back(void) {
     fixture_on(FITTED_KEY);
     idle(FLOWN_MS);
     const vec3f_t home = eye_now();
-    const input_t down = finger(true, true, false, 0, 0);
-    step(&down);
-    const uint32_t shown_ms = clip_ms();
+    land();
+    const uint32_t shown_ms = scene_suite_clip_ms(probe.subject);
     const int updates = probe.updates;
     TEST_ASSERT_GREATER_THAN_UINT32(0, shown_ms);
-    const input_t moved = finger(false, true, false, DRAG_PX, 0);
-    step(&moved);
+    slide(DRAG_PX);
     lift(DRAG_PX);
     idle(REST_MS);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(shown_ms, clip_ms(), "the clip stands still");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(shown_ms, scene_suite_clip_ms(probe.subject), "the clip stands still");
     TEST_ASSERT_EQUAL_INT(updates, probe.updates);
     TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, distance_to(home));
 
     tap();
     tap();
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(shown_ms + FRAME_MS, clip_ms(), "the clip goes on from there");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(shown_ms + FRAME_MS, scene_suite_clip_ms(probe.subject),
+                                     "the clip goes on from there");
     idle(REST_MS);
     expect_at(home, "the camera springs home");
+}
+
+/* The app's own camera is the app's: a swipe neither pauses the scene under
+ * it nor moves it, and one the finger had paused leaves it where the app puts it. */
+static void
+test_the_finger_leaves_a_camera_the_app_has_taken(void) {
+    fixture();
+    probe.camera_taken = true;
+    swipe();
+    const uint32_t played_ms = probe.path_ms;
+    idle(FRAME_MS);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(played_ms + FRAME_MS, probe.path_ms, "the scene plays on");
+
+    probe.camera_taken = false;
+    swipe();
+    probe.camera_taken = true;
+    transformf_t flown = transform_local(probe.camera);
+    flown.position = TARGET_FROM;
+    transform_set_local(probe.camera, flown);
+    swipe();
+    expect_at(TARGET_FROM, "the app's camera stays put");
 }
 
 void
@@ -694,6 +716,7 @@ run_demo_end_suite(void) {
     RUN_TEST(test_a_held_flight_stays_held);
     RUN_TEST(test_the_next_scene_is_not_paused);
     RUN_TEST(test_a_fitted_orbit_pauses_its_subject_and_a_double_tap_brings_both_back);
+    RUN_TEST(test_the_finger_leaves_a_camera_the_app_has_taken);
 }
 
 SUITE_REGISTER(run_demo_end_suite);
