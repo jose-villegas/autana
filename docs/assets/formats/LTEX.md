@@ -13,14 +13,30 @@ A card cluster names one MASK1 page on chart 0 and every triangle draws with
 it: the mask, rather than the plane test, cuts the card. Texel 0 preserves
 the pixel; texel 1 draws palette colour 1.
 
-A scene names the renderers it draws textured, and their materials, in its
+A scene names the renderers it draws textured, and the side of their textures, in its
 `<scene>.textures.toml`
 ([`texture_settings.py`](../../../launcher/tools/r3d/texture/texture_settings.py)):
 
-| Scene | Object | Its textures |
+| Scene | Object | Its settings |
 |---|---|---|
 | Bistro | `street_fitted_full` | [`bistro.textures.toml`](../../../launcher/demo/bistro/bistro.textures.toml) |
 | Sponza | `atrium_fitted_full` | [`sponza.textures.toml`](../../../launcher/demo/sponza/sponza.textures.toml) |
+
+The texture bake ([`texture_stage.py`](../../../launcher/tools/r3d/texture/texture_stage.py)) chooses the
+materials: those whose texture brings the mesh nearer its references
+([`texture_gain.py`](../../../launcher/tools/r3d/colours/texture_gain.py)). The rest stay vertex coloured.
+
+```mermaid
+flowchart LR
+    Levels["Levels bundle"] --> All["Every textured material<br/>as LTEX and LUVS"]
+    Source["Source materials"] --> All
+    All --> With["Colours solved<br/>with the textures"]
+    Levels --> Without["Colours solved<br/>with none"]
+    With --> Gain["Error each material<br/>takes off the training views"]
+    Without --> Gain
+    Gain -->|"above zero"| Pack["Texture pack"]
+    Gain -->|"zero or less"| Plain["Vertex colours"]
+```
 
 ![Bistro's street on host: the source render, the vertex colours alone, and the cobblestones and beige brick textured, with each one's CIE76 error against the source](../../images/render/bistro-street-textured.png)
 

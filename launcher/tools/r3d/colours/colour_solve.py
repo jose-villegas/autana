@@ -48,6 +48,7 @@ class Pixels(NamedTuple):
     pattern: np.ndarray    # (pixels, 3) float32 factors of the colours, 1 where plain
     shown: np.ndarray      # (pixels, 3) uint8, the reference
     facing: np.ndarray     # (pixels,) float32 cosine between the triangle and the reference's surface, 0 at its sky
+    ray: np.ndarray        # (pixels,) int32 place in its view's picture
 
 
 def scene_cuts(stored, texture_entries):
@@ -137,7 +138,10 @@ def cut_pixels(cut, textures, views):
                 pattern[on] = _texels(cut, textures, tri[on], bary[on], origin[ray[on]], steps)
             found.append(Pixels((tri + np.where(front, 0, len(cut.tris))).astype(np.int32),
                                 bary[:, :2].astype(np.float32), pattern, picture.reshape(-1, 3)[ray],
-                                np.maximum(facing, 0).astype(np.float32)))
+                                np.maximum(facing, 0).astype(np.float32), ray.astype(np.int32)))
+    if not found:
+        none = np.zeros(0, dtype=np.int32)
+        return Pixels(none, np.zeros((0, 2)), np.zeros((0, 3)), np.zeros((0, 3), dtype=np.uint8), np.zeros(0), none)
     return Pixels(*(np.concatenate(column) for column in zip(*found)))
 
 

@@ -5,12 +5,15 @@ import sys
 import threading
 import types
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from r3d.texture import source_charts, texture_asset as ltex, uv_transfer as luvs  # noqa: E402
+from asset.asset_pack import parse_pack  # noqa: E402
+from r3d.texture import source_charts, texture_asset as ltex, texture_stage, uv_transfer as luvs  # noqa: E402
 from r3d.texture.pattern import decode_pattern  # noqa: E402
 from test_texture_asset import assert_opener_accepts, fake_scene, three_cluster_scene  # noqa: E402
 
@@ -265,19 +268,44 @@ class SourceChartsTests(unittest.TestCase):
 
 
 class SourceEntriesTests(unittest.TestCase):
-    def test_a_pattern_without_a_textured_material_is_named(self):
+    def test_rows_for_the_chosen_materials(self):
         mesh, source = fake_scene()
-        for patterns in (["Brick_*", "Missing"], ["Glass"]):
-            with self.subTest(patterns=patterns), self.assertRaisesRegex(ValueError, patterns[-1]):
-                source_charts.source_entries(mesh, "m", source, source_charts.source_layout(source, SIZE), patterns)
-
-    def test_rows_for_matched_materials(self):
-        mesh, source = fake_scene()
-        rows = source_charts.source_entries(mesh, "m", source, source_charts.source_layout(source, SIZE), ["Brick_*"])
+        chosen = source_charts.textured_materials(source)
+        self.assertEqual(chosen, [i for i, texture in enumerate(source.textures) if texture is not None])
+        rows = source_charts.source_entries(mesh, "m", source, source_charts.source_layout(source, SIZE), chosen)
         self.assertEqual([(name, kind) for name, kind, _ in rows],
                          [(luvs.texture_name("m", 0), ltex.TYPE), (luvs.name_for_mesh("m"), luvs.TYPE)])
         texture = decode_pattern(rows[0][2]).indexed
         self.assertEqual((len(texture.levels[0]), texture.tint), (SIZE, (90, 90, 90)))
+
+
+class TextureStageTests(unittest.TestCase):
+    """The stage over a scene of three textured materials, with the gain each has."""
+
+    def pack(self, gains):
+        mesh = SimpleNamespace()
+        source = SimpleNamespace(textures=[object(), None, object(), object()])
+        calls = []
+
+        def entries(_mesh, name, _source, _layout, chosen):
+            calls.append(list(chosen))
+            return [(f"{name}.t{k}", ltex.TYPE, bytes([i])) for k, i in enumerate(chosen)]
+
+        with mock.patch.multiple(texture_stage, load_source=mock.Mock(return_value=source), source_layout=mock.Mock(),
+                                 read_bundle_mesh=mock.Mock(return_value=mesh), source_entries=entries,
+                                 texture_gains=mock.Mock(return_value=np.array(gains)), log=mock.Mock()), \
+                mock.patch.multiple(texture_stage.mesh_bundle, decode=mock.Mock(return_value=([], [])),
+                                    rest_parts=mock.Mock(return_value=["rest"])):
+            job = SimpleNamespace(settings=None, asset_name="rest")
+            return calls, parse_pack(texture_stage.texture(b"", job, SimpleNamespace(size=SIZE), "references"))
+
+    def test_only_the_materials_that_gain_are_packed(self):
+        calls, packed = self.pack([0.5, -0.1, 2.0])
+        self.assertEqual(calls, [[0, 2, 3], [0, 3]])
+        self.assertEqual([blob for _, (_, blob) in sorted(packed.items())], [bytes([0]), bytes([3])])
+
+    def test_a_renderer_no_texture_helps_packs_none(self):
+        self.assertEqual(self.pack([0.0, -0.1, 0.0])[1], {})
 
 
 if __name__ == "__main__":

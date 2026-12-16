@@ -941,6 +941,19 @@ class FittedBakeTests(FittedBakeCase):
         self.assertEqual([item.kind for item in chained.produced], ["levels", "texture"])
         self.assertEqual(chained.produced[1].stages["start_sha256"], FIT_SHA256)
 
+    def test_a_texture_keys_on_the_references_its_materials_are_chosen_on(self):
+        level = self.level(LOCKED_SHA256)
+
+        def made(references):
+            return bake.texture_bake(level, self.reference, "entry", {"size": 1}, {level.key: FIT_SHA256, **references},
+                                     bake.tool_digests())
+
+        first, second = (made({self.reference.key: sha256}) for sha256 in (REFERENCE_SHA256, MADE_SHA256))
+        self.assertNotEqual(first.key, second.key)
+        waiting = made({})
+        self.assertIsNone(waiting.key)
+        self.assertIn(f"its reference {self.reference.key} is not locked", bake.unlocked(waiting))
+
     def test_colours_key_on_the_levels_reference_and_texture_bytes_and_wait_for_each(self):
         fit, level, colour = self.fit(LOCKED_SHA256), self.level(LOCKED_SHA256), self.colour(LOCKED_SHA256)
         known = {self.start.key: LOCKED_SHA256, self.reference.key: REFERENCE_SHA256, fit.key: FIT_SHA256,

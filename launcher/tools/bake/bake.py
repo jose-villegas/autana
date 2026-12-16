@@ -27,9 +27,9 @@ A fitted renderer has a CPU start (`<entry>.start.bundle`), a GPU reference set
 names its inputs' locked bytes; only the final bundle enters a pack. The reference set is keyed on what it reads
 (reference_set.ReferenceInputs), not on the start, so fits that share those inputs share it. A fit reads
 only locked bytes, so it makes the same bytes on any GPU in the pinned environment.
-A renderer with `textures` adds a CPU texture bake (`<entry>.texture.pack`, r3d/texture/) whose key
-names its mesh's locked bytes (a fitted renderer's levels), or those `bake` made of it in the same command; its
-entries join that mesh's pack. A fitted renderer's colours are solved with its texture drawn, so their key names both.
+A fitted renderer with `textures` adds a CPU texture bake (`<entry>.texture.pack`, r3d/texture/) whose key
+names its levels' and reference set's locked bytes, or those `bake` made of them in the same command; its
+entries join that mesh's pack. The renderer's colours are solved with its texture drawn, so their key names both.
 
 `list` prints every bake with its key, or with `--missing` those a run must make: LOCK has no row for it, or a
 seeded one. `bake` makes each of them into the cache (produce.py), and with `--out` also copies each one there as it is made, the folder a CI
@@ -148,7 +148,7 @@ STAGES = {
     "colours": ("r3d/colours/colours_stage.py:colours", "r3d/reference_set.py:unpack_references"),
     "blend": ("gltf/blend_skin_to_glb.py",),
     "sound": ("audio/sound_import.py",),
-    "texture": ("r3d/texture/texture_stage.py:texture",),
+    "texture": ("r3d/texture/texture_stage.py:texture", "r3d/reference_set.py:unpack_references"),
     "sh_probes": ("r3d/sh_probe_bake.py:bake",),
 }
 BLEND_EXPORT = "gltf/blend_skin_to_glb.py"
@@ -159,7 +159,8 @@ KINDS = ("blend", "mesh", "reference", "fit", "levels", "texture", "colours", "s
 FOLLOWING_KINDS = ("levels", "texture", "colours")
 # A textured renderer's texture bake: its materials' LTEX entries and its mesh's LUVS (r3d/texture/), as a pack.
 TEXTURE_SUFFIX = ".texture.pack"
-WAITS = {"levels": "waits for its fit", "texture": "waits for its mesh", "colours": "waits for its levels and texture"}
+WAITS = {"levels": "waits for its fit", "texture": "waits for its mesh and reference set",
+         "colours": "waits for its levels and texture"}
 # What a fit whose key waits for its inputs asks for, when the same run would make it.
 BAKE_INPUTS_FIRST = "bake its start and reference set first: bake.py bake --kind mesh, then --kind reference"
 SOUND_SUFFIX = ".sond"
@@ -808,18 +809,20 @@ def locked_starts(lock, *made):
     return starts
 
 
-def texture_bake(mesh, entry, textures, starts, tools):
+def texture_bake(mesh, reference, entry, textures, starts, tools):
     """The texture bake of packed mesh bake `mesh`, entry `entry`, drawing `textures` (r3d/texture/texture_settings):
-    its key names the mesh's locked bytes, the textures and the import's sources."""
+    its key names the locked bytes of the mesh and of the reference set its materials are chosen on, the textures and
+    the import's sources."""
     job = mesh.job
-    mesh_sha256 = None if mesh.key is None else starts.get(mesh.key)
+    mesh_sha256, reference_sha256 = (None if item.key is None else starts.get(item.key) for item in (mesh, reference))
     _settings, sources = import_recipe(job.settings, tools)
-    key = None if mesh_sha256 is None else digest(
-        ["texture", mesh_sha256, canonical(textures), sources, tools["texture"]])
+    key = None if None in (mesh_sha256, reference_sha256) else digest(
+        ["texture", mesh_sha256, reference_sha256, canonical(textures), sources, tools["texture"]])
     return Bake(output=f"{entry}{TEXTURE_SUFFIX}", source=mesh.source, holder=mesh.holder, kind="texture", key=key,
                 suffix=TEXTURE_SUFFIX, tree=mesh.tree.with_name(f"{entry}{TEXTURE_SUFFIX}"), job=job,
-                scene=mesh.scene, stages={"start": mesh.key, "start_sha256": mesh_sha256, "texture": key, "textures": textures},
-                start=mesh)
+                scene=mesh.scene, stages={"start": mesh.key, "start_sha256": mesh_sha256, "reference": reference.key,
+                                           "reference_sha256": reference_sha256, "texture": key, "textures": textures},
+                start=mesh, reference=reference)
 
 
 def colours_bake(levels, reference, texture, output, starts, tools):
@@ -913,7 +916,10 @@ def bakes_in(packs, jobs, starts=None):
                         packed=not fitted)
             found.append(mesh)
             textures = renderer_textures(asker, holder) if job.object is not None else None
-            texture = None if textures is None else texture_bake(mesh, entry, textures, starts, tools)
+            if textures is not None and not fitted:
+                raise SettingsError(f"{asker}: {holder} draws textured but has no fit, whose references choose its "
+                                    "materials")
+            texture = None if textures is None else texture_bake(mesh, reference, entry, textures, starts, tools)
             if texture is not None:
                 found.append(texture)
             if fitted:
@@ -999,7 +1005,7 @@ def describe(bake, why, again):
 def unlocked(bake):
     """Why LOCK has no row for `bake`."""
     if bake.key is None:
-        names = {"levels": ("fit",), "texture": ("start",), "colours": ("levels", "reference", "texture")}.get(
+        names = {"levels": ("fit",), "colours": ("levels", "reference", "texture")}.get(
             bake.kind, ("start", "reference"))
         waiting = " and ".join(f"{name} {bake.stages[name]}" for name in names
                                if name in bake.stages and bake.stages.get(f"{name}_sha256") is None)
@@ -1022,7 +1028,7 @@ def bake_again(bake):
     if bake.key is None and bake.kind == "levels":
         return "lock its fit first: bake.py lock --from-run N with the Bakes GPU run that made it"
     if bake.key is None and bake.kind == "texture":
-        return "lock its mesh first: bake.py lock --from-run N with the run that made it"
+        return "lock its mesh and reference set first: bake.py lock --from-run N with the runs that made them"
     if bake.key is None and bake.kind == "colours":
         return "lock its levels and texture first: bake.py lock --from-run N with the run that made them"
     if bake.key is None:

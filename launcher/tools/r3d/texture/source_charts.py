@@ -15,7 +15,7 @@ from r3d.geometry import (TriangleSearch, barycentric, corner_edges, face_normal
 from r3d.texture import texture_asset
 from r3d.texture.pattern import material_texture, pack_pattern
 from r3d.texture.uv_transfer import (CHARTS, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs, drawn_tint,
-                                     matched, name_for_mesh, pack_luvs, texel_uvs, texture_name)
+                                     name_for_mesh, pack_luvs, texel_uvs, texture_name)
 
 # Texels a triangle's UVs may lie from its source's, the median over SAMPLES, before a chart moves them by up to JOIN.
 # 1, 2, 4 and 8 were tried: 2 scored best over both scenes' training views with their own texture lists.
@@ -199,15 +199,13 @@ def source_luvs(mesh, layout, material_ids):
     return Luvs(np.concatenate(uvs), shifts, materials, codes, len(points), len(material_ids))
 
 
-def source_entries(mesh, mesh_id, source, layout, patterns):
+def textured_materials(source):
+    return [i for i, texture in enumerate(source.textures) if texture is not None]
+
+
+def source_entries(mesh, mesh_id, source, layout, chosen):
     """The pack rows (name, type, bytes) texturing `mesh_id` over `source` and its `layout`: one LTEX per source
-    material matching `patterns` that has a texture, and the mesh's LUVS."""
-    textured = [i for i, texture in enumerate(source.textures) if texture is not None]
-    names = [source.names[i] for i in textured]
-    for pattern in patterns:
-        if not matched(names, [pattern]):
-            raise ValueError(f"no textured source material matches {pattern!r}")
-    chosen = [textured[k] for k in matched(names, patterns)]
+    material in `chosen`, all textured, and the mesh's LUVS."""
     luvs = source_luvs(mesh, layout, chosen)
     rows = [(texture_name(mesh_id, k), texture_asset.TYPE,
              pack_pattern(material_texture(source.textures[i].levels[0], layout.size, drawn_tint(mesh, luvs, k))))

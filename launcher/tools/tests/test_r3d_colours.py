@@ -13,7 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from asset.asset_pack import build_pack, parse_pack  # noqa: E402
 from r3d import lcol_asset, mesh_bundle  # noqa: E402
-from r3d.colours import colour_solve, colours_stage, stored_colours  # noqa: E402
+from r3d.colours import colour_solve, colours_stage, stored_colours, texture_gain  # noqa: E402
 from r3d.curves import curve_format  # noqa: E402
 from r3d.curves.curve_asset import write_curves  # noqa: E402
 from r3d.curves.curve_fit import Curve  # noqa: E402
@@ -77,7 +77,8 @@ def picture(eye, textured):
         return (origin + direction * ((z - origin[:, 2]) / direction[:, 2])[:, None])[:, :2]
 
     x, y = meets(0.0).T
-    shown = rest_colour(x, y) * (texel_factor(x, y) if textured else 1.0)
+    drawn = x < 0 if textured == "left" else np.full(len(x), bool(textured))
+    shown = rest_colour(x, y) * np.where(drawn[:, None], texel_factor(x, y), 1.0)
     for place, colour in zip(COPY_PLACES, COPY_COLOURS):
         shown[(np.abs(meets(COPY_Z) - place) < COPY_HALF).all(axis=1)] = colour
     normal = np.tile([0.0, 0.0, 1.0], (SIZE * SIZE, 1))
@@ -108,15 +109,18 @@ def fitted_bundle():
     return mesh_bundle.encode(entries, copies)
 
 
-def checker_pack(bundle):
-    """The texture pack that draws the checker over the whole rest."""
+def checker_pack(bundle, halves=False):
+    """The texture pack that draws the checker over the whole rest, with `halves` as two materials that meet at x 0."""
     mesh = read_bundle_mesh(mesh_bundle.decode(bundle)[0], REST)
     texels = (mesh.pos[:, :2] / mesh.position_scale + HALF) / (2 * HALF) * TEXTURE_SIDE
-    uvs = luvs.card_luvs(mesh, np.rint(texels * (1 << luvs.UV_SHIFT)), np.zeros(len(mesh.clusters), dtype=int))
+    pages = np.array([halves and mesh.pos[first:first + count, 0].mean() > 0 for first, count, *_ in mesh.clusters],
+                     dtype=int)
+    uvs = luvs.card_luvs(mesh, np.rint(texels * (1 << luvs.UV_SHIFT)), pages)
     rows = (np.add.outer(np.arange(TEXTURE_SIDE), np.arange(TEXTURE_SIDE)) % 2).tolist()
     indexed = ltex.Indexed((FITTED,) * 3, [*PALETTE, *[PALETTE[0]] * (ltex.COLOURS - len(PALETTE))], [rows])
+    entry = pack_pattern(Pattern(indexed, REACH))
     return build_pack([(luvs.name_for_mesh(REST), luvs.TYPE, luvs.pack_luvs(uvs)),
-                       (luvs.texture_name(REST, 0), ltex.TYPE, pack_pattern(Pattern(indexed, REACH)))])
+                       *((luvs.texture_name(REST, k), ltex.TYPE, entry) for k in range(uvs.material_count))])
 
 
 def write_references(folder, textured):
@@ -215,6 +219,31 @@ class ColoursStageTests(unittest.TestCase):
         self.assertEqual(len(self.before), len(self.after))
 
 
+class TextureGainTests(unittest.TestCase):
+    """The checker drawn as two materials, one on each half of the rest."""
+
+    def gains(self, textured):
+        bundle = fitted_bundle()
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(colour_solve, "PRIOR_PIXELS", WEAK_PRIOR):
+            write_references(pathlib.Path(work), textured)
+            return texture_gain.texture_gains(bundle, checker_pack(bundle, halves=True), work, 2)
+
+    def test_a_texture_gains_where_the_references_show_its_pattern_and_loses_where_they_do_not(self):
+        left, right = self.gains("left")
+        self.assertGreater(left, 0)
+        self.assertLess(right, 0)
+
+    def test_a_material_no_view_shows_gains_nothing(self):
+        bundle = fitted_bundle()
+        with tempfile.TemporaryDirectory() as work:
+            write_references(pathlib.Path(work), True)
+            gains = texture_gain.texture_gains(bundle, checker_pack(bundle), work, 1)
+            self.assertEqual(gains.shape, (1,))
+            (pathlib.Path(work) / fit_sets().training[0][0]).write_text(
+                poses_text(SIZE, SIZE, LENS, 0.1, [(*eye, EYE_Z, 0.0, 0.0, 1.0) for eye in EYES]))
+            self.assertEqual(texture_gain.texture_gains(bundle, checker_pack(bundle), work, 1).tolist(), [0.0])
+
+
 class StoredColoursTests(unittest.TestCase):
     def test_every_cut_is_the_whole_surface_and_each_cluster_counts_in_one(self):
         mesh = read_bundle_mesh(mesh_bundle.decode(fitted_bundle())[0], REST)
@@ -241,7 +270,7 @@ class StoredColoursTests(unittest.TestCase):
         rgb = np.array([[10.0] * 3, [20.0] * 3, [30.0] * 3, [40.0] * 3])
         pixels = colour_solve.Pixels(np.zeros(3, dtype=np.int32), np.eye(3, 2, dtype=np.float32),
                                      np.ones((3, 3), dtype=np.float32), np.full((3, 3), 90, np.uint8),
-                                     np.ones(3, dtype=np.float32))
+                                     np.ones(3, dtype=np.float32), np.arange(3))
         out = colour_solve.solve(rgb, [cut], [pixels])
         np.testing.assert_allclose(out[3], 40.0)
         # One pixel each against the pull's: solved, but held near the fitted colours.

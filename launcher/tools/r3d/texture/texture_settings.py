@@ -3,16 +3,16 @@
 
     [[renderers]]
     object = "street_fitted_full"     # a scene object with a baked mesh_renderer
-    materials = ["Brick_*"]           # source materials, matched as objects.meshes match them
     size = 64                         # each texture's side in texels, level 0
 
-The texture bake alone reads this file, so a scene's other bakes keep their keys when it changes."""
+The texture bake chooses the materials (texture_stage.py). It alone reads this file, so a scene's other bakes keep
+their keys when it changes."""
 import functools
 import pathlib
 import tomllib
 from types import SimpleNamespace
 
-from r3d.import_settings import SettingsError, check_keys, count, strings, text
+from r3d.import_settings import SettingsError, check_keys, count, text
 from r3d.texture.texture_asset import size_log2_of
 
 SCENE_SUFFIX = ".scene.toml"
@@ -26,7 +26,7 @@ def settings_path(scene_path):
 
 @functools.cache
 def load(path):
-    """{object name: SimpleNamespace(materials, size)} of the textures file at `path`, empty when there is none."""
+    """{object name: SimpleNamespace(size)} of the textures file at `path`, empty when there is none."""
     path = pathlib.Path(path)
     if not path.is_file():
         return {}
@@ -35,12 +35,9 @@ def load(path):
     rows = {}
     for index, row in enumerate(table["renderers"]):
         where = f"{path.name}: renderers[{index}]"
-        check_keys(row, ("object", "materials", "size"), where)
+        check_keys(row, ("object", "size"), where)
         name = text(row["object"], f"{where}.object")
-        textures = SimpleNamespace(materials=strings(row["materials"], f"{where}.materials"),
-                                   size=count(row["size"], f"{where}.size"))
-        if not textures.materials:
-            raise SettingsError(f"{where}.materials must name a material")
+        textures = SimpleNamespace(size=count(row["size"], f"{where}.size"))
         try:
             size_log2_of(textures.size)
         except ValueError as error:

@@ -343,6 +343,19 @@ def produce_fit(bake, cache, lock):
         return record(bake, target, cache, on_gpu=True)
 
 
+def produce_texture(bake, cache, lock):
+    from r3d.reference_set import unpack_references
+    from r3d.texture.texture_stage import texture
+
+    with tempfile.TemporaryDirectory() as work:
+        references = pathlib.Path(work) / "references"
+        unpack_references(input_file(bake, cache, lock, "reference").read_bytes(), references)
+        target = pathlib.Path(work) / bake.output
+        target.write_bytes(texture(input_file(bake, cache, lock).read_bytes(), bake.job,
+                                   bake.stages["textures"], references))
+        return record(bake, target, cache)
+
+
 def produce_colours(bake, cache, lock):
     from r3d.colours.colours_stage import colours
     from r3d.reference_set import unpack_references
@@ -401,11 +414,7 @@ def produce(bake, cache, lock=None, blender=None, fresh_references=None):
             return record(bake, target, cache)
     if bake.kind == "texture":
         check_environment(("texture",))
-        from r3d.texture.texture_stage import texture
-        with tempfile.TemporaryDirectory() as work:
-            target = pathlib.Path(work) / bake.output
-            target.write_bytes(texture(input_file(bake, cache, lock or {}).read_bytes(), bake.job, bake.stages["textures"]))
-            return record(bake, target, cache)
+        return produce_texture(bake, cache, lock or {})
     if bake.kind == "colours":
         check_environment(("colours",))
         return produce_colours(bake, cache, lock or {})
