@@ -122,6 +122,13 @@ def prepare_references(inputs, work, store=None, progress=None):
     return count
 
 
+def one_sided(source, settings):
+    """Which of the source's triangles draw from their front only."""
+    import numpy as np
+
+    return ~np.isin(source.names, sorted(settings.double_sided))[source.tri_m]
+
+
 def probe_views(settings, scene):
     """Choose training and held-out probe faces. Alpha-masked triangles let rays through cut texels."""
     import numpy as np
@@ -136,7 +143,8 @@ def probe_views(settings, scene):
     if settings.alpha_keep is not None:
         query = RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, settings.alpha_keep))
     near = scene.camera.components["camera"].near_z
-    return probes.select(source.p, source.tri_v, scene.region, near, settings.fit.probes.spacing, PROBE_SEED, query=query)
+    return probes.select(source.p, source.tri_v, scene.region, near, settings.fit.probes.spacing, PROBE_SEED, query=query,
+                         one_sided=one_sided(source, settings))
 
 
 def probe_face(settings):

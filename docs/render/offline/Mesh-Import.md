@@ -162,6 +162,8 @@ Probes move away from walls. A probe still inside geometry is
 dropped<sup>[[119]](../../Citations.md#majercik-2021)</sup>. Each probe has
 six 90-degree cube faces, each `face` pixels square. The greedy pick keeps
 faces that add source coverage<sup>[[120]](../../Citations.md#minoux-1978)</sup>.
+A training face with over `BACK_VIEW` of its picture on the backs of one-sided
+triangles is not offered to the pick: the fit can move such a wall past the camera.
 
 | Key | What it is | Default |
 |---|---|---|

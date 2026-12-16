@@ -33,7 +33,7 @@ from r3d.mesh_source import load_source  # noqa: E402
 from r3d.poses import camera_basis, camera_rays  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.reference_render import hit_albedo  # noqa: E402
-from r3d.reference_set import PROBE_SEED, held_out_rows, reference_inputs  # noqa: E402
+from r3d.reference_set import PROBE_SEED, held_out_rows, one_sided, reference_inputs  # noqa: E402
 from r3d.scene_name import scene_id  # noqa: E402
 from r3d.views import probes  # noqa: E402
 
@@ -279,7 +279,7 @@ def probed(scene_path, object_name):
     source.intersector = RayQuery(source.p, source.tri_v,
                                   hit_filter=None if keep_alpha is None else AlphaTest(source, keep_alpha))
     views = probes.select(source.p, source.tri_v, scene.region, camera.near_z, inputs.probes.spacing, PROBE_SEED,
-                          query=source.intersector)
+                          query=source.intersector, one_sided=one_sided(source, job.settings))
     found = placed_training(source.p, source.tri_v, camera.near_z, PROBE_SEED, views, source.intersector)
     unknown = {probe["fate"] for probe in found} - set(FATES)
     if unknown:

@@ -28,7 +28,7 @@ class ProbeFigureViewTests(unittest.TestCase):
         from unittest.mock import patch
 
         scene = pathlib.Path(__file__).resolve().parents[2] / "demo/bistro/bistro.scene.toml"
-        source = SimpleNamespace(p=[], tri_v=[], textures=[])
+        source = SimpleNamespace(p=[], tri_v=[], tri_m=np.zeros(0, dtype=int), names=[], textures=[])
         views = SimpleNamespace(training=[], record={})
         with patch.object(probe_figures, "load_source", return_value=source), \
              patch.object(probe_figures, "RayQuery"), \

@@ -24,6 +24,10 @@ RAYS = 32
 BACKFACE = 0.25
 # Farthest a probe moves off a wall or out of geometry, as a share of its cell.
 RELOCATE = 0.45
+# Share of a training face's pixels on the backs of one-sided triangles past which it is not trained on: it looks
+# out from behind a wall, where the fit may move the wall past the camera. The Bistro fit opened over 1% more sky in
+# 4 of its 554 faces, all from 16% on; 10% left out 56 of them, and 21 of Sponza's 798.
+BACK_VIEW = 0.1
 # Largest offset of a probe from its cell centre, as a share of the cell.
 JITTER = 0.4
 # Nearest front face a probe may have, in near planes: nearer, its faces clip the surface into holes.
@@ -125,15 +129,18 @@ def cube_poses(points):
     return [np.concatenate([point, np.asarray(face, dtype=float)]) for point in points for face in FACES]
 
 
-def shown(query, triangles, poses, width, height, lens):
-    """Per pose, the triangles it shows at MIN_PIXELS or more, one ray per pixel."""
-    sets = []
+def shown(query, normals, one_sided, poses, width, height, lens):
+    """Per pose, the triangles it shows at MIN_PIXELS or more, one ray per pixel, and the share of its pixels on the
+    backs of `one_sided` triangles."""
+    sets, behind = [], []
     for pose in poses:
         origins, directions = camera_rays(width, height, lens, pose[:3], pose[3:6], 1)
         hit, _, tri = query.first_hits(origins, directions)
-        counts = np.bincount(tri[hit], minlength=triangles)
+        counts = np.bincount(tri[hit], minlength=len(normals))
+        away = one_sided[tri[hit]] & (np.einsum("ij,ij->i", normals[tri[hit]], directions[hit]) > 0)
         sets.append(np.flatnonzero(counts >= MIN_PIXELS))
-    return sets
+        behind.append(np.count_nonzero(away) / (width * height))
+    return sets, np.array(behind)
 
 
 def greedy_faces(sets, seen, plateau=PLATEAU, limit=None):
@@ -164,11 +171,12 @@ class ProbeViews(NamedTuple):
     face_lens: float = FACE_LENS
 
 
-def select(positions, tris, region, near, spacing, seed, *, query=None, targets=None,
+def select(positions, tris, region, near, spacing, seed, *, query=None, targets=None, one_sided=None,
            select_size=SELECT_SIZE, face_lens=FACE_LENS, held_out_faces=HELD_OUT_FACES):
     """Keep cube faces from probes in the region, or in the source bounds without one.
     The ray query is opaque by default. A targets mask limits which triangles count toward a face's gain.
-    Both roles start with no targets shown and trace at select_size and face_lens.
+    A training face with over BACK_VIEW of its pixels on the backs of `one_sided` triangles (none without the mask) is
+    not picked: the pick covers what it showed from other faces. Both roles start with no targets shown and trace at select_size and face_lens.
     """
     positions, tris = np.asarray(positions, dtype=float), np.asarray(tris)
     lo, hi = region if region is not None else (positions.min(axis=0), positions.max(axis=0))
@@ -178,6 +186,7 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
     spacing = spacing_for(lo, hi, spacing, near)
     query = RayQuery(positions, tris) if query is None else query
     normals = face_normals(positions, tris)[0]
+    one_sided = np.zeros(len(tris), bool) if one_sided is None else np.asarray(one_sided, dtype=bool)
     unseen = np.zeros(len(tris), bool) if targets is None else ~np.asarray(targets, dtype=bool)
     record = {"spacing": spacing, "region": [list(map(float, lo)), list(map(float, hi))], "triangles": len(tris)}
     if targets is not None:
@@ -186,10 +195,13 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
     for role, role_seed, start, limit in (("train", seed, unseen, None),
                                           ("held_out", seed + 1, unseen, held_out_faces)):
         poses, state = region_poses(query, normals, lo, hi, spacing, near, role_seed)
-        picked, gains = greedy_faces(shown(query, len(tris), poses, select_size, select_size, face_lens), start,
-                                     limit=limit)
+        sets, behind = shown(query, normals, one_sided, poses, select_size, select_size, face_lens)
+        behind = behind > BACK_VIEW
+        offered = [s[:0] if hidden and role == "train" else s for s, hidden in zip(sets, behind)]
+        picked, gains = greedy_faces(offered, start, limit=limit)
         kept[role] = [poses[i] for i in picked]
         record[role] = {"probes": len(state), "inside": int(np.count_nonzero(state == "inside")),
-                        "near": int(np.count_nonzero(state == "near")), "faces": len(poses), "kept": len(picked),
+                        "near": int(np.count_nonzero(state == "near")),
+                        "behind": int(np.count_nonzero(behind)), "faces": len(poses), "kept": len(picked),
                         "shown_after": int(np.count_nonzero(start & ~unseen)) + int(sum(gains))}
     return ProbeViews(kept["train"], kept["held_out"], record, face_lens)
