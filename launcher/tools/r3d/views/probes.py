@@ -203,6 +203,12 @@ def cube_poses(points):
     return [np.concatenate([point, np.asarray(face, dtype=float)]) for point in points for face in FACES]
 
 
+def region_poses(query, normals, lo, hi, spacing, near, seed):
+    """(the cube faces of the region's kept probes, every probe's state)."""
+    moved, state = place(query, normals, lo, hi, spacing, near, seed)
+    return cube_poses(moved[state == "kept"]), state
+
+
 def shown(query, triangles, poses, width, height, lens):
     """Per pose, (the triangles it shows at MIN_PIXELS or more, the share of its picture that meets a surface), one
     ray per pixel."""
