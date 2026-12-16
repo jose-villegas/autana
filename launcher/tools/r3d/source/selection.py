@@ -301,6 +301,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
             double = np.array([src.names[material] in double_names for material in tri_m])
             seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, settings.seed,
                                      visibility_unit)
+        visible_rows = rest_rows[seen & ~excluded]
         visibility_culled = set(np.setdiff1d(src.tri_o, src.tri_o[seen]).tolist()) if visibility else set()
         step["triangles_out"] = int(seen.sum())
     aggregates = set() if units and settings.simplify else None
@@ -339,7 +340,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         step["triangles_out"] = len(shown[0])
     return SimpleNamespace(src=src, light_src=light_src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
-                           points=points, shown=shown,
+                           points=points, shown=shown, visible_rows=visible_rows,
                            aggregates=aggregates)
 
 

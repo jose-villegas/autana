@@ -66,7 +66,7 @@ from r3d.source import midsurface, selection  # noqa: E402
 from r3d.source.selection import far_skins as far_skins
 from r3d.curves.curve_fit import fit_curve, light_curve
 from r3d.curves import curve_asset, curve_format
-from r3d.simplify import Allocation, densify, simplify  # noqa: E402
+from r3d.simplify import Allocation, _join_passes, densify, simplify  # noqa: E402
 from r3d.cards.switch_inputs import bake_inputs as switch_inputs
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
@@ -181,25 +181,32 @@ def fidelity_poses(scene, object_name, frames, dt):
                             number_format=".9g")
 
 
+def part_rows(owners, materials):
+    """Triangle rows by (source object, material) in source order."""
+    parts, codes = np.unique(np.column_stack([owners, materials]), axis=0, return_inverse=True)
+    return {tuple(parts[i]): rows for i, rows in grouped_indices(codes.ravel()).items()}
+
+
 def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bounce):
     if not len(missing):
         return {}
-    rows_by_owner = grouped_indices(source.tri_o)
+    rows_by_part = part_rows(source.tri_o, source.tri_m)
     channels = (2 if source.two_sided else 1) * RGB_CHANNELS
     stand_ins = {}
-    for obj in missing.tolist():
-        rows = rows_by_owner[obj]
+    for obj, material in sorted(missing):
+        rows = rows_by_part[obj, material]
         points, faces = compact(source.p, source.tri_v[rows])
         mesh = points, np.zeros((len(points), channels)), faces, source.tri_m[rows]
         if obj in unseen:
             stand = box_stand_in(*mesh)
-            if stand.kind == 'box':
+            if stand.kind == 'box' and source.object_names[obj] not in boxes:
                 boxes.append(source.object_names[obj])
         else:
             stand = shape_at_floor(*mesh, PERMISSIVE)
-        stand_ins[obj] = shade_placed(source, job, scene, stand.positions, stand.rgb, stand.tris, stand.materials,
-                                    occluder, bounce, preserve_corners=True, lit=job.bake is not None)[0]
-    return stand_ins
+        shaded, _ = shade_placed(source, job, scene, stand.positions, stand.rgb, stand.tris, stand.materials,
+                                 occluder, bounce, preserve_corners=True, lit=job.bake is not None)
+        stand_ins.setdefault(obj, []).append(shaded)
+    return {obj: _join_passes(meshes) for obj, meshes in stand_ins.items()}
 
 
 def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None):
@@ -258,7 +265,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
     """Allocate a fixed source selection, stopping before far levels for rate measurements."""
     settings, renderer = job.settings, job.renderer
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
-    source, source_rows, ownership = plan.kept, plan.rows, plan.ownership
+    source, source_rows, ownership = src, plan.rows, plan.ownership
     source_owners = np.unique(src.tri_o) if settings.simplify else ()
     masked_objects = plan.masked_objects
     accepted_cards, card_report = plan.accepted, plan.reports
@@ -273,9 +280,16 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                 if row.get('rejection'):
                     log(f"cards: {row['group']}: rejected by {row['rejection']} "
                         f"({row['candidate_triangles']} triangles, cap {row['triangle_cap']})")
-    card_decide.check_masked_parts(src, settings, scene, plan.units, masked_objects, ownership.claimed,
-                                   dropped=plan.dropped)
+    masked_rows = card_decide.check_masked_parts(src, settings, scene, plan.units, masked_objects,
+                                                  ownership.claimed, dropped=plan.dropped)
     rest = plan.rest or selection.rest_geometry(job, scene, src, plan, carve=carve, recorder=recorder)
+    visible = rest.visible_rows
+    required_parts = set(part_rows(src.tri_o[visible], src.tri_m[visible])) if settings.simplify else set()
+    if settings.simplify and masked_rows is not None:
+        claimed = ownership.claimed
+        uncovered = set(part_rows(src.tri_o[masked_rows], src.tri_m[masked_rows]))
+        uncovered.difference_update(part_rows(src.tri_o[claimed], src.tri_m[claimed]))
+        required_parts.update(key for key in uncovered if key[0] not in rest.copy_objects)
     del plan
     src, light_src, occluder = rest.src, rest.light_src, rest.occluder
     selected, curve_parts, points = rest.selected, rest.curve_parts, rest.points
@@ -346,16 +360,23 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
         tri_double = np.concatenate(all_double) if all_double else np.empty(0, dtype=int)
         tri_mat = np.concatenate(all_mat) if all_mat else np.empty(0, dtype=int)
         owners = np.concatenate(all_obj) if all_obj else np.empty(0, dtype=int)
-        missing = np.setdiff1d(required_owners, owners)
+        missing = required_parts.difference(part_rows(owners, tri_mat))
+        missing_objects = np.setdiff1d(required_owners, owners)
         stand_ins = {}
-        if len(missing):
-            available = np.isin(source.tri_o, missing) & ~ownership.claimed[source_rows]
+        if missing or len(missing_objects):
+            available = np.zeros(len(source.tri_v), bool)
+            available[source_rows] = True
+            if masked_rows is not None:
+                available[masked_rows] = True
+            available &= ~ownership.claimed
+            candidates = part_rows(source.tri_o, source.tri_m)
+            missing.update(key for key in candidates if key[0] in missing_objects and available[candidates[key]].any())
+            for key in missing:
+                rows = candidates[key]
+                ownership.claim(rows[available[rows]], f"part floor {source.object_names[key[0]]}")
             texcoords = None if source.tri_t is None else source.tri_t[available]
             floor_source = with_triangles(source, source.tri_v[available], texcoords, source.tri_m[available],
                                           tri_o=source.tri_o[available])
-            floor_rows = source_rows[available]
-            for owner, rows in grouped_indices(floor_source.tri_o).items():
-                ownership.claim(floor_rows[rows], f"object floor {source.object_names[owner]}")
             stand_ins = _missing_stand_ins(floor_source, missing, visibility_culled, boxes, job, scene, occluder, bounce)
         step["triangles_out"] = len(tris)
     ceiling = getattr(renderer.variant, "ceiling", None)
@@ -364,7 +385,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                       sum(report['triangles'] for _, _, report in accepted_cards))
     deferred_skirts: skirts.SkirtEdges | None = None
     with recorder.step("simplify", len(tris)) as step:
-        if len(required_owners):
+        if len(required_owners) or required_parts:
             steps = settings.simplify
             allocation = Allocation(
                 tri_o=owners, object_names=src.object_names, material_names=src.names, selection=selected,
@@ -394,8 +415,18 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
     if len(source_owners):
         counts = mesh_report.get('object_triangles', {})
         missing_output = [source.object_names[obj] for obj in required_owners if not counts.get(obj)]
+        if len(required_owners) or required_parts:
+            output = allocation.output_owners
+            if output is None:
+                output = owners
+            drawn_parts = set(part_rows(output, tri_mat))
+            for shape in shapes or ():
+                for instance, mesh in shape['copies']:
+                    drawn_parts.update((int(instance.object_name), m) for m in np.unique(mesh[3]))
+            missing_output.extend(f"{source.object_names[obj]} / {source.names[m]}"
+                                  for obj, m in sorted(required_parts - drawn_parts))
         if missing_output:
-            raise SettingsError(f"source objects emitted zero triangles: {', '.join(missing_output)}")
+            raise SettingsError(f"source parts emitted zero triangles: {', '.join(missing_output)}")
         for group, shape, _ in accepted_cards:
             for copy in group.copies:
                 owner = group.owner(copy)

@@ -70,7 +70,7 @@ class ImportWiringTests(unittest.TestCase):
                                  textures=[None], colors=None, uv=None, tri_t=None)
         job = SimpleNamespace(bake=None, settings=SimpleNamespace(double_sided=set()))
         boxes = []
-        emitted = mesh_import._missing_stand_ins(source, np.array([0]), {0}, boxes, job, None, None, None)
+        emitted = mesh_import._missing_stand_ins(source, {(0, 0)}, {0}, boxes, job, None, None, None)
         return source, emitted[0], boxes
 
     def test_unseen_object_emits_its_source_or_smaller_box(self):
@@ -108,7 +108,7 @@ class ImportWiringTests(unittest.TestCase):
         self.assertTrue(all(np.any(np.all(points[faces] == corners, axis=(1, 2)))
                             for corners in shape.positions[shape.tris]))
 
-    def import_cards(self, cards, owners, *, alpha=None, transparent=False, seen=None, budget=None):
+    def import_cards(self, cards, owners, *, alpha=None, transparent=False, seen=None, budget=None, second_material=False):
         points = np.concatenate([p for p, _ in cards]).astype(float)
         starts = np.cumsum([0] + [len(p) for p, _ in cards[:-1]])
         tris = np.concatenate([np.asarray(t) + start for (_, t), start in zip(cards, starts)])
@@ -116,6 +116,10 @@ class ImportWiringTests(unittest.TestCase):
         object_names = [str(obj) for obj in range(max(owners) + 1)]
         materials, textures, uv, tri_t = np.zeros(len(tris), dtype=int), [None], None, None
         names = ['m']
+        if second_material:
+            names.append('trim')
+            textures.append(None)
+            materials[len(cards[0][1]):] = 1
         if alpha is not None:
             pixels = np.ones((2, 2, 4))
             pixels[:, 0, 3] = 0
@@ -154,12 +158,35 @@ class ImportWiringTests(unittest.TestCase):
         totals = {row['name']: row['triangles'] for row in geometry.mesh_report['object_triangles']}
         self.assertEqual(totals, {'0': 0, '1': 1})
 
+    def test_thinned_material_is_charged_beside_its_surviving_owner(self):
+        cards = [card([0, 0, 0]), card([3, 0, 0])]
+        keep = np.repeat([True, False], len(cards[0][1]))
+        with mock.patch.object(mesh_import.selection, "thin_choice", return_value=(keep.astype(float), None)), \
+                mock.patch.object(mesh_import.selection, "thin", side_effect=lambda p, t, *args: (keep, p, t)):
+            geometry = self.import_cards(cards, [0, 0], second_material=True)
+        self.assertEqual(set(geometry.tri_mat), {0, 1})
+        self.assertEqual(geometry.mesh_report["scene_total"], len(keep))
+        self.assertEqual(geometry.mesh_report["object_triangles"][0]["triangles"], len(keep))
+
+    def test_zero_check_names_the_missing_material_on_a_surviving_object(self):
+        simplify = mesh_import.simplify
+
+        def drop_trim(*args, allocation, **kwargs):
+            p, c, t, m = simplify(*args, allocation=allocation, **kwargs)
+            allocation.output_owners = allocation.output_owners[m == 0]
+            return p, c, t[m == 0], m[m == 0]
+
+        with mock.patch.object(mesh_import, 'simplify', side_effect=drop_trim):
+            with self.assertRaisesRegex(SettingsError, 'zero triangles: 0.*trim'):
+                self.import_cards([card([0, 0, 0]), card([3, 0, 0])], [0, 0], second_material=True)
+
     def test_zero_check_rejects_a_seen_unmasked_object(self):
         simplify = mesh_import.simplify
 
         def drop_seen(*args, allocation, **kwargs):
             positions, colours, triangles, labels = simplify(*args, allocation=allocation, **kwargs)
             allocation.report['object_triangles'].pop(0)
+            allocation.output_owners = allocation.output_owners[:0]
             return positions, colours, triangles[:0], labels[:0]
 
         with mock.patch.object(mesh_import, "simplify", side_effect=drop_seen):

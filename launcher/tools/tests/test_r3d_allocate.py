@@ -672,6 +672,13 @@ class SharedErrorTests(unittest.TestCase):
         t = np.concatenate([self.tris, self.tris + len(self.positions)])
         return p, t, np.repeat([0, 1], len(self.tris))
 
+    def test_a_tiny_material_survives_inside_one_object(self):
+        p, t, materials = self.two_objects()
+        (_, _, faces, kept), _ = self.emit_scene(p, t, np.zeros_like(materials), ("whole",),
+                                                TINY_OBJECT_BUDGET, materials=materials)
+        self.assertGreaterEqual(np.count_nonzero(kept == 1), stand_ins.BOX_TRIANGLES)
+        self.assertLessEqual(len(faces), TINY_OBJECT_BUDGET)
+
     def test_a_tiny_object_survives_a_tight_import(self):
         p, t, owners = self.two_objects(offset=(0, 1 + SMALL_SCALE, 0))
         (_, _, faces, materials), _ = self.emit_scene(p, t, owners, ("large", "tiny"), TINY_OBJECT_BUDGET)

@@ -105,7 +105,7 @@ def barred_triangles(src, units):
 
 
 def check_masked_parts(src, settings, scene, units, masked_objects, claimed, *, dropped=None):
-    """Require a claim for visible fully masked objects and report other alpha losses by material."""
+    """Require a claim for fully masked objects and return visible alpha losses for part floors."""
     if not units:
         return
     if dropped is None:
@@ -146,6 +146,8 @@ def check_masked_parts(src, settings, scene, units, masked_objects, claimed, *, 
     if required:
         names = ', '.join(dict.fromkeys(required))
         raise SettingsError(f"source objects emitted zero triangles: {names}")
+    if missing:
+        return np.concatenate(missing)
 
 
 def unit_candidates(src, indexed) -> list[CardGroup]:
