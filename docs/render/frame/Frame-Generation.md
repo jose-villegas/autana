@@ -59,21 +59,21 @@ Every sampled frame of each path: the cracks a one-pixel splat leaves, the
 pinholes left once they are closed, and the luma error on the cracks, the
 frame before's pixel there against the closed crack's:
 
-<!-- generated: framegen-cracks sha256=9a2628c42352cee04a6dfca6faff00dc8a34f8a53f626afa5a7234c5820a82d3 -->
+<!-- generated: framegen-cracks sha256=24986d25351b6ef1411fa41807e614b99eddfcaf4b172e4595644b326da7b83a -->
 | Scene | Size | Ahead | Cracks %, one-pixel splat | Pinholes %, closed | Luma error on the cracks, frame before / closed |
 |---|---|---|---|---|---|
-| bistro | 184x224 | 1 | 2.36 | 0.05 | 9.01 / 9.11 |
-| bistro | 184x224 | 2 | 4.32 | 0.15 | 10.44 / 9.03 |
-| bistro | 184x149 | 1 | 2.25 | 0.04 | 8.67 / 8.75 |
-| bistro | 184x149 | 2 | 4.27 | 0.15 | 10.37 / 9.43 |
-| bistro | 184x112 | 1 | 2.39 | 0.05 | 8.70 / 8.62 |
-| bistro | 184x112 | 2 | 4.20 | 0.15 | 10.54 / 9.88 |
-| sponza | 184x224 | 1 | 1.35 | 0.01 | 6.40 / 7.38 |
-| sponza | 184x224 | 2 | 2.71 | 0.06 | 8.65 / 7.64 |
-| sponza | 184x149 | 1 | 1.32 | 0.01 | 7.06 / 7.26 |
-| sponza | 184x149 | 2 | 2.72 | 0.06 | 8.60 / 7.82 |
-| sponza | 184x112 | 1 | 1.31 | 0.01 | 6.14 / 6.63 |
-| sponza | 184x112 | 2 | 2.61 | 0.06 | 8.94 / 8.52 |
+| bistro | 184x224 | 1 | 2.36 | 0.05 | 8.95 / 9.03 |
+| bistro | 184x224 | 2 | 4.32 | 0.15 | 10.38 / 8.96 |
+| bistro | 184x149 | 1 | 2.25 | 0.04 | 8.65 / 8.67 |
+| bistro | 184x149 | 2 | 4.27 | 0.15 | 10.30 / 9.31 |
+| bistro | 184x112 | 1 | 2.39 | 0.05 | 8.67 / 8.50 |
+| bistro | 184x112 | 2 | 4.20 | 0.15 | 10.45 / 9.79 |
+| sponza | 184x224 | 1 | 1.35 | 0.01 | 6.38 / 7.35 |
+| sponza | 184x224 | 2 | 2.71 | 0.06 | 8.53 / 7.55 |
+| sponza | 184x149 | 1 | 1.32 | 0.01 | 7.01 / 7.29 |
+| sponza | 184x149 | 2 | 2.72 | 0.06 | 8.53 / 7.71 |
+| sponza | 184x112 | 1 | 1.31 | 0.01 | 6.06 / 6.60 |
+| sponza | 184x112 | 2 | 2.61 | 0.06 | 8.73 / 8.36 |
 <!-- /generated: framegen-cracks -->
 
 One step ahead the frame before's pixel is as near the truth as the closed
@@ -100,21 +100,21 @@ frame, the panel's behaviour without frame generation.
 
 <details><summary>Every scene and size</summary>
 
-<!-- generated: framegen-scores sha256=0011a801a9b697b735aa0cdc64f04115c0e5e11f1f79c0e82b5d6acbf5fb93e9 -->
+<!-- generated: framegen-scores sha256=e8efeda7fd6322c3939a827eef39eeb91622f4703d18ec68f95519c745d5f0aa -->
 | Scene | Size | Ahead | Holes % (pinholes) | Mean dE76 warp, row fill | Mean dE76 warp, previous fill | Mean dE76 repeat | p95 frame Mean dE76 warp / repeat | Blurred dE76 warp / previous / repeat | Mean FLIP warp / previous / repeat | Luma SSIM warp / previous / repeat |
 |---|---|---|---|---|---|---|---|---|---|---|
-| bistro | 184x224 | 1 | 0.6 (0.0) | 2.150 | 2.130 | 2.818 | 3.687 / 5.423 | 0.570 / 0.524 / 0.699 | 0.0524 / 0.0518 / 0.0695 | 0.8801 / 0.8799 / 0.8333 |
-| bistro | 184x224 | 2 | 1.5 (0.1) | 2.704 | 2.664 | 4.227 | 4.206 / 8.262 | 0.715 / 0.644 / 1.094 | 0.0636 / 0.0627 / 0.1006 | 0.8489 / 0.8483 / 0.7484 |
-| bistro | 184x149 | 1 | 0.6 (0.0) | 2.231 | 2.205 | 2.830 | 3.915 / 5.454 | 0.604 / 0.537 / 0.686 | 0.0542 / 0.0533 / 0.0688 | 0.8788 / 0.8788 / 0.8373 |
-| bistro | 184x149 | 2 | 1.5 (0.2) | 2.838 | 2.806 | 4.229 | 4.524 / 8.253 | 0.719 / 0.645 / 1.034 | 0.0660 / 0.0650 / 0.0990 | 0.8443 / 0.8437 / 0.7523 |
-| bistro | 184x112 | 1 | 0.6 (0.1) | 2.254 | 2.237 | 2.822 | 4.223 / 5.480 | 0.587 / 0.537 / 0.668 | 0.0552 / 0.0545 / 0.0683 | 0.8803 / 0.8801 / 0.8413 |
-| bistro | 184x112 | 2 | 1.4 (0.2) | 2.949 | 2.922 | 4.227 | 4.742 / 8.252 | 0.736 / 0.653 / 0.998 | 0.0684 / 0.0674 / 0.0980 | 0.8409 / 0.8404 / 0.7566 |
-| sponza | 184x224 | 1 | 0.8 (0.0) | 2.165 | 2.071 | 2.959 | 4.277 / 6.076 | 0.710 / 0.532 / 0.860 | 0.0489 / 0.0465 / 0.0687 | 0.9070 / 0.9095 / 0.8732 |
-| sponza | 184x224 | 2 | 1.7 (0.1) | 2.529 | 2.370 | 4.567 | 4.538 / 8.932 | 0.879 / 0.620 / 1.411 | 0.0562 / 0.0524 / 0.1010 | 0.8911 / 0.8957 / 0.7925 |
-| sponza | 184x149 | 1 | 0.8 (0.0) | 2.255 | 2.157 | 2.948 | 4.186 / 6.020 | 0.760 / 0.539 / 0.792 | 0.0507 / 0.0481 / 0.0668 | 0.9064 / 0.9089 / 0.8757 |
-| sponza | 184x149 | 2 | 1.7 (0.1) | 2.669 | 2.508 | 4.564 | 4.285 / 8.917 | 0.914 / 0.631 / 1.276 | 0.0592 / 0.0551 / 0.0985 | 0.8886 / 0.8931 / 0.7937 |
-| sponza | 184x112 | 1 | 0.7 (0.0) | 2.308 | 2.227 | 2.936 | 4.054 / 6.022 | 0.762 / 0.552 / 0.756 | 0.0524 / 0.0499 / 0.0656 | 0.9076 / 0.9095 / 0.8784 |
-| sponza | 184x112 | 2 | 1.6 (0.1) | 2.813 | 2.658 | 4.558 | 4.219 / 8.894 | 0.988 / 0.647 / 1.195 | 0.0626 / 0.0581 / 0.0964 | 0.8858 / 0.8901 / 0.7951 |
+| bistro | 184x224 | 1 | 0.6 (0.0) | 2.124 | 2.105 | 2.790 | 3.630 / 5.281 | 0.568 / 0.522 / 0.697 | 0.0521 / 0.0514 / 0.0692 | 0.8810 / 0.8809 / 0.8342 |
+| bistro | 184x224 | 2 | 1.5 (0.1) | 2.671 | 2.631 | 4.185 | 4.184 / 7.929 | 0.713 / 0.642 / 1.092 | 0.0632 / 0.0622 / 0.1003 | 0.8500 / 0.8495 / 0.7493 |
+| bistro | 184x149 | 1 | 0.6 (0.0) | 2.185 | 2.160 | 2.783 | 3.836 / 5.282 | 0.584 / 0.517 / 0.667 | 0.0536 / 0.0527 / 0.0682 | 0.8800 / 0.8799 / 0.8383 |
+| bistro | 184x149 | 2 | 1.5 (0.2) | 2.790 | 2.759 | 4.177 | 4.459 / 7.948 | 0.709 / 0.635 / 1.024 | 0.0654 / 0.0644 / 0.0985 | 0.8457 / 0.8451 / 0.7534 |
+| bistro | 184x112 | 1 | 0.6 (0.1) | 2.212 | 2.195 | 2.779 | 4.157 / 5.310 | 0.569 / 0.521 / 0.651 | 0.0546 / 0.0539 / 0.0677 | 0.8815 / 0.8814 / 0.8425 |
+| bistro | 184x112 | 2 | 1.4 (0.2) | 2.898 | 2.872 | 4.176 | 4.659 / 7.925 | 0.722 / 0.640 / 0.987 | 0.0677 / 0.0667 / 0.0975 | 0.8424 / 0.8419 / 0.7578 |
+| sponza | 184x224 | 1 | 0.8 (0.0) | 2.114 | 2.021 | 2.876 | 4.216 / 5.863 | 0.697 / 0.519 / 0.841 | 0.0476 / 0.0451 / 0.0666 | 0.9069 / 0.9094 / 0.8734 |
+| sponza | 184x224 | 2 | 1.7 (0.1) | 2.470 | 2.313 | 4.439 | 4.456 / 8.585 | 0.862 / 0.605 / 1.381 | 0.0546 / 0.0509 / 0.0979 | 0.8911 / 0.8957 / 0.7939 |
+| sponza | 184x149 | 1 | 0.8 (0.0) | 2.197 | 2.099 | 2.865 | 4.078 / 5.812 | 0.746 / 0.525 / 0.774 | 0.0493 / 0.0467 / 0.0649 | 0.9062 / 0.9088 / 0.8755 |
+| sponza | 184x149 | 2 | 1.7 (0.1) | 2.598 | 2.438 | 4.434 | 4.207 / 8.566 | 0.895 / 0.614 / 1.252 | 0.0575 / 0.0534 / 0.0955 | 0.8886 / 0.8931 / 0.7947 |
+| sponza | 184x112 | 1 | 0.7 (0.0) | 2.245 | 2.165 | 2.858 | 3.983 / 5.831 | 0.749 / 0.539 / 0.740 | 0.0509 / 0.0485 / 0.0638 | 0.9073 / 0.9092 / 0.8780 |
+| sponza | 184x112 | 2 | 1.6 (0.1) | 2.735 | 2.578 | 4.431 | 4.152 / 8.548 | 0.973 / 0.630 / 1.173 | 0.0610 / 0.0563 / 0.0936 | 0.8856 / 0.8900 / 0.7960 |
 <!-- /generated: framegen-scores -->
 
 </details>
@@ -163,17 +163,17 @@ half-picture step. At 24 poses along it, it warps the drawn frame one display
 step on, both cores taking half the rows, fills the holes and composes the
 generated picture into the half picture; the send overlaps it.
 
-<!-- generated: framegen-board sha256=fb434d8e5cc5d6327b52096b21eae743728ecab9a4c650b573c99a707e3ae589 -->
+<!-- generated: framegen-board sha256=23beb9d7729d7daf6c5d500783822e132de6d7a4f6a41a04e19344092a30edc0 -->
 | Scene | Size | Drawn frame | Warp | Fill | Compose | Generated frame |
 |---|---|---|---|---|---|---|
-| bistro | 184x224 | 48.0 ms | 10.0 ms | 2.1 ms | 2.8 ms | 14.9 ms |
-| bistro | 184x179 | 44.1 ms | 8.0 ms | 1.8 ms | 2.4 ms | 12.3 ms |
-| bistro | 184x149 | 41.4 ms | 6.6 ms | 1.4 ms | 2.2 ms | 10.2 ms |
-| bistro | 184x112 | 38.2 ms | 4.8 ms | 1.1 ms | 1.9 ms | 7.8 ms |
-| sponza | 184x224 | 56.5 ms | 10.2 ms | 1.9 ms | 2.7 ms | 14.8 ms |
-| sponza | 184x179 | 51.1 ms | 7.8 ms | 1.4 ms | 2.4 ms | 11.6 ms |
-| sponza | 184x149 | 47.6 ms | 6.7 ms | 1.3 ms | 2.1 ms | 10.1 ms |
-| sponza | 184x112 | 43.2 ms | 4.9 ms | 0.9 ms | 1.8 ms | 7.7 ms |
+| bistro | 184x224 | 63.3 ms | 11.2 ms | 2.1 ms | 2.8 ms | 16.1 ms |
+| bistro | 184x179 | 58.6 ms | 9.0 ms | 1.7 ms | 2.5 ms | 13.2 ms |
+| bistro | 184x149 | 55.5 ms | 7.4 ms | 1.4 ms | 2.3 ms | 11.1 ms |
+| bistro | 184x112 | 51.4 ms | 5.4 ms | 1.1 ms | 1.9 ms | 8.4 ms |
+| sponza | 184x224 | 60.1 ms | 11.2 ms | 1.8 ms | 2.7 ms | 15.7 ms |
+| sponza | 184x179 | 54.7 ms | 9.0 ms | 1.5 ms | 2.5 ms | 13.0 ms |
+| sponza | 184x149 | 50.9 ms | 7.5 ms | 1.2 ms | 2.2 ms | 10.9 ms |
+| sponza | 184x112 | 46.1 ms | 5.5 ms | 0.9 ms | 1.8 ms | 8.3 ms |
 <!-- /generated: framegen-board -->
 
 - A generated frame costs about a third of a drawn one at 184x224 and a
@@ -186,17 +186,17 @@ Where the warp's time goes. The same warp is timed with every splat off screen
 (the clear, the maths and the source reads), to the drawn view itself (adding
 every write, in order), and to the next view (adding their scatter):
 
-<!-- generated: framegen-profile sha256=280d6170d97a9f9046448fa48e3b8a5938a287d3a726725bf0528a1a86e8978b -->
+<!-- generated: framegen-profile sha256=a19ebf8dd05c9584eff5cc2c146129cd346a67058a9c3f8fb01ba115c2dac982 -->
 | Scene | Size | Clear | Off screen | To the drawn view | To the next view |
 |---|---|---|---|---|---|
-| bistro | 184x224 | 0.8 ms | 10.4 ms | 10.0 ms | 10.0 ms |
-| bistro | 184x179 | 0.6 ms | 7.4 ms | 8.1 ms | 8.0 ms |
-| bistro | 184x149 | 0.4 ms | 6.2 ms | 6.6 ms | 6.6 ms |
-| bistro | 184x112 | 0.3 ms | 4.7 ms | 4.9 ms | 4.8 ms |
-| sponza | 184x224 | 0.8 ms | 10.5 ms | 10.0 ms | 10.2 ms |
-| sponza | 184x179 | 0.5 ms | 7.4 ms | 7.8 ms | 7.8 ms |
-| sponza | 184x149 | 0.4 ms | 6.3 ms | 6.8 ms | 6.7 ms |
-| sponza | 184x112 | 0.3 ms | 4.8 ms | 4.9 ms | 4.9 ms |
+| bistro | 184x224 | 0.8 ms | 11.6 ms | 11.2 ms | 11.2 ms |
+| bistro | 184x179 | 0.6 ms | 8.4 ms | 9.0 ms | 9.0 ms |
+| bistro | 184x149 | 0.5 ms | 7.0 ms | 7.4 ms | 7.4 ms |
+| bistro | 184x112 | 0.4 ms | 5.3 ms | 5.5 ms | 5.4 ms |
+| sponza | 184x224 | 0.8 ms | 11.6 ms | 11.1 ms | 11.2 ms |
+| sponza | 184x179 | 0.5 ms | 8.5 ms | 9.0 ms | 9.0 ms |
+| sponza | 184x149 | 0.5 ms | 7.1 ms | 7.5 ms | 7.5 ms |
+| sponza | 184x112 | 0.3 ms | 5.3 ms | 5.5 ms | 5.5 ms |
 <!-- /generated: framegen-profile -->
 
 The three warps cost the same: writing and scattering the splats is free next
@@ -243,27 +243,27 @@ rate: a tighter one draws coarser and shows more frames.
 
 Each scene's path played in real time on the board, per mode:
 
-<!-- generated: framegen-modes sha256=3ccd0dab03c42672db57196a4b3a439da6643a875d92e957a660c1c0409e4a5f -->
+<!-- generated: framegen-modes sha256=618078b0c2de1bff5a5006a56f920265f378ee716660995e625c74d9a1d6951d -->
 | Scene | Frame generation | Budget | Shown | p95 frame | Drawn | Drawn height |
 |---|---|---|---|---|---|---|
-| bistro | off | off | 23.9 fps | 63.5 ms | 100% | 224 |
-| bistro | on | off | 29.3 fps | 58.7 ms | 52% | 224 |
-| bistro | off | 33 ms | 26.5 fps | 50.8 ms | 100% | 166 |
-| bistro | on | 33 ms | 33.5 fps | 47.9 ms | 52% | 163 |
-| bistro | on | 24 ms | 35.5 fps | 47.4 ms | 52% | 140 |
-| bistro | on | 16 ms | 37.4 fps | 47.2 ms | 50% | 118 |
-| sponza | off | off | 18.5 fps | 65.3 ms | 100% | 224 |
-| sponza | on | off | 25.1 fps | 64.8 ms | 50% | 224 |
-| sponza | off | 33 ms | 23.4 fps | 50.3 ms | 100% | 123 |
-| sponza | on | 33 ms | 32.4 fps | 49.9 ms | 50% | 123 |
-| sponza | on | 24 ms | 33.5 fps | 49.9 ms | 50% | 112 |
-| sponza | on | 16 ms | 33.5 fps | 49.9 ms | 50% | 112 |
-| capybara-sponza | off | off | 25.5 fps | 49.7 ms | 100% | 224 |
-| capybara-sponza | on | off | 30.0 fps | 49.4 ms | 50% | 224 |
-| capybara-sponza | off | 33 ms | 26.8 fps | 40.8 ms | 100% | 195 |
-| capybara-sponza | on | 33 ms | 31.8 fps | 40.2 ms | 50% | 193 |
-| capybara-sponza | on | 24 ms | 36.2 fps | 39.1 ms | 50% | 141 |
-| capybara-sponza | on | 16 ms | 39.0 fps | 39.1 ms | 50% | 112 |
+| bistro | off | off | 19.0 fps | 84.4 ms | 100% | 224 |
+| bistro | on | off | 24.5 fps | 81.8 ms | 52% | 224 |
+| bistro | off | 33 ms | 21.7 fps | 70.2 ms | 100% | 147 |
+| bistro | on | 33 ms | 29.2 fps | 67.6 ms | 51% | 143 |
+| bistro | on | 24 ms | 30.2 fps | 67.2 ms | 51% | 130 |
+| bistro | on | 16 ms | 31.3 fps | 66.7 ms | 50% | 114 |
+| sponza | off | off | 17.7 fps | 70.8 ms | 100% | 224 |
+| sponza | on | off | 23.8 fps | 69.8 ms | 52% | 224 |
+| sponza | off | 33 ms | 22.5 fps | 54.6 ms | 100% | 122 |
+| sponza | on | 33 ms | 31.3 fps | 53.8 ms | 50% | 121 |
+| sponza | on | 24 ms | 32.1 fps | 53.5 ms | 50% | 112 |
+| sponza | on | 16 ms | 32.2 fps | 53.6 ms | 50% | 112 |
+| capybara-sponza | off | off | 19.9 fps | 61.5 ms | 100% | 224 |
+| capybara-sponza | on | off | 24.7 fps | 61.3 ms | 50% | 224 |
+| capybara-sponza | off | 33 ms | 23.1 fps | 47.9 ms | 100% | 152 |
+| capybara-sponza | on | 33 ms | 29.4 fps | 47.7 ms | 50% | 148 |
+| capybara-sponza | on | 24 ms | 32.2 fps | 47.7 ms | 50% | 113 |
+| capybara-sponza | on | 16 ms | 32.4 fps | 47.7 ms | 50% | 112 |
 <!-- /generated: framegen-modes -->
 
 - At the same budget, frame generation shows more frames at about the same

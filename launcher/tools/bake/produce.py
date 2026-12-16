@@ -306,10 +306,10 @@ def held_out_set(job, scene, cache, tools=None, poses=None, camera_flight=None):
 
 
 def input_file(bake, cache, lock, dependency=None):
-    """The input whose bytes `bake`'s key names (its start, or its reference set when `dependency` is "reference"),
-    from the lock or, when this run made it, this cache."""
+    """The input whose bytes `bake`'s key names (its start, or the one `dependency` names: "reference", "texture", a colours
+    bake's "levels"), from the lock or, when this run made it, this cache."""
     dependency = dependency or ("fit" if bake.kind == "levels" else "start")
-    given = bake.reference if dependency == "reference" else bake.start
+    given = {"reference": bake.reference, "texture": bake.texture}.get(dependency, bake.start)
     sha256 = bake.stages[dependency + "_sha256"]
     row = next((row for row in (lock.get(given.key), made(given.key, cache)) if row and row["sha256"] == sha256), None)
     if row is None:
@@ -341,6 +341,20 @@ def produce_fit(bake, cache, lock):
         target = pathlib.Path(work) / bake.output
         fit(bake.scene.path, bake.scene, bake.job, pathlib.Path(work), target=target, inputs=inputs, start=start)
         return record(bake, target, cache, on_gpu=True)
+
+
+def produce_colours(bake, cache, lock):
+    from r3d.colours.colours_stage import colours
+    from r3d.reference_set import unpack_references
+
+    levels = input_file(bake, cache, lock, "levels").read_bytes()
+    texture = None if bake.texture is None else input_file(bake, cache, lock, "texture").read_bytes()
+    with tempfile.TemporaryDirectory() as work:
+        references = pathlib.Path(work) / "references"
+        unpack_references(input_file(bake, cache, lock, "reference").read_bytes(), references)
+        target = pathlib.Path(work) / bake.output
+        target.write_bytes(colours(levels, references, texture))
+        return record(bake, target, cache)
 
 
 def produce_sound(bake, cache):
@@ -392,6 +406,9 @@ def produce(bake, cache, lock=None, blender=None, fresh_references=None):
             target = pathlib.Path(work) / bake.output
             target.write_bytes(texture(input_file(bake, cache, lock or {}).read_bytes(), bake.job, bake.stages["textures"]))
             return record(bake, target, cache)
+    if bake.kind == "colours":
+        check_environment(("colours",))
+        return produce_colours(bake, cache, lock or {})
     if bake.kind == "reference":
         check_environment(("mesh", "reference"))
         return produce_reference(bake, cache, fresh_references)

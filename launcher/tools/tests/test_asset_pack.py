@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from bake import bake  # noqa: E402
 from anim import clip_name, tracks_asset  # noqa: E402
 from asset import asset_pack  # noqa: E402
 from asset.asset_directory import build_directory, parse_directory  # noqa: E402
@@ -197,14 +198,45 @@ class BuilderTests(unittest.TestCase):
             write_mesh(root / "scratch.bundle", (9, 3, -7), name="one")
             packs = build_pack.pack_bytes([root / "a"], [f"one={root / 'scratch.bundle'}"])
             self.assertEqual(contents(packs), {"a": {"one": to_engine(LIT_MESH, mesh_entry((9, 3, -7)))}})
-            with self.assertRaisesRegex(SettingsError, "no such mesh"):
+            with self.assertRaisesRegex(build_pack.ArgumentError, "no such mesh"):
                 build_pack.pack_bytes([root / "a"], ["other=x.bundle"])
 
     def test_a_mesh_never_baked_names_the_command_to_run(self):
         with tempfile.TemporaryDirectory() as directory:
             import_file(directory, "a.import.toml", "one")
-            with self.assertRaisesRegex(SettingsError, "mesh_import.py"):
+            with self.assertRaisesRegex(bake.BakeMissing, "mesh_import.py"):
                 build_pack.pack_bytes([directory])
+
+    def test_a_refused_file_exits_its_own_status_and_prints_only_the_reason(self):
+        def status(root, *args):
+            said = io.StringIO()
+            with contextlib.redirect_stderr(said):
+                return build_pack.main([str(root), "-o", str(root / "out"), *args]), said.getvalue()
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for name, text, reason in (("unknown", "extra = 1\nobjects = []\n", "scene.extra is not a known setting"),
+                                       ("value", "objects = 1\n", "scene.objects must be a non-empty array"),
+                                       ("broken", "objects = [\n", "Invalid value")):
+                with self.subTest(name):
+                    write(root / name / f"{name}.scene.toml", text)
+                    code, said = status(root / name)
+                    self.assertEqual(code, build_pack.REFUSED_STATUS)
+                    self.assertIn(reason, said)
+                    self.assertIn(f"{name}.scene.toml", said)
+                    self.assertNotIn("usage:", said)
+            # A bake that is not there is no refusal of the file.
+            import_file(root / "unbaked", "one.import.toml", "one")
+            code, said = status(root / "unbaked")
+            self.assertNotIn(code, (0, build_pack.REFUSED_STATUS))
+            self.assertIn("mesh_import.py", said)
+            # Nor is a command that names what is not there.
+            import_file(root / "good", "two.import.toml", "two")
+            write(root / "notes.txt", "")
+            for name, *args in (("absent.scene.toml",), ("absent",), ("notes.txt",), ("good", "--replace", "other=x.bundle")):
+                with self.subTest(name), self.assertRaises(SystemExit) as wrong:
+                    status(root / name, *args)
+                self.assertEqual(wrong.exception.code, 2)
 
     def test_the_command_writes_each_pack_and_the_image_and_drops_stale_packs(self):
         with tempfile.TemporaryDirectory() as directory:

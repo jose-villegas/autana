@@ -3,10 +3,11 @@ name: Bakes
 # The expensive bakes (launcher/tools/bake/bake.py), run on main's pushes and when a branch requests them. A push to
 # a branch runs only the hosted lock check: it fails while launcher/bakes.lock lacks a row, naming the run to request
 # once it is the branch's turn to lock, `gh workflow run bakes.yml --ref <branch>`. In that run the CPU job bakes
-# every mesh, fit's levels and sound the lock has no row for, and the reference job traces and packs every missing
-# reference set in one job; both upload the files; the author runs `bake.py lock --from-run N` with that run and
-# commits the lock. A run that makes levels runs the sky-through-walls flythrough and the see-through check against
-# the source on their finest level in the CPU job, so a fit that opens holes fails before it is locked. A mesh's
+# every mesh, fit's levels, texture and colours, and sound the lock has no row for, and the reference job traces and
+# packs every missing reference set in one job; both upload the files; the author runs `bake.py lock --from-run N`
+# with that run and commits the lock. A run that makes a fit's colours runs the sky-through-walls flythrough and the
+# see-through check against the source on their finest level in the CPU job, so a fit that opens holes fails before it
+# is locked. A mesh's
 # bytes differ between CPU models and a reference set's, traced on the CUDA GPU, between GPU models, so every job
 # that makes a bake runs on the one self-hosted runner that makes the fits, gpu-legion (docs/assets/Bakes.md), where
 # these jobs and the fits queue behind each other. A push never
@@ -99,12 +100,14 @@ jobs:
           python launcher/tools/bake/bake.py list --missing --kind sound | tee "$RUNNER_TEMP/sound.txt"
           python launcher/tools/bake/bake.py list --missing --kind levels | tee "$RUNNER_TEMP/levels.txt"
           python launcher/tools/bake/bake.py list --missing --kind texture | tee -a "$RUNNER_TEMP/levels.txt"
+          python launcher/tools/bake/bake.py list --missing --kind colours | tee -a "$RUNNER_TEMP/levels.txt"
           python launcher/tools/bake/bake.py list --missing --kind sh_probes | tee "$RUNNER_TEMP/sh_probes.txt"
           echo "mesh=$(cat "$RUNNER_TEMP/mesh.txt" "$RUNNER_TEMP/levels.txt" "$RUNNER_TEMP/sh_probes.txt" | wc -l)" >> "$GITHUB_OUTPUT"
           echo "sound=$(wc -l < "$RUNNER_TEMP/sound.txt")" >> "$GITHUB_OUTPUT"
           echo "blend=$(wc -l < "$RUNNER_TEMP/blend.txt")" >> "$GITHUB_OUTPUT"
-          # The levels this run makes (their fit is locked, so they have a key) and those still waiting for a fit.
-          echo "levels=$(awk -F'\t' '$2 == "levels" && $3 ~ /^[0-9a-f]+$/' "$RUNNER_TEMP/levels.txt" | wc -l)" >> "$GITHUB_OUTPUT"
+          # The drawn bundles this run makes (colours follow the levels and texture it makes first) and the levels
+          # still waiting for a fit.
+          echo "drawn=$(awk -F'\t' '$2 == "colours"' "$RUNNER_TEMP/levels.txt" | wc -l)" >> "$GITHUB_OUTPUT"
           echo "waiting=$(awk -F'\t' '$2 == "levels" && $3 !~ /^[0-9a-f]+$/' "$RUNNER_TEMP/levels.txt" | wc -l)" >> "$GITHUB_OUTPUT"
           echo "count=$(cat "$RUNNER_TEMP/blend.txt" "$RUNNER_TEMP/mesh.txt" "$RUNNER_TEMP/levels.txt" "$RUNNER_TEMP/sound.txt" "$RUNNER_TEMP/sh_probes.txt" | wc -l)" >> "$GITHUB_OUTPUT"
 
@@ -145,9 +148,9 @@ jobs:
           if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then earlier=(--from-run "$GITHUB_RUN_ID"); fi
           python launcher/tools/bake/bake.py bake --kind blend --out "$RUNNER_TEMP/bakes" "${earlier[@]}"
           python scripts/lib/local_schedule.py start -- python launcher/tools/bake/bake.py bake --kind sh_probes --out "$RUNNER_TEMP/bakes"
-          # One command: a texture's key names the bytes of the mesh or levels it draws on, made just before it.
+          # One command: a texture's key names the bytes of the mesh or levels it draws on, and the colours' those of both.
           python scripts/lib/local_schedule.py start -- \
-              python launcher/tools/bake/bake.py bake --kind mesh --kind levels --kind texture --out "$RUNNER_TEMP/bakes"
+              python launcher/tools/bake/bake.py bake --kind mesh --kind levels --kind texture --kind colours --out "$RUNNER_TEMP/bakes"
           python launcher/tools/bake/bake.py bake --kind sound --out "$RUNNER_TEMP/bakes"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -158,16 +161,16 @@ jobs:
           path: ${{ runner.temp }}/bakes
           if-no-files-found: ignore
 
-      # A fit's levels are its renderable output: once every one is made, the flythrough checks them here, before
-      # anyone locks them. The lock written from the run's own uploads stays on the runner.
+      # A fit's colours stage makes its renderable output: once every one is made, the flythrough checks them here,
+      # before anyone locks them. The lock written from the run's own uploads stays on the runner.
       - name: Lock this run's bakes on the runner
-        if: steps.missing.outputs.levels != '0' && steps.missing.outputs.waiting == '0'
+        if: steps.missing.outputs.drawn != '0' && steps.missing.outputs.waiting == '0'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python launcher/tools/bake/bake.py lock --from-run "$GITHUB_RUN_ID" --partial
 
-      - name: Check the full camera flythrough of this run's levels for enclosed sky
-        if: steps.missing.outputs.levels != '0' && steps.missing.outputs.waiting == '0'
+      - name: Check the full camera flythrough of this run's fits for enclosed sky
+        if: steps.missing.outputs.drawn != '0' && steps.missing.outputs.waiting == '0'
         # A scene whose source the LFS pull missed skips rather than fails; here a skip is a failure.
         shell: bash
         run: |
@@ -176,7 +179,7 @@ jobs:
           ! grep -q skipped "$RUNNER_TEMP/sky-through-walls.log"
 
       - name: Check this run's levels for see-through where the source is closed
-        if: steps.missing.outputs.levels != '0' && steps.missing.outputs.waiting == '0'
+        if: steps.missing.outputs.drawn != '0' && steps.missing.outputs.waiting == '0'
         # A scene whose source the LFS pull missed skips rather than fails; here a skip is a failure.
         shell: bash
         run: |

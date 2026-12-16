@@ -260,8 +260,17 @@ the presets vary the copies' geometry, layout and colour modes.
 | `stress-stack-skip` | ![Stress stack skip: planes one behind another, hidden clusters skipped](../../../../../docs/images/overview/render-lab-stress-stack-skip.png) | `stress-stack`, its camera skipping clusters behind drawn depth as Bistro's does | the hidden-cluster test and the fills of a view that skips |
 | `stress-occlusion-order` | ![Cull view from above, with the wall green and skipped clusters purple](../../../../../docs/images/overview/render-lab-stress-occlusion-order.png) | a near wall and a tessellated plane behind it, with both root bounds enclosing the held eye | the near wall's depth lets the raster skip clusters in the far instance |
 | `stress-sliver-skip` | ![Stress sliver skip: one coarse sphere, its outline slivers capped](../../../../../docs/images/overview/render-lab-stress-sliver-skip.png) | one coarse sphere, its camera skipping clusters behind drawn depth | the capped row walk: outline slivers whose saturated depth plane is held at their vertex limit |
-| `stress-settle` | ![Live and settled comparison](../../../../../docs/images/render/settle.png) | a held wall of tessellated textured planes | quiet-tile refinement, with partial redraw enabled by the preset |
+| `stress-settle` | ![Stress settle: a wall of textured planes](../../../../../docs/images/overview/render-lab-stress-settle.png) | a held wall of tessellated textured planes | quiet-tile refinement, with partial redraw enabled by the preset |
 | `stress-carved-blend` | ![Stress carved blend: bumpy balls close up, changing level through dither masks](../../../../../docs/images/overview/render-lab-stress-carved-blend.png) | `stress-carved-near` with `lod.blend` on | the dithered blend's masked fill as a group moves between levels |
+| `stress-curves` | ![Stress curves: a plane under many thin curves, the camera swinging](../../../../../docs/images/overview/render-lab-stress-curves.png) | a plane carrying sagging curves from below a pixel wide to opaque, half of them standing off it | the whole curve path under a moving camera |
+| `stress-curve-cables` | ![Stress curve cables: a plane under cables two pixels wide](../../../../../docs/images/overview/render-lab-stress-curve-cables.png) | a plane carrying cables two pixels wide, the camera held | the ribbon walker, and the base the next three are read against |
+| `stress-curve-hairs` | ![Stress curve hairs: the cables at half a pixel](../../../../../docs/images/overview/render-lab-stress-curve-hairs.png) | the cables at half a pixel wide | coverage writes: ribbons thinner than a pixel blend |
+| `stress-curve-far` | ![Stress curve far: the cables further off](../../../../../docs/images/overview/render-lab-stress-curve-far.png) | the cables further off | fewer ribbon pixels for the same segments set up |
+| `stress-curve-distant` | ![Stress curve distant: the cables in the far distance](../../../../../docs/images/overview/render-lab-stress-curve-distant.png) | the cables further off again | the curve level pick: fewer segments set up |
+| `stress-curve-instances` | ![Stress curve instances: a wall of small planes, one nearer and carrying cables](../../../../../docs/images/overview/render-lab-stress-curve-instances.png) | a wall of plain planes and one nearer copy that carries the cables | curves on one instance among many without |
+| `stress-curve-depth-fit` | ![Stress curve depth fit: a plane hiding the curves behind it](../../../../../docs/images/overview/render-lab-stress-curve-depth-fit.png) | curves behind a plane that covers them | ribbons that fail the depth test: nothing of them shows |
+| `stress-curve-offscreen` | ![Stress curve offscreen: a plane wider than the view, a few cables in it](../../../../../docs/images/overview/render-lab-stress-curve-offscreen.png) | a plane wider than the view, most of its cables outside it | curve boxes rejected by the view |
+| `stress-curve-dense` | ![Stress curve dense: cables with more knots over a plane wider than the view](../../../../../docs/images/overview/render-lab-stress-curve-dense.png) | twice the cables with more knots, the first segment very short | segment setup past `R3D_CURVE_SEGMENT_CAP`: the segments over it are dropped, the break in the pattern |
 
 ![Butterfly wing motion](../../../../../docs/images/overview/render-lab-butterflies.gif)
 
@@ -350,26 +359,13 @@ measure the default settle hold plus `RENDER_SETTLE_RUNS` frames.
 
 The settle preset pauses its camera and samples the same pose throughout.
 Its `render.partial_redraw` setting enables kept rows even in the perf suite.
-Both columns capture frame 38, with settle disabled in the Live column.
+Both columns capture the same frame, with settle disabled in the Live column.
 
 ![Live and settled Sponza and textured planes, with amplified difference](../../../../../docs/images/render/settle.png)
 
 ![Silhouette, arch and texture detail before and after settling](../../../../../docs/images/render/settle.crops.png)
 
-```sh
-launcher/main/apps/render_lab/tools/render_lab_render_host.sh --build-only -o /tmp/settle
-/tmp/settle/render_lab_render --quarter 1 --no-hud --scene stress-settle --frames 38 \
-    --live-tune render.settle_frame_us=0 -o /tmp/settle/live.ppm
-/tmp/settle/render_lab_render --quarter 1 --no-hud --scene stress-settle --frames 38 -o /tmp/settle/settled.ppm
-/tmp/settle/render_lab_render --quarter 1 --no-hud --scene sponza-fitted-full --console '0:pose 0' \
-    --tune render.partial_redraw=1 --tune render.settle_frame_us=0 --frames 38 -o /tmp/settle/sponza-live.ppm
-/tmp/settle/render_lab_render --quarter 1 --no-hud --scene sponza-fitted-full --console '0:pose 0' \
-    --tune render.partial_redraw=1 --tune render.settle_frame_us=1 --frames 38 -o /tmp/settle/sponza-settled.ppm
-python launcher/tools/render/render_compare.py --out docs/images/render/settle.png \
-    --row 'Held Sponza view' /tmp/settle/sponza-live.ppm /tmp/settle/sponza-settled.ppm \
-    --row 'Held textured wall' /tmp/settle/live.ppm /tmp/settle/settled.ppm \
-    --label-a Live --label-b Settled --crops 2
-```
+`settle_images` in [doc_images.sh](doc_images.sh) makes both.
 
 Static copies retain the pack's mesh and its scene-owned PSRAM arrays.
 Dynamic copies also use PSRAM and the same packed-int16 transform loop;

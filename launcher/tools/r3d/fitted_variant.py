@@ -28,7 +28,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d.reference_set import (ReferenceInputs, HELD_OUT, poses_text, reference_inputs, prepare_references)
+from r3d.reference_set import (BOARD_SCALE, ReferenceInputs, HELD_OUT, poses_text, reference_inputs, prepare_references)
 from r3d import log  # noqa: E402
 from r3d.import_settings import SettingsError, load_scene  # noqa: E402
 from r3d.mesh_bundle import start_file
@@ -36,7 +36,6 @@ from render.reference_scores import REFERENCE_IMAGE_SCORES, ReferenceStats
 
 CSV_FIELDS = ("cost_weight", "triangles", "predicted_ms", "board_ms",
               *(field for field, _, _ in REFERENCE_IMAGE_SCORES))
-BOARD_SCALE = 2
 # The host renderer that draws any scene file's objects along its camera path.
 VIEWER = pathlib.Path(__file__).resolve().parents[1] / "render/scene_viewer.sh"
 

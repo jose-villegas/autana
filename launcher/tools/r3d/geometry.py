@@ -41,6 +41,17 @@ def hit_barycentrics(p, tri_v, hits, locations):
     return np.stack([wa, wb, 1.0 - wa - wb], axis=1)
 
 
+def barycentric(corners, points):
+    """Barycentric weights (N x 3) of `points` in the planes of the triangles `corners` (N x 3 x 3), negative past an edge."""
+    a, b, c = corners[:, 0], corners[:, 1], corners[:, 2]
+    e1, e2, d = b - a, c - a, points - a
+    d11, d12, d22 = (e1 * e1).sum(1), (e1 * e2).sum(1), (e2 * e2).sum(1)
+    d31, d32 = (d * e1).sum(1), (d * e2).sum(1)
+    det = np.where(np.abs(d11 * d22 - d12 * d12) > 0, d11 * d22 - d12 * d12, 1.0)
+    v, w = (d22 * d31 - d12 * d32) / det, (d11 * d32 - d12 * d31) / det
+    return np.column_stack([1 - v - w, v, w])
+
+
 def principal_frame(points, weights=None):
     """The optionally weighted centre and principal axes by rising extent, with points in those axes."""
     if weights is not None:

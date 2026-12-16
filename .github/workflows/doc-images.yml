@@ -67,6 +67,9 @@ jobs:
   refresh:
     name: Regenerate and compare
     runs-on: ubuntu-24.04
+    outputs:
+      # Set once the images are uploaded: publish runs on them though a failed step ends this job red.
+      packaged: ${{ steps.package.outcome }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -116,8 +119,8 @@ jobs:
           key: figure-record-cpu-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: figure-record-cpu-
 
-      # Exit 1 means an image or table changed, or an image is an orphan; an orphan or any exit
-      # above 1 fails the job.
+      # Exit 1 means an image or table changed, or an image is an orphan; 3 that some steps failed and
+      # the rest were compared. An orphan or a failed step fails the job after the rest is uploaded.
       - name: Render and compare
         id: render
         run: |
@@ -125,10 +128,11 @@ jobs:
           bash launcher/tools/render/render_doc_images.sh --check | tee "$RUNNER_TEMP/report.txt"
           code=${PIPESTATUS[0]}
           set -e
-          if [ "$code" -gt 1 ] || grep -q '^orphan ' "$RUNNER_TEMP/report.txt"; then
-            echo "The images could not be checked (exit $code)." >&2
-            exit 1
-          fi
+          case "$code" in
+            0 | 1 | 3) ;;
+            *) echo "The images could not be checked (exit $code)." >&2; exit 1 ;;
+          esac
+          grep -E '^(orphan|failed) ' "$RUNNER_TEMP/report.txt" > "$RUNNER_TEMP/failed.txt" || true
           grep '^changed ' "$RUNNER_TEMP/report.txt" > "$RUNNER_TEMP/changed.txt" || true
           echo "count=$(wc -l < "$RUNNER_TEMP/changed.txt")" >> "$GITHUB_OUTPUT"
 
@@ -145,15 +149,21 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/rendered-docs"
           cp -a launcher/tools/results/doc_images/out/cpu "$RUNNER_TEMP/rendered-docs/cpu"
-          cp "$RUNNER_TEMP/changed.txt" "$RUNNER_TEMP/rendered-docs/changed.txt"
+          cp "$RUNNER_TEMP/changed.txt" "$RUNNER_TEMP/failed.txt" "$RUNNER_TEMP/rendered-docs/"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: package
         with:
           name: rendered-docs
           path: ${{ runner.temp }}/rendered-docs
 
+      - name: Every step made its images
+        run: |
+          [ ! -s "$RUNNER_TEMP/failed.txt" ] || { cat "$RUNNER_TEMP/failed.txt" >&2; exit 1; }
+
   publish:
     name: Commit images and measured tables
     needs: [memory-tables, refresh]
+    if: ${{ !cancelled() && needs.memory-tables.result == 'success' && needs.refresh.outputs.packaged == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -207,7 +217,7 @@ jobs:
           private-key: ${{ secrets.DOC_REFRESH_APP_PRIVATE_KEY }}
 
       - name: Nothing changed, close a stale refresh PR
-        if: steps.memory.outputs.count == '0' && github.ref == 'refs/heads/main'
+        if: steps.memory.outputs.count == '0' && needs.refresh.result == 'success' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
@@ -243,6 +253,8 @@ jobs:
           code=$?
           set -e
           if [ "$code" -eq 3 ]; then
+            # With a failed step the rest matching main does not say the failed images do.
+            [ "${{ needs.refresh.result }}" = success ] || exit 0
             python scripts/ci/refresh_pr.py close \
               "Every rendered image and generated table already matches main; nothing left to refresh."
             exit 0
@@ -255,6 +267,12 @@ jobs:
             echo "| Image or table | Change |"
             echo "|---|---|"
             sed -e 's/^changed \([^:]*\): \(.*\)$/| `\1` | \2 |/' "$RUNNER_TEMP/changed.txt" | sed 's/^changed \(.*\)$/| `\1` | regenerated table |/'
+            if [ -s "$RUNNER_TEMP/rendered-docs/failed.txt" ]; then
+              echo
+              echo "Not clean in this run; a failed step's images are not refreshed here:"
+              echo
+              sed 's/^/    /' "$RUNNER_TEMP/rendered-docs/failed.txt"
+            fi
           } > "$RUNNER_TEMP/body.md"
 
           python scripts/ci/refresh_pr.py sync 'docs: refresh rendered images' "$RUNNER_TEMP/body.md"

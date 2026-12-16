@@ -10,6 +10,8 @@ HELD_OUT = ("held_out.txt", "reference_held_out")
 PROBE_TRAINING = ("probes.txt", "reference_probes")
 PROBE_HELD_OUT = ("probes_held_out.txt", "reference_probes_held_out")
 PROBE_RECORD = "probes.json"
+# Pixels the board draws per reference pixel along a side.
+BOARD_SCALE = 2
 # Probe placement is random; one fixed seed keeps a reference set's key its content.
 PROBE_SEED = 1
 # What a packed set (pack_references) holds of a reference: the picture the fit compares and its normals.
@@ -20,6 +22,26 @@ def fit_sets():
     """Training and closure inputs from probe faces."""
     return SimpleNamespace(training=(PROBE_TRAINING,),
                            held_out=(PROBE_HELD_OUT,))
+
+
+def read_views(folder, sets):
+    """(width, height, lens, pose, picture, normal) of every pose of the (poses file, picture folder) pairs `sets`."""
+    import numpy as np
+    from PIL import Image
+
+    from r3d.poses import read_poses
+
+    views = []
+    for poses_name, pictures_name in sets:
+        width, height, lens, _near, poses = read_poses(pathlib.Path(folder) / poses_name)
+        pictures = sorted((pathlib.Path(folder) / pictures_name).glob("*.png"))
+        if len(pictures) != len(poses):
+            raise ValueError(f"{pictures_name}: {len(pictures)} pictures for {len(poses)} poses")
+        for pose, path in zip(poses, pictures):
+            with Image.open(path) as picture:
+                views.append((width, height, lens, pose, np.asarray(picture.convert("RGB")),
+                              np.load(path.with_suffix(".normal.npy"))))
+    return views
 
 
 def poses_text(width, height, lens, near, poses):

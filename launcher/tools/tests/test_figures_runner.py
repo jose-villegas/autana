@@ -210,6 +210,28 @@ class RunnerTests(TreeTest):
         self.assertIn("missing fig/two.png", err)
         self.assertIn("undeclared fig/extra.png", err)
 
+    def test_keep_going_makes_and_records_the_rest_and_leaves_a_failed_runs_images(self):
+        self.tree.producer("a/bad.py", ["fig/bad.png"], ["bad.png"], prologue='sys.exit("broken")')
+        self.tree.producer("a/good.py", ["fig/good.png"], ["good.png"])
+        self.tree.commit("fig/bad.png", "blue")
+        self.tree.commit("fig/good.png", "red")
+        into = self.tree.root / "into"
+        code, out, err = self.tree.run("build", "--into", str(into), "--changed", "--keep-going")
+        self.assertEqual(code, figures_runner.SOME_FAILED)
+        self.assertIn("launcher/a/bad.py failed (exit 1)", err)
+        self.assertNotIn("orphan", out)
+        self.assertTrue((into / "fig/good.png").is_file())
+        self.assertEqual((into / "fig/bad.png").read_bytes(), (self.tree.images / "fig/bad.png").read_bytes())
+        _, out, _ = self.tree.run("build", "--into", str(into), "--changed", "--keep-going")
+        self.assertIn("unchanged launcher/a/good.py", out)
+        self.assertNotIn("unchanged launcher/a/bad.py", out)
+
+    def test_one_failed_run_stops_a_plain_build(self):
+        self.tree.producer("a/bad.py", ["fig/bad.png"], ["bad.png"], prologue='sys.exit("broken")')
+        self.tree.producer("a/good.py", ["fig/good.png"], ["good.png"])
+        self.assertEqual(self.tree.run("build")[0], 2)
+        self.assertFalse((self.tree.images / "fig").exists())
+
     def test_a_missing_input_stops_everything_before_any_run(self):
         self.tree.producer("a/one.py", ["fig/one.png"], ["one.png"])
         script = self.tree.root / "launcher/a/one.py"

@@ -64,45 +64,45 @@ It applies to the steps that compose into the half picture, and is joint bilater
 Two depths are one surface when they differ by at most the nearer's
 1/2^`UPSCALE_SURFACE_STEP_SHIFT`. Clear against drawn is always a seam.
 
-<!-- generated: dynres-upscale sha256=150a7f4bd1f2048b45217fd6f378c6fa09df78058bf960eefa3fc0c21c6193c6 -->
-| Scene | mean dE | p95 dE | SSIM |
-|---|---|---|---|
-| bistro-fitted-full | 7.40 → 7.37 (-0.03) | 23.2 → 22.6 (-0.6) | 0.551 → 0.556 (+0.005) |
-| sponza-fitted-full | 5.96 → 5.93 (-0.03) | 16.4 → 15.9 (-0.5) | 0.703 → 0.710 (+0.007) |
-| sponza-fitted | 6.61 → 6.57 (-0.04) | 18.9 → 18.4 (-0.5) | 0.657 → 0.664 (+0.007) |
-| sponza-flat-fitted | 5.82 → 5.75 (-0.07) | 16.8 → 16.0 (-0.8) | 0.694 → 0.708 (+0.015) |
-| sponza | 9.76 → 9.66 (-0.09) | 28.7 → 28.0 (-0.7) | 0.550 → 0.559 (+0.009) |
-| sponza-flat | 12.96 → 12.73 (-0.23) | 44.3 → 43.1 (-1.2) | 0.408 → 0.430 (+0.022) |
-| sponza-lite | 11.51 → 11.44 (-0.07) | 34.1 → 33.6 (-0.5) | 0.491 → 0.497 (+0.006) |
+<!-- generated: dynres-upscale sha256=f8fc00f6e2577f9224f9fd9a24ffacdae155f4c00673c76f94f955200bae1121 -->
+| Scene | Mean dE76 | p95 dE76 | Blurred dE76 | Mean FLIP | Luma SSIM |
+|---|---|---|---|---|---|
+| bistro-fitted-full | 7.399 → 7.370 (-0.029) | 23.249 → 22.649 (-0.600) | - | - | - |
+| sponza-fitted-full | 5.956 → 5.931 (-0.026) | 16.440 → 15.931 (-0.509) | - | - | - |
+| sponza-fitted | 6.609 → 6.574 (-0.035) | 18.854 → 18.355 (-0.498) | - | - | - |
+| sponza-flat-fitted | 5.823 → 5.750 (-0.072) | 16.818 → 16.044 (-0.774) | - | - | - |
+| sponza | 9.756 → 9.663 (-0.093) | 28.684 → 28.004 (-0.680) | - | - | - |
+| sponza-flat | 12.962 → 12.733 (-0.230) | 44.304 → 43.087 (-1.217) | - | - | - |
+| sponza-lite | 11.513 → 11.443 (-0.070) | 34.078 → 33.556 (-0.522) | - | - | - |
 
 At 184x224, each cell is nearest → surface (change), the mean over the path's frames against the reference at full size; lower dE and higher SSIM are closer.
 
 <details>
 <summary>Every size, with edge and interior dE</summary>
 
-| Scene | Size | mean dE | p95 dE | SSIM | edge dE | interior dE |
-|---|---|---|---|---|---|---|
-| bistro-fitted-full | 184x224 | 7.40 → 7.37 | 23.2 → 22.6 | 0.551 → 0.556 | 11.24 → 11.18 | 4.96 → 4.95 |
-| bistro-fitted-full | 184x149 | 7.54 → 7.48 | 23.8 → 22.9 | 0.538 → 0.546 | 11.57 → 11.44 | 5.00 → 4.99 |
-| bistro-fitted-full | 184x112 | 7.58 → 7.56 | 24.0 → 23.2 | 0.534 → 0.539 | 11.67 → 11.60 | 5.00 → 5.02 |
-| sponza-fitted-full | 184x224 | 5.96 → 5.93 | 16.4 → 15.9 | 0.703 → 0.710 | 10.27 → 10.18 | 4.60 → 4.60 |
-| sponza-fitted-full | 184x149 | 6.13 → 6.06 | 17.2 → 16.4 | 0.688 → 0.700 | 10.79 → 10.57 | 4.65 → 4.64 |
-| sponza-fitted-full | 184x112 | 6.17 → 6.16 | 17.5 → 16.7 | 0.683 → 0.692 | 10.94 → 10.82 | 4.67 → 4.68 |
-| sponza-fitted | 184x224 | 6.61 → 6.57 | 18.9 → 18.4 | 0.657 → 0.664 | 11.55 → 11.43 | 5.06 → 5.05 |
-| sponza-fitted | 184x149 | 6.74 → 6.67 | 19.5 → 18.7 | 0.646 → 0.657 | 11.95 → 11.73 | 5.10 → 5.08 |
-| sponza-fitted | 184x112 | 6.77 → 6.73 | 19.6 → 18.8 | 0.643 → 0.652 | 12.03 → 11.89 | 5.11 → 5.11 |
-| sponza-flat-fitted | 184x224 | 5.82 → 5.75 | 16.8 → 16.0 | 0.694 → 0.708 | 10.31 → 10.08 | 4.41 → 4.38 |
-| sponza-flat-fitted | 184x149 | 6.00 → 5.89 | 17.7 → 16.5 | 0.678 → 0.700 | 10.86 → 10.50 | 4.46 → 4.43 |
-| sponza-flat-fitted | 184x112 | 6.04 → 5.99 | 17.9 → 16.9 | 0.675 → 0.692 | 10.98 → 10.78 | 4.48 → 4.48 |
-| sponza | 184x224 | 9.76 → 9.66 | 28.7 → 28.0 | 0.550 → 0.559 | 15.85 → 15.59 | 7.84 → 7.80 |
-| sponza | 184x149 | 9.82 → 9.70 | 28.9 → 28.0 | 0.544 → 0.556 | 16.03 → 15.70 | 7.87 → 7.81 |
-| sponza | 184x112 | 9.84 → 9.70 | 28.9 → 28.0 | 0.541 → 0.554 | 16.09 → 15.73 | 7.87 → 7.81 |
-| sponza-flat | 184x224 | 12.96 → 12.73 | 44.3 → 43.1 | 0.408 → 0.430 | 20.67 → 20.06 | 10.53 → 10.42 |
-| sponza-flat | 184x149 | 13.03 → 12.72 | 44.6 → 42.9 | 0.404 → 0.433 | 20.90 → 20.06 | 10.55 → 10.41 |
-| sponza-flat | 184x112 | 13.02 → 12.71 | 44.5 → 42.8 | 0.405 → 0.434 | 20.85 → 20.05 | 10.55 → 10.39 |
-| sponza-lite | 184x224 | 11.51 → 11.44 | 34.1 → 33.6 | 0.491 → 0.497 | 18.51 → 18.33 | 9.33 → 9.30 |
-| sponza-lite | 184x149 | 11.55 → 11.45 | 34.2 → 33.5 | 0.488 → 0.496 | 18.64 → 18.37 | 9.35 → 9.30 |
-| sponza-lite | 184x112 | 11.56 → 11.46 | 34.2 → 33.5 | 0.486 → 0.496 | 18.64 → 18.39 | 9.35 → 9.29 |
+| Scene | Size | Mean dE76 | p95 dE76 | Blurred dE76 | Mean FLIP | Luma SSIM | Edge dE76 | Interior dE76 |
+|---|---|---|---|---|---|---|---|---|
+| bistro-fitted-full | 184x224 | 7.399 → 7.370 | 23.249 → 22.649 | - | - | - | 11.242 → 11.180 | 4.956 → 4.951 |
+| bistro-fitted-full | 184x149 | 7.538 → 7.482 | 23.832 → 22.911 | - | - | - | 11.568 → 11.441 | 4.997 → 4.988 |
+| bistro-fitted-full | 184x112 | 7.580 → 7.561 | 24.038 → 23.157 | - | - | - | 11.675 → 11.599 | 5.005 → 5.024 |
+| sponza-fitted-full | 184x224 | 5.956 → 5.931 | 16.440 → 15.931 | - | - | - | 10.274 → 10.178 | 4.598 → 4.597 |
+| sponza-fitted-full | 184x149 | 6.128 → 6.064 | 17.212 → 16.367 | - | - | - | 10.793 → 10.566 | 4.655 → 4.645 |
+| sponza-fitted-full | 184x112 | 6.174 → 6.158 | 17.454 → 16.725 | - | - | - | 10.936 → 10.824 | 4.667 → 4.684 |
+| sponza-fitted | 184x224 | 6.609 → 6.574 | 18.854 → 18.355 | - | - | - | 11.554 → 11.434 | 5.059 → 5.051 |
+| sponza-fitted | 184x149 | 6.741 → 6.672 | 19.467 → 18.676 | - | - | - | 11.949 → 11.732 | 5.102 → 5.083 |
+| sponza-fitted | 184x112 | 6.767 → 6.734 | 19.553 → 18.836 | - | - | - | 12.029 → 11.891 | 5.110 → 5.111 |
+| sponza-flat-fitted | 184x224 | 5.823 → 5.750 | 16.818 → 16.044 | - | - | - | 10.310 → 10.083 | 4.407 → 4.384 |
+| sponza-flat-fitted | 184x149 | 6.000 → 5.890 | 17.748 → 16.493 | - | - | - | 10.859 → 10.500 | 4.462 → 4.432 |
+| sponza-flat-fitted | 184x112 | 6.041 → 5.993 | 17.925 → 16.879 | - | - | - | 10.977 → 10.777 | 4.477 → 4.477 |
+| sponza | 184x224 | 9.756 → 9.663 | 28.684 → 28.004 | - | - | - | 15.850 → 15.591 | 7.841 → 7.802 |
+| sponza | 184x149 | 9.823 → 9.699 | 28.873 → 28.025 | - | - | - | 16.027 → 15.702 | 7.871 → 7.813 |
+| sponza | 184x112 | 9.841 → 9.704 | 28.943 → 28.011 | - | - | - | 16.093 → 15.725 | 7.872 → 7.811 |
+| sponza-flat | 184x224 | 12.962 → 12.733 | 44.304 → 43.087 | - | - | - | 20.669 → 20.063 | 10.532 → 10.423 |
+| sponza-flat | 184x149 | 13.034 → 12.723 | 44.568 → 42.914 | - | - | - | 20.896 → 20.058 | 10.552 → 10.410 |
+| sponza-flat | 184x112 | 13.019 → 12.708 | 44.527 → 42.834 | - | - | - | 20.849 → 20.046 | 10.547 → 10.395 |
+| sponza-lite | 184x224 | 11.513 → 11.443 | 34.078 → 33.556 | - | - | - | 18.510 → 18.335 | 9.333 → 9.297 |
+| sponza-lite | 184x149 | 11.554 → 11.452 | 34.200 → 33.545 | - | - | - | 18.637 → 18.372 | 9.345 → 9.296 |
+| sponza-lite | 184x112 | 11.557 → 11.455 | 34.201 → 33.469 | - | - | - | 18.640 → 18.391 | 9.349 → 9.294 |
 
 Each cell is nearest → surface.
 
@@ -296,32 +296,32 @@ Each policy flew each camera's whole path at a fixed frame step through the scen
 
 The quality columns score every frame's size against the reference render of the same pose at full size ([Render-Harness.md](../../tools/Render-Harness.md)).
 
-<!-- generated: dynres-policies sha256=762d99b5a117fa98a434c5a7ec7a70bca44f89b813621a76e318b75e4f00dbd8 -->
+<!-- generated: dynres-policies sha256=0d88a8ece683a9835030176fb745c5539f227d3c496c144edd199d1abdcefb99 -->
 **camera**
 
-| Budget | Policy | Ladder | p50 | p95 | max | Over budget | Switches | Mean dE | SSIM |
-|---|---|---|---|---|---|---|---|---|---|
-| any | fixed | half | 42.5 | 53.6 | 54.7 | 0.0% | 0 | 9.53 | 0.5581 |
-| 60.0 | stepped | width | 50.2 | 60.1 | 65.2 | 5.6% | 10 | 9.53 | 0.5584 |
-| 60.0 | predicted | width | 53.0 | 58.2 | 60.8 | 0.8% | 12 | 9.52 | 0.5587 |
-| 60.0 | predicted | height | 51.2 | 58.9 | 60.9 | 0.4% | 10 | 9.51 | 0.5604 |
-| 75.0 | stepped | width | 62.4 | 88.9 | 93.0 | 25.0% | 12 | 9.50 | 0.5608 |
-| 75.0 | predicted | width | 65.8 | 72.0 | 76.2 | 0.4% | 7 | 9.51 | 0.5601 |
-| 75.0 | predicted | height | 66.6 | 72.8 | 76.3 | 0.4% | 11 | 9.46 | 0.5640 |
+| Budget | Policy | Ladder | p50 | p95 | max | Over budget | Switches | Mean dE76 | Blurred dE76 | Mean FLIP | Luma SSIM |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| any | fixed | half | 42.5 | 53.6 | 54.7 | 0.0% | 0 | 9.531 | - | - | - |
+| 60.0 | stepped | width | 50.2 | 60.1 | 65.2 | 5.6% | 10 | 9.526 | - | - | - |
+| 60.0 | predicted | width | 53.0 | 58.2 | 60.8 | 0.8% | 12 | 9.523 | - | - | - |
+| 60.0 | predicted | height | 51.2 | 58.9 | 60.9 | 0.4% | 10 | 9.506 | - | - | - |
+| 75.0 | stepped | width | 62.4 | 88.9 | 93.0 | 25.0% | 12 | 9.500 | - | - | - |
+| 75.0 | predicted | width | 65.8 | 72.0 | 76.2 | 0.4% | 7 | 9.509 | - | - | - |
+| 75.0 | predicted | height | 66.6 | 72.8 | 76.3 | 0.4% | 11 | 9.463 | - | - | - |
 
 **tour**
 
-| Budget | Policy | Ladder | p50 | p95 | max | Over budget | Switches | Mean dE | SSIM |
-|---|---|---|---|---|---|---|---|---|---|
-| any | fixed | half | 26.1 | 40.8 | 44.2 | 0.0% | 0 | 12.05 | 0.4968 |
-| 60.0 | stepped | width | 47.4 | 67.9 | 92.1 | 15.9% | 15 | 12.04 | 0.4981 |
-| 60.0 | predicted | width | 48.5 | 57.7 | 61.8 | 1.6% | 14 | 12.04 | 0.4981 |
-| 60.0 | predicted | height | 52.8 | 58.5 | 61.6 | 0.9% | 19 | 12.03 | 0.4987 |
-| 75.0 | stepped | width | 65.8 | 74.5 | 81.1 | 4.3% | 14 | 12.03 | 0.4989 |
-| 75.0 | predicted | width | 63.1 | 73.0 | 76.7 | 0.8% | 9 | 12.03 | 0.4988 |
-| 75.0 | predicted | height | 66.0 | 73.3 | 76.7 | 0.6% | 14 | 12.02 | 0.4997 |
+| Budget | Policy | Ladder | p50 | p95 | max | Over budget | Switches | Mean dE76 | Blurred dE76 | Mean FLIP | Luma SSIM |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| any | fixed | half | 26.1 | 40.8 | 44.2 | 0.0% | 0 | 12.052 | - | - | - |
+| 60.0 | stepped | width | 47.4 | 67.9 | 92.1 | 15.9% | 15 | 12.042 | - | - | - |
+| 60.0 | predicted | width | 48.5 | 57.7 | 61.8 | 1.6% | 14 | 12.041 | - | - | - |
+| 60.0 | predicted | height | 52.8 | 58.5 | 61.6 | 0.9% | 19 | 12.033 | - | - | - |
+| 75.0 | stepped | width | 65.8 | 74.5 | 81.1 | 4.3% | 14 | 12.032 | - | - | - |
+| 75.0 | predicted | width | 63.1 | 73.0 | 76.7 | 0.8% | 9 | 12.034 | - | - | - |
+| 75.0 | predicted | height | 66.0 | 73.3 | 76.7 | 0.6% | 14 | 12.024 | - | - | - |
 
-Frame time is the scaled part, draw plus upscale, in milliseconds; dE and SSIM are against the reference at full size, lower dE and higher SSIM being closer.
+Frame time is the scaled part, draw plus upscale, in milliseconds; scores use full-size references. Lower dE and FLIP and higher SSIM are closer.
 <!-- /generated: dynres-policies -->
 
 <picture>

@@ -713,7 +713,7 @@ class CountsMoreTests(WalkCase):
 class StageTests(unittest.TestCase):
     def test_every_stage_keyed_by_functions_places_every_name_it_reaches(self):
         staged = [stage for stage, entries in bake.STAGES.items() if all(":" in entry for entry in entries)]
-        self.assertEqual({"mesh", "reference", "fit", "levels"} - set(staged), set())
+        self.assertEqual({"mesh", "reference", "fit", "levels", "colours"} - set(staged), set())
         for stage in staged:
             with self.subTest(stage=stage):
                 units, unresolved = bake.stage_units(stage)

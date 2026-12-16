@@ -88,7 +88,8 @@ whose images were all same. A skipped run's images are the committed ones, and
 a `build --into` copies them there. Records go to
 `launcher/tools/results/doc_images/fingerprints.json`, which is not tracked
 (`--fingerprints FILE` names another); deleting it runs everything. A command
-that fails records nothing.
+that fails records nothing, except under `build --keep-going`, where a failed
+run loses only its own images: the others are copied and recorded, exit 3.
 
 ```mermaid
 flowchart LR

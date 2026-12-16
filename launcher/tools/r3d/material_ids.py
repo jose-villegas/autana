@@ -102,8 +102,7 @@ def drawn_assets(scene_path, object_name):
     source, job = source_for(scene, object_name, lit=False)
     bundle, texture_pack = job.asset_path, None
     if job.asset_path.resolve().is_relative_to(bake.REPO):
-        kind = 'levels' if job.renderer.fit else 'mesh'
-        bundle = bake.fetch(bake.locked_bake(scene_path, object_name, kind))
+        bundle = bake.fetch(bake.locked_bake(scene_path, object_name, bake.drawn_kind(job)))
         if renderer_textures(scene_path, object_name) is not None:
             texture_pack = bake.fetch(bake.locked_bake(scene_path, object_name, 'texture'))
     return source, job, bundle, texture_pack, world_placement(scene, job.object)
