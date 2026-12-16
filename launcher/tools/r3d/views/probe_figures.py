@@ -86,6 +86,7 @@ FATES = {
     "inside": Fate(SLOTS[7], "dropped: inside geometry", True),
     "near": Fate(SLOTS[3], "dropped: a surface too near", True),
     "behind": Fate(SLOTS[5], "dropped: behind a wall wherever it stood", True),
+    "outside": Fate(SLOTS[6], "dropped: no ground under it wherever it stood", True),
 }
 
 

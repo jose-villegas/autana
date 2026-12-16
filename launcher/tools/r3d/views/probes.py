@@ -7,7 +7,7 @@ Every triangle occludes, and a ray query with a hit filter lets rays through cut
 Placement follows DDGI's probe classification and relocation (Majercik et al. 2021). A probe is inside
 when more than BACKFACE of its hits are back faces, or too close when a front face would clip its views.
 Either moves at most RELOCATE of a cell first. A training probe that still looks out through the backs of one-sided
-walls draws another position in its cell. The pick uses lazy greedy maximum coverage (Minoux 1978).
+walls, or has no ground under it, draws another position in its cell. The pick uses lazy greedy maximum coverage (Minoux 1978).
 """
 
 import heapq
@@ -131,27 +131,41 @@ def back_share(query, normals, one_sided, points):
     return np.array(share)
 
 
+def over_ground(query, normals, one_sided, points):
+    """Whether each point has the drawn side of a surface straight below it (world +y up, as camera_basis has it)."""
+    down = np.tile((0.0, -1.0, 0.0), (len(points), 1))
+    hit, _, tri = query.first_hits(points, down)
+    hit = np.array(hit)
+    hit[hit] = ~one_sided[tri[hit]] | (normals[tri[hit]][:, 1] > 0)
+    return hit
+
+
 def place(query, normals, lo, hi, spacing, near, seed, one_sided=None):
     """(one probe per `spacing` cell of the box lo..hi, each one's state): jittered, moved out of geometry and
-    classified. With a one_sided mask, a probe past BACK_VIEW is "behind" and draws again in its cell, DRAWS at most."""
+    classified. With a one_sided mask, a probe classify keeps is "outside" the scene without ground (over_ground) and
+    "behind" a wall past BACK_VIEW; such a probe draws again in its cell, DRAWS positions at most."""
     points, cell = probe_points(lo, hi, spacing, seed)
     moved, state = classify(query, normals, points, cell, near)
     if one_sided is None:
         return moved, state
 
-    def hidden(cells):
-        seeing = cells[state[cells] == "kept"]
-        state[seeing[back_share(query, normals, one_sided, moved[seeing]) > BACK_VIEW]] = "behind"
-        return cells[state[cells] == "behind"]
+    def refused(cells):
+        """The cells whose probe looks at the scene from outside it, their states set."""
+        for reason, passes in (("outside", over_ground),
+                               ("behind", lambda *seen: back_share(*seen) <= BACK_VIEW)):
+            held = cells[state[cells] == "kept"]
+            state[held[~passes(query, normals, one_sided, moved[held])]] = reason
+        return cells[np.isin(state[cells], ("outside", "behind"))]
 
-    again = hidden(np.arange(len(points)))
+    state = state.astype("<U7")
+    again = refused(np.arange(len(points)))
     for draw in range(1, DRAWS):
         if not len(again):
             break
         points = probe_points(lo, hi, spacing, (seed, draw))[0][again]
-        moved[again], state[again] = classify(query, normals, points, cell, near)
-        state[again] = np.where(state[again] == "kept", "kept", "behind")
-        again = hidden(again)
+        moved[again], drawn = classify(query, normals, points, cell, near)
+        state[again] = np.where(drawn == "kept", drawn, state[again])
+        again = refused(again)
     return moved, state
 
 
@@ -203,7 +217,7 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
            select_size=SELECT_SIZE, face_lens=FACE_LENS, held_out_faces=HELD_OUT_FACES):
     """Keep cube faces from probes in the region, or in the source bounds without one.
     The ray query is opaque by default. A targets mask limits which triangles count toward a face's gain.
-    `one_sided` marks the triangles training probes may not look through from behind (place); without it they may.
+    With `one_sided`, the triangles drawn from their front only, training probes stand inside the scene (place).
     Both roles start with no targets shown and trace at select_size and face_lens.
     """
     positions, tris = np.asarray(positions, dtype=float), np.asarray(tris)
@@ -228,6 +242,7 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
         kept[role] = [poses[i] for i in picked]
         record[role] = {"probes": len(state), "inside": int(np.count_nonzero(state == "inside")),
                         "near": int(np.count_nonzero(state == "near")),
-                        "behind": int(np.count_nonzero(state == "behind")), "faces": len(poses), "kept": len(picked),
+                        "behind": int(np.count_nonzero(state == "behind")),
+                        "outside": int(np.count_nonzero(state == "outside")), "faces": len(poses), "kept": len(picked),
                         "shown_after": int(np.count_nonzero(start & ~unseen)) + int(sum(gains))}
     return ProbeViews(kept["train"], kept["held_out"], record, face_lens)

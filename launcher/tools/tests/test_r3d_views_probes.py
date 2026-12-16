@@ -116,6 +116,27 @@ class ProbeInsideTests(unittest.TestCase):
         with mock.patch.object(probes, "DRAWS", 1):
             self.assertEqual(place(one_sided)[1].tolist(), ["behind", "kept", "kept"])
 
+    def test_a_probe_past_the_edge_of_the_ground_is_placed_again_over_it(self):
+        """Ground under the near half of the first cell and all of the second, none under the third."""
+        from r3d.ray_query import RayQuery
+
+        ground = np.array([[1.0, -3.0, -5.0], [1.0, -3.0, 5.0], [4.0, -3.0, 5.0], [4.0, -3.0, -5.0]])
+        tris = np.array([[0, 1, 2], [0, 2, 3]])  # it faces up
+        query, normals = RayQuery(ground, tris, "llvm_ad_rgb"), face_normals(ground, tris)[0]
+        box = np.array([0.0, -1.0, -1.0]), np.array([6.0, 1.0, 1.0])
+        one_sided = np.ones(len(tris), dtype=bool)
+        seed = next(s for s in range(50) if probes.probe_points(*box, 2.0, s)[0][0, 0] < 0.9)
+
+        first, state = probes.place(query, normals, *box, 2.0, 0.05, seed)
+        self.assertEqual(state.tolist(), ["kept"] * 3, "the plain placement refuses the fixture's probes")
+        again, state = probes.place(query, normals, *box, 2.0, 0.05, seed, one_sided)
+        self.assertEqual(state.tolist(), ["kept", "kept", "outside"])
+        self.assertTrue(1.0 <= again[0, 0] <= 2.0, "it is not over the ground in its cell")
+        np.testing.assert_array_equal(again[1], first[1])
+        turned = RayQuery(ground, tris[:, ::-1], "llvm_ad_rgb")
+        self.assertEqual(probes.place(turned, -normals, *box, 2.0, 0.05, seed, one_sided)[1].tolist(),
+                         ["outside"] * 3, "ground seen from behind held a probe")
+
     def test_a_cube_face_shows_the_wall_it_faces(self):
         from r3d.ray_query import RayQuery
 
