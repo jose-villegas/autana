@@ -1,6 +1,6 @@
 """Find rows of bars and thin panels, and connected parts removed by the alpha mask."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.sparse import csr_matrix
@@ -34,6 +34,12 @@ LATTICE_ASPECT_MIN = 8.
 # Maximum coefficient of variation for lattice gaps and the widths of repeated bars.
 UNIT_REPEAT_CV_MAX = 0.35
 LATTICE_FILL_MAX = 0.80
+# Repeated stock may differ by one facet at a trimmed edge. Reject a branch or a right-angle corner.
+REPEAT_SIZE_CHANGE = .15
+REPEAT_GAP_CV = .05
+TURN_COS_MIN = 2 / 3
+ROW_HEIGHT_SHARE = .1
+UP = np.array([0., 1., 0.])
 
 
 @dataclass(frozen=True)
@@ -47,6 +53,9 @@ class ThinUnit:
     planar: int = 0
     lattice: bool = False
     members: tuple = ()
+    outline: np.ndarray | None = None
+    rail: tuple = ()
+    repeats: int = 0
 
     @property
     def is_row(self):
@@ -160,6 +169,102 @@ def planar_rows(part_rows, points):
     return out
 
 
+def ordered_repeats(points):
+    """Open chains of similar solids at regular pitch, walking local neighbours around the bend."""
+    centres, sizes = [], []
+    for vertices in points:
+        centre, _, local = principal_frame(vertices)
+        centres.append(centre)
+        sizes.append(np.ptp(local, axis=0))
+    centres, sizes = np.asarray(centres), np.asarray(sizes)
+    distances = cdist(centres, centres)
+    similar = distances > WELD_TOLERANCE
+    for length in sizes.T:
+        short = np.minimum(length[:, None], length)
+        similar &= np.abs(length[:, None] - length) <= REPEAT_SIZE_CHANGE * short + WELD_TOLERANCE
+    height = centres @ UP
+    similar &= abs(height[:, None] - height) <= ROW_HEIGHT_SHARE * distances
+    nearest = np.where(similar, distances, np.inf).min(axis=1)
+    links = similar & (distances <= (1 + REPEAT_SIZE_CHANGE) * np.minimum(nearest[:, None], nearest))
+    _, labels = connected_components(csr_matrix(links), directed=False)
+    degree = links.sum(axis=1)
+    for ids in grouped_indices(labels).values():
+        ends = ids[degree[ids] == 1]
+        if len(ids) < LATTICE_MEMBERS_MIN or len(ends) != 2 or degree[ids].max() > 2:
+            continue
+        chain = [ends[0]]
+        for _ in range(len(ids) - 1):
+            chain.append(next(i for i in np.flatnonzero(links[chain[-1]]) if i not in chain))
+        path = centres[chain].copy()
+        path[:, 1] = 0
+        steps = np.diff(path, axis=0)
+        pitch = np.linalg.norm(steps, axis=1)
+        directions = steps / pitch[:, None]
+        turns = (directions[1:] * directions[:-1]).sum(axis=1)
+        if (pitch.std() > REPEAT_GAP_CV * pitch.mean() or turns.min() < TURN_COS_MIN
+                or (directions @ directions[0]).min() >= UNIT_PARALLEL_COS):
+            continue
+        yield chain, path, pitch.mean()
+
+
+def along_outline(points, path):
+    """Nearest station and distance on an open horizontal polyline."""
+    delta = np.diff(path, axis=0)
+    lengths = np.linalg.norm(delta, axis=1)
+    offset = points[:, None] - path[:-1]
+    offset[:, :, 1] = 0
+    fraction = np.clip((offset * delta).sum(axis=2) / lengths ** 2, 0., 1.)
+    distance = np.linalg.norm(offset - fraction[:, :, None] * delta, axis=2)
+    rows = np.arange(len(points)), distance.argmin(axis=1)
+    stations = np.r_[0., np.cumsum(lengths)]
+    return stations[rows[1]] + fraction[rows] * lengths[rows[1]], distance[rows]
+
+
+def bent_rows(parts, points):
+    """Combine parallel runs and a continuous rail spanning the same outline."""
+    runs = sorted(ordered_repeats(points), key=lambda run: -len(run[0]))
+    used = {i for chain, _, _ in runs for i in chain}
+    result = []
+    while runs:
+        members, path, pitch = runs.pop(0)
+        members = members.copy()
+        repeats = 1
+        length = pitch * (len(path) - 1)
+        for other in runs[:]:
+            chain, line, spacing = other
+            heights = [np.concatenate([points[i][:, 1] for i in row]) for row in (members, chain)]
+            if (max(h.min() for h in heights) <= min(h.max() for h in heights) + length
+                    and abs(spacing - pitch) <= REPEAT_SIZE_CHANGE * pitch
+                    and max(along_outline(line, path)[1].max(), along_outline(path, line)[1].max()) <= pitch):
+                members.extend(chain)
+                repeats += 1
+                runs.remove(other)
+        vertices = np.concatenate([points[i] for i in members])
+        start, end = path[0] - path[1], path[-1] - path[-2]
+        path = np.vstack([path[0] + start, path, path[-1] + end])
+        span = np.linalg.norm(np.diff(path, axis=0), axis=1).sum()
+        rail = []
+        for i, v in enumerate(points):
+            if i in used or np.ptp(v[:, 1]) > pitch:
+                continue
+            if v[:, 1].min() > vertices[:, 1].max() + pitch or v[:, 1].max() < vertices[:, 1].min() - pitch:
+                continue
+            station, away = along_outline(v, path)
+            if np.ptp(station) >= span - 2 * pitch - WELD_TOLERANCE and away.max() <= pitch / 2:
+                rail.append(i)
+                used.add(i)
+                break
+        all_parts = members + rail
+        vertices = np.concatenate([points[i] for i in all_parts])
+        across = path[-1] - path[0]
+        across /= np.linalg.norm(across)
+        axes = np.column_stack([across, UP, np.cross(across, UP)])
+        unit = box_unit(np.concatenate([parts[i] for i in all_parts]), vertices, axes, 0, planar=len(members))
+        result.append(replace(unit, outline=path, repeats=repeats,
+                              rail=tuple(np.concatenate([parts[i] for i in rail])) if rail else ()))
+    return result, used
+
+
 def lattice_members(mask, across, along):
     margin = round(len(mask) * (1 - LATTICE_SCAN_SHARE) / 2)
     scans = mask[margin:len(mask) - margin]
@@ -216,15 +321,24 @@ def find_units(positions, triangles, owners, dropped, *, tested=None, owned=None
                 unit = (box_unit(part, vertices, frame, 0) if masked else
                         welded_lattice(part, vertices, faces.reshape(-1, 3), frame, local))
                 if unit is not None:
-                    if unit.lattice and owned is not None and owned[part].any():
+                    if owned is not None and owned[part].any():
                         name = names[owner] if names is not None else owner
                         log(f"lattice: {name} part {number} left to opening capture, {owned[part].sum()} rows")
                         continue
                     found.append(unit)
                     continue
+            if owned is not None and owned[part].any():
+                continue
             parts.append(part)
             points.append(vertices)
         if len(parts) >= UNIT_BARS_MIN:
-            found.extend(planar_rows(parts, points))
+            stock = [i for i, part in enumerate(parts) if len(part) >= UNIT_BAR_TRIANGLES_MIN]
+            taken = set()
+            if len(stock) >= LATTICE_MEMBERS_MIN:
+                bent, used = bent_rows([parts[i] for i in stock], [points[i] for i in stock])
+                taken = {stock[i] for i in used}
+                found.extend(bent)
+            found.extend(planar_rows([v for i, v in enumerate(parts) if i not in taken],
+                                     [v for i, v in enumerate(points) if i not in taken]))
         units.extend(sorted(found, key=lambda unit: unit.triangles[0]))
     return units

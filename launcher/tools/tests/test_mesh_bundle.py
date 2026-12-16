@@ -411,6 +411,21 @@ class MeshBundleTests(unittest.TestCase):
                 self.assertEqual([row for row in result if row[1] == curve_asset.TYPE],
                                  [(name + curve_format.NAME_SUFFIX, curve_asset.TYPE, curves)])
 
+    def test_levels_refuse_a_lost_or_duplicated_curve_after_the_camera_cut(self):
+        from r3d.lod.levels_stage import levels
+
+        name = "rest"
+        rest = bundle_entries(name, lit_mesh.bake_lit_mesh(*rest_geometry()))
+        fitted = mesh_bundle.encode(rest, [])
+        curve = (name + curve_format.NAME_SUFFIX, curve_asset.TYPE, curve_blob())
+        origin = mesh_bundle.encode([*rest, curve], [])
+        extra = ("unexpected", curve_asset.TYPE, curve_blob())
+        for changed in ([], [curve, extra]):
+            with self.subTest(count=len(changed)), mock.patch("r3d.lod.levels_stage.cull_scene",
+                                                             return_value=(rest, changed)):
+                with self.assertRaisesRegex(SettingsError, "curve"):
+                    levels(fitted, name, True, MESHLET_TRIANGLES, start=origin, camera=object())
+
     def test_rest_parts_exclude_copy_prototypes(self):
         with tempfile.TemporaryDirectory() as folder:
             data, _, _, job, _ = bundle_fixture(folder)

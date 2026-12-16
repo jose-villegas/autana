@@ -6,7 +6,7 @@ import numpy as np
 
 from r3d import log
 from r3d.cards import (CARD_COVERED_MIN, CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_OBJECTS,
-                       CARD_MATCH_UNIT, CARD_RING_SILHOUETTE_MIN, CARD_SEE_THROUGH_MIN,
+                       CARD_MATCH_UNIT, CARD_MATCH_ORNAMENTS, CARD_RING_SILHOUETTE_MIN, CARD_SEE_THROUGH_MIN,
                        CARD_SILHOUETTE_MIN, CARD_SPILL_MAX)
 from r3d.import_settings import SettingsError, seal_camera
 from r3d.cards.bake import QUAD_TRIANGLES
@@ -249,12 +249,15 @@ def matched_triangles(src, matches, *, keep_alpha=None, units=None):
             rows[barred] = False
         elif named:
             if unit_rows is None:
-                unit_rows = {(src.object_names[copy.owner], copy.ordinal): copy.unit.triangles
+                unit_rows = {(src.object_names[copy.owner], copy.ordinal): copy.unit
                              for copy in unit_copies(src, units)}
             for name, ordinal in named:
                 if src.object_names.count(name) != 1 or (name, ordinal) not in unit_rows:
                     raise SettingsError(f"card match names unknown or ambiguous unit {name}[{ordinal}]")
-                rows[unit_rows[name, ordinal]] = include
+                member = unit_rows[name, ordinal]
+                rows[member.triangles] = include
+                if match.get(CARD_MATCH_ORNAMENTS):
+                    rows[list(member.rail)] = False
         yield rows
 
 
@@ -306,6 +309,7 @@ def price_cards(src, accepted, units, returned, fidelity=None):
     else:
         keep = np.ones(len(rows), bool)
         rate, scores = fidelity(accepted, rows, keep)
+        costs = [report['drawn'] for _, _, report in accepted]
         savings = np.zeros(len(rows), int)
         details = [''] * len(rows)
         for i, (geometry, card_error, geometry_error) in scores.items():

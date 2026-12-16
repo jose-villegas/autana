@@ -57,6 +57,11 @@ def fit_curve(positions, triangles, part):
     rows = np.asarray(rows)
     rows[0, 0], rows[-1, 0] = lo, hi
     rows[:, :3] = rows[:, :3] @ part.axes.T + part.centre
+    return simplify_knots(rows, width)
+
+
+def simplify_knots(rows, width):
+    """Keep the worst position or radius miss until the polyline fits the tube."""
     keep = {0, len(rows) - 1}
     pending = [(0, len(rows) - 1)]
     tolerance = CURVE_TOLERANCE_PER_WIDTH * width
@@ -75,6 +80,34 @@ def fit_curve(positions, triangles, part):
             pending.extend(((first, index), (index, last)))
     rows = rows[sorted(keep)]
     return Curve(rows[:, :3], rows[:, 3], np.zeros((len(rows), 3)))
+
+
+def tube_mesh(curves):
+    """Closed tube proxies with displayed sRGB at each knot, shared by pricing and fitting."""
+    from r3d.light import encode_srgb8, tangent_frame
+
+    points, colors, triangles = [], [], []
+    for curve in curves:
+        base = len(points)
+        for index, (knot, radius, color) in enumerate(zip(curve.knots, curve.radius, curve.color)):
+            tangent = curve.knots[min(index + 1, len(curve.knots) - 1)] - curve.knots[max(0, index - 1)]
+            tangent /= np.linalg.norm(tangent)
+            u, v = tangent_frame(tangent[None])
+            u, v = u[0], v[0]
+            for side in range(TUBE_SIDES):
+                angle = side * 2 * np.pi / TUBE_SIDES
+                points.append(knot + radius * (np.cos(angle) * u + np.sin(angle) * v))
+                colors.append(encode_srgb8(color))
+        for knot in range(len(curve.knots) - 1):
+            for side in range(TUBE_SIDES):
+                a = base + knot * TUBE_SIDES + side
+                b = base + knot * TUBE_SIDES + (side + 1) % TUBE_SIDES
+                triangles.extend(((a, b, a + TUBE_SIDES), (b, b + TUBE_SIDES, a + TUBE_SIDES)))
+        last = base + (len(curve.knots) - 1) * TUBE_SIDES
+        for side in range(1, TUBE_SIDES - 1):
+            triangles.extend(((base, base + side + 1, base + side), (last, last + side, last + side + 1)))
+    points, colors, triangles = np.asarray(points), np.asarray(colors), np.asarray(triangles)
+    return points, colors, triangles
 
 
 def light_stations(knots, radius):

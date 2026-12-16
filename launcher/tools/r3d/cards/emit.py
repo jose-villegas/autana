@@ -105,7 +105,11 @@ def fit_match(src, group, objects):
     return match, targets
 
 
-def make_shape(src, group, settings, seed, keep_alpha, *, views, query):
+def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=None):
+    if group.unit is not None and group.unit.outline is not None:
+        from r3d.cards.strip import make_strip
+
+        return make_strip(src, group, keep_alpha, views, query, budget)
     ids = group.triangles
     unit = group.unit
     density = {} if unit is None else dict(per_triangle=max(SAMPLES_PER_TRIANGLE, -(-UNIT_SAMPLE_MIN // len(ids))))
@@ -270,12 +274,10 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
     kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
     sampling = {}
     if unit:
-        tints = []
-        for label, texture in zip(src.names, src.textures):
-            tint = src.materials.get(label, {}).get('Kd', (1.0, 1.0, 1.0))
-            tints.append(tint if texture is not None else albedo_from_uv(None, tint, [None], None)[0])
+        from r3d.cards.strip import material_tints
+
         _, keep = silhouette_rule(unit)
-        sampling = dict(keep=keep, tints=np.asarray(tints)[src.tri_m[ids]])
+        sampling = dict(keep=keep, tints=material_tints(src)[src.tri_m[ids]])
     points, _, area = sampled
     weighted_area = area * weights
     objects = list(copy_weights) if copy_weights else np.unique(owners if unit else src.tri_o[ids]).tolist()
@@ -383,13 +385,23 @@ def card_corners(card, mask, albedo, coverage, kd, texture, *, tinted=False):
     return positions, rgb * (np.asarray(kd) if texture is not None else albedo_from_uv(None, kd, rgb, None))
 
 
-def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE, directional=False):
+def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE, directional=False, continuous=False):
     """Pack a snapshot of the baked quads for scoring and mesh emission."""
-    pages, rects = pack_pages(masks, side=side)
+    if continuous:
+        pages, rects = pack_pages([np.hstack(masks)], side=side)
+        page, x, y, _, height = rects[0]
+        widths = [mask.shape[1] for mask in masks]
+        rects = [(page, x + start, y, width, height)
+                 for start, width in zip(np.cumsum([0, *widths]), widths)]
+    else:
+        pages, rects = pack_pages(masks, side=side)
     textures = [mask_texture(page, CARD_MIP_LEVELS, directional=directional) for page in pages]
     # Keep the max corner inside the last texel: the next UV unit samples the empty page border.
     uvs = np.concatenate([QUAD_CORNERS * [width * UV_SCALE - 1, height * UV_SCALE - 1] +
                           [x * UV_SCALE, y * UV_SCALE] for page, x, y, width, height in rects])
+    if continuous:
+        quads = uvs.reshape(len(masks), len(QUAD_CORNERS), -1)
+        quads[:-1, 1::2] = quads[1:, ::2]
     p = np.concatenate(positions)
     t = np.concatenate([QUAD_TRIANGLES + k * len(QUAD_CORNERS) for k in range(len(positions))])
     labels = np.full(len(t), material)
@@ -461,7 +473,7 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
         if group.material not in material_probes:
             material_probes[group.material], _ = material_views(src, group.material, settings, scene, query=query)
         return make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
-                          views=material_probes[group.material], query=query)
+                          views=material_probes[group.material], query=query, budget=budget)
 
     def fidelity(accepted, rows, keep):
         from r3d.cards.fidelity import score_groups

@@ -277,6 +277,22 @@ def rest_parts(entries, copies, *, allow_empty=False):
     raise PackError("mesh bundle rest parts do not form one sequence")
 
 
+def masked_copies(entries, rows):
+    """Copy rows whose shape draws MASK1 pages."""
+    from r3d.texture import uv_transfer
+
+    data = {name: (kind, blob) for name, kind, blob in entries}
+
+    def masked(mesh):
+        row = data.get(uv_transfer.name_for_mesh(mesh))
+        if row is None or row[0] != uv_transfer.TYPE:
+            return False
+        luvs = uv_transfer.decode(row[1])
+        return any(texture_asset.decode(data[uv_transfer.texture_name(mesh, int(page))][1]).format == texture_asset.MASK1
+                   for page in range(luvs.material_count))
+    return [row for row in rows if masked(row["mesh"])]
+
+
 def rest_asset_names(entries, parts):
     """Map each rest entry to its part id and sibling suffix."""
     parts = set(parts)

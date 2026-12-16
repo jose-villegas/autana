@@ -183,7 +183,7 @@ def distortion(references, arms, *, context=None):
     return totals
 
 
-def compare_group(src, group, shape, rows, references, query, geometry, masked, shade):
+def compare_group(src, group, shape, rows, references, query, geometry, masked, shade, *, variants=None):
     """Compare the two arms only on faces with a visible source hit on the group."""
     targets = np.zeros(len(src.tri_v) + 1, bool)
     targets[rows] = True
@@ -203,6 +203,8 @@ def compare_group(src, group, shape, rows, references, query, geometry, masked, 
             depth[rest] = np.linalg.norm(points[outside] - origins[rest], axis=1)
         return depth, background
 
+    if variants is not None:
+        return variants(lambda arm: float(distortion(visible, [arm], context=context)[0]) if visible else 0.)
     if not visible:
         return 0., 0.
     alternative = (card_arm(src, [masked]) if masked is not None else
@@ -226,6 +228,7 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
 
     job = getattr(floors, 'job', None)
     lit = getattr(job, 'bake', None)
+    bounce = None
     if lit:
         normals = corner_normals(src.p, src.tri_v)
         bounce = path_light_for(src, job, scene)
@@ -270,6 +273,9 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
         log(f"cards: budget {budget}, step {step}, floor {share:g}, held-out faces {len(views)}, (drawn, D) {samples}")
         rate = sweep_rate(samples, samples[0][0])
 
+    strips = {}
+    baseline = costs.copy()
+
     def prices():
         savings, _ = group_savings(src, rows, shares=(share,))
         scores, meshes = {}, {}
@@ -282,13 +288,31 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
                     mesh, _ = shade_placed(src, job, scene, geometry.positions, geometry.rgb, geometry.tris,
                                            geometry.materials, query, bounce, preserve_corners=True)
                     geometry = stand_ins.StandIn('geometry', *mesh, None)
-            errors = compare_group(src, group, shape, rows[i], references, query, geometry, masks.get(i), shade)
+            args = src, group, shape, rows[i], references, query, geometry, masks.get(i), shade
+            if 'strips' in shape:
+                from r3d.cards.strip import price_strips
+
+                report = accepted[i][2]
+                strips[i] = []
+                errors = compare_group(*args, variants=lambda score: price_strips(
+                    src, group, shape, report, rows[i], geometry, settings, job, scene, query, bounce,
+                    score, budget, strips[i]))
+            else:
+                errors = compare_group(*args)
             scores[i] = int(savings[i, 0]), *errors
         return scores, meshes
 
     scores, meshes = prices()
 
-    def choose():
+    def choose(*, bounded=False):
+        from r3d.cards.strip import select_strip
+
+        for i, options in strips.items():
+            if bounded:
+                options = [s for s in options if s[0] <= baseline[i]]
+            costs[i], error = select_strip(*accepted[i], options, rate)
+            saving, _, geometry = scores[i]
+            scores[i] = saving, error, geometry
         return tuple(card_wins(cost, scores[i], rate) for i, cost in enumerate(costs))
 
     def selection(choice):
@@ -297,7 +321,9 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
         return held, textured
 
     def feasible(choice):
-        if all(choice) or allocations is None or not budget or not references:
+        if allocations is None or not budget or not references:
+            return True
+        if all(choice) and all(costs[i] <= baseline[i] for i in strips):
             return True
         held, textured = selection(choice)
         selected = [accepted[i] for i in np.flatnonzero(choice)] + textured
@@ -324,6 +350,7 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
             fallback = not feasible(choice)
         if fallback:
             log("cards: using the feasible all-card allocation")
+            choose(bounded=True)
             choice = tuple(keep)
     for i, (_, _, report) in enumerate(accepted):
         report['floor_share'] = share

@@ -154,7 +154,7 @@ class BakeTests(unittest.TestCase):
         settings = SimpleNamespace(seed=3, position_scale=None, alpha_keep=None, thin=None, curves=False, cards=None, double_sided=set(),
                                    meshes=[], simplify=steps)
         job = SimpleNamespace(settings=settings, bake=None,
-                              renderer=SimpleNamespace(visibility=None,
+                              renderer=SimpleNamespace(visibility=None, fit=SimpleNamespace(),
                                                        variant=SimpleNamespace(triangles=budget)))
         with patch.object(mesh_import, 'load_source', return_value=src), \
                 patch.object(mesh_import, 'alpha_tested', return_value=np.array([True, False])):
@@ -168,6 +168,7 @@ class BakeTests(unittest.TestCase):
         rtol = np.finfo(np.float32).eps * np.abs(result.positions).max() / QUAD
         np.testing.assert_allclose(area, QUAD * QUAD / 2 / ratio, rtol=rtol)
         self.assertLessEqual(len(result.tris), budget)
+        self.assertIsNone(result.held, "the fit stays free to move and colour thinned leaves")
 
 
 if __name__ == '__main__':

@@ -50,4 +50,5 @@ CARD_MIP_LEVELS = 3
 CARD_MATCH_OBJECTS = "objects"
 # Pairs of source object name and unit ordinal, or a material match that excludes barred units.
 CARD_MATCH_UNIT = "unit"
+CARD_MATCH_ORNAMENTS = "ornaments"
 CARD_MATCH_EXCLUDE_UNITS = "exclude_units"

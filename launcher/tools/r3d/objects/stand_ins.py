@@ -105,9 +105,10 @@ def box_stand_in(positions, rgb, tris, materials):
     return StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
 
 
-def shape_at_floor(positions, rgb, tris, materials, options, lock=None):
+def shape_at_floor(positions, rgb, tris, materials, options, lock=None, *, floor=None):
     """Use the object's surface at its floor count, preserving locked vertices."""
-    floor = box_minimum(positions, tris)
+    if floor is None:
+        floor = box_minimum(positions, tris)
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
     if floor == len(tris) or (lock is not None and np.any(lock)):
         return source

@@ -1,5 +1,7 @@
 """Select card replacements and the geometry left for thinning in mesh and reference bakes."""
 
+import json
+from collections import Counter
 from copy import copy, deepcopy
 from types import SimpleNamespace
 
@@ -11,6 +13,7 @@ from r3d.cards.bake import KEEP_ANY_COVERAGE
 from r3d.cards.choose import probe_rays
 from r3d.cards.units import UNIT_SLENDERNESS
 from r3d.curves.thin_parts import thin_parts_at
+from r3d.fit.held_parts import EXACT, FREE, PINNED
 from r3d.geometry import closed_shells, edge_uses, face_normals, grouped_indices, weld_keeping
 from r3d.import_settings import SettingsError, far_skin_region, thinned_triangles
 from r3d.light import mean_area, visible_from_region
@@ -117,12 +120,15 @@ class StandInOwnership:
     def __init__(self, triangles):
         self.owners = np.zeros(triangles, dtype=np.intp)
         self.labels = [None]
+        self.cards = Counter()
+        self.curves = 0
+        self.curve_assets = []
 
     @property
     def claimed(self):
         return self.owners != 0
 
-    def claim(self, rows, label):
+    def claim(self, rows, label, *, curve=False):
         existing = self.owners[rows]
         overlap = np.flatnonzero(existing)
         if len(overlap):
@@ -131,6 +137,19 @@ class StandInOwnership:
                                 f"{label} also claims it")
         self.owners[rows] = len(self.labels)
         self.labels.append(label)
+        self.curves += int(curve)
+
+    def check_bundle(self, entries, copies):
+        """Check each placement against its source claim, including repeated and mirrored instances."""
+        from r3d.curves import curve_format
+
+        cards = Counter((row["source"], json.dumps(row["match"], sort_keys=True))
+                        for row in mesh_bundle.masked_copies(entries, copies) if not row["mesh"].endswith(mesh_bundle.FAR_SUFFIX))
+        assets = [blob for _, kind, blob in entries if kind == curve_format.TYPE]
+        curves = sum(curve_format.HEADER.unpack_from(blob)[0] for blob in assets)
+        if cards != self.cards or curves != self.curves or assets != self.curve_assets:
+            raise SettingsError(f"source claims differ from bundle: missing cards {self.cards - cards}, "
+                                f"extra cards {cards - self.cards}, curves {curves} expected {self.curves}")
 
 
 def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
@@ -167,7 +186,7 @@ def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
             continue
         faces = faces[:len(card_emit.QUAD_TRIANGLES)]
         if len(rows) <= len(faces):
-            held[rows] = True
+            held[rows] = PINNED
             continue
         seen[rows] = False
         yield corners, faces, rows
@@ -184,7 +203,7 @@ def shown_at_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen, s
         replaced[rows] = True
         keep = ~np.isin(objects, stacked)
         meshes.append((mesh.positions, mesh.tris[keep] + offset, mesh.materials[keep], objects[keep],
-                       np.ones(np.count_nonzero(keep), bool)))
+                       np.full(np.count_nonzero(keep), PINNED)))
         offset += len(mesh.positions)
     rest = seen & ~replaced[rest_rows]
     meshes.insert(0, (points, tri_v[rest], tri_m[rest], owners[rest], held[rest]))
@@ -269,7 +288,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, owned=skip_curves)
     excluded = np.zeros(len(tri_v), dtype=bool)
     for part in curve_parts:
-        ownership.claim(rest_rows[part.triangles], 'curve')
+        ownership.claim(rest_rows[part.triangles], 'curve', curve=True)
         excluded[part.triangles] = True
     drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(src.tri_o[excluded], src.tri_o[~excluded]))
     if selected:
@@ -299,7 +318,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         step["triangles_out"] = int(seen.sum())
     aggregates = set() if units and settings.simplify else None
     with recorder.step("thin", int(seen.sum())) as step:
-        points, held = src.p, np.zeros(len(tri_v), dtype=bool)
+        points, held = src.p, np.full(len(tri_v), FREE)
         seen_for_thinning = int(seen.sum())
         # Keep the source's share in the thinning ratio when cards take its place.
         if settings.simplify and light_only is not None and len(light_only[0]):
@@ -319,7 +338,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         if np.any(keep < 1):
             kept, points, tri_v = thin(src.p, tri_v, piece, keep, np.random.default_rng(settings.seed))
             seen &= kept
-            held = keep < 1
+            held = np.where(keep < 1, EXACT, FREE)
         if selected:
             carved = np.isin(src.tri_o, list(selected))
             seen[carved] = (carved_keep | returned)[carved]
@@ -329,6 +348,10 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         bars = []
         if settings.simplify and floor and floor < seen_for_thinning and units:
             bars = list(bar_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen))
+        for _, _, rows in bars:
+            ownership.claim(rest_rows[rows], 'bar floor')
+        for rows, _, _ in plan.floors.meshes:
+            ownership.claim(rows, 'geometry floor')
         points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects)
         step["triangles_out"] = len(shown[0])
     return SimpleNamespace(src=src, light_src=light_src, occluder=occluder, selected=selected, curve_parts=curve_parts,
@@ -339,6 +362,8 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
 
 def unique_source(src, settings, recorder=NULL_RECORDER):
     """Use one surface for all claims, including camera matches reconstructed from a bundle."""
+    if getattr(src, "tri_o", None) is None:
+        return src, np.empty(0, dtype=int)
     scale = getattr(settings, "position_scale", None) or POSITION_SCALE
     with recorder.step("stacked copies", len(src.tri_v)) as step:
         copies = stacked_copies(src.p, src.tri_v, src.tri_o, seal_tolerance(scale),
@@ -384,6 +409,12 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             kind = 'unit card' if group.unit is not None else 'material card'
             label = report.get('group', src.names[group.material])
             target.ownership.claim(np.flatnonzero(mask), f"{kind} {label}")
+            match = json.dumps(shape['rule']['match'], sort_keys=True)
+            for copy in group.copies:
+                target.ownership.cards[src.object_names[group.owner(copy)], match] += 1
+            if 'rails' in shape:
+                for copy, _ in zip(group.units.values(), shape['rails'], strict=True):
+                    target.ownership.claim(np.asarray(copy.unit.rail), f"curve {label}", curve=True)
 
     claimed = 0
 
@@ -448,7 +479,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         for member in group.units.values():
             plan.returned[member.unit.triangles] = False
     plan.accepted.extend(plan.floors.masked)
-    if plan.returned.any() or plan.floors.masked:
+    if plan.returned.any() or plan.floors.masked or any('rails' in shape for _, shape, _ in plan.accepted):
         restore(plan)
         claimed = 0
     claim(plan, plan.accepted[claimed:])

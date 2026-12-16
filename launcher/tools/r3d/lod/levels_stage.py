@@ -31,6 +31,8 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     rest_assets = mesh_bundle.rest_asset_names(entries, mesh_bundle.rest_parts(entries, copies))
     expected = {kind for _, kind, _ in entries}
     retained = (curve_format.TYPE, mesh_bundle.HOLD_TYPE)
+    claims = {key: (kind, blob) for key, kind, blob in entries if kind in retained}
+    manifest = mesh_bundle.encode_manifest(copies)
     replaced = {key for key, kind, _ in entries if key in rest_assets and kind not in retained}
     morph = any(kind == morph_asset.TYPE and key in replaced for key, kind, _ in entries)
     q, rgb, tris, double, face = finest_triangles(mesh)
@@ -45,7 +47,9 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     if start is not None:
         final, placements = mesh_bundle.decode(result)
         missing = expected - {kind for _, kind, _ in final}
-        if missing or mesh_bundle.encode_manifest(placements) != mesh_bundle.encode_manifest(copies):
+        if {key: (kind, blob) for key, kind, blob in final if kind in retained} != claims:
+            raise SettingsError("levels changed the start's curves or held source faces")
+        if missing or mesh_bundle.encode_manifest(placements) != manifest:
             raise SettingsError(f"levels lost start entries {sorted(missing)} or changed copy placements")
         from r3d.fit.held_parts import labels
 

@@ -5,7 +5,7 @@ import zlib
 import numpy as np
 
 from r3d import lcol_asset, mesh_bundle
-from r3d.geometry import grouped_indices, triangle_areas
+from r3d.geometry import grouped_indices, object_groups, triangle_areas
 from r3d.lit_mesh import RGB_CHANNELS, turned
 
 # The masked copies outside the fit had zero area and RGB spread across 82 prototypes.
@@ -14,6 +14,8 @@ from r3d.lit_mesh import RGB_CHANNELS, turned
 TRAIN_SPREAD = np.array([7, 3, 7])
 COLOUR_SPREAD = np.array([9, 5, 9])
 AREA_SPREAD = 0.
+# A face's hold: free, kept exact by the simplifier, and kept by the fit as well. Thinned leaves stop at EXACT.
+FREE, EXACT, PINNED = range(3)
 RECORD_DTYPE = "<i4"
 PART_FIELDS = 2  # object, material
 CORNERS = 3
@@ -80,11 +82,8 @@ def pixel_parts(mesh, source):
 
 def check(start, stored):
     """Compare every connected held member against its lit start after encoding."""
-    from r3d.appearance_simplify import start_parts
-
     faces = np.flatnonzero(start.held[:, 0] >= 0)
-    part = start_parts(start._replace(tris=start.tris[faces]))
-    components = part[start.vertex_point[start.tris[faces, 0]]]
+    components = object_groups(start.points, start.tris[faces], faces, welded=start.vertex_point)
     _, codes = np.unique(np.column_stack([start.held[faces], components]), axis=0, return_inverse=True)
     records_in = records(start.points, start.vertex_point[start.tris], *start.held.T,
                          start.held[:, 0] >= 0, start.scale)

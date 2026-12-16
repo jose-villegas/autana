@@ -17,6 +17,7 @@ from asset.asset_pack import PackError
 from r3d import mesh_bundle, mesh_import, reference_render
 from r3d.cards import CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MAX_SIDE, CARD_SPILL_MAX, decide, emit
 from r3d.cards.units import UNIT_BARS_MIN, find_units
+from r3d.fit.held_parts import PINNED
 from r3d.import_settings import SettingsError, albedo_jobs, lfs_pointer_oid
 from r3d.light import triangle_mask
 from r3d.mesh_source import load_source
@@ -174,7 +175,7 @@ class LatticeTests(unittest.TestCase):
             if not report['accepted']:
                 rest = mesh_import.selection.rest_geometry(job, None, isolated, plan, carve=False,
                                                            recorder=mesh_import.NULL_RECORDER)
-                self.assertEqual(rest.shown[-1].sum(), report['held_triangles'])
+                self.assertEqual((rest.shown[-1] == PINNED).sum(), report['held_triangles'])
 
 
 
@@ -413,6 +414,121 @@ class ThinUnitTests(unittest.TestCase):
                 self.assertEqual([unit.planar for unit in groups], [PICKET_COUNT, PICKET_COUNT])
                 for i, unit in enumerate(groups):
                     np.testing.assert_array_equal(unit.triangles, np.arange(len(first.faces)) + i * len(first.faces))
+
+    @staticmethod
+    def curved_fixture():
+        from tests.test_thin_curves import sagging
+
+        radius = BAR_PITCH * BAR_COUNT
+        angles = np.linspace(-1., 1., BAR_COUNT)
+        p, t = sagging(BAR_WIDTH / 2, 0.)
+        angle = p[:, 0] / np.ptp(p[:, 0]) * 2 - 1
+        rail = soup.Soup(np.column_stack([(radius + p[:, 2]) * np.sin(angle), p[:, 1] + BAR_PITCH,
+                                          (radius + p[:, 2]) * np.cos(angle)]), t)
+
+        def ornaments(path):
+            parts = []
+            for x, y, z in path:
+                p, t = cylinder()
+                p[:, 2] *= BAR_WIDTH / np.ptp(p[:, 2])
+                parts.append(soup.Soup(p + [x, y, z], t))
+            return parts
+
+        path = [(radius * np.sin(a), 0., radius * np.cos(a)) for a in angles]
+        return soup.concatenate([rail, *ornaments(path)]), rail, ornaments
+
+    def test_round_repeats_follow_a_bent_rail_but_not_a_dome(self):
+        mesh, rail, ornaments = self.curved_fixture()
+        radius = BAR_PITCH * BAR_COUNT
+        unit, = find_parts(mesh)
+        self.assertEqual(len(unit.rail), len(rail.faces))
+        self.assertEqual(unit.planar, BAR_COUNT)
+        np.testing.assert_array_equal(unit.triangles, np.arange(len(mesh.faces)))
+        path = [(radius * np.sin(a), -BAR_HEIGHT, radius * np.cos(a)) for a in np.linspace(-1., 1., BAR_COUNT)]
+        combined, = find_parts(soup.concatenate([mesh, *ornaments(path)]))
+        self.assertEqual(combined.repeats, 2)
+        self.assertEqual(len(combined.rail), len(rail.faces))
+        straight = [(i * BAR_PITCH, 0., 0.) for i in range(BAR_COUNT)]
+        self.assertFalse(any(u.outline is not None for u in find_parts(soup.concatenate(ornaments(straight)))))
+        ring = np.arange(BAR_COUNT) * (2 * np.pi / BAR_COUNT)
+        dome = [(radius * np.cos(h) * np.sin(a), radius * np.sin(h), radius * np.cos(h) * np.cos(a))
+                for h in (0., .5, 1.) for a in ring]
+        self.assertFalse(any(u.outline is not None for u in find_parts(soup.concatenate(ornaments(dome)))))
+
+    @needs_llvm
+    def test_lit_strip_shares_one_picture_and_prices_its_rail(self):
+        from r3d.cards import fidelity
+        from r3d.import_settings import load_bake
+
+        mesh, _, _ = self.curved_fixture()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        settings = card_settings(leaf_import(pathlib.Path(directory.name), mesh.vertices, mesh.faces))
+        settings.curves = True
+        job, = albedo_jobs(settings)
+        job.bake = load_bake(dict(ray_offset=.001, colour_merge_step=1))
+        src = load_source(settings)
+        src.textures = [None] * len(src.names)
+        scene = SimpleNamespace(lights=[soup.sun(direction=(0., 0., 1.))], tonemap_white=1.,
+                                indirect=SimpleNamespace(intensity=1.))
+        unit, = decide.source_units(src, settings.alpha_keep)
+        group, = decide.unit_candidates(src, dict(enumerate(decide.unit_copies(src, [unit]))))
+        pose = np.array([0., 0., BAR_COUNT * BAR_PITCH + PROBE_DISTANCE, 0., 0., -1.])
+        views = ProbeViews([pose], [pose], dict(spacing=PROBE_DISTANCE))
+        query = emit.RayQuery(src.p, src.tri_v, hit_filter=emit.AlphaTest(src, settings.alpha_keep))
+        shape, report = emit.make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
+                                        views=views, query=query)
+        self.assertEqual(len(shape['pages']), 1)
+        self.assertGreater(len(shape['strips']), 1)
+        for key in ('positions', 'vertex_uvs'):
+            segments = shape[key].reshape(len(shape['masks']), len(emit.QUAD_CORNERS), -1)
+            np.testing.assert_array_equal(segments[:-1, 1::2], segments[1:, ::2])
+        report.update(match=shape['rule']['match'], drawn=len(shape['tris']))
+        floors = SimpleNamespace(job=job, probes=views)
+        capture = io.StringIO()
+        with contextlib.redirect_stdout(capture), contextlib.redirect_stderr(capture):
+            _, scores = fidelity.score_groups(src, [(group, shape, report)], [unit.triangles], [True],
+                                               settings, scene, query, None, None, floors)
+        self.assertRegex(capture.getvalue(), r'rail [1-9]')
+        self.assertTrue(report['equal_cost'], capture.getvalue())
+        for drawn, errors in report['equal_cost'].items():
+            self.assertEqual(set(errors), {'strip', 'mixed', 'geometry'})
+            self.assertTrue(np.all(np.isfinite(list(errors.values()))))
+            self.assertIn(f'geometry N {drawn} ', capture.getvalue())
+        self.assertTrue(np.all(np.isfinite(scores[0])))
+        self.assertTrue(decide.fit_passes(report), report)
+
+        from r3d.cards import strip
+        from r3d.curves import curve_format
+        from r3d.lod.levels_stage import levels
+
+        match, _ = emit.fit_match(src, group, list(group.units))
+        mixed = next(strip.strips(src, group, settings.alpha_keep, emit.unit_pixel(unit, group.copies, views),
+                                  match, ornaments=True))
+        mixed['rails'] = strip.rail_curves(src, group, job, scene, query, None)
+        report.update(match=mixed['rule']['match'], triangles=len(mixed['tris']),
+                      drawn=len(mixed['tris']) + (len(mixed['rails'][0].knots) - 1) * curve_format.SEGMENT_TRIANGLES)
+        mask = decide.replaced_triangles(src, [report['match']], units=[unit])
+        np.testing.assert_array_equal(np.flatnonzero(mask), np.setdiff1d(unit.triangles, unit.rail))
+        folder = pathlib.Path(directory.name)
+        job.renderer.variant.triangles = len(src.tri_v)
+        with patch.object(mesh_import, 'load_source', return_value=src), patch.object(
+                emit, 'carded', return_value=([(group, mixed, report)], {})):
+            baked = mesh_import.bake_geometry(job, scene, carve=True)
+            self.assertEqual(len(baked.tris), 1)
+            mesh_import.write_baked(job, scene, folder, 'bars', baked)
+        start = (folder / f'bars{mesh_bundle.SUFFIX}').read_bytes()
+        entries, copies = mesh_bundle.decode(levels(start, 'bars', True, settings.meshlet_triangles, start=start))
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(sum(kind == curve_format.TYPE for _, kind, _ in entries), 1)
+        baked.ownership.check_bundle(entries, copies)
+        damaged = [(key, kind, blob[:-1] + bytes([blob[-1] ^ 1]) if kind == curve_format.TYPE else blob)
+                   for key, kind, blob in entries]
+        with self.assertRaisesRegex(SettingsError, 'source claims'):
+            baked.ownership.check_bundle(damaged, copies)
+        for wrong in ([], copies + copies):
+            with self.assertRaisesRegex(SettingsError, 'source claims'):
+                baked.ownership.check_bundle(entries, wrong)
 
     def test_nonplanar_bars_do_not_make_a_unit(self):
         parts = []

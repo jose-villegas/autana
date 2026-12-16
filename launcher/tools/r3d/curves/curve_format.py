@@ -7,6 +7,7 @@ from build.c_header import read_define, read_version
 from r3d.mesh_asset import checked_struct
 
 OWNER = pathlib.Path(__file__).resolve().parents[3] / "main/render/curve/r3d_curve.h"
+SEGMENT_TRIANGLES = read_define(OWNER.with_name("r3d_curve_lod.h"), "R3D_CURVE_SEGMENT_TRIANGLES")
 TYPE = b"LCRV"
 NAME_SUFFIX = read_define(OWNER, "R3D_CURVE_NAME_SUFFIX")
 VERSION = read_version(OWNER, "R3D_CURVE_VERSION")

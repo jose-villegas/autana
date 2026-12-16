@@ -33,6 +33,8 @@ from r3d.import_settings import (  # noqa: E402
     IMPOSTOR_ALWAYS, IMPOSTOR_AUTO, IMPOSTOR_NEVER, SettingsError, albedo_jobs, load_import_settings,
     load_scene, seal_camera, world_placement,
 )
+from r3d.fit import held_parts
+from r3d.fit.held_parts import EXACT, FREE, PINNED
 from r3d.light import (  # noqa: E402
     AlphaTest,
     encode_srgb8,
@@ -259,8 +261,22 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
     allocate.check(drawn, stored, renderer.variant.triangles, getattr(renderer.variant, "ceiling", None))
     geometry.shapes = shapes
+    geometry.ownership = plan.ownership
+    if geometry.curves:
+        scale = geometry.scale.get('position_scale', POSITION_SCALE)
+        white = scene.tonemap_white if job.bake else 0.
+        plan.ownership.curve_assets.append(curve_asset.write_curves(geometry.curves, scale, white))
     geometry.card_matches = tuple(shape['rule']['match'] for _, shape, _ in accepted_cards)
     return geometry
+
+
+def shade_curve(curve, src, part, job, scene, occluder, bounce):
+    if job is None or not job.bake:
+        return light_curve(curve, src, part, None, [], 0)
+    double = [name in job.settings.double_sided for name in src.names]
+    return light_curve(curve, src, part, occluder, scene.lights, job.bake.ray_offset, bounce,
+                       ao=job.bake.ao, bounce_intensity=scene.indirect.intensity,
+                       double_sided=np.asarray(double)[src.tri_m[part.triangles]])
 
 
 def shade_bars(src, bars, job, scene, occluder, bounce):
@@ -331,16 +347,10 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
         bounce = path_light_for(light_src, job, scene)
-        curves = []
+        curves = [rail for _, shape, _ in accepted_cards for rail in shape.get('rails', ())]
         for part in curve_parts:
             curve = fit_curve(src.p, src.tri_v, part)
-            if job.bake:
-                curve = light_curve(curve, src, part, occluder, scene.lights, job.bake.ray_offset, bounce,
-                                    ao=job.bake.ao, bounce_intensity=scene.indirect.intensity,
-                                    double_sided=np.isin(src.tri_m[part.triangles], double_sided))
-            else:
-                curve = light_curve(curve, src, part, None, [], 0)
-            curves.append(curve)
+            curves.append(shade_curve(curve, src, part, job, scene, occluder, bounce))
         if settings.simplify:
             log("splitting evenly")
             wp, wt = weld_keeping(points, shown_v)
@@ -351,8 +361,8 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
             dp, dt, dm, do, dh = points, shown_v, shown_m, shown_o, shown_h
         carved = np.isin(do, list(selected))
         parts = [(material, do[mask], hold, *compact(dp, dt[mask]))
-                 for material in range(len(src.names)) for split in (carved, ~carved) for hold in (False, True)
-                 for mask in [(dm == material) & split & (dh.astype(bool) == hold)] if np.any(mask)]
+                 for material in range(len(src.names)) for split in (carved, ~carved) for hold in (FREE, EXACT, PINNED)
+                 for mask in [(dm == material) & split & (dh == hold)] if np.any(mask)]
         all_pos, all_rgb, all_tris, all_double, all_mat, all_obj, all_held = [], [], [], [], [], [], []
         base = 0
         # Only the limits vary between allocations of this rest mesh.
@@ -384,6 +394,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
         tri_double = np.concatenate(all_double) if all_double else np.empty(0, dtype=int)
         tri_mat = np.concatenate(all_mat) if all_mat else np.empty(0, dtype=int)
         owners = np.concatenate(all_obj) if all_obj else np.empty(0, dtype=int)
+        holds = np.concatenate(all_held) if all_held else np.empty(0, dtype=int)
         represented = set(part_rows(owners, tri_mat))
         bar_count = 0
         if rest.bars:
@@ -417,8 +428,6 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
     # Cards are paid first: each copy draws its card and each prototype stores it.
     card_triangles = (sum(report['drawn'] for _, _, report in accepted_cards),
                       sum(report['triangles'] for _, _, report in accepted_cards))
-    from r3d.fit import held_parts
-
     held = None
     deferred_skirts: skirts.SkirtEdges | None = None
     with recorder.step("simplify", len(tris)) as step:
@@ -434,12 +443,13 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                 shade_shared=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m, occluder, bounce,
                                                                    preserve_corners=True, **kw))
                              if job.bake and carve else None,
-                report=mesh_report, shapes=shapes, held=np.concatenate(all_held) if all_held else None,
+                report=mesh_report, shapes=shapes, held=holds != FREE,
                 bar_count=bar_count, stand_ins=stand_ins, defer_skirts=not measure and bool(getattr(renderer, "face_samples", None)),
                 camera=seal_camera(scene) if steps.seal_seams else None)
             track = not measure and getattr(renderer, "fit", None) is not None
-            if track and allocation.held is not None and allocation.held.any():
-                locked = held_parts.records(positions, tris, owners, tri_mat, allocation.held,
+            pinned = holds == PINNED
+            if track and pinned.any():
+                locked = held_parts.records(positions, tris, owners, tri_mat, pinned,
                                             scale.get("position_scale", POSITION_SCALE))
             else:
                 locked = None
@@ -702,7 +712,8 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
             face_rgb = flat_colours(job, scene, geometry, renderer.face_samples)
     geometry, face_rgb = finish_skirts(geometry, face_rgb)
     entries = []
-    mesh = SimpleNamespace(pos=geometry.positions, tris=geometry.tris, clusters=[], nodes=[])
+    mesh = SimpleNamespace(pos=geometry.positions, tris=geometry.tris, clusters=[], nodes=[],
+                           position_scale=geometry.scale.get('position_scale', POSITION_SCALE))
     if len(geometry.tris):
         entries, mesh = rest_bundle_entries(
             name, geometry.positions, None if renderer.face_samples else geometry.rgb, geometry.tris,
@@ -711,9 +722,7 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
             lod=job.settings.lod and getattr(renderer, "fit", None) is None, **geometry.scale)
     copies = []
     if getattr(geometry, "held", None) is not None:
-        from r3d.fit.held_parts import entry
-
-        entries.append(entry(name, geometry.held))
+        entries.append(held_parts.entry(name, geometry.held))
     curves = getattr(geometry, "curves", None)
     if curves:
         entries.append((lcol_asset.sibling_name(name, curve_format.NAME_SUFFIX), curve_asset.TYPE,
@@ -724,7 +733,10 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
         entries.extend(products)
         copies.extend(placed)
     with recorder.step("write", len(mesh.tris)):
-        (out_dir / f"{name}{mesh_bundle.SUFFIX}").write_bytes(mesh_bundle.encode(entries, copies))
+        data = mesh_bundle.encode(entries, copies)
+        if getattr(geometry, "ownership", None) is not None:
+            geometry.ownership.check_bundle(*mesh_bundle.decode(data))
+        (out_dir / f"{name}{mesh_bundle.SUFFIX}").write_bytes(data)
     return mesh
 
 
