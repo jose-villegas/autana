@@ -21,8 +21,6 @@ PARALLAX_LIMIT = 2.0
 PARALLAX_PERCENTILE = 95
 # Sample near each extremity without tracing ambiguous shared edges.
 CORNER_INSET = 0.1
-# Preserve the rim or glazing on a tie, then prefer the wall over moving the card.
-RIM, WALL, FRONT = "rim", "wall", "front"
 
 
 class Choice(NamedTuple):
@@ -33,14 +31,14 @@ class Choice(NamedTuple):
     card: bool
 
 
-def flat_parallax(pocket, rows, eyes, query, focal_px, depths, seen=None):
+def flat_parallax(pocket, rows, eyes, query, focal_px, seen=None):
     """Measure pixel displacement on the image plane looking along each clear sight line."""
     corners = query.positions[query.tris[rows]]
     samples = corners + CORNER_INSET * (corners.mean(axis=1, keepdims=True) - corners)
     plane = pocket.hole.plane
     points = samples.reshape(-1, len(plane.n))
     offsets = plane.depth(points)
-    shifts = {name: [] for name in depths}
+    shifts = []
     for start, count in chunks(len(eyes) * len(points), LAUNCH):
         eye, sample = np.divmod(np.arange(start, start + count), len(points))
         origins = eyes[eye]
@@ -53,14 +51,12 @@ def flat_parallax(pocket, rows, eyes, query, focal_px, depths, seen=None):
                 seen[eye[visible]] = True
             sight = rays[visible]
             ids = sample[visible]
-            for name, depth in depths.items():
-                flat = points[ids] + (offsets[ids] - depth)[:, None] * plane.n
-                image = flat - origins[visible]
-                along = np.einsum("ij,ij->i", image, sight)
-                lateral = np.linalg.norm(np.cross(image, sight), axis=1)
-                shifts[name].append(focal_px * lateral / np.maximum(along, STEP))
-    return {name: float(np.percentile(np.concatenate(values), PARALLAX_PERCENTILE)) if values else 0.
-            for name, values in shifts.items()}
+            flat = points[ids] + (offsets[ids] - pocket.card_depth)[:, None] * plane.n
+            image = flat - origins[visible]
+            along = np.einsum("ij,ij->i", image, sight)
+            lateral = np.linalg.norm(np.cross(image, sight), axis=1)
+            shifts.append(focal_px * lateral / np.maximum(along, STEP))
+    return float(np.percentile(np.concatenate(shifts), PARALLAX_PERCENTILE)) if shifts else 0.
 
 
 @dataclass(frozen=True)
@@ -72,12 +68,15 @@ class OpeningChoice:
     sizing: tuple[float, int] | None = field(compare=False, default=None)
 
 
-def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, tick=None, budget=None):
+def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, tick=None, budget=None,
+                       curve_rows=()):
     """Trace once per candidate set and retain measured pieces across floor shares."""
+    from shapely import Polygon, covers, intersects_xy, relate_pattern
     from r3d.cards.openings.capture import picture_size, probe_pixels
     from r3d.cards.openings.emit import budget_scale, picture_tiles, rim_mesh
     from r3d.cards.openings.ornaments import FACE, cut_wall, pocket_faces, volume_cuts
     from r3d.cards.openings.street import nearest_opening_eye
+    from r3d.cards.openings.pockets import bounded_lips
     from r3d.cards.pages import PAGE_CONTENT_SIDE
     from r3d.geometry import triangle_search
     from r3d.simplify import object_groups
@@ -87,31 +86,33 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
     pieces = grouped_indices(groups)
     place = tick is not None and choice != "fit"
     search = triangle_search(src.p[src.tri_v]) if place else None
+    protected = np.zeros(len(src.tri_v), dtype=bool)
+    for rows in curve_rows:
+        protected[rows] = True
+    curve_points = src.p[src.tri_v[protected]]
+    curve_index = np.cumsum(protected) - 1
     active, meshes, parallax = [], [], []
-    enclosed, fragments = [], []
     seen = np.zeros((len(detected), len(eyes)), dtype=bool)
     for index, pocket in enumerate(detected):
         rows = np.union1d(pocket.front, pocket.tris)
-        front = pocket.hole.plane.depth(src.p[src.tri_v[rows]]).min() if len(rows) else pocket.card_depth
-        depths = {RIM: pocket.card_depth, WALL: 0., FRONT: front}
-        shifts = flat_parallax(pocket, rows, eyes, source, focal_px, depths, seen[index])
-        pick = min(shifts, key=shifts.get)
-        parallax.append((len(rows), shifts[pick]))
-        log(f"openings plane {index}: {shifts} px, picked {pick}")
-        pocket = replace(pocket, card_depth=depths[pick])
-        whole, partial_rows = [], []
         if place:
-            wall = pocket.hole.plane.tris
-            placed = pocket.behind_wall(eyes, src.p[src.tri_v[wall]], tick)
-            for row, section in volume_cuts(placed, pocket_faces(placed, search), wall):
-                (whole if section.covers(FACE) else partial_rows).append(row)
-        # Charge only complete rows. The wall cut leaves each crossing face's exterior in the rest.
-        enclosed.append(np.asarray(whole, dtype=int))
-        fragments.append(np.asarray(partial_rows, dtype=int))
-        if partial_rows:
-            pocket = replace(pocket, tris=np.setdiff1d(pocket.tris, fragments[-1]))
+            plane = pocket.hole.plane
+            wall = src.p[src.tri_v[plane.tris]]
+            near = plane.depth(src.p[src.tri_v[pocket.front]]).min(initial=0.)
+            pocket = replace(pocket, near=near).behind_wall(eyes, wall, tick)
+            if curve_rows:
+                outline = Polygon(pocket.outline)
+                depths = plane.depth(curve_points)
+                inside = (depths >= pocket.near) & (depths <= pocket.card_depth)
+                inside &= intersects_xy(outline, *np.moveaxis(plane.uv(curve_points), -1, 0))
+                enclosed = [part for part in curve_rows if inside[curve_index[part]].all()]
+                if enclosed:
+                    pocket = replace(pocket, front=np.union1d(pocket.front, np.concatenate(enclosed)))
+                    rows = np.union1d(pocket.front, pocket.tris)
+        shift = flat_parallax(pocket, rows, eyes, source, focal_px, seen[index])
+        parallax.append((rows, shift))
         active.append(pocket)
-        meshes.append(rim_mesh(pocket))
+        meshes.append(rim_mesh(replace(pocket, lip=0.)))
     all_rows = np.unique(np.concatenate([p.tris for p in active]))
     corners = src.p[src.tri_v[all_rows]]
     weights = uniform_barycentric(np.random.default_rng(seed), (len(corners), COVERAGE_SAMPLES))
@@ -139,7 +140,7 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
         local = with_triangles(src, rest.triangles, rest.triangles, np.zeros(len(rows), dtype=int),
                                p=rest.positions, tri_o=groups[rows], colors=None, uv=())
         rim = dict(points=[])
-        cut, _ = cut_wall(local, [(pocket, rim)], np.zeros(len(rows), dtype=bool))
+        cut, _ = cut_wall(local, [(pocket, rim)], np.zeros(len(rows), dtype=bool), protected=protected[rows])
         if not len(cut.tri_v):
             return None
         points, triangles = compact(cut.p, cut.tri_v)
@@ -160,19 +161,42 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
         rays = len(eyes) * len(rows) * COVERAGE_SAMPLES
         log(f"openings coverage: {len(eyes)} eyes, {len(rows) * COVERAGE_SAMPLES} samples, "
             f"{rays} source rays and {reached} card rays traced")
+        if place:
+            placed = []
+            for pocket, mask in zip(candidates, visible, strict=True):
+                eye = nearest_opening_eye(pocket, eyes, source)
+                if eye is None:
+                    eye = eyes[np.argmin(np.linalg.norm(eyes - pocket.centre, axis=1))]
+                probes = eyes[mask] if mask.any() else eye[None]
+                wall = src.p[src.tri_v[pocket.hole.plane.tris]]
+                placed.append(replace(pocket, nearest_eye=eye).behind_wall(probes, wall, tick))
+            candidates = bounded_lips(placed)
         removed = np.zeros(len(src.tri_v), dtype=bool)
         owned = []
-        for index, pocket in zip(indices, candidates, strict=True):
+        for slot, pocket in enumerate(candidates):
             rows_owned = np.union1d(pocket.front, pocket.tris[covered[pocket.tris]])
-            rows_owned = np.union1d(rows_owned, enclosed[index])
+            if place:
+                nearby = pocket_faces(pocket, search, protected)
+                local, _, _, footprints = nearby
+                wall = pocket.hole.plane.tris
+                outline = Polygon(pocket.outline)
+                overlap = np.isin(local, wall) & relate_pattern(footprints, outline, "T********")
+                full = covers(outline, footprints)
+                whole = local[overlap & full].tolist()
+                partial_rows = local[overlap & ~full].tolist()
+                for row, section in volume_cuts(pocket, nearby, wall):
+                    (whole if section.covers(FACE) else partial_rows).append(row)
+                fragments = np.asarray(partial_rows, dtype=int)
+                rows_owned = np.setdiff1d(np.union1d(rows_owned, np.asarray(whole, dtype=int)), fragments)
+                candidates[slot] = replace(pocket, fragments=fragments)
             owned.append(rows_owned[~removed[rows_owned]])
             removed[rows_owned] = True
         rests = {}
         offers = []
         for index, pocket, mesh, mask, saved in zip(indices, candidates, cards, visible, owned, strict=True):
-            count, shift = parallax[index]
-            if len(saved) != count:
-                shift = flat_parallax(pocket, saved, eyes, source, focal_px, {RIM: pocket.card_depth})[RIM]
+            traced, shift = parallax[index]
+            if not np.array_equal(saved, traced):
+                shift = flat_parallax(pocket, saved, eyes, source, focal_px)
             pairs = []
             for group, local in grouped_indices(groups[saved]).items():
                 if group not in rests:
@@ -184,17 +208,11 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
                 pairs.append((piece(group, whole.tobytes()), rest))
             interior = np.intersect1d(pocket.tris, saved)
             kept = replace(pocket, tris=interior,
-                           front=np.union1d(np.setdiff1d(saved, interior), fragments[index]),
+                           front=np.setdiff1d(saved, interior),
                            visible_eyes=np.flatnonzero(mask))
             rings = []
             if place:
-                eye = nearest_opening_eye(kept, eyes, source)
-                if eye is None:
-                    eye = eyes[np.argmin(np.linalg.norm(eyes - kept.centre, axis=1))]
-                probes = eyes[mask] if mask.any() else eye[None]
-                wall = src.p[src.tri_v[kept.hole.plane.tris]]
-                kept = replace(kept, nearest_eye=eye).behind_wall(probes, wall, tick)
-                nearby = pocket_faces(kept, search)[0]
+                nearby = pocket_faces(kept, search, protected)[0]
                 for group in np.unique(groups[nearby[~removed[nearby]]]):
                     rows = pieces[group]
                     key = rows[~removed[rows]].astype(np.intp, copy=False).tobytes()

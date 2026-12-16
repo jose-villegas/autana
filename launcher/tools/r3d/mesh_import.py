@@ -304,7 +304,7 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     from itertools import groupby
     from r3d.cards.openings.choice import opening_candidates
     from r3d.cards.openings.ornaments import flattened, grow_assemblies, off_wall_parts, owned_parts
-    from r3d.cards.openings.pockets import merge_pockets, pockets, prism_rows, unowned_rows, START_OFFSET
+    from r3d.cards.openings.pockets import merge_pockets, pockets, prism_rows, unowned_rows
     from r3d.poses import focal_px
     from r3d.cards.openings.street import street_eyes
     from r3d.cards.openings.walls import wall_planes
@@ -316,8 +316,16 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     if camera is None or scene.region is None or job.bake is None:
         raise SettingsError("geometry.openings needs a baked mesh renderer and a scene camera region")
     walls = wall_planes(src, unit)
+    curves = []
+    if getattr(job.settings, "curves", False):
+        thinned = thinned_triangles(job.settings.thin, src.tri_m, src.names)
+        curves = thin_parts_at(src.p, src.tri_v, job.renderer.variant.triangles, thinned)
+    curve_rows = [part.triangles for part in curves]
+    if curves:
+        reserved_curves = np.concatenate(curve_rows)
+        walls = [replace(wall, tris=np.setdiff1d(wall.tris, reserved_curves)) for wall in walls]
     wall_ids = {id(wall): index for index, wall in enumerate(walls)}
-    holes = [hole for plane in walls for hole in wall_holes(src, plane)]
+    holes = [hole for plane in walls if len(plane.tris) for hole in wall_holes(src, plane)]
     log(f"openings holes: {len(holes)} enclosed openings")
     if not holes:
         log("openings: 0 detected, 0 merged, 0 surviving")
@@ -332,7 +340,7 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     mode = getattr(settings, "choice", "auto")
     count = len(detected)
     points = src.p[src.tri_v]
-    reserved = [np.flatnonzero(np.isin(source_rows, rows)) for rows in units or ()]
+    reserved = [np.flatnonzero(np.isin(source_rows, rows)) for rows in units or ()] + curve_rows
     planes = {id(p.hole.plane): p.hole.plane for p in detected}
     detected = merge_pockets(detected)
     detected = merge_pockets(grow_assemblies(src, detected, reserved, planes.values()))
@@ -349,7 +357,12 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
             pocket = flattened(detected[index], owned[local], uv)
             rows = prism_rows(pocket, depths, uv)
             detected[index] = replace(pocket, tris=np.setdiff1d(np.union1d(rows, pocket.tris), pocket.front))
-    detected = merge_pockets(detected)
+    # Bounding the union can bring another neighbour into the same bay.
+    while True:
+        merged = merge_pockets(detected, join_overlaps=True)
+        if len(merged) == len(detected):
+            break
+        detected = merged
     log(f"openings: {count} detected, {count - len(detected)} merged, {len(detected)} surviving")
     if units:
         full = load_source(job.settings)
@@ -358,6 +371,9 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
             rows = unowned_rows(pocket, units, corners)
             if len(rows):
                 detected[index] = replace(pocket, tris=pocket.tris[~np.isin(source_rows[pocket.tris], rows)])
+    if curves:
+        detected = [replace(p, tris=np.setdiff1d(p.tris, reserved_curves), front=np.setdiff1d(p.front, reserved_curves))
+                    for p in detected]
     local_eyes = None
     if job.object is not None:
         placement = world_placement(scene, job.object)
@@ -376,7 +392,8 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     tick = 1 / (job.settings.position_scale or POSITION_SCALE)
     focal = focal_px(*size, camera.half_fov_short_tan)
     budget = getattr(settings, "texture_bytes", None)
-    price = opening_candidates(src, detected, query, eyes, job.settings.seed, focal, mode, tick=tick, budget=budget)
+    price = opening_candidates(src, detected, query, eyes, job.settings.seed, focal, mode, tick=tick, budget=budget,
+                               curve_rows=curve_rows)
 
     def place(choice):
         openings, choices = choice.kept, choice.prices
@@ -412,6 +429,7 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
             })
         shape = opening_mesh(meshes)
         shape[mesh_bundle.OPENINGS] = records
+        shape["curve_parts"] = curves
         shape["wall_cuts"] = [(p, records[i][mesh_bundle.OPENING_RIM]) for i, p in openings]
 
         def capture():
@@ -424,9 +442,11 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
                 pitch = texel_size(pocket, size, camera.half_fov_short_tan, index, choice=records[index]["choice"],
                                    eyes=eyes, scale=scale, tiles=tiles)
                 plane = pocket.hole.plane
-                near = min(0., pocket.card_depth, plane.depth(points[owned]).min()) - START_OFFSET * plane.unit
-                image = capture_opaque(plane, pocket.loops, (near, np.inf),
-                                       pitch, source, job, scene, triangles=source_rows[owned], tiled=tiles > 1)
+                rows = np.union1d(owned, pocket.fragments)
+                behind = owned[(plane.depth(points[owned]) > pocket.card_depth).any(axis=1)]
+                image = capture_opaque(plane, pocket.loops, (pocket.near, pocket.card_depth), pitch, source, job, scene,
+                                       triangles=source_rows[rows], tiled=tiles > 1, footprint=pocket.outline,
+                                       background=source_rows[behind])
                 captures.append(image)
             _, rgb = opening_shape(captured, captures, meshes, shape=shape, tonemap_white=scene.tonemap_white)
             shape["name"] += f".{job.asset_name}"
@@ -543,6 +563,21 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     return next(passes)
 
 
+def retained_curves(parts, keep):
+    """Carry the uncut source's connected parts through a face filter."""
+    if not parts:
+        return parts
+    indices = np.cumsum(keep) - 1
+    retained = []
+    for part in parts:
+        included = keep[part.triangles]
+        if included.all():
+            retained.append(replace(part, triangles=indices[part.triangles]))
+        elif included.any():
+            raise ValueError("face filter split a thin part")
+    return retained
+
+
 def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, selected, accepted_cards,
                       card_report, recorder, selected_cards, opening_shapes, replaced, piece_cache):
     """Yield the real first allocation, then complete only the chosen geometry."""
@@ -561,6 +596,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
     source = with_triangles(kept_src, kept_src.tri_v, kept_src.tri_t, kept_src.tri_m) if settings.simplify else None
     source_owners = np.unique(src.tri_o) if source is not None else ()
     light_only = uncut = None
+    curve_parts = None
     if selected_cards.any():
         light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
         drawn_elsewhere = np.setdiff1d(kept_src.tri_o[selected_cards], kept_src.tri_o[~selected_cards])
@@ -572,7 +608,16 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
             # Plane rows refer to the remainder before pocket freeing.
             cuts = opening_shapes[0].pop("wall_cuts")
             uncut = kept_src
-            clipped, removed = cut_wall(kept_src, cuts, replaced)
+            parts = opening_shapes[0].pop("curve_parts", ())
+            curve_parts = retained_curves(parts, ~replaced)
+            protected = np.zeros(len(tri_v), dtype=bool)
+            for part in curve_parts:
+                protected[part.triangles] = True
+            clipped, removed = cut_wall(kept_src, cuts, replaced, protected=protected)
+            if curve_parts:
+                surviving = np.ones(len(tri_v), dtype=bool)
+                surviving[removed] = False
+                curve_parts = retained_curves(curve_parts, surviving)
             if len(removed):
                 drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(kept_src.tri_o, clipped.tri_o))
             kept_src = clipped
@@ -594,6 +639,8 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
     if region is not None:
         piece = closed_shells(src.p, tri_v)
         shell = np.isin(piece, piece[listed & (piece >= 0)])
+    for part in curve_parts or ():
+        shell[part.triangles] = False
     if shell.any():
         with recorder.step("midsurface", len(tri_v), summed=True) as step:
             fabric_piece = np.where(shell, piece, -1)
@@ -615,6 +662,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
                 RayQuery(src.p, far_src.tri_v) if len(far_rows) else None, src.p[far_src.tri_v], piece[far_rows],
                 src.p[sheet.tri_v[sheet_rows]], piece[sheet_rows], sheet.thickness[sheet_rows]))
             keep = sheet.drawn
+            curve_parts = retained_curves(curve_parts, keep)
             tri_v, tri_t, tri_m = sheet.tri_v[keep], tri_t[keep], tri_m[keep]
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
@@ -622,19 +670,23 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
     with recorder.step("stacked copies", len(tri_v), summed=True) as step:
         # The same surface placed twice ties with itself in depth: one copy stays and draws it.
         copies = stacked_copies(src.p, tri_v, src.tri_o, seal_tolerance(position_scale))
+        for part in curve_parts or ():
+            copies.drop[part.triangles] = False
         copy_objects = np.unique(src.tri_o[copies.drop])
         for obj in copy_objects:
             log(f"stacked copies: {src.object_names[obj]} ({int((src.tri_o[copies.drop] == obj).sum())} faces) "
                 f"lies on {src.object_names[copies.kept_by[int(obj)]]}")
         if copies.drop.any():
             keep = ~copies.drop
+            curve_parts = retained_curves(curve_parts, keep)
             tri_v, tri_m = tri_v[keep], tri_m[keep]
             tri_t = None if tri_t is None else tri_t[keep]
             src.tri_o = src.tri_o[keep]
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
         step["triangles_out"] = len(tri_v)
-    thinned = thinned_triangles(settings.thin, tri_m, src.names)
-    curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, thinned) if settings.curves else []
+    if curve_parts is None:
+        thinned = thinned_triangles(settings.thin, tri_m, src.names)
+        curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, thinned) if settings.curves else []
     excluded = np.zeros(len(tri_v), dtype=bool)
     for part in curve_parts:
         excluded[part.triangles] = True

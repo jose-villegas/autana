@@ -49,6 +49,8 @@ class Pocket:
     lip: float | np.ndarray = 0.
     visible_eyes: np.ndarray | None = None
     envelope: np.ndarray | None = None
+    near: float = 0.
+    fragments: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=int))
 
     @property
     def reach(self):
@@ -60,13 +62,15 @@ class Pocket:
 
     @property
     def aperture(self):
-        return self.rim.polygons[0] if self.footprint is None else self.footprint
+        return self.outline
 
     @cached_property
     def outline(self):
         from shapely import MultiPoint
 
-        uv = self.aperture if self.envelope is None else np.vstack((self.aperture, self.envelope))
+        uv = self.rim.polygons[0] if self.footprint is None else self.footprint
+        if self.envelope is not None:
+            uv = np.vstack((uv, self.envelope))
         lo, hi = uv.min(axis=0), uv.max(axis=0)
         rotated = MultiPoint(uv).minimum_rotated_rectangle
         if rotated.area < ROTATED_AREA_RATIO * np.prod(hi - lo):
@@ -79,7 +83,7 @@ class Pocket:
         return quad_axes(self.outline)
 
     def behind_wall(self, eyes, wall, tick=STEP):
-        """Project the foremost possible cut edge onto a quad one output tick behind the wall."""
+        """Project the local cut edge onto the first clear plane behind the skin."""
         plane = self.hole.plane
         depths = plane.depth(wall)
         near = depths.min()
@@ -88,20 +92,27 @@ class Pocket:
             uv = plane.uv(wall)
             lo, hi = self.box.reshape(2, 2)
             local = ((uv.max(axis=1) >= lo) & (uv.min(axis=1) <= hi)).all(axis=1)
-            if local.any():
-                near = depths[local].min()
-        depth = depths.max() + tick * np.abs(plane.n).sum()
+            depths = depths[local] if local.any() else np.array([0.])
+            near = depths.min()
+        # A planar skin and its cut share output ticks. Relief needs clearance for rounding.
+        clearance = min(STEP, tick) if depths.max() == near else tick
+        depth = depths.max() + clearance * np.abs(plane.n).sum()
         distance = near - plane.depth(eyes)
         front = distance > STEP
-        lip = np.full((2, 2), tick, dtype=float)
-        if front.any():
+        lip = np.full((2, 2), clearance, dtype=float)
+        if clearance < tick:
+            # Stay on the cut's output ticks even at a rounding boundary.
+            corners = self.outline @ np.array([plane.u, plane.v]) + (plane.d0 - depth) * plane.n
+            slack = tick / 2 - np.abs(corners - np.rint(corners / tick) * tick)
+            lip = np.minimum(lip, max(0., slack.min()) / 2)
+        elif front.any():
             delta = (plane.uv(eyes[front])[:, None] - self.outline[[0, 2]]) @ self.axes.T
             outward = delta * np.array([[1.], [-1.]])
             slope = np.maximum(0., outward / distance[front, None, None]).max(axis=0)
             # Limit grazing displacement to one aperture crossing along each card axis.
             span = np.ptp(self.aperture @ self.axes.T, axis=0)
             lip += np.minimum((depth - near) * slope, span)
-        return replace(self, card_depth=depth, lip=lip)
+        return replace(self, card_depth=depth, lip=lip, near=min(near, self.near))
 
     @cached_property
     def loops(self):
@@ -122,7 +133,36 @@ class Pocket:
         return u * plane.u + v * plane.v + (plane.d0 - self.card_depth) * plane.n
 
 
-def merge_pockets(detected):
+def bounded_lips(pockets):
+    """Split the gap along a separating axis of neighbouring footprints."""
+    from itertools import combinations
+    from r3d.cards.openings.walls import AZIMUTH_STEP
+
+    limits = [p.lip.copy() for p in pockets]
+    planes = [p.hole.plane for p in pockets]
+    axes = [p.axes @ np.array([wall.u, wall.v]) for p, wall in zip(pockets, planes, strict=True)]
+    corners = [p.outline @ np.array([wall.u, wall.v]) + wall.d0 * wall.n
+               for p, wall in zip(pockets, planes, strict=True)]
+    for i, j in combinations(range(len(pockets)), 2):
+        if (abs(planes[i].n @ planes[j].n) < np.cos(2 * AZIMUTH_STEP)
+                or np.abs(planes[i].depth(corners[j])).min() > max(pockets[i].reach, pockets[j].reach)):
+            continue
+        directions = np.vstack((axes[i], axes[j]))
+        directions = np.vstack((directions, -directions))
+        gaps = (corners[j] @ directions.T).min(axis=0) - (corners[i] @ directions.T).max(axis=0)
+        axis = gaps.argmax()
+        normal = directions[axis]
+        half = max(0., gaps[axis]) / 2
+        for index, outward in ((i, normal), (j, -normal)):
+            weights = axes[index] @ outward
+            weights = np.maximum(0., np.array([-weights, weights]))
+            extent = (limits[index] * weights).sum()
+            if extent > half:
+                limits[index][weights > 0] *= half / extent
+    return [replace(p, lip=lip) for p, lip in zip(pockets, limits, strict=True)]
+
+
+def merge_pockets(detected, *, join_overlaps=False):
     """Follow containment to the outermost rim, retaining detection order among survivors."""
     from shapely import Polygon
     from r3d.cards.openings.walls import AZIMUTH_STEP
@@ -159,7 +199,7 @@ def merge_pockets(detected):
                         log(f"  wall {wall_ids[id(wall)]} plane {wall.n} offset {wall.d0} "
                             f"depth {detected[k].card_depth} rectangle {walls[k].tolist()}")
                 parents[j].add(i)
-            elif facing[j] > 0 and boundary.covers(inner):
+            elif facing[j] > 0 and (boundary.covers(inner) or (join_overlaps and overlap > 0)):
                 parents[j].add(i)
 
     # Prefer the largest face, then the streetmost layer for equal outlines.

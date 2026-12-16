@@ -56,7 +56,9 @@ TRIANGLES = ("front_triangles", "behind_triangles")
 
 
 def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
-    """Trace one batch per region against source, drawn mesh and rest alone."""
+    """Trace the card-plane footprint. An unowned rest hit in front of the wall
+    within one output tick of the source counts as foreground.
+    """
     from r3d import mesh_bundle
     from r3d.cards.openings.pockets import DEPTH_SHARE
     from r3d.cards.openings.rims import polygon
@@ -80,14 +82,13 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
         probes = eyes[visible] if visible else eyes
         if inspection is not None:
             plane = inspection.planes[choice["wall"]]
-            uv = np.asarray(rim["polygons"][0])
-            outline = uv @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
-            outline = np.rint(outline * inspection.scale) / inspection.scale
             depth = plane.depth(corners).mean()
-            reach = DEPTH_SHARE * np.ptp(plane.uv(corners), axis=0).max()
-            rectangle = polygon(plane.uv(corners))
+            # The record's corners are the footprint on the card plane. The quad also includes the lip.
+            uv = plane.uv(corners)
+            outline = np.rint(corners * inspection.scale) / inspection.scale
+            reach = DEPTH_SHARE * np.ptp(uv, axis=0).max()
+            footprint = polygon(uv)
             owned = np.union1d(record["source_triangles"], record.get("front_triangles", ()))
-            aperture = polygon(uv)
             owned_faces = np.isin(inspection.source_rows, owned)
             source = inspection.src
             foremost = plane.depth(source.p[source.tri_v[owned_faces]].reshape(-1, 3)).min(initial=depth)
@@ -106,11 +107,13 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
                 seen_local = np.flatnonzero(front & source_hit[ids])
                 seen = ids[seen_local]
                 source_points = origins[seen] + rays[seen] * source_z[seen, None]
-                foreground = (plane.depth(source_points) < depth - STEP) & ~owned_faces[source_face[seen]]
+                same = np.abs(source_z[seen] - distance[seen]) < 1 / inspection.scale
+                foreground = (plane.depth(source_points) < depth - STEP) | ((offsets[seen_local] < 0) & same)
+                foreground &= ~owned_faces[source_face[seen]]
                 front[seen_local[foreground]] = False
                 local = np.flatnonzero(front)
                 at_fault = ((offsets[local] >= foremost) &
-                            aperture.contains_points(plane.uv(points[local])))
+                            footprint.contains_points(plane.uv(points[local])))
                 # Outside the pocket, only displacement of its own surfaces or wall can implicate the card.
                 if not at_fault.all():
                     if search is None:
@@ -129,7 +132,7 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
                 matched = visible_front[~mismatch]
                 row["foreground"] += len(matched)
                 foreground_objects.update(inspection.src.tri_o[source_face[matched]])
-                behind = (offsets > depth + STEP) & (offsets <= reach) & rectangle.contains_points(plane.uv(points))
+                behind = (offsets > depth + STEP) & (offsets <= reach) & footprint.contains_points(plane.uv(points))
                 row["behind"] += int(behind.sum())
                 waste.update(face[ids[behind]])
                 shown = np.flatnonzero(source_hit & drawn_hit & ~inside)
