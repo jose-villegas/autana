@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from r3d.texture import uv_transfer
+from r3d.texture import source_charts, uv_transfer
 from r3d import material_ids, mesh_bundle
 from r3d.appearance_simplify import projection
 from r3d.lit_mesh import bundle_entries, build_lit_mesh, read_bundle_mesh
@@ -75,30 +75,12 @@ class MaterialIdsTests(unittest.TestCase):
         write_pose_log(root, 2)
         return root, bundle, source, mesh, metadata
 
-    def test_cluster_uvs_preserves_fixture_bytes(self):
-        from test_texture_asset import fake_scene, SIZE
-        # Digests measured with origin/main's cluster_uvs.
-        expected = {
-            (0, 0): 'ce3fcb6da0c2d64dc3396080ee4a39a997120bbd7e1f267916a675d517374437',
-            (0, 1): '839e60ee9f8e61937157a59e97181a8e33991aca56b4c93e2d0dab21ae78b4c7',
-            (1, 1): '6502dd32fd8fca75b812094c5f7b2426fd4274ad9e81a87e44409f9beafc23c4',
-        }
-        for materials, digest in expected.items():
-            mesh, source = fake_scene(materials=materials)
-            data = uv_transfer.pack_luvs(uv_transfer.cluster_uvs(mesh, source, [0], [SIZE]))
-            self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
-
+    def test_a_triangle_wound_against_its_source_does_not_face_it(self):
+        from test_texture_asset import fake_scene
         mesh, source = fake_scene(materials=(0, 1))
-        mesh.tris = np.concatenate([mesh.tris, mesh.tris[:1, ::-1]])
-        mesh.clusters = [(0, 4, 0, len(mesh.tris), *mesh.clusters[0][4:])]
-        _near, _material, facing, *_geometry = uv_transfer.nearest_materials(
-            mesh.pos / mesh.position_scale, mesh.tris, source)
+        tris = np.concatenate([mesh.tris, mesh.tris[:1, ::-1]])
+        _near, _material, facing, *_geometry = uv_transfer.nearest_materials(mesh.pos / mesh.position_scale, tris, source)
         np.testing.assert_array_equal(facing, [True, True, False])
-        charts = uv_transfer.cluster_uvs(mesh, source, [0], [SIZE])
-        np.testing.assert_array_equal(charts.codes[1:], [uv_transfer.PLAIN, uv_transfer.PLAIN])
-        data = uv_transfer.pack_luvs(charts)
-        self.assertEqual(hashlib.sha256(data).hexdigest(),
-                         'e543d2cc578771c2c65dd0e1733bdc7940496c2aa4365d58bd2d19edfaca1269')
 
     def test_nearest_materials_keeps_backfacing_material(self):
         source = surfaces()
@@ -257,7 +239,7 @@ class MaterialIdsTests(unittest.TestCase):
                                source='dropped', first='fixture', match={}, matrix=np.eye(3).tolist(),
                                position=[x, 0, 0]))
         _, texture_source = fake_scene()
-        luvs = uv_transfer.cluster_uvs(mesh, texture_source, [0], [SIZE])
+        luvs = source_charts.source_luvs(mesh, source_charts.source_layout(texture_source, SIZE), [0])
         texture = texture_asset.mask_texture(np.ones((SIZE, SIZE), dtype=bool), 1)
         entries.extend([(uv_transfer.name_for_mesh('card'), uv_transfer.TYPE, uv_transfer.pack_luvs(luvs)),
                         (uv_transfer.texture_name('card', 0), texture_asset.TYPE, texture_asset.pack_ltex(texture))])
@@ -513,7 +495,7 @@ class MaterialIdsTests(unittest.TestCase):
         from test_texture_asset import fake_scene, SIZE
         root, bundle, source, mesh, metadata = self.capture()
         _mesh, texture_source = fake_scene()
-        luvs = uv_transfer.cluster_uvs(mesh, texture_source, [0], [SIZE])
+        luvs = source_charts.source_luvs(mesh, source_charts.source_layout(texture_source, SIZE), [0])
         sibling = uv_transfer.name_for_mesh('painted')
         texture_pack = root / 'texture.pack'
         for kind in (uv_transfer.TYPE, b'LMSH'):
