@@ -161,8 +161,12 @@ A probe fit's start may use the scene's
 Probes move away from walls. A probe still inside geometry is
 dropped<sup>[[119]](../../Citations.md#majercik-2021)</sup>. A training probe that
 sees the backs of solid one-sided walls over more than `BACK_VIEW` of its sight, or has no
-ground straight below, draws another position in its cell: it would look at the scene
-from outside, where the fit could move a wall past it. Each probe has
+ground below, draws another position in its cell: it would look at the scene from
+outside, where the fit could move a wall past it. Cells without ground give their
+probes up, and the spacing tightens until the cells over ground hold as many.
+
+A source has ground when the probes over it show `GROUND_SHOWS` of what all probes
+show. A single model does not, and keeps the probes around it. Each probe has
 six 90-degree cube faces, each `face` pixels square. The greedy pick keeps
 faces that add source coverage<sup>[[120]](../../Citations.md#minoux-1978)</sup>. A
 training face's gain counts by the share of its picture that shows the scene, so a
@@ -182,7 +186,7 @@ Every probe ends in one of six fates:
 | dropped: inside geometry | More than `BACKFACE` of its rays still hit back faces after the move. |
 | dropped: a surface too near | A front face is still nearer than `MIN_FRONT_NEARS` near planes. |
 | dropped: behind a wall | None of its cell's `DRAWS` positions sees fewer backs than `BACK_VIEW`. |
-| dropped: outside the scene | None of its cell's `DRAWS` positions has the front of a surface straight below. |
+| dropped: outside the scene | None of its cell's `DRAWS` positions has a surface that faces up below it. |
 
 The figure places probes by each import's settings: Sponza's atrium fit in the
 first row, Bistro's street fit in the second. The orbit circles the probe region
