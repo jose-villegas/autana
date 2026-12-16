@@ -12,7 +12,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d.obj import load_obj
 from r3d.objects.instances import match_instances, source_objects
-from r3d.source.reduce_source import reduce
+from r3d.source.edge_corners import edge_corners
+from r3d.source.reduce_source import reduce, simplify
 from soup import sphere
 
 
@@ -35,6 +36,28 @@ def ball():
     outward = np.einsum("ij,ij->i", np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]),
                         corners.sum(axis=1)) > 0
     return points, np.where(outward[:, None], faces, faces[:, ::-1])
+
+
+class OpenEdgeTests(unittest.TestCase):
+    def test_the_corners_of_an_open_edge_are_held_and_its_straight_points_are_not(self):
+        # A 4 by 2 sheet cut in unit squares, one side bulging by 0.3.
+        points = np.array([[x, y, 0] for y in range(3) for x in range(5)], dtype=float)
+        points[2, 1] = -0.3
+        faces = np.array([[a, a + 1, a + 6, a, a + 6, a + 5] for a in (0, 1, 2, 3, 5, 6, 7, 8)]).reshape(-1, 3)
+        self.assertEqual(np.flatnonzero(edge_corners(points, faces, 0.5)).tolist(), [0, 4, 10, 14])
+        self.assertEqual(np.flatnonzero(edge_corners(points, faces, 0.2)).tolist(), [0, 2, 4, 10, 14])
+
+    def test_a_texture_seam_and_a_closed_surface_hold_nothing(self):
+        points, faces = ball()
+        self.assertFalse(edge_corners(points, faces, 0.0).any())
+        apart = points[faces].reshape(-1, 3)
+        self.assertFalse(edge_corners(apart, np.arange(len(apart)).reshape(-1, 3), 0.0).any())
+
+    def test_a_surface_keeps_the_open_edge_it_rests_on(self):
+        # The foot of a moulding, 250 long and 3.5 high: its error alone lets the foot's corner go.
+        points = np.array([[0, 0, 0], [250, 0, 0], [0, 1, 0], [250, 1, 0], [0, 3.5, 0], [250, 3.5, 0]], dtype=float)
+        faces = np.array([[1, 0, 2], [3, 1, 2], [5, 3, 4]])
+        self.assertIn(0, simplify(points, faces, 5.0, 0.5))
 
 
 class ReduceCopiesTests(unittest.TestCase):

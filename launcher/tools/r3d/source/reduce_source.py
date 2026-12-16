@@ -10,7 +10,8 @@ meshoptimizer's simplifier then removes every vertex whose removal moves the
 surface less than an error. The error is per piece, the triangles joined
 through shared vertices: THICKNESS_SHARE of the piece's own thickness, E
 source units at most, so a thin piece keeps its shape, and no piece goes
-entirely. --error-for gives the materials whose names match a glob another
+entirely. An open edge, where a surface stops, keeps its corners
+(edge_corners.py), so it stays on what it rests on. --error-for gives the materials whose names match a glob another
 cap, in a pass of their own, for a material such as alpha-tested cards that
 the import thins or masks anyway.
 
@@ -45,15 +46,19 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
-from r3d.meshopt import ERROR_ABSOLUTE, simplify_to_error, vertex_locks  # noqa: E402
+from r3d.meshopt import ERROR_ABSOLUTE, SIMPLIFY_VERTEX_LOCK, simplify_to_error, vertex_locks  # noqa: E402
 from r3d.obj import load_obj, write_obj  # noqa: E402
 from r3d.geometry import bounds_diagonal, grouped_indices, principal_frame  # noqa: E402
 from r3d.objects.object_error import part_labels, part_names  # noqa: E402
 from r3d.objects.instances import MATCH_TOLERANCE, match_instances, place, source_objects  # noqa: E402
+from r3d.source.edge_corners import edge_corners  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 # A piece may move by this share of its own thickness.
 THICKNESS_SHARE = 0.5
+# An open edge may move by this share of the error: past it, the edge leaves what it rests on and a gap opens. 0.1, 0.2
+# and 0.4 of the Bistro's 5 units closed the same gaps, and 0.4 keeps the fewest triangles.
+EDGE_SHARE = 0.4
 # The simplifier squares distances in single precision: a move under this share of a piece's size reads as none.
 ROUNDING = float(np.sqrt(np.finfo(np.float32).eps))
 # A piece that an error deletes is tried again at half of it, this many times, before it is kept whole.
@@ -93,12 +98,13 @@ def piece_error(points, share):
     return max(share * extents[0], ROUNDING * extents[-1])
 
 
-def simplify(positions, triangles, error):
+def simplify(positions, triangles, error, edge_error):
     """The triangles that remain once no vertex can go without moving the surface more than `error`, halved until
-    some do, so no piece goes entirely."""
+    some do, so no piece goes entirely. An open edge moves `edge_error` at most."""
     used, local = np.unique(triangles, return_inverse=True)
     points, local = positions[used], local.reshape(-1, 3)
-    locks = vertex_locks(points, local)
+    held = edge_corners(points, local, edge_error).astype(np.uint8) * SIMPLIFY_VERTEX_LOCK
+    locks = vertex_locks(points, local, held)
     for halvings in range(HALVINGS):
         kept = simplify_to_error(points, local, error / 2 ** halvings, ERROR_ABSOLUTE, locks)
         if len(kept):
@@ -226,7 +232,8 @@ def reduce(exported, name, out, error, error_for=(), share=THICKNESS_SHARE, fail
         for k in stale:
             part, mine = passes[k][0], triangles[rows[k]]
             most = min(material_error[tri_m[rows[k][0]]], limit[part]) / 2 ** halved[part]
-            simplified[k] = mine if halved[part] > REFINEMENTS else simplify(source_positions, mine, most)
+            whole = halved[part] > REFINEMENTS
+            simplified[k] = mine if whole else simplify(source_positions, mine, most, EDGE_SHARE * error)
         kept = np.concatenate([simplified[k] for k in sorted(simplified)])
         # Each kept triangle's material and part are its corners' own.
         made = place_copies(shapes, index, Made(source_positions, np.arange(len(source_positions)), kept,
