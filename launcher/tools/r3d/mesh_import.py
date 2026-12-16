@@ -406,6 +406,8 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
         captured = [p for _, p in openings]
         pitches = [probe_pixels(p, eyes, focal)[0] for p in captured]
         meshes, selections = [], []
+        retained = {i for i, rows in enumerate(curve_rows) if not choice.owned[rows[0]]}
+        counts = {}
         for (index, pocket), pitch in zip(openings, pitches, strict=True):
             plane = pocket.hole.plane
             corners, = pocket.loops
@@ -421,6 +423,9 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
             records[index]["choice"]["quad"] = corners.tolist()
             records[index]["choice"]["visible_eyes"] = pocket.visible_eyes.tolist()
             owned = np.union1d(pocket.front, pocket.tris)
+            painted = np.isin([curve_rows[i][0] for i in pocket.painted], owned).sum()
+            counts[index] = (painted, len(retained.intersection(pocket.shifted)),
+                             len(retained.intersection(pocket.crossing)))
             selections.append(owned)
             records[index].update({
                 "front_triangles": source_rows[pocket.front].tolist(),
@@ -435,6 +440,9 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
         def capture():
             scale, trials = choice.sizing or budget_scale(captured, pitches, budget)
             source = lit_source(job, scene, hide_cards=True, hidden_cards=hidden_cards, variant=reference_variant())
+            counts["total"] = np.sum(list(counts.values()), axis=0)
+            for card, (painted, shifted, crossing) in counts.items():
+                log(f"openings thin parts: card={card} painted={painted} shift={shifted} crossing={crossing}")
             captures = []
             for slot, (owned, pocket) in enumerate(zip(selections, captured, strict=True)):
                 index = openings[slot][0]
@@ -774,6 +782,11 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
             else:
                 curve = light_curve(curve, src, part, None, [], 0)
             curves.append(curve)
+        if uncut is not None and curves:
+            # One retained set serves every card, including tubes wholly ahead of the capture volume.
+            records = mesh_bundle.opening_records(opening_shapes[0])
+            first = next(record for record in records if "source_triangles" in record)
+            first["choice"]["kept_curves"] = [curve.tube_key(position_scale) for curve in curves]
         if settings.simplify:
             log("splitting evenly")
             wp, wt = weld_keeping(points, shown_v)

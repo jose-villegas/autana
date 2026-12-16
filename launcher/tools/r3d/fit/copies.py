@@ -179,13 +179,21 @@ class PlacedCopies(NamedTuple):
     cards: "FitMesh | None" = None
 
 
-def placed_copies(bundle, flat):
+def placed_copies(bundle, flat, *, curve_ranges=None, offset=0):
     """The finest clusters of every drawn copy under its transform with the curves, or None."""
-    placed = placed_copy_cuts(bundle, flat)
-    return joined(None if placed.fine is None else placed.fine.mesh, placed.occluders)
+    tubes = [] if curve_ranges is not None else None
+    placed = placed_copy_cuts(bundle, flat, tubes=tubes)
+    fine = None if placed.fine is None else placed.fine.mesh
+    if tubes:
+        # Tubes follow the copy clusters and precede fixed occluders.
+        start = offset + len(fine.tris) - sum(size for _, size in tubes)
+        for key, size in tubes:
+            curve_ranges.append((key, slice(start, start + size)))
+            start += size
+    return joined(fine, placed.occluders)
 
 
-def placed_copy_cuts(bundle, flat):
+def placed_copy_cuts(bundle, flat, *, tubes=None):
     """Prepare fixed geometry and trainable copy colours from a bundle."""
     entries, rows = mesh_bundle.decode(pathlib.Path(bundle).read_bytes())
     from r3d.curves import curve_asset, curve_format
@@ -196,7 +204,11 @@ def placed_copy_cuts(bundle, flat):
             mesh_blob = next(data for mesh_name, mesh_kind, data in entries
                              if mesh_name == name.removesuffix(curve_format.NAME_SUFFIX))
             scale = mesh_asset.BLOB_HEADER.unpack_from(mesh_blob)[mesh_asset.POSITION_SCALE_INDEX]
-            tube = placed_curves(curve_asset.read_curves(blob, scale), flat)
+            decoded = curve_asset.read_curves(blob, scale)
+            sizes = [] if tubes is not None else None
+            tube = placed_curves(decoded, flat, sizes=sizes)
+            if tubes is not None:
+                tubes.extend((c.tube_key(scale), n) for c, n in zip(decoded, sizes, strict=True))
             curves = tube if curves is None else joined(curves, tube)
     fixed = fixed_occluders(entries, rows)
     cards = _placed_occluders(entries, [row for row in fixed if mesh_bundle.opening_records(row)], flat)
@@ -430,12 +442,12 @@ def joined(rest, copies):
                                                         for page in copies.cut_pages))
 
 
-def drawn_mesh(bundle):
+def drawn_mesh(bundle, *, curve_ranges=None):
     """The bundle's finest rest mesh and all its drawn copies in object space."""
     from r3d.appearance_simplify import start_mesh
 
     rest = start_mesh(bundle)
-    return joined(rest, placed_copies(bundle, rest.flat))
+    return joined(rest, placed_copies(bundle, rest.flat, curve_ranges=curve_ranges, offset=len(rest.tris)))
 
 
 def hidden_copy_pixels(source, carved, meshes, poses_path, device="cuda", occluders=None, *, evidence=None):
@@ -521,7 +533,7 @@ def check_hidden_copies(start, fitted):
     return line
 
 
-def placed_curves(curves, flat):
+def placed_curves(curves, flat, *, sizes=None):
     """Frozen six-sided tubes in model units, with displayed colour at each knot."""
     from r3d.appearance_simplify import FitMesh
     from r3d.light import encode_srgb8, tangent_frame
@@ -531,6 +543,7 @@ def placed_curves(curves, flat):
         return None
     points, colors, triangles = [], [], []
     for curve in curves:
+        first = len(triangles)
         base = len(points)
         for index, (knot, radius, color) in enumerate(zip(curve.knots, curve.radius, curve.color)):
             tangent = curve.knots[min(index + 1, len(curve.knots) - 1)] - curve.knots[max(0, index - 1)]
@@ -549,6 +562,8 @@ def placed_curves(curves, flat):
         last = base + (len(curve.knots) - 1) * TUBE_SIDES
         for side in range(1, TUBE_SIDES - 1):
             triangles.extend(((base, base + side + 1, base + side), (last, last + side, last + side + 1)))
+        if sizes is not None:
+            sizes.append(len(triangles) - first)
     points, colors, triangles = np.asarray(points), np.asarray(colors), np.asarray(triangles)
     if flat:
         colors = colors[triangles].mean(axis=1)

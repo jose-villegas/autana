@@ -30,6 +30,10 @@ class Curve:
     radius: np.ndarray
     color: np.ndarray
 
+    def tube_key(self, scale):
+        """Identify a tube by its packed centreline and radii, independent of fitted colours."""
+        return np.rint(np.column_stack((self.knots, self.radius)) * scale).astype(int).ravel().tolist()
+
 
 def fit_curve(positions, triangles, part):
     """Area samples sliced along the long PCA axis, simplified in position and radius."""

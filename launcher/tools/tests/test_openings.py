@@ -94,8 +94,9 @@ def fixture(*, panel=False, extra=None, window=None):
     def rectangle(owner, x0, y0, x1, y1, z):
         quad(owner, [(x0, y0, z), (x1, y0, z), (x0, y1, z), (x1, y1, z)])
 
-    if window == "paired":
-        for shift, z in ((0., 0.), (.06, -.1)):
+    if window in ("paired", "single"):
+        walls = ((0., 0.), (.06, -.1)) if window == "paired" else ((0., 0.),)
+        for shift, z in walls:
             left, right = shift - 1., shift + 1.
             rectangle(WALL, -2., -2., left, 2., z)
             rectangle(WALL, right, -2., 2., 2., z)
@@ -104,7 +105,7 @@ def fixture(*, panel=False, extra=None, window=None):
         rectangle(SCREEN, -1., -1., 0., 1., -.6)
         rectangle(SCREEN, 0., -1., 1., 1., -.6)
         rectangle(SCREEN, 1., -1., 1.12, 1., -.6)
-        rectangle(EXTRA, -.05, -.9, .05, .9, .05)
+        rectangle(EXTRA, -.05, -.9, .05, .9, .15 if window == "single" else .05)
     elif window:
         # A facade around a separate flush sash or a second wall set back behind it.
         flush = window in ("sash", "moulding")
@@ -1041,21 +1042,19 @@ class PipelineTests(unittest.TestCase):
                 with self.subTest(share=share, mechanism=key):
                     self.assertEqual(count, 0)
 
-    @needs_llvm
-    def test_whole_railing_curves(self):
-        from r3d import mesh_bundle, mesh_import, reference_render
-        from r3d.cards.openings import capture
+    @contextmanager
+    def railing_fixture(self, bars, panel, window="paired"):
+        from r3d import mesh_import, reference_render
         from r3d.import_settings import load_geometry
         from test_card_floor_saving import plate
 
-        source, job, scene = self.panel_fixture("paired")
+        source, job, scene = self.panel_fixture(window)
         load_geometry({"openings": {"metre": UNIT, "choice": "card"}, "curves": True}, job.settings)
         job.renderer.variant.triangles = 900
         points, faces = plate(cells=4)
         width = .02
-        bars = ((-.8, .8, -.04), (.3, 1.7, -.04), (-.6, .6, .35))
         groups = []
-        for y, (left, right, z) in zip((-.5, 0., .5), bars, strict=True):
+        for left, right, y, z in bars:
             groups.append(len(source.tri_v) + np.arange(len(faces)))
             vertices = points[:, [0, 2, 1]] * [right - left, width, 1.] + [left, y, z]
             source.tri_v = np.vstack((source.tri_v, faces + len(source.p)))
@@ -1065,7 +1064,7 @@ class PipelineTests(unittest.TestCase):
         source.tri_t = source.tri_v.copy()
         source.uv = np.zeros((len(source.p), 2))
         source.tri_m = np.zeros(len(source.tri_v), dtype=int)
-        for rows, colour in zip(groups, np.eye(3), strict=True):
+        for rows, colour in zip(groups, np.eye(3)[:len(groups)], strict=True):
             material = str(len(source.names))
             source.tri_m[rows] = len(source.names)
             source.names.append(material)
@@ -1074,10 +1073,87 @@ class PipelineTests(unittest.TestCase):
         with (record_captures() as captured,
               patch.object(reference_render, "load_source", return_value=source),
               patch.object(mesh_import, "load_source", return_value=source),
+              patch.object(mesh_import, "log", wraps=mesh_import.log) as log,
+              patch("r3d.mesh_source.load_source", return_value=source),
               patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
-              patch.object(mesh_import, "switch_inputs", return_value=((64, 64), 1., 1.)),
-              patch.object(capture, "capture_opaque", wraps=capture.capture_opaque) as picture):
+              patch.object(mesh_import, "switch_inputs", return_value=(panel, 1., 1.))):
+            yield source, job, scene, groups, captured, log
+
+    @needs_llvm
+    def test_thin_part_parallax(self):
+        import json
+        from dataclasses import replace
+        from r3d import mesh_bundle, mesh_import
+        from r3d.cards.emit import QUAD_TRIANGLES
+        from r3d.cards.openings import pockets, REPORT_SUFFIX
+        from r3d.cards.openings.emit import PAGE_BYTES
+        from r3d.cards.openings.choice import flat_parallax, PARALLAX_LIMIT
+        from r3d.cards.openings.report import DEFECTS
+        from r3d.poses import focal_px
+        from r3d.ray_query import RayQuery, STEP
+
+        length = 1.6
+        bars = [(-length / 2, length / 2, y, z) for y, z in ((-.5, .034), (.5, .036))]
+        panel = (560, 560)
+        # A planar wall clears the card by one ray step.
+        glass_z = -STEP
+        pane = np.array([[x, y, glass_z] for y in (-1., 1.) for x in (-1., 1.)])
+        detect = pockets.pockets
+        glass = pane[QUAD_TRIANGLES]
+        with (self.railing_fixture(bars, panel, "single") as fixture, tempfile.TemporaryDirectory() as work,
+              patch("r3d.cards.openings.report.LEAK_SIDE", panel[0]),
+              patch.object(pockets, "pockets",
+                           side_effect=lambda src, holes, query, _: detect(src, holes, query, glass))):
+            source, job, scene, groups, captured, log = fixture
+            job.settings.openings.texture_bytes = PAGE_BYTES
+            job.settings.position_scale = 200
             geometry = mesh_import.bake_geometry(job, scene)
+            for card in (0, "total"):
+                log.assert_any_call(f"openings thin parts: card={card} painted=1 shift=1 crossing=0")
+            (pocket, _, image), = captured
+            query = RayQuery(source.p, source.tri_v)
+            focal = focal_px(*panel, scene.camera.components["camera"].half_fov_short_tan)
+            shifts = [flat_parallax(pocket, rows, STREET_EYES[pocket.visible_eyes], query, focal) for rows in groups]
+            lengths = [np.ptp(curve.knots[:, 0]) for curve in geometry.curves]
+            print("bar shifts", shifts, "lengths", lengths)
+            self.assertTrue(pocket.has_glass)
+            self.assertAlmostEqual(pocket.centre[2], glass_z)
+            np.testing.assert_allclose(shifts, PARALLAX_LIMIT, atol=.1)
+            self.assertLess(shifts[0], PARALLAX_LIMIT)
+            self.assertGreater(shifts[1], PARALLAX_LIMIT)
+            np.testing.assert_allclose(lengths, [length])
+            curve, = geometry.curves
+            np.testing.assert_allclose(curve.knots[:, 2], bars[1][-1])
+            record, = mesh_bundle.opening_records(geometry.shapes[0])
+            for rows, expected in zip(groups, (True, False), strict=True):
+                np.testing.assert_array_equal(np.isin(rows, record["front_triangles"]), expected)
+            red, green, blue = np.moveaxis(image, -1, 0)
+            self.assertTrue((red > blue).any())
+            np.testing.assert_array_equal(green, blue)
+            folder = pathlib.Path(work)
+            mesh_import.write_baked(job, scene, folder, job.asset_name, geometry)
+            bundle = mesh_bundle.start_file(job, folder)
+            audit, = json.loads(bundle.with_suffix(REPORT_SUFFIX).read_text())
+            self.assertFalse(any(audit[key] for key in DEFECTS))
+            self.assertGreater(audit["foreground"], 0)
+            # Even in the same asset slot, a tube on the painted bar is a defect.
+            delta = np.subtract(bars[0][-2:], bars[1][-2:])
+            geometry.curves[0] = replace(curve, knots=curve.knots + np.r_[0., delta])
+            with self.assertRaisesRegex(ValueError, r"[1-9]\d* pixels in front"):
+                mesh_import.write_baked(job, scene, folder, job.asset_name, geometry)
+
+    @needs_llvm
+    def test_whole_railing_curves(self):
+        from r3d import mesh_bundle, mesh_import
+        from r3d.cards.openings import capture
+
+        bars = ((-.8, .8, -.5, -.04), (.3, 1.7, 0., -.04), (-.6, .6, .5, .35))
+        with (self.railing_fixture(bars, (64, 64)) as fixture,
+              patch.object(capture, "capture_opaque", wraps=capture.capture_opaque) as picture):
+            _, job, scene, groups, captured, log = fixture
+            geometry = mesh_import.bake_geometry(job, scene)
+        for card in (0, "total"):
+            log.assert_any_call(f"openings thin parts: card={card} painted=1 shift=0 crossing=1")
         record, = mesh_bundle.opening_records(geometry.shapes[0])
         owned = np.union1d(record["front_triangles"], record["source_triangles"])
         painted = picture.call_args.kwargs["triangles"]
@@ -1091,7 +1167,7 @@ class PipelineTests(unittest.TestCase):
         red, green, blue = np.moveaxis(image, -1, 0)
         self.assertTrue((red > green).any())
         np.testing.assert_array_equal(green, blue)
-        np.testing.assert_allclose(lengths, sorted(right - left for left, right, _ in bars[1:]))
+        np.testing.assert_allclose(lengths, sorted(right - left for left, right, _, _ in bars[1:]))
 
     @needs_llvm
     @patch("r3d.cards.openings.choice.ring_cost", return_value=0)

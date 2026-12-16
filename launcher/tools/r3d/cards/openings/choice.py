@@ -74,7 +74,7 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
     from shapely import Polygon, covers, intersects_xy, relate_pattern
     from r3d.cards.openings.capture import picture_size, probe_pixels
     from r3d.cards.openings.emit import budget_scale, picture_tiles, rim_mesh
-    from r3d.cards.openings.ornaments import FACE, cut_wall, pocket_faces, volume_cuts
+    from r3d.cards.openings.ornaments import FACE, cut_wall, pocket_faces, slab_section, volume_cuts
     from r3d.cards.openings.street import nearest_opening_eye
     from r3d.cards.openings.pockets import bounded_lips
     from r3d.cards.pages import PAGE_CONTENT_SIDE
@@ -100,15 +100,6 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
             wall = src.p[src.tri_v[plane.tris]]
             near = plane.depth(src.p[src.tri_v[pocket.front]]).min(initial=0.)
             pocket = replace(pocket, near=near).behind_wall(eyes, wall, tick)
-            if curve_rows:
-                outline = Polygon(pocket.outline)
-                depths = plane.depth(curve_points)
-                inside = (depths >= pocket.near) & (depths <= pocket.card_depth)
-                inside &= intersects_xy(outline, *np.moveaxis(plane.uv(curve_points), -1, 0))
-                enclosed = [part for part in curve_rows if inside[curve_index[part]].all()]
-                if enclosed:
-                    pocket = replace(pocket, front=np.union1d(pocket.front, np.concatenate(enclosed)))
-                    rows = np.union1d(pocket.front, pocket.tris)
         shift = flat_parallax(pocket, rows, eyes, source, focal_px, seen[index])
         parallax.append((rows, shift))
         active.append(pocket)
@@ -149,6 +140,30 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
             locks = rim_locks(np.rint(points / tick), np.rint(np.asarray(rim["points"]) / tick))
         return Piece(str(group), points, triangles, 1, vertex_lock=locks)
 
+    def thin_capture(pocket, probes):
+        """Classify whole source parts against the final prism and its visible probes."""
+        plane = pocket.hole.plane
+        outline = Polygon(pocket.outline)
+        depths = plane.depth(curve_points) - pocket.near
+        far = pocket.card_depth - pocket.near
+        uv = plane.uv(curve_points)
+        inside = (depths >= 0) & (depths <= far) & intersects_xy(outline, *np.moveaxis(uv, -1, 0))
+        lo, hi = pocket.box.reshape(2, 2)
+        possible = (depths.max(axis=1) >= 0) & (depths.min(axis=1) <= far)
+        possible &= ((uv.max(axis=1) >= lo) & (uv.min(axis=1) <= hi)).all(axis=1)
+        painted, shifted, crossing = [], [], []
+        for index, rows in enumerate(curve_rows):
+            local = curve_index[rows]
+            if inside[local].all():
+                shift = flat_parallax(pocket, rows, probes, source, focal_px)
+                (painted if shift <= PARALLAX_LIMIT else shifted).append(index)
+            elif any(slab_section(uv[i], depths[i], outline, far).area for i in local[possible[local]]):
+                crossing.append(index)
+        front = pocket.front
+        if painted:
+            front = np.union1d(front, np.concatenate([curve_rows[i] for i in painted]))
+        return replace(pocket, front=front, painted=tuple(painted), shifted=tuple(shifted), crossing=tuple(crossing))
+
     @cache
     def coverage(indices):
         candidates = [active[index] for index in indices]
@@ -169,7 +184,10 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
                     eye = eyes[np.argmin(np.linalg.norm(eyes - pocket.centre, axis=1))]
                 probes = eyes[mask] if mask.any() else eye[None]
                 wall = src.p[src.tri_v[pocket.hole.plane.tris]]
-                placed.append(replace(pocket, nearest_eye=eye).behind_wall(probes, wall, tick))
+                pocket = replace(pocket, nearest_eye=eye).behind_wall(probes, wall, tick)
+                if curve_rows:
+                    pocket = thin_capture(pocket, probes if mask.any() else eyes)
+                placed.append(pocket)
             candidates = bounded_lips(placed)
         removed = np.zeros(len(src.tri_v), dtype=bool)
         owned = []

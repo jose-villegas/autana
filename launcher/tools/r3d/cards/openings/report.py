@@ -65,6 +65,7 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
     from r3d.geometry import nearest_triangles, triangle_search
     from r3d.leaks import BEHIND, OPENING, see_through_count
 
+    kept = getattr(inspection, "kept_curves", None)
     search = None
     table = []
     side = LEAK_SIDE
@@ -104,6 +105,11 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
                 points = origins[ids] + rays[ids] * distance[ids, None]
                 offsets = plane.depth(points)
                 front = offsets < depth - STEP
+                if kept is not None:
+                    # A fitted tube can extend beyond the source silhouette.
+                    retained = front & kept[face[ids]]
+                    row["foreground"] += int(retained.sum())
+                    front &= ~retained
                 seen_local = np.flatnonzero(front & source_hit[ids])
                 seen = ids[seen_local]
                 source_points = origins[seen] + rays[seen] * source_z[seen, None]
@@ -210,7 +216,8 @@ def report_opening_leaks(job, scene, bundle):
         if not len(eyes):
             centre = np.asarray(scene.region).mean(axis=0, keepdims=True)
             eyes = centre if local is None else local(centre)
-        mesh = drawn_mesh(bundle)
+        curve_ranges = []
+        mesh = drawn_mesh(bundle, curve_ranges=curve_ranges)
         atlas = cut_atlas(len(mesh.tris), mesh.cut_pages) if any(page.cut for page in mesh.cut_pages) else None
         cut = CutPageFilter(atlas, np.arange(len(mesh.tris))) if atlas is not None else None
         after = RayQuery(mesh.points, mesh.vertex_point[mesh.tris], hit_filter=cut)
@@ -218,10 +225,16 @@ def report_opening_leaks(job, scene, bundle):
         for page in mesh.cut_pages:
             if not page.cut:
                 card_faces[page.faces] = True
+        keys = {tuple(key) for record in records for key in record.get("choice", {}).get("kept_curves", ())}
+        kept = np.zeros(len(mesh.tris), dtype=bool)
+        for key, span in curve_ranges:
+            if tuple(key) in keys:
+                kept[span] = True
         rest_faces = np.flatnonzero(~card_faces)
         rest_cut = CutPageFilter(atlas, rest_faces) if atlas is not None else None
         rest = RayQuery(mesh.points, mesh.vertex_point[mesh.tris[rest_faces]], hit_filter=rest_cut)
         inspection = SimpleNamespace(src=src, planes=planes, walls=wall_faces, cards=card_faces, rest=rest,
+                                     kept_curves=kept[rest_faces] if keys else None,
                                      scale=mesh.scale, source_rows=np.arange(len(source.tri_v))[keep][visible])
         table = opening_leaks(before, after, eyes, records, camera.half_fov_short_tan, inspection=inspection)
     bundle.with_suffix(REPORT_SUFFIX).write_text(json.dumps(table, indent=2) + "\n", encoding="utf-8")

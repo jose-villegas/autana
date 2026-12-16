@@ -50,6 +50,9 @@ class Pocket:
     visible_eyes: np.ndarray | None = None
     envelope: np.ndarray | None = None
     near: float = 0.
+    painted: tuple[int, ...] = ()
+    shifted: tuple[int, ...] = ()
+    crossing: tuple[int, ...] = ()
     fragments: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=int))
 
     @property
