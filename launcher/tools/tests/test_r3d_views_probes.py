@@ -85,17 +85,47 @@ class ProbeInsideTests(unittest.TestCase):
         self.assertGreater(moved[1, 0], points[1, 0] + near, "the probe near the wall did not move off it")
         np.testing.assert_array_equal(moved[2], points[2])
 
+    def test_a_probe_looking_through_the_back_of_a_wall_is_placed_again_in_its_cell(self):
+        """Three cells side by side in a room: one holds a partition that shows its back to most of the cell, the
+        others see fronts and keep their first position."""
+        from r3d.ray_query import RayQuery
+
+        room, room_tris = closed_box(6.0)
+        wall = np.array([[-4.2, -0.5, -0.5], [-4.2, 0.5, -0.5], [-4.2, 0.5, 0.5], [-4.2, -0.5, 0.5]])
+        positions = np.concatenate([room, wall])
+        tris = np.concatenate([room_tris[:, ::-1], np.array([[0, 2, 1], [0, 3, 2]]) + len(room)])  # it faces -x
+        query, normals = RayQuery(positions, tris, "llvm_ad_rgb"), face_normals(positions, tris)[0]
+        box = np.array([-5.0, -1.0, -1.0]), np.array([1.0, 1.0, 1.0])
+        one_sided = np.ones(len(tris), dtype=bool)
+        # A seed whose first probe stands close behind the partition's middle.
+        seed = next(s for s in range(500) if np.abs(probes.probe_points(*box, 2.0, s)[0][0] - (-3.5, 0, 0)).max() < 0.2)
+
+        def place(mask):
+            return probes.place(query, normals, *box, 2.0, 0.05, seed, mask)
+
+        first, state = place(None)
+        self.assertEqual(state.tolist(), ["kept"] * 3, "the fixture's first positions are not all outside geometry")
+        behind = probes.back_share(query, normals, one_sided, first)
+        self.assertEqual((behind > probes.BACK_VIEW).tolist(), [True, False, False])
+        again, state = place(one_sided)
+        self.assertEqual(state.tolist(), ["kept"] * 3)
+        self.assertTrue(np.all((again[0] >= box[0]) & (again[0] <= (-3.0, 1.0, 1.0))), "it left its cell")
+        self.assertLessEqual(probes.back_share(query, normals, one_sided, again[:1])[0], probes.BACK_VIEW)
+        np.testing.assert_array_equal(again[1:], first[1:])
+        np.testing.assert_array_equal(place(np.zeros(len(tris), dtype=bool))[0], first)
+        with mock.patch.object(probes, "DRAWS", 1):
+            self.assertEqual(place(one_sided)[1].tolist(), ["behind", "kept", "kept"])
+
     def test_a_cube_face_shows_the_wall_it_faces(self):
         from r3d.ray_query import RayQuery
 
         positions, tris = closed_box(1.0)
         query = RayQuery(positions, tris, "llvm_ad_rgb")
         poses = probes.cube_poses(np.array([[3.0, 0.0, 0.0]]))
-        sets, behind = probes.shown(query, face_normals(positions, tris)[0], np.ones(len(tris), bool), poses, 16, 16, probes.FACE_LENS)
+        sets = probes.shown(query, len(tris), poses, 16, 16, probes.FACE_LENS)
         facing = face_normals(positions, tris)[0] @ np.array([1.0, 0.0, 0.0]) > 0.5
         self.assertEqual(set(sets[1].tolist()), set(np.flatnonzero(facing).tolist()), "the -x face missed the wall")
         self.assertEqual(len(sets[0]), 0, "the +x face, looking away, showed the box")
-        self.assertEqual(behind.tolist(), [0.0] * len(poses), "a front counted as a back")
 
 
 @needs_llvm
@@ -179,31 +209,6 @@ class SelectTests(unittest.TestCase):
         self.assertFalse(np.array_equal(views.training[0][:3], views.held_out[0][:3]),
                          "the held-out probe shares the training probe's jitter")
 
-    def test_a_training_face_looking_through_the_back_of_a_wall_is_replaced(self):
-        """A wall with its back to most probes: the training faces that see it from behind go, two-sided walls and
-        held-out faces stay."""
-        wall = np.array([[0.0, -3.0, -3.0], [0.0, 3.0, -3.0], [0.0, 3.0, 3.0], [0.0, -3.0, 3.0]])
-        far = wall + (4.0, 0.0, 0.0)
-        tris = np.array([[0, 2, 1], [0, 3, 2], [4, 6, 5], [4, 7, 6]])  # both face -x
-        region = (np.array([1.0, -1.0, -1.0]), np.array([3.0, 1.0, 1.0]))
-
-        def faces(one_sided):
-            return probes.select(np.concatenate([wall, far]), tris, region, self.NEAR, 2.0, 7, select_size=12,
-                                 one_sided=one_sided)
-
-        def looks(views):
-            return {tuple(np.rint(pose[3:]).astype(int)) for pose in views}
-
-        away, toward = (-1, 0, 0), (1, 0, 0)  # at the near wall's back, at the far wall's front
-        free = faces(None)
-        self.assertIn(away, looks(free.training), "the fixture has no face at the wall's back")
-        ruled = faces(np.ones(len(tris), dtype=bool))
-        self.assertNotIn(away, looks(ruled.training))
-        self.assertIn(toward, looks(ruled.training), "a face that sees a front went too")
-        self.assertGreater(ruled.record["train"]["behind"], 0)
-        self.assertIn(away, looks(faces(np.zeros(len(tris), dtype=bool)).training))
-        np.testing.assert_array_equal(ruled.held_out, free.held_out)
-
     def test_the_held_out_count_stops_at_its_limit(self):
         box, box_tris = closed_box(0.5)
         wall = np.array([[-2.0, -3.0, -3.0], [-2.0, 3.0, -3.0], [-2.0, 3.0, 3.0], [-2.0, -3.0, 3.0]])
@@ -223,7 +228,7 @@ class SelectTests(unittest.TestCase):
              mock.patch.object(probes, "shown", wraps=probes.shown) as traced:
             views = self.select(query=query, select_size=8, face_lens=0.5, held_out_faces=1)
         self.assertTrue(all(call.args[0] is query for call in traced.call_args_list))
-        self.assertEqual({call.args[4:] for call in traced.call_args_list}, {(8, 8, 0.5)})
+        self.assertEqual({call.args[3:] for call in traced.call_args_list}, {(8, 8, 0.5)})
         self.assertLessEqual(len(views.held_out), 1)
         self.assertEqual(views.face_lens, 0.5, "the views do not carry the lens their faces were traced with")
 

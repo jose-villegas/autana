@@ -85,6 +85,7 @@ FATES = {
     "greedy": Fate(MUTED, "dropped by the greedy pick: adds too little", False),
     "inside": Fate(SLOTS[7], "dropped: inside geometry", True),
     "near": Fate(SLOTS[3], "dropped: a surface too near", True),
+    "behind": Fate(SLOTS[5], "dropped: behind a wall wherever it stood", True),
 }
 
 
@@ -244,12 +245,12 @@ def placed(moved, state, picked):
             for at, fate, shown in zip(moved, state, faces)]
 
 
-def placed_training(positions, tris, near, seed, views, query):
+def placed_training(positions, tris, near, seed, views, query, walls=None):
     """placed for the training probes of `views`, which probes.select made from these arguments (`near` resolved, not
-    None): the probes are drawn and classified again, and each kept face is found among their cube poses."""
+    None; `walls` its one_sided): the probes are placed again, and each kept face is found among their cube poses."""
     positions, tris = np.asarray(positions, dtype=float), np.asarray(tris)
-    points, cell = probes.probe_points(*views.record["region"], views.record["spacing"], seed)
-    moved, state = probes.classify(query, face_normals(positions, tris)[0], points, cell, near)
+    moved, state = probes.place(query, face_normals(positions, tris)[0], *views.record["region"],
+                                views.record["spacing"], near, seed, walls)
     index = {pose.tobytes(): i for i, pose in enumerate(probes.cube_poses(moved[state == "kept"]))}
     return placed(moved, state, [index[np.asarray(pose, dtype=float).tobytes()] for pose in views.training])
 
@@ -278,9 +279,10 @@ def probed(scene_path, object_name):
     keep_alpha = job.settings.alpha_keep
     source.intersector = RayQuery(source.p, source.tri_v,
                                   hit_filter=None if keep_alpha is None else AlphaTest(source, keep_alpha))
+    walls = one_sided(source, job.settings)
     views = probes.select(source.p, source.tri_v, scene.region, camera.near_z, inputs.probes.spacing, PROBE_SEED,
-                          query=source.intersector, one_sided=one_sided(source, job.settings))
-    found = placed_training(source.p, source.tri_v, camera.near_z, PROBE_SEED, views, source.intersector)
+                          query=source.intersector, one_sided=walls)
+    found = placed_training(source.p, source.tri_v, camera.near_z, PROBE_SEED, views, source.intersector, walls)
     unknown = {probe["fate"] for probe in found} - set(FATES)
     if unknown:
         raise ValueError(f"the probes have fates FATES has no row for: {sorted(unknown)}")
