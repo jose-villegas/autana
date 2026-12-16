@@ -510,6 +510,10 @@ A seen object under its floor uses its own mesh at the floor count. A mesh
 with locked vertices can retain its source triangles. With no visibility step,
 every object is treated as seen.
 
+A material part left without a triangle gets its own floor shape beside the
+collapsed surface. No triangle is removed for it, since a neighbouring part
+may have spread over its area.
+
 Both windings of a lone flap with a free edge lock their corners at
 meshoptimizer's position precision.
 

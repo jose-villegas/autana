@@ -161,6 +161,8 @@ class _Collapse:
     options: int
     target: int | None
     owners: np.ndarray | None
+    # Whether each label names a source part that keeps at least one triangle.
+    parts: bool = False
 
     @cached_property
     def surface(self):
@@ -179,11 +181,40 @@ class _Collapse:
 
         minimums = {}
         for owner, rows in grouped_indices(self.owners).items():
-            used, local = np.unique(self.triangles[rows], return_inverse=True)
-            faces = local.reshape(-1, 3)
-            source = self.points[used], self.colours[used], faces, self.labels[rows]
-            minimums[owner] = used, source, box_minimum(self.points[used], faces), None
+            used, source = self._submesh(rows)
+            minimums[owner] = used, source, box_minimum(source[0], source[2]), None
         return minimums
+
+    def _submesh(self, rows):
+        used, local = np.unique(self.triangles[rows], return_inverse=True)
+        return used, (self.points[used], self.colours[used], local.reshape(-1, 3), self.labels[rows])
+
+    @cached_property
+    def _part_floors(self):
+        return {}
+
+    def keep_parts(self, result, held, on_floor):
+        """Add a floor shape for each part left without a triangle.
+
+        Nothing is removed: a neighbour's triangles may now cover the lost part's surface."""
+        from .objects.stand_ins import shape_at_floor
+
+        p, t, (c, m) = result
+        lost = np.setdiff1d(self.labels, m)
+        if not len(lost):
+            return result
+        for label in lost.tolist():
+            if on_floor is not None:
+                on_floor(label)
+            if label not in self._part_floors:
+                used, source = self._submesh(np.flatnonzero(self.labels == label))
+                shape = source
+                if held is None or not np.any(held[used]):
+                    floor = shape_at_floor(*source, self.options)
+                    shape = floor.positions, floor.rgb, floor.tris, floor.materials
+                self._part_floors[label] = shape
+        p, c, t, m = _join_passes([(p, c, t, m), *(self._part_floors[label] for label in lost.tolist())])
+        return p, t, (c, m)
 
     def keep_objects(self, result, owners, held, on_floor):
         from .objects.stand_ins import BOX_TRIANGLES, shape_at_floor
@@ -242,14 +273,15 @@ class _Collapse:
                 owners = np.zeros(len(t), dtype=int)
             else:
                 owners, labels = lookup[labels].T
-            return self.keep_objects((p, t, (c, labels)), owners, held, on_floor)
+            result = self.keep_objects((p, t, (c, labels)), owners, held, on_floor)
+            return self.keep_parts(result, held, on_floor) if self.parts else result
 
         if error >= UNLIMITED_ERROR or on_floor is not None:
             return collapse(error)
         return self.surface.measured(error, collapse, whole)[0]
 
 
-def _prepare_pass(pos, rgb, tris, labels, deviation, options, target, owners=None):
+def _prepare_pass(pos, rgb, tris, labels, deviation, options, target, owners=None, parts=False):
     used, local = np.unique(tris, return_inverse=True)
     local = local.reshape(-1, 3)
     points = pos[used]
@@ -257,7 +289,7 @@ def _prepare_pass(pos, rgb, tris, labels, deviation, options, target, owners=Non
     weight = colour_weight(points, local, len(local) if target is None else target, deviation)
     if owners is not None:
         _, owners = np.unique(owners, return_inverse=True)
-    return used, _Collapse(points, rgb[used], local, labels, weight, options, target, owners)
+    return used, _Collapse(points, rgb[used], local, labels, weight, options, target, owners, parts)
 
 
 def _run_pass(pos, rgb, tris, labels, budget, deviation, options, locks=None, *,
@@ -606,7 +638,7 @@ def _lock_contacts(locks, edges, policies):
 
 
 def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks, held, budget, deviation, options,
-               names, *, owner_material, owner_groups, pieces, prepared):
+               names, *, owner_material, owner_groups, pieces, prepared, parts):
     """Emit the pooled rest, moving groups that need their own error-controlled pass out of it."""
     caps = {group: allocate.piece_error(piece, budget.error, budget.floor_share) if budget.error else 0.0
             for group, piece in pieces.items()}
@@ -624,7 +656,7 @@ def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks,
             target_error = allocate.sample_error(pieces[group], error) if error > 0 else error
         else:
             target_error = error
-            collapse = _prepare_pass(pos, rgb, source, material, deviation, options, target, material)
+            collapse = _prepare_pass(pos, rgb, source, material, deviation, options, target, tri_o[rows], parts)
 
         def run(pins):
             floor_labels = set()
@@ -726,8 +758,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     owner_material, face_labels = np.unique(np.column_stack([tri_o, labels]), axis=0, return_inverse=True)
     face_labels = face_labels.reshape(-1)
     # An anonymous mesh has no source parts. Its labels can be arbitrary per-face attributes.
-    floor_owners = tri_o if allocation.tri_o is None else face_labels
-    groups = object_groups(pos, tris[rest], floor_owners[rest], welded=welded)
+    named_parts = allocation.tri_o is not None
+    groups = object_groups(pos, tris[rest], tri_o[rest], welded=welded)
     rest_rows, rest_names = {}, {}
     owner_groups = np.empty(len(owner_material), dtype=int)
     seam_owners = tri_o.copy()
@@ -735,8 +767,6 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         rows = rest_indices[local]
         members = np.unique(tri_o[rows])
         group = int(members[0])
-        if group in rest_rows:
-            group = len(object_names) + len(rest_rows)
         rest_rows[group] = rows
         rest_names[group] = [object_names[obj] for obj in members]
         owner_groups[face_labels[rows]] = group
@@ -745,7 +775,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     rest_options = options | REST_OPTIONS
     prepared, rest_pieces = {}, {}
     for group, rows in rest_rows.items():
-        used, collapse = _prepare_pass(pos, rgb, tris[rows], face_labels[rows], deviation, rest_options, None, floor_owners[rows])
+        used, collapse = _prepare_pass(pos, rgb, tris[rows], face_labels[rows], deviation, rest_options, None, tri_o[rows],
+                                       named_parts)
         prepared[group] = used, collapse
         measure = partial(collapse.run, held=rest_locks[used])
         rest_pieces[group] = allocate.Piece(str(group), collapse.points, collapse.triangles, 1,
@@ -774,7 +805,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                                        allocation.double_sided)
         rest_passes = _rest_pass(
             pos, rgb, tris, face_labels, tri_o, rest_rows, capped, rest_locks, held, budget, deviation, rest_options,
-            rest_names, owner_material=owner_material, owner_groups=owner_groups, pieces=rest_pieces, prepared=prepared)
+            rest_names, owner_material=owner_material, owner_groups=owner_groups, pieces=rest_pieces, prepared=prepared,
+            parts=named_parts)
         if probes is not None:
             _seal_passes(probes, carved_passes + rest_passes)
         shapes, shared = [p.result for p in carved_passes], [p.row for p in carved_passes]

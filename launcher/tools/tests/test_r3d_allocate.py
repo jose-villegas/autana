@@ -686,6 +686,32 @@ class SharedErrorTests(unittest.TestCase):
         self.assertGreaterEqual(np.count_nonzero(kept == 1), stand_ins.BOX_TRIANGLES)
         self.assertLessEqual(len(faces), TINY_OBJECT_BUDGET)
 
+    def test_a_strip_of_another_material_leaves_no_hole_at_the_floor(self):
+        side = 12
+        x, y = (axis.ravel() for axis in np.meshgrid(np.arange(side + 1.), np.arange(side + 1.), indexing="ij"))
+        points = np.column_stack([x, y, .1 * np.sin(2.1 * x) * np.cos(1.7 * y)])
+        corner = (np.arange(side)[:, None] * (side + 1) + np.arange(side)).ravel()
+        right, across, up = corner + side + 1, corner + side + 2, corner + 1
+        faces = np.concatenate([np.column_stack([corner, right, across]), np.column_stack([corner, across, up])])
+        materials = (np.abs(points[faces, 0].mean(axis=1) - side / 2) < 1).astype(int)
+
+        def floors(pieces, *_args, **_kwargs):
+            share = owner.MAX_FLOOR_SHARE
+            caps = {piece.name: owner.cap(piece, share) for piece in pieces}
+            return owner.SharedError(max(caps.values()),
+                                     {p.name: owner.piece_count(p, caps[p.name], share) for p in pieces}, share)
+
+        with patch.object(owner, "allocate", side_effect=floors):
+            (positions, _, emitted, kept), _ = self.emit_scene(points, faces, np.zeros(len(faces), int), ("wall",),
+                                                               None, materials=materials)
+        self.assertLess(len(emitted), len(faces))
+        self.assertEqual(set(kept), {0, 1})
+        samples = np.stack(np.meshgrid(np.arange(.07, side, .25), np.arange(.07, side, .25)), axis=-1).reshape(-1, 1, 2)
+        start = positions[emitted][:, :, :2]
+        edge, away = np.roll(start, -1, axis=1) - start, samples[:, None] - start
+        inside = np.all(edge[..., 0] * away[..., 1] - edge[..., 1] * away[..., 0] >= -1e-6, axis=2)
+        self.assertEqual(np.count_nonzero(~inside.any(axis=1)), 0)
+
     def test_a_tiny_object_survives_a_tight_import(self):
         p, t, owners = self.two_objects(offset=(0, 1 + SMALL_SCALE, 0))
         (_, _, faces, materials), _ = self.emit_scene(p, t, owners, ("large", "tiny"), TINY_OBJECT_BUDGET)
