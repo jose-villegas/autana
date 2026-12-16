@@ -198,6 +198,8 @@ The scene camera's path supplies only a held-out score when present.
 
 A probe fit keeps the triangles set by the import's [shared shape error](#shared-shape-error).
 Border positions within the seam tolerance stay at their start where the hold rule pins them.
+Held bars and members kept at their floor also stay at their start. Their colours train only on the pixels they own.
+A check on the stored bundle compares each held part's area and colour with its start.
 
 A hole pixel shows no fitted surface where the reference differs from the clear
 colour by more than `HOLE_DE`. The closure gate rejects held-out hole growth of
@@ -231,6 +233,7 @@ group becomes a double-sided shape with vertex colours,
 | Fidelity | Score every fitted group. A card that costs extra triangles must reduce held-out error by more than their measured price. |
 | Lattices | An opaque welded part must meet the depth and fill limits and show regular gaps between slender parallel members on the median scanline across either principal axis. An opening claim on any face excludes the whole part. |
 | Rows | Fit parallel bars and thin pickets with nearby rails first. If a group fails planarity, split it by picket plane normal and offset. Each run needs at least `UNIT_BARS_MIN` members. |
+| Curved rows | Similar solids at a regular pitch along a bend form one unit with the rail that spans them. One mask is unrolled along the row and drawn on quads that share edges. The fit also tries the rail as a [curve](#curves) beside an ornament strip. The cost picks the segment count and the form. |
 | Fit order | Only accepted rows reserve triangles. Material cards can claim the rest, including rejected rows. A connected, fully masked part with visible texture gets a fallback unit fit if no material card claims any of its triangles. |
 | Fallback budget | Passing fallback groups rank by training views' source pixels per drawn triangle across all copies. Each group that fits takes its cost from `CARD_FALLBACK_SHARE` of the variant's triangle budget. Rows and material cards spend none of this share. |
 | Unit copies | All matched copies contribute probe weights to one fit. An accepted unit places its shared shape and pages on every copy, including copies outside the training views. |
