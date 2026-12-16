@@ -221,6 +221,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     cut = alpha_tested(src.textures) if settings.simplify else None
     copy_names = set()
     plan = selection.select_source(job, scene, src, cut, carve=carve, recorder=recorder, copy_names=copy_names)
+    src = plan.source
     geometry = allocated_geometry(job, scene, src, plan, carve, recorder)
     original_src, src = src, geometry.src
     mesh_report, shapes = geometry.mesh_report, geometry.shapes

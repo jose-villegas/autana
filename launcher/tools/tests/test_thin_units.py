@@ -257,6 +257,33 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(geometry.mesh_report['scene_total'], len(geometry.tris))
         self.assertGreaterEqual(geometry.mesh_report['object_triangles'][0]['triangles'], expected)
 
+    def test_coincident_grids_leave_one_card_and_no_rest_twin(self):
+        settings, count = self.source_fixture()
+        job, = albedo_jobs(settings)
+        path = settings.source["path"]
+        text = path.read_text()
+        grid = text[text.index("o leaf_object"):text.index("o solid_object")]
+        path.write_text(text + "\n" + grid.replace("leaf_object", "other"))
+        src = load_source(settings)
+        self.assertEqual(len(src.tri_v), 2 * count + 1)
+
+        def winner(source, config, scene, rules, **options):
+            group, = decide.unit_candidates(source, dict(enumerate(decide.unit_copies(source, options['units']))))
+            shape, report = self.quad_fit(source, config, group)
+            return [(group, shape, report)], {}
+
+        with patch.object(emit, 'carded', winner):
+            plan = mesh_import.selection.select_source(job, None, src, None, carve=False)
+        self.assertEqual(plan.ownership.claimed.sum(), count)
+        self.assertEqual(len(plan.accepted[0][0].copies), 1)
+        rest = mesh_import.selection.rest_geometry(job, None, plan.source, plan, carve=False,
+                                                   recorder=mesh_import.NULL_RECORDER)
+        self.assertEqual(len(rest.shown[0]), 1)
+        ref = reference_render.lit_source(job, None, lit=False, hide_cards=True,
+                                          hidden_cards=[plan.accepted[0][1]['rule']['match']])
+        self.assertEqual(len(ref.tri_v), count + 1)
+        self.assertEqual(ref.camera_hidden.sum(), count)
+
     def test_irregular_stock_does_not_reserve_separate_floors(self):
         mesh = railing()
         unit, = find_parts(mesh)
