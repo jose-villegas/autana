@@ -472,18 +472,16 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
             high = max(caps, default=0.0)
             _measure(pieces, caps, pool)
             floors = trial(high, share)
-            # The reserve selects a share. A sweep fixing that share only needs to fit the actual limits.
-            if floor_share is not None and fits(floors):
-                break
             if within(floors[1] - fixed[0], floors[2] - fixed[1], floor_drawn, floor_stored):
                 break
         else:
-            if not estimated:
+            # The reserve only selects a share: without one, the coarsest stands wherever the limits hold it.
+            if not fits(floors):
+                if estimated:
+                    return floors[0]
                 raise BudgetError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
                                   f"including {fixed[0]} drawn and {fixed[1]} stored fixed triangles at share {share:g}, "
-                                  f"over the reserve of {FLOOR_BUDGET_SHARE:g} after fixed triangles in budget {drawn} "
-                                  f"and ceiling {stored} (drawn reserve {floor_drawn}, stored reserve {floor_stored})")
-            return floors[0]
+                                  f"over budget {drawn} and ceiling {stored}")
 
     minimum = ERROR_RESOLUTION * min((piece.diagonal for piece in pieces if piece.diagonal > 0), default=0.0)
 

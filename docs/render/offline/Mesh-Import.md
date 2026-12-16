@@ -494,6 +494,7 @@ prototype mesh once, including mirrored and sidedness variants.
 | `REFINE_STEPS` | At most eight rounds of extra measurements. |
 
 The importer chooses the smallest grid share whose floors fit both floor budgets.
+When none does, the coarsest share stands as long as the floors fit the budgets themselves.
 It adds geometric midpoints only for pieces whose count changes across the
 bisection bracket, then bisects again.
 

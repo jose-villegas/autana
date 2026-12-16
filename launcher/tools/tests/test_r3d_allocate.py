@@ -127,8 +127,10 @@ class CurveTests(unittest.TestCase):
             piece.__dict__["_measured_curve"] = (errors, counts)
         for drawn, stored in ((420, 200), (300, 160), (220, 110)):
             with self.subTest(drawn=drawn, stored=stored):
-                self.assertEqual(owner.allocate(lazy, drawn, stored, costs={}),
-                                 owner.allocate(eager, drawn, stored, costs={}))
+                found, expected = (owner.allocate(pieces, drawn, stored, costs={}) for pieces in (lazy, eager))
+                self.assertEqual((found.counts, found.floor_share), (expected.counts, expected.floor_share))
+                # Each measures its own midpoints, so equal counts can sit at errors up to the slack apart.
+                self.assertAlmostEqual(found.error, expected.error, delta=owner.REFINE_SLACK * expected.error)
 
     def test_pool_maps_individual_points_largest_piece_first(self):
         positions, faces = sphere(rings=SPHERE_RINGS)
@@ -501,14 +503,19 @@ class SharedErrorTests(unittest.TestCase):
         self.assertLessEqual(copies * count + fixed_drawn, drawn)
         self.assertLessEqual(count + fixed_stored, stored)
 
-        for limit, ceiling in ((drawn - 1, stored), (drawn, stored - 1)):
+        # The floors leave no reserve here, and still fit.
+        least = copies * floor_count + fixed_drawn, floor_count + fixed_stored
+        for limit, ceiling in ((drawn - 1, stored), (least[0], stored), least):
+            with self.subTest(drawn=limit, stored=ceiling):
+                result = owner.allocate([piece], limit, ceiling, fixed=(fixed_drawn, fixed_stored))
+                self.assertEqual(result.floor_share, owner.MAX_FLOOR_SHARE)
+                self.assertGreaterEqual(result.counts[piece.name], floor_count)
+        for limit, ceiling in ((least[0] - 1, stored), (drawn, least[1] - 1)):
             with self.subTest(drawn=limit, stored=ceiling):
                 with self.assertRaisesRegex(
-                        SettingsError, rf"{copies * floor_count + fixed_drawn} drawn.*{floor_count + fixed_stored} stored.*"
+                        SettingsError, rf"{least[0]} drawn.*{least[1]} stored.*"
                                        rf"{fixed_drawn} drawn and {fixed_stored} stored fixed.*{owner.MAX_FLOOR_SHARE:g}.*"
-                                       rf"{owner.FLOOR_BUDGET_SHARE:g}.*budget {limit}.*ceiling {ceiling}.*"
-                                       rf"drawn reserve {owner.FLOOR_BUDGET_SHARE * (limit - fixed_drawn)}.*"
-                                       rf"stored reserve {owner.FLOOR_BUDGET_SHARE * (ceiling - fixed_stored)}"):
+                                       rf"budget {limit}.*ceiling {ceiling}"):
                     owner.allocate([piece], limit, ceiling, fixed=(fixed_drawn, fixed_stored))
 
     def test_the_split_reserve_comes_out_of_the_rest_in_both_totals(self):
