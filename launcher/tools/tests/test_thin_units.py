@@ -251,6 +251,9 @@ class ThinUnitTests(unittest.TestCase):
             start = start_mesh(pathlib.Path(folder) / "bars.bundle")
         self.assertEqual(int((start.held[:, 0] >= 0).sum()), expected)
         held_parts.check(start, start)
+        doubled = start._replace(tris=np.tile(start.tris, (2, 1)), double=np.tile(start.double, 2))
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            held_parts.check(start, doubled)
         for changed in (start._replace(points=start.points * 1.2), start._replace(rgb=start.rgb + .2)):
             with self.assertRaisesRegex(ValueError, "held"):
                 held_parts.check(start, changed)

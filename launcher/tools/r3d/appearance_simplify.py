@@ -1020,7 +1020,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         rows = np.flatnonzero(locked) if flat else np.unique(tris[locked])
         locked_rgb = torch.as_tensor(rows, device=device)
         original = colours.detach()[locked_rgb]
-        spread = torch.as_tensor(np.resize(held_parts.COLOUR_SPREAD, rgb0.shape[1]), device=device) / STORED_CHANNEL_MAX
+        spread = torch.as_tensor(np.resize(held_parts.TRAIN_SPREAD, rgb0.shape[1]), device=device) / STORED_CHANNEL_MAX
     step_scale = point_scale / point_scale.max()
     reach = MOVE_REACH * shortest_edge(start, edges) / step_scale
 

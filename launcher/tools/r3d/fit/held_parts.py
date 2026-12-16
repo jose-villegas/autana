@@ -9,8 +9,10 @@ from r3d.geometry import grouped_indices, triangle_areas
 from r3d.lit_mesh import RGB_CHANNELS, turned
 
 # The masked copies outside the fit had zero area and RGB spread across 82 prototypes.
-# Allow one encoding error for trained colours. Across all 256 greys panel_colour/rgb888 moves RGB by (7, 3, 7) at most.
-COLOUR_SPREAD = np.array([7, 3, 7])
+# Across all 256 greys panel_colour/rgb888 moves RGB by (7, 3, 7) at most. Training within that
+# error can cross one panel step. The largest adjacent decoded steps are (9, 5, 9).
+TRAIN_SPREAD = np.array([7, 3, 7])
+COLOUR_SPREAD = np.array([9, 5, 9])
 AREA_SPREAD = 0.
 RECORD_DTYPE = "<i4"
 PART_FIELDS = 2  # object, material
@@ -45,11 +47,16 @@ def match(points, tris, scale, rows, owners=None, materials=None):
     wanted, actual = np.split(codes.ravel(), [len(rows)])
     if owners is not None:
         return np.isin(actual, wanted)
-    order = np.argsort(actual, kind="stable")
-    at = np.searchsorted(actual[order], wanted)
-    if np.any(at == len(order)) or np.any(actual[order[at]] != wanted):
+    found = np.flatnonzero(np.isin(actual, wanted))
+    if len(found) > len(wanted):
+        raise ValueError("duplicate held source face in packed geometry")
+    order = np.argsort(wanted, kind="stable")
+    found = found[np.argsort(actual[found], kind="stable")]
+    if not np.array_equal(actual[found], wanted[order]):
         raise ValueError("held source face missing from packed geometry")
-    return order[at]
+    result = np.empty_like(found)
+    result[order] = found
+    return result
 
 
 def labels(entries, q, tris):
