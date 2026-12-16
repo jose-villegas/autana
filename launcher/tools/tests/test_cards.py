@@ -671,9 +671,11 @@ class CardTests(unittest.TestCase):
                              object_names=[f'copy_{i}' for i in range(len(transforms))])
         if distinct:
             fallback = len(transforms)
-            src = with_triangles(src, np.concatenate([src.tri_v, src.tri_v[:1]]),
+            face = src.p[src.tri_v[0]] + [0., 0., -SIDE]
+            src = with_triangles(src, np.vstack([src.tri_v, np.arange(len(face)) + len(src.p)]),
                                  np.concatenate([src.tri_t, src.tri_t[:1]]), np.append(src.tri_m, leaf),
-                                 tri_o=np.append(src.tri_o, fallback), object_names=[*src.object_names, 'different_shape'])
+                                 p=np.vstack([src.p, face]), tri_o=np.append(src.tri_o, fallback),
+                                 object_names=[*src.object_names, 'different_shape'])
         settings.meshes = [dict(match=dict(material='leaf'), triangles=len(t), seam='free')]
         return settings, src, transforms
 

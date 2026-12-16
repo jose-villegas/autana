@@ -284,6 +284,27 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(len(ref.tri_v), count + 1)
         self.assertEqual(ref.camera_hidden.sum(), count)
 
+    def test_partial_twin_drops_early_only_for_matching_surface_materials(self):
+        from r3d.mesh_source import with_triangles
+
+        settings, count = self.source_fixture()
+        src = load_source(settings)
+        faces = slice(0, len(emit.QUAD_TRIANGLES))
+        for layered in (False, True):
+            with self.subTest(layered=layered):
+                material = src.tri_m[-1] if layered else src.tri_m[0]
+                ids = np.full(len(src.tri_v[faces]), len(src.object_names))
+                twin = with_triangles(src, np.vstack([src.tri_v, src.tri_v[faces]]),
+                                      np.vstack([src.tri_t, src.tri_t[faces]]),
+                                      np.r_[src.tri_m, np.full_like(ids, material)], tri_o=np.r_[src.tri_o, ids],
+                                      object_names=[*src.object_names, 'partial'])
+                unique, _ = mesh_import.selection.unique_source(twin, settings)
+                self.assertEqual(len(unique.tri_v), count + 1 + (len(ids) if layered else 0))
+                with patch.object(mesh_import, 'load_source', return_value=twin):
+                    settings.cards = None
+                    job, = albedo_jobs(settings)
+                    self.assertEqual(len(mesh_import.bake_geometry(job, None).tris), count + 1)
+
     def test_irregular_stock_does_not_reserve_separate_floors(self):
         mesh = railing()
         unit, = find_parts(mesh)

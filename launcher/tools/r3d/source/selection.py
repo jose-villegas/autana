@@ -173,7 +173,7 @@ def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
         yield corners, faces, rows
 
 
-def shown_at_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
+def shown_at_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen, stacked):
     """Retain the scored members of a geometry winner through the subsequent shared collapse."""
     if not plan.floors.meshes:
         return points, (tri_v[seen], tri_m[seen], owners[seen], held[seen])
@@ -182,8 +182,9 @@ def shown_at_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
     offset = len(points)
     for rows, mesh, objects in plan.floors.meshes:
         replaced[rows] = True
-        meshes.append((mesh.positions, mesh.tris + offset, mesh.materials, objects,
-                       np.ones(len(objects), bool)))
+        keep = ~np.isin(objects, stacked)
+        meshes.append((mesh.positions, mesh.tris[keep] + offset, mesh.materials[keep], objects[keep],
+                       np.ones(np.count_nonzero(keep), bool)))
         offset += len(mesh.positions)
     rest = seen & ~replaced[rest_rows]
     meshes.insert(0, (points, tri_v[rest], tri_m[rest], owners[rest], held[rest]))
@@ -249,6 +250,15 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
             src.tri_v, src.tri_t, src.tri_m = tri_v, tri_t, tri_m
             step["triangles_out"] = len(tri_v)
     copy_objects = plan.copy_objects
+    # Different materials can be distinct layers. Only the surviving rest surfaces compete for depth.
+    if len(src.names) > 1:
+        layers = stacked_copies(src.p, tri_v, src.tri_o, seal_tolerance(position_scale))
+        if layers.drop.any():
+            copy_objects = np.union1d(copy_objects, src.tri_o[layers.drop])
+            keep = ~layers.drop
+            rest_rows, tri_v, tri_m = rest_rows[keep], tri_v[keep], tri_m[keep]
+            tri_t = None if tri_t is None else tri_t[keep]
+            src = with_triangles(src, tri_v, tri_t, tri_m, tri_o=src.tri_o[keep])
     curve_parts = []
     if settings.curves:
         skip_curves = thinned_triangles(settings.thin, tri_m, src.names)
@@ -319,7 +329,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         bars = []
         if settings.simplify and floor and floor < seen_for_thinning and units:
             bars = list(bar_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen))
-        points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen)
+        points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects)
         step["triangles_out"] = len(shown[0])
     return SimpleNamespace(src=src, light_src=light_src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
@@ -331,7 +341,8 @@ def unique_source(src, settings, recorder=NULL_RECORDER):
     """Use one surface for all claims, including camera matches reconstructed from a bundle."""
     scale = getattr(settings, "position_scale", None) or POSITION_SCALE
     with recorder.step("stacked copies", len(src.tri_v)) as step:
-        copies = stacked_copies(src.p, src.tri_v, src.tri_o, seal_tolerance(scale))
+        copies = stacked_copies(src.p, src.tri_v, src.tri_o, seal_tolerance(scale),
+                                materials=getattr(src, 'tri_m', None))
         for obj, covering in copies.kept_by.items():
             log(f"stacked copies: {src.object_names[obj]} lies on {src.object_names[covering]}")
         if copies.drop.any():
@@ -358,7 +369,8 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             floors.probes = probe_views(settings, scene, source=src)
         return floors.probes, probe_face(settings)
 
-    plan = SimpleNamespace(source=src, copy_objects=copy_objects, kept=kept, keep=keep, rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
+    plan = SimpleNamespace(source=src, copy_objects=copy_objects, kept=kept, keep=keep,
+                           rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
                            dropped=dropped, units=units, ownership=StandInOwnership(len(src.tri_v)),
                            returned=np.zeros(len(src.tri_v), bool), floors=floors, bar_views=bar_views,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)

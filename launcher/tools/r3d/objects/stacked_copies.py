@@ -22,7 +22,7 @@ class StackedCopies:
     kept_by: dict
 
 
-def stacked_copies(p, tris, objects, tolerance):
+def stacked_copies(p, tris, objects, tolerance, *, materials=None):
     """Whole objects that lie, face by face, on another object's faces: facing the same way, parallel and within
     `tolerance` (model units), the same surface placed twice. The depth test picks between such copies pixel by
     pixel; dropping one leaves the other drawing the same surface. Of two copies the object of larger area stays,
@@ -40,18 +40,39 @@ def stacked_copies(p, tris, objects, tolerance):
     slots = points.shape[1]
     points = points.reshape(-1, 3)
     point_face = np.repeat(np.arange(len(tris)), slots)
-    found = []
-    for query, face in triangles_near(triangle_search(corners), points, tolerance, PAIR_BATCH):
-        own = point_face[query]
-        mine, theirs = objects[own], objects[face]
-        larger = (object_area[theirs] > object_area[mine]) | ((object_area[theirs] == object_area[mine]) & (theirs < mine))
-        keep = larger & ((normal[face] * normal[own]).sum(axis=1) > COINCIDENT_PARALLEL)
-        query, face = query[keep], face[keep]
-        _, distance = closest_point_on_triangles(points[query], *(corners[face, k] for k in range(3)))
-        found.append(np.column_stack([query[distance <= tolerance], face[distance <= tolerance]]))
-    cover = np.unique(np.concatenate(found), axis=0) if found else np.zeros((0, 2), dtype=int)
-    pairs, counts = np.unique(point_face[cover[:, 0]].astype(np.int64) * len(tris) + cover[:, 1], return_counts=True)
-    held, by = np.divmod(pairs[counts == slots], len(tris))
+    search = triangle_search(corners)
+
+    def covered(rows):
+        found = []
+        ids = (rows[:, None] * slots + np.arange(slots)).ravel()
+        for query, face in triangles_near(search, points[ids], tolerance, PAIR_BATCH):
+            query = ids[query]
+            own = point_face[query]
+            mine, theirs = objects[own], objects[face]
+            larger = (object_area[theirs] > object_area[mine]) | ((object_area[theirs] == object_area[mine]) & (theirs < mine))
+            keep = larger & ((normal[face] * normal[own]).sum(axis=1) > COINCIDENT_PARALLEL)
+            if materials is not None:
+                keep &= materials[own] == materials[face]
+            if not keep.any():
+                continue
+            query, face = query[keep], face[keep]
+            _, distance = closest_point_on_triangles(points[query], *(corners[face, k] for k in range(3)))
+            found.append(np.column_stack([query[distance <= tolerance], face[distance <= tolerance]]))
+        cover = np.unique(np.concatenate(found), axis=0) if found else np.zeros((0, 2), dtype=int)
+        pairs, counts = np.unique(point_face[cover[:, 0]].astype(np.int64) * len(tris) + cover[:, 1], return_counts=True)
+        return np.divmod(pairs[counts == slots], len(tris))
+
+    # One uncovered face rules out the whole object. Test the largest first to avoid tracing every leaf corner.
+    ranked = np.argsort(-area, kind="stable")
+    _, first = np.unique(objects[ranked], return_index=True)
+    held, by = covered(ranked[first])
+    rest = np.isin(objects, objects[held])
+    rest[ranked[first]] = False
+    if rest.any():
+        more, covering = covered(np.flatnonzero(rest))
+        held, by = np.r_[held, more], np.r_[by, covering]
+        order = np.lexsort((by, held))
+        held, by = held[order], by[order]
     faces_of = np.bincount(objects, minlength=len(object_area))
     candidates = np.flatnonzero(np.bincount(objects[np.unique(held)], minlength=len(object_area)) == faces_of)
     candidates = candidates[faces_of[candidates] > 0]
