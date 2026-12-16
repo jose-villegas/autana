@@ -1,7 +1,8 @@
 # View Modes
 
 Development builds select one row from the `render_debug_view_t` table in
-`render/context/render_context.c`: depth, tiles, meshlets, cull, boxes, probes, overdraw, copies or triangles.
+`render/context/render_context.c`: depth, tiles, meshlets, cull, boxes, probes, overdraw, copies, triangles
+or curve-lod.
 
 Every view, drawn at the same pose:
 
@@ -17,6 +18,7 @@ Every view, drawn at the same pose:
 | overdraw | ![The overdraw view](../../images/render/sponza-view-overdraw.png) | each pixel by how many triangle spans tested it, on a fixed ramp; how to read it: [Overdraw.md](Overdraw.md) |
 | copies | ![The copies view](../../images/render/sponza-view-copies.png) | each shape drawn more than once in its own hue, the one its boxes view uses; a shape drawn once grey |
 | triangles | ![The triangles view](../../images/render/sponza-view-triangles.png) | a flat hue for each triangle, with disjoint 32-bit IDs for each drawn entry |
+| curve-lod | ![The curve LOD view](../../images/render/sponza-view-curve-lod.png) | untouched but for the [thin curves](../Thin-Curves.md#levels-of-detail): cyan with every knot kept, towards orange as fewer are |
 
 The depth and depth-tile views along a flythrough:
 

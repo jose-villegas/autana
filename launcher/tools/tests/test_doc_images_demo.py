@@ -196,6 +196,19 @@ class DocImageFailureTest(unittest.TestCase):
         import doc_tables
         self.assertEqual(doc_tables.small_fill_styles(), ["FLAT", "GRAIN", "DITHER"])  # magic: independent expected enum spellings.
 
+    def test_every_preset_and_view_the_job_draws_has_its_row(self):
+        """The job draws each stress preset and each debug view; the figure index refuses an image no page shows."""
+        lab = ROOT / "launcher/main/apps/render_lab"
+        for source, names, page, image in (
+                (lab / "stress/stress_preset.h", r'^ *X\([A-Z_]*, "([^"]*)"', lab / "tools/README.md",
+                 "overview/render-lab-stress-{}.png"),
+                (ROOT / "launcher/main/render/context/render_context.c", r'\{\.name = "([^"]*)"',
+                 ROOT / "docs/render/frame/View-Modes.md", "render/sponza-view-{}.png")):
+            drawn = re.findall(names, source.read_text(encoding="utf-8"), re.M)
+            self.assertTrue(drawn, source)
+            text = page.read_text(encoding="utf-8")
+            self.assertEqual([name for name in drawn if f"images/{image.format(name)})" not in text], [], page)
+
     def test_timing_samples_preserves_requested_identity_fields(self):
         sys.path.insert(0, str(ROOT / "launcher/tools/perf"))
         from layout_measure import timing_samples
