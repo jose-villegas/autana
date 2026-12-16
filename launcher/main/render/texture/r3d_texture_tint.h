@@ -28,7 +28,7 @@
 /* Here, not in r3d_texture.h: the asset tools read that header's defines,
  * and a bake's key hashes them. */
 #define R3D_TEXTURE_TINTS     16 /* tints a material takes at most */
-#define R3D_TEXTURE_TINT_DARK 60 /* a triangle's mean r + g + b under which it keeps its material */
+#define R3D_TEXTURE_TINT_DARK 30 /* a triangle's mean r + g + b under which it keeps its material */
 
 /* A mesh's tints, in one block its owner gives: material m's are tinted[first[m]]
  * up to tinted[first[m + 1]]; row[t] is triangle t's, 0 for its material,

@@ -1011,8 +1011,15 @@ test_mask1_each_level_draws_its_own_texels(void) {
     TEST_ASSERT_GREATER_THAN_MESSAGE(COVERED_MIN, covered, "the triangle covers too little to tell");
 }
 
+/* The step of 0..steps that shows nearest `channel`, 0..255. */
+static int
+nearest_step(int channel, int steps) {
+    return ((2 * channel * steps) + UINT8_MAX) / (2 * UINT8_MAX);
+}
+
 /* A kept texel draws palette colour 1 at the light level, its channels the
- * tint times the palette's, scaled to the tint's luminance. */
+ * tint times the palette's, scaled to the tint's luminance, each the nearest
+ * the screen shows: a cut one would draw dark colours darker. */
 static void
 test_mask1_kept_colour_is_palette_colour_1_lit_by_the_tint(void) {
     fixture();
@@ -1028,18 +1035,18 @@ test_mask1_kept_colour_is_palette_colour_1_lit_by_the_tint(void) {
     const int tint_luma =
         ((R3D_TEXTURE_LUMA_R * tint[0]) + (R3D_TEXTURE_LUMA_G * tint[1]) + (R3D_TEXTURE_LUMA_B * tint[2]))
         >> R3D_TEXTURE_LUMA_SHIFT;
-    const int levels[] = {0, R3D_TEXTURE_LIGHT_LEVELS / 2, R3D_TEXTURE_LIGHT_LEVELS - 1};
-    for (size_t k = 0; k < sizeof levels / sizeof levels[0]; k++) {
+    for (int level = 0; level < R3D_TEXTURE_LIGHT_LEVELS; level++) {
         int want[R3D_TEXTURE_TINT_RGB];
         for (int c = 0; c < (int)R3D_TEXTURE_TINT_RGB; c++) {
-            want[c] = mathi_min((tint[c] * albedo[c] * levels[k] * UINT8_MAX)
+            want[c] = mathi_min((tint[c] * albedo[c] * level * UINT8_MAX)
                                     / (R3D_TEXTURE_ONE * (R3D_TEXTURE_LIGHT_LEVELS - 1) * tint_luma),
                                 UINT8_MAX);
         }
-        const uint16_t native = rgb565_swap(mask_texture->colormap[levels[k]][1]);
-        TEST_ASSERT_INT_WITHIN_MESSAGE(1, want[0] >> 3, (int)rgb565_r5(native), "red of colour 1");
-        TEST_ASSERT_INT_WITHIN_MESSAGE(1, want[1] >> 2, (int)rgb565_g6(native), "green of colour 1");
-        TEST_ASSERT_INT_WITHIN_MESSAGE(1, want[2] >> 3, (int)rgb565_b5(native), "blue of colour 1");
+        const uint16_t native = rgb565_swap(mask_texture->colormap[level][1]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(nearest_step(want[0], RGB565_C5_MAX), (int)rgb565_r5(native), "red of colour 1");
+        TEST_ASSERT_EQUAL_INT_MESSAGE(nearest_step(want[1], RGB565_G6_MAX), (int)rgb565_g6(native),
+                                      "green of colour 1");
+        TEST_ASSERT_EQUAL_INT_MESSAGE(nearest_step(want[2], RGB565_C5_MAX), (int)rgb565_b5(native), "blue of colour 1");
     }
     background(0);
     const r3d_span_target_t target = target_at(0);
@@ -2861,7 +2868,7 @@ test_a_mesh_cuts_when_its_luvs_names_a_mask1_material(void) {
  * triangle has its own three corners in its colour, on chart 0. */
 #define TINT_TRIANGLES_MAX 24
 #define TINT_CODES_ALL     0x55U                          /* code 1, chart 0, in each 2-bit place */
-#define TINT_DARK_GREY     10                             /* a corner under R3D_TEXTURE_TINT_DARK */
+#define TINT_DARK_GREY     5                              /* a corner under R3D_TEXTURE_TINT_DARK */
 #define TINT_MID_LEVEL     (R3D_TEXTURE_LIGHT_LEVELS / 2) /* under where a saturated hue clips */
 #define TINT_MID_GREY      (R3D_TEXTURE_COLOURS / 2)
 
@@ -3000,13 +3007,14 @@ test_a_material_takes_at_most_its_tints(void) {
  * only dark ones the textures take no tints. */
 static void
 test_a_dark_triangle_keeps_its_material(void) {
-    const uint8_t colours[3][3] = {
-        {TINT_DARK_GREY, TINT_DARK_GREY, TINT_DARK_GREY}, {200, 40, 40}, {TINT_DARK_GREY, 0, 0}};
+    const uint8_t colours[4][3] = {
+        {TINT_DARK_GREY, TINT_DARK_GREY, TINT_DARK_GREY}, {200, 40, 40}, {TINT_DARK_GREY, 0, 0}, {45, 5, 5}};
     tint_case_t c;
-    tint_case(&c, colours, 3);
+    tint_case(&c, colours, 4);
     TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, 0));
     TEST_ASSERT_NOT_EQUAL(0, tint_of(&c, 1));
     TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, 2));
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(0, tint_of(&c, 3), "a shaded red curtain");
     tint_case_t dark;
     tint_case(&dark, colours, 1);
     TEST_ASSERT_NULL(dark.tints);

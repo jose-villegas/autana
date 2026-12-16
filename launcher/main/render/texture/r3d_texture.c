@@ -5,26 +5,34 @@
 
 #include "asset/asset_bytes.h"
 #include "asset/asset_entry.h"
+#include "image/pixel/rgb565.h"
 #include "math/scalar/mathi.h"
-#include "render/r3d_span_internal.h"
+
+/* The step of 0..steps that shows nearest `channel`, 0..255. */
+static uint8_t
+nearest_step(uint32_t channel, uint32_t steps) {
+    return (uint8_t)rgb565_div255((channel * steps) + (UINT8_MAX / 2));
+}
 
 /* Level l lights colour i as a vertex colour of the tint's hue and
  * luminance l * 255 / (LEVELS - 1) would: the tint, scaled to that
- * luminance, times the pattern. */
+ * luminance, times the pattern, as the nearest colour the screen shows. */
 static void
 build_colormap(r3d_texture_t* t, const uint8_t* palette, const uint8_t tint[3]) {
     const int tint_luma = mathi_max(r3d_texture_luma(tint[0], tint[1], tint[2]), 1);
     for (int l = 0; l < R3D_TEXTURE_LIGHT_LEVELS; l++) {
         for (int i = 0; i < r3d_texture_colours(t->format); i++) {
-            int32_t channel[3];
+            uint32_t channel[3];
             for (int k = 0; k < 3; k++) {
                 /* tint (0..255) * pattern * l * 255 / (LEVELS - 1) / tint_luma */
                 const int64_t albedo = (int64_t)tint[k] * palette[(i * R3D_TEXTURE_PALETTE_STRIDE) + k];
                 const int64_t lit =
                     (albedo * l * UINT8_MAX) / ((int64_t)R3D_TEXTURE_ONE * (R3D_TEXTURE_LIGHT_LEVELS - 1) * tint_luma);
-                channel[k] = (int32_t)mathi_min((int)lit, UINT8_MAX) << R3D_SPAN_COLOR_FRAC_BITS;
+                channel[k] = (uint32_t)mathi_min((int)lit, UINT8_MAX);
             }
-            t->colormap[l][i] = r3d_span_pack(channel[0], channel[1], channel[2]);
+            t->colormap[l][i] =
+                rgb565be_pack(nearest_step(channel[0], RGB565_C5_MAX), nearest_step(channel[1], RGB565_G6_MAX),
+                              nearest_step(channel[2], RGB565_C5_MAX));
         }
     }
 }
