@@ -164,7 +164,9 @@ sees the backs of solid one-sided walls over more than `BACK_VIEW` of its sight,
 ground straight below, draws another position in its cell: it would look at the scene
 from outside, where the fit could move a wall past it. Each probe has
 six 90-degree cube faces, each `face` pixels square. The greedy pick keeps
-faces that add source coverage<sup>[[120]](../../Citations.md#minoux-1978)</sup>.
+faces that add source coverage<sup>[[120]](../../Citations.md#minoux-1978)</sup>. A
+training face's gain counts by the share of its picture that shows the scene, so a
+fuller view of the same triangles wins over one that is mostly sky.
 
 | Key | What it is | Default |
 |---|---|---|

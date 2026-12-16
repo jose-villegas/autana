@@ -62,6 +62,13 @@ class ProbePlacementTests(unittest.TestCase):
         self.assertEqual(probes.greedy_faces(sets, seen)[0], [2, 3], "what the path shows still counted")
         self.assertEqual(probes.greedy_faces(sets, np.zeros(13, bool), limit=1)[0], [1])
 
+    def test_a_face_mostly_of_sky_gains_less_than_a_full_one(self):
+        """Face 0 shows six triangles over a tenth of its picture, face 1 four over all of it; face 2 adds nothing."""
+        sets = [np.arange(6), np.arange(6, 10), np.arange(6, 8)]
+        picked, gains = probes.greedy_faces(sets, np.zeros(10, bool), worth=[0.1, 1.0, 1.0])
+        self.assertEqual(picked, [1, 0])
+        np.testing.assert_allclose(gains, [4.0, 0.6])
+
 
     def test_a_wall_is_solid_and_one_sided(self):
         from r3d.reference_set import walls
@@ -154,7 +161,7 @@ class ProbeInsideTests(unittest.TestCase):
         positions, tris = closed_box(1.0)
         query = RayQuery(positions, tris, "llvm_ad_rgb")
         poses = probes.cube_poses(np.array([[3.0, 0.0, 0.0]]))
-        sets = probes.shown(query, len(tris), poses, 16, 16, probes.FACE_LENS)
+        sets, _ = probes.shown(query, len(tris), poses, 16, 16, probes.FACE_LENS)
         facing = face_normals(positions, tris)[0] @ np.array([1.0, 0.0, 0.0]) > 0.5
         self.assertEqual(set(sets[1].tolist()), set(np.flatnonzero(facing).tolist()), "the -x face missed the wall")
         self.assertEqual(len(sets[0]), 0, "the +x face, looking away, showed the box")

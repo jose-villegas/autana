@@ -175,26 +175,34 @@ def cube_poses(points):
 
 
 def shown(query, triangles, poses, width, height, lens):
-    """Per pose, the triangles it shows at MIN_PIXELS or more, one ray per pixel."""
-    sets = []
+    """Per pose, (the triangles it shows at MIN_PIXELS or more, the share of its picture that meets a surface), one
+    ray per pixel."""
+    sets, shares = [], []
     for pose in poses:
         origins, directions = camera_rays(width, height, lens, pose[:3], pose[3:6], 1)
         hit, _, tri = query.first_hits(origins, directions)
         counts = np.bincount(tri[hit], minlength=triangles)
         sets.append(np.flatnonzero(counts >= MIN_PIXELS))
-    return sets
+        shares.append(float(np.mean(hit)))
+    return sets, shares
 
 
-def greedy_faces(sets, seen, plateau=PLATEAU, limit=None):
+def greedy_faces(sets, seen, plateau=PLATEAU, limit=None, worth=None):
     """Lazy greedy maximum coverage: (picked face indices, each pick's gain), picking the face that adds the most
-    triangles not in `seen`, until a pick adds less than `plateau` of the first pick's gain."""
+    triangles not in `seen`, each counted at the face's `worth` (1 without), until a pick adds less than `plateau` of
+    the first pick's gain."""
     seen = seen.copy()
-    heap = [(-int(np.count_nonzero(~seen[s])), i) for i, s in enumerate(sets)]
+    worth = [1] * len(sets) if worth is None else worth
+
+    def gain_of(i):
+        return int(np.count_nonzero(~seen[sets[i]])) * worth[i]
+
+    heap = [(-gain_of(i), i) for i in range(len(sets))]
     heapq.heapify(heap)
     picked, gains = [], []
     while heap and (limit is None or len(picked) < limit):
         stale, i = heapq.heappop(heap)
-        gain = int(np.count_nonzero(~seen[sets[i]]))
+        gain = gain_of(i)
         if gain != -stale:
             heapq.heappush(heap, (-gain, i))
             continue
@@ -217,7 +225,8 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
            select_size=SELECT_SIZE, face_lens=FACE_LENS, held_out_faces=HELD_OUT_FACES):
     """Keep cube faces from probes in the region, or in the source bounds without one.
     The ray query is opaque by default. A targets mask limits which triangles count toward a face's gain.
-    With `walls`, the triangles drawn from their front only, training probes stand inside the scene (place).
+    With `walls`, the triangles drawn from their front only, training probes stand inside the scene (place) and
+    a face's gain is weighed by the share of its picture that shows the scene.
     Both roles start with no targets shown and trace at select_size and face_lens.
     """
     positions, tris = np.asarray(positions, dtype=float), np.asarray(tris)
@@ -237,12 +246,15 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
                                                  ("held_out", seed + 1, unseen, held_out_faces, None)):
         moved, state = place(query, normals, lo, hi, spacing, near, role_seed, solid)
         poses = cube_poses(moved[state == "kept"])
-        picked, gains = greedy_faces(shown(query, len(tris), poses, select_size, select_size, face_lens), start,
-                                     limit=limit)
+        sets, shares = shown(query, len(tris), poses, select_size, select_size, face_lens)
+        picked, _ = greedy_faces(sets, start, limit=limit, worth=None if solid is None else shares)
+        covered = start.copy()
+        for i in picked:
+            covered[sets[i]] = True
         kept[role] = [poses[i] for i in picked]
         record[role] = {"probes": len(state), "inside": int(np.count_nonzero(state == "inside")),
                         "near": int(np.count_nonzero(state == "near")),
                         "behind": int(np.count_nonzero(state == "behind")),
                         "outside": int(np.count_nonzero(state == "outside")), "faces": len(poses), "kept": len(picked),
-                        "shown_after": int(np.count_nonzero(start & ~unseen)) + int(sum(gains))}
+                        "shown_after": int(np.count_nonzero(covered & ~unseen))}
     return ProbeViews(kept["train"], kept["held_out"], record, face_lens)
