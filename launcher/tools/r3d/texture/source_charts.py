@@ -1,9 +1,9 @@
 """A baked mesh's texture charts, cut from its source's own UV layout, so a surface of any shape keeps its mapping.
 
 A chart is one material and one UV per vertex of its cluster. A triangle takes the piece of the source's UV layout
-nearest its centre, and each corner the UV of that piece's surface nearest it, moved by whole texture sides where a
-seam lies between. Triangles whose shared corners agree share a chart; at a UV seam, a repeat's jump or another
-material they need the cluster's next one. Those left over, and those the texture would stretch over past
+nearest its centre, and each corner the UV of that piece's surface nearest it, or of the triangle's own source plane
+where a UV seam lies between. Triangles whose shared corners agree share a chart; at a UV seam, a repeat's jump or
+another material they need the cluster's next one. Those left over, and those the texture would stretch over past
 STRETCH_LIMIT, draw plain. Reading attributes back off the source after simplification is Cignoni et al. 1998's. The
 LUVS entry they go in belongs to uv_transfer.py."""
 from typing import NamedTuple
@@ -38,7 +38,7 @@ class CornerUvs(NamedTuple):
 
 def source_layout(source, size):
     """The layout of `source` (mesh_source.load_source's): triangles sharing an edge, its UVs and a material are in
-    one piece."""
+    one piece. Triangles without area are left out: they hold no point and no UV."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
@@ -55,7 +55,9 @@ def source_layout(source, size):
     graph = coo_matrix((np.ones(len(pairs[0]), dtype=bool), pairs), shape=(count, count))
     corners = np.asarray(source.p, dtype=np.float64)[np.asarray(source.tri_v)]
     _, piece = connected_components(graph, directed=False)
-    return SourceLayout(triangle_search(corners), texel_uvs(source, size), piece, material, size)
+    texels = texel_uvs(source, size)
+    spans = np.isfinite(_gradients(corners, texels)).all(axis=(1, 2))
+    return SourceLayout(triangle_search(corners[spans]), texels[spans], piece[spans], material[spans], size)
 
 
 # The least sine squared between two directions that still span an area, in float64.
@@ -115,9 +117,11 @@ def corner_uvs(points, tris, layout, limit=STRETCH_LIMIT):
     under, texels = layout.search.corners[near], layout.texels[near]
     beside = np.stack([_plane_uvs(corners[:, k], under, texels) for k in range(3)], axis=1)
     moved = uv - np.rint((uv - beside) / layout.size) * layout.size
-    # A corner across a seam is whole sides away, and leaving it there puts the triangle's middle on the wrong texels.
+    # A corner across a seam leaves the triangle's middle on the wrong texels until it comes whole sides back. A seam
+    # may jump a fraction of one, so that corner reads its triangle's own source plane instead.
     straight, across = (np.linalg.norm((each - beside).mean(axis=1), axis=1) for each in (uv, moved))
-    uv = np.where((across < straight)[:, None, None], moved, uv)
+    crossed = (across < straight)[:, None] & (moved != uv).any(axis=2)
+    uv = np.where(crossed[:, :, None], beside, uv)
     return CornerUvs(uv, np.where(_stretch(corners, uv, under, texels) <= limit, layout.material[near], UNMAPPED))
 
 
@@ -169,9 +173,10 @@ def cluster_charts(tris, uv, material, area, vertices, side):
             t = waiting.pop(next((i for i, t in enumerate(waiting) if chart.held[tris[t]].any()), 0))
             if chart.takes(tris[t], uv[t]):
                 codes[t] = len(charts) + 1
-        if not chart.held.any():
-            break
-        charts.append((chosen, chart.stored()))
+        if chart.held.any():
+            charts.append((chosen, chart.stored()))
+        else:
+            material = np.where(material == chosen, NONE, material)
     return codes, charts
 
 
