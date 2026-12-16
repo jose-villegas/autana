@@ -909,16 +909,19 @@ class CardTests(unittest.TestCase):
                              [dict(n=np.array([0., 0., 1.]))])
         copy = group.copies[0]
 
-        def wall(p, normals, *args, **kwargs):
+        def wall(p, normals, double, *args, **kwargs):
             local = (p - copy.position) @ copy.linear
             clear = np.abs(local[:, :2]).max(axis=1) < SIDE * (.5 - margin / SUBDIVISIONS)
-            return np.repeat((clear & (normals[:, 2] > 0))[:, None], points.shape[1], axis=1)
+            return np.repeat((clear & (double | (normals[:, 2] > 0)))[:, None], points.shape[1], axis=1)
 
-        with patch.object(mesh_import, 'light', wall):
-            mesh_import.shade_cards(src, job, scene, group.keeping([0]), shape, None, None)
-        colours = shape['copies'][0][1][1]
-        np.testing.assert_array_equal(colours[:, :3], to_srgb8(np.ones_like(points), scene.tonemap_white))
-        self.assertFalse(colours[:, 3:].any())
+        bright = to_srgb8(np.ones_like(points), scene.tonemap_white)
+        for double in (False, True):
+            settings.double_sided = (src.names[group.material],) if double else ()
+            with self.subTest(double=double), patch.object(mesh_import, 'light', wall):
+                mesh_import.shade_cards(src, job, scene, group.keeping([0]), shape, None, None)
+                front, back = np.split(shape['copies'][0][1][1], 2, axis=1)
+                np.testing.assert_array_equal(front, bright)
+                np.testing.assert_array_equal(back, bright if double else np.zeros_like(bright))
 
     @needs_llvm
     def test_shade_cards_rotates_the_normal_per_copy(self):
@@ -926,7 +929,7 @@ class CardTests(unittest.TestCase):
         from r3d.import_settings import albedo_jobs, load_bake
 
         settings, src, group, _, points = self.placed_leaf_fixture(blocked=True)
-        settings.double_sided = ('leaf',)
+        settings.double_sided = ()
         scene = SimpleNamespace(lights=[soup.sun(direction=(0., 0., -1.))], tonemap_white=1.,
                                 indirect=SimpleNamespace(intensity=1.))
         job = albedo_jobs(settings)[0]

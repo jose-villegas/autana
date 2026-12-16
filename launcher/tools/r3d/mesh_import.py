@@ -576,8 +576,14 @@ def shade_cards(src, job, scene, group, shape, occluder, bounce):
         else:
             points = np.einsum("ij,ijk->ik", weights, p[corners])
             normals = face_normals(p, faces)[0][face]
-            lit = sided_light(points, normals, np.ones(len(points), bool), samples, samples, occluder,
-                              scene, job, bounce=bounce)
+            both = np.ones(len(points), bool)
+            if src.names[group.material] in job.settings.double_sided:
+                # Leaves on one card face every way, so both faces share the brighter light at each sample.
+                radiance = light(points, normals, both, occluder, scene.lights, job.bake.ray_offset,
+                                 bounce=bounce, ao=job.bake.ao, bounce_intensity=scene.indirect.intensity)
+                lit = np.tile(to_srgb8(samples * radiance, scene.tonemap_white), 2)
+            else:
+                lit = sided_light(points, normals, both, samples, samples, occluder, scene, job, bounce=bounce)
             colours = face_fit.vertex_colours(len(p), shape['tris'], face, weights, np.ones(len(face)), lit)
         copies.append((instance, (p, colours, faces, shape['labels'])))
     shape['copies'] = copies
