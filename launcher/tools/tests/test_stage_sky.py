@@ -2,6 +2,7 @@
 import pathlib
 import sys
 import unittest
+from types import SimpleNamespace
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
@@ -62,6 +63,14 @@ class StageSkyTests(unittest.TestCase):
         inside = stage_sky.enclosed(seen.ravel(), SIZE).reshape(SIZE, SIZE)
         self.assertTrue(inside[:, :SIZE // 2 - 1].all(), "the view's own edge counted as sky")
         self.assertFalse(inside[:, SIZE // 2 - 1:].any())
+
+    def test_what_a_card_replaces_is_not_missed(self):
+        source = SimpleNamespace(p=np.array(self.WALL), tri_v=np.array(self.TRIS), tri_m=np.array([0, 1]),
+                                 tri_o=np.array([4, 5]), names=["wall", "leaf"], object_names=[])
+        front, owner = stage_sky.seen_source(source, {"leaf"}, [{"material": "leaf"}])
+        self.assertEqual((len(front.triangles), front.double.tolist(), owner.tolist()), (1, [False], [4]))
+        front, owner = stage_sky.seen_source(source, {"leaf"}, [])
+        self.assertEqual((len(front.triangles), front.double.tolist(), owner.tolist()), (2, [False, True], [4, 5]))
 
     def test_the_report_names_the_step_and_the_object(self):
         behind = np.array([[0, 1, 1, -1]])

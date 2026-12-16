@@ -4,12 +4,12 @@
     stage_sky.py SCENE.scene.toml --object OBJECT --poses POSES.txt BUNDLE [BUNDLE ...]
         [--size 192] [--objects 12] [--out FOLDER]
 
-Give one object's bundles in the order its bakes make them (start, fit, levels), and the first count to grow names the
-step that opens the holes. A pixel counts when its ray and its eight neighbours' meet the source and the bundle shows
-nothing there: outlines that only moved stay out. The source is drawn without the triangles its alpha mask drops, a
-bundle at its finest level, and one-sided triangles from their front only. POSES.txt is a pose file, such as a
-reference archive's probes.txt. --out writes a picture for each view with any: the source's surface grey, its sky
-black, the opened pixels magenta, the bundles side by side.
+Give one object's bundles in the order its bakes make them (start, fit, levels): the first with pixels not already open
+in the one before names the step that opens them. A pixel counts when its ray and its eight neighbours' meet the source
+and the bundle shows nothing there: outlines that only moved stay out. The source is drawn without the triangles that
+its alpha mask drops or cards replace, a bundle at its finest level, and one-sided triangles from their front only.
+POSES.txt is a pose file, such as a reference archive's probes.txt. --out writes a picture for each view with any: the
+source's surface grey, its sky black, the opened pixels magenta, the bundles side by side.
 Needs Mitsuba with its LLVM or CUDA variant.
 """
 import argparse
@@ -21,20 +21,20 @@ import numpy as np
 from scipy import ndimage
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from r3d.colours.colour_solve import scene_cuts
-from r3d.colours.stored_colours import stored_colours
+from r3d.cards.decide import replaced_triangles
+from r3d.fit.copies import drawn_mesh
 from r3d.import_settings import load_scene, scene_mesh_renderer
+from r3d.leaks import CONNECTED
 from r3d.mesh_source import alpha_kept_source, load_source
 from r3d.poses import read_poses
 from render.pinhole_rays import FrontMesh, front_hits, pose_rays
 
-ROUND_VIEW = np.ones((3, 3), dtype=bool)  # a pixel and its eight neighbours
 OPENED, SURFACE = (255, 0, 255), (96, 96, 96)
 
 
 def enclosed(seen, size):
     """Which pixels of a size x size view, and all their neighbours in it, hold a triangle."""
-    return ndimage.binary_erosion((seen >= 0).reshape(size, size), ROUND_VIEW, border_value=1).ravel()
+    return ndimage.binary_erosion((seen >= 0).reshape(size, size), CONNECTED, border_value=1).ravel()
 
 
 def opened(source, stages, views, size):
@@ -49,9 +49,17 @@ def opened(source, stages, views, size):
     return np.array(behind), np.array(sky).transpose(1, 0, 2)
 
 
-def stage_mesh(path):
-    cut = scene_cuts(stored_colours(path.read_bytes()), {})[0][0]
-    return FrontMesh(cut.points, cut.tris, cut.double)
+def stage_front(mesh):
+    """The FrontMesh of a bundle's drawn_mesh."""
+    return FrontMesh(mesh.points[mesh.vertex_point], np.asarray(mesh.tris), np.asarray(mesh.double, dtype=bool))
+
+
+def seen_source(source, double_sided, cards):
+    """(FrontMesh, each triangle's object) of `source` without what the matches `cards` replace: no bundle's mesh has
+    it."""
+    kept = ~replaced_triangles(source, cards)
+    double = np.isin(source.names, sorted(double_sided))[source.tri_m]
+    return FrontMesh(source.p, source.tri_v[kept], double[kept]), np.asarray(source.tri_o)[kept]
 
 
 def report(names, behind, sky, owner, owner_names, most):
@@ -90,12 +98,13 @@ def main(argv=None):
     if job is None:
         parser.error(f"{args.object} is no mesh renderer of {args.scene}")
     source = alpha_kept_source(load_source(job.settings, np.float32), job.settings.alpha_keep)[0]
-    double = np.isin(source.names, sorted(job.settings.double_sided))[source.tri_m]
+    stages = [drawn_mesh(path) for path in args.bundles]
+    front, owner = seen_source(source, job.settings.double_sided, [card for mesh in stages for card in mesh.hidden_cards])
     _, _, lens, near, poses = read_poses(args.poses)
-    behind, sky = opened(FrontMesh(source.p, source.tri_v, double), [stage_mesh(path) for path in args.bundles],
+    behind, sky = opened(front, [stage_front(mesh) for mesh in stages],
                          [(lens, near, pose) for pose in poses], args.size)
     names = [path.name for path in args.bundles]
-    print("\n".join(report(names, behind, sky, np.asarray(source.tri_o), source.object_names, args.objects)))
+    print("\n".join(report(names, behind, sky, owner, source.object_names, args.objects)))
     if args.out:
         pictures(behind, sky, args.size, args.out)
 
