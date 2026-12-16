@@ -201,7 +201,8 @@ class MeshPolicyTests(unittest.TestCase):
         settings = SimpleNamespace(seed=0, position_scale=None, alpha_keep=None, thin=None, double_sided=set(), cards=None, curves=False,
                      meshes=[{'match': {'object': 'vase*'}}],
                      simplify=SimpleNamespace(dense_edge=10, seal_seams=False, colour_deviation=1))
-        job = SimpleNamespace(settings=settings, renderer=SimpleNamespace(visibility=None, variant=SimpleNamespace(name="mesh", triangles=len(faces))),
+        job = SimpleNamespace(settings=settings, object=None, asset_name='mesh',
+                              renderer=SimpleNamespace(visibility=None, variant=SimpleNamespace(name="mesh", triangles=len(faces))),
                               bake=SimpleNamespace(indirect=None, ray_offset=0.01, ao=None, colour_merge_step=6))
         scene = SimpleNamespace(lights=[{'type': 'directional', 'mode': LIGHT_MODE_BAKED, 'direction': [1, 0, 0], 'color': [1, 1, 1], 'intensity': 1}],
                                 tonemap_white=1, indirect=SimpleNamespace(intensity=1))

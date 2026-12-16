@@ -53,8 +53,8 @@ class ObjectBudgetTests(unittest.TestCase):
                       thin=NS(material='leaf', keep=0.7),
                       simplify=NS(dense_edge=0.5, seal_seams=True, colour_deviation=1),
                       meshes=[{'match': {'object': 'far'}}])
-        job = NS(settings=settings, renderer=NS(visibility=NS(source='camera_region'),
-                                                variant=NS(name='full', triangles=2000)), bake=None)
+        job = NS(settings=settings, object=None, asset_name='props', bake=None,
+                 renderer=NS(visibility=NS(source='camera_region'), variant=NS(name='full', triangles=2000)))
         stages = []
         def mask(*args, **kwargs):
             result = original_mask(*args, **kwargs)
