@@ -227,7 +227,7 @@ def legend(probe_sets, out):
                               label=f"{fate.label}: " + ", ".join(counts)))
     if any(probe_set.path is not None for probe_set in probe_sets):
         handles.append(Line2D([], [], color=PATH_COLOUR, label="camera path"))
-    spacing = ", ".join(f"{probe_set.scene} {probe_set.record['spacing']:g}" for probe_set in probe_sets)
+    spacing = ", ".join(f"{probe_set.scene} {probe_set.record['train']['spacing']:g}" for probe_set in probe_sets)
     fig = figure((2 * VIEW_SIZE[0] / DPI, LEGEND_LINE * (len(handles) + 1)))  # a line more for the title
     fig.legend(handles=handles, loc="center", ncol=1, frameon=False, fontsize=LABEL_SIZE,
                title=f"probe spacing, world units: {spacing}", title_fontsize=LABEL_SIZE)
@@ -251,7 +251,7 @@ def placed_training(positions, tris, near, seed, views, query, solid=None):
     None; `solid` its walls): the probes are placed again, and each kept face is found among their cube poses."""
     positions, tris = np.asarray(positions, dtype=float), np.asarray(tris)
     moved, state = probes.place(query, face_normals(positions, tris)[0], *views.record["region"],
-                                views.record["spacing"], near, seed, solid)
+                                views.record["train"]["spacing"], near, seed, solid, views.record["train"]["ground"])
     index = {pose.tobytes(): i for i, pose in enumerate(probes.cube_poses(moved[state == "kept"]))}
     return placed(moved, state, [index[np.asarray(pose, dtype=float).tobytes()] for pose in views.training])
 
@@ -294,7 +294,7 @@ def probed(scene_path, object_name):
 def picture(probe_set, eye, forward, cut=None, size=VIEW_SIZE):
     image = see_through(probe_set.source, eye, forward, probe_set.lens, cut, size)
     return draw(image, probe_set.found, probe_set.path, eye, forward, probe_set.lens,
-                ARROW_SPACING * probe_set.record["spacing"], cut)
+                ARROW_SPACING * probe_set.record["train"]["spacing"], cut)
 
 
 def stills(probe_set, out):

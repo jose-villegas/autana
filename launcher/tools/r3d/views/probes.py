@@ -30,6 +30,13 @@ RELOCATE = 0.45
 BACK_VIEW = 0.05
 # Rays that share is measured with: a twentieth of the sphere is about a hundred of them.
 VIEW_RAYS = 2048
+# How far the rays that look for ground under a probe lean: wide enough that neither a crack nor a rail decides.
+GROUND_CONE = 0.1
+# Share of the source's shown triangles that probes over its ground must show for it to be a place one stands in. Bistro
+# and Sponza show 92% and 100%; a single model shows half or less, and is seen from all around.
+GROUND_SHOWS = 0.75
+# Most the spacing shrinks by at a time to fill the cells over ground.
+SPACING_STEP = 0.98
 # Positions a training probe's cell tries before it goes without.
 DRAWS = 16
 # Largest offset of a probe from its cell centre, as a share of the cell.
@@ -132,18 +139,24 @@ def back_share(query, normals, walls, points):
 
 
 def over_ground(query, normals, walls, points):
-    """Whether each point has the drawn side of a surface straight below it (world +y up, as camera_basis has it)."""
-    down = np.tile((0.0, -1.0, 0.0), (len(points), 1))
-    hit, _, tri = query.first_hits(points, down)
-    hit = np.array(hit)
-    hit[hit] = ~walls[tri[hit]] | (normals[tri[hit]][:, 1] > 0)
-    return hit
+    """Whether the rays leaning at most GROUND_CONE off straight down from each point (world +y up, as camera_basis
+    has it) mostly end on the drawn side of a surface that faces up. A ray that ends on a wall's side has no say."""
+    turn = sphere_directions(RAYS)
+    lean = GROUND_CONE * np.sqrt((np.arange(RAYS) + 0.5) / RAYS) / np.hypot(turn[:, 0], turn[:, 2])
+    down = np.stack([turn[:, 0] * lean, -np.ones(RAYS), turn[:, 2] * lean], axis=1)
+    down = np.tile(down / np.linalg.norm(down, axis=1, keepdims=True), (len(points), 1))
+    hit, _, tri = query.first_hits(np.repeat(points, RAYS, axis=0), down)
+    tri = np.where(hit, tri, 0)
+    drawn = hit & ~(walls[tri] & (np.einsum("ij,ij->i", normals[tri], down) > 0))
+    up = np.abs(normals[tri][:, 1]) > GROUND_CONE
+    ground, side = ((drawn & kind).reshape(-1, RAYS).sum(axis=1) for kind in (up, ~up))
+    return 2 * ground > RAYS - side
 
 
-def place(query, normals, lo, hi, spacing, near, seed, walls=None):
+def place(query, normals, lo, hi, spacing, near, seed, walls=None, ground=False, behind=True):
     """(one probe per `spacing` cell of the box lo..hi, each one's state): jittered, moved out of geometry and
-    classified. With a walls mask, a probe classify keeps is "outside" the scene without ground (over_ground) and
-    "behind" a wall past BACK_VIEW; such a probe draws again in its cell, DRAWS positions at most."""
+    classified. With a walls mask, a probe classify keeps is "outside" the scene when `ground` asks for ground below
+    (over_ground), and "behind" a wall past BACK_VIEW; it draws again in its cell, DRAWS positions at most."""
     points, cell = probe_points(lo, hi, spacing, seed)
     moved, state = classify(query, normals, points, cell, near)
     if walls is None:
@@ -151,8 +164,10 @@ def place(query, normals, lo, hi, spacing, near, seed, walls=None):
 
     def refused(cells):
         """The cells whose probe looks at the scene from outside it, their states set."""
-        for reason, passes in (("outside", over_ground),
-                               ("behind", lambda *seen: back_share(*seen) <= BACK_VIEW)):
+        for reason, asked, passes in (("outside", ground, over_ground),
+                                      ("behind", behind, lambda *seen: back_share(*seen) <= BACK_VIEW)):
+            if not asked:
+                continue
             held = cells[state[cells] == "kept"]
             state[held[~passes(query, normals, walls, moved[held])]] = reason
         return cells[np.isin(state[cells], ("outside", "behind"))]
@@ -167,6 +182,18 @@ def place(query, normals, lo, hi, spacing, near, seed, walls=None):
         state[again] = np.where(drawn == "kept", drawn, state[again])
         again = refused(again)
     return moved, state
+
+
+def ground_spacing(query, normals, lo, hi, spacing, near, seed, walls):
+    """`spacing`, tightened until the cells over ground hold as many probes as all cells hold at `spacing`: what is
+    refused outside the scene is spent inside it. The probes stay under PROBE_COUNT_MAX; the cells may pass it."""
+    wanted = np.count_nonzero(place(query, normals, lo, hi, spacing, near, seed)[1] == "kept")
+    while True:
+        state = place(query, normals, lo, hi, spacing, near, seed, walls, ground=True, behind=False)[1]
+        kept = np.count_nonzero(state == "kept")
+        if kept >= wanted or not kept:
+            return spacing
+        spacing *= min((kept / wanted) ** (1 / 3), SPACING_STEP)
 
 
 def cube_poses(points):
@@ -185,6 +212,17 @@ def shown(query, triangles, poses, width, height, lens):
         sets.append(np.flatnonzero(counts >= MIN_PIXELS))
         shares.append(float(np.mean(hit)))
     return sets, shares
+
+
+def stands_on_ground(query, normals, walls, points, wanted, trace):
+    """Whether the probes over ground among `points` show GROUND_SHOWS of the `wanted` triangles all of them show;
+    trace(poses) is each pose's triangles."""
+    over = np.repeat(over_ground(query, normals, walls, points), len(FACES))
+    everywhere, inside = np.zeros(len(wanted), bool), np.zeros(len(wanted), bool)
+    for tris, stands in zip(trace(cube_poses(points)), over, strict=True):
+        everywhere[tris] = True
+        inside[tris] |= stands
+    return np.count_nonzero(inside & wanted) >= GROUND_SHOWS * np.count_nonzero(everywhere & wanted)
 
 
 def greedy_faces(sets, seen, plateau=PLATEAU, limit=None, worth=None):
@@ -241,12 +279,23 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
     record = {"spacing": spacing, "region": [list(map(float, lo)), list(map(float, hi))], "triangles": len(tris)}
     if targets is not None:
         record["targets"] = int(np.count_nonzero(~unseen))
+
+    def trace(poses):
+        return shown(query, len(tris), poses, select_size, select_size, face_lens)
+
+    ground, train_spacing = False, spacing
+    if walls is not None:
+        moved, state = place(query, normals, lo, hi, spacing, near, seed)
+        ground = stands_on_ground(query, normals, walls, moved[state == "kept"], ~unseen, lambda poses: trace(poses)[0])
+        if ground:
+            train_spacing = ground_spacing(query, normals, lo, hi, spacing, near, seed, walls)
     kept = {}
-    for role, role_seed, start, limit, solid in (("train", seed, unseen, None, walls),
-                                                 ("held_out", seed + 1, unseen, held_out_faces, None)):
-        moved, state = place(query, normals, lo, hi, spacing, near, role_seed, solid)
+    for role, role_seed, start, limit, solid, role_spacing in (
+            ("train", seed, unseen, None, walls, train_spacing),
+            ("held_out", seed + 1, unseen, held_out_faces, None, spacing)):
+        moved, state = place(query, normals, lo, hi, role_spacing, near, role_seed, solid, ground)
         poses = cube_poses(moved[state == "kept"])
-        sets, shares = shown(query, len(tris), poses, select_size, select_size, face_lens)
+        sets, shares = trace(poses)
         picked, _ = greedy_faces(sets, start, limit=limit, worth=None if solid is None else shares)
         covered = start.copy()
         for i in picked:
@@ -256,5 +305,6 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
                         "near": int(np.count_nonzero(state == "near")),
                         "behind": int(np.count_nonzero(state == "behind")),
                         "outside": int(np.count_nonzero(state == "outside")), "faces": len(poses), "kept": len(picked),
-                        "shown_after": int(np.count_nonzero(covered & ~unseen))}
+                        "shown_after": int(np.count_nonzero(covered & ~unseen)), "spacing": role_spacing}
+    record["train"]["ground"] = bool(ground)
     return ProbeViews(kept["train"], kept["held_out"], record, face_lens)

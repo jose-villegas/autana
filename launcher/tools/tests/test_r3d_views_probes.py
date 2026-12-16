@@ -147,13 +147,51 @@ class ProbeInsideTests(unittest.TestCase):
 
         first, state = probes.place(query, normals, *box, 2.0, 0.05, seed)
         self.assertEqual(state.tolist(), ["kept"] * 3, "the plain placement refuses the fixture's probes")
-        again, state = probes.place(query, normals, *box, 2.0, 0.05, seed, one_sided)
+        again, state = probes.place(query, normals, *box, 2.0, 0.05, seed, one_sided, ground=True)
         self.assertEqual(state.tolist(), ["kept", "kept", "outside"])
         self.assertTrue(1.0 <= again[0, 0] <= 2.0, "it is not over the ground in its cell")
         np.testing.assert_array_equal(again[1], first[1])
         turned = RayQuery(ground, tris[:, ::-1], "llvm_ad_rgb")
-        self.assertEqual(probes.place(turned, -normals, *box, 2.0, 0.05, seed, one_sided)[1].tolist(),
+        self.assertEqual(probes.place(turned, -normals, *box, 2.0, 0.05, seed, one_sided, ground=True)[1].tolist(),
                          ["outside"] * 3, "ground seen from behind held a probe")
+
+    def test_the_crack_between_two_slabs_is_ground_and_the_rim_of_a_narrow_one_is_not(self):
+        from r3d.ray_query import RayQuery
+
+        def slab(x0, x1):
+            return [[x0, -3.0, -5.0], [x0, -3.0, 5.0], [x1, -3.0, 5.0], [x1, -3.0, -5.0]]
+
+        tris = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]])
+        corners = np.array(slab(-5.0, -0.01) + slab(0.01, 5.0) )
+        found = probes.over_ground(RayQuery(corners, tris, "llvm_ad_rgb"), face_normals(corners, tris)[0],
+                                   np.ones(4, dtype=bool), np.zeros((1, 3)))
+        self.assertEqual(found.tolist(), [True], "a ray through the crack decided")
+        corners = np.array(slab(-0.01, 0.01))
+        found = probes.over_ground(RayQuery(corners, tris[:2], "llvm_ad_rgb"), face_normals(corners, tris[:2])[0],
+                                   np.ones(2, dtype=bool), np.zeros((1, 3)))
+        self.assertEqual(found.tolist(), [False], "a ray onto a rail decided")
+
+    def training(self, ground_to, top=False):
+        """A floor from x 0 to `ground_to` under a box 8 long with a wall along it, or only a roof-high `top`."""
+        wall = [[0.0, -1.0, 2.0], [8.0, -1.0, 2.0], [8.0, 3.0, 2.0], [0.0, 3.0, 2.0]]
+        floor = [[0.0, -1.0, -2.0], [0.0, -1.0, 2.0], [ground_to, -1.0, 2.0], [ground_to, -1.0, -2.0]]
+        corners, tris = np.array(wall + floor), np.array([[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7]])
+        region = np.array([0.0, -0.9, -2.0]), np.array([8.0, 2.9, 1.9])
+        return probes.select(corners, tris, region, 0.01, 1.0, 3, walls=np.ones(4, dtype=bool), held_out_faces=1)
+
+    def test_probes_refused_for_no_ground_go_where_there_is_some(self):
+        full, half = self.training(8.0).record["train"], self.training(4.0).record["train"]
+        kept = {name: r["probes"] - r["inside"] - r["near"] - r["outside"] - r["behind"]
+                for name, r in (("full", full), ("half", half))}
+        self.assertEqual(full["spacing"], 1.0, "a floor under every cell still tightened the spacing")
+        self.assertEqual(full["outside"], 0)
+        self.assertLess(half["spacing"], 1.0)
+        self.assertGreaterEqual(kept["half"], kept["full"])
+        self.assertLess(kept["half"], 1.5 * kept["full"], "the spacing tightened past what the count needs")
+
+    def test_a_source_without_ground_keeps_the_probes_around_it(self):
+        record = self.training(0.01).record["train"]
+        self.assertEqual((record["ground"], record["outside"], record["spacing"]), (False, 0, 1.0))
 
     def test_a_cube_face_shows_the_wall_it_faces(self):
         from r3d.ray_query import RayQuery
