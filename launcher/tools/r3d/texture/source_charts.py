@@ -16,7 +16,7 @@ from r3d.texture.uv_transfer import (CHARTS, INT16, MATERIALS_MAX, NONE, PLAIN, 
                                      matched, name_for_mesh, pack_luvs, texel_uvs, texture_name)
 
 # Texels a triangle's drawn UVs may lie from its source's, the median over SAMPLES.
-ERROR_LIMIT = 4.0
+ERROR_LIMIT = 2.0
 # Barycentric points inside a triangle; uneven, so a corner whole sides off shows at most of them.
 SAMPLES = np.array([[0.61, 0.23, 0.16], [0.16, 0.61, 0.23], [0.23, 0.16, 0.61], [0.43, 0.38, 0.19], [0.19, 0.43, 0.38],
                     [0.38, 0.19, 0.43], [0.35, 0.33, 0.32]])

@@ -164,7 +164,7 @@ class SourceChartsTests(unittest.TestCase):
 
     def test_a_sheet_baked_flat_over_its_folds_keeps_every_repeat(self):
         # Flat, it is far shorter than its texture: its ends stay the source's, whole sides from the middle's plane.
-        folds, climb = 16, 1.5
+        folds, climb = 24, 1.5
         x = np.arange(folds + 1) / folds
         z = climb / folds * (np.arange(folds + 1) % 2)
         p = np.concatenate([np.column_stack([x, np.full(folds + 1, y), z]) for y in (0.0, 1.0)])
