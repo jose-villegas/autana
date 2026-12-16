@@ -39,9 +39,9 @@ tints_material(const r3d_mesh_texturing_t* t, int m) {
 }
 
 /* Triangle `tri`'s mean vertex colour as chromaticity, in `out`; false when
- * it is too dark to take a tint. */
+ * its channels sum to less than `darkest`, or it is black. */
 static bool
-chroma_of(const r3d_lit_mesh_t* mesh, int tri, int32_t out[CHANNELS]) {
+chroma_of(const r3d_lit_mesh_t* mesh, int tri, int darkest, int32_t out[CHANNELS]) {
     int32_t s[CHANNELS] = {0, 0, 0};
     for (int i = 0; i < CORNERS; i++) {
         const uint8_t* v = mesh->colors[mesh->triangles[tri][i]];
@@ -50,7 +50,7 @@ chroma_of(const r3d_lit_mesh_t* mesh, int tri, int32_t out[CHANNELS]) {
         }
     }
     const int32_t luma = r3d_texture_luma(s[0], s[1], s[2]);
-    if (s[0] + s[1] + s[2] < CORNERS * R3D_TEXTURE_TINT_DARK || luma == 0) {
+    if (s[0] + s[1] + s[2] < CORNERS * darkest || luma == 0) {
         return false;
     }
     for (int k = 0; k < CHANNELS; k++) {
@@ -82,16 +82,17 @@ nearest(const int32_t (*centre)[CHANNELS], int first, int last, const int32_t ch
 
 typedef void (*visit_fn)(void* context, int tri, int m, const int32_t chroma[CHANNELS]);
 
-/* Calls `visit` with each of `mesh`'s lit triangles on a material that can
- * take tints, its material and its chromaticity. */
+/* Calls `visit` with each of `mesh`'s triangles no darker than `darkest` on a
+ * material that can take tints, its material and its chromaticity; never a
+ * black one, which has none. */
 static void
-for_each_lit(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, visit_fn visit, void* context) {
+for_each(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, int darkest, visit_fn visit, void* context) {
     for (int c = 0; c < mesh->cluster_count; c++) {
         const r3d_lit_cluster_t* cluster = &mesh->clusters[c];
         for (int tri = cluster->triangle_first; tri < cluster->triangle_first + cluster->triangle_count; tri++) {
             const int m = material_of(t, c, tri);
             int32_t chroma[CHANNELS];
-            if (tints_material(t, m) && chroma_of(mesh, tri, chroma)) {
+            if (tints_material(t, m) && chroma_of(mesh, tri, darkest, chroma)) {
                 visit(context, tri, m, chroma);
             }
         }
@@ -113,7 +114,7 @@ sum_nearest(void* context, int tri, int m, const int32_t chroma[CHANNELS]) {
 static void
 assign(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, groups_t* g) {
     memset(g->sum, 0, (size_t)g->first[t->material_count] * sizeof *g->sum);
-    for_each_lit(t, mesh, sum_nearest, g);
+    for_each(t, mesh, R3D_TEXTURE_TINT_DARK, sum_nearest, g);
 }
 
 /* Groups `mesh`'s lit triangles material by material in `g`: seeded with
@@ -133,7 +134,7 @@ seed(void* context, int tri, int m, const int32_t chroma[CHANNELS]) {
 
 static void
 group(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, groups_t* g) {
-    for_each_lit(t, mesh, seed, g);
+    for_each(t, mesh, R3D_TEXTURE_TINT_DARK, seed, g);
     for (int round = 0; round < TINT_ROUNDS; round++) {
         assign(t, mesh, g);
         for (int k = 0; k < g->first[t->material_count]; k++) {
@@ -202,7 +203,7 @@ count(void* context, int tri, int m, const int32_t chroma[CHANNELS]) {
 static int32_t
 count_bright(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, int32_t* bright) {
     memset(bright, 0, (size_t)t->material_count * sizeof *bright);
-    for_each_lit(t, mesh, count, bright);
+    for_each(t, mesh, R3D_TEXTURE_TINT_DARK, count, bright);
     int32_t all = 0;
     for (int m = 0; m < t->material_count; m++) {
         all += bright[m];
@@ -225,7 +226,7 @@ typedef struct {
     uint8_t* row;
 } row_t;
 
-/* Gives triangle `tri` its nearest tint of its material's. */
+/* Gives triangle `tri`, dark or not, its nearest tint of its material's. */
 static void
 pick(void* context, int tri, int m, const int32_t chroma[CHANNELS]) {
     const row_t* r = context;
@@ -275,7 +276,7 @@ make_tints(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, const grou
     first[t->material_count] = (uint16_t)n;
     memset(row, 0, (size_t)mesh->triangle_count);
     row_t r = {first, (const int16_t (*)[CHANNELS])chroma, row};
-    for_each_lit(t, mesh, pick, &r);
+    for_each(t, mesh, 0, pick, &r);
     *out = (r3d_texture_tints_t){.tinted = tinted, .first = first, .row = row};
     return out;
 }

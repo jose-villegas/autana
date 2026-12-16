@@ -3042,20 +3042,28 @@ test_a_material_takes_at_most_its_tints(void) {
     TEST_ASSERT_LESS_OR_EQUAL(R3D_TEXTURE_TINTS, tint_count(&c));
 }
 
-/* A triangle darker than R3D_TEXTURE_TINT_DARK keeps its material; with
- * only dark ones the textures take no tints. */
+/* A triangle darker than R3D_TEXTURE_TINT_DARK adds no hue, its own being
+ * noise, and takes the nearest of the lit ones'; black keeps its material,
+ * and with only dark ones the textures take no tints. */
 static void
-test_a_dark_triangle_keeps_its_material(void) {
-    const uint8_t colours[4][3] = {
-        {TINT_DARK_GREY, TINT_DARK_GREY, TINT_DARK_GREY}, {200, 40, 40}, {TINT_DARK_GREY, 0, 0}, {45, 5, 5}};
+test_a_dark_triangle_takes_the_nearest_lit_hue(void) {
+    enum { RED, BLUE, DARK_RED, DARK_BLUE, DARK_GREEN, BLACK, TRIANGLES };
+
+    const uint8_t colours[TRIANGLES][3] = {[RED] = {200, 40, 40},
+                                           [BLUE] = {40, 60, 200},
+                                           [DARK_RED] = {45, 5, 5},
+                                           [DARK_BLUE] = {0, 0, TINT_DARK_GREY},
+                                           [DARK_GREEN] = {0, TINT_DARK_GREY, 0},
+                                           [BLACK] = {0, 0, 0}};
     tint_case_t c;
-    tint_case(&c, colours, 4);
-    TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, 0));
-    TEST_ASSERT_NOT_EQUAL(0, tint_of(&c, 1));
-    TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, 2));
-    TEST_ASSERT_NOT_EQUAL_MESSAGE(0, tint_of(&c, 3), "a shaded red curtain");
+    tint_case(&c, colours, TRIANGLES);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, tint_count(&c), "a dark triangle added a hue");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(tint_of(&c, RED), tint_of(&c, DARK_RED), "a shaded red curtain");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(tint_of(&c, BLUE), tint_of(&c, DARK_BLUE), "a shaded blue curtain");
+    TEST_ASSERT_NOT_EQUAL(0, tint_of(&c, DARK_GREEN));
+    TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, BLACK));
     tint_case_t dark;
-    tint_case(&dark, colours, 1);
+    tint_case(&dark, &colours[DARK_RED], TRIANGLES - DARK_RED);
     TEST_ASSERT_NULL(dark.tints);
 }
 
@@ -3180,7 +3188,7 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_two_hues_on_a_material_take_a_tint_each);
     RUN_TEST(test_one_hue_takes_one_tint);
     RUN_TEST(test_a_material_takes_at_most_its_tints);
-    RUN_TEST(test_a_dark_triangle_keeps_its_material);
+    RUN_TEST(test_a_dark_triangle_takes_the_nearest_lit_hue);
     RUN_TEST(test_a_mesh_without_vertex_colours_takes_no_tints);
     RUN_TEST(test_a_mesh_without_an_index4_palette_takes_no_scratch);
 }

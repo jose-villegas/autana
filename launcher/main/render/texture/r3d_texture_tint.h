@@ -9,8 +9,8 @@
  * hue keeps one tint. Each group gets a copy of the material, its colormap
  * lit in the group's hue, and each triangle its nearest group: a row the
  * pipeline reads at triangle set-up. The span fill is unchanged. A
- * triangle darker than R3D_TEXTURE_TINT_DARK keeps its material: its hue
- * is noise.
+ * triangle darker than R3D_TEXTURE_TINT_DARK makes no group, its own hue
+ * being noise, but takes the nearest; a black one keeps its material.
  *
  * The tints are a fact of the textures and the vertex colours together, so
  * a mesh holds its own (r3d_lit_mesh_t.tints), made from the colours it
@@ -28,7 +28,7 @@
 /* Here, not in r3d_texture.h: the asset tools read that header's defines,
  * and a bake's key hashes them. */
 #define R3D_TEXTURE_TINTS     16 /* tints a material takes at most */
-#define R3D_TEXTURE_TINT_DARK 30 /* a triangle's mean r + g + b under which it keeps its material */
+#define R3D_TEXTURE_TINT_DARK 60 /* a triangle's mean r + g + b under which it makes no group */
 
 /* A mesh's tints, in one block its owner gives: material m's are tinted[first[m]]
  * up to tinted[first[m + 1]]; row[t] is triangle t's, 0 for its material,

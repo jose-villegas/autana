@@ -41,8 +41,9 @@ red bounce stays red on fabric.
 
 A mesh makes its tints from the colours it draws, so renderers sharing
 textures in other light each draw their own hue. A triangle darker than
-`R3D_TEXTURE_TINT_DARK` keeps its material's own tint, and so does a batch
-whose copies draw in more than one colour set.
+`R3D_TEXTURE_TINT_DARK` makes no group but takes the nearest. A black one
+keeps its material's own tint, and so does a batch whose copies draw in more
+than one colour set.
 
 | | INDEX4 | MASK1 |
 |---|---|---|
