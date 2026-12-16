@@ -95,10 +95,10 @@ static entity_t camera;
 static gait_step_t steps[RUN_GAIT_STEPS_MAX];
 static gait_t gait;
 static uint32_t path_ms;
-/* The finger's orbit about the hero's look point:
- * down to 5 degrees above it, in to half where the drag took the camera,
- * and out as far as Sponza's walls, which the room (the bake's box, set at
- * enter) keeps the near plane twice its depth inside. */
+/* The finger's orbit about the hero's look point: down to 5 degrees above it,
+ * in to half where the drag took the camera, and out as far as Sponza's walls,
+ * which the room (the bake's box, set at enter) keeps the near plane twice its
+ * depth inside. */
 static box3f_t room;
 static lab_path_orbit_t run_orbit = {
     .room = &room, .reach = {.pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE, .zoom_in = 0.5F, .near_clearance = 2.0F}};
