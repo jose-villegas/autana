@@ -155,11 +155,11 @@ Triangles submitted along the fitted scene's camera path, with impostors drawn a
 
 ![The path frame whose pictures differ most, with render.lod.far off and with impostors drawn, their difference, and its changed places enlarged](../../images/render/impostor-path-bistro-sheet.png)
 
-<!-- generated: impostor-path-bistro sha256=5d9e4b1b6f522034206c765bc6ecc540482aca5c99c64ff01dad289976af8ffa -->
+<!-- generated: impostor-path-bistro sha256=200281d8579c75a8ea8bccd9c0b1e1fb733e9ed4ef43c21f4bb2955b78c643e1 -->
 | Bistro: triangles submitted per frame | Mean | p95 | Max |
 |---|---|---|---|
-| Impostors drawn | 21041 | 45948 | 50685 |
-| render.lod.far off | 21049 | 45990 | 50727 |
+| Impostors drawn | 21020 | 45904 | 50607 |
+| render.lod.far off | 21029 | 45946 | 50649 |
 
 Frames with a copy drawn far: 51 of 120; most copies far in one frame: 6.
 
