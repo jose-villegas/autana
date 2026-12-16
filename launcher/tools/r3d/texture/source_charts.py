@@ -10,20 +10,24 @@ from typing import NamedTuple
 
 import numpy as np
 
-from r3d.geometry import TriangleSearch, corner_edges, face_normals, nearest_triangles, triangle_search, weld_map
+from r3d.geometry import (TriangleSearch, barycentric, corner_edges, face_normals, nearest_triangles, triangle_search,
+                          weld_map)
 from r3d.texture import texture_asset
 from r3d.texture.uv_transfer import (CHARTS, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs, drawn_tint,
                                      matched, name_for_mesh, pack_luvs, texel_uvs, texture_name)
 
-# Texels a triangle's drawn UVs may lie from its source's, the median over SAMPLES.
+# Texels a triangle's UVs may lie from its source's, the median over SAMPLES, before a chart moves them by up to JOIN.
+# 1, 2, 4 and 8 were tried: 2 scored best over both scenes' training views with their own texture lists.
 ERROR_LIMIT = 2.0
-# Barycentric points inside a triangle; uneven, so a corner whole sides off shows at most of them.
+# Barycentric points inside a triangle; uneven, so a corner off by whole sides is seen at most of the points.
 SAMPLES = np.array([[0.61, 0.23, 0.16], [0.16, 0.61, 0.23], [0.23, 0.16, 0.61], [0.43, 0.38, 0.19], [0.19, 0.43, 0.38],
                     [0.38, 0.19, 0.43], [0.35, 0.33, 0.32]])
 # A corner_uvs() triangle that draws plain.
 UNMAPPED = -1
 # Stored units (1/16 texel) two pieces' UVs at one vertex may differ by and still share a chart: one texel.
 JOIN = 1 << UV_SHIFT
+# The least sine between two edges of a source triangle that spans an area, in float64.
+SLIVER = 1e-6
 
 
 class SourceLayout(NamedTuple):
@@ -58,32 +62,18 @@ def source_layout(source, size):
     same = (keys[order][1:] == keys[order][:-1]).all(axis=1)
     pairs = owner[order][1:][same], owner[order][:-1][same]
     graph = coo_matrix((np.ones(len(pairs[0]), dtype=bool), pairs), shape=(count, count))
-    corners = np.asarray(source.p, dtype=np.float64)[np.asarray(source.tri_v)]
+    points, tris = np.asarray(source.p, dtype=np.float64), np.asarray(source.tri_v)
+    corners = points[tris]
     _, piece = connected_components(graph, directed=False)
     texels = texel_uvs(source, size)
-    spans = np.isfinite(_gradients(corners, texels)).all(axis=(1, 2))
+    sides = np.linalg.norm(corners[:, 1:] - corners[:, :1], axis=2)
+    spans = 2 * face_normals(points, tris)[1] > SLIVER * sides.prod(axis=1)
     return SourceLayout(triangle_search(corners[spans]), texels[spans], piece[spans], material[spans], size)
-
-
-# The least sine squared between two edges that still span an area, in float64.
-SLIVER = 1e-12
-
-
-def _gradients(corners, uv):
-    """Each triangle's texels per unit along space's axes, (n, 2, 3); NaN for one without area."""
-    edges = np.stack([corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]], axis=1)
-    steps = np.stack([uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]], axis=1)
-    gram = np.einsum("nik,njk->nij", edges, edges)
-    a, b, c = gram[:, 0, 0], gram[:, 0, 1], gram[:, 1, 1]
-    det = a * c - b * b
-    det = np.where(det > SLIVER * a * c, det, np.nan)
-    inverse = np.stack([np.stack([c, -b], axis=1), np.stack([-b, a], axis=1)], axis=1) / det[:, None, None]
-    return np.einsum("nic,nij,njk->nck", steps, inverse, edges)
 
 
 def _plane_uvs(points, corners, uv):
     """Each point's UV on its own triangle's plane, past the triangle's edges too."""
-    return uv[:, 0] + np.einsum("nck,nk->nc", _gradients(corners, uv), points - corners[:, 0])
+    return np.einsum("nk,nkc->nc", barycentric(corners, points), uv)
 
 
 def _texels_off(corners, uv, layout):
@@ -95,7 +85,7 @@ def _texels_off(corners, uv, layout):
     return np.median(np.linalg.norm(off - np.rint(off / layout.size) * layout.size, axis=2), axis=1)
 
 
-def corner_uvs(points, tris, layout, limit=ERROR_LIMIT):
+def corner_uvs(points, tris, layout):
     """The CornerUvs of the triangles `tris` over `points`, in the source's frame."""
     corners = points[tris]
     near = nearest_triangles(corners.mean(axis=1), layout.search)[0]
@@ -119,7 +109,7 @@ def corner_uvs(points, tris, layout, limit=ERROR_LIMIT):
     straight, across = (np.linalg.norm((each - beside).mean(axis=1), axis=1) for each in (uv, moved))
     crossed = (across < straight)[:, None] & (moved != uv).any(axis=2)
     uv = np.where(crossed[:, :, None], beside, uv)
-    return CornerUvs(uv, np.where(_texels_off(corners, uv, layout) <= limit, layout.material[near], UNMAPPED))
+    return CornerUvs(uv, np.where(_texels_off(corners, uv, layout) <= ERROR_LIMIT, layout.material[near], UNMAPPED))
 
 
 class _Chart:
@@ -177,14 +167,14 @@ def cluster_charts(tris, uv, material, area, vertices, side):
     return codes, charts
 
 
-def source_luvs(mesh, layout, material_ids, limit=ERROR_LIMIT):
+def source_luvs(mesh, layout, material_ids):
     """The Luvs of `mesh` (lit_mesh.read_lit_mesh's) over its source's `layout`, in the bake's frame, for source
     materials `material_ids`."""
     if len(material_ids) > MATERIALS_MAX:
         raise ValueError(f"{len(material_ids)} textured materials; LUVS holds {MATERIALS_MAX}")
     points, tris = np.asarray(mesh.pos, dtype=np.float64) / float(mesh.position_scale), np.asarray(mesh.tris)
-    corners = corner_uvs(points, tris, layout, limit)
-    slot = np.full(max(layout.material.max(), *material_ids) + 1, NONE)
+    corners = corner_uvs(points, tris, layout)
+    slot = np.full(max(0, layout.material.max(), *material_ids) + 1, NONE)
     slot[list(material_ids)] = np.arange(len(material_ids))
     material = np.where(corners.material == UNMAPPED, NONE, slot[corners.material])
     uv = np.rint(np.where((material != NONE)[:, None, None], corners.uv, 0.0) * (1 << UV_SHIFT)).astype(np.int64)
