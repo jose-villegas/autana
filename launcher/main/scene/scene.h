@@ -70,6 +70,11 @@ box3f_t scene_bounds(entity_t entity);
  * the camera stays where it was; for an app drawing its own full screen. */
 void scene_set_paused(bool paused);
 
+/* While held no scene's clocks advance, animators and directors alike, and
+ * every frame still draws: a camera can be moved about a frozen picture. An
+ * animator's or a director's own pause is left as it is. */
+void scene_hold_time(bool hold);
+
 /* Borrowed until changed or unloaded; NULL restores flat ambient. Only a loaded root accepts it. */
 void scene_set_probes(entity_t root, const sh_probes_t* probes);
 /* Borrowed until this root is unloaded. */

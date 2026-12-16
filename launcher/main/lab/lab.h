@@ -22,8 +22,10 @@
 
 #include "app/app.h"
 #include "input/input.h"
+#include "input/mapping/orbit_motion_touch.h"
 #include "lab/lab_scene.h"
 #include "lab/lab_view.h"
+#include "math/linear/transformf.h"
 
 /* The longest console word, its NUL included. */
 #define LAB_WORD_MAX 16
@@ -36,7 +38,7 @@ typedef struct {
     void (*scene_leaving)(void);
     /* Before a scene's frame(). */
     void (*frame_begin)(const lab_scene_t* scene);
-    /* After the scene's steer() and update(), menu open or not. */
+    /* After the finger's orbit and the scene's update(), menu open or not. */
     void (*update_end)(uint32_t dt_ms);
     /* The words after the console word that the lab's own commands did not
      * take, before the scene's console; false passes them on. */
@@ -59,10 +61,14 @@ typedef struct {
     uint32_t fps_frames; /* frames in the fps window so far */
     uint32_t fps_window_ms;
     float fps;
-    /* The finger has taken the camera off the path's track, or the path has
-     * ended, and path_orbit holds it: until a double tap returns it. */
-    bool off_track;
+    orbit_motion_touch_t touch;
+    /* A drag has paused the scene, its clocks and its update() with it, until
+     * a double tap. A path's camera then turns on path_orbit and goes back to
+     * `track`, where the pause found it; a fitted orbit is the scene's own,
+     * and path_orbit has no camera. */
+    bool finger_paused;
     lab_orbit_t path_orbit;
+    transformf_t track;
 } lab_state_t;
 
 typedef struct {
@@ -138,12 +144,12 @@ uint32_t lab_path_duration_ms(const lab_t* lab);
 
 /* Places the showing scene's path at `t_ms`, wrapped to its length, and holds
  * it there: through the path's own seek, or else cutting to its clip and
- * pausing it. False when the scene has no path. */
-bool lab_seek_path(const lab_t* lab, uint32_t t_ms);
-/* Lets a held path move again. */
-void lab_play_path(const lab_t* lab);
+ * pausing it. A scene the finger has paused is let go first. False when the
+ * scene has no path. */
+bool lab_seek_path(lab_t* lab, uint32_t t_ms);
+/* Lets a path held by a seek, or a scene paused by the finger, move again. */
+void lab_play_path(lab_t* lab);
 
-/* Whether the showing scene's seek path has an orbit (lab_path_t.orbit)
- * and has played to its end, not held there by a seek. From then on the
- * camera is the orbit's, and a double tap plays the path again from its start. */
+/* Whether the showing scene's path reports a playback (lab_path_t.at_ms) that
+ * has reached its end: a double tap then plays it again from its start. */
 bool lab_path_ended(const lab_t* lab);

@@ -1,10 +1,9 @@
-/* Device suite: the finger on the capybara-in-Sponza demo. Mid-run a drag
- * takes the camera off the track and a double tap puts it back, and the
- * demo still settles at its end. Once its run has ended the held picture
- * settles (render/settle refines its quiet tiles); a drag turns the camera
- * and nothing settles while it moves; let go, the camera comes to rest and
- * the picture settles again; a double tap runs the demo again from its
- * start. */
+/* Device suite: the finger on render_lab's scenes. In every kind of scene a
+ * swipe pauses it on the frame shown and orbits, and a double tap lets it go
+ * on. Once the capybara-in-Sponza run has ended the picture settles
+ * (render/settle refines its quiet tiles); a drag turns the camera and
+ * nothing settles while it moves; let go, the camera comes to rest and the
+ * picture settles again; a double tap runs the demo again from its start. */
 #include "suites.h"
 
 #ifdef DEVICE_BUILD
@@ -13,13 +12,17 @@
 #include "unity.h"
 
 #include "apps/render_lab/capybara_sponza/scene_capybara_sponza.h"
+#include "apps/render_lab/herd/scene_herd.h"
 #include "apps/render_lab/render_lab.h"
+#include "apps/render_lab/scene_baked.h"
 #include "core/tune.h"
+#include "esp_log.h"
 #include "gfx/gfx.h"
-#include "input/mapping/orbit_motion_touch.h"
 #include "lab/test/lab_test.h"
 #include "render/context/render_context.h"
 #include "scene/camera/camera.h"
+#include "scene/director/director.h"
+#include "scene/scene_internal.h"
 #include "scene/transform/transform.h"
 
 #define DRAG_PX      30
@@ -29,6 +32,10 @@
 /* A drag's fling comes to rest well within this (ORBIT_MOTION_COAST_REST). */
 #define REST_MS      6000U
 #define POSE_EPSILON 1.0E-3F
+/* How long a scene plays before the finger lands. */
+#define PLAYED_MS    320U
+
+static const char* const TAG = "demo_end";
 
 static lab_test_t saved;
 
@@ -117,24 +124,88 @@ drag(void) {
     finger_frame(false, false, true, CENTRE_X + (DRAG_FRAMES * DRAG_PX));
 }
 
+typedef struct {
+    vec3f_t eye;
+    uint32_t path_ms;
+    uint32_t clip_ms;
+} moment_t;
+
+/* How far along its clip the scene's animated subject is, time owed to a pose
+ * not yet due included; 0 for a scene that animates none. */
+static uint32_t
+clip_ms(entity_t subject) {
+    scene_row_t row;
+    const scene_t* scene = scene_entity_row(subject, &row);
+    if (scene == NULL || scene->animators[row].layer.current.clip == ANIM_LAYER_CLIP_NONE) {
+        return 0;
+    }
+    return scene->animators[row].layer.current.playhead.t_ms + scene->animators[row].owed_ms;
+}
+
+static __attribute__((noinline)) moment_t
+moment(void) {
+    const lab_path_t path = lab_current(&render_lab)->path();
+    const entity_t director = camera_director(path.entity);
+    return (moment_t){eye(), handle_is_none(director) ? path.at_ms : director_time_ms(director), clip_ms(path.entity)};
+}
+
+/* A swipe stops the scene on the frame shown and turns the camera; it stays
+ * stopped while the fling runs out and through a second swipe, and a double
+ * tap lets it go on from that moment. */
 static void
-test_a_drag_mid_run_leaves_the_track_until_a_double_tap(void) {
-    lab_test_enter(&saved, &render_lab, scene_capybara_sponza.key);
+swipe_pauses_until_a_double_tap(const char* key) {
+    lab_test_enter(&saved, &render_lab, key);
     suite_set_test_cleanup(release_fixture);
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, partial_redraw), 1));
-    idle(LAB_TEST_FRAME_MS);
+    idle(PLAYED_MS);
+    const moment_t shown = moment();
     drag();
-    TEST_ASSERT_TRUE_MESSAGE(render_lab.state.off_track, "the drag took the camera off the track");
-    idle(ORBIT_MOTION_TOUCH_DOUBLE_TAP_MS + LAB_TEST_FRAME_MS);
-    TEST_ASSERT_TRUE_MESSAGE(render_lab.state.off_track, "it orbits on as the run plays");
+    const moment_t paused = moment();
+    idle(REST_MS);
+    const moment_t turned = moment();
+    /* a path or a clip: every scene here has one */
+    const uint32_t landed_ms = shown.path_ms > 0 ? paused.path_ms - shown.path_ms : paused.clip_ms - shown.clip_ms;
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(LAB_TEST_FRAME_MS, landed_ms, "only the frame the finger landed on played");
+    TEST_ASSERT_FALSE_MESSAGE(shown.eye.x == turned.eye.x && shown.eye.z == turned.eye.z, "the swipe turned it");
+    drag();
+    idle(REST_MS);
+    const moment_t again = moment();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(paused.path_ms, again.path_ms, "the path stands still");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(paused.clip_ms, again.clip_ms, "the clip stands still");
+    TEST_ASSERT_FALSE_MESSAGE(turned.eye.x == again.eye.x && turned.eye.z == again.eye.z, "a second swipe turns it on");
+
     tap();
     tap();
-    TEST_ASSERT_FALSE_MESSAGE(render_lab.state.off_track, "a double tap puts it back on the track");
-    TEST_ASSERT_FALSE_MESSAGE(lab_path_ended(&render_lab), "mid-run it does not replay");
-    play_to_the_end();
-    idle(2 * LAB_TEST_FRAME_MS);
-    TEST_ASSERT_TRUE_MESSAGE(lab_path_ended(&render_lab), "the run has ended");
-    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, idle_settling(REST_MS), "the ended demo settles");
+    const moment_t on = moment();
+    const uint32_t went_on_ms = shown.path_ms > 0 ? on.path_ms - again.path_ms : on.clip_ms - again.clip_ms;
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(LAB_TEST_FRAME_MS, went_on_ms, "a double tap goes on from that moment");
+    ESP_LOGI(TAG, "%s: paused at path %lu clip %lu ms, went on to %lu and %lu", key, (unsigned long)again.path_ms,
+             (unsigned long)again.clip_ms, (unsigned long)on.path_ms, (unsigned long)on.clip_ms);
+}
+
+static void
+test_a_swipe_pauses_bistro(void) {
+    swipe_pauses_until_a_double_tap(scene_bistro.key);
+}
+
+static void
+test_a_swipe_pauses_sponza(void) {
+    swipe_pauses_until_a_double_tap(scene_sponza.key);
+}
+
+static void
+test_a_swipe_pauses_the_capybara_run(void) {
+    swipe_pauses_until_a_double_tap(scene_capybara_sponza.key);
+}
+
+static void
+test_a_swipe_pauses_the_capybara(void) {
+    swipe_pauses_until_a_double_tap(scene_capybara.key);
+}
+
+static void
+test_a_swipe_pauses_the_herd(void) {
+    swipe_pauses_until_a_double_tap(scene_herd[0].key);
 }
 
 static void
@@ -170,10 +241,14 @@ test_the_ended_demo_orbits_settles_and_replays(void) {
 
 void
 run_demo_end_device_suite(void) {
-    RUN_TEST(test_a_drag_mid_run_leaves_the_track_until_a_double_tap);
+    RUN_TEST(test_a_swipe_pauses_bistro);
+    RUN_TEST(test_a_swipe_pauses_sponza);
+    RUN_TEST(test_a_swipe_pauses_the_capybara_run);
+    RUN_TEST(test_a_swipe_pauses_the_capybara);
+    RUN_TEST(test_a_swipe_pauses_the_herd);
     RUN_TEST(test_the_ended_demo_orbits_settles_and_replays);
 }
 
 #endif /* DEVICE_BUILD */
 
-SUITE_DEVICE_ONLY(run_demo_end_device_suite, "drives the capybara-in-Sponza scene and partial redraw on the panel");
+SUITE_DEVICE_ONLY(run_demo_end_device_suite, "drives render_lab's scenes and partial redraw on the panel");

@@ -13,6 +13,7 @@ false for a non-camera entity or an invalid value.
 |---|---|---|
 | `scene/scene.h` | `scene_load()`, `_load_from()`, `_load_async()`, `_state()`, `_failure()`, `_cancel()`, `_release()` | loads and releases a scene by its root ([Loading](Scene-Loading.md#loading)) |
 | | `scene_set_paused()` | stops every scene's animation and draw |
+| | `scene_hold_time()` | stops every scene's animation; frames still draw |
 | `scene/entity/entity.h` | `entity_find(within, name_hash(name))` | the first entity below `within` with that name, never a root (`scene_load()` returns it); look it up once, when the scene is READY, and keep it |
 | | `entity_next(within, after)` | walks the subtree below `within` in load order; `ENTITY_NONE` starts and ends it |
 | | `entity_name()`, `entity_parent()`, `entity_is_within()` | its name; its parent (the root for a scene's top entities, `ENTITY_NONE` for a root); whether it is below another |

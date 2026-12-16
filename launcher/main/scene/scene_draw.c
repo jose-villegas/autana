@@ -32,6 +32,7 @@ static active_t active;
 static name_hash64_t drawn_set;
 static box3f_t changed[RENDER_PARTIAL_CHANGES_MAX];
 static bool paused;
+static bool time_held; /* scene_hold_time(): frames draw, clocks stand */
 /* The last scene_compose() composed a picture. */
 static bool composed;
 static bool expanded;
@@ -71,6 +72,11 @@ scene_set_paused(bool pause) {
     render_context_skip(render_context_main()); /* the paused time is not a frame */
     rendered = false;
     stepped = false;
+}
+
+void
+scene_hold_time(bool hold) {
+    time_held = hold;
 }
 
 void
@@ -119,6 +125,7 @@ scene_draw_release(void) {
     drop_drawn();
     render_context_release(render_context_main());
     paused = false;
+    time_held = false;
 }
 
 bool
@@ -533,7 +540,7 @@ render_frame(uint32_t dt_ms, int quarter, int width, int height, bool (*before_d
     for (int i = 0; i < SCENE_ROOTS_MAX; i++) {
         scene_t* scene = scene_ready_at(i);
         if (scene != NULL) {
-            scene_animation_step(scene, dt_ms);
+            scene_animation_step(scene, time_held ? 0 : dt_ms);
         }
     }
     if (before_draw != NULL && !before_draw()) {
@@ -589,6 +596,7 @@ void
 scene_draw_checkpoint_capture(checkpoint_t* saved) {
     CHECKPOINT_CAPTURE(saved, active);
     CHECKPOINT_CAPTURE(saved, paused);
+    CHECKPOINT_CAPTURE(saved, time_held);
     CHECKPOINT_CAPTURE(saved, expanded);
     CHECKPOINT_CAPTURE(saved, stepped);
     CHECKPOINT_CAPTURE(saved, rendered);

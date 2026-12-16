@@ -19,8 +19,8 @@ app_t my_app = {.name = "My Lab", LAB_APP_CALLBACKS(my_lab)};
 |---|---|
 | `lab.h` | `lab_t`: entering, switching and leaving scenes, the app arena from a scene's entry on, the menu and HUD, the `scenes` / `scene <key>` / `pose <ms>` console words |
 | `lab_view.h` | the view tunables every lab has, `<name>.scale`, `.present`, `.layout`, `.orbit_ms` and `.orbit_zoom`, declared once; `LAB_VIEW()` defines and registers one lab's |
-| `lab_scene.h` | `lab_scene_t`, one scene: its hooks (enter, frame, exit, steer, update, status, controls, console, path) and loading helpers |
-| `lab_orbit.h` | a camera circling one subject, turned by one finger, fitted to the subject's sphere or taken over where it stands, following a moving focus within a room |
+| `lab_scene.h` | `lab_scene_t`, one scene: its hooks (enter, frame, exit, update, orbit, status, controls, console, path) and loading helpers |
+| `lab_orbit.h` | a camera circling one point, fitted to a subject's sphere or taken over where it stands, within a room |
 | `lab_clips.h` | a scene's animation clip picker and blend slider, in the menu and the console |
 | `ui/` | the HUD and menu screens |
 | `test/` | device suites' fixtures (`lab_test.h`: enter a lab on a scene, draw presented frames), the perf quarters table, and the lab's own suites |
@@ -34,29 +34,38 @@ A hook is optional; the lab calls each at one point of its loop.
 | `scene_settle` | after a scene's `enter()`, and after each `frame()` it draws |
 | `scene_leaving` | before a scene's `exit()` |
 | `frame_begin` | before a scene's `frame()` |
-| `update_end` | after the scene's `steer()` and `update()`, menu open or not |
+| `update_end` | after the finger's orbit and the scene's `update()`, menu open or not |
 | `console` | for console words the lab's own did not take, before the scene's |
 | `test_render` | in suites only, just before a test frame renders |
 | `settings` | the lab's own menu rows, under the scene's |
 
-## The finger on a path
+## The finger on a scene
 
-A scene whose seek path plays once may give it an orbit
-(`lab_path_t.orbit`): the target it looks at, which the scene moves as the
-path plays, how far an orbit may reach, and an optional room the eye keeps
-within. The lab reads the path's own playback (`at_ms`, `held`); while a
-seek holds the path, the finger leaves it the camera.
+Every scene with an orbit answers one finger alike. A scene gives either the
+orbit it fitted to its subject (`lab_scene_t.orbit`) or what its path's camera
+may turn about (`lab_path_t.orbit`); one with neither leaves the finger nothing.
 
-| Gesture | While it plays | Once it has ended |
+| Gesture | A path's camera | A fitted orbit |
 |---|---|---|
-| drag | takes the camera off the track: it turns about the target and follows it at its distance as the path plays on | turns the camera from where the path left it |
-| tap, then drag the second press | zooms: down brings it closer, and a room's walls stop it | the same |
-| double tap | puts the camera back on the track, at the path's time | plays the path again from its start |
+| drag | pauses the scene on the frame shown and turns the camera about the target | the same, about the fitted subject |
+| tap, then drag the second press | pauses it and zooms: down brings the camera closer | the same |
+| double tap | puts the camera back on the path and the scene goes on from the paused moment; an ended path plays again from its start | springs the camera home, and the scene goes on |
+| single tap | nothing | nothing |
 
-Let go, the orbit coasts to a stop; once the target stands still the
-picture settles. A double tap always returns to the authored camera and never
-springs the orbit home. A path with no `orbit` leaves the finger nothing to
-turn; a director's or a clip's path has none yet.
+A paused scene stays paused through further swipes. Its clocks stand
+(`scene_hold_time()`), its `update()` is not called, and once a fling has coasted
+to a stop the picture settles.
+
+| `lab_path_orbit_t` | Is |
+|---|---|
+| `target` | the subject's point, which the scene moves as the path plays |
+| `ahead` | above 0, in place of a subject: the point that far along the camera's view when the pause came |
+| `reach` | how low the eye goes and how far a zoom reaches |
+| `room` | optional walls the eye keeps within |
+
+The pause leaves an animator's or a director's own pause as it is, so a pose held by
+`pose <ms>` can be looked round and stays held after the double tap. `pose <ms>`
+and `pose play` take a scene the finger has paused.
 
 ## Where it sits
 

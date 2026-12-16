@@ -1,7 +1,7 @@
 /*
  * orbit_motion_touch: one finger on the panel turned into orbit_motion
- * steering. A drag turns whatever orbits with the finger, as if spinning a
- * turntable. A double tap asks for home; tap and then drag the second press
+ * steering. A drag, once it strays further than a tap may, turns whatever
+ * orbits with the finger, as if spinning a turntable. A double tap asks for home; tap and then drag the second press
  * up or down instead, and it zooms: down brings it closer. A touch that
  * lands in the strip along the home-gesture edge belongs to the shell, so
  * it never steers, zooms or taps.

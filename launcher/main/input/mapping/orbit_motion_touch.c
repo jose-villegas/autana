@@ -9,7 +9,8 @@ orbit_motion_touch_init(orbit_motion_touch_t* touch) {
     *touch = (orbit_motion_touch_t){0};
 }
 
-/* The finger's move since last frame, taken the way the picture is held.
+/* The finger's move since last frame, once it has strayed past a tap's slop,
+ * taken the way the picture is held.
  * Turning: right turns the near side of the model right (the eye goes
  * left), down tilts its top toward the eye (the eye goes up). Zooming: down
  * brings the eye closer. */
@@ -19,16 +20,16 @@ steer(orbit_motion_touch_t* touch, const input_t* input, viewport_t viewport, or
     const vec2i_t end = viewport_physical_to_upright(viewport, input->point);
     const int shorter = viewport.width < viewport.height ? viewport.width : viewport.height;
     const float per_px = ORBIT_MOTION_TOUCH_TURN_PER_SHORT_SIDE / (float)shorter;
-    if (touch->zooming) {
+    touch->strayed = touch->strayed || mathi_abs(input->point.x - input->press.x) > ORBIT_MOTION_TOUCH_TAP_SLOP_PX
+                     || mathi_abs(input->point.y - input->press.y) > ORBIT_MOTION_TOUCH_TAP_SLOP_PX;
+    if (touch->strayed && touch->zooming) {
         out->zoom_turn = -(float)(end.y - start.y) * ORBIT_MOTION_TOUCH_ZOOM_PER_SHORT_SIDE / (float)shorter;
-    } else {
+    } else if (touch->strayed) {
         out->yaw_turn = -(float)(end.x - start.x) * per_px;
         out->pitch_turn = (float)(end.y - start.y) * per_px;
     }
     out->held = true;
     touch->last = input->point;
-    touch->strayed = touch->strayed || mathi_abs(input->point.x - input->press.x) > ORBIT_MOTION_TOUCH_TAP_SLOP_PX
-                     || mathi_abs(input->point.y - input->press.y) > ORBIT_MOTION_TOUCH_TAP_SLOP_PX;
 }
 
 /* A lift that was a tap arms a double tap, or completes one; any other lift

@@ -18,13 +18,16 @@
 #include "core/tune.h"
 #include "draw/draw.h"
 #include "image/pixel/rgb565.h"
+#include "math/scalar/units.h"
 #include "render/context/render_context.h"
+#include "render/r3d_lit_mesh.h"
 #include "render_lab.h"
 #include "render_lab_dynres.h"
 #include "render_lab_view.h"
 #include "scene/camera/camera.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
+#include "scene/transform/transform.h"
 #include "ui/render_lab_settings.h"
 #include "ui/ui.h"
 
@@ -33,6 +36,13 @@ static const char* TAG = "scene_baked";
 static const scene_baked_t* shown_family;
 static entity_t loaded;
 static entity_t bake;
+/* A finger's orbit about the point ahead of the camera: down to 15 degrees
+ * below it, in to half and out to one and a half times as far, so an eye at
+ * walking height stays above the ground. */
+static box3f_t room;
+static lab_path_orbit_t path_orbit = {
+    .reach = {
+        .pitch_min = -15.0F * MATH_RADIANS_PER_DEGREE, .zoom_in = 0.5F, .zoom_out = 1.5F, .near_clearance = 2.0F}};
 /* Whether the bake has textures, and whether they are drawn: render_lab.textures as last applied. */
 static bool texturable;
 static bool textured;
@@ -50,7 +60,8 @@ camera_entity(void) {
 
 static lab_path_t
 scene_baked_path(void) {
-    return (lab_path_t){.scene = loaded, .entity = handle_is_none(loaded) ? ENTITY_NONE : camera_entity()};
+    return (lab_path_t){
+        .scene = loaded, .entity = handle_is_none(loaded) ? ENTITY_NONE : camera_entity(), .orbit = &path_orbit};
 }
 
 bool
@@ -103,6 +114,15 @@ scene_baked_find(entity_t root, const scene_baked_t* family, char* failure, size
     return bake;
 }
 
+box3f_t
+scene_baked_room(entity_t bake, entity_t camera) {
+    const transformf_t parent = transform_world(entity_parent(camera));
+    const transformf_t world = transform_world(bake);
+    const transformf_t in_parent = transformf_relative(&parent, &world);
+    const mat4f_t model = transformf_compute_matrix(&in_parent);
+    return r3d_lit_mesh_world_bounds(renderer_mesh(bake), &model);
+}
+
 static void
 scene_baked_enter(const lab_scene_t* self) {
     const scene_baked_t* family = self->data;
@@ -116,6 +136,12 @@ scene_baked_enter(const lab_scene_t* self) {
     bake = scene_baked_find(loaded, family, failure, sizeof failure);
     texturable = !handle_is_none(bake) && renderer_has_textures(bake);
     textured = false;
+    path_orbit.ahead = family->orbit_ahead;
+    path_orbit.room = NULL;
+    if (family->room && !handle_is_none(bake)) {
+        room = scene_baked_room(bake, camera_entity());
+        path_orbit.room = &room;
+    }
     (void)camera_activate(camera_entity());
     (void)camera_set_skip_hidden(camera_entity(), family->skip_hidden);
     apply_settings();
