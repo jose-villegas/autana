@@ -160,7 +160,7 @@ A probe fit's start may use the scene's
 
 Probes move away from walls. A probe still inside geometry is
 dropped<sup>[[119]](../../Citations.md#majercik-2021)</sup>. A training probe that
-sees the backs of one-sided walls over more than `BACK_VIEW` of its sight, or has no
+sees the backs of solid one-sided walls over more than `BACK_VIEW` of its sight, or has no
 ground straight below, draws another position in its cell: it would look at the scene
 from outside, where the fit could move a wall past it. Each probe has
 six 90-degree cube faces, each `face` pixels square. The greedy pick keeps

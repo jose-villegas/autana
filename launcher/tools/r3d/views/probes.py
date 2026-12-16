@@ -120,33 +120,33 @@ def classify(query, normals, points, cell, near):
     return moved, state
 
 
-def back_share(query, normals, one_sided, points):
-    """The share of each point's sight, over VIEW_RAYS, on the backs of `one_sided` triangles."""
+def back_share(query, normals, walls, points):
+    """The share of each point's sight, over VIEW_RAYS, on the backs of `walls` triangles."""
     directions = sphere_directions(VIEW_RAYS)
     share = []
     for point in points:
         hit, _, tri = query.first_hits(np.tile(point, (VIEW_RAYS, 1)), directions)
         away = np.einsum("ij,ij->i", normals[tri[hit]], directions[hit]) > 0
-        share.append(np.count_nonzero(away & one_sided[tri[hit]]) / VIEW_RAYS)
+        share.append(np.count_nonzero(away & walls[tri[hit]]) / VIEW_RAYS)
     return np.array(share)
 
 
-def over_ground(query, normals, one_sided, points):
+def over_ground(query, normals, walls, points):
     """Whether each point has the drawn side of a surface straight below it (world +y up, as camera_basis has it)."""
     down = np.tile((0.0, -1.0, 0.0), (len(points), 1))
     hit, _, tri = query.first_hits(points, down)
     hit = np.array(hit)
-    hit[hit] = ~one_sided[tri[hit]] | (normals[tri[hit]][:, 1] > 0)
+    hit[hit] = ~walls[tri[hit]] | (normals[tri[hit]][:, 1] > 0)
     return hit
 
 
-def place(query, normals, lo, hi, spacing, near, seed, one_sided=None):
+def place(query, normals, lo, hi, spacing, near, seed, walls=None):
     """(one probe per `spacing` cell of the box lo..hi, each one's state): jittered, moved out of geometry and
-    classified. With a one_sided mask, a probe classify keeps is "outside" the scene without ground (over_ground) and
+    classified. With a walls mask, a probe classify keeps is "outside" the scene without ground (over_ground) and
     "behind" a wall past BACK_VIEW; such a probe draws again in its cell, DRAWS positions at most."""
     points, cell = probe_points(lo, hi, spacing, seed)
     moved, state = classify(query, normals, points, cell, near)
-    if one_sided is None:
+    if walls is None:
         return moved, state
 
     def refused(cells):
@@ -154,7 +154,7 @@ def place(query, normals, lo, hi, spacing, near, seed, one_sided=None):
         for reason, passes in (("outside", over_ground),
                                ("behind", lambda *seen: back_share(*seen) <= BACK_VIEW)):
             held = cells[state[cells] == "kept"]
-            state[held[~passes(query, normals, one_sided, moved[held])]] = reason
+            state[held[~passes(query, normals, walls, moved[held])]] = reason
         return cells[np.isin(state[cells], ("outside", "behind"))]
 
     state = state.astype("<U7")
@@ -213,11 +213,11 @@ class ProbeViews(NamedTuple):
     face_lens: float = FACE_LENS
 
 
-def select(positions, tris, region, near, spacing, seed, *, query=None, targets=None, one_sided=None,
+def select(positions, tris, region, near, spacing, seed, *, query=None, targets=None, walls=None,
            select_size=SELECT_SIZE, face_lens=FACE_LENS, held_out_faces=HELD_OUT_FACES):
     """Keep cube faces from probes in the region, or in the source bounds without one.
     The ray query is opaque by default. A targets mask limits which triangles count toward a face's gain.
-    With `one_sided`, the triangles drawn from their front only, training probes stand inside the scene (place).
+    With `walls`, the triangles drawn from their front only, training probes stand inside the scene (place).
     Both roles start with no targets shown and trace at select_size and face_lens.
     """
     positions, tris = np.asarray(positions, dtype=float), np.asarray(tris)
@@ -233,9 +233,9 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
     if targets is not None:
         record["targets"] = int(np.count_nonzero(~unseen))
     kept = {}
-    for role, role_seed, start, limit, walls in (("train", seed, unseen, None, one_sided),
+    for role, role_seed, start, limit, solid in (("train", seed, unseen, None, walls),
                                                  ("held_out", seed + 1, unseen, held_out_faces, None)):
-        moved, state = place(query, normals, lo, hi, spacing, near, role_seed, walls)
+        moved, state = place(query, normals, lo, hi, spacing, near, role_seed, solid)
         poses = cube_poses(moved[state == "kept"])
         picked, gains = greedy_faces(shown(query, len(tris), poses, select_size, select_size, face_lens), start,
                                      limit=limit)

@@ -33,7 +33,7 @@ from r3d.mesh_source import load_source  # noqa: E402
 from r3d.poses import camera_basis, camera_rays  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.reference_render import hit_albedo  # noqa: E402
-from r3d.reference_set import PROBE_SEED, held_out_rows, one_sided, reference_inputs  # noqa: E402
+from r3d.reference_set import PROBE_SEED, held_out_rows, reference_inputs, walls  # noqa: E402
 from r3d.scene_name import scene_id  # noqa: E402
 from r3d.views import probes  # noqa: E402
 
@@ -246,12 +246,12 @@ def placed(moved, state, picked):
             for at, fate, shown in zip(moved, state, faces)]
 
 
-def placed_training(positions, tris, near, seed, views, query, walls=None):
+def placed_training(positions, tris, near, seed, views, query, solid=None):
     """placed for the training probes of `views`, which probes.select made from these arguments (`near` resolved, not
-    None; `walls` its one_sided): the probes are placed again, and each kept face is found among their cube poses."""
+    None; `solid` its walls): the probes are placed again, and each kept face is found among their cube poses."""
     positions, tris = np.asarray(positions, dtype=float), np.asarray(tris)
     moved, state = probes.place(query, face_normals(positions, tris)[0], *views.record["region"],
-                                views.record["spacing"], near, seed, walls)
+                                views.record["spacing"], near, seed, solid)
     index = {pose.tobytes(): i for i, pose in enumerate(probes.cube_poses(moved[state == "kept"]))}
     return placed(moved, state, [index[np.asarray(pose, dtype=float).tobytes()] for pose in views.training])
 
@@ -280,10 +280,10 @@ def probed(scene_path, object_name):
     keep_alpha = job.settings.alpha_keep
     source.intersector = RayQuery(source.p, source.tri_v,
                                   hit_filter=None if keep_alpha is None else AlphaTest(source, keep_alpha))
-    walls = one_sided(source, job.settings)
+    solid = walls(source, job.settings)
     views = probes.select(source.p, source.tri_v, scene.region, camera.near_z, inputs.probes.spacing, PROBE_SEED,
-                          query=source.intersector, one_sided=walls)
-    found = placed_training(source.p, source.tri_v, camera.near_z, PROBE_SEED, views, source.intersector, walls)
+                          query=source.intersector, walls=solid)
+    found = placed_training(source.p, source.tri_v, camera.near_z, PROBE_SEED, views, source.intersector, solid)
     unknown = {probe["fate"] for probe in found} - set(FATES)
     if unknown:
         raise ValueError(f"the probes have fates FATES has no row for: {sorted(unknown)}")

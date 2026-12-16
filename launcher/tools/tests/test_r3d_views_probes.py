@@ -63,6 +63,17 @@ class ProbePlacementTests(unittest.TestCase):
         self.assertEqual(probes.greedy_faces(sets, np.zeros(13, bool), limit=1)[0], [1])
 
 
+    def test_a_wall_is_solid_and_one_sided(self):
+        from r3d.reference_set import walls
+
+        def texture(alpha):
+            return SimpleNamespace(levels=[np.full((2, 2, 4), alpha)])
+
+        source = SimpleNamespace(names=["wall", "leaf", "sheet"], tri_m=np.array([0, 1, 2, 0]),
+                                 textures=[texture(1.0), texture(0.0), None])
+        self.assertEqual(walls(source, SimpleNamespace(double_sided={"sheet"})).tolist(), [True, False, False, True])
+
+
 @needs_llvm
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class ProbeInsideTests(unittest.TestCase):
