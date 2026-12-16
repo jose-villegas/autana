@@ -324,7 +324,7 @@ def link_or_copy(source, target):
         shutil.copyfile(source, target)
 
 
-def render_sets(inputs, sets, store=None, progress=None):
+def render_sets(inputs, sets, store=None, progress=None, *, hidden_cards=None):
     """Renders each (poses file, folder) of `sets` with normals from `inputs` alone (a
     reference_set.ReferenceInputs: its `samples` rays per pixel side, denoised when it says so) from
     `reference_source`. Given a pose `store` (bake/produce.PoseStore), each pose
@@ -356,7 +356,7 @@ def render_sets(inputs, sets, store=None, progress=None):
         if progress is not None:
             progress()
 
-    trace_here(inputs, plans, traced)
+    trace_here(inputs, plans, traced, hidden_cards=hidden_cards)
     if store is None:
         return
     for out, target, folders, _missing, _poses, _size in plans:
@@ -367,13 +367,13 @@ def render_sets(inputs, sets, store=None, progress=None):
                 link_or_copy(folder / f"{POSE_NAME}{suffix}", out / f"{index:04d}{suffix}")
 
 
-def reference_source(job, scene):
+def reference_source(job, scene, *, hidden_cards=None):
     """The source every pose of a reference set is traced from: lit, its accepted card materials hidden from camera
     rays (the fit makes them), on `reference_variant()`."""
-    return lit_source(job, scene, hide_cards=True, variant=reference_variant())
+    return lit_source(job, scene, hide_cards=True, hidden_cards=hidden_cards, variant=reference_variant())
 
 
-def trace_here(inputs, plans, traced):
+def trace_here(inputs, plans, traced, *, hidden_cards=None):
     """The poses of `plans` traced in this process, the source loaded and its bounced light built once for all of
     them only when one is missing; traced(plan, index) as each pose's files are written. The bounced-light tracer,
     which holds the source's textures a second time, is dropped before it returns, for the fit that follows in the
@@ -386,7 +386,7 @@ def trace_here(inputs, plans, traced):
             if not poses:
                 continue
             if source is None:
-                source = reference_source(job, scene)
+                source = reference_source(job, scene, hidden_cards=hidden_cards)
             peak = render_poses(source, job, scene, poses, width, height, lens, inputs.samples, target,
                                 normals=REFERENCE_NORMALS, done=lambda index, plan=plan: traced(plan, index),
                                 denoise=inputs.denoise)

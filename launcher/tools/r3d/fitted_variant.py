@@ -62,12 +62,17 @@ def viewer_args(job, frames, dt_ms, scene):
 
 def prepare(scene_path, scene, job, work, recorder=None):
     """The start and the reference set in one folder, as a sweep and the command line use them."""
-    from r3d.mesh_import import write_baked
+    from r3d.mesh_import import bake_geometry, write_baked
 
     inputs = reference_inputs(job, scene)
     work.mkdir(parents=True, exist_ok=True)
-    start = write_baked(job, scene, work, job.asset_name, recorder=recorder)
-    training = prepare_references(inputs, work)
+    geometry = None
+    if getattr(job.settings, "cards", None) is not None and job.settings.simplify:
+        geometry = bake_geometry(job, scene, recorder, carve=True)
+    start = write_baked(job, scene, work, job.asset_name, geometry=geometry, recorder=recorder)
+    matches = geometry.card_matches if geometry is not None else None
+    del geometry
+    training = prepare_references(inputs, work, hidden_cards=matches)
     log(f"prepared {job.renderer.variant.name}: start of {len(start.tris)} triangles, {training} training poses")
 
 

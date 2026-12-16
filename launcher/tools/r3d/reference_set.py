@@ -118,7 +118,7 @@ def reference_inputs(job, scene):
                            visibility=renderer.visibility if job.settings.cards and job.settings.simplify else None)
 
 
-def prepare_references(inputs, work, store=None, progress=None):
+def prepare_references(inputs, work, store=None, progress=None, *, hidden_cards=None):
     """Write and render the probe faces and return the training view count."""
     from r3d.reference_render import render_sets
 
@@ -126,7 +126,7 @@ def prepare_references(inputs, work, store=None, progress=None):
     count = probe_poses(inputs, work)
     sets = inputs.sets()
     render_sets(inputs, [(work / poses, work / reference) for poses, reference in sets.training + sets.held_out],
-                store=store, progress=progress)
+                store=store, progress=progress, hidden_cards=hidden_cards)
     return count
 
 

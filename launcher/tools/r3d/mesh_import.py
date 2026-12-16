@@ -258,6 +258,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
     allocate.check(drawn, stored, renderer.variant.triangles, getattr(renderer.variant, "ceiling", None))
     geometry.shapes = shapes
+    geometry.card_matches = tuple(shape['rule']['match'] for _, shape, _ in accepted_cards)
     return geometry
 
 
