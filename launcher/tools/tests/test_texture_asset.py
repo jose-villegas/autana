@@ -7,17 +7,18 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from r3d.texture import pattern as patterns
 from r3d.texture import texture_asset as ltex
 from r3d.texture import uv_transfer as luvs
 
 SIZE = 8
 CHANNELS = ltex.TINT_RGB
-# Display values the palette may stray from ONE by after 16-colour quantization of a pattern.
-ONE_TOLERANCE = ltex.ONE * 0.08
+# How far the factors may stray from the mean after 16-colour quantization of a pattern.
+MEAN_TOLERANCE = 0.08
 
 
 def display_to_linear(display):
-    return np.asarray(display, dtype=np.float64) ** ltex.GAMMA
+    return np.asarray(display, dtype=np.float64) ** patterns.GAMMA
 
 
 def flat_source(display, side=16):
@@ -42,9 +43,8 @@ def simple_indexed(side=4, levels=2):
     return ltex.Indexed((10, 20, 30), palette, out)
 
 
-def level_palette_values(indexed, level):
-    palette = np.asarray(indexed.palette, dtype=np.float64)
-    return palette[np.asarray(indexed.levels[level])]
+def level_factors(pattern, level):
+    return patterns.palette_factors(pattern)[np.asarray(pattern.indexed.levels[level])]
 
 
 class LtexTests(unittest.TestCase):
@@ -98,40 +98,68 @@ class LtexTests(unittest.TestCase):
 
 class MaterialTextureTests(unittest.TestCase):
     def test_flat_source_is_one_everywhere(self):
-        indexed = ltex.material_texture(flat_source(0.4), SIZE)
-        for level in range(len(indexed.levels)):
-            values = level_palette_values(indexed, level)
-            self.assertTrue(np.all(np.abs(values - ltex.ONE) <= ONE_TOLERANCE), f"level {level}")
+        pattern = patterns.material_texture(flat_source(0.4), SIZE)
+        for level in range(len(pattern.indexed.levels)):
+            values = level_factors(pattern, level)
+            self.assertTrue(np.all(np.abs(values - 1) <= MEAN_TOLERANCE), f"level {level}")
 
     def test_checker_averages_one(self):
-        indexed = ltex.material_texture(checker_source(0.2, 0.8), SIZE)
-        mean = level_palette_values(indexed, 0).reshape(-1, CHANNELS).mean(axis=0)
-        self.assertTrue(np.all(np.abs(mean - ltex.ONE) <= ONE_TOLERANCE), mean)
+        pattern = patterns.material_texture(checker_source(0.2, 0.8), SIZE)
+        mean = level_factors(pattern, 0).reshape(-1, CHANNELS).mean(axis=0)
+        self.assertTrue(np.all(np.abs(mean - 1) <= MEAN_TOLERANCE), mean)
         # The pattern is not flat: dark and light squares differ.
-        values = level_palette_values(indexed, 0)
-        self.assertGreater(values.max() - values.min(), ltex.ONE * 0.5)
+        values = level_factors(pattern, 0)
+        self.assertGreater(values.max() - values.min(), 0.5)
 
     def test_levels_halve(self):
-        indexed = ltex.material_texture(checker_source(0.2, 0.8), SIZE)
+        pattern = patterns.material_texture(checker_source(0.2, 0.8), SIZE)
         count = SIZE.bit_length() - 1 - ltex.SIZE_LOG2_MIN + 1
-        self.assertEqual(len(indexed.levels), count)
-        for level, rows in enumerate(indexed.levels):
+        self.assertEqual(len(pattern.indexed.levels), count)
+        for level, rows in enumerate(pattern.indexed.levels):
             self.assertEqual(len(rows), SIZE >> level)
             self.assertTrue(all(len(row) == SIZE >> level for row in rows))
 
     def test_default_tint_is_display_mean(self):
         display = np.array([0.2, 0.5, 0.8])
         source = np.full((16, 16, CHANNELS), display_to_linear(display))
-        indexed = ltex.material_texture(source, SIZE)
-        self.assertEqual(indexed.tint, tuple(int(round(c)) for c in display * ltex.BYTE_MAX))
+        pattern = patterns.material_texture(source, SIZE)
+        self.assertEqual(pattern.indexed.tint, tuple(int(round(c)) for c in display * ltex.BYTE_MAX))
 
     def test_explicit_tint_is_rounded(self):
-        indexed = ltex.material_texture(flat_source(0.4), SIZE, tint=(10.4, 20.6, 255.0))
-        self.assertEqual(indexed.tint, (10, 21, 255))
+        pattern = patterns.material_texture(flat_source(0.4), SIZE, tint=(10.4, 20.6, 255.0))
+        self.assertEqual(pattern.indexed.tint, (10, 21, 255))
+
+    def test_a_channel_far_over_its_mean_survives_the_entry(self):
+        # Gold trim on blue cloth: red is 3.3 times its mean on the trim, blue hardly moves.
+        side, trim = 32, np.zeros((32, 32), dtype=bool)
+        trim[:8, :8] = True
+        display = np.where(trim[..., None], (0.66, 0.6, 0.5), (0.168, 0.4, 0.8))
+        mean = display.reshape(-1, CHANNELS).mean(axis=0)
+        self.assertAlmostEqual(0.66 / mean[0], 3.3, delta=0.1)
+        pattern = patterns.material_texture(display_to_linear(display), side)
+        read = patterns.decode_pattern(patterns.pack_pattern(pattern))
+        self.assertEqual(read, pattern)
+        step = np.array(read.reach) / (ltex.BYTE_MAX * patterns.RANGE_ONE)
+        error = np.abs(level_factors(read, 0) - display / mean)
+        self.assertTrue((error <= step).all(), (error.max(axis=(0, 1)), step))
+        self.assertTrue(np.all(np.array(read.reach) - (display / mean).max(axis=(0, 1)) * patterns.RANGE_ONE < 1))
+
+    def test_a_texel_past_the_largest_range_is_cut_to_it(self):
+        display = np.full((32, 32, CHANNELS), 0.01)
+        display[0, 0] = 1.0
+        pattern = patterns.material_texture(display_to_linear(display), 32)
+        self.assertEqual(pattern.reach, (ltex.BYTE_MAX,) * CHANNELS)
+        self.assertAlmostEqual(level_factors(pattern, 0).max(), ltex.BYTE_MAX / patterns.RANGE_ONE, delta=0.1)
+
+    def test_an_entry_without_a_range_is_refused(self):
+        mask = ltex.mask_texture(np.ones((SIZE, SIZE), dtype=bool), 1)
+        for entry in (ltex.pack_ltex(simple_indexed()), ltex.pack_ltex(mask)):
+            with self.assertRaises(ValueError):
+                patterns.decode_pattern(entry)
 
     def test_rejects_bad_size(self):
         with self.assertRaises(ValueError):
-            ltex.material_texture(flat_source(0.4), 6)
+            patterns.material_texture(flat_source(0.4), 6)
 
 
 class LuvsTests(unittest.TestCase):

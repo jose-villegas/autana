@@ -11,6 +11,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from r3d.texture import source_charts, texture_asset as ltex, uv_transfer as luvs  # noqa: E402
+from r3d.texture.pattern import decode_pattern  # noqa: E402
 from test_texture_asset import assert_opener_accepts, fake_scene, three_cluster_scene  # noqa: E402
 
 SIZE = 64
@@ -275,7 +276,7 @@ class SourceEntriesTests(unittest.TestCase):
         rows = source_charts.source_entries(mesh, "m", source, source_charts.source_layout(source, SIZE), ["Brick_*"])
         self.assertEqual([(name, kind) for name, kind, _ in rows],
                          [(luvs.texture_name("m", 0), ltex.TYPE), (luvs.name_for_mesh("m"), luvs.TYPE)])
-        texture = ltex.decode(rows[0][2])
+        texture = decode_pattern(rows[0][2]).indexed
         self.assertEqual((len(texture.levels[0]), texture.tint), (SIZE, (90, 90, 90)))
 
 

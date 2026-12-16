@@ -14,21 +14,37 @@ nearest_step(uint32_t channel, uint32_t steps) {
     return (uint8_t)rgb565_div255((channel * steps) + (UINT8_MAX / 2));
 }
 
+/* Whether a `format` entry's range is as it must be: above zero in each
+ * channel of a pattern, zero in a mask. */
+static bool
+range_valid(const uint8_t* range, unsigned format) {
+    for (unsigned k = 0; k < R3D_TEXTURE_TINT_RGB; k++) {
+        if ((range[k] != 0) != (format == R3D_TEXTURE_INDEX4)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Level l lights colour i as a vertex colour of the tint's hue and
  * luminance l * 255 / (LEVELS - 1) would: the tint, scaled to that
- * luminance, times the pattern, as the nearest colour the screen shows. */
+ * luminance, times the pattern (a palette byte of its channel's range, or a
+ * mask's of R3D_TEXTURE_ONE), as the nearest colour the screen shows. */
 static void
 build_colormap(r3d_texture_t* t, const uint8_t* palette, const uint8_t tint[3]) {
     const int tint_luma = mathi_max(r3d_texture_luma(tint[0], tint[1], tint[2]), 1);
+    const bool ranged = t->format == R3D_TEXTURE_INDEX4;
+    const int64_t one = ranged ? UINT8_MAX * R3D_TEXTURE_RANGE_ONE : R3D_TEXTURE_ONE;
     for (int l = 0; l < R3D_TEXTURE_LIGHT_LEVELS; l++) {
         for (int i = 0; i < r3d_texture_colours(t->format); i++) {
             uint32_t channel[3];
             for (int k = 0; k < 3; k++) {
                 /* tint (0..255) * pattern * l * 255 / (LEVELS - 1) / tint_luma */
-                const int64_t albedo = (int64_t)tint[k] * palette[(i * R3D_TEXTURE_PALETTE_STRIDE) + k];
+                const int64_t pattern =
+                    (int64_t)palette[(i * R3D_TEXTURE_PALETTE_STRIDE) + k] * (ranged ? t->range[k] : 1);
                 const int64_t lit =
-                    (albedo * l * UINT8_MAX) / ((int64_t)R3D_TEXTURE_ONE * (R3D_TEXTURE_LIGHT_LEVELS - 1) * tint_luma);
-                channel[k] = (uint32_t)mathi_min((int)lit, UINT8_MAX);
+                    (tint[k] * pattern * l * UINT8_MAX) / (one * (R3D_TEXTURE_LIGHT_LEVELS - 1) * tint_luma);
+                channel[k] = (uint32_t)(lit < UINT8_MAX ? lit : UINT8_MAX);
             }
             t->colormap[l][i] =
                 rgb565be_pack(nearest_step(channel[0], RGB565_C5_MAX), nearest_step(channel[1], RGB565_G6_MAX),
@@ -57,8 +73,7 @@ r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture) {
     const int smallest = format == R3D_TEXTURE_MASK1 ? R3D_TEXTURE_MASK1_SIZE_LOG2_MIN : R3D_TEXTURE_SIZE_LOG2_MIN;
     if ((format != R3D_TEXTURE_INDEX4 && format != R3D_TEXTURE_MASK1) || size_log2 < smallest
         || size_log2 > R3D_TEXTURE_SIZE_LOG2_MAX || levels < 1 || size_log2 - (levels - 1) < smallest
-        || !asset_entry_zero(*asset, R3D_TEXTURE_AT_TINT + R3D_TEXTURE_TINT_RGB,
-                             R3D_TEXTURE_AT_TINT + R3D_TEXTURE_TINT_BYTES)) {
+        || !range_valid(data + R3D_TEXTURE_AT_RANGE, format)) {
         return ASSET_ERR_FORMAT;
     }
     const uint32_t palette_off = asset_read_u32(data + R3D_TEXTURE_AT_PALETTE_OFF);
@@ -80,6 +95,7 @@ r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture) {
     texture->format = (uint8_t)format;
     texture->size_log2 = (uint8_t)size_log2;
     texture->levels = (uint8_t)levels;
+    memcpy(texture->range, data + R3D_TEXTURE_AT_RANGE, sizeof texture->range);
     texture->palette = data + palette_off;
     build_colormap(texture, texture->palette, data + R3D_TEXTURE_AT_TINT);
     return ASSET_OK;

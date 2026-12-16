@@ -25,6 +25,7 @@
  * not hang on the image. */
 #define SPAN_TEXTURE_SIZE_LOG2       5
 #define SPAN_TEXTURE_TINT            128
+#define SPAN_TEXTURE_RANGE           (2 * R3D_TEXTURE_RANGE_ONE) /* INDEX4: the mean at R3D_TEXTURE_ONE too */
 #define SPAN_TEXTURE_LEVELS          1
 /* A `format` entry's palette and whole bytes. */
 #define SPAN_TEXTURE_PALETTE(format) ((uint32_t)r3d_texture_colours(format) * R3D_TEXTURE_PALETTE_STRIDE)
@@ -60,6 +61,9 @@ write_texture(uint8_t* ltex, uint8_t format) {
     ltex[R3D_TEXTURE_AT_SIZE_LOG2] = SPAN_TEXTURE_SIZE_LOG2;
     ltex[R3D_TEXTURE_AT_LEVELS] = SPAN_TEXTURE_LEVELS;
     memset(ltex + R3D_TEXTURE_AT_TINT, SPAN_TEXTURE_TINT, R3D_TEXTURE_TINT_RGB);
+    if (format == R3D_TEXTURE_INDEX4) {
+        memset(ltex + R3D_TEXTURE_AT_RANGE, SPAN_TEXTURE_RANGE, R3D_TEXTURE_TINT_RGB);
+    }
     ltex[R3D_TEXTURE_AT_PALETTE_OFF] = R3D_TEXTURE_HEADER_SIZE;
     ltex[R3D_TEXTURE_AT_TEXELS_OFF] = (uint8_t)(R3D_TEXTURE_HEADER_SIZE + palette);
     for (int i = 0; i < r3d_texture_colours(format); i++) {

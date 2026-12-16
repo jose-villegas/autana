@@ -38,7 +38,9 @@
 #define RANDOM_SEED  4111U
 #define RANDOM_TRIS  300
 #define WHITE_INDEX  15
-#define MEAN_INDEX   8 /* i * 16 == R3D_TEXTURE_ONE */
+#define MEAN_INDEX   8 /* i * 16 == TEX_MEAN */
+#define TEX_RANGE    (2 * R3D_TEXTURE_RANGE_ONE)
+#define TEX_MEAN     ((UINT8_MAX + 1) * R3D_TEXTURE_RANGE_ONE / TEX_RANGE) /* the palette byte of the mean */
 #define TINT_GREY    128
 #define NEAR_DEPTH   0.5F
 #define DEPTH_SPREAD 64
@@ -79,10 +81,11 @@ write_ltex(uint8_t* b) {
     b[R3D_TEXTURE_AT_TINT] = TINT_GREY;
     b[R3D_TEXTURE_AT_TINT + 1] = TINT_GREY;
     b[R3D_TEXTURE_AT_TINT + 2] = TINT_GREY;
+    memset(b + R3D_TEXTURE_AT_RANGE, TEX_RANGE, R3D_TEXTURE_TINT_RGB);
     bytes_write_u32(b + R3D_TEXTURE_AT_PALETTE_OFF, PALETTE_OFF);
     bytes_write_u32(b + R3D_TEXTURE_AT_TEXELS_OFF, TEXELS_OFF);
     for (int i = 0; i < R3D_TEXTURE_COLOURS; i++) {
-        const uint8_t level = i == WHITE_INDEX ? R3D_TEXTURE_ONE : (uint8_t)(i * 16);
+        const uint8_t level = i == WHITE_INDEX ? TEX_MEAN : (uint8_t)(i * 16);
         memset(b + PALETTE_OFF + (i * R3D_TEXTURE_PALETTE_STRIDE), level, 3);
     }
     uint8_t* at = b + TEXELS_OFF;
@@ -234,7 +237,7 @@ test_affine_samples_the_texel_under_each_centre(void) {
     draw_corner(0, grey, uv);
     for (int x = 0; x < SIDE / 2; x++) {
         const int index = x & (TEX_SIDE - 1);
-        const int expected = index == WHITE_INDEX ? 255 : mathi_min((index * 16 * 255) / R3D_TEXTURE_ONE, 255);
+        const int expected = index == WHITE_INDEX ? 255 : mathi_min((index * 16 * 255) / TEX_MEAN, 255);
         const uint16_t native = rgb565_swap(buffers[x]);
         TEST_ASSERT_INT_WITHIN(1, expected >> 3, (int)rgb565_r5(native));
         TEST_ASSERT_INT_WITHIN(1, expected >> 2, (int)rgb565_g6(native));
@@ -248,7 +251,7 @@ test_minified_triangle_takes_the_matching_level(void) {
     const vec2f_t uv[3] = {{0, 0}, {4 * SIDE, 0}, {0, 4 * SIDE}};
     clear();
     draw_corner(0, UINT8_MAX, uv);
-    const int expected = (2 * 16 * 255) / R3D_TEXTURE_ONE;
+    const int expected = (2 * 16 * 255) / TEX_MEAN;
     TEST_ASSERT_INT_WITHIN(1, expected >> 2, (int)rgb565_g6(rgb565_swap(buffers[(4 * SIDE) + 4])));
 }
 
@@ -471,10 +474,10 @@ static void
 test_texel_at_the_mean_draws_the_vertex_colour(void) {
     fixture();
     const float grey = 100.0F;
-    /* Texel (7, 1) holds MEAN_INDEX, whose colour is R3D_TEXTURE_ONE. */
+    /* Texel (7, 1) holds MEAN_INDEX, whose colour is the mean. */
     const vec2f_t uv[3] = {{7.5F, 1.5F}, {7.5F, 1.5F}, {7.5F, 1.5F}};
     clear();
-    _Static_assert(MEAN_INDEX * 16 == R3D_TEXTURE_ONE, "MEAN_INDEX's colour is the mean");
+    _Static_assert(MEAN_INDEX * 16 == TEX_MEAN, "MEAN_INDEX's colour is the mean");
     draw_corner(0, grey, uv);
     const int tile = BAYER4_SIDE * BAYER4_SIDE;
     const int expected = ((int)grey * (int)RGB565_G6_MAX / UINT8_MAX) * tile;
@@ -498,6 +501,38 @@ test_entry_rejects_bad_headers(void) {
     TEST_ASSERT_NULL(t->texels[0]);
     ltex[R3D_TEXTURE_AT_VERSION] = 2;
     TEST_ASSERT_EQUAL(ASSET_ERR_VERSION, r3d_texture_from_asset(&view, t));
+}
+
+/* A channel may reach its own range, not twice the mean: gold thread on blue
+ * cloth. Red's brightest texel is 53/16 of the mean, green's the mean. */
+static void
+test_a_texel_shows_its_channels_own_range(void) {
+    fixture();
+    const uint8_t range[3] = {53, R3D_TEXTURE_RANGE_ONE, 8};
+    const asset_view_t view = {ltex, TEX_BYTES};
+    memcpy(ltex + R3D_TEXTURE_AT_RANGE, range, sizeof range);
+    memset(ltex + PALETTE_OFF + (WHITE_INDEX * R3D_TEXTURE_PALETTE_STRIDE), UINT8_MAX, R3D_TEXTURE_TINT_RGB);
+    TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, texture));
+    const int level = 8;
+    const int light = level * UINT8_MAX / (R3D_TEXTURE_LIGHT_LEVELS - 1);
+    const uint16_t native = rgb565_swap(texture->colormap[level][WHITE_INDEX]);
+    TEST_ASSERT_INT_WITHIN(1, light * range[0] / R3D_TEXTURE_RANGE_ONE * (int)RGB565_C5_MAX / UINT8_MAX,
+                           (int)rgb565_r5(native));
+    TEST_ASSERT_INT_WITHIN(1, light * (int)RGB565_G6_MAX / UINT8_MAX, (int)rgb565_g6(native));
+    TEST_ASSERT_INT_WITHIN(1, light / 2 * (int)RGB565_C5_MAX / UINT8_MAX, (int)rgb565_b5(native));
+}
+
+/* A colour texture without a range, as written before there was one, is not
+ * drawn black. */
+static void
+test_a_colour_texture_without_a_range_is_refused(void) {
+    fixture();
+    const asset_view_t view = {ltex, TEX_BYTES};
+    for (int k = 0; k < (int)R3D_TEXTURE_TINT_RGB; k++) {
+        write_ltex(ltex);
+        ltex[R3D_TEXTURE_AT_RANGE + k] = 0;
+        TEST_ASSERT_EQUAL(ASSET_ERR_FORMAT, r3d_texture_from_asset(&view, texture));
+    }
 }
 
 #define MASK_LOG2          4
@@ -2908,7 +2943,11 @@ tint_case_open(tint_case_t* c, const uint8_t (*colours)[3], int count) {
                                .triangle_count = count,
                                .cluster_count = 1};
     r3d_texture_t* material = suite_test_calloc(1, sizeof *material);
-    *material = (r3d_texture_t){.format = R3D_TEXTURE_INDEX4, .size_log2 = 1, .levels = 1, .palette = palette};
+    *material = (r3d_texture_t){.format = R3D_TEXTURE_INDEX4,
+                                .size_log2 = 1,
+                                .levels = 1,
+                                .range = {TEX_RANGE, TEX_RANGE, TEX_RANGE},
+                                .palette = palette};
     c->texturing = suite_test_calloc(1, sizeof *c->texturing);
     *c->texturing = (r3d_mesh_texturing_t){.cluster_material = (const uint8_t (*)[R3D_TEXTURE_CHARTS])charts,
                                            .triangle_code = codes,
@@ -3062,6 +3101,8 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_moved_texels_draw_without_the_entry);
     RUN_TEST(test_texel_at_the_mean_draws_the_vertex_colour);
     RUN_TEST(test_entry_rejects_bad_headers);
+    RUN_TEST(test_a_texel_shows_its_channels_own_range);
+    RUN_TEST(test_a_colour_texture_without_a_range_is_refused);
     RUN_TEST(test_mask1_entry_opens_with_its_format_levels_and_texels);
     RUN_TEST(test_mask1_level_0_side_below_4_is_refused);
     RUN_TEST(test_mask1_last_level_below_4_is_refused);

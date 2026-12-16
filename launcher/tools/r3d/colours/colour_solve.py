@@ -1,9 +1,9 @@
 """Least squares for a drawn scene's stored colours, its geometry and textures fixed (Kavan et al. 2011).
 
-A pixel shows one triangle: its three colour rows blended by the pixel's barycentrics, times the texel over ONE where
-it draws textured: the textured span's own sum but for its 32 light levels and shared hues (render/texture/). Those are
-display values, so a training pixel is one linear equation in three rows per channel. Every pixel of a triangle shares its rows, so a view only adds to that triangle's
-sums and no equation is kept."""
+A pixel shows one triangle: its three colour rows blended by the pixel's barycentrics, times the texel where it draws
+textured: the textured span's own sum but for its 32 light levels and shared hues (render/texture/). Those are display
+values, so a training pixel is one linear equation in three rows per channel. Every pixel of a triangle shares its
+rows, so a view only adds to that triangle's sums and no equation is kept."""
 from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
@@ -14,7 +14,8 @@ from r3d.objects.instances import place
 from r3d.poses import camera_rays
 from r3d.ray_query import RayQuery
 from r3d.reference_set import BOARD_SCALE
-from r3d.texture import texture_asset, uv_transfer
+from r3d.texture import uv_transfer
+from r3d.texture.pattern import decode_pattern, palette_factors
 
 # Rounds of reweighting by 1 / (error + ERROR_FLOOR): the sum of errors, not of squares, so a pixel the reference
 # shows another surface in (an outline the mesh does not keep) does not pull its triangle's colours.
@@ -44,7 +45,7 @@ class Pixels(NamedTuple):
     """The pixels of every view that show a counted triangle of one cut."""
     corner: np.ndarray     # triangle, plus the triangle count when seen from behind
     bary: np.ndarray       # (pixels, 2) float32, the first two corners'
-    pattern: np.ndarray    # (pixels, 3) uint8, ONE where plain
+    pattern: np.ndarray    # (pixels, 3) float32 factors of the colours, 1 where plain
     shown: np.ndarray      # (pixels, 3) uint8, the reference
     facing: np.ndarray     # (pixels,) float32 cosine between the triangle and the reference's surface, 0 at its sky
 
@@ -72,10 +73,10 @@ def scene_cuts(stored, texture_entries):
 
 
 def _levels(entry):
-    """Each level's texels as (side, side, 3) uint8 factors over ONE."""
-    indexed = texture_asset.decode(entry)
-    palette = np.asarray(indexed.palette, dtype=np.uint8)
-    return [palette[np.asarray(level)] for level in indexed.levels]
+    """Each level's texels as (side, side, 3) float32 factors of the pattern's mean."""
+    pattern = decode_pattern(entry)
+    palette = palette_factors(pattern).astype(np.float32)
+    return [palette[np.asarray(level)] for level in pattern.indexed.levels]
 
 
 def _cut(stored, drawn, number):
@@ -129,7 +130,7 @@ def cut_pixels(cut, textures, views):
             tri, ray, front = tri[counts], ray[counts], front[counts]
             bary = _barycentrics(cut, tri, origin[ray], direction[ray])
             facing = np.einsum("ij,ij->i", cut.normal[tri], normal.reshape(-1, 3)[ray]) * np.where(front, 1, -1)
-            pattern = np.full((len(tri), 3), texture_asset.ONE, dtype=np.uint8)
+            pattern = np.ones((len(tri), 3), dtype=np.float32)
             on = np.flatnonzero(cut.texture[tri] >= 0)
             if len(on):
                 steps = [_neighbour(width, height, lens, pose, ray[on], axis) for axis in (0, 1)]
@@ -161,7 +162,7 @@ def _texels(cut, textures, tri, bary, origin, steps):
     moved = [np.einsum("ij,ijk->ik", _barycentrics(cut, tri, origin, direction), cut.uv[tri]) - uv for direction in steps]
     longest = np.maximum(*((step ** 2).sum(axis=1) for step in moved)) / BOARD_SCALE ** 2
     wanted = np.floor(0.5 * np.log2(np.maximum(longest, 1.0))).astype(np.int64)
-    out = np.empty((len(tri), 3), dtype=np.uint8)
+    out = np.empty((len(tri), 3), dtype=np.float32)
     for index in np.unique(cut.texture[tri]):
         levels = textures[index]
         own = cut.texture[tri] == index
@@ -204,7 +205,7 @@ def _weights(seen, part):
 
 
 def _factor(seen, part):
-    return seen.pattern[part] / float(texture_asset.ONE)
+    return seen.pattern[part].astype(np.float64)
 
 
 def _triangle_sums(cut, seen, colours):

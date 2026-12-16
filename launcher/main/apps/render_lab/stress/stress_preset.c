@@ -628,6 +628,7 @@ stress_cut_px(const stress_params_t* p, int short_px) {
 #define STRESS_MORTAR           0
 #define STRESS_BRICK_COLOURS    (R3D_TEXTURE_COLOURS - 1)
 #define STRESS_BRICK_TINT       128
+#define STRESS_BRICK_RANGE      (2 * R3D_TEXTURE_RANGE_ONE)
 #define STRESS_MORTAR_LEVEL     176
 #define STRESS_BRICK_LOW        72
 #define STRESS_BRICK_STEP       8
@@ -764,6 +765,7 @@ stress_texture_write(stress_surface_t surface, uint8_t* ltex) {
     if (surface == STRESS_SURFACE_MASKED) {
         write_mask(palette, palette + palette_bytes(e));
     } else {
+        memset(ltex + R3D_TEXTURE_AT_RANGE, STRESS_BRICK_RANGE, R3D_TEXTURE_TINT_RGB);
         write_brick(palette, palette + palette_bytes(e));
     }
 }

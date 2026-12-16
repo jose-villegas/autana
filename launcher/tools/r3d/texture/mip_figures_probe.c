@@ -58,13 +58,14 @@ solid_levels_ltex(size_t* bytes) {
     b[R3D_TEXTURE_AT_SIZE_LOG2] = SIZE_LOG2;
     b[R3D_TEXTURE_AT_LEVELS] = LEVELS;
     memset(b + R3D_TEXTURE_AT_TINT, UINT8_MAX, R3D_TEXTURE_TINT_RGB);
+    memset(b + R3D_TEXTURE_AT_RANGE, R3D_TEXTURE_RANGE_ONE, R3D_TEXTURE_TINT_RGB);
     bytes_write_u32(b + R3D_TEXTURE_AT_PALETTE_OFF, (uint32_t)palette_off);
     bytes_write_u32(b + R3D_TEXTURE_AT_TEXELS_OFF, (uint32_t)texels_off);
     for (int i = 0; i < R3D_TEXTURE_COLOURS; i++) {
         uint8_t* rgb = b + palette_off + ((size_t)i * R3D_TEXTURE_PALETTE_STRIDE);
-        rgb[0] = (uint8_t)(R3D_TEXTURE_ONE - (i * 7));
-        rgb[1] = (uint8_t)(R3D_TEXTURE_ONE / 2 + (i * 5));
-        rgb[2] = (uint8_t)(i * 8);
+        rgb[0] = (uint8_t)(UINT8_MAX - (i * 14));
+        rgb[1] = (uint8_t)((UINT8_MAX / 2) + (i * 8));
+        rgb[2] = (uint8_t)(i * 16);
     }
     uint8_t* at = b + texels_off;
     for (int l = 0; l < LEVELS; l++) {

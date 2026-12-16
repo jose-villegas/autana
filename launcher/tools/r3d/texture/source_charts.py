@@ -13,6 +13,7 @@ import numpy as np
 from r3d.geometry import (TriangleSearch, barycentric, corner_edges, face_normals, nearest_triangles, triangle_search,
                           weld_map)
 from r3d.texture import texture_asset
+from r3d.texture.pattern import material_texture, pack_pattern
 from r3d.texture.uv_transfer import (CHARTS, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs, drawn_tint,
                                      matched, name_for_mesh, pack_luvs, texel_uvs, texture_name)
 
@@ -209,7 +210,6 @@ def source_entries(mesh, mesh_id, source, layout, patterns):
     chosen = [textured[k] for k in matched(names, patterns)]
     luvs = source_luvs(mesh, layout, chosen)
     rows = [(texture_name(mesh_id, k), texture_asset.TYPE,
-             texture_asset.pack_ltex(texture_asset.material_texture(source.textures[i].levels[0], layout.size,
-                                                                    drawn_tint(mesh, luvs, k))))
+             pack_pattern(material_texture(source.textures[i].levels[0], layout.size, drawn_tint(mesh, luvs, k))))
             for k, i in enumerate(chosen)]
     return rows + [(name_for_mesh(mesh_id), TYPE, pack_luvs(luvs))]

@@ -3,7 +3,7 @@
 
     mip_figures.py --cc CC --out DIR --textures TOML --source PNG --title TEXT
 
-Top: the source texture's mip chain as the LTEX baker makes it (texture_asset.py), level 0 at the size the
+Top: the source texture's mip chain as the LTEX baker makes it (pattern.py), level 0 at the size the
 textures file's first renderer gives it, each level at its true size beside the last. Below: a receding floor drawn
 by the span fill (mip_figures_probe.c) with a texture whose every level is one solid colour, so each pixel shows the
 level its triangle picked; beside it, the pixels whose triangle picked a finer level than their own step reads, the
@@ -24,6 +24,7 @@ from docs.plot_style import FAINT, LABEL_SIZE, MUTED, SLOTS, save, subplots  # n
 from matplotlib.patches import Patch  # noqa: E402
 from obj import Texture  # noqa: E402
 from texture import texture_asset  # noqa: E402
+from r3d.texture.pattern import decode_pattern, material_texture, pack_pattern, palette_factors  # noqa: E402
 
 ROOT = TOOLS.parents[1]
 PROBE = pathlib.Path(__file__).with_name("mip_figures_probe.c")
@@ -43,10 +44,11 @@ CROWDED = 4  # a level this many times narrower than level 0 has its label stagg
 ALIASED = SLOTS[7]
 
 
-def chain_image(indexed):
-    """Every level of `indexed` as display RGB, side by side and bottom-aligned, on a transparent strip."""
+def chain_image(pattern):
+    """Every level of `pattern` as display RGB, side by side and bottom-aligned, on a transparent strip."""
+    indexed = pattern.indexed
     tint = np.array(indexed.tint, dtype=np.float64) / texture_asset.BYTE_MAX
-    palette = np.array(indexed.palette, dtype=np.float64) / texture_asset.ONE * tint
+    palette = palette_factors(pattern) * tint
     sides = [len(level) for level in indexed.levels]
     width = sum(sides) + CHAIN_GAP * (len(sides) - 1)
     strip = np.zeros((sides[0], width, 4))
@@ -70,8 +72,7 @@ def level_image(levels, count):
 def baked_texture(textures, source):
     """`source` as the bake packs it at the size `textures` gives: an LTEX entry, decoded back."""
     size = tomllib.loads(textures.read_text(encoding="utf-8"))["renderers"][0]["size"]
-    indexed = texture_asset.material_texture(Texture(source).levels[0], size)
-    return texture_asset.decode(texture_asset.pack_ltex(indexed))
+    return decode_pattern(pack_pattern(material_texture(Texture(source).levels[0], size)))
 
 
 def mip_figure(data, args):

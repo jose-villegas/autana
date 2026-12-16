@@ -24,6 +24,7 @@ from r3d.poses import camera_rays  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.reference_set import fit_sets, poses_text  # noqa: E402
 from r3d.texture import texture_asset as ltex, uv_transfer as luvs  # noqa: E402
+from r3d.texture.pattern import RANGE_ONE, Pattern, pack_pattern  # noqa: E402
 from r3d_env import needs_llvm  # noqa: E402
 
 REST, COPY = "rest", "panel"
@@ -37,6 +38,7 @@ SIZE, LENS, EYE_Z = 96, 0.8, 5.0
 EYES = ((0.0, 0.0), (0.3, -0.2), (-0.25, 0.35))
 TEXTURE_SIDE = 16
 PALETTE = ((176, 160, 144), (80, 96, 112))
+REACH = (34, 32, 48)
 FITTED = 128
 CURVE_SHOWN = (255.0, 230.0, 0.0)
 CURVE = Curve(np.array([[-HALF, 2.0, 1.0], [HALF, 2.0, 1.0]]), np.full(2, 0.15), np.tile([1.0, 0.8, 0.0], (2, 1)))
@@ -64,7 +66,7 @@ def rest_colour(x, y):
 def texel_factor(x, y):
     """The checker's factor at a point of the rest."""
     cell = np.floor((np.stack([x, y]) + HALF) / (2 * HALF) * TEXTURE_SIDE).astype(int)
-    return np.array(PALETTE)[cell.sum(axis=0) % 2] / ltex.ONE
+    return np.array(PALETTE)[cell.sum(axis=0) % 2] * REACH / (ltex.BYTE_MAX * RANGE_ONE)
 
 
 def picture(eye, textured):
@@ -112,9 +114,9 @@ def checker_pack(bundle):
     texels = (mesh.pos[:, :2] / mesh.position_scale + HALF) / (2 * HALF) * TEXTURE_SIDE
     uvs = luvs.card_luvs(mesh, np.rint(texels * (1 << luvs.UV_SHIFT)), np.zeros(len(mesh.clusters), dtype=int))
     rows = (np.add.outer(np.arange(TEXTURE_SIDE), np.arange(TEXTURE_SIDE)) % 2).tolist()
-    indexed = ltex.Indexed((ltex.ONE,) * 3, [*PALETTE, *[PALETTE[0]] * (ltex.COLOURS - len(PALETTE))], [rows])
+    indexed = ltex.Indexed((FITTED,) * 3, [*PALETTE, *[PALETTE[0]] * (ltex.COLOURS - len(PALETTE))], [rows])
     return build_pack([(luvs.name_for_mesh(REST), luvs.TYPE, luvs.pack_luvs(uvs)),
-                       (luvs.texture_name(REST, 0), ltex.TYPE, ltex.pack_ltex(indexed))])
+                       (luvs.texture_name(REST, 0), ltex.TYPE, pack_pattern(Pattern(indexed, REACH)))])
 
 
 def write_references(folder, textured):
@@ -238,7 +240,7 @@ class StoredColoursTests(unittest.TestCase):
                                np.ones(1, dtype=bool))
         rgb = np.array([[10.0] * 3, [20.0] * 3, [30.0] * 3, [40.0] * 3])
         pixels = colour_solve.Pixels(np.zeros(3, dtype=np.int32), np.eye(3, 2, dtype=np.float32),
-                                     np.full((3, 3), ltex.ONE, np.uint8), np.full((3, 3), 90, np.uint8),
+                                     np.ones((3, 3), dtype=np.float32), np.full((3, 3), 90, np.uint8),
                                      np.ones(3, dtype=np.float32))
         out = colour_solve.solve(rgb, [cut], [pixels])
         np.testing.assert_allclose(out[3], 40.0)

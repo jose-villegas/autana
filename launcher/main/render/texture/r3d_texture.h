@@ -21,6 +21,7 @@
 #include "math/linear/vec2f.h"
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_span.h"
+#include "render/texture/r3d_texture_range.h"
 
 #define R3D_TEXTURE_ASSET               ASSET_TYPE('L', 'T', 'E', 'X')
 #define R3D_TEXTURE_VERSION             1U
@@ -31,15 +32,15 @@
 #define R3D_TEXTURE_AT_FORMAT           2U
 #define R3D_TEXTURE_AT_SIZE_LOG2        4U
 #define R3D_TEXTURE_AT_LEVELS           5U
-#define R3D_TEXTURE_AT_TINT             6U /* r, g, b: the hue the colormap lights the pattern with; then 3 zero bytes */
+#define R3D_TEXTURE_AT_TINT             6U /* r, g, b: the hue the colormap lights the pattern with; then the range */
 #define R3D_TEXTURE_TINT_RGB            3U /* the tint's r, g, b */
-#define R3D_TEXTURE_TINT_BYTES          6U /* the tint and its zero padding */
+#define R3D_TEXTURE_TINT_BYTES          6U /* the tint and the range */
 #define R3D_TEXTURE_AT_PALETTE_OFF      12U
 #define R3D_TEXTURE_AT_TEXELS_OFF       16U
 #define R3D_TEXTURE_COLOURS             16  /* INDEX4's palette, and every texture's colormap row */
 #define R3D_TEXTURE_MASK1_COLOURS       2   /* colour 0 is never drawn, colour 1 every kept texel */
 #define R3D_TEXTURE_PALETTE_STRIDE      4   /* r, g, b, 0 */
-#define R3D_TEXTURE_ONE                 128 /* a palette channel of 1.0: the pattern may brighten its mean up to twice */
+#define R3D_TEXTURE_ONE                 128 /* a MASK1 palette channel of 1.0, the vertex light */
 #define R3D_TEXTURE_SIZE_LOG2_MIN       1   /* INDEX4's smallest level's side, 2: one byte holds a row */
 #define R3D_TEXTURE_MASK1_SIZE_LOG2_MIN 2   /* MASK1's smallest level's side, 4: a level is whole bytes */
 #define R3D_TEXTURE_MASK1_MIP_KEPT      2   /* a MASK1 mip texel is kept when this many of the 2x2 above are */
@@ -62,6 +63,7 @@ typedef struct {
     uint8_t format;                                /* R3D_TEXTURE_INDEX4 or R3D_TEXTURE_MASK1 */
     uint8_t size_log2;                             /* level 0's side */
     uint8_t levels;                                /* level 0 and its mips, each half the last */
+    uint8_t range[R3D_TEXTURE_TINT_RGB];           /* INDEX4's R3D_TEXTURE_AT_RANGE */
     const uint8_t* palette;                        /* the asset's, while it stays open; NULL when not known */
     /* Panel RGB565 of each colour's albedo at each light level: a span
      * reads one a pixel. A streamer may point `texels` elsewhere: the span
