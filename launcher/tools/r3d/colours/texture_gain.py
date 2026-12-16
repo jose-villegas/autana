@@ -13,7 +13,7 @@ from render.colour_maths import lab
 
 # Pixels both pictures blur by before they compare. Unblurred, a pattern a texel off its place counts against a texture
 # that looks right. At 1, 3 and 6, the materials that gained were those that gain in the board renderer's pictures
-# over 79, 80 and 63% of Bistro's textured pixels and 99.6, 99.9 and 98.9% of Sponza's.
+# over 79, 80 and 64% of Bistro's textured pixels and 99.9, 99.9 and 98.9% of Sponza's.
 BLUR = 3.0
 BYTE_MAX = 255.0
 
