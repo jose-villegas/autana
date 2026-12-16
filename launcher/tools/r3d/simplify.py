@@ -725,7 +725,9 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     _, welded = weld_map(pos.astype(np.float32), tolerance=None)
     owner_material, face_labels = np.unique(np.column_stack([tri_o, labels]), axis=0, return_inverse=True)
     face_labels = face_labels.reshape(-1)
-    groups = object_groups(pos, tris[rest], face_labels[rest], welded=welded)
+    # An anonymous mesh has no source parts. Its labels can be arbitrary per-face attributes.
+    floor_owners = tri_o if allocation.tri_o is None else face_labels
+    groups = object_groups(pos, tris[rest], floor_owners[rest], welded=welded)
     rest_rows, rest_names = {}, {}
     owner_groups = np.empty(len(owner_material), dtype=int)
     seam_owners = tri_o.copy()
@@ -743,7 +745,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     rest_options = options | REST_OPTIONS
     prepared, rest_pieces = {}, {}
     for group, rows in rest_rows.items():
-        used, collapse = _prepare_pass(pos, rgb, tris[rows], face_labels[rows], deviation, rest_options, None, face_labels[rows])
+        used, collapse = _prepare_pass(pos, rgb, tris[rows], face_labels[rows], deviation, rest_options, None, floor_owners[rows])
         prepared[group] = used, collapse
         measure = partial(collapse.run, held=rest_locks[used])
         rest_pieces[group] = allocate.Piece(str(group), collapse.points, collapse.triangles, 1,

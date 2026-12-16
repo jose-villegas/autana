@@ -853,6 +853,47 @@ class CardTests(unittest.TestCase):
         shape['copies'] = [(group.copies[0], (points, shadow, shape['tris'], shape['labels']))]
         self.assertFalse(winner(reference))
 
+    @needs_llvm
+    def test_probe_price_lights_the_source_and_both_alternatives(self):
+        from r3d.cards import decide, emit, fidelity
+        from r3d.import_settings import albedo_jobs, load_bake
+        from r3d.objects.instances import Instance
+
+        p, t = quads()
+        settings, src = self.import_fixture(p, t)
+        rows = np.arange(len(t))
+        src = with_triangles(src, t, src.tri_t[rows], src.tri_m[rows], p=p, tri_o=src.tri_o[rows])
+        material = src.tri_m[0]
+        src.textures[material] = None
+        query = RayQuery(p, t)
+        copy = Instance('0', np.eye(3), np.zeros(3), False, 0.)
+        group = decide.CardGroup(material, None, (copy,), rows)
+        eye = SIDE
+        offset = SIDE / SUBDIVISIONS
+        # The card and source cover the same pixels. Only the source faces the sun unobstructed.
+        xy = (emit.QUAD_CORNERS - .5) * SIDE * (eye + offset) / eye
+        points = np.column_stack([xy, np.full(len(xy), -offset)])
+        shape = emit.masked_shape('leaf', material, [points], [np.ones_like(points)],
+                                  [np.ones((2, 2), bool)], [dict(n=np.array([0., 0., 1.]))])
+        pose = np.array([0., 0., eye, 0., 0., -1.])
+        probes = SimpleNamespace(held_out=[pose], face_lens=FACE_LENS)
+        job = albedo_jobs(settings)[0]
+        scene = SimpleNamespace(lights=[soup.sun(direction=(0., 0., 1.))], tonemap_white=1.,
+                                indirect=SimpleNamespace(intensity=1.))
+
+        def score():
+            floors = SimpleNamespace(job=job, probes=probes)
+            _, scores = fidelity.score_groups(src, [(group, shape, {})], [rows], [True], settings,
+                                               scene, query, None, None, floors)
+            return scores[0]
+
+        cost = len(shape['tris'])
+        self.assertTrue(decide.card_wins(cost, score(), 1.))
+        job.bake = load_bake(dict(ray_offset=offset / SUBDIVISIONS, colour_merge_step=1))
+        lit = score()
+        self.assertGreater(lit[1], lit[2])
+        self.assertFalse(decide.card_wins(cost, lit, 1.))
+
     def test_shade_cards_fits_opaque_interior_with_buried_corners(self):
         from r3d.cards.emit import masked_shape
         from r3d.import_settings import albedo_jobs, load_bake
@@ -897,7 +938,9 @@ class CardTests(unittest.TestCase):
         mesh_import.shade_cards(src, job, scene, group, shape, query, None)
         rotated, perpendicular, mirrored = [colours for _, (_, colours, _, _) in shape['copies']]
         np.testing.assert_array_equal(rotated, mirrored)
-        self.assertGreater(rotated.min(), perpendicular.max())
+        front, back = np.split(rotated, 2, axis=1)
+        self.assertFalse(front.any())
+        self.assertGreater(back.min(), perpendicular.max())
 
     def test_carved_copies_make_one_card_group(self):
         from r3d.cards import CARD_SEE_THROUGH_MIN, decide
