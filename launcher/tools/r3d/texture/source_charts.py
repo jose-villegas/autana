@@ -17,9 +17,9 @@ from r3d.texture.uv_transfer import (CHARTS, INT16, MATERIALS_MAX, NONE, PLAIN, 
 
 # Texels a triangle's drawn UVs may lie from its source's, the median over SAMPLES.
 ERROR_LIMIT = 4.0
-# Barycentric points inside a triangle, over its corners, its edges and its middle.
-SAMPLES = np.array([[4, 1, 1], [1, 4, 1], [1, 1, 4], [5, 5, 2], [2, 5, 5], [5, 2, 5], [4, 4, 4]], dtype=np.float64)
-SAMPLES /= SAMPLES.sum(axis=1, keepdims=True)
+# Barycentric points inside a triangle; uneven, so a corner whole sides off shows at most of them.
+SAMPLES = np.array([[0.61, 0.23, 0.16], [0.16, 0.61, 0.23], [0.23, 0.16, 0.61], [0.43, 0.38, 0.19], [0.19, 0.43, 0.38],
+                    [0.38, 0.19, 0.43], [0.35, 0.33, 0.32]])
 # A corner_uvs() triangle that draws plain.
 UNMAPPED = -1
 # Stored units (1/16 texel) two pieces' UVs at one vertex may differ by and still share a chart: one texel.
@@ -27,6 +27,8 @@ JOIN = 1 << UV_SHIFT
 
 
 class SourceLayout(NamedTuple):
+    """A source's triangles that span an area: its rows are not the source's own."""
+
     search: TriangleSearch
     texels: np.ndarray    # (triangles, 3, 2) corner UVs in texels
     piece: np.ndarray     # (triangles,) the connected piece of the UV layout each lies in
@@ -158,7 +160,7 @@ def cluster_charts(tris, uv, material, area, vertices, side):
     triangles first, and grows over the vertices it holds before it starts elsewhere."""
     codes, charts = np.full(len(tris), PLAIN, dtype=np.uint8), []
     while len(charts) < CHARTS:
-        left = (codes == PLAIN) & (material != NONE)
+        left = (codes == PLAIN) & (material != NONE) & (area > 0)
         if not left.any():
             break
         chosen = int(np.bincount(material[left], area[left]).argmax())

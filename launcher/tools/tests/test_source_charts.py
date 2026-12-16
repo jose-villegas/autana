@@ -2,6 +2,7 @@
 and a triangle whose texels would lie too far from them stays plain."""
 import pathlib
 import sys
+import threading
 import types
 import unittest
 
@@ -17,6 +18,8 @@ SCALE = 1000
 SIDES, SOURCE_SIDES = 8, 64
 # Texels a drawn corner may lie from the source's: a source facet's plane carried across a coarse side.
 NEAR_TEXELS = 1.0
+# Texels a stored UV's rounding may move one read off the source's own corner.
+STORED_TEXELS = 1.0 / (1 << luvs.UV_SHIFT)
 
 
 def textured(p, tri_v, uv, tri_t, tri_m=None, names=("Cloth",)):
@@ -97,8 +100,12 @@ class SourceChartsTests(unittest.TestCase):
                 mesh = baked(p, tris)
                 charts = self.luvs_of(mesh, source)
                 self.assertTrue((charts.codes != luvs.PLAIN).all())
-                assert_whole_sides_agree(self, drawn_uv(charts, mesh),
-                                         luvs.texel_uvs(textured(p, tris, uv, tri_t), SIZE))
+                drawn, expected = drawn_uv(charts, mesh), luvs.texel_uvs(textured(p, tris, uv, tri_t), SIZE)
+                assert_whole_sides_agree(self, drawn, expected)
+                # Only the corner across the seam is carried there on a plane; the rest are read off the surface.
+                off = drawn - expected
+                carried = np.abs(off - np.rint(off / SIZE) * SIZE).max(axis=2) > STORED_TEXELS
+                self.assertLessEqual(int(carried.sum(axis=1).max()), 1)
 
     def test_touching_pieces_keep_their_own_uvs_at_the_edge_they_share(self):
         # Two sheets meeting at x = 1, the second's texture 0.4 of a side along from the first's.
@@ -169,6 +176,39 @@ class SourceChartsTests(unittest.TestCase):
         self.assertEqual(charts.codes.tolist(), [1, 1])
         assert_whole_sides_agree(self, drawn_uv(charts, mesh),
                                  luvs.texel_uvs(textured(p[ends], mesh.tris, uv[ends], mesh.tris), SIZE))
+
+    def test_a_triangle_partly_over_another_piece_keeps_its_own_texture(self):
+        # From x = 0.8 on the source's texture starts elsewhere: two of the first triangle's seven points lie there.
+        x = np.array([0.0, 0.4, 0.8, 0.8, 1.0])
+        p = np.concatenate([np.column_stack([x, np.full(5, y), 0 * x]) for y in (0.0, 1.0)])
+        along = x + [0.0, 0.0, 0.0, 0.3, 0.3]
+        uv = np.concatenate([np.column_stack([along, np.full(5, v)]) for v in (0.0, 1.0)])
+        tris, ends = grid_tris(4)[[0, 1, 3, 4, 5, 7]], [0, 4, 5, 9]
+        mesh = baked(p[ends], grid_tris(1))
+        charts = self.luvs_of(mesh, textured(p, tris, uv, tris))
+        self.assertEqual(charts.codes.tolist(), [1, 1])
+        assert_whole_sides_agree(self, drawn_uv(charts, mesh),
+                                 luvs.texel_uvs(textured(p[ends], mesh.tris, p[ends][:, :2], mesh.tris), SIZE))
+
+    def test_a_corner_wrong_by_any_whole_sides_is_seen(self):
+        mesh, source = fake_scene()
+        layout = source_charts.source_layout(source, SIZE)
+        right = luvs.texel_uvs(source, SIZE)
+        for sides in range(1, 20):
+            off = right + np.array([[sides, 0], [0, 0], [0, 0]]) * SIZE
+            error = source_charts._texels_off(source.p[mesh.tris], off, layout)
+            self.assertGreater(error.min(), source_charts.ERROR_LIMIT, sides)
+
+    def test_zero_area_triangles_stay_plain(self):
+        # The second material's: the first holds no triangle, so a search by area alone would return to it for ever.
+        tris, uv = np.array([[0, 1, 1], [0, 2, 2]]), np.zeros((2, 3, 2), dtype=np.int64)
+        done = []
+        bake = threading.Thread(daemon=True, target=lambda: done.append(source_charts.cluster_charts(
+            tris, uv, np.array([1, 1]), np.zeros(2), 3, SIZE << luvs.UV_SHIFT)))
+        bake.start()
+        bake.join(timeout=10)
+        self.assertTrue(done, "cluster_charts() did not finish")
+        self.assertEqual((done[0][0].tolist(), done[0][1]), ([luvs.PLAIN] * 2, []))
 
     def test_a_source_cut_into_pieces_whole_sides_apart_reads_as_one(self):
         columns = 8
