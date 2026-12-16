@@ -243,7 +243,8 @@ The importer minimises `D + lambda * N` per group<sup>[[173]](../../Citations.md
 `N` counts drawn triangles. `D` sums blurred CIE76 error over all pixels of the held-out probe faces that see the group.
 A tie keeps geometry.
 
-The comparison uses unlit colours and the same Gaussian blur as `render_compare`.
+The comparison uses the bake lighting and the same Gaussian blur as `render_compare`.
+Each card fits both sides to light sampled over opaque texels. The source and newly exposed background take light at ray hits.
 Each connected member of a scored group has its own geometry floor. A welded lattice must retain its bar count and separate openings.
 
 When a masked quad wins as geometry, its original faces carry a MASK1 page sampled at their source UVs.
@@ -254,11 +255,11 @@ at most `UNIT_REPEAT_CV_MAX` to reserve individual floors. Other members stay in
 The importer projects each visible bar's width at its centre depth in the nearest probe face containing that centre.
 At `KEEP_ANY_COVERAGE` pixels or wider, it holds a two-sided rectangle or the source faces if they cost no more.
 
-Two allocations measure the drop in held-out error per extra drawn triangle. The second keeps the first floor share
-and raises both limits by `RATE_STEP_SHARE` of the drawn budget.
+The importer sweeps both limits around the renderer budget with all cards and the same floor share.
+The price is the negative slope of the lower convex hull of (drawn triangles, held-out error) at the base drawn count.
 
-If the second allocation draws no extra triangles or fails to reduce error, the importer logs a zero price.
-The samples show no gain to credit against the cost of extra geometry.
+At a hull vertex the price averages the adjacent rates. A flat count or no improvement gives zero.
+The log includes the points, hull and RMS distance in error above the hull.
 
 Lattice masks project the full depth onto the principal plane. The middle scanlines avoid the end rails.
 `units.py` sets the scan range, minimum member count and aspect, maximum gap variation, depth and fill.
@@ -345,8 +346,7 @@ chart. No `textures.toml` entry is needed.
 | Unit match | `unit` lists pairs of source object name and zero-based unit index within that object. A material match lists accepted rows in `exclude_units` using the same pairs. Each source triangle belongs to at most one stand-in. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
 
-`settle_cards` starts at the all-card share and price. It reprices when either changes and stops
-when the choice holds. On a cycle or at `PRICE_TRIALS`, it keeps the choice that produced the finest feasible share.
+All groups use the same measured price and floor share.
 
 If a choice exceeds the budget, the importer raises lambda past the lower median break-even price
 of the remaining triangle-saving cards. It tries that choice once, then falls back to the measured

@@ -472,6 +472,9 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
             high = max(caps, default=0.0)
             _measure(pieces, caps, pool)
             floors = trial(high, share)
+            # The reserve selects a share. A sweep fixing that share only needs to fit the actual limits.
+            if floor_share is not None and fits(floors):
+                break
             if within(floors[1] - fixed[0], floors[2] - fixed[1], floor_drawn, floor_stored):
                 break
         else:

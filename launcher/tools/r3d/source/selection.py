@@ -17,6 +17,7 @@ from r3d.light import mean_area, visible_from_region
 from r3d.lit_mesh import POSITION_SCALE
 from r3d.mesh_source import with_triangles
 from r3d.objects import stand_ins
+from r3d.objects.allocate import BudgetError
 from r3d.objects.carve import free_repeats
 from r3d.objects.stacked_copies import stacked_copies
 from r3d.poses import focal_px
@@ -394,7 +395,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
                                           tri_o=src.tri_o[target.keep])
             target.masked_objects = np.setdiff1d(src.tri_o, target.kept.tri_o)
 
-    def allocations(accepted, rejected, step, held):
+    def allocations(accepted, rejected, offsets, held):
         from r3d.mesh_import import allocated_geometry
 
         trial = copy(plan)
@@ -406,17 +407,23 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         measured = copy(job)
         measured.renderer = copy(job.renderer)
         variant = measured.renderer.variant = copy(job.renderer.variant)
-        # Both solves use exactly the same visible rows, thinning and fixed card bill.
+        # The entire sweep shares visible rows, thinning and the fixed card bill.
         trial.rest = rest_geometry(measured, scene, src, trial, carve=carve, recorder=NULL_RECORDER)
         floor_share = None
-        for extra in (0, step):
-            variant.triangles += extra
+        for extra in offsets:
+            variant.triangles = job.renderer.variant.triangles + extra
             if getattr(variant, 'ceiling', None) is not None:
-                variant.ceiling += extra
+                variant.ceiling = job.renderer.variant.ceiling + extra
             # Missing-object floors claim rows during each allocation.
             selection = copy(trial)
             selection.ownership = deepcopy(trial.ownership)
-            geometry = allocated_geometry(measured, scene, src, selection, carve, measure=True, floor_share=floor_share)
+            try:
+                geometry = allocated_geometry(measured, scene, src, selection, carve, measure=True, floor_share=floor_share)
+            except BudgetError as error:
+                if not extra:
+                    raise
+                log(f"cards: sweep budget {variant.triangles} infeasible: {error}")
+                continue
             floor_share = geometry.mesh_report.get('floor_share')
             yield geometry
             del geometry

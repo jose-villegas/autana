@@ -7,17 +7,17 @@ import pathlib
 import sys
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d.cards import decide, emit
-from r3d.cards.floor_saving import floor_saving, settle_cards
+from r3d.cards.floor_saving import floor_saving
 from r3d.geometry import compact
 from r3d.objects.allocate import (FLOOR_BUDGET_SHARE, FLOOR_SHARE, FLOOR_SHARES, MAX_FLOOR_SHARE,
-                                  Piece, SharedError, allocate, drawn_floor, piece_count)
+                                  Piece, allocate, drawn_floor, piece_count)
 from test_r3d_detail import sphere
 
 PLATE_CELLS = 16
@@ -87,6 +87,17 @@ class CardPriceTest(unittest.TestCase):
         self.assertEqual(kept, ['sheet'])
         self.assertIn(f'N {CROSSED_TRIANGLES}/{CARD_TRIANGLES}', log)
 
+    def test_noisy_sweep_recovers_the_slope_across_a_bad_local_step(self):
+        from r3d.cards import fidelity
+
+        budget, price = 100, 3.
+        points = [(n, (2 * budget - n) * price) for n in range(70, 131, 10)]
+        middle = len(points) // 2
+        n, error = points[middle]
+        points[middle] = (n, error + budget)
+        self.assertGreater(fidelity.marginal_rate(*points[middle:middle + 2]), price)
+        self.assertEqual(fidelity.sweep_rate(points, budget), price)
+
     def test_rate_divides_by_drawn_change_not_budget_step(self):
         from r3d.cards.fidelity import marginal_rate
 
@@ -125,7 +136,7 @@ class CardPriceTest(unittest.TestCase):
             return SimpleNamespace(mesh_report=dict(floor_share=result.floor_share, scene_total=v.triangles))
 
         def price(*args, allocations, returned, **kwargs):
-            low, high = [a.mesh_report for a in allocations([], returned, step, [])]
+            low, high = [a.mesh_report for a in allocations([], returned, [0, step], [])]
             self.assertGreater(high['scene_total'], low['scene_total'])
             # A change in the floor adds distortion unrelated to the extra triangles.
             penalty = step if high['floor_share'] != low['floor_share'] else 0
@@ -147,13 +158,14 @@ class CardPriceTest(unittest.TestCase):
         src = SimpleNamespace(p=p, tri_v=t)
         scores = np.array([[saving] for saving, _, _ in costs])
 
-        def allocations(selected, returned, step, held):
+        def allocations(selected, returned, offsets, held):
             share = FLOOR_SHARES[len(seen)] if rates else FLOOR_SHARE
             seen.append(len(selected))
             if len(selected) < minimum:
                 allocate([], 0, 0, fixed=(len(held), len(held)))
-            for extra in (0, step):
-                yield SimpleNamespace(mesh_report=dict(floor_share=share, scene_total=len(selected) + extra))
+            for extra in offsets:
+                errors.append(-extra * (rates[0] if rates else 1.))
+                yield SimpleNamespace(mesh_report=dict(floor_share=share, scene_total=CROSSED_TRIANGLES + extra))
 
         def price(accepted, rows, keep):
             return fidelity.score_groups(src, accepted, rows, keep, None, None, None, CROSSED_TRIANGLES, allocations)
@@ -164,8 +176,8 @@ class CardPriceTest(unittest.TestCase):
                 patch.object(fidelity, 'geometry_arm', return_value=(SimpleNamespace(tris=t), None)), \
                 patch.object(fidelity, 'compare_group', side_effect=[pair[1:] for pair in costs] * len(FLOOR_SHARES)), \
                 patch.object(fidelity, 'card_arm', return_value=(SimpleNamespace(tris=t), None)), \
-                patch.object(fidelity, 'distortion', side_effect=lambda refs, arms: [next(errors)]):
-            errors = iter(value for rate in rates or [1.] * len(FLOOR_SHARES) for value in (rate, 0.))
+                patch.object(fidelity, 'distortion', side_effect=lambda refs, arms: [errors.pop(0)]):
+            errors = []
             return self.select(p, t, np.arange(len(t)) if len(costs) > 1 else None, fidelity=price)
 
     def test_infeasible_geometry_raises_price_and_keeps_a_feasible_choice(self):
@@ -188,13 +200,13 @@ class CardPriceTest(unittest.TestCase):
         self.assertEqual(seen, [2, 0, 1])
         self.assertEqual(kept, ['centre', 'rim'])
 
-    def test_changing_rate_and_share_bound_the_number_of_pairs(self):
+    def test_choice_does_not_repeat_the_sweep(self):
         seen = []
         saving = CROSSED_TRIANGLES + 1
         self.priced_choice([(saving, 2., 0.), (saving, 4., 0.)], seen, minimum=0, rates=[1., 3., 1., 3., 1.])
-        self.assertLessEqual(len(seen), 3)
+        self.assertEqual(seen, [2, 0])
 
-    def test_scoring_settles_the_group_and_measures_the_rate_with_its_returned_floor(self):
+    def test_scoring_uses_the_all_card_rate_and_checks_the_returned_floor(self):
         from r3d.cards import fidelity
 
         p, t = sphere()
@@ -207,12 +219,13 @@ class CardPriceTest(unittest.TestCase):
         accepted = [(group, dict(tris=t[:cost], rule={}), dict(drawn=cost))]
         seen = []
 
-        def allocations(selected, returned, step, held=()):
+        def allocations(selected, returned, offsets, held=()):
             seen.append((len(selected), int(returned.sum()), len(held)))
-            for extra in (0, step):
+            for extra in offsets:
+                errors.append([-extra * CROSSED_TRIANGLES])
                 yield SimpleNamespace(mesh_report=dict(floor_share=target, scene_total=cost + extra))
 
-        errors = [[CROSSED_TRIANGLES], [0.], [CARD_TRIANGLES], [0.]]
+        errors = []
         with patch.object(fidelity, 'probe_views', return_value=views), patch.object(fidelity, 'probe_face'), \
                 patch.object(fidelity, 'probe_source', return_value=[None]), \
                 patch.object(fidelity, 'geometry_arm', return_value=(SimpleNamespace(tris=t), None)), \
@@ -224,7 +237,7 @@ class CardPriceTest(unittest.TestCase):
                                                  allocations)
         self.assertEqual(seen, [(1, 0, 0), (0, len(t), 1)])
         self.assertEqual(scores[0][0], cost)
-        self.assertEqual(rate, CARD_TRIANGLES)
+        self.assertEqual(rate, CROSSED_TRIANGLES)
 
     def test_dense_plate_returns_to_geometry_at_break_even(self):
         kept, reports, _ = self.select(*plate())
@@ -269,58 +282,6 @@ class CardPriceTest(unittest.TestCase):
 
 
 class FloorSavingTest(unittest.TestCase):
-    def test_card_breaking_even_at_the_settled_share_stays_in_geometry(self):
-        positions, triangles = sphere()
-        whole, rest = split(positions, triangles, positions[triangles].mean(axis=1)[:, 1] > 0.0)
-        target = FLOOR_SHARES[1]
-        cost = floor_saving(whole, rest, target)
-        self.assertGreater(cost, 0)
-        limit = math.ceil(drawn_floor(whole, target) / FLOOR_BUDGET_SHARE)
-        choices = []
-
-        def choose(share):
-            pays = floor_saving(whole, rest, share) > cost
-            choices.append((share, pays))
-            return pays
-
-        def budget(pays):
-            fixed = cost if pays else 0
-            return allocate([rest if pays else whole], limit, limit, fixed=(fixed, fixed))
-
-        pays, result = settle_cards(choose, budget)
-        self.assertEqual(choices, [(FLOOR_SHARE, True), (target, False)])
-        self.assertFalse(pays)
-        self.assertEqual(result.floor_share, target)
-        self.assertEqual(set(result.counts), {whole.name})
-
-    def test_unchanged_share_prices_once(self):
-        calls = []
-        result = SharedError(0.0, {})
-        self.assertEqual(settle_cards(calls.append, lambda choice: result), (None, result))
-        self.assertEqual(calls, [FLOOR_SHARE])
-
-    def test_changed_share_with_equal_choices_allocates_once(self):
-        choose = Mock(side_effect=[[], []])
-        result = SharedError(0.0, {}, MAX_FLOOR_SHARE)
-        budget = Mock(return_value=result)
-
-        self.assertEqual(settle_cards(choose, budget), ([], result))
-        self.assertEqual(choose.call_args_list, [call(FLOOR_SHARE), call(MAX_FLOOR_SHARE)])
-        budget.assert_called_once_with([])
-
-    def test_repeated_share_keeps_the_choice_and_allocation_with_the_finest_settled_share(self):
-        shares = iter((MAX_FLOOR_SHARE, FLOOR_SHARE))
-        calls = []
-
-        def choose(share):
-            calls.append(share)
-            return len(calls)
-
-        choice, result = settle_cards(choose, lambda choice: SharedError(0.0, {}, next(shares)))
-        self.assertEqual(calls, [FLOOR_SHARE, MAX_FLOOR_SHARE])
-        self.assertEqual(choice, 2)
-        self.assertEqual(result.floor_share, FLOOR_SHARE)
-
     def test_a_card_over_flat_dense_geometry_frees_fewer_drawn_triangles_than_source_ones(self):
         positions, triangles = plate()
         carded = positions[triangles].mean(axis=1)[:, 0] < 0.5

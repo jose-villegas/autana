@@ -735,7 +735,7 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(sum(len(call.args[0]) for call in trace.call_args_list), side ** 2)
 
     @needs_llvm
-    def test_rate_uses_the_two_settled_drawn_counts(self):
+    def test_rate_logs_the_sweep_step(self):
         from r3d.cards.fidelity import RATE_STEP_SHARE
         from tests.test_r3d_detail import sphere
 
@@ -753,7 +753,7 @@ class ThinUnitTests(unittest.TestCase):
         views = ProbeViews([pose], [pose], {'spacing': PROBE_DISTANCE})
         with patch.object(emit.probes, 'select', return_value=views), contextlib.redirect_stderr(io.StringIO()) as log:
             plan = mesh_import.selection.select_source(job, None, src, alpha_tested(src.textures), carve=False)
-        self.assertIn(f"budget {budget} + {int(np.ceil(budget * RATE_STEP_SHARE))}", log.getvalue())
+        self.assertIn(f"budget {budget}, step {int(np.ceil(budget * RATE_STEP_SHARE))}", log.getvalue())
         self.assertIn("rate", plan.reports["leaf"])
 
     def test_rd_rejection_returns_all_bars_and_masked_copies_without_scored_floors(self):

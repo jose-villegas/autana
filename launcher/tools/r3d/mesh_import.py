@@ -317,13 +317,20 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                  for mask in [(dm == material) & split & (dh.astype(bool) == hold)] if np.any(mask)]
         all_pos, all_rgb, all_tris, all_double, all_mat, all_obj, all_held = [], [], [], [], [], [], []
         base = 0
-        for material, owners, hold, mp, mt in parts:
+        # Only the limits vary between allocations of this rest mesh.
+        if measure and not hasattr(rest, 'lighting'):
+            rest.lighting = {}
+        for index, (material, owners, hold, mp, mt) in enumerate(parts):
             double = src.names[material] in double_names
-            if job.bake and not np.all(np.isin(owners, list(selected))):
+            if measure and index in rest.lighting:
+                vpos, vrgb, vtris, owners = rest.lighting[index]
+            elif job.bake and not np.all(np.isin(owners, list(selected))):
                 vpos, vrgb, vtris, owners = shade_lit(src, job, scene, material, mp, mt, double, occluder, bounce,
                                                          labels=owners)
             else:
                 vpos, vrgb, vtris = shade_unlit(src, material, mp, mt, double)
+            if measure:
+                rest.lighting[index] = vpos, vrgb, vtris, owners
             all_pos.append(vpos)
             all_rgb.append(vrgb)
             all_tris.append(vtris + base)
