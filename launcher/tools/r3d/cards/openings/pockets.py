@@ -14,7 +14,8 @@ from r3d.ray_query import LAUNCH, STEP, RayQuery, chunks
 DEEP = 0.4
 # Required shares of inward rays hitting within DEPTH and between DEEP and DEPTH.
 CLOSED = 0.95
-DEEP_SHARE = 0.1
+DEEP_SHARE = 0.5
+CLEARANCE_STEPS = 1
 # Glazing must lie within this many metres of the wall plane.
 GLASS_BAND = 0.6
 # Least opening mask area to trace, in square metres.
@@ -45,7 +46,10 @@ class Pocket:
     nearest_eye: np.ndarray | None = None
     front: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=int))
     footprint: np.ndarray | None = None
-    supports: np.ndarray | None = None
+    clearance: float = 0.
+    picture: tuple = ()
+    layers: tuple = ()
+    plane_name: str = "rim"
     lip: float | np.ndarray = 0.
     visible_eyes: np.ndarray | None = None
     envelope: np.ndarray | None = None
@@ -58,10 +62,6 @@ class Pocket:
     @property
     def reach(self):
         return DEPTH_SHARE * np.ptp(self.outline, axis=0).max()
-
-    def __post_init__(self):
-        if self.supports is None:
-            object.__setattr__(self, "supports", self.rim.points)
 
     @property
     def aperture(self):
@@ -85,7 +85,7 @@ class Pocket:
     def axes(self):
         return quad_axes(self.outline)
 
-    def behind_wall(self, eyes, wall, tick=STEP):
+    def behind_wall(self, eyes, wall, tick=STEP, depth=None):
         """Project the local cut edge onto the first clear plane behind the skin."""
         plane = self.hole.plane
         depths = plane.depth(wall)
@@ -99,11 +99,12 @@ class Pocket:
             near = depths.min()
         # A planar skin and its cut share output ticks. Relief needs clearance for rounding.
         clearance = min(STEP, tick) if depths.max() == near else tick
-        depth = depths.max() + clearance * np.abs(plane.n).sum()
+        if depth is None:
+            depth = depths.max() + clearance * np.abs(plane.n).sum()
         distance = near - plane.depth(eyes)
         front = distance > STEP
         lip = np.full((2, 2), clearance, dtype=float)
-        if clearance < tick:
+        if clearance < tick and abs(depth - near) < tick:
             # Stay on the cut's output ticks even at a rounding boundary.
             corners = self.outline @ np.array([plane.u, plane.v]) + (plane.d0 - depth) * plane.n
             slack = tick / 2 - np.abs(corners - np.rint(corners / tick) * tick)
@@ -114,8 +115,9 @@ class Pocket:
             slope = np.maximum(0., outward / distance[front, None, None]).max(axis=0)
             # Limit grazing displacement to one aperture crossing along each card axis.
             span = np.ptp(self.aperture @ self.axes.T, axis=0)
-            lip += np.minimum((depth - near) * slope, span)
-        return replace(self, card_depth=depth, lip=lip, near=min(near, self.near))
+            lip += np.minimum(max(0., depth - near) * slope, span)
+        return replace(self, card_depth=depth, lip=lip, near=min(near, self.near),
+                       clearance=CLEARANCE_STEPS * tick)
 
     @cached_property
     def loops(self):
@@ -165,7 +167,7 @@ def bounded_lips(pockets):
     return [replace(p, lip=lip) for p, lip in zip(pockets, limits, strict=True)]
 
 
-def merge_pockets(detected, *, join_overlaps=False):
+def merge_pockets(detected):
     """Follow containment to the outermost rim, retaining detection order among survivors."""
     from shapely import Polygon
     from r3d.cards.openings.walls import AZIMUTH_STEP
@@ -179,7 +181,6 @@ def merge_pockets(detected, *, join_overlaps=False):
     normals = np.array([plane.n for plane in planes])
     # Adjacent azimuth pools overlap up to two bin steps apart.
     alignment = np.cos(2 * AZIMUTH_STEP)
-    wall_ids = {key: i for i, key in enumerate(dict.fromkeys(map(id, planes)))}
     parents = [set() for _ in detected]
     for i, outer in enumerate(detected):
         plane = planes[i]
@@ -195,14 +196,8 @@ def merge_pockets(detected, *, join_overlaps=False):
                 inner = Polygon(plane.uv(walls[j]))
             overlap = shapes[i].intersection(inner).area / max(shapes[i].area, inner.area)
             if overlap > OVERLAP_SHARE:
-                if i < j:
-                    log(f"openings overlap {i}/{j}: {overlap:.3f}")
-                    for k in (i, j):
-                        wall = planes[k]
-                        log(f"  wall {wall_ids[id(wall)]} plane {wall.n} offset {wall.d0} "
-                            f"depth {detected[k].card_depth} rectangle {walls[k].tolist()}")
                 parents[j].add(i)
-            elif facing[j] > 0 and (boundary.covers(inner) or (join_overlaps and overlap > 0)):
+            elif facing[j] > 0 and boundary.covers(inner):
                 parents[j].add(i)
 
     # Prefer the largest face, then the streetmost layer for equal outlines.
@@ -225,15 +220,13 @@ def merge_pockets(detected, *, join_overlaps=False):
         if len(group) > 1:
             front = np.unique(np.concatenate([p.front for p in group]))
             tris = np.setdiff1d(np.concatenate([p.tris for p in group]), front)
-            supports = np.concatenate([p.supports for p in group])
-            envelope = planes[root].uv(np.concatenate([walls[i] for i in indices]))
-            outer = replace(outer, front=front, tris=tris, supports=supports, envelope=envelope,
-                            has_glass=any(p.has_glass for p in group))
+            outer = replace(outer, front=front, tris=tris, has_glass=any(p.has_glass for p in group),
+                            layers=tuple(p.hole.plane.tris for p in group if p.hole.plane is not planes[root]))
         merged.append(outer)
     return merged
 
 
-def _closed_pockets(holes: list[Hole], query: RayQuery) -> list[int]:
+def _closed_pockets(holes, query, flat):
     """Trace inward rays in hole order to find closed, deep pockets."""
     rng = np.random.default_rng(SEED)
     origins, directions, sizes, indices = [], [], [], []
@@ -260,31 +253,38 @@ def _closed_pockets(holes: list[Hole], query: RayQuery) -> list[int]:
         unit = holes[index].plane.unit
         depth = distance - START_OFFSET * unit
         closed = depth < DEPTH * unit
-        if closed.mean() >= CLOSED and (closed & (depth > DEEP * unit)).mean() >= DEEP_SHARE:
+        if closed.mean() < CLOSED:
+            continue
+        share = (closed & (depth > DEEP * unit)).mean()
+        if share >= DEEP_SHARE:
             cards.append(index)
+        else:
+            lo, hi = np.reshape(holes[index].box, (2, 2))
+            plane = holes[index].plane
+            centre = (lo + hi) / 2 @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
+            flat(f"openings flat: {index} position={centre} size={hi - lo} deep_share={share:g} flat, left alone")
     return cards
 
 
-def prism_rows(pocket, depth, uv, *, within_reach=False):
-    """Rows inside the quad, either behind its plane or within reach on either side."""
+def prism_rows(pocket, depth, uv):
+    """Rows inside the quad, behind its plane within detector range."""
     from shapely import Polygon, intersects_xy
 
     lo, hi = pocket.box.reshape(2, 2)
-    inside = (np.abs(depth) <= pocket.reach if within_reach else
-              (depth > pocket.card_depth) & (depth < DEPTH * pocket.hole.plane.unit))
+    inside = (depth > pocket.card_depth) & (depth < DEPTH * pocket.hole.plane.unit)
     candidates = np.flatnonzero(inside.all(axis=1)
                                 & ((uv >= lo) & (uv <= hi)).all(axis=(1, 2)))
     return candidates[intersects_xy(Polygon(pocket.outline), uv[candidates, :, 0], uv[candidates, :, 1]).all(axis=1)]
 
 
-def pockets(src, holes: list[Hole], query: RayQuery, glass=()) -> list[Pocket]:
+def pockets(src, holes: list[Hole], query: RayQuery, glass=(), *, flat=None) -> list[Pocket]:
     """Find every source triangle wholly inside each pocket's prism."""
     result = []
     previous = None
     points = src.p[src.tri_v]
     glass = np.asarray(glass).reshape(-1, *src.tri_v.shape[1:], src.p.shape[-1])
     glass_centres = glass.mean(axis=1)
-    for index in _closed_pockets(holes, query):
+    for index in _closed_pockets(holes, query, flat or log):
         hole = holes[index]
         plane = hole.plane
         if plane is not previous:

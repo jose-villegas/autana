@@ -60,9 +60,11 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
     within one output tick of the source counts as foreground.
     """
     from r3d import mesh_bundle
-    from r3d.cards.openings.pockets import DEPTH_SHARE
+    from shapely import Polygon
+    from r3d.cards.openings.ornaments import slab_section
+    from r3d.cards.openings.pockets import CLEARANCE_STEPS, DEPTH_SHARE
     from r3d.cards.openings.rims import polygon
-    from r3d.geometry import nearest_triangles, triangle_search
+    from r3d.geometry import nearest_triangles, triangle_areas, triangle_search
     from r3d.leaks import BEHIND, OPENING, see_through_count
 
     kept = getattr(inspection, "kept_curves", None)
@@ -89,11 +91,25 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
             outline = np.rint(corners * inspection.scale) / inspection.scale
             reach = DEPTH_SHARE * np.ptp(uv, axis=0).max()
             footprint = polygon(uv)
+            cut = polygon(np.asarray(rim["polygons"][0]))
             owned = np.union1d(record["source_triangles"], record.get("front_triangles", ()))
             owned_faces = np.isin(inspection.source_rows, owned)
             source = inspection.src
             foremost = plane.depth(source.p[source.tri_v[owned_faces]].reshape(-1, 3)).min(initial=depth)
-            offenders, waste = set(), set()
+            # First-hit probes alone cannot see a coincident surface behind foreground.
+            rest = inspection.rest
+            clearance = CLEARANCE_STEPS / inspection.scale
+            packed_depth = plane.depth(outline).mean()
+            gap = packed_depth - plane.depth(rest.positions)[rest.tris]
+            aperture = Polygon(plane.uv(outline)).intersection(Polygon(rim["polygons"][0]))
+            nearby = np.flatnonzero((gap.max(axis=1) >= 0) & (gap.min(axis=1) <= clearance))
+            nearby = nearby[triangle_areas(rest.positions, rest.tris[nearby]) > 0]
+            faces = plane.uv(rest.positions[rest.tris[nearby]])
+            lo, hi = np.reshape(aperture.bounds, (2, 2))
+            overlap = ((faces.max(axis=1) > lo) & (faces.min(axis=1) < hi)).all(axis=1)
+            offenders = {i for i, face in zip(nearby[overlap], faces[overlap], strict=True)
+                         if slab_section(face, gap[i], aperture, clearance).area}
+            waste = set()
             objects, foreground_objects = set(), set()
         for batch, regions, inside in opening_rays(outline, probes, lens, OPENING):
             source_hit, source_z, source_face = before.first_hits(*batch)
@@ -104,10 +120,13 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
                 ids = np.flatnonzero(inside & hit)
                 points = origins[ids] + rays[ids] * distance[ids, None]
                 offsets = plane.depth(points)
-                front = offsets < depth - STEP
+                gap = packed_depth - offsets
+                close = (gap >= -STEP) & (gap <= clearance + STEP)
+                close &= polygon(plane.uv(outline)).contains_points(plane.uv(points), radius=-STEP)
+                front = (offsets < depth - STEP) | close
                 if kept is not None:
                     # A fitted tube can extend beyond the source silhouette.
-                    retained = front & kept[face[ids]]
+                    retained = front & ~close & kept[face[ids]]
                     row["foreground"] += int(retained.sum())
                     front &= ~retained
                 seen_local = np.flatnonzero(front & source_hit[ids])
@@ -115,10 +134,12 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
                 source_points = origins[seen] + rays[seen] * source_z[seen, None]
                 same = np.abs(source_z[seen] - distance[seen]) < 1 / inspection.scale
                 foreground = (plane.depth(source_points) < depth - STEP) | ((offsets[seen_local] < 0) & same)
-                foreground &= ~owned_faces[source_face[seen]]
+                foreground &= ~owned_faces[source_face[seen]] & ~close[seen_local]
                 front[seen_local[foreground]] = False
-                local = np.flatnonzero(front)
-                at_fault = ((offsets[local] >= foremost) &
+                # A wall rounded into the aperture still owns the exterior of its packed cut.
+                wall = (np.abs(offsets) <= STEP) & ~cut.contains_points(plane.uv(points), radius=-STEP)
+                local = np.flatnonzero(front & (~wall | close))
+                at_fault = close[local] | ((offsets[local] >= foremost) &
                             footprint.contains_points(plane.uv(points[local])))
                 # Outside the pocket, only displacement of its own surfaces or wall can implicate the card.
                 if not at_fault.all():
@@ -248,7 +269,7 @@ def report_opening_leaks(job, scene, bundle):
         f"in {time.perf_counter() - started:.2f}s")
     failures = []
     for row in table:
-        if any(row[key] for key in DEFECTS):
+        if row["front_triangles"] or any(row[key] for key in DEFECTS):
             line = (f"opening {row['opening']}: {row['in_front']} pixels in front, {row['behind']} behind, "
                     f"{row['foreground_drift']} foreground drift, {row['depth_mismatch']} depth mismatch, "
                     f"{row['through']} through, {row['over_wall']} over wall, {row['front_triangles']} triangles "

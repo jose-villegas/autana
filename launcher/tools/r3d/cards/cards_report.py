@@ -88,28 +88,63 @@ def table(data):
     return '\n'.join(lines)
 
 
+def report_choice(job, scene):
+    """Run the import through its first price, before lighting, allocation and capture."""
+    from dataclasses import replace
+    from r3d.cards.openings.emit import PAGE_BYTES, picture_tiles
+    from r3d.cards.pages import shelf_layout
+    from r3d.objects.allocate import FLOOR_SHARE
+
+    choice, flats = bake_geometry(job, scene, carve=True, choice_only=True)
+    tiles, net, texels = [], 0, 0
+    prices = choice.prices if choice else []
+    for index, price in enumerate(prices):
+        p = choice.evaluated[index]
+        detected = replace(p, envelope=None)
+        rim = np.ptp(detected.outline @ detected.axes.T, axis=0)
+        size = np.ptp(p.outline @ p.axes.T, axis=0)
+        saving = price.floor_saved - price.triangles
+        if price.card:
+            tiles.extend((hi - lo)[::-1] for lo, hi in picture_tiles(p.picture))
+            net += saving
+            texels += price.texels
+        print(f"openings store: {index} rim={rim} footprint={size} ratio={np.prod(size) / np.prod(rim):g} "
+              f"plane={p.plane_name} depth={p.card_depth:g} shift_px={price.parallax_px:g} rows={price.saved} "
+              f"floor={price.floor_saved + price.ring} ring={price.ring} triangles={price.triangles} "
+              f"texels={price.texels} net={saving} {'kept' if price.card else 'dropped'} {price.reason}")
+    for line in flats:
+        print(line)
+    pages = shelf_layout(tiles)[0] if tiles else 0
+    print(f"openings totals: share={FLOOR_SHARE:g} stores={len(prices)} kept={sum(p.card for p in prices)} "
+          f"net={net} texels={texels} pages={pages} bytes={pages * PAGE_BYTES}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('scene', type=Path)
     parser.add_argument('--object')
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--choice', action='store_true', help='price openings without baking')
     modes.add_argument('--docs', action='store_true')
     modes.add_argument('--audit', type=Path, metavar='BUNDLE',
                        help='audit an existing start or fit and write opening counts beside it')
     parser.add_argument('--table', nargs='?', const='-', metavar='OUTPUT')
     args = parser.parse_args(argv)
-    if args.audit and args.table is not None:
-        parser.error('--audit cannot produce a CSV table')
-    if not args.docs and not args.audit and args.table is None:
-        parser.error('specify --docs, --audit or --table')
+    if (args.choice or args.audit) and args.table is not None:
+        parser.error('--choice and --audit cannot produce a CSV table')
+    if not args.choice and not args.docs and not args.audit and args.table is None:
+        parser.error('specify --choice, --docs, --audit or --table')
     path = args.scene
-    if args.docs or args.audit:
+    if args.choice or args.docs or args.audit:
         if not args.object:
-            parser.error('--docs and --audit require --object')
+            parser.error('--choice, --docs and --audit require --object')
         scene = load_scene(args.scene)
         job = scene_mesh_renderer(scene, args.object)
         if job is None:
             parser.error('--object must name a mesh renderer')
+        if args.choice:
+            report_choice(job, scene)
+            return 0
         if args.audit:
             from r3d.cards.openings.report import report_opening_leaks
 

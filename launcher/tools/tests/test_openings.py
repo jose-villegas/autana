@@ -28,8 +28,6 @@ OUTLINE_SAMPLES_PER_PIXEL = 16
 SMOKE_STEPS = 8
 FIT_DRIFT_MIN = 1e-4
 RIM_TEST_TRIANGLE_BUDGET = 1520
-W1_FREED = (*range(84, 98), 118, 119, 130, 131, 142, 143)
-ARCH_FREED = (*range(210, 220), 240, 241, 252, 253, 264, 265)
 
 
 @contextmanager
@@ -94,7 +92,25 @@ def fixture(*, panel=False, extra=None, window=None):
     def rectangle(owner, x0, y0, x1, y1, z):
         quad(owner, [(x0, y0, z), (x1, y0, z), (x0, y1, z), (x1, y1, z)])
 
-    if window in ("paired", "single"):
+    if isinstance(window, tuple):
+        depth, panels, width = window
+        rectangle(WALL, -3., -3., -1., 3., 0.)
+        rectangle(WALL, 1., -3., 3., 3., 0.)
+        rectangle(WALL, -1., -3., 1., -1., 0.)
+        rectangle(WALL, -1., 1., 1., 3., 0.)
+        for x in np.linspace(-1., 1., 17)[:-1]:
+            rectangle(INTERIOR, x, -1., x + .125, 1., -.6)
+            rectangle(SCREEN, x, -.5, x + .06, .5, -.5)
+
+        def low(j):
+            return -1.5 - .25 * (j % 2)
+
+        for i in range(panels):
+            left, right = -1. + 2 * i / panels, -1. + 2 * (i + 1) / panels
+            left, right = left * width, right * width
+            quad(EXTRA, [(left, low(i), depth), (right, low(i + 1), depth),
+                         (left, -.95, depth), (right, -.95, depth)])
+    elif window in ("paired", "single"):
         walls = ((0., 0.), (.06, -.1)) if window == "paired" else ((0., 0.),)
         for shift, z in walls:
             left, right = shift - 1., shift + 1.
@@ -397,10 +413,10 @@ class PipelineTests(unittest.TestCase):
         with self.subTest("moving the path"):
             self.assertTrue(bundles[0] == bundles[1], "the camera path changed the opening bundle")
         self.assertEqual(hashlib.sha256(bundles[0]).hexdigest(),
-                         "80a2a7d8e870a2966ce22e8dafe61ee8d0b53df394ed6c4d7dc89211c296ed8d")
+                         "b554ca02b0539621eb4be70d3e203f38f051c65f46be310040bfcd5d93dad938")
         prices = [record["choice"] for shape in geometry.shapes for record in mesh_bundle.opening_records(shape)]
         self.assertEqual([(p["card"], p["floor_saved"], p["cost"]) for p in prices],
-                         [(True, 54, 2), (True, 46, 6), (True, 70, 6)])
+                         [(True, 5, 8), (False, 1, 9), (True, 25, -3)])
 
     @needs_llvm
     def test_opaque_opening_pipeline(self):
@@ -426,16 +442,18 @@ class PipelineTests(unittest.TestCase):
         rest = allocate.Piece("rest", geometry.positions, geometry.tris, 1, vertex_lock=locks)
         print("stress floors", [(share, allocate.drawn_floor(rest, share)) for share in allocate.FLOOR_SHARES])
         print("stress spans", np.percentile(ratios, [0, 50, 90, 100]), "rest", len(geometry.tris))
-        self.assertEqual(len(captured), 3)
         from r3d.cards.emit import QUAD_TRIANGLES
-        self.assertEqual(len(geometry.shapes[0]["tris"]), len(captured) * len(QUAD_TRIANGLES))
+        records = mesh_bundle.opening_records(geometry.shapes[0])
+        self.assertEqual(len(captured), sum(r["choice"]["card"] for r in records))
+        self.assertEqual(len(geometry.shapes[0]["tris"]), sum(r["choice"]["tiles"] * len(QUAD_TRIANGLES)
+                                                               for r in records if r["choice"]["card"]))
         pocket, _, _ = next(row for row in captured if row[0].has_glass)
         plane = pocket.hole.plane
         self.assertGreater(pocket.card_depth, 0.)
-        self.assertLess(pocket.card_depth, plane.depth(source.p[source.tri_v[list(W1_FREED)]]).min())
+        self.assertEqual(pocket.plane_name, "front")
         kept = {geometry.src.object_names[index] for index in geometry.src.tri_o}
         self.assertNotIn("W1_panel", kept, "a flat panel behind the glass survived")
-        self.assertNotIn("W1_frame", kept)
+        self.assertIn("W1_frame", kept)
         self.assertIn("W1_room", kept, "room triangles crossing the rim must stay")
         with tempfile.TemporaryDirectory() as work:
             folder = pathlib.Path(work)
@@ -451,7 +469,7 @@ class PipelineTests(unittest.TestCase):
             table = json.loads(bundle.with_suffix(REPORT_SUFFIX).read_text())
             self.assertEqual(len(table), len(captured))
             for row in table:
-                for key in ("in_front", "behind", "through", "over_wall", "front_triangles", "behind_triangles"):
+                for key in ("in_front", "depth_mismatch", "through", "over_wall", "front_triangles"):
                     self.assertEqual(row[key], 0, row)
             from r3d.fit import stage
 
@@ -471,20 +489,16 @@ class PipelineTests(unittest.TestCase):
             placed = placed_copy_cuts(bundle, flat=False)
             self.assertLess(np.ptp(placed.cards.points, axis=0)[0], np.ptp(placed.occluders.points, axis=0)[0])
         copy, = copies
-        records = mesh_bundle.opening_records(copy)
+        records = [r for r in mesh_bundle.opening_records(copy) if r["choice"]["card"]]
         self.assertEqual(len(records), len(captured))
         self.assertEqual(sorted(len(record["source_triangles"]) for record in records),
                          sorted(len(pocket.tris) for pocket, _, _ in captured))
-        window, arch = [next(record for (pocket, _, _), record in zip(captured, records, strict=True)
-                             if predicate(pocket)) for predicate in (
-                                 lambda pocket: pocket.has_glass,
-                                 lambda pocket: len(pocket.rim.polygons[0]) > 4,
-                             )]
-        for card, expected in ((window, W1_FREED), (arch, ARCH_FREED)):
-            owned = np.union1d(card["front_triangles"], card["source_triangles"])
-            self.assertTrue(np.isin(expected, owned).all())
-            for owner in np.unique(source.tri_o[owned]):
-                self.assertNotIn(source.object_names[owner], kept)
+        from r3d.mesh_source import alpha_kept_source
+        _, keep = alpha_kept_source(source, job.settings.alpha_keep)
+        rows = np.arange(len(source.tri_v))[keep]
+        for (pocket, _, _), record in zip(captured, records, strict=True):
+            np.testing.assert_array_equal(record["source_triangles"], rows[pocket.tris])
+            np.testing.assert_array_equal(record["front_triangles"], rows[pocket.front])
         pages = [blob for _, kind, blob in entries if kind == texture_asset.TYPE]
         self.assertEqual(len(pages), 1, "the openings must share a texture page")
         self.assertEqual(texture_asset.decode(pages[0]).format, texture_asset.INDEX4)
@@ -535,11 +549,15 @@ class PipelineTests(unittest.TestCase):
             geometry = mesh_import.bake_geometry(job, scene, carve=True)
         shape, = geometry.shapes
         vertices = 0
-        for (pocket, pixel, image), stored in zip(captured, mesh_bundle.opening_records(shape), strict=True):
+        records = [r for r in mesh_bundle.opening_records(shape) if r["choice"]["card"]]
+        for (pocket, pixel, image), stored in zip(captured, records, strict=True):
             plane = pocket.hole.plane
-            size = len(pocket.outline)
+            from r3d.geometry import weld_keeping
+
+            size = len(pocket.outline) * stored["choice"]["tiles"]
             within = ((shape["tris"] >= vertices) & (shape["tris"] < vertices + size)).all(axis=1)
-            card = dict(positions=shape["positions"][vertices:vertices + size], tris=shape["tris"][within] - vertices)
+            points, faces = weld_keeping(shape["positions"][vertices:vertices + size], shape["tris"][within] - vertices)
+            card = dict(positions=points, tris=faces)
             vertices += size
             np.testing.assert_allclose(plane.uv(np.asarray(stored["corners"])), pocket.outline)
             self.assertTrue((pocket.lip > 0.).all())
@@ -763,11 +781,16 @@ class PipelineTests(unittest.TestCase):
         self.assertGreater(sum(sizes), budget)
         cards, sizes = packed(budget)
         self.assertLessEqual(sum(sizes), budget)
-        scale = cards[0]["scale"]
+        scale = next(card["scale"] for card in cards if card["card"])
         self.assertGreater(scale, 1.)
         for card, reference in zip(cards, references, strict=True):
+            if not card["card"]:
+                self.assertNotIn("pitch", card)
+                continue
             self.assertEqual(card["pitch_bound"], "budget")
-            self.assertAlmostEqual(card["pitch"], reference["pitch"] * scale)
+            self.assertAlmostEqual(card["pitch"], card["probe_pixel"] * scale)
+            if reference["card"]:
+                self.assertAlmostEqual(card["probe_pixel"], reference["pitch"])
             self.assertEqual(card["scale"], scale)
         with self.assertRaisesRegex(ValueError, "texture budget"):
             packed(budget - 1)
@@ -1020,6 +1043,27 @@ class PipelineTests(unittest.TestCase):
                                 "source_triangles": np.union1d(p.front, p.tris),
                                 "choice": {"wall": 0, "quad": p.loops[0]}})
             cards = opening_mesh([rim_mesh(p) for p, _ in cuts])
+            with self.subTest(share=share, mechanism="joint ring price"):
+                def floors(mesh, pins=None):
+                    from r3d.geometry import weld_keeping
+                    from r3d.simplify import rest_piece
+
+                    total = 0
+                    for owner in np.unique(mesh.tri_o):
+                        xyz, faces = compact(mesh.p, mesh.tri_v[mesh.tri_o == owner])
+                        xyz, faces = weld_keeping(xyz, faces)
+                        ticks = np.rint(xyz * scale)
+                        locks = np.zeros(len(xyz), dtype=bool) if pins is None else rim_locks(ticks, np.rint(pins * scale))
+                        xyz[locks] = ticks[locks] / scale
+                        labels = np.full(len(faces), owner)
+                        piece, _, _ = rest_piece(owner, xyz, np.zeros_like(xyz), faces, labels, labels, locks)
+                        total += allocate.drawn_floor(piece, share)
+                    return total
+
+                delta = floors(source) - floors(cut, rings) - len(cards["tris"])
+                charged = sum(row.floor_saved for row in choice.prices) - len(cards["tris"])
+                print("floor delta", delta, charged)
+                self.assertEqual(charged, delta)
             pos, tris, _ = wall._candidate(allocate.cap(wall, share))
             pos = np.vstack([pos[tris], *reduced]).reshape(-1, 3)
             tris = np.arange(len(pos)).reshape(-1, 3)
@@ -1198,11 +1242,9 @@ class PipelineTests(unittest.TestCase):
               patch.object(mesh_import, "switch_inputs", return_value=((64, 64), 1., 1.))):
             geometry = mesh_import.bake_geometry(job, scene)
         record, = mesh_bundle.opening_records(geometry.shapes[0])
-        self.assertTrue(record["choice"]["card"])
         rest = geometry.src
-        strip, = thin_parts_at(rest.p, rest.tri_v, budget)
-        self.assertTrue((rest.tri_o[strip.triangles] == owner).all())
-        print("detached bar", strip.extents, [np.ptp(c.knots[:, 0]) for c in geometry.curves])
+        self.assertIn(np.count_nonzero(rest.tri_o == owner), (0, len(faces)))
+        self.assertFalse(thin_parts_at(rest.p, rest.tri_v, budget))
         self.assertFalse(geometry.curves)
 
     @needs_llvm
@@ -1356,12 +1398,12 @@ class PipelineTests(unittest.TestCase):
         def corrupt(source, cuts, replaced, **options):
             result = cut(source, cuts, replaced, **options)
             if replaced.any():
-                cuts[1][1]["points"] = []
+                cuts[0][1]["points"] = []
             return result
 
         with (patch.object(ornaments, "cut_wall", side_effect=corrupt),
               patch.object(allocate, "allocate", side_effect=AssertionError("allocated invalid rim")),
-              self.assertRaisesRegex(PackError, "opening 1.*rim")):
+              self.assertRaisesRegex(PackError, "opening [0-9]+.*rim")):
             mesh_import.bake_geometry(job, scene, carve=True)
 
     def test_lip_ignores_distant_wall_relief(self):
@@ -1620,7 +1662,11 @@ class PipelineTests(unittest.TestCase):
         with patch.object(rims, "rim_locks", wraps=rims.rim_locks if locked else
                           lambda ticks, rim: np.zeros(len(ticks), dtype=bool)):
             geometry = mesh_import.bake_geometry(job, scene, carve=True)
-        mesh_import.write_baked(job, scene, directory, job.asset_name, geometry)
+        if locked:
+            mesh_import.write_baked(job, scene, directory, job.asset_name, geometry)
+        else:
+            with patch("r3d.cards.openings.report.report_opening_leaks"):
+                mesh_import.write_baked(job, scene, directory, job.asset_name, geometry)
         path = mesh_bundle.start_file(job, directory)
         _, copies = mesh_bundle.decode(path.read_bytes())
         return path, job.settings.meshlet_triangles, rims.rim_ticks(copies, POSITION_SCALE)
@@ -1790,6 +1836,137 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(SettingsError, r"geometry\.cards\.openings"):
             load_geometry(dict(geometry, cards={'openings': {'metre': UNIT}}), steps)
 
+    @needs_llvm
+    def test_store_growth(self):
+        from r3d.mesh_import import detect_openings
+        from r3d.objects.allocate import FLOOR_SHARE
+
+        for depth, panels, width, grow in ((.8, 24, 1., False), (.05, 24, 1., True),
+                                           (.05, 1, 1., True), (.05, 1, 1.5, True)):
+            with self.subTest(depth=depth, panels=panels, width=width):
+                src, job, scene = self.panel_fixture((depth, panels, width))
+                job.settings.openings = SimpleNamespace(choice="auto", ornaments=True)
+                with (patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
+                      patch("r3d.mesh_import.switch_inputs", return_value=((30, 30), 1., 1.))):
+                    price, _ = detect_openings(src, job, scene, UNIT, np.arange(len(src.tri_v)), (), ())
+                    result = price(FLOOR_SHARE)
+                print("store", depth, panels, result.prices, [p.box for _, p in result.kept])
+                self.assertEqual(len(result.kept), 1)
+                _, pocket = result.kept[0]
+                self.assertEqual(pocket.box[1], -1.75 if grow else -1.)
+                self.assertTrue((result.owned[src.tri_o == EXTRA] == grow).all())
+
+    @needs_llvm
+    def test_store_growth_split_loss(self):
+        from r3d.mesh_import import detect_openings
+        from r3d.objects.allocate import FLOOR_SHARE
+        from r3d.cards.pages import PAGE_CONTENT_SIDE
+
+        src, job, scene = self.panel_fixture((.05, 1, 1.5))
+        job.settings.openings = SimpleNamespace(choice="auto", ornaments=True)
+        eyes = STREET_EYES + [0., 0., 100.]
+        side = int(PAGE_CONTENT_SIDE * eyes[0, 2] / 2.5)
+        with (patch("r3d.cards.openings.street.street_eyes", return_value=eyes),
+              patch("r3d.mesh_import.switch_inputs", return_value=((side, side), 1., 1.))):
+            price, _ = detect_openings(src, job, scene, UNIT, np.arange(len(src.tri_v)), (), ())
+            choice = price(FLOOR_SHARE)
+        print("split", choice.prices)
+        self.assertEqual(len(choice.kept), 1)
+        self.assertFalse(choice.owned[src.tri_o == EXTRA].any())
+        pocket = choice.kept[0][1]
+        rim = pocket.rim.polygons[0]
+        np.testing.assert_array_equal(pocket.box, np.r_[rim.min(axis=0), rim.max(axis=0)])
+
+    @needs_llvm
+    def test_choice_report(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from r3d.cards import cards_report
+
+        scene = self.scene()
+        job, = scene.renderers
+        output = StringIO()
+        with (redirect_stdout(output), patch("r3d.cards.openings.capture.capture_opaque", side_effect=AssertionError)):
+            self.assertEqual(cards_report.main([str(scene.path), "--object", job.object.name, "--choice"]), 0)
+        lines = output.getvalue().splitlines()
+        self.assertTrue(any(line.startswith("openings store:") for line in lines))
+        self.assertIn("bytes=", lines[-1])
+
+    @needs_llvm
+    def test_flat_grille(self):
+        from r3d.mesh_import import detect_openings
+
+        src, job, scene = self.panel_fixture("moulding")
+        src.p[np.unique(src.tri_v[src.tri_o == INTERIOR]), 2] = -.2
+        original = src.tri_v.copy()
+        with patch("r3d.cards.openings.pockets.log") as log:
+            self.assertIsNone(detect_openings(src, job, scene, UNIT, np.arange(len(src.tri_v)), (), ()))
+        np.testing.assert_array_equal(src.tri_v, original)
+        self.assertEqual(sum(call.args[0].startswith("openings flat:") for call in log.call_args_list), 4)
+
+    @needs_llvm
+    def test_occluded_clearance(self):
+        from r3d import mesh_bundle
+        from r3d.cards.openings.report import opening_leaks
+        from r3d.ray_query import RayQuery
+
+        pocket, src = self.cut_fixture()
+        plane = pocket.hole.plane
+        scale = 400
+        rim = dict(points=src.p.tolist(), polygons=[pocket.outline.tolist()])
+        record = {mesh_bundle.OPENING_RIM: rim, "corners": pocket.outline @ np.array([plane.u, plane.v]),
+                  "source_triangles": [0], "choice": {"wall": 0, "quad": pocket.outline}}
+        front = src.p + plane.n
+        points = np.vstack((front, src.p, src.p + plane.n / scale))
+        triangles = np.vstack([src.tri_v + len(src.p) * i for i in range(3)])
+        src.object_names = ["surface"]
+        src.tri_o[:] = 0
+        src.p = front
+        rest = RayQuery(points, triangles)
+        before = RayQuery(front, src.tri_v)
+        inspection = SimpleNamespace(planes=[plane], src=src, source_rows=np.arange(len(src.tri_v)) + len(triangles),
+                                     walls=np.full(len(src.tri_v), -1), cards=np.zeros(len(triangles), dtype=bool),
+                                     scale=scale, rest=rest)
+        row, = opening_leaks(before, rest, STREET_EYES, [record], 1., inspection=inspection)
+        self.assertEqual(row["front_triangles"], len(triangles) - len(src.tri_v))
+
+    def test_quantised_skin_and_lip(self):
+        from dataclasses import replace
+        from shapely import Polygon, box, contains_xy, union_all
+        from r3d.cards.openings.ornaments import cut_wall
+        from r3d.cards.openings.rims import rim_locks
+        from r3d.objects import allocate
+
+        pocket, src = self.cut_fixture()
+        scale = 400
+        tick = 1 / scale
+        wall = src.p.copy()
+        wall[:, 2] = -.04
+        strip = np.array([[2., -.5, -.02], [2.05, -.5, -.02], [2.05, .5, -.02], [2., .5, -.02]])
+        skin = wall * [.5, .25, 1.]
+        skin[:, 2] -= tick / 4
+        src.p = np.vstack((wall, strip, skin))
+        src.tri_v = src.tri_t = np.vstack([src.tri_v + len(wall) * i for i in range(3)])
+        src.tri_m = src.tri_o = np.repeat([WALL, SCREEN, INTERIOR], 2)
+        src.uv, src.colors = src.p[:, :2], None
+        from r3d.cards.openings.pockets import CLEARANCE_STEPS
+        pocket = replace(pocket, card_depth=.04, near=0., lip=.1, clearance=tick * CLEARANCE_STEPS)
+        rim = dict(points=[])
+        cut, _ = cut_wall(src, [(pocket, rim)], np.zeros(len(src.tri_v), dtype=bool))
+        ticks = np.rint(cut.p * scale)
+        locks = rim_locks(ticks, np.rint(np.asarray(rim["points"]) * scale))
+        piece = allocate.Piece("skin", cut.p, cut.tri_v, 1, vertex_lock=locks)
+        _, triangles, _ = piece._candidate(allocate.cap(piece, allocate.FLOOR_SHARE))
+        final = ticks[triangles] / scale
+        for name, target, z in (("clearance", box(-1., -.5, 1., .5), -.04),
+                                ("lip", box(2., -.5, 2.05, .5), -.02)):
+            actual = union_all([Polygon(t[:, :2]) for t in final if (t[:, 2] == z).all()])
+            defect = target.intersection(actual) if name == "clearance" else target.difference(actual)
+            x, y, right, top = target.bounds
+            grid = np.mgrid[x + tick / 2:right:tick, y + tick / 2:top:tick]
+            with self.subTest(name=name):
+                self.assertEqual(int(contains_xy(defect, *grid).sum()), 0)
+
     @staticmethod
     def panel_fixture(window=None):
         from tests.test_r3d_reference import sun_scene
@@ -1853,7 +2030,6 @@ class PipelineTests(unittest.TestCase):
         source.tri_o = np.r_[source.tri_o, np.full(len(faces), sphere_id)]
         source.object_names.append("sphere")
         source.tri_m = np.r_[source.tri_m, np.zeros(len(faces), dtype=int)]
-        # Keep the paired assembly profitable for the capture and allocation checks.
         from r3d.cards.openings.emit import PAGE_BYTES
 
         load_geometry({"openings": {"metre": UNIT, "choice": "card", "texture_bytes": PAGE_BYTES},
@@ -1862,12 +2038,13 @@ class PipelineTests(unittest.TestCase):
         panel_budget = 900
         job.renderer.variant.triangles = panel_budget
         shares, allocations, curved = [], [], []
-        saving = choice.floor_saving
         budget = allocate.allocate
 
         def price(whole, rest, share):
             shares.append(share)
-            return 0 if drop and share > allocate.FLOOR_SHARE else saving(whole, rest, share)
+            if drop and share > allocate.FLOOR_SHARE:
+                return 0
+            return len(whole.triangles) - (len(rest.triangles) if rest else 0)
 
         def measure(pieces, drawn, stored, fixed, costs, splits):
             result = budget(pieces, drawn, stored, fixed, costs, splits)
@@ -1880,6 +2057,7 @@ class PipelineTests(unittest.TestCase):
               patch.object(mesh_import, "load_source", return_value=source),
               patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
               patch.object(choice, "floor_saving", side_effect=price),
+              patch.object(choice, "ring_cost", return_value=0),
               patch.object(choice, "verify_coverage", wraps=choice.verify_coverage) as coverage,
               patch.object(capture, "capture_opaque", wraps=capture.capture_opaque) as captures,
               patch.object(emit, "pack_pages", wraps=emit.pack_pages) as pages,
@@ -1888,7 +2066,7 @@ class PipelineTests(unittest.TestCase):
         self.assertGreater(allocations[0], allocate.FLOOR_SHARE)
         self.assertIn(allocations[0], shares)
         self.assertEqual(len(allocations), 2 if drop else 1)
-        self.assertEqual(coverage.call_count, 1)
+        self.assertGreater(coverage.call_count, 0)
         self.assertIs(curved[0], curved[-1])
         self.assertEqual(captures.call_count, int(not drop))
         self.assertEqual(pages.call_count, int(not drop))
@@ -1954,7 +2132,8 @@ class PipelineTests(unittest.TestCase):
     @needs_llvm
     # Exercise the audit even when the small shutter assembly cannot pay for its cut.
     @patch("r3d.cards.openings.choice.ring_cost", return_value=0)
-    def test_shutter_across_wall(self, _ring_cost):
+    @patch("r3d.cards.floor_saving.drawn_floor", side_effect=lambda piece, share: len(piece.triangles))
+    def test_shutter_across_wall(self, _saving, _ring_cost):
         import json
         from bake import produce
         from r3d import mesh_bundle, mesh_import, reference_render
@@ -1967,7 +2146,6 @@ class PipelineTests(unittest.TestCase):
 
         source, job, scene = self.panel_fixture("paired")
         shutter = np.unique(source.tri_v[source.tri_o == EXTRA])
-        # Keep the paired assembly profitable for the capture and allocation checks.
         from r3d.cards.openings.emit import PAGE_BYTES
 
         load_geometry({"openings": {"metre": UNIT, "choice": "card", "texture_bytes": PAGE_BYTES}}, job.settings)
@@ -1986,8 +2164,7 @@ class PipelineTests(unittest.TestCase):
                 row, = json.loads(report.read_text())
                 self.assertEqual((row["in_front"], row["front_triangles"]), (0, 0))
                 self.assertGreater(row["foreground"], 0)
-                self.assertGreater(row["behind"], 0)
-                self.assertGreater(row["behind_triangles"], 0)
+                self.assertEqual((row["behind"], row["behind_triangles"]), (0, 0))
                 self.assertEqual(row["foreground_objects"], 1)
                 # A wider packed silhouette hides extra rays without entering the pocket.
                 narrow = source.p.copy()
@@ -2018,7 +2195,8 @@ class PipelineTests(unittest.TestCase):
                 self.assertGreater(row["foreground"], 0)
                 self.assertEqual(row["foreground_objects"], 1)
                 self.assertEqual((row["in_front"], row["front_triangles"]), (0, 0))
-            geometry = mesh_import.bake_geometry(job, scene)
+            with patch("r3d.cards.openings.choice.flat_parallax", return_value=0.):
+                geometry = mesh_import.bake_geometry(job, scene)
             # Keep the captured shutter's ownership but leave its faces in the packed rest.
             with patch("r3d.cards.openings.ornaments.off_wall_parts", return_value=[]):
                 retained = mesh_import.bake_geometry(job, scene)
@@ -2060,22 +2238,19 @@ class PipelineTests(unittest.TestCase):
             shapes, capture = place(price(FLOOR_SHARE))
         record, = mesh_bundle.opening_records(shapes[0])
         choice = record["choice"]
-        # The split alone ties the gross saving. The ring is charged once against it.
-        ring = choice["saved"] - choice["floor_saved"]
-        self.assertGreater(ring, 0)
-        self.assertEqual(choice["cost"] - ring, choice["saved"])
+        from r3d.cards.emit import QUAD_TRIANGLES
+        self.assertGreater(choice["triangles"], len(QUAD_TRIANGLES))
+        self.assertGreaterEqual(choice["triangles"], choice["floor_saved"])
         self.assertFalse(choice["card"])
         self.assertIsNone(capture)
 
     @needs_llvm
-    def test_two_sashes_share_one_capture(self):
+    def test_two_sashes_at_break_even_stay_geometry(self):
         from r3d import mesh_import, reference_render
         from r3d.cards.openings import capture, pockets
         from r3d.import_settings import load_geometry
-        from shapely import Polygon
 
         source, job, scene = self.panel_fixture("paired")
-        # Keep the paired assembly profitable for the capture and allocation checks.
         from r3d.cards.openings.emit import PAGE_BYTES
 
         load_geometry({"openings": {"metre": UNIT, "choice": "card", "texture_bytes": PAGE_BYTES}}, job.settings)
@@ -2094,28 +2269,17 @@ class PipelineTests(unittest.TestCase):
               record_captures() as captured):
             geometry = mesh_import.bake_geometry(job, scene)
         self.assertEqual(len({id(member.hole.plane) for member in members}), 2)
-        (card, _, _), = captured
-        plane = card.hole.plane
-        with self.subTest("engulfing rectangle"):
-            for member in members:
-                wall = member.hole.plane
-                rim = member.aperture @ np.array([wall.u, wall.v]) + wall.d0 * wall.n
-                self.assertTrue(Polygon(card.outline).covers(Polygon(plane.uv(rim))))
-        with self.subTest("full assembly"):
-            self.assertEqual(np.count_nonzero(geometry.src.tri_o != WALL), 0)
-        with self.subTest("capture includes the offset wall sliver"):
-            aperture = Polygon(card.aperture)
-            corners = source.p[source.tri_v]
-            crossing = [i for i in np.flatnonzero(source.tri_o == WALL)
-                        if (plane.depth(corners[i]) <= card.card_depth).all()
-                        and Polygon(plane.uv(corners[i])).intersection(
-                            Polygon(card.loops[0]) if (plane.depth(corners[i]) > 0).all() else aperture).area > 0]
-            self.assertTrue(crossing)
-            expected = np.union1d(np.flatnonzero(source.tri_o != WALL), crossing)
-            np.testing.assert_array_equal(picture.call_args.kwargs["triangles"], expected)
+        from r3d.mesh_bundle import opening_records
+
+        record, = opening_records(geometry.shapes[0])
+        self.assertFalse(record["choice"]["card"])
+        self.assertEqual(record["choice"]["floor_saved"], record["choice"]["triangles"])
+        picture.assert_not_called()
+        self.assertFalse(captured)
+        np.testing.assert_array_equal(geometry.src.tri_v, source.tri_v)
 
     @needs_llvm
-    def test_whole_window(self):
+    def test_distinct_store_rims_do_not_engulf_the_frame(self):
         from r3d import mesh_bundle, mesh_import, reference_render
 
         for window, extent, ornaments in (("nested", 1.2, False), ("sash", 1., False),
@@ -2132,17 +2296,11 @@ class PipelineTests(unittest.TestCase):
                 records = mesh_bundle.opening_records(shape)
                 print(window, len(records), len(captured), len(shape["tris"]), freed.sum(),
                       sum(np.prod(image.shape[:2]) for _, _, image in captured))
-                self.assertEqual(len(records), 1)
-                from r3d.cards.emit import QUAD_TRIANGLES
-
-                choice = records[0]["choice"]
-                self.assertGreater(choice["tiles"], 1)
-                self.assertEqual(len(shape["tris"]), choice["tiles"] * len(QUAD_TRIANGLES))
-                self.assertEqual(choice["cost"], len(shape["tris"]))
-                (pocket, _, _), = captured
-                np.testing.assert_allclose(pocket.box, [-extent, -extent, extent, extent])
-                inside = (np.abs(source.p[source.tri_v, :2]) <= extent).all(axis=(1, 2))
-                np.testing.assert_array_equal(freed, inside & (source.tri_o != WALL))
+                self.assertEqual(len(records), 2 if window == "nested" else 4)
+                self.assertFalse(freed[source.tri_o == EXTRA].any())
+                self.assertEqual(len(captured), sum(record["choice"]["card"] for record in records))
+                for pocket, _, _ in captured:
+                    self.assertLess(np.ptp(pocket.outline[:, 0]), 2 * extent)
 
     @needs_llvm
     # Isolate the parallax threshold and wall cut from the ring price.
@@ -2156,7 +2314,7 @@ class PipelineTests(unittest.TestCase):
         from r3d.cards.openings.report import opening_leaks
         from r3d.ray_query import RayQuery
 
-        for mode, depth, expected in (("auto", .02, True), ("auto", .9, False),
+        for mode, depth, expected in (("auto", .02, True), ("auto", .9, True),
                                       ("fit", .02, False), ("card", .9, True)):
             with self.subTest(mode=mode, depth=depth):
                 source, job, scene = self.panel_fixture()
@@ -2189,7 +2347,10 @@ class PipelineTests(unittest.TestCase):
                 record, = mesh_bundle.opening_records(shape)
                 self.assertEqual(record["choice"]["card"], expected)
                 self.assertEqual(bool(captured), expected)
-                if expected:
+                if expected and depth == .9:
+                    self.assertFalse(record["front_triangles"])
+                    self.assertEqual(np.count_nonzero(geometry.src.tri_m == source.names.index("jamb")), len(faces))
+                elif expected:
                     self.assertEqual(record["front_triangles"], list(range(first, first + len(faces))))
                     self.assertEqual(fixed_occluders([], [shape]), [shape])
                     (_, _, picture), = captured

@@ -295,7 +295,7 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
     return stand_ins
 
 
-def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units=None):
+def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units=None, *, flat=None):
     """Return pricing and placement functions. Units use full-source row indices."""
     from r3d.cards.emit import SIDE_PERCENTILES
     from r3d.cards.openings.capture import capture_opaque, picture_size, probe_pixels, texel_size
@@ -303,8 +303,8 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     from r3d.cards.openings.holes import wall_holes
     from itertools import groupby
     from r3d.cards.openings.choice import opening_candidates
-    from r3d.cards.openings.ornaments import flattened, grow_assemblies, off_wall_parts, owned_parts
-    from r3d.cards.openings.pockets import merge_pockets, pockets, prism_rows, unowned_rows
+    from r3d.cards.openings.ornaments import off_wall_parts, owned_parts
+    from r3d.cards.openings.pockets import DEEP, merge_pockets, pockets, unowned_rows
     from r3d.poses import focal_px
     from r3d.cards.openings.street import street_eyes
     from r3d.cards.openings.walls import wall_planes
@@ -332,7 +332,7 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
         return None
     src.alpha_test = AlphaTest(src, job.settings.alpha_keep)
     query = RayQuery(src.p, src.tri_v, hit_filter=camera_filter(src))
-    detected = pockets(src, holes, query, glass)
+    detected = pockets(src, holes, query, glass, **({} if flat is None else {"flat": flat}))
     if not detected:
         log("openings: 0 detected, 0 merged, 0 surviving")
         return None
@@ -341,28 +341,22 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     count = len(detected)
     points = src.p[src.tri_v]
     reserved = [np.flatnonzero(np.isin(source_rows, rows)) for rows in units or ()] + curve_rows
-    planes = {id(p.hole.plane): p.hole.plane for p in detected}
     detected = merge_pockets(detected)
-    detected = merge_pockets(grow_assemblies(src, detected, reserved, planes.values()))
-    ornaments = getattr(settings, "ornaments", False)
+    growth = [[] for _ in detected]
     for _, group in groupby(range(len(detected)), key=lambda i: id(detected[i].hole.plane)):
         indices = list(group)
         plane = detected[indices[0]].hole.plane
+        other = [w.tris for w in walls if w is not plane and len(w.tris) and
+                 (any(h.plane is w for h in holes) or plane.depth(points[w.tris]).min() > DEEP * unit)]
         parts = off_wall_parts(src, plane)
-        if not parts:
-            continue
-        owned = owned_parts(parts, [detected[i] for i in indices], plane, points, reserved, ornaments=ornaments)
-        uv, depths = plane.uv(points), plane.depth(points)
+        offers = owned_parts(parts, [detected[i] for i in indices], plane, points, reserved + other)
         for local, index in enumerate(indices):
-            pocket = flattened(detected[index], owned[local], uv)
-            rows = prism_rows(pocket, depths, uv)
-            detected[index] = replace(pocket, tris=np.setdiff1d(np.union1d(rows, pocket.tris), pocket.front))
-    # Bounding the union can bring another neighbour into the same bay.
-    while True:
-        merged = merge_pockets(detected, join_overlaps=True)
-        if len(merged) == len(detected):
-            break
-        detected = merged
+            pocket = detected[index]
+            for part in offers[local]:
+                if not np.isin(part, pocket.tris).all():
+                    growth[index].append(part)
+                    pocket = replace(pocket, tris=np.setdiff1d(pocket.tris, part))
+            detected[index] = pocket
     log(f"openings: {count} detected, {count - len(detected)} merged, {len(detected)} surviving")
     if units:
         full = load_source(job.settings)
@@ -393,7 +387,7 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     focal = focal_px(*size, camera.half_fov_short_tan)
     budget = getattr(settings, "texture_bytes", None)
     price = opening_candidates(src, detected, query, eyes, job.settings.seed, focal, mode, tick=tick, budget=budget,
-                               curve_rows=curve_rows)
+                               curve_rows=curve_rows, growth=growth)
 
     def place(choice):
         openings, choices = choice.kept, choice.prices
@@ -435,6 +429,7 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
         shape = opening_mesh(meshes)
         shape[mesh_bundle.OPENINGS] = records
         shape["curve_parts"] = curves
+        shape["foreground"] = [part for parts in growth for part in parts]
         shape["wall_cuts"] = [(p, records[i][mesh_bundle.OPENING_RIM]) for i, p in openings]
 
         def capture():
@@ -446,7 +441,7 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
             captures = []
             for slot, (owned, pocket) in enumerate(zip(selections, captured, strict=True)):
                 index = openings[slot][0]
-                tiles = choices[index].cost // len(QUAD_TRIANGLES)
+                tiles = choices[index].triangles // len(QUAD_TRIANGLES)
                 pitch = texel_size(pocket, size, camera.half_fov_short_tan, index, choice=records[index]["choice"],
                                    eyes=eyes, scale=scale, tiles=tiles)
                 plane = pocket.hole.plane
@@ -482,7 +477,7 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     return price, place
 
 
-def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None):
+def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None, choice_only=False):
     """Everything a mesh needs before its colours are final: the source, its
     ray intersector and the simplified geometry with the colours a smooth bake
     keeps. `scene` is None for a bare import."""
@@ -508,6 +503,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     openings = getattr(settings, "openings", None)
     selected_cards = card_decide.replaced_triangles(src, matches)[keep] if matches else np.zeros(len(tri_v), dtype=bool)
     candidates = None
+    flat = []
     if openings is not None:
         rows = np.flatnonzero(~selected_cards)
         remainder = with_triangles(kept_src, tri_v[rows], tri_t[rows], tri_m[rows], tri_o=kept_src.tri_o[rows])
@@ -521,8 +517,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
                                       src.tri_m[dropped], src.textures, settings.alpha_keep)
             glass = src.p[src.tri_v[dropped[~opaque]]]
         with recorder.step("openings", len(rows)) as step:
-            candidates = detect_openings(remainder, job, scene, openings.metre, source_rows, matches, glass)
+            candidates = detect_openings(remainder, job, scene, openings.metre, source_rows, matches, glass,
+                                         **({"flat": flat.append} if choice_only else {}))
             step["triangles_out"] = 0
+
+    if choice_only:
+        return (None if candidates is None else candidates[0](allocate.FLOOR_SHARE)), flat
 
     prepare = partial(_prepare_geometry, job, scene, carve, sweep_details, src, kept_src, selected,
                       accepted_cards, card_report)
@@ -619,6 +619,10 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
             parts = opening_shapes[0].pop("curve_parts", ())
             curve_parts = retained_curves(parts, ~replaced)
             protected = np.zeros(len(tri_v), dtype=bool)
+            foreground = np.zeros_like(replaced)
+            for rows in opening_shapes[0].pop("foreground"):
+                foreground[rows] = True
+            protected |= foreground[~replaced]
             for part in curve_parts:
                 protected[part.triangles] = True
             clipped, removed = cut_wall(kept_src, cuts, replaced, protected=protected)

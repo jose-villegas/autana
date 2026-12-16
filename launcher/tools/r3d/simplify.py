@@ -720,6 +720,13 @@ def _reuse_piece(cache, piece, *inputs):
     return piece
 
 
+def rest_piece(group, pos, rgb, tris, labels, owners, locks, deviation=0., options=REST_OPTIONS | PERMISSIVE, fixed=0):
+    """Prepare a rest group's floor with the same collapse and retained objects for pricing and allocation."""
+    used, collapse = _prepare_pass(pos, rgb, tris, labels, deviation, options, None, owners)
+    measure = partial(collapse.run, held=locks[used])
+    return allocate.Piece(str(group), collapse.points, collapse.triangles, 1, measure, fixed), used, collapse
+
+
 def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, deviation, options, position_scale,
                      held_locks, held, probes, rim, piece_cache):
     selected = (match_meshes(tri_o, labels, allocation.object_names, allocation.material_names, allocation.meshes)
@@ -776,12 +783,10 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     face_labels = face_labels.reshape(-1)
     prepared, rest_pieces = {}, {}
     for group, rows in rest_rows.items():
-        used, collapse = _prepare_pass(pos, rgb, tris[rows], face_labels[rows], deviation, rest_options, None, tri_o[rows])
+        piece, used, collapse = rest_piece(group, pos, rgb, tris[rows], face_labels[rows], tri_o[rows],
+                                          rest_locks, deviation, rest_options, int(held[rows].sum()))
         prepared[group] = used, collapse
         pinned = rest_locks[used]
-        measure = partial(collapse.run, held=pinned)
-        piece = allocate.Piece(str(group), collapse.points, collapse.triangles, 1, measure,
-                               int(held[rows].sum()))
         # Global face codes can shift when a different group disappears.
         rest_pieces[group] = _reuse_piece(piece_cache, piece, collapse.colours, labels[rows], collapse.owners, pinned)
     stand_ins = allocation.stand_ins or {}

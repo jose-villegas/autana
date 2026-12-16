@@ -79,7 +79,14 @@ def wall_planes(src, unit: float) -> list[WallPlane]:
             n /= np.linalg.norm(n, axis=0)
             u = np.array([-n[2], 0, n[0]])
             v = np.array([0., 1., 0.])
-            d0 = float(np.median(np.einsum("ij,j->i", centres[tris], n)))
+            # A detached relief can outweigh its supporting skin in triangle count.
+            vertices = src.p[src.tri_v[tris]]
+            uv = vertices @ np.stack((u, v)).T
+            border = ((uv == uv.min(axis=(0, 1))) | (uv == uv.max(axis=(0, 1)))).any(axis=(1, 2))
+            d0 = float(np.median(centres[tris[border]] @ n))
+            tris = tris[(np.abs(vertices @ n - d0) <= LAYER * unit).any(axis=1)]
+            if not len(tris):
+                continue
             planes.append(WallPlane(n, d0, u, v, tris, unit))
     log(f"openings walls: {len(planes)} planes")
     return planes

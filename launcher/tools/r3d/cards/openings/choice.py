@@ -1,8 +1,7 @@
 """Price a flat capture against the source visible from the region."""
 
 from dataclasses import dataclass, field, replace
-from functools import cache, partial
-from time import perf_counter
+from functools import cache
 from typing import NamedTuple
 
 import numpy as np
@@ -29,6 +28,10 @@ class Choice(NamedTuple):
     cost: int
     parallax_px: float
     card: bool
+    ring: int
+    triangles: int
+    texels: int
+    reason: str
 
 
 def flat_parallax(pocket, rows, eyes, query, focal_px, seen=None):
@@ -65,80 +68,40 @@ class OpeningChoice:
     kept: list = field(compare=False)
     owned: np.ndarray = field(compare=False)
     prices: list = field(compare=False)
+    variants: tuple
+    evaluated: list = field(compare=False)
     sizing: tuple[float, int] | None = field(compare=False, default=None)
 
 
 def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, tick=None, budget=None,
-                       curve_rows=()):
+                       curve_rows=(), growth=None):
     """Trace once per candidate set and retain measured pieces across floor shares."""
     from shapely import Polygon, covers, intersects_xy, relate_pattern
     from r3d.cards.openings.capture import picture_size, probe_pixels
-    from r3d.cards.openings.emit import budget_scale, picture_tiles, rim_mesh
+    from r3d.cards.openings.emit import RIM_TRIANGLES, budget_scale, picture_tiles, rim_mesh
     from r3d.cards.openings.ornaments import FACE, cut_wall, pocket_faces, slab_section, volume_cuts
     from r3d.cards.openings.street import nearest_opening_eye
     from r3d.cards.openings.pockets import bounded_lips
-    from r3d.cards.pages import PAGE_CONTENT_SIDE
-    from r3d.geometry import triangle_search
-    from r3d.simplify import object_groups
+    from r3d.cards.openings.rims import rim_locks
+    from r3d.mesh_source import with_triangles
+    from r3d.geometry import triangle_search, weld_keeping
+    from r3d.simplify import object_groups, rest_piece
 
     _, welded = weld_map(src.p.astype(np.float32), tolerance=None)
     groups = object_groups(src.p, src.tri_v, src.tri_o, welded=welded)
     pieces = grouped_indices(groups)
     place = tick is not None and choice != "fit"
-    search = triangle_search(src.p[src.tri_v]) if place else None
+    points = src.p[src.tri_v]
+    search = triangle_search(points) if place else None
     protected = np.zeros(len(src.tri_v), dtype=bool)
     for rows in curve_rows:
         protected[rows] = True
     curve_points = src.p[src.tri_v[protected]]
     curve_index = np.cumsum(protected) - 1
-    active, meshes, parallax = [], [], []
-    seen = np.zeros((len(detected), len(eyes)), dtype=bool)
-    for index, pocket in enumerate(detected):
-        rows = np.union1d(pocket.front, pocket.tris)
-        if place:
-            plane = pocket.hole.plane
-            wall = src.p[src.tri_v[plane.tris]]
-            near = plane.depth(src.p[src.tri_v[pocket.front]]).min(initial=0.)
-            pocket = replace(pocket, near=near).behind_wall(eyes, wall, tick)
-        shift = flat_parallax(pocket, rows, eyes, source, focal_px, seen[index])
-        parallax.append((rows, shift))
-        active.append(pocket)
-        meshes.append(rim_mesh(replace(pocket, lip=0.)))
-    all_rows = np.unique(np.concatenate([p.tris for p in active]))
-    corners = src.p[src.tri_v[all_rows]]
-    weights = uniform_barycentric(np.random.default_rng(seed), (len(corners), COVERAGE_SAMPLES))
-    samples = np.einsum("tsv,tvc->tsc", weights, corners)
-
-    @cache
-    def piece(group, row_bytes):
-        rows = np.frombuffer(row_bytes, dtype=np.intp)
-        return Piece(str(group), *compact(src.p, src.tri_v[rows]), 1) if len(rows) else None
-
-    @cache
-    def ring_piece(index, group, row_bytes, depth, lip):
-        """Cut the same remaining wall group as emission, with local triangle indices."""
-        from r3d.cards.openings.rims import rim_locks
-        from r3d.mesh_source import with_triangles
-
-        rest = piece(group, row_bytes)
-        rows = np.frombuffer(row_bytes, dtype=np.intp)
-        pocket = active[index]
-        plane = pocket.hole.plane
-        wall = np.flatnonzero(np.isin(rows, plane.tris))
-        plane = replace(plane, tris=wall)
-        pocket = replace(pocket, hole=replace(pocket.hole, plane=plane), card_depth=depth,
-                         lip=np.asarray(lip).reshape(2, 2))
-        local = with_triangles(src, rest.triangles, rest.triangles, np.zeros(len(rows), dtype=int),
-                               p=rest.positions, tri_o=groups[rows], colors=None, uv=())
-        rim = dict(points=[])
-        cut, _ = cut_wall(local, [(pocket, rim)], np.zeros(len(rows), dtype=bool), protected=protected[rows])
-        if not len(cut.tri_v):
-            return None
-        points, triangles = compact(cut.p, cut.tri_v)
-        locks = None
-        if rim["points"]:
-            locks = rim_locks(np.rint(points / tick), np.rint(np.asarray(rim["points"]) / tick))
-        return Piece(str(group), points, triangles, 1, vertex_lock=locks)
+    growth = growth or [[] for _ in detected]
+    for parts in growth:
+        for part in parts:
+            protected[part] = True
 
     def thin_capture(pocket, probes):
         """Classify whole source parts against the final prism and its visible probes."""
@@ -165,132 +128,194 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
         return replace(pocket, front=front, painted=tuple(painted), shifted=tuple(shifted), crossing=tuple(crossing))
 
     @cache
-    def coverage(indices):
-        candidates = [active[index] for index in indices]
-        cards = [meshes[index] for index in indices]
-        rows = np.unique(np.concatenate([pocket.tris for pocket in candidates]))
-        covered = np.zeros(len(src.tri_v), dtype=bool)
-        visible = seen[list(indices)]
-        covered[rows], reached = verify_coverage(source, card_query(cards), eyes, rows,
-                                                samples[np.searchsorted(all_rows, rows)], visible)
-        rays = len(eyes) * len(rows) * COVERAGE_SAMPLES
-        log(f"openings coverage: {len(eyes)} eyes, {len(rows) * COVERAGE_SAMPLES} samples, "
-            f"{rays} source rays and {reached} card rays traced")
+    def candidate(index, selected):
+        p = detected[index]
+        plane = p.hole.plane
+        if selected:
+            part = np.concatenate([growth[index][i] for i in selected])
+            behind = (plane.depth(points[part]) > p.card_depth).all(axis=1)
+            p = replace(p, envelope=plane.uv(points[part]).reshape(-1, 2),
+                        front=np.union1d(p.front, part[~behind]), tris=np.union1d(p.tris, part[behind]))
+        seen = np.zeros(len(eyes), dtype=bool)
         if place:
-            placed = []
-            for pocket, mask in zip(candidates, visible, strict=True):
-                eye = nearest_opening_eye(pocket, eyes, source)
-                if eye is None:
-                    eye = eyes[np.argmin(np.linalg.norm(eyes - pocket.centre, axis=1))]
-                probes = eyes[mask] if mask.any() else eye[None]
-                wall = src.p[src.tri_v[pocket.hole.plane.tris]]
-                pocket = replace(pocket, nearest_eye=eye).behind_wall(probes, wall, tick)
-                if curve_rows:
-                    pocket = thin_capture(pocket, probes if mask.any() else eyes)
-                placed.append(pocket)
-            candidates = bounded_lips(placed)
-        removed = np.zeros(len(src.tri_v), dtype=bool)
-        owned = []
-        for slot, pocket in enumerate(candidates):
-            rows_owned = np.union1d(pocket.front, pocket.tris[covered[pocket.tris]])
+            wall = points[np.concatenate((plane.tris, *p.layers))]
+            near = plane.depth(points[p.front]).min(initial=0.)
+            foremost = plane.depth(points[np.union1d(p.tris, p.front)]).min(initial=np.inf)
+            p = replace(p, near=near).behind_wall(eyes, wall, tick)
+            depths = {"bin": p.card_depth, "glass" if p.has_glass else "rim": detected[index].card_depth,
+                      "wall": 0., "front": foremost}
+            # A lip ahead of a supporting wall would obscure its uncut surface.
+            skin = plane.depth(wall)
+            depths = {name: d for name, d in depths.items() if np.isfinite(d) and d >= min(p.card_depth, skin.max())}
+            eye = nearest_opening_eye(p, eyes, source)
+            if eye is None:
+                eye = eyes[np.argmin(np.linalg.norm(eyes - p.centre, axis=1))]
+            p = replace(p, nearest_eye=eye)
+        else:
+            depths = {"rim": p.card_depth}
+        samples = uniform_barycentric(np.random.default_rng(seed), (len(p.tris), COVERAGE_SAMPLES))
+        samples = np.einsum("tsv,tvc->tsc", samples, points[p.tris])
+        trials = []
+        for name, depth in depths.items():
+            if any(depth == q.card_depth for _, q in trials):
+                continue
+            seen.fill(False)
+            q = replace(p, card_depth=depth, plane_name=name, lip=0.)
+            covered, _ = verify_coverage(source, card_query([rim_mesh(q)]), eyes, p.tris, samples, seen[None])
+            # A deeper trial cannot shed the thin part that set the foremost owned depth.
+            if name == "front" and (not covered.all() or (trials and trials[0][1].painted)):
+                continue
+            q = replace(q, tris=p.tris[covered])
             if place:
-                nearby = pocket_faces(pocket, search, protected)
+                q = q.behind_wall(eyes[seen] if seen.any() else eyes, wall, tick, depth)
+                if curve_rows:
+                    front = min((plane.depth(points[part]).min() for part in growth[index]), default=q.near)
+                    q = thin_capture(replace(q, near=min(q.near, front)), eyes[seen] if seen.any() else eyes)
+                nearby = pocket_faces(q, search, protected)
                 local, _, _, footprints = nearby
-                wall = pocket.hole.plane.tris
-                outline = Polygon(pocket.outline)
-                overlap = np.isin(local, wall) & relate_pattern(footprints, outline, "T********")
+                outline = Polygon(q.outline)
+                overlap = np.isin(local, plane.tris) & relate_pattern(footprints, outline, "T********")
                 full = covers(outline, footprints)
                 whole = local[overlap & full].tolist()
-                partial_rows = local[overlap & ~full].tolist()
-                for row, section in volume_cuts(pocket, nearby, wall):
-                    (whole if section.covers(FACE) else partial_rows).append(row)
-                fragments = np.asarray(partial_rows, dtype=int)
-                rows_owned = np.setdiff1d(np.union1d(rows_owned, np.asarray(whole, dtype=int)), fragments)
-                candidates[slot] = replace(pocket, fragments=fragments)
-            owned.append(rows_owned[~removed[rows_owned]])
-            removed[rows_owned] = True
-        rests = {}
-        offers = []
-        for index, pocket, mesh, mask, saved in zip(indices, candidates, cards, visible, owned, strict=True):
-            traced, shift = parallax[index]
-            if not np.array_equal(saved, traced):
-                shift = flat_parallax(pocket, saved, eyes, source, focal_px)
-            pairs = []
-            for group, local in grouped_indices(groups[saved]).items():
-                if group not in rests:
-                    rows = pieces[group]
-                    left = rows[~removed[rows]]
-                    rests[group] = left, piece(group, left.astype(np.intp, copy=False).tobytes())
-                left, rest = rests[group]
-                whole = np.union1d(left, saved[local]).astype(np.intp, copy=False)
-                pairs.append((piece(group, whole.tobytes()), rest))
-            interior = np.intersect1d(pocket.tris, saved)
-            kept = replace(pocket, tris=interior,
-                           front=np.setdiff1d(saved, interior),
-                           visible_eyes=np.flatnonzero(mask))
-            rings = []
-            if place:
-                nearby = pocket_faces(kept, search, protected)[0]
-                for group in np.unique(groups[nearby[~removed[nearby]]]):
-                    rows = pieces[group]
-                    key = rows[~removed[rows]].astype(np.intp, copy=False).tobytes()
-                    cut = ring_piece(index, group, key, kept.card_depth, tuple(kept.lip.ravel()))
-                    if cut is not None:
-                        rings.append((cut, piece(group, key)))
-            offers.append((index, kept, saved, len(mesh[2]), shift, pairs, rings))
+                fragments = local[overlap & ~full].tolist()
+                for row, section in volume_cuts(q, nearby, plane.tris):
+                    (whole if section.covers(FACE) else fragments).append(row)
+                q = replace(q, front=np.union1d(q.front, np.asarray(whole, dtype=int)),
+                            fragments=np.asarray(fragments, dtype=int))
+            saved = np.union1d(q.front, q.tris)
+            if selected and not np.isin(part, saved).all():
+                continue
+            shift = flat_parallax(q, saved, eyes, source, focal_px, seen)
+            trials.append((shift, replace(q, visible_eyes=np.flatnonzero(seen))))
+        return min(trials, key=lambda trial: trial[0], default=(np.inf, p))
 
+    @cache
+    def piece(group, row_bytes, cuts=()):
+        rows = np.frombuffer(row_bytes, dtype=np.intp)
+        if not len(rows):
+            return None
+        pos, tris = compact(src.p, src.tri_v[rows])
+        if not place:
+            return Piece(str(group), pos, tris, 1)
+        owners = src.tri_o[rows]
+        if cuts:
+            local = with_triangles(src, tris, tris, np.zeros(len(rows), dtype=int),
+                                   p=pos, tri_o=owners, colors=None, uv=())
+            cards = []
+            for key, lip in cuts:
+                q = candidate(*key)[1]
+                plane = q.hole.plane
+                wall = replace(plane, tris=np.flatnonzero(np.isin(rows, plane.tris)))
+                cards.append((replace(q, hole=replace(q.hole, plane=wall), lip=np.reshape(lip, (2, 2))), dict(points=[])))
+            cut, _ = cut_wall(local, cards, np.zeros(len(rows), dtype=bool), protected=protected[rows])
+            if not len(cut.tri_v):
+                return None
+            pos, tris = compact(cut.p, cut.tri_v)
+            rim = np.concatenate([r["points"] for _, r in cards])
+            owners = cut.tri_o
+        pos, tris = weld_keeping(pos, tris)
+        locks = rim_locks(np.rint(pos / tick), np.rint(rim / tick)) if cuts else np.zeros(len(pos), dtype=bool)
+        pos[locks] = np.rint(pos[locks] / tick) * tick
+        return rest_piece(group, pos, np.zeros_like(pos), tris, owners, owners, locks)[0]
+
+    @cache
+    def coverage(keys):
+        shifts, pockets = zip(*(candidate(*key) for key in keys))
         sizing = None
+        sizes = [None] * len(keys)
         if place:
-            placed = [row[1] for row in offers]
-            pitches = [probe_pixels(p, eyes, focal_px)[0] for p in placed]
-            sizes = [picture_size(p.loops[0], pitch) for p, pitch in zip(placed, pitches, strict=True)]
-            # Only a split can change the price. Otherwise leave the budget to the settled capture.
-            if any(max(size) > PAGE_CONTENT_SIDE for size in sizes):
-                sizing = budget_scale(placed, pitches, budget)
-                for slot, (index, pocket, saved, cost, shift, pairs, rings) in enumerate(offers):
-                    size = picture_size(pocket.loops[0], pitches[slot] * sizing[0])
-                    offers[slot] = index, pocket, saved, cost * len(picture_tiles(size)), shift, pairs, rings
+            pockets = bounded_lips(pockets)
+            pitches = [probe_pixels(p, eyes, focal_px)[0] for p in pockets]
+            sizing = budget_scale(pockets, pitches, budget)
+            sizes = [picture_size(p.loops[0], pitch * sizing[0]) for p, pitch in zip(pockets, pitches, strict=True)]
+        removed = np.zeros(len(groups), dtype=bool)
+        states, offers = {}, []
+        for key, p, shift, size in zip(keys, pockets, shifts, sizes, strict=True):
+            saved = np.union1d(p.front, p.tris)
+            saved = saved[~removed[saved]]
+            removed[saved] = True
+            interior = np.intersect1d(p.tris, saved)
+            p = replace(p, tris=interior, front=np.setdiff1d(saved, interior))
+            nearby = pocket_faces(p, search, protected)[0] if place else saved[:0]
+            nearby = np.union1d(nearby, p.fragments)
+            pairs, rings = [], []
+            for group in np.unique(groups[np.union1d(saved, nearby)]):
+                rows = pieces[group]
+                before, cuts = states.get(group, (piece(group, rows.astype(np.intp).tobytes()), ()))
+                left = rows[~removed[rows]].astype(np.intp).tobytes()
+                rest = piece(group, left, cuts)
+                if before is not None:
+                    pairs.append((before, rest))
+                if place and np.any(groups[nearby] == group) and rest is not None:
+                    cuts += ((key, tuple(p.lip.ravel())),)
+                    cut = piece(group, left, cuts)
+                    rings.append((cut, rest))
+                    rest = cut
+                states[group] = rest, cuts
+            if place:
+                p = replace(p, picture=tuple(size))
+            cost = len(RIM_TRIANGLES) * (len(picture_tiles(size)) if place else 1)
+            offers.append((key[0], p, saved, cost, shift, pairs, rings))
         return offers, sizing
 
-    return partial(chosen_cards, coverage, len(detected), len(src.tri_v), choice)
+    def price(share):
+        def grow(indices):
+            keys = [(i, ()) for i in indices]
+            offers, sizing = coverage(tuple(keys))
+            for slot, i in enumerate(indices):
+                if offers[slot][4] > PARALLAX_LIMIT:
+                    continue
+                for j in range(len(growth[i])):
+                    trial = keys.copy()
+                    trial[slot] = i, (*keys[slot][1], j)
+                    if candidate(*trial[slot])[0] > PARALLAX_LIMIT:
+                        continue
+                    proposed, scale = coverage(tuple(trial))
+                    old, new = [price_offer(row, share, choice) for row in (offers[slot], proposed[slot])]
+                    if new.floor_saved - new.triangles > old.floor_saved - old.triangles:
+                        keys, offers, sizing = trial, proposed, scale
+            return offers, sizing
+
+        return chosen_cards(grow, len(detected), len(groups), choice, share)
+
+    return price
 
 
 def ring_cost(rings, share):
-    """Charge each affected group's increase without credit for any material cut away."""
-    return sum(max(0, floor_saving(cut, rest, share)) for cut, rest in rings)
+    """Signed change in the remaining groups at the allocation floor."""
+    return sum(-floor_saving(rest, cut, share) for cut, rest in rings)
+
+
+def price_offer(offer, share, choice):
+    _, pocket, saved, triangles, shift, pairs, rings = offer
+    texels = int(np.prod(pocket.picture)) if getattr(pocket, "picture", ()) else 0
+    floor = sum(floor_saving(whole, rest, share) for whole, rest in pairs)
+    ring = ring_cost(rings, share)
+    card = len(saved) and floor > triangles + ring and (choice == "card" or (choice == "auto" and shift <= PARALLAX_LIMIT))
+    reason = ("saving" if card else "fit" if choice == "fit" else "shift"
+              if choice == "auto" and shift > PARALLAX_LIMIT else "no rows" if not len(saved) else "saving too low")
+    return Choice(len(saved), floor - ring, triangles + ring, shift, bool(card), ring, triangles, texels, reason)
 
 
 def chosen_cards(coverage, count, triangles, choice, share):
-    """Remove unprofitable cards until every survivor pays for its distinct faces at this share."""
-    seconds = measured = measured_triangles = 0
-    choices = [None] * count
+    """Reprice after drops so shared cuts are charged once in opening order."""
+    choices, evaluated = [None] * count, [None] * count
     active = tuple(range(count))
     while active:
         freed = np.zeros(triangles, dtype=bool)
         kept = []
         offers, sizing = coverage(active)
-        start = perf_counter()
-        pieces = (piece for *_, pairs, rings in offers for pair in pairs + rings for piece in pair)
-        batch, faces = measure_floors(pieces, share)
-        measured += batch
-        measured_triangles += faces
-        for index, pocket, saved, cost, shift, pairs, rings in offers:
-            floor = sum(floor_saving(whole, rest, share) for whole, rest in pairs)
-            ring = ring_cost(rings, share)
-            cost += ring
-            card = floor > cost and (choice == "card" or (choice == "auto" and shift <= PARALLAX_LIMIT))
-            choices[index] = Choice(len(saved), floor - ring, cost, shift, card)
-            if card:
+        measure_floors((p for row in offers for pair in row[5] + row[6] for p in pair), share)
+        for row in offers:
+            index, pocket, saved = row[:3]
+            evaluated[index] = pocket
+            choices[index] = price_offer(row, share, choice)
+            if choices[index].card:
                 kept.append((index, pocket))
                 freed[saved] = True
-        seconds += perf_counter() - start
         log(f"openings round: {len(kept)} of {len(active)} cards kept, {freed.sum()} freed")
         if len(kept) == len(active) or not kept:
-            log(f"openings pricing: share {share:g}, {measured} pieces measured in {seconds:.3f}s, "
-                f"{measured_triangles} triangles")
-            for index, result in enumerate(choices):
-                log(f"openings pocket {index}: source saved {result.saved}, floor saved {result.floor_saved}, "
-                    f"cost {result.cost}, parallax {result.parallax_px:g} px, {'kept' if result.card else 'dropped'}")
-            log(f"openings floor saved: {sum(result.floor_saved for result in choices if result.card)}")
-            return OpeningChoice(tuple(index for index, _ in kept), kept, freed, choices, sizing)
+            variants = tuple((p.card_depth, p.loops[0].tobytes(), p.picture, p.tris.tobytes(), p.front.tobytes())
+                             for _, p in kept if p is not None)
+            return OpeningChoice(tuple(index for index, _ in kept), kept, freed, choices, variants, evaluated, sizing)
         active = tuple(index for index, _ in kept)
