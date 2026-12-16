@@ -58,15 +58,23 @@ def source_layout(source, size):
     return SourceLayout(triangle_search(corners), texel_uvs(source, size), piece, material, size)
 
 
+# The least sine squared between two directions that still span an area, in float64.
+SLIVER = 1e-12
+
+
+def _inverse(gram):
+    """The inverses of (n, 2, 2) products of two directions with themselves; NaN where they span no area."""
+    a, b, c = gram[:, 0, 0], gram[:, 0, 1], gram[:, 1, 1]
+    det = a * c - b * b
+    det = np.where(det > SLIVER * a * c, det, np.nan)
+    return np.stack([np.stack([c, -b], axis=1), np.stack([-b, a], axis=1)], axis=1) / det[:, None, None]
+
+
 def _gradients(corners, uv):
     """Each triangle's texels per unit along space's axes, (n, 2, 3); NaN for one without area."""
     edges = np.stack([corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]], axis=1)
-    gram = np.einsum("nik,njk->nij", edges, edges)
-    a, b, c = gram[:, 0, 0], gram[:, 0, 1], gram[:, 1, 1]
-    det = a * c - b * b
-    det = np.where(det > np.finfo(np.float64).eps * a * c, det, np.nan)
-    inverse = np.stack([np.stack([c, -b], axis=1), np.stack([-b, a], axis=1)], axis=1) / det[:, None, None]
-    return np.einsum("nic,nij,njk->nck", np.stack([uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]], axis=1), inverse, edges)
+    steps = np.stack([uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]], axis=1)
+    return np.einsum("nic,nij,njk->nck", steps, _inverse(np.einsum("nik,njk->nij", edges, edges)), edges)
 
 
 def _plane_uvs(points, corners, uv):
@@ -78,18 +86,13 @@ def _stretch(corners, uv, source_corners, source_uv):
     """How far each triangle's texture stretches or squeezes against the source's, 1 not at all; NaN without area on
     either side."""
     source = _gradients(source_corners, source_uv)
-    along = np.einsum("nck,ndk->ncd", source, source)
-    det = along[:, 0, 0] * along[:, 1, 1] - along[:, 0, 1] ** 2
-    good = det > np.finfo(np.float64).eps * along[:, 0, 0] * along[:, 1, 1]
-    moved = np.full((len(corners), 3, 3), np.nan)
-    baked = _gradients(corners, uv)
-    good &= np.isfinite(baked).all(axis=(1, 2))
+    back = _inverse(np.einsum("nck,ndk->ncd", source, source))
     # A step on the baked triangle, through its UVs, is this step on the source.
-    moved[good] = np.einsum("nck,ncd->nkd", source[good], np.linalg.solve(along[good], baked[good]))
+    moved = np.einsum("nck,ncd,ndl->nkl", source, back, _gradients(corners, uv))
+    good = np.isfinite(moved).all(axis=(1, 2))
     out = np.full(len(corners), np.nan)
-    if good.any():
-        longest, shortest = np.linalg.svd(moved[good], compute_uv=False)[:, :2].T
-        out[good] = np.maximum(longest, 1.0 / np.maximum(shortest, np.finfo(np.float64).tiny))
+    longest, shortest = np.linalg.svd(moved[good], compute_uv=False)[:, :2].T
+    out[good] = np.maximum(longest, 1.0 / np.maximum(shortest, np.finfo(np.float64).tiny))
     return out
 
 

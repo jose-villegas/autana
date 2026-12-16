@@ -156,6 +156,16 @@ class SourceChartsTests(unittest.TestCase):
         mesh.tris = np.array([[0, 1, 2], [0, 2, 2]])
         self.assertEqual(self.luvs_of(mesh, source).codes.tolist(), [1, luvs.PLAIN])
 
+    def test_a_source_whose_uvs_lie_on_a_line_draws_plain(self):
+        # Rounding leaves some of these lines a sliver of area: every slope must come out plain, none may raise.
+        mesh, source = fake_scene()
+        for slope in np.linspace(0.01, 3.0, 300):
+            u = source.p[:, 0] * 0.7 + source.p[:, 1] * 0.3
+            source.uv = np.column_stack([u, slope * u])
+            layout = source_charts.source_layout(source, SIZE)
+            corners = source_charts.corner_uvs(source.p, mesh.tris, layout)
+            self.assertEqual(corners.material.tolist(), [source_charts.UNMAPPED] * 2)
+
     def test_a_wall_of_many_repeats_stays_in_int16(self):
         mesh, source = fake_scene()
         source.uv = source.uv * 20 + 500
