@@ -280,7 +280,7 @@ class SourceEntriesTests(unittest.TestCase):
 
 
 class TextureStageTests(unittest.TestCase):
-    """The stage over a scene of three textured materials, with the gain each has."""
+    """The stage over a scene of three textured materials, with the gain each has in every view."""
 
     def pack(self, gains):
         mesh = SimpleNamespace()
@@ -300,12 +300,17 @@ class TextureStageTests(unittest.TestCase):
             return calls, parse_pack(texture_stage.texture(b"", job, SimpleNamespace(size=SIZE), "references"))
 
     def test_only_the_materials_that_gain_are_packed(self):
-        calls, packed = self.pack([0.5, -0.1, 2.0])
+        calls, packed = self.pack([[0.5, -0.1, 2.0], [0.6, -0.1, 1.0], [0.5, 0.1, 3.0]])
         self.assertEqual(calls, [[0, 2, 3], [0, 3]])
         self.assertEqual([blob for _, (_, blob) in sorted(packed.items())], [bytes([0]), bytes([3])])
 
     def test_a_renderer_no_texture_helps_packs_none(self):
-        self.assertEqual(self.pack([0.0, -0.1, 0.0])[1], {})
+        self.assertEqual(self.pack([[0.0, -0.1, 0.0]] * 3)[1], {})
+
+    def test_a_gain_within_its_standard_error_is_not_packed(self):
+        # Over three views: 3 in all against an error of 4.6, and 3 against 1.7.
+        calls, _ = self.pack([[4.0, 2.0, 0.0], [-1.0, 1.0, 0.0], [0.0, 0.0, 0.0]])
+        self.assertEqual(calls[-1], [2])
 
 
 if __name__ == "__main__":

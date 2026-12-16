@@ -19,8 +19,8 @@ BYTE_MAX = 255.0
 
 
 def texture_gains(bundle, pack, references, count):
-    """(count,) summed CIE76 error each texture takes off `bundle`'s pictures of the training views in the folder
-    `references`. `pack` (bytes) holds the same `count` textures, in one order, for every mesh it draws. Pixels the
+    """(views, count) summed CIE76 error each texture takes off each of `bundle`'s pictures of the training views in the
+    folder `references`. `pack` (bytes) holds the same `count` textures, in one order, for every mesh it draws. Pixels the
     solve gives no weight, where a reference shows sky or a surface facing away, count for no texture."""
     stored = stored_colours(bundle)
     cuts, textures = scene_cuts(stored, parse_pack(pack))
@@ -29,7 +29,7 @@ def texture_gains(bundle, pack, references, count):
     seen = [weighted(cut_pixels(cut, textures, [view])) for view in views]
     plain = [pixels._replace(pattern=np.ones_like(pixels.pattern)) for pixels in seen]
     textured_rgb, plain_rgb = (solve(stored.rgb, [cut], [joined(drawn)]) for drawn in (seen, plain))
-    gains = np.zeros(count)
+    gains = []
     for (width, height, _lens, _pose, picture, _normal), with_textures, without in zip(views, seen, plain):
         def error(pixels, rgb):
             shown = picture.reshape(-1, 3).astype(np.float64)
@@ -40,8 +40,14 @@ def texture_gains(bundle, pack, references, count):
         drawn = cut.texture[with_textures.corner % len(cut.tris)]
         on = drawn >= 0
         less = error(without, plain_rgb) - error(with_textures, textured_rgb)
-        gains += np.bincount(drawn[on] % count, less[on], count)
-    return gains
+        gains.append(np.bincount(drawn[on] % count, less[on], count))
+    return np.array(gains)
+
+
+def gain_beyond_error(gains):
+    """(count,) bool of the textures whose gain over the views of the (views, count) `gains` is more than its standard
+    error: a smaller one can be a few views' luck, and a texture costs draw time in every view."""
+    return gains.sum(axis=0) > gains.std(axis=0, ddof=1) * np.sqrt(len(gains))
 
 
 def weighted(pixels):

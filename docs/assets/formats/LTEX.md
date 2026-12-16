@@ -23,7 +23,7 @@ A scene names the renderers it draws textured, and the side of their textures, i
 | Sponza | `atrium_fitted_full` | [`sponza.textures.toml`](../../../launcher/demo/sponza/sponza.textures.toml) |
 
 The texture bake ([`texture_stage.py`](../../../launcher/tools/r3d/texture/texture_stage.py)) chooses the
-materials: those whose texture brings the mesh nearer its references
+materials: those whose texture brings the mesh nearer its references by more than one standard error
 ([`texture_gain.py`](../../../launcher/tools/r3d/colours/texture_gain.py)). The rest stay vertex coloured.
 
 ```mermaid
@@ -34,8 +34,8 @@ flowchart LR
     Levels --> Without["Colours solved<br/>with none"]
     With --> Gain["Error each material<br/>takes off the training views"]
     Without --> Gain
-    Gain -->|"above zero"| Pack["Texture pack"]
-    Gain -->|"zero or less"| Plain["Vertex colours"]
+    Gain -->|"above its standard error"| Pack["Texture pack"]
+    Gain -->|"within it, or a loss"| Plain["Vertex colours"]
 ```
 
 ![Bistro's street on host: the source render, the vertex colours alone, and the cobblestones and beige brick textured, with each one's CIE76 error against the source](../../images/render/bistro-street-textured.png)

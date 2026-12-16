@@ -226,7 +226,7 @@ class TextureGainTests(unittest.TestCase):
         bundle = fitted_bundle()
         with tempfile.TemporaryDirectory() as work, mock.patch.object(colour_solve, "PRIOR_PIXELS", WEAK_PRIOR):
             write_references(pathlib.Path(work), textured)
-            return texture_gain.texture_gains(bundle, checker_pack(bundle, halves=True), work, 2)
+            return texture_gain.texture_gains(bundle, checker_pack(bundle, halves=True), work, 2).sum(axis=0)
 
     def test_a_texture_gains_where_the_references_show_its_pattern_and_loses_where_they_do_not(self):
         left, right = self.gains("left")
@@ -238,10 +238,11 @@ class TextureGainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             write_references(pathlib.Path(work), True)
             gains = texture_gain.texture_gains(bundle, checker_pack(bundle), work, 1)
-            self.assertEqual(gains.shape, (1,))
+            self.assertEqual(gains.shape, (len(EYES), 1))
             (pathlib.Path(work) / fit_sets().training[0][0]).write_text(
                 poses_text(SIZE, SIZE, LENS, 0.1, [(*eye, EYE_Z, 0.0, 0.0, 1.0) for eye in EYES]))
-            self.assertEqual(texture_gain.texture_gains(bundle, checker_pack(bundle), work, 1).tolist(), [0.0])
+            self.assertEqual(texture_gain.texture_gains(bundle, checker_pack(bundle), work, 1).tolist(),
+                             [[0.0]] * len(EYES))
 
 
 class StoredColoursTests(unittest.TestCase):

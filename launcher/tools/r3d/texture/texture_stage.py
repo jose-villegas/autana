@@ -4,7 +4,7 @@ import numpy as np
 
 from asset.asset_pack import build_pack
 from r3d import log, mesh_bundle
-from r3d.colours.texture_gain import texture_gains
+from r3d.colours.texture_gain import gain_beyond_error, texture_gains
 from r3d.lit_mesh import read_bundle_mesh
 from r3d.mesh_source import load_source
 from r3d.texture.source_charts import source_entries, source_layout, textured_materials
@@ -25,7 +25,7 @@ def texture(bundle, job, textures, references):
         return build_pack([row for mesh, name in parts for row in source_entries(mesh, name, source, layout, chosen)])
 
     every = textured_materials(source)
-    gains = texture_gains(bundle, pack(every), references, len(every))
-    chosen = [material for material, gain in zip(every, gains) if gain > 0]
+    gains = gain_beyond_error(texture_gains(bundle, pack(every), references, len(every)))
+    chosen = [material for material, gain in zip(every, gains) if gain]
     log(f"textures: {len(chosen)} of {len(every)} materials gain")
     return pack(chosen) if chosen else build_pack([])
