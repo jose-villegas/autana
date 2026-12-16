@@ -29,7 +29,9 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
         entries, copies = fitted, fitted_copies
     entries = mesh_bundle.rename_rest(entries, copies, name)
     rest_assets = mesh_bundle.rest_asset_names(entries, mesh_bundle.rest_parts(entries, copies))
-    replaced = {key for key, kind, _ in entries if key in rest_assets and kind != curve_format.TYPE}
+    expected = {kind for _, kind, _ in entries}
+    retained = (curve_format.TYPE, mesh_bundle.HOLD_TYPE)
+    replaced = {key for key, kind, _ in entries if key in rest_assets and kind not in retained}
     morph = any(kind == morph_asset.TYPE and key in replaced for key, kind, _ in entries)
     q, rgb, tris, double, face = finest_triangles(mesh)
     build_morph = morph_blob if morph else None
@@ -39,7 +41,19 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     entries = [row for row in entries if row[0] not in replaced]
     if camera is not None:
         rest, entries = cull_scene(rest, entries, copies, camera, build_morph)
-    return mesh_bundle.encode(entries + rest, copies)
+    result = mesh_bundle.encode(entries + rest, copies)
+    if start is not None:
+        final, placements = mesh_bundle.decode(result)
+        missing = expected - {kind for _, kind, _ in final}
+        if missing or mesh_bundle.encode_manifest(placements) != mesh_bundle.encode_manifest(copies):
+            raise SettingsError(f"levels lost start entries {sorted(missing)} or changed copy placements")
+        from r3d.fit.held_parts import labels
+
+        if mesh_bundle.HOLD_TYPE in expected:
+            stored = read_rest_mesh(final, placements)
+            q, _, triangles, *_ = finest_triangles(stored)
+            labels(final, q, triangles)
+    return result
 
 
 def _fitted_copy_colours(data, entries, copies):

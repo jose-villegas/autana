@@ -280,7 +280,7 @@ def hidden_copy_pixels(source, carved, meshes, poses_path, device="cuda"):
                for m in meshes]
     hidden = np.zeros((len(meshes), len(poses)))
     with torch.no_grad():
-        for i, (matrix, reference, copy) in enumerate(zip(matrices, *buffers)):
+        for i, (matrix, reference, copy) in enumerate(zip(matrices, buffers.depth, buffers.copy)):
             for k, (render, points) in enumerate(renders):
                 fitted, _shown = distance(render, points, matrix)
                 hidden[k, i] = float((copy & (fitted < reference * (1 - IN_FRONT))).float().mean())

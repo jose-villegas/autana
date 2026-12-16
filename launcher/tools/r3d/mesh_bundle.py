@@ -16,6 +16,8 @@ from r3d.texture import luvs_layout, texture_asset
 SUFFIX = ".bundle"
 MANIFEST = "copies"
 MANIFEST_TYPE = b"MCOP"
+HOLD_TYPE = b"MHLD"
+HOLD_SUFFIX = "~h"
 VERSION = 2
 HEADER = struct.Struct("<HHIII")
 U16_MAX = (1 << 16) - 1
@@ -281,7 +283,7 @@ def rest_asset_names(entries, parts):
     names = {}
     suffixes = {lcol_asset.TYPE: lcol_asset.NAME_SUFFIX, lod_asset.TYPE: lod_asset.NAME_SUFFIX,
                 morph_asset.TYPE: morph_asset.NAME_SUFFIX, curve_format.TYPE: curve_format.NAME_SUFFIX,
-                mesh_asset.TYPE: ""}
+                mesh_asset.TYPE: "", HOLD_TYPE: HOLD_SUFFIX}
     if any(kind in (texture_asset.UVS_TYPE, texture_asset.TYPE) for _, kind, _ in entries):
         from r3d.texture import uv_transfer
         suffixes[texture_asset.UVS_TYPE] = uv_transfer.NAME_SUFFIX

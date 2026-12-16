@@ -115,6 +115,11 @@ def plan_cut(meshes, entries, copies, camera):
 
     keep = np.ones(len(joined.tris), dtype=bool)
     keep[rest_rows] = seen[:len(rest_rows)]
+    from r3d.fit.held_parts import labels
+
+    held = labels(entries, joined.pos, joined.tris[rest_rows])
+    if held is not None:
+        keep[rest_rows[held[:, 0] >= 0]] = True
     keep = kept_rows(joined, keep)
     final[:len(rest_rows)] = keep[rest_rows]
     ends = np.cumsum([len(mesh.tris) for mesh in meshes[:-1]], dtype=np.intp)

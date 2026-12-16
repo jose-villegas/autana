@@ -234,6 +234,7 @@ class ThinUnitTests(unittest.TestCase):
         settings.simplify = SimpleNamespace(dense_edge=BAR_HEIGHT, colour_deviation=1., seal_seams=False)
         job, = albedo_jobs(settings)
         job.renderer.variant.triangles = count - 1
+        job.renderer.fit = SimpleNamespace()
         pose = np.array([0., 0., PROBE_DISTANCE, 0., 0., -1.])
         views = ProbeViews([pose], [], {})
         with patch.object(emit, 'carded', return_value=([], {})), \
@@ -242,6 +243,17 @@ class ThinUnitTests(unittest.TestCase):
         expected = BAR_COUNT * len(emit.QUAD_TRIANGLES)
         self.assertEqual(geometry.mesh_report['bar_triangles'], expected)
         self.assertTrue(geometry.tri_double[-expected:].all())
+        from r3d.appearance_simplify import start_mesh
+        from r3d.fit import held_parts
+
+        with tempfile.TemporaryDirectory() as folder:
+            mesh_import.write_baked(job, None, folder, "bars", geometry)
+            start = start_mesh(pathlib.Path(folder) / "bars.bundle")
+        self.assertEqual(int((start.held[:, 0] >= 0).sum()), expected)
+        held_parts.check(start, start)
+        for changed in (start._replace(points=start.points * 1.2), start._replace(rgb=start.rgb + .2)):
+            with self.assertRaisesRegex(ValueError, "held"):
+                held_parts.check(start, changed)
         self.assertEqual(geometry.mesh_report['scene_total'], len(geometry.tris))
         self.assertGreaterEqual(geometry.mesh_report['object_triangles'][0]['triangles'], expected)
 

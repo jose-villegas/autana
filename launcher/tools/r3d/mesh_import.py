@@ -416,6 +416,9 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
     # Cards are paid first: each copy draws its card and each prototype stores it.
     card_triangles = (sum(report['drawn'] for _, _, report in accepted_cards),
                       sum(report['triangles'] for _, _, report in accepted_cards))
+    from r3d.fit import held_parts
+
+    held = None
     deferred_skirts: skirts.SkirtEdges | None = None
     with recorder.step("simplify", len(tris)) as step:
         if len(required_owners) or required_parts:
@@ -433,6 +436,12 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                 report=mesh_report, shapes=shapes, held=np.concatenate(all_held) if all_held else None,
                 bar_count=bar_count, stand_ins=stand_ins, defer_skirts=not measure and bool(getattr(renderer, "face_samples", None)),
                 camera=seal_camera(scene) if steps.seal_seams else None)
+            track = not measure and getattr(renderer, "fit", None) is not None
+            if track and allocation.held is not None and allocation.held.any():
+                locked = held_parts.records(positions, tris, owners, tri_mat, allocation.held,
+                                            scale.get("position_scale", POSITION_SCALE))
+            else:
+                locked = None
             positions, rgb, tris, tri_mat = simplify(
                 positions, rgb.astype(np.float64), tris, tri_mat, renderer.variant.triangles,
                 allocation=allocation, colour_deviation=steps.colour_deviation, seal_seams=steps.seal_seams, **scale)
@@ -448,10 +457,23 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                 counts = mesh_report['object_triangles']
                 for obj, rows in grouped_indices(bar_owners).items():
                     counts[obj] = counts.get(obj, 0) + len(rows)
+            if track and (locked is not None or missing or bar_count):
+                held = np.zeros(len(tris), bool)
+                output = allocation.output_owners
+                if locked is not None:
+                    held = held_parts.match(positions, tris, scale.get("position_scale", POSITION_SCALE),
+                                            locked, output, tri_mat)
+                for key, rows in part_rows(output, tri_mat).items():
+                    if key in missing:
+                        held[rows] = True
+                if bar_count:
+                    held[-bar_count:] = True
+                held = held_parts.records(positions, tris, output, tri_mat, held,
+                                          scale.get("position_scale", POSITION_SCALE))
         step["triangles_out"] = len(tris)
     geometry = SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris,
                                tri_double=tri_double, tri_mat=tri_mat, scale=scale, bounce=bounce,
-                               mesh_report=mesh_report, curves=curves, skirts=deferred_skirts, bar_count=bar_count)
+                               mesh_report=mesh_report, curves=curves, held=held, skirts=deferred_skirts, bar_count=bar_count)
     if card_report is not None:
         mesh_report['cards'] = card_report
     if len(source_owners):
@@ -687,6 +709,10 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
             meshlet_triangles=job.settings.meshlet_triangles, morph=morph_blob if job.settings.morph else None,
             lod=job.settings.lod and getattr(renderer, "fit", None) is None, **geometry.scale)
     copies = []
+    if getattr(geometry, "held", None) is not None:
+        from r3d.fit.held_parts import entry
+
+        entries.append(entry(name, geometry.held))
     curves = getattr(geometry, "curves", None)
     if curves:
         entries.append((lcol_asset.sibling_name(name, curve_format.NAME_SUFFIX), curve_asset.TYPE,
