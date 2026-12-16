@@ -161,6 +161,20 @@ orphan() {
     echo "orphan $1: no script makes it"
 }
 
+# Whether a script ends NAME with a loop's variable, as render-lab-stress-$key or ${ID}-view-$view;
+# the variable's value may hold dashes: ends_with_variable NAME SCRIPT...
+ends_with_variable() {
+    prefix=$1
+    shift
+    while [ "${prefix%-*}" != "$prefix" ]; do
+        prefix=${prefix%-*}
+        if grep -qF -- "$prefix-\$" "$@"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 CHECK=0
 case "${1:-}" in
     "") ;;
@@ -200,23 +214,18 @@ case "${1:-}" in
             esac
             if ! printf '%s\n' "$code" | grep -qF -- "$stem" && ! grep -qF -- "${image##*/}" $image_scripts; then
                 claimed=0
-                # A name an app's loop ends with its variable, as render-lab-stress-$key.
-                prefix=$stem
-                while [ "$claimed" = 0 ] && [ "${prefix%-*}" != "$prefix" ]; do
-                    prefix=${prefix%-*}
-                    if [ -n "$app_image_scripts" ] && grep -qF -- "$prefix-\$" $app_image_scripts; then
-                        claimed=1
-                    fi
-                done
+                # shellcheck disable=SC2086 # a list of paths without spaces
+                if [ -n "$app_image_scripts" ] && ends_with_variable "$stem" $app_image_scripts; then
+                    claimed=1
+                fi
                 for scene in launcher/demo/*/*.scene.toml; do
                     [ "$claimed" = 1 ] && break
                     id=$(basename "$scene" .scene.toml)
                     case "$stem" in
                         "$id"-*)
                             template='${ID}'${stem#"$id"}
-                            # A name a loop ends with its variable, as ${ID}-view-$view.
                             if grep -qF -- "$template" "$TOOLS_DIR/doc_images_demo.sh" ||
-                                grep -qF -- "${template%-*}-\$" "$TOOLS_DIR/doc_images_demo.sh"; then
+                                ends_with_variable "$template" "$TOOLS_DIR/doc_images_demo.sh"; then
                                 claimed=1
                                 break
                             fi ;;

@@ -258,7 +258,7 @@ class DocImageFailureTest(unittest.TestCase):
             images.mkdir(parents=True)
             with (tools / "render_doc_images.sh").open("a", encoding="utf-8", newline="\n") as script:
                 script.write("# A word of a comment is no claim, also where its sentence ends: settle.\n")
-            for stem in ("gallery-depth", "gallery-missing", "unknown-depth", "settle",
+            for stem in ("gallery-depth", "gallery-view-two-words", "gallery-missing", "unknown-depth", "settle",
                          "gallery-small-fill-smooth", "gallery-small-fill-fast-diff",
                          "gallery-small-fill-dither-diff", "gallery-small-fill-grain-diff"):
                 (images / f"{stem}.gif").touch()
@@ -267,6 +267,7 @@ class DocImageFailureTest(unittest.TestCase):
             self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
             self.assertNotIn("orphan render/gallery-depth.gif", done.stdout)
             self.assertNotIn("orphan render/gallery-small-fill-", done.stdout)
+            self.assertNotIn("orphan render/gallery-view-two-words.gif", done.stdout)
             self.assertIn("orphan render/gallery-missing.gif", done.stdout)
             self.assertIn("orphan render/unknown-depth.gif", done.stdout)
             self.assertIn("orphan render/settle.gif", done.stdout)
