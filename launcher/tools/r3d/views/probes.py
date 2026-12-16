@@ -7,7 +7,8 @@ Every triangle occludes, and a ray query with a hit filter lets rays through cut
 Placement follows DDGI's probe classification and relocation (Majercik et al. 2021). A probe is inside
 when more than BACKFACE of its hits are back faces, or too close when a front face would clip its views.
 Either moves at most RELOCATE of a cell first. A training probe that still looks out through the backs of one-sided
-walls, or has no ground under it, draws another position in its cell. The pick uses lazy greedy maximum coverage (Minoux 1978).
+walls, or has no ground under it, draws another position in its cell, and one in a closed room is dropped (linked).
+The pick uses lazy greedy maximum coverage (Minoux 1978).
 """
 
 import heapq
@@ -17,7 +18,7 @@ import numpy as np
 
 from r3d.geometry import face_normals
 from r3d.poses import camera_rays
-from r3d.ray_query import RayQuery
+from r3d.ray_query import LAUNCH, RayQuery, chunks
 
 # Rays each probe casts to classify itself.
 RAYS = 32
@@ -39,6 +40,9 @@ GROUND_SHOWS = 0.75
 SPACING_STEP = 0.98
 # Positions a training probe's cell tries before it goes without.
 DRAWS = 16
+# Jittered probe sets that only join training probes to one another: without them a roof with no straight line to the
+# street counts as cut off.
+STONE_SETS = 2
 # Largest offset of a probe from its cell centre, as a share of the cell.
 JITTER = 0.4
 # Nearest front face a probe may have, in near planes: nearer, its faces clip the surface into holes.
@@ -198,6 +202,50 @@ def ground_spacing(query, normals, lo, hi, spacing, near, seed, walls):
         spacing *= min((kept / wanted) ** (1 / 3), SPACING_STEP)
 
 
+def linked(solid, points, stones, width):
+    """Which of `points` belong to their largest group joined by straight paths `width` across that meet no surface of
+    `solid`, through other points or `stones`. A single ray would slip through the gaps between meshes into a room. Of
+    two open places that no path joins, only the one with more points is kept."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    if not len(points):
+        return np.zeros(0, bool)
+    places = np.concatenate([points, stones])
+    a, b = np.triu_indices(len(places), 1)
+    along = places[b] - places[a]
+    reach = np.linalg.norm(along, axis=1)
+    along /= np.maximum(reach, np.finfo(float).tiny)[:, None]
+    up = np.where(np.abs(along[:, 1:2]) < 0.9, (0.0, 1.0, 0.0), (1.0, 0.0, 0.0))
+    aside = np.cross(along, up)
+    aside /= np.maximum(np.linalg.norm(aside, axis=1), np.finfo(float).tiny)[:, None]
+    over = np.cross(along, aside)
+    clear = np.ones(len(a), bool)
+    for offset in (0 * aside, aside, -aside, over, -over):
+        left = np.flatnonzero(clear)
+        for start, size in chunks(len(left), LAUNCH):
+            rows = left[start:start + size]
+            hit, distance, _ = solid.first_hits(places[a[rows]] + width / 2 * offset[rows], along[rows])
+            clear[rows] = ~(hit & (distance < reach[rows]))
+    joined = coo_matrix((np.ones(np.count_nonzero(clear)), (a[clear], b[clear])), shape=(len(places),) * 2)
+    group = connected_components(joined, directed=False)[1][:len(points)]
+    return group == np.bincount(group).argmax()
+
+
+def place_training(query, positions, tris, lo, hi, spacing, stone_spacing, near, seed, walls=None, ground=False):
+    """place for the training role: a kept probe that no path a near plane wide joins to the others is "closed", in a
+    room. Every triangle blocks such a path, cut-out texels too. Its stones stand `stone_spacing` apart."""
+    normals = face_normals(positions, tris)[0]
+    moved, state = place(query, normals, lo, hi, spacing, near, seed, walls, ground)
+    if walls is not None:
+        stones = [place(query, normals, lo, hi, stone_spacing, near, (seed, DRAWS + k)) for k in range(STONE_SETS)]
+        kept = np.flatnonzero(state == "kept")
+        free = linked(RayQuery(positions, tris), moved[kept],
+                      np.concatenate([at[fate == "kept"] for at, fate in stones]), near)
+        state[kept[~free]] = "closed"
+    return moved, state
+
+
 def cube_poses(points):
     """Six (eye, forward) poses per point, in FACES order."""
     return [np.concatenate([point, np.asarray(face, dtype=float)]) for point in points for face in FACES]
@@ -301,7 +349,8 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
     for role, role_seed, start, limit, solid, role_spacing in (
             ("train", seed, unseen, None, walls, train_spacing),
             ("held_out", seed + 1, unseen, held_out_faces, None, spacing)):
-        moved, state = place(query, normals, lo, hi, role_spacing, near, role_seed, solid, ground)
+        moved, state = place_training(query, positions, tris, lo, hi, role_spacing, spacing, near, role_seed, solid,
+                                      ground)
         poses = cube_poses(moved[state == "kept"])
         sets, shares = trace(poses)
         picked, _ = greedy_faces(sets, start, limit=limit, worth=None if solid is None else shares)
@@ -312,7 +361,8 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
         record[role] = {"probes": len(state), "inside": int(np.count_nonzero(state == "inside")),
                         "near": int(np.count_nonzero(state == "near")),
                         "behind": int(np.count_nonzero(state == "behind")),
-                        "outside": int(np.count_nonzero(state == "outside")), "faces": len(poses), "kept": len(picked),
+                        "outside": int(np.count_nonzero(state == "outside")),
+                        "closed": int(np.count_nonzero(state == "closed")), "faces": len(poses), "kept": len(picked),
                         "shown_after": int(np.count_nonzero(covered & ~unseen)), "spacing": role_spacing}
     record["train"]["ground"] = bool(ground)
     return ProbeViews(kept["train"], kept["held_out"], record, face_lens)

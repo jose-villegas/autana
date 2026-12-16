@@ -29,6 +29,18 @@ def closed_box(half):
     return corners, tris
 
 
+def cut_texture(test):
+    """A texture whose every texel is cut away, its file gone when `test` ends."""
+    from PIL import Image
+    from r3d.obj import Texture
+
+    directory = tempfile.TemporaryDirectory()
+    test.addCleanup(directory.cleanup)
+    path = pathlib.Path(directory.name) / "cut.png"
+    Image.fromarray(np.zeros((2, 2, 4), dtype=np.uint8)).save(path)
+    return Texture(path)
+
+
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class ProbePlacementTests(unittest.TestCase):
     def test_one_probe_per_cell_stays_inside_its_cell(self):
@@ -192,6 +204,67 @@ class ProbeInsideTests(unittest.TestCase):
         record = self.training(0.01).record["train"]
         self.assertEqual((record["ground"], record["outside"], record["spacing"]), (False, 0, 1.0))
 
+    def street_and_room(self, opening=None):
+        """Select's training record and probe places for a floor under the whole region with a room along its first
+        third, walled on every side. `opening` is what fills the window in the room's wall to the street: None a wall,
+        "glass" a sheet, "curtain" a sheet whose every texel is cut away, "open" nothing."""
+        from r3d.light import AlphaTest
+        from r3d.ray_query import RayQuery
+
+        def quad(a, b, c, d):
+            return [a, b, c, a, c, d]
+
+        def wall(z0, z1, y0, y1):
+            return quad([3, y0, z0], [3, y1, z0], [3, y1, z1], [3, y0, z1])
+
+        lid = quad([0, 2, 0], [3, 2, 0], [3, 2, 4], [0, 2, 4])
+        ends = [quad([0, 0, z], [3, 0, z], [3, 2, z], [0, 2, z]) for z in (0, 4)]
+        side = wall(0, 1, 0, 2) + wall(3, 4, 0, 2) + wall(1, 3, 0, .4) + wall(1, 3, 1.6, 2)
+        window = [] if opening == "open" else wall(1, 3, .4, 1.6)
+        corners = np.array(quad([0, 0, 0], [0, 0, 4], [9, 0, 4], [9, 0, 0]) + lid + sum(ends, [])
+                           + quad([0, 0, 0], [0, 2, 0], [0, 2, 4], [0, 0, 4]) + side + window, dtype=float)
+        tris = np.arange(len(corners)).reshape(-1, 3)
+        query = None
+        if opening == "curtain":
+            source = SimpleNamespace(p=corners, tri_v=tris, uv=np.zeros((len(corners), 2)), tri_t=tris,
+                                     tri_m=np.where(np.arange(len(tris)) < len(tris) - 2, 0, 1),
+                                     textures=[None, cut_texture(self)])
+            query = RayQuery(corners, tris, "llvm_ad_rgb", hit_filter=AlphaTest(source, 0.5))
+        one_sided = np.zeros(len(tris), bool)
+        one_sided[:2] = True
+        region = np.array([0.1, 0.1, 0.1]), np.array([8.9, 1.9, 3.9])
+        return probes.select(corners, tris, region, 0.05, 1.0, 3, query=query, walls=one_sided)
+
+    def test_probes_in_a_closed_room_are_refused_and_a_window_open_to_the_street_keeps_them(self):
+        refused = {opening: self.street_and_room(opening).record["train"]["closed"]
+                   for opening in (None, "glass", "curtain", "open")}
+        self.assertGreater(refused[None], 0, "a probe stands in the closed room")
+        self.assertEqual(refused["glass"], refused[None], "glass let a probe out")
+        self.assertGreaterEqual(refused["curtain"], refused[None], "a curtain of cut-out texels let a probe out")
+        self.assertEqual(refused["open"], 0, "an open window joins the room to the street")
+
+    def test_a_scene_that_is_one_room_keeps_its_probes(self):
+        corners, tris = closed_box(3.0)
+        region = np.full(3, -2.9), np.full(3, 2.9)
+        views = probes.select(corners, tris[:, ::-1], region, 0.05, 1.5, 3, walls=np.ones(len(tris), bool))
+        self.assertTrue(views.record["train"]["ground"])
+        self.assertEqual(views.record["train"]["closed"], 0)
+        self.assertGreater(len(views.training), 0)
+
+    def test_a_crack_narrower_than_the_near_plane_links_nothing_and_a_stone_links_round_a_corner(self):
+        from r3d.ray_query import RayQuery
+
+        def slab(y0, y1):
+            return [[0.0, y0, -9.0], [0.0, y1, -9.0], [0.0, y1, 9.0], [0.0, y0, 9.0]]
+
+        points, above = np.array([[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]), np.array([[0.0, 4.0, 0.0]])
+        quads = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]])
+        wall = RayQuery(np.array(slab(-3.0, -0.02) + slab(0.02, 3.0)), quads, "llvm_ad_rgb")
+        none = np.zeros((0, 3))
+        self.assertEqual(probes.linked(wall, points, none, 0.1).sum(), 1, "the two sides joined through a crack")
+        self.assertTrue(probes.linked(wall, points, none, 0.01).all(), "the fixture's crack is closed")
+        self.assertTrue(probes.linked(wall, points, above, 0.1).all(), "the stone above the wall joined nothing")
+
     def test_a_cube_face_shows_the_wall_it_faces(self):
         from r3d.ray_query import RayQuery
 
@@ -213,9 +286,7 @@ class SelectTests(unittest.TestCase):
     NEAR, SPACING, SEED, SIZE = 0.05, 1.0, 3, 16
 
     def setUp(self):
-        from PIL import Image
         from r3d import ray_query
-        from r3d.obj import Texture
 
         self.addCleanup(setattr, ray_query, "VARIANT", ray_query.VARIANT)
         ray_query.VARIANT = "llvm_ad_rgb"
@@ -223,13 +294,9 @@ class SelectTests(unittest.TestCase):
         shell, shell_tris = closed_box(1.0)
         positions = np.concatenate([box, shell])
         tris = np.concatenate([box_tris, shell_tris + len(box)])
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        path = pathlib.Path(directory.name) / "cut.png"
-        Image.fromarray(np.zeros((2, 2, 4), dtype=np.uint8)).save(path)
         self.source = SimpleNamespace(p=positions, tri_v=tris, uv=np.zeros((len(positions), 2)), tri_t=tris,
                                       tri_m=np.repeat([0, 1], [len(box_tris), len(shell_tris)]),
-                                      textures=[None, Texture(path)])
+                                      textures=[None, cut_texture(self)])
         self.targets = self.source.tri_m == 0
 
     def query(self, cut):

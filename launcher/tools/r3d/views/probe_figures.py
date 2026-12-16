@@ -86,6 +86,7 @@ FATES = {
     "inside": Fate(SLOTS[7], "dropped: inside geometry", True),
     "near": Fate(SLOTS[3], "dropped: a surface too near", True),
     "behind": Fate(SLOTS[5], "dropped: behind a wall wherever it stood", True),
+    "closed": Fate(SLOTS[4], "dropped: in a closed room", True),
     "outside": Fate(SLOTS[6], "dropped: no ground under it wherever it stood", True),
 }
 
@@ -250,8 +251,9 @@ def placed_training(positions, tris, near, seed, views, query, solid=None):
     """placed for the training probes of `views`, which probes.select made from these arguments (`near` resolved, not
     None; `solid` its walls): the probes are placed again, and each kept face is found among their cube poses."""
     positions, tris = np.asarray(positions, dtype=float), np.asarray(tris)
-    moved, state = probes.place(query, face_normals(positions, tris)[0], *views.record["region"],
-                                views.record["train"]["spacing"], near, seed, solid, views.record["train"]["ground"])
+    train = views.record["train"]
+    moved, state = probes.place_training(query, positions, tris, *views.record["region"], train["spacing"],
+                                         views.record["spacing"], near, seed, solid, train["ground"])
     index = {pose.tobytes(): i for i, pose in enumerate(probes.cube_poses(moved[state == "kept"]))}
     return placed(moved, state, [index[np.asarray(pose, dtype=float).tobytes()] for pose in views.training])
 

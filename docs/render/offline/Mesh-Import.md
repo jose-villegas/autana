@@ -165,6 +165,11 @@ ground below, draws another position in its cell: it would look at the scene fro
 outside, where the fit could move a wall past it. Cells without ground give their
 probes up, and the spacing tightens until the cells over ground hold as many.
 
+A probe in a closed room is dropped as well: probes join when a straight path one near
+plane wide crosses no surface between them, glass, curtains and leaves included, and
+only the largest group stays. `STONE_SETS` more probe sets only help to join them. Of
+two open places with no such path between them, the smaller goes.
+
 A source has ground when the probes over it show `GROUND_SHOWS` of what all probes
 show. A single model does not, and keeps the probes around it. Each probe has
 six 90-degree cube faces, each `face` pixels square. The greedy pick keeps
@@ -177,7 +182,7 @@ fuller view of the same triangles wins over one that is mostly sky.
 | `spacing` | World units between probes. | `PROBE_SPACING_NEAR_PLANES` near planes of the scene camera, widened to at most `PROBE_COUNT_MAX` probes. |
 | `face` | A kept face's square size in pixels. | `PROBE_FACE`. |
 
-Every probe ends in one of six fates:
+Every probe ends in one of seven fates:
 
 | Fate | Why |
 |---|---|
@@ -187,6 +192,7 @@ Every probe ends in one of six fates:
 | dropped: a surface too near | A front face is still nearer than `MIN_FRONT_NEARS` near planes. |
 | dropped: behind a wall | None of its cell's `DRAWS` positions sees fewer backs than `BACK_VIEW`. |
 | dropped: outside the scene | None of its cell's `DRAWS` positions has a surface that faces up below it. |
+| dropped: in a closed room | No straight path one near plane wide joins it to the largest group of probes. |
 
 The figure places probes by each import's settings: Sponza's atrium fit in the
 first row, Bistro's street fit in the second. The orbit circles the probe region
