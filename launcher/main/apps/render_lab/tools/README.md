@@ -262,7 +262,7 @@ the presets vary the copies' geometry, layout and colour modes.
 | `stress-curve-instances` | ![Stress curve instances: a wall of small planes, one nearer and carrying cables](../../../../../docs/images/overview/render-lab-stress-curve-instances.png) | a wall of plain planes and one nearer copy that carries the cables | curves on one instance among many without |
 | `stress-curve-depth-fit` | ![Stress curve depth fit: a plane hiding the curves behind it](../../../../../docs/images/overview/render-lab-stress-curve-depth-fit.png) | curves behind a plane that covers them | ribbons that fail the depth test: nothing of them shows |
 | `stress-curve-offscreen` | ![Stress curve offscreen: a plane wider than the view, a few cables in it](../../../../../docs/images/overview/render-lab-stress-curve-offscreen.png) | a plane wider than the view, most of its cables outside it | curve boxes rejected by the view |
-| `stress-curve-dense` | ![Stress curve dense: cables with more knots over a plane wider than the view](../../../../../docs/images/overview/render-lab-stress-curve-dense.png) | twice the cables with more knots, the first segment very short | segment setup |
+| `stress-curve-dense` | ![Stress curve dense: cables with more knots over a plane wider than the view](../../../../../docs/images/overview/render-lab-stress-curve-dense.png) | twice the cables with more knots, the first segment very short | segment setup past `R3D_CURVE_SEGMENT_CAP`: the segments over it are dropped, the break in the pattern |
 
 ![Butterfly wing motion](../../../../../docs/images/overview/render-lab-butterflies.gif)
 
