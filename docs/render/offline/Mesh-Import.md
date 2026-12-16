@@ -242,7 +242,7 @@ group becomes a double-sided shape with vertex colours,
 | Mixed objects | The importer logs visible parts with unclaimed alpha-dropped triangles by material, including rejected rows. It counts parts and lost triangles. Opaque triangles without a card stay in the rest geometry. |
 | Overrides | For material candidates, `never` excludes and `always` skips the cut-out candidacy test. The acceptance gates still apply. |
 
-The importer minimises `D + lambda * N` per group<sup>[[173]](../../Citations.md#shoham-1988)</sup><sup>[[174]](../../Citations.md#sullivan-1998)</sup>.
+The importer minimises `D + lambda * N` per group<sup>[[174]](../../Citations.md#shoham-1988)</sup><sup>[[175]](../../Citations.md#sullivan-1998)</sup>.
 `N` counts drawn triangles. `D` sums blurred CIE76 error over all pixels of the held-out probe faces that see the group.
 A tie keeps geometry.
 

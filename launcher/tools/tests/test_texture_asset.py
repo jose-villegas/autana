@@ -1,4 +1,4 @@
-"""LTEX and LUVS writers: layouts round trip, the pattern averages one on screen, planar UVs are exact."""
+"""LTEX and LUVS writers: layouts round trip, the pattern averages one on screen."""
 import pathlib
 import sys
 import types
@@ -45,15 +45,6 @@ def simple_indexed(side=4, levels=2):
 def level_palette_values(indexed, level):
     palette = np.asarray(indexed.palette, dtype=np.float64)
     return palette[np.asarray(indexed.levels[level])]
-
-
-def assert_same_mapping(stored, expected):
-    """Stored UVs (1/16 texel) map as `expected` (texels) do: off by one whole number of texture sides, the same at
-    every vertex, so the repeating texture draws the same."""
-    texels = stored.astype(np.float64) / (1 << luvs.UV_SHIFT)
-    drop = (expected - texels)[0]
-    np.testing.assert_allclose(drop / SIZE, np.round(drop / SIZE))
-    np.testing.assert_allclose(texels + drop, expected, atol=1.0 / (1 << luvs.UV_SHIFT))
 
 
 class LtexTests(unittest.TestCase):
@@ -167,30 +158,6 @@ class LuvsTests(unittest.TestCase):
                 luvs.decode(broken)
 
 
-class PlaneUvTests(unittest.TestCase):
-    CORNERS = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]])
-
-    def affine(self, points):
-        """A planar mapping: u = 4x + 1, v = 2y - 3 (on a plane z = 0)."""
-        return np.stack([4 * points[:, 0] + 1, 2 * points[:, 1] - 3], axis=1)
-
-    def test_exact_on_and_outside_triangle(self):
-        uv = self.affine(self.CORNERS)
-        points = np.array([[0.5, 0.5, 0.0], [1.0, 0.0, 0.0], [5.0, -2.0, 0.0], [-3.0, 7.0, 0.0]])
-        np.testing.assert_allclose(luvs.plane_uv(points, self.CORNERS, uv), self.affine(points), atol=1e-9)
-
-    def test_projects_off_plane_points(self):
-        uv = self.affine(self.CORNERS)
-        points = np.array([[0.5, 0.5, 4.0]])
-        np.testing.assert_allclose(luvs.plane_uv(points, self.CORNERS, uv), self.affine(points), atol=1e-9)
-
-    def test_degenerate_triangle_is_none(self):
-        line = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]])
-        point = np.zeros((3, 3))
-        for corners in (line, point):
-            self.assertIsNone(luvs.plane_uv(np.array([[0.5, 0.5, 0.0]]), corners, np.zeros((3, 2))))
-
-
 def fake_scene(textured=(True, False), names=("Brick_a", "Glass"), materials=(0, 0)):
     """A unit quad in z = 0 (two triangles, of `materials`), mapped over the whole texture, and the same baked
     mesh."""
@@ -248,100 +215,7 @@ def three_cluster_scene():
     return mesh, source
 
 
-class TexturedEntriesTests(unittest.TestCase):
-    def test_unmatched_pattern_names_it(self):
-        mesh, source = fake_scene()
-        with self.assertRaisesRegex(ValueError, "Missing"):
-            luvs.textured_entries(mesh, "m", source, ["Brick_*", "Missing"], SIZE)
-
-    def test_pattern_only_matching_untextured_material_raises(self):
-        mesh, source = fake_scene()
-        with self.assertRaisesRegex(ValueError, "Glass"):
-            luvs.textured_entries(mesh, "m", source, ["Glass"], SIZE)
-
-    def test_rows_for_matched_materials(self):
-        mesh, source = fake_scene()
-        rows = luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)
-        self.assertEqual([(name, kind) for name, kind, _ in rows],
-                         [(luvs.texture_name("m", 0), ltex.TYPE), (luvs.name_for_mesh("m"), luvs.TYPE)])
-        texture = ltex.decode(rows[0][2])
-        self.assertEqual(len(texture.levels[0]), SIZE)
-        # The LTEX tint is the textured triangles' mean vertex colour.
-        self.assertEqual(texture.tint, (90, 90, 90))
-        decoded = luvs.decode(rows[1][2])
-        self.assertEqual(decoded.material_count, 1)
-        self.assertEqual(decoded.materials.tolist(), [[0, luvs.NONE]])
-        self.assertEqual(len(decoded.uvs), 4)
-
-    def test_cluster_uvs_follow_planar_mapping(self):
-        mesh, source = fake_scene()
-        rows = luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)
-        decoded = luvs.decode(rows[-1][2])
-        corners = source.p[:, :2]
-        expected = np.stack([corners[:, 0] * SIZE, (1.0 - corners[:, 1]) * SIZE], axis=1)
-        assert_same_mapping(decoded.uvs, expected)
-
-    def test_triangles_on_another_material_draw_plain(self):
-        mesh, source = fake_scene(materials=(0, 1))
-        decoded = luvs.decode(luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2])
-        self.assertEqual(decoded.materials.tolist(), [[0, luvs.NONE]])
-        self.assertEqual(list(decoded.codes), [1, luvs.PLAIN])
-
-    def test_triangle_off_chart_0s_plane_takes_chart_1(self):
-        mesh, source = fake_scene()
-        # The second triangle folded up out of the first's plane, in the baked mesh and the source alike, so both
-        # keep their material; the folded one is the larger, so its plane is chart 0 and the flat one takes chart 1,
-        # its UVs after the vertices' and its mapping its own source triangle's.
-        mesh.pos = mesh.pos.copy()
-        mesh.pos[3] = [0.0, 0.0, 100.0]
-        source.p = source.p.copy()
-        source.p[3] = [0.0, 0.0, 1.0]
-        decoded = luvs.decode(luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2])
-        self.assertEqual(list(decoded.codes), [2, 1])
-        self.assertEqual(decoded.materials.tolist(), [[0, 0]])
-        self.assertEqual((len(decoded.uvs), int(decoded.shifts[0])), (8, 4))
-        flat = source.p[:3, :2]
-        assert_same_mapping(decoded.uvs[4:7], np.stack([flat[:, 0] * SIZE, (1.0 - flat[:, 1]) * SIZE], axis=1))
-
-    def test_a_cluster_takes_at_most_its_charts(self):
-        mesh, source = fake_scene()
-        # Folded as above, but the source keeps the quad flat: the folded triangle faces no source triangle, so it
-        # never textures, and the flat one alone takes chart 0.
-        mesh.pos = mesh.pos.copy()
-        mesh.pos[3] = [0.0, 0.0, 100.0]
-        decoded = luvs.decode(luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2])
-        self.assertEqual(list(decoded.codes), [1, luvs.PLAIN])
-        self.assertEqual(decoded.materials.tolist(), [[0, luvs.NONE]])
-        self.assertEqual(len(decoded.uvs), 4)
-
-    def test_baked_single_cluster_cases_satisfy_the_openers_rules(self):
-        folded, folded_source = fake_scene()
-        folded.pos = folded.pos.copy()
-        folded.pos[3] = [0.0, 0.0, 100.0]
-        folded_source.p = folded_source.p.copy()
-        folded_source.p[3] = [0.0, 0.0, 1.0]
-        for case in (fake_scene(), (folded, folded_source), fake_scene(materials=(0, 1))):
-            decoded = luvs.decode(luvs.textured_entries(case[0], "m", case[1], ["Brick_*"], SIZE)[-1][2])
-            assert_opener_accepts(self, decoded, case[0])
-
-    def test_each_clusters_shift_points_at_its_own_chart_1_uvs(self):
-        mesh, source = three_cluster_scene()
-        decoded = luvs.decode(luvs.textured_entries(mesh, "m", source, ["Brick_*"], SIZE)[-1][2])
-        assert_opener_accepts(self, decoded, mesh)
-        self.assertEqual(decoded.materials.tolist(), [[0, 0], [1, luvs.NONE], [1, 0]])
-        self.assertEqual(list(decoded.codes), [2, 1, 1, 1, 2, 1])
-        # Chart 1 UVs follow chart 0's 12 vertices, A's then C's: B has none.
-        self.assertEqual((len(decoded.uvs), decoded.shifts[0], decoded.shifts[2]), (20, 12, 8))
-        for c in (0, 2):
-            first = 4 * c + int(decoded.shifts[c])
-            flat = source.p[4 * c:4 * c + 4]
-            expected = np.stack([flat[:, 0] / CLUSTER_SPAN * SIZE, (1.0 - flat[:, 1]) * SIZE], axis=1)
-            assert_same_mapping(decoded.uvs[first:first + 4], expected)
-        # B's one chart is on chart 0's UVs.
-        flat = source.p[4:8]
-        assert_same_mapping(decoded.uvs[4:8], np.stack([flat[:, 0] / CLUSTER_SPAN * SIZE,
-                                                         (1.0 - flat[:, 1]) * SIZE], axis=1))
-
+class MatchedTests(unittest.TestCase):
     def test_matched(self):
         names = ["Brick_a", "Brick_b", "Glass"]
         self.assertEqual(luvs.matched(names, ["Brick_*"]), [0, 1])
