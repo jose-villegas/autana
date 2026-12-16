@@ -1291,6 +1291,12 @@ class AppearanceFitTests(unittest.TestCase):
         luma = np.average(colours[held].mean(axis=1), weights=area) * STORED_CHANNEL_MAX
         self.assertLessEqual(abs(luma - rgb[held].mean() * STORED_CHANNEL_MAX), held_parts.COLOUR_SPREAD.max())
         held_parts.check(mesh, mesh._replace(points=fitted, rgb=colours))
+        normals = np.broadcast_to(np.array([0., 0., 1.], dtype=np.float32), target.shape).copy()
+        view = (matrix, target, normals, [0., 0., 3.])
+        smooth = mesh._replace(flat=False, rgb=np.repeat(rgb, len(wall) // len(QUAD_TRIANGLES), axis=0))
+        points, _, _, _ = optimise(smooth, [view], size, steps=2, batch=1, lr_position=.005,
+                                   lr_colour=.01, laplacian=.1, source=source, normal_weight=1., report=0)
+        np.testing.assert_allclose(points[len(wall):], bar)
 
     def test_image_error_falls(self):
         from r3d.appearance_simplify import Renderer, optimise

@@ -723,7 +723,7 @@ class Renderer:
             shown = self.pixel_triangles(rast, keep)
             return (self.winding(clip)[shown.clamp_min(0)] > 0) | (shown < 0)
 
-    def __call__(self, points, colours, clip_matrix, clip=None, raster=None, values=None):
+    def __call__(self, points, colours, clip_matrix, clip=None, raster=None, values=None, *, antialias=True):
         import torch
 
         clip, rast, keep = self.raster(points, clip_matrix, clip) if raster is None else raster
@@ -735,7 +735,9 @@ class Renderer:
             colour = torch.where(self.front_pixels(clip, rast, keep)[..., None], colour[..., :RGB_CHANNELS],
                                  colour[..., RGB_CHANNELS:])
         colour = torch.where(rast[0, ..., 3:] > 0, colour, self.clear.expand_as(colour))
-        return self.antialias(colour, clip, rast, keep).flip(0)
+        if antialias:
+            colour = self.antialias(colour, clip, rast, keep)
+        return colour.flip(0)
 
 
 def uniform_laplacian(points, edges):
@@ -1142,11 +1144,8 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
                 owner = parts[shown.clamp(0, len(parts) - 1)]
                 own = (shown >= 0) & (shown < len(parts)) & (owner >= 0) & (owner == buffers.parts[i])
                 raw = torch.cat([colours, draw_colours[len(colours):].detach()])
-                values = render.interpolate(raw.repeat_interleave(3, dim=0) if flat else raw, *raster)
-                if channels > RGB_CHANNELS:
-                    values = torch.where(render.front_pixels(*raster)[..., None], values[..., :RGB_CHANNELS],
-                                         values[..., RGB_CHANNELS:])
-                error = error + (delta_e76(values, targets[i].flip(0)) * own).mean() / len(chosen)
+                unblended = render(draw, raw, matrices[i], raster=raster, antialias=False)
+                error = error + (delta_e76(unblended, targets[i]) * own.flip(0)).mean() / len(chosen)
             if front_weight or depth_weight:
                 fitted, shown = gbuffer.distance(render, draw, matrices[i], samples["raster"])
                 rest_shown = (shown >= 0) & (shown < len(tris))

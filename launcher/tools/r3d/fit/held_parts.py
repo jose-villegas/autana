@@ -8,8 +8,8 @@ from r3d import lcol_asset, mesh_bundle
 from r3d.geometry import grouped_indices, triangle_areas
 from r3d.lit_mesh import RGB_CHANNELS, turned
 
-# A round trip of all 256 greys through panel_colour/rgb888 moves RGB by at most (7, 3, 7).
-# Repacking fixed tick positions moves no corners and changes no area.
+# The masked copies outside the fit had zero area and RGB spread across 82 prototypes.
+# Allow one encoding error for trained colours. Across all 256 greys panel_colour/rgb888 moves RGB by (7, 3, 7) at most.
 COLOUR_SPREAD = np.array([7, 3, 7])
 AREA_SPREAD = 0.
 RECORD_DTYPE = "<i4"
@@ -68,7 +68,7 @@ def pixel_parts(mesh, source):
     _, codes = np.unique(np.vstack([mesh.held, source_parts]), axis=0, return_inverse=True)
     faces, reference = np.split(codes.ravel(), [len(mesh.tris)])
     faces[mesh.held[:, 0] < 0] = -1
-    return faces, reference
+    return faces, reference.astype(np.int32)
 
 
 def check(start, stored):
