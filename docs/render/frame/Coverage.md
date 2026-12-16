@@ -108,13 +108,13 @@ Clips show the same full renderer frames and camera window, one look per GIF.
 The [temporal method](../../tools/Render-Harness.md#temporal-video-columns)
 measures triangle-scale pops; the difference clips also show spatial noise.
 
-<!-- generated: small-fill-temporal sha256=5d58d5f40f0eb9a35d4abcadefaeeb364a9e37adc3d8a0f7cd57d463a9697042 -->
+<!-- generated: small-fill-temporal sha256=cf03b7a282f9307b4969b039776054aafe148004216e17464612b2749b8a3ece -->
 | Look vs SMOOTH | Extra frame-to-frame change (levels of 255) | Blocks popping (>8/255) |
 |---|---|---|
 | SMOOTH (4/0 FLAT) | 0.000 | 0.0000% |
-| FAST (12/16 FLAT) | 0.733 | 1.9335% |
-| 12/16 GRAIN | 0.798 | 2.0280% |
-| 12/16 DITHER | 0.912 | 2.8605% |
+| FAST (12/16 FLAT) | 0.758 | 1.8767% |
+| 12/16 GRAIN | 0.857 | 2.0544% |
+| 12/16 DITHER | 0.939 | 2.7917% |
 <!-- /generated: small-fill-temporal -->
 
 ### Board frame-cost gains when opted in

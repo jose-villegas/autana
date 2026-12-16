@@ -196,6 +196,19 @@ class DocImageFailureTest(unittest.TestCase):
         import doc_tables
         self.assertEqual(doc_tables.small_fill_styles(), ["FLAT", "GRAIN", "DITHER"])  # magic: independent expected enum spellings.
 
+    def test_every_preset_and_view_the_job_draws_has_its_row(self):
+        """The job draws each stress preset and each debug view; the figure index refuses an image no page shows."""
+        lab = ROOT / "launcher/main/apps/render_lab"
+        for source, names, page, image in (
+                (lab / "stress/stress_preset.h", r'^ *X\([A-Z_]*, "([^"]*)"', lab / "tools/README.md",
+                 "overview/render-lab-stress-{}.png"),
+                (ROOT / "launcher/main/render/context/render_context.c", r'\{\.name = "([^"]*)"',
+                 ROOT / "docs/render/frame/View-Modes.md", "render/sponza-view-{}.png")):
+            drawn = re.findall(names, source.read_text(encoding="utf-8"), re.M)
+            self.assertTrue(drawn, source)
+            text = page.read_text(encoding="utf-8")
+            self.assertEqual([name for name in drawn if f"images/{image.format(name)})" not in text], [], page)
+
     def test_timing_samples_preserves_requested_identity_fields(self):
         sys.path.insert(0, str(ROOT / "launcher/tools/perf"))
         from layout_measure import timing_samples
@@ -245,7 +258,7 @@ class DocImageFailureTest(unittest.TestCase):
             images.mkdir(parents=True)
             with (tools / "render_doc_images.sh").open("a", encoding="utf-8", newline="\n") as script:
                 script.write("# A word of a comment is no claim, also where its sentence ends: settle.\n")
-            for stem in ("gallery-depth", "gallery-missing", "unknown-depth", "settle",
+            for stem in ("gallery-depth", "gallery-view-two-words", "gallery-missing", "unknown-depth", "settle",
                          "gallery-small-fill-smooth", "gallery-small-fill-fast-diff",
                          "gallery-small-fill-dither-diff", "gallery-small-fill-grain-diff"):
                 (images / f"{stem}.gif").touch()
@@ -254,6 +267,7 @@ class DocImageFailureTest(unittest.TestCase):
             self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
             self.assertNotIn("orphan render/gallery-depth.gif", done.stdout)
             self.assertNotIn("orphan render/gallery-small-fill-", done.stdout)
+            self.assertNotIn("orphan render/gallery-view-two-words.gif", done.stdout)
             self.assertIn("orphan render/gallery-missing.gif", done.stdout)
             self.assertIn("orphan render/unknown-depth.gif", done.stdout)
             self.assertIn("orphan render/settle.gif", done.stdout)
