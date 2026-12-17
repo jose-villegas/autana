@@ -519,7 +519,7 @@ def stand_in_within(positions, rgb, tris, materials, budget, options, lock, erro
         keep = prune_components(positions, tris, error)
         if budget <= np.count_nonzero(keep) < len(tris):
             def fits(stand):
-                return (len(stand.tris) == budget and floor.matches_shape(stand.positions, stand.tris)
+                return (len(stand.tris) == budget and floor.matches_shape(stand.positions, stand.tris, error)
                         and surface.error(stand.positions, stand.tris) <= error)
 
             pruned, rows = best_stand_in(positions, rgb, tris[keep], materials[keep], budget,
@@ -544,9 +544,9 @@ def stand_in_within(positions, rgb, tris, materials, budget, options, lock, erro
         candidate, moved = surface.measured(error, run, whole)
     stand, candidates = candidate[2]
     # A stand-in under its budget keeps its moved vertices; only one over it or off the shape takes the measured level.
-    if floor is not None and (len(stand.tris) > budget or not floor.matches_shape(stand.positions, stand.tris)):
+    if floor is not None and (len(stand.tris) > budget or not floor.matches_shape(stand.positions, stand.tris, error)):
         _, faces, count = floor._candidate(sample)
-        if len(faces) == count == budget and floor.matches_shape(positions, faces):
+        if len(faces) == count == budget and floor.matches_shape(positions, faces, sample):
             measured = detail.surface_error(positions, tris, positions, faces)
             if measured <= error:
                 kept = np.arange(len(positions))

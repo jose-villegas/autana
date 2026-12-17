@@ -18,7 +18,7 @@ from r3d import log
 from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.mapped_file import read_mapped, write_mapped
-from r3d.meshopt import load_library
+from r3d.meshopt import load_library, prune_components
 from r3d.objects.detail import SourceSurface, level
 from r3d.objects.view_raster import coverage_width, mask_iou, outline_fill, outline_spill, outline_thickness, polygon_depth
 from r3d.worker_pool import worker_pool
@@ -144,12 +144,29 @@ class Piece:
             outlines.append((side, distance_transform_edt(~mask), limit))
         return tuple(outlines)
 
-    def _outlines_stay(self, positions, triangles, views):
+    def _kept_source(self, error, side, axis):
+        """The source mask without the separate parts pruning removes at `error`."""
+        key = error, side, axis
+        if key not in self._kept_masks:
+            kept = self.triangles[prune_components(self.positions, self.triangles, error)]
+            self._kept_masks[key] = np.isfinite(next(self._depth_views(self.positions, kept, side, axes=(axis,))))
+        return self._kept_masks[key]
+
+    @cached_property
+    def _kept_masks(self):
+        return {}
+
+    def _outlines_stay(self, positions, triangles, views, error=None):
         for axis, (side, away, limit) in enumerate(self._source_outlines):
             drawn = (views[2 * axis] if side == OUTLINE_SIDE
                      else next(self._depth_views(positions, triangles, side, axes=(axis,))))
             mask = np.isfinite(drawn)
-            if (outline_spill(away, mask) > limit
+            # Leaving source pixels open is held to the same limit, from each open pixel to the nearest drawn one:
+            # a shop-front frame collapsed to 50 triangles left a 2.8 px gap against its 2.2 px limit and showed
+            # the sky through it; at 220 triangles the gap was 1.3 px. Separate parts that pruning removes at the
+            # error, as a pot's leaves, may leave their pixels open.
+            source = away == 0 if error is None else self._kept_source(error, side, axis)
+            if (outline_spill(away, mask) > limit or outline_spill(distance_transform_edt(~mask), source) > limit
                     or (side != OUTLINE_SIDE and mask_iou(away == 0, mask) < REFINED_OUTLINE_IOU)):
                 return False
         return True
@@ -219,14 +236,15 @@ class Piece:
         if (self.constant or not len(self.triangles) or not self.diagonal
                 or (positions is self.positions and triangles is self.triangles)):
             return count, True
-        return count, self.matches_shape(positions, triangles)
+        return count, self.matches_shape(positions, triangles, error)
 
-    def matches_shape(self, positions, triangles):
+    def matches_shape(self, positions, triangles, error=None):
+        """Whether a collapse keeps this piece's shape; at `error`, parts pruning removes may go."""
         views = tuple(self._depth_views(positions, triangles))
         return (all(score >= OUTLINE_IOU for score in self._outline_iou(views))
                 and self._inside_matches(positions, triangles, views=views)
                 and (self.copies == 1 or self._shading_matches(views))
-                and self._outlines_stay(positions, triangles, views))
+                and self._outlines_stay(positions, triangles, views, error))
 
     @cached_property
     def _outline_floor(self):

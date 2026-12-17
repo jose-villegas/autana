@@ -57,6 +57,20 @@ def arch_ring(segments, outer=100., inner=85., depth=18.):
     return points, np.array(faces)
 
 
+def window_frame(boards, size=200., width=8., depth=4., per_axis=6):
+    """A flat lattice of boards, `per_axis` evenly spaced along each axis; `boards` holds the (axis, index) kept."""
+    parts = []
+    for axis, index in sorted(boards):
+        at = -size / 2 + index * size / (per_axis - 1)
+        extents = [size, size, depth]
+        extents[axis] = width
+        part = box(extents)
+        part.vertices = part.vertices + np.eye(3)[axis] * at
+        parts.append(part)
+    frame = concatenate(parts)
+    return frame.vertices, frame.faces
+
+
 def arcade(segments, arches=10):
     points, faces = arch_ring(segments)
     span = np.ptp(points[:, 1])
@@ -262,6 +276,15 @@ class SharedErrorTests(unittest.TestCase):
         self.assertTrue(piece.matches_shape(*arch_ring(16)))
         self.assertFalse(piece.matches_shape(*arch_ring(4)))
 
+    def test_a_frame_floor_keeps_every_board(self):
+        every = {(axis, index) for axis in (0, 1) for index in range(6)}
+        piece = owner.Piece("frame", *window_frame(every), 1)
+        self.assertTrue(piece.matches_shape(*window_frame(every)))
+        # Without one bar or four, the frame still overlaps its source past the IoU, but it reads as open.
+        for missing in ({(0, 2)}, {(0, 1), (0, 2), (0, 3), (0, 4)}):
+            with self.subTest(missing=sorted(missing)):
+                self.assertFalse(piece.matches_shape(*window_frame(every - missing)))
+
     def test_thin_walls_planks_and_sheets_keep_the_base_outline_resolution(self):
         wall, plank = (box(size) for size in ((200, 200, 5), (200, 20, 5)))
         tilt_degrees = 30
@@ -462,7 +485,7 @@ class SharedErrorTests(unittest.TestCase):
             return self.positions, triangles[:max(1, round(len(triangles) * (1 - error / (2 * grid[-1]))))], None
         piece = owner.Piece("between", self.positions, triangles, 2, measure=collapse)
         holds = len(collapse(threshold)[1])
-        with patch.object(owner.Piece, "matches_shape", lambda self, positions, faces: len(faces) >= holds):
+        with patch.object(owner.Piece, "matches_shape", lambda self, positions, faces, error=None: len(faces) >= holds):
             limit = piece.outline_limit
             self.assertGreater(limit, finer)
             self.assertLessEqual(limit, threshold)
