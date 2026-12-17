@@ -115,6 +115,8 @@ class Allocation:
     floor_share: float | None = None
     output_owners: object = None
     bar_count: int = 0
+    # Objects whose bars are drawn as held rectangles (allocate.Piece.gaps).
+    bar_objects: frozenset = frozenset()
     skirts: SkirtEdges | None = field(init=False, default=None)
 
 
@@ -780,7 +782,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         prepared[group] = used, collapse
         measure = partial(collapse.run, held=rest_locks[used])
         rest_pieces[group] = allocate.Piece(str(group), collapse.points, collapse.triangles, 1,
-                                            measure, int(held[rows].sum()))
+                                            measure, int(held[rows].sum()),
+                                            gaps=not allocation.bar_objects.isdisjoint(tri_o[rows].tolist()))
     stand_ins = allocation.stand_ins or {}
 
     def floor_name(obj):

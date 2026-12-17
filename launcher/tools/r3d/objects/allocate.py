@@ -94,6 +94,9 @@ class Piece:
     measure: Callable | None = None
     fixed: int = 0
     constant: bool = False
+    # A piece whose bars became held rectangles must also keep its own source pixels closed: without the bars
+    # its frame collapsed into gaps the outline floor passed (a shop-front frame opened 762 px).
+    gaps: bool = False
 
     def _candidate(self, error):
         if self.constant:
@@ -150,6 +153,7 @@ class Piece:
                      else next(self._depth_views(positions, triangles, side, axes=(axis,))))
             mask = np.isfinite(drawn)
             if (outline_spill(away, mask) > limit
+                    or (self.gaps and outline_spill(distance_transform_edt(~mask), away == 0) > limit)
                     or (side != OUTLINE_SIDE and mask_iou(away == 0, mask) < REFINED_OUTLINE_IOU)):
                 return False
         return True

@@ -57,6 +57,20 @@ def arch_ring(segments, outer=100., inner=85., depth=18.):
     return points, np.array(faces)
 
 
+def window_frame(boards, size=200., width=8., depth=4., per_axis=6):
+    """A flat lattice of boards, `per_axis` evenly spaced along each axis; `boards` holds the (axis, index) kept."""
+    parts = []
+    for axis, index in sorted(boards):
+        at = -size / 2 + index * size / (per_axis - 1)
+        extents = [size, size, depth]
+        extents[axis] = width
+        part = box(extents)
+        part.vertices = part.vertices + np.eye(3)[axis] * at
+        parts.append(part)
+    frame = concatenate(parts)
+    return frame.vertices, frame.faces
+
+
 def arcade(segments, arches=10):
     points, faces = arch_ring(segments)
     span = np.ptp(points[:, 1])
@@ -263,6 +277,18 @@ class SharedErrorTests(unittest.TestCase):
         # Polygonised to quarter turns, the ring overlaps itself enough for the IoU but cuts across its opening.
         self.assertTrue(piece.matches_shape(*arch_ring(16)))
         self.assertFalse(piece.matches_shape(*arch_ring(4)))
+
+    def test_a_frame_that_lost_its_bars_keeps_every_board(self):
+        every = {(axis, index) for axis in (0, 1) for index in range(6)}
+        piece = owner.Piece("frame", *window_frame(every), 1, gaps=True)
+        self.assertTrue(piece.matches_shape(*window_frame(every)))
+        # Without one board or four, the frame still overlaps its source past the IoU, but it reads as open.
+        for missing in ({(0, 2)}, {(0, 1), (0, 2), (0, 3), (0, 4)}):
+            with self.subTest(missing=sorted(missing)):
+                self.assertFalse(piece.matches_shape(*window_frame(every - missing)))
+        # A piece that kept its bars is judged by its outline alone, as before.
+        kept = owner.Piece("frame", *window_frame(every), 1)
+        self.assertTrue(kept.matches_shape(*window_frame(every - {(0, 2)})))
 
     def test_thin_walls_planks_and_sheets_keep_the_base_outline_resolution(self):
         wall, plank = (box(size) for size in ((200, 200, 5), (200, 20, 5)))
