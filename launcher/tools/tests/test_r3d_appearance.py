@@ -840,7 +840,7 @@ class FitAndCostTests(unittest.TestCase):
         calls = mock.Mock()
         calls.optimise.return_value = (points, start.rgb, [1.0], None)
         calls.write_mesh.side_effect = write_mesh
-        calls.hole_pixels.return_value = 0
+        calls.hole_pixels.return_value = [0]
         calls.held_out_line.return_value = "held-out score"
         calls.hidden_copy_pixels.return_value = (np.zeros(1), np.zeros(1))
         copies = start
@@ -854,6 +854,7 @@ class FitAndCostTests(unittest.TestCase):
             out = pathlib.Path(directory)
             with self.patch_fit(start, optimise=calls.optimise, seal=seal_stub,
                                 write_mesh=calls.write_mesh,
+                                closure_depths=mock.Mock(return_value=[object()]),
                                 hole_pixels=calls.hole_pixels, held_out_line=calls.held_out_line,
                                 placed_copy_cuts=mock.Mock(return_value=PlacedCopies(cut, (cut,))),
                                 match_meshes=mock.Mock(return_value=[0]),

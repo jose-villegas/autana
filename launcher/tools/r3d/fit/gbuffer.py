@@ -26,11 +26,10 @@ def distance(render, points, matrix, raster=None):
     import torch
 
     clip, rast, keep = render.raster(points, matrix) if raster is None else raster
-    local = rast[0, ..., 3].long() - 1
-    drawn = local >= 0
+    shown = render.pixel_triangles(rast, keep)
     # Clip w is the view-axis distance, affine in view space, so its perspective-correct interpolation is exact.
     w = render.interpolate(clip[:, 3:], clip, rast, keep)[..., 0]
-    return torch.where(drawn, w, torch.inf), torch.where(drawn, keep[local.clamp_min(0)], -1)
+    return torch.where(shown >= 0, w, torch.inf), shown
 
 
 class ReferenceBuffers(NamedTuple):

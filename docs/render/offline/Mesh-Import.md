@@ -214,9 +214,12 @@ The scene camera's path supplies only a held-out score when present.
 A probe fit keeps the triangles set by the import's [shared shape error](#shared-shape-error).
 Border positions within the seam tolerance stay at their start where the hold rule pins them.
 
-A hole pixel shows no fitted surface where the reference differs from the clear
-colour by more than `HOLE_DE`. The closure gate rejects held-out hole growth of
-more than `CLOSURE_GROWTH` of the held-out pixels beyond the start's holes.
+At the fit's held-out views, the closure gate compares view-axis depths with
+the source. It counts see-through pixels where a gap reveals sky or a farther
+surface, using the same [depth test](../../../launcher/tools/r3d/leaks.py) as sealing.
+
+The gate rejects a fit if its count exceeds the start's by more than
+`CLOSURE_GROWTH` times the total number of held-out pixels.
 
 #### alpha_mask
 

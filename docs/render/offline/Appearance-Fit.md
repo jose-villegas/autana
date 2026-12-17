@@ -96,9 +96,12 @@ locked reference archive holds the training and closure probe faces.
 Triangles absent from the probe views may still face a camera those views miss.
 A border point within the seam tolerance that the hold rule refuses stays at its start.
 
-A hole pixel shows no fitted surface where the reference differs from the clear
-colour by more than `HOLE_DE`. The closure gate rejects held-out hole growth of
-more than `CLOSURE_GROWTH` of the held-out pixels beyond the start's holes.
+At the fit's held-out views, the closure gate compares view-axis depths with
+the source. It counts see-through pixels where a gap reveals sky or a farther
+surface, using the same [depth test](../../../launcher/tools/r3d/leaks.py) as sealing.
+
+The gate rejects a fit if its count exceeds the start's by more than
+`CLOSURE_GROWTH` times the total number of held-out pixels.
 
 ## Cost model
 

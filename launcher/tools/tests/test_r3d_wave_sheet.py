@@ -337,7 +337,8 @@ class FittedClothTests(unittest.TestCase):
                 meshes.append(start_mesh(pathlib.Path(directory) / f"{name}.bundle"))
         mesh, exact = meshes
         train = wave_sweep.references(cloth, False, wave_sweep.views(wave_sweep.TRAIN_VIEWS, 0.0), "cuda")
-        held_out = wave_sweep.references(cloth, False, wave_sweep.views(wave_sweep.HELD_OUT_VIEWS, 0.5), "cuda")
+        depths = []
+        held_out = wave_sweep.references(cloth, False, wave_sweep.views(wave_sweep.HELD_OUT_VIEWS, 0.5), "cuda", depths)
         points, rgb, _history, _ = optimise(mesh, train, wave_sweep.VIEW_SIZE, report=0, device="cuda",
                                          clear=wave_sweep.CLEAR,
                                          source=SimpleNamespace(p=cloth.positions, tri_v=cloth.tris),
@@ -346,8 +347,8 @@ class FittedClothTests(unittest.TestCase):
         below = wave_sweep.references(cloth, False, wave_sweep.views(wave_sweep.HELD_OUT_VIEWS, 0.5, below=True),
                                       "cuda")
         total, pixels = delta_e_total(fitted, below, wave_sweep.VIEW_SIZE, wave_sweep.CLEAR)
-        exact_holes = hole_pixels(exact, held_out, wave_sweep.VIEW_SIZE, wave_sweep.CLEAR)
-        return {**wave_sweep.picture_measures(fitted, held_out, "cuda"), "below_de76": total / pixels,
+        exact_holes = sum(hole_pixels(exact, held_out, wave_sweep.VIEW_SIZE, depths))
+        return {**wave_sweep.picture_measures(fitted, held_out, depths, "cuda"), "below_de76": total / pixels,
                 "exact_holes": exact_holes}
 
     def test_an_imported_and_fitted_cloth_shows_no_far_skin_where_kept_whole_it_would(self):

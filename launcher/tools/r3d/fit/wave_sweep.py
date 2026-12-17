@@ -17,7 +17,7 @@ Measures, per fitted mesh (`measure`):
   measure is NaN, drawn n/a (kink).
 - back_px: held-out pixels showing a triangle from behind, which only a double-sided triangle can.
 - dark_px: held-out pixels near black (within DARK_DE76 of it) where the truth is not.
-- holes: hole_pixels(), pixels showing nothing where the truth shows surface.
+- holes: held-out see-through pixels from depth, including sky and farther surfaces.
 
 Writes DIR/wave_sweep.csv, its arguments as DIR/wave_sweep.json, and DIR/wave_sweep.<mode>.png drawn from the
 CSV alone: one heat map per measure and shape, amplitude down, frequency across. Needs CUDA, PyTorch and
@@ -88,11 +88,12 @@ def built(mode, shape, amplitude, frequency, count):
                             pattern=PATTERN, cells=CELLS, layers=skins, thickness=THICKNESS * SIZE)
 
 
-def references(truth, double, pairs, device):
-    """[(matrix, target image, target normals, eye)]: the truth drawn and its normals, at each view."""
+def references(truth, double, pairs, device, depths=None):
+    """[(matrix, target image, target normals, eye)]: append view-axis truth depths to `depths` when requested."""
     import torch
 
     from r3d.appearance_simplify import Renderer
+    from r3d.fit import gbuffer
 
     render = Renderer(truth.tris, np.full(len(truth.tris), double), np.arange(len(truth.positions)), VIEW_SIZE, device,
                       CLEAR)
@@ -102,8 +103,11 @@ def references(truth, double, pairs, device):
     with torch.no_grad():
         for matrix, eye in pairs:
             m = torch.as_tensor(matrix, dtype=torch.float32, device=device)
-            normal, _shown = render.normals(points, m, eye)
-            out.append((matrix, render(points, colours, m).cpu().numpy(), normal.cpu().numpy(), eye))
+            raster = render.raster(points, m)
+            normal, _shown = render.normals(points, m, eye, raster=raster)
+            if depths is not None:
+                depths.append(gbuffer.distance(render, points, m, raster)[0].cpu().numpy())
+            out.append((matrix, render(points, colours, m, raster=raster).cpu().numpy(), normal.cpu().numpy(), eye))
     return out
 
 
@@ -150,7 +154,7 @@ def shape_measures(surface, start_points, points, tris):
     return out
 
 
-def picture_measures(mesh, held_out, device):
+def picture_measures(mesh, held_out, depths, device):
     """back_px, dark_px and holes of FitMesh `mesh` over the held-out references."""
     import torch
 
@@ -176,7 +180,7 @@ def picture_measures(mesh, held_out, device):
             truth = torch.as_tensor(target, device=device)
             dark += int(((delta_e76(image, black.expand_as(image)) < DARK_DE76)
                          & (delta_e76(truth, black.expand_as(truth)) >= DARK_DE76)).sum())
-    holes = hole_pixels(mesh, [(matrix, target) for matrix, target, *_ in held_out], VIEW_SIZE, CLEAR, device)
+    holes = sum(hole_pixels(mesh, held_out, VIEW_SIZE, depths, device))
     return {"back_px": back, "dark_px": dark, "holes": holes}
 
 
@@ -188,7 +192,8 @@ def run_one(mode, shape, amplitude, frequency, fit, device="cuda"):
     truth = built(mode, shape, amplitude, frequency, TRUTH_COUNT)
     coarse = built(mode, shape, amplitude, frequency, START_COUNT)
     train = references(truth, double, views(TRAIN_VIEWS, 0.0), device)
-    held_out = references(truth, double, views(HELD_OUT_VIEWS, 0.5), device)
+    depths = []
+    held_out = references(truth, double, views(HELD_OUT_VIEWS, 0.5), device, depths)
     with tempfile.TemporaryDirectory() as directory:
         path = wave_sheet.write_start(coarse, directory, "start", POSITION_SCALE,
                                       double=np.full(len(coarse.tris), int(double)))
@@ -198,7 +203,7 @@ def run_one(mode, shape, amplitude, frequency, fit, device="cuda"):
     fitted = mesh._replace(points=points, rgb=rgb)
     row = {"mode": mode, "shape": shape, "amplitude": amplitude, "frequency": frequency}
     row.update(shape_measures(coarse.surface, mesh.points, points, mesh.vertex_point[mesh.tris]))
-    row.update(picture_measures(fitted, held_out, device))
+    row.update(picture_measures(fitted, held_out, depths, device))
     return row
 
 

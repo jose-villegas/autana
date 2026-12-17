@@ -22,6 +22,11 @@ try:
 except ImportError:
     np = None
 
+try:
+    import torch
+except ImportError:
+    torch = None
+
 from tests.fit_stubs import stub_seal  # noqa: E402
 from tests.r3d_env import needs_llvm  # noqa: E402
 
@@ -33,13 +38,39 @@ class ClosureTests(unittest.TestCase):
     PIXELS = SIZE[0] * SIZE[1]
     START_HOLES = 100
 
+    @unittest.skipUnless(torch is not None and torch.cuda.is_available(), "requires CUDA")
+    def test_a_lost_wall_is_a_hole_whether_sky_or_a_farther_wall_shows_through_it(self):
+        from r3d.fit import gbuffer
+        from tests.test_r3d_appearance import cuda
+        from tests.test_r3d_views_probes import closed_box
+
+        size = (32, 32)
+        matrix = appearance_simplify.projection((-3, 0, 0), np.array([1., 0., 0.]), *size, lens=1, near=0.1)
+        points, tris = closed_box(1.0)
+        box = FitMesh(points, np.zeros_like(points), tris, np.zeros(len(tris), bool), 1, np.arange(len(points)))
+        render = appearance_simplify.Renderer(tris, box.double, box.vertex_point, size, "cuda")
+        depth = gbuffer.distance(render, cuda(points), cuda(matrix))[0].cpu().numpy()
+        surface = np.count_nonzero(np.isfinite(depth))
+        self.assertGreater(surface, 0)
+        views = [(matrix, np.zeros((*size, 3), np.float32))]
+        self.assertEqual(appearance_simplify.hole_pixels(box, views, size, [depth]), [0])
+        for double in (True, False):
+            with self.subTest(double=double):
+                opened = box._replace(tris=tris[2:], double=np.full(len(tris[2:]), double))
+                self.assertEqual(appearance_simplify.hole_pixels(opened, views, size, [depth]), [surface])
+
     def test_closure_allows_the_limit_and_refuses_one_pixel_more(self):
         growth = int(appearance_simplify.CLOSURE_GROWTH * self.PIXELS)
         check = appearance_simplify.check_closure
-        self.assertIn("hole pixels", check(self.START_HOLES, self.START_HOLES + growth, self.PIXELS))
-        check(self.START_HOLES, 0, self.PIXELS)
+        start = [self.START_HOLES, 0, 0]
+        fitted = [self.START_HOLES - 1, 1, growth]
+        line = check(sum(start), sum(fitted), self.PIXELS, start, fitted)
+        self.assertIn(f"held-out see-through px: start {sum(start)}, fitted {sum(fitted)} over {self.PIXELS} pixels", line)
+        self.assertTrue(line.endswith(f"2:0->{growth}, 1:0->1"), line)
+        check(sum(start), 0, self.PIXELS, start, [0] * len(start))
+        fitted[0] += 1
         with self.assertRaisesRegex(ValueError, "closure"):
-            check(self.START_HOLES, self.START_HOLES + growth + 1, self.PIXELS)
+            check(sum(start), sum(fitted), self.PIXELS, start, fitted)
 
     @staticmethod
     def two_triangles():
@@ -52,7 +83,7 @@ class ClosureTests(unittest.TestCase):
                 components={"camera": SimpleNamespace(background=0)})), start_mesh=mesh,
                 load_views=(views, self.SIZE), pose_views=(views, self.SIZE),
                 optimise=(mesh.points, mesh.rgb, [1.0], None), delta_e_total=(10.0, 4),
-                seal_camera=None,
+                seal_camera=None, closure_depths=[object() for _ in views],
                 stretch_report={
                     "small": dict(stretch=0, area_growth=0, moved=0),
                     "rest": dict(stretch=0, area_growth=0, moved=0),
@@ -79,7 +110,7 @@ class ClosureTests(unittest.TestCase):
                     self.stub_fit(stack, mesh, views)
                     appearance_simplify.start_mesh.side_effect = lambda path: staged[path] if path.is_absolute() else mesh
                     holes = stack.enter_context(mock.patch.object(appearance_simplify, "hole_pixels",
-                                                                 side_effect=[self.START_HOLES, fitted_holes]))
+                                                                 side_effect=[[self.START_HOLES], [fitted_holes]]))
                     stack.enter_context(mock.patch.object(appearance_simplify, "write_mesh", write_mesh))
                     args = [*FitArgumentTests.BASE[:-1], str(out), *FitArgumentTests.held(out), "--closure"]
                     before = set(out.iterdir())
@@ -90,7 +121,10 @@ class ClosureTests(unittest.TestCase):
                     else:
                         self.assertEqual(appearance_simplify.main(args), 0)
                         self.assertTrue((out / next(iter(staged)).name).exists())
+                    appearance_simplify.closure_depths.assert_called_once_with(None, views, self.SIZE)
                     self.assertEqual(holes.call_count, 2)
+                    for call in holes.call_args_list:
+                        self.assertIs(call.args[3], appearance_simplify.closure_depths.return_value)
                     self.assertIs(holes.call_args_list[0].args[0], mesh)
                     self.assertEqual(len(holes.call_args_list[1].args[0].tris), len(mesh.tris))
 
@@ -101,7 +135,7 @@ class ClosureTests(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             self.stub_fit(stack, mesh, [object(), object()])
             stack.enter_context(mock.patch.object(appearance_simplify, "write_mesh", return_value=len(mesh.tris)))
-            holes = stack.enter_context(mock.patch.object(appearance_simplify, "hole_pixels", return_value=0))
+            holes = stack.enter_context(mock.patch.object(appearance_simplify, "hole_pixels", return_value=[0, 0]))
             logged = stack.enter_context(mock.patch.object(appearance_simplify, "log"))
             self.assertEqual(appearance_simplify.main([*FitArgumentTests.BASE[:-1], str(out), *extra]), 0)
         return [call.args[0] for call in logged.call_args_list], holes

@@ -35,7 +35,7 @@ from scipy.sparse.csgraph import connected_components
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import lcol_asset, log, mesh_bundle  # noqa: E402
+from r3d import lcol_asset, leaks, log, mesh_bundle  # noqa: E402
 from r3d.lcol_asset import STORED_CHANNEL_MAX  # noqa: E402
 from r3d.geometry import closest_point_on_triangles, corner_edges, open_edges, triangle_areas  # noqa: E402
 from r3d.fit.copies import (NO_BACK_ROW, check_hidden_copies, hidden_cards,  # noqa: E402
@@ -66,11 +66,9 @@ SEAM_SWEEP_SAMPLES = 16
 # Capped local start edge scales trimmed from each sweep ray end. A 4% trim removes most endpoint hits
 # on the locked starts while retaining a measured oblique crossing with less than 5% clearance.
 SEAM_SWEEP_CLEARANCE = 0.04
-# CIE76 distance from the clear colour past which a reference pixel is surface, so a fit showing nothing there
-# shows a hole: well past the eye's just-noticeable difference, so dark surface near a dark clear is not counted.
-HOLE_DE = 10.0
 CUBLAS_WORKSPACE_ENV = "CUBLAS_WORKSPACE_CONFIG"
 CUBLAS_WORKSPACE = ":4096:8"
+RASTER_CHANNELS = 4  # nvdiffrast stores u, v, z/w and triangle id.
 RASTER_EPSILON = 1.0 / 16.0
 # A normal shorter than this fraction of its scale has no direction, and is divided by the floor instead of its
 # length, which bounds its gradient: a vertex normal's scale is the mesh's mean triangle cross product (twice its
@@ -597,6 +595,8 @@ class Renderer:
         clip = self.clip(points, clip_matrix) if clip is None else clip
         keep = torch.nonzero(self.facing(clip))[:, 0]
         width, height = self.size
+        if not len(keep):
+            return clip, clip.new_zeros((1, height, width, RASTER_CHANNELS)), keep
         with torch.no_grad():
             rast, _ = self.dr.rasterize(self.context, clip[None].detach().contiguous(),
                                        self.tris[keep].contiguous(), resolution=[height, width])
@@ -831,25 +831,33 @@ def normal_error(mesh, views, size, device="cuda", angle_dir=None):
     return float(torch.cat(angles).mean())
 
 
-def hole_pixels(mesh, views, size, clear, device="cuda"):
-    """Pixels, over every view, where the mesh shows nothing but the reference is more than HOLE_DE from the
-    clear colour: surface the mesh lost."""
+def closure_depths(source, views, size, device="cuda"):
+    """Source view-axis depths for one held-out set, with infinite depth at sky pixels."""
     import torch
 
-    render = Renderer(mesh.tris, mesh.double, mesh.vertex_point, size, device, clear, mesh.flat)
+    matrices = [torch.as_tensor(view[0], dtype=torch.float32, device=device) for view in views]
+    buffers = gbuffer.reference_buffers(source, np.zeros(len(source.tri_v), bool), matrices, [size] * len(views), device)
+    return [depth.cpu().numpy() for depth in buffers.depth]
+
+
+def hole_pixels(mesh, views, size, depths, device="cuda"):
+    """Per-view see-through counts against source depths, including sky and farther surfaces."""
+    import torch
+
+    render = Renderer(mesh.tris, mesh.double, mesh.vertex_point, size, device, flat=mesh.flat)
     points = torch.as_tensor(mesh.points, dtype=torch.float32, device=device)
-    holes = 0
+    holes = []
     with torch.no_grad():
-        for matrix, target, *_rest in views:
-            ids = render.visible_ids(points, torch.as_tensor(matrix, dtype=torch.float32, device=device)).flip(0)
-            target = torch.as_tensor(target, device=device)
-            surface = delta_e76(target, render.clear.expand_as(target)) > HOLE_DE
-            holes += int(((ids < 0) & surface).sum())
+        for view, depth in zip(views, depths, strict=True):
+            matrix = torch.as_tensor(view[0], dtype=torch.float32, device=device)
+            fitted = gbuffer.distance(render, points, matrix)[0].cpu().numpy()
+            holes.append(int(leaks.see_through_count(depth, fitted)))
     return holes
 
 
 # The share of held-out pixels a fit may lose to holes beyond its start's.
 CLOSURE_GROWTH = 0.0005
+CLOSURE_WORST = 10
 
 
 def delta_e_total(mesh, views, size, clear, device="cuda"):
@@ -877,9 +885,14 @@ def held_out_line(mesh, held_out, clear):
     return f"held-out dE76 (fit rasteriser): {mean:.3f} over {sum(len(views) for views, _ in held_out)} views"
 
 
-def check_closure(start_holes, fitted_holes, pixels):
-    """Check held-out hole growth against the start and return the log line."""
-    line = f"hole pixels: start {start_holes / pixels:.2%}; fitted {fitted_holes / pixels:.2%} over {pixels} pixels"
+def check_closure(start_holes, fitted_holes, pixels, start_views, fitted_views):
+    """Check held-out see-through growth and report the views with the largest increases."""
+    line = (f"held-out see-through px: start {start_holes}, fitted {fitted_holes} over {pixels} pixels "
+            f"({start_holes / pixels:.2%} -> {fitted_holes / pixels:.2%})")
+    growth = [i for i, (start, fitted) in enumerate(zip(start_views, fitted_views, strict=True)) if fitted > start]
+    if growth:
+        growth.sort(key=lambda i: fitted_views[i] - start_views[i], reverse=True)
+        line += ", views " + ", ".join(f"{i}:{start_views[i]}->{fitted_views[i]}" for i in growth[:CLOSURE_WORST])
     if (fitted_holes - start_holes) / pixels > CLOSURE_GROWTH:
         raise ValueError(f"closure: {line} (growth allowed {CLOSURE_GROWTH:.2%})")
     return line
@@ -1216,9 +1229,9 @@ def main(argv=None):
     parser.add_argument("--lr-colour", type=float, default=0.01)
     parser.add_argument("--laplacian", type=float, default=10.0)
     parser.add_argument("--held-out-poses", action="append", default=[],
-                        help="held-out poses: the fit logs its dE76 over them, and with --closure gates hole growth")
+                        help="held-out poses: the fit logs its dE76 over them, and with --closure gates see-through growth")
     parser.add_argument("--held-out-reference", action="append", default=[], help="references for --held-out-poses")
-    parser.add_argument("--closure", action="store_true", help="fail when the fit loses held-out surface (check_closure)")
+    parser.add_argument("--closure", action="store_true", help="limit held-out see-through growth (check_closure)")
     parser.add_argument("--cost-model", help="a cost_model.py weights file, such as board_cost_weights.txt")
     parser.add_argument("--cost-weight", type=float, default=0.0, help="dE76 per predicted millisecond")
     parser.add_argument("--object", help="the scene object whose source the fit and seal use (default: first mesh renderer)")
@@ -1346,11 +1359,15 @@ def main(argv=None):
                 if held_out:
                     scored = joined(stored, fitted_copies)
                     if args.closure:
-                        pixels = sum(len(held_views) * held_size[0] * held_size[1] for held_views, held_size in held_out)
-                        start_holes, fitted_holes = (sum(hole_pixels(candidate, held_views, held_size, clear)
-                                                         for held_views, held_size in held_out)
-                                                     for candidate in (joined(fit_start, copies), scored))
-                        log(check_closure(start_holes, fitted_holes, pixels))
+                        initial = joined(fit_start, copies)
+                        start_views, fitted_views = [], []
+                        pixels = 0
+                        for held_views, held_size in held_out:
+                            depths = closure_depths(source, held_views, held_size)
+                            start_views.extend(hole_pixels(initial, held_views, held_size, depths))
+                            fitted_views.extend(hole_pixels(scored, held_views, held_size, depths))
+                            pixels += len(held_views) * held_size[0] * held_size[1]
+                        log(check_closure(sum(start_views), sum(fitted_views), pixels, start_views, fitted_views))
                     log(held_out_line(scored, held_out, clear))
                 if copies is not None:
                     hidden = hidden_copy_pixels(source, carved, (fit_start, stored), args.copy_poses)
