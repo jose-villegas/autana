@@ -1,0 +1,81 @@
+"""A grille flush on its window is left to the window card; a railing standing clear of the wall is not."""
+
+import pathlib
+import sys
+import unittest
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+
+import numpy as np
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from r3d.cards.flush import flush_units
+from r3d.ray_query import RayQuery
+from r3d.source.selection import window_grilles_left
+from soup import box, concatenate
+from tests.r3d_env import needs_llvm  # noqa: E402
+
+# A probe face as the fit's: 192 pixels square at lens 1.0.
+SIDE, LENS = 192, 1.0
+
+
+def bars(left, out, count=8, spacing=12., width=2., height=120.):
+    """`count` upright bars `out` cm in front of the wall z = 0, starting at x = `left`."""
+    parts = []
+    for index in range(count):
+        part = box([width, height, width])
+        part.vertices = part.vertices + [left + index * spacing, height / 2, out + width / 2]
+        parts.append(part)
+    return concatenate(parts)
+
+
+def scene():
+    wall = box([600., 300., 10.])
+    wall.vertices = wall.vertices + [0., 150., -5.]
+    ground = box([600., 10., 400.])
+    ground.vertices = ground.vertices + [0., -5., 200.]
+    grille, railing = bars(-200., 6.), bars(100., 80.)
+    parts = [wall, grille, railing, ground]
+    p = np.concatenate([part.vertices for part in parts])
+    offsets = np.cumsum([0] + [len(part.vertices) for part in parts])
+    tri_v = np.concatenate([part.faces + offset for part, offset in zip(parts, offsets)])
+    counts = np.cumsum([0] + [len(part.faces) for part in parts])
+    units = [NS(triangles=np.arange(counts[i], counts[i + 1])) for i in (1, 2)]
+    return NS(p=p, tri_v=tri_v), units
+
+
+def faces(target):
+    """Probe faces 400 cm out, looking at `target` from 30 to 60 degrees off the wall's normal."""
+    out = []
+    for degrees in (-60, -45, -30, 30, 45, 60):
+        angle = np.radians(degrees)
+        direction = np.array([np.sin(angle), 0., -np.cos(angle)])
+        eye = target - direction * 400.
+        out.append([*eye, *direction])
+    return out
+
+
+@needs_llvm
+class FlushTests(unittest.TestCase):
+    def test_only_the_free_standing_railing_stays_a_bar_unit(self):
+        src, units = scene()
+        query = RayQuery(src.p, src.tri_v)
+        grille_faces = faces(np.array([-158., 60., 6.]))
+        railing_faces = faces(np.array([142., 60., 80.]))
+        flush = flush_units(src, units, grille_faces + railing_faces, LENS, SIDE, query)
+        self.assertEqual(flush.tolist(), [True, False])
+
+    def test_selection_leaves_the_flush_grille_out_of_the_card_units(self):
+        src, units = scene()
+        src.tri_o = np.zeros(len(src.tri_v), int)
+        src.object_names = ["facade"]
+        views = NS(training=faces(np.array([-158., 60., 6.])), held_out=faces(np.array([142., 60., 80.])),
+                   face_lens=LENS)
+        settings = NS(alpha_keep=None, fit=NS())
+        with patch("r3d.source.selection.AlphaTest", lambda src, keep: None):
+            left = window_grilles_left(src, settings, units, np.zeros(len(src.tri_v), bool), lambda: (views, SIDE))
+        self.assertEqual(left, [units[1]])
+
+
+if __name__ == "__main__":
+    unittest.main()

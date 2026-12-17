@@ -11,12 +11,13 @@ from r3d import log, mesh_bundle
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.bake import KEEP_ANY_COVERAGE
 from r3d.cards.choose import probe_rays
+from r3d.cards.flush import flush_units
 from r3d.cards.units import UNIT_SLENDERNESS
 from r3d.curves.thin_parts import thin_parts_at
 from r3d.fit.held_parts import EXACT, FREE, PINNED
 from r3d.geometry import closed_shells, edge_uses, face_normals, grouped_indices, weld_keeping
 from r3d.import_settings import SettingsError, far_skin_region, thinned_triangles
-from r3d.light import mean_area, visible_from_region
+from r3d.light import AlphaTest, mean_area, visible_from_region
 from r3d.lit_mesh import POSITION_SCALE
 from r3d.mesh_source import with_triangles
 from r3d.objects import stand_ins
@@ -360,6 +361,24 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                            aggregates=aggregates)
 
 
+def window_grilles_left(src, settings, units, dropped, bar_views):
+    """`units` without the opaque bar units that sit flush on what is behind them (cards.flush): a window card
+    draws those with their window, so they stay source geometry here."""
+    opaque = [unit for unit in units if not dropped[unit.triangles].any()]
+    # Without a fit there are no probe faces to measure the shift in.
+    if not opaque or settings.fit is None:
+        return units
+    views, side = bar_views()
+    query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+    flush = flush_units(src, opaque, [*views.training, *views.held_out], views.face_lens, side, query)
+    left = {id(unit) for unit, on in zip(opaque, flush) if on}
+    for unit in opaque:
+        if id(unit) in left:
+            log(f"cards: unit {src.object_names[src.tri_o[unit.triangles[0]]]} sits flush on its window; "
+                "left to the window card")
+    return [unit for unit in units if id(unit) not in left]
+
+
 def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_names=None):
     """Select replacements against the full source, retaining any geometry prepared for fallback decisions."""
     settings = job.settings
@@ -375,6 +394,8 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         if floors.probes is None:
             floors.probes = probe_views(settings, scene, source=src)
         return floors.probes, probe_face(settings)
+
+    units = window_grilles_left(src, settings, units, dropped, bar_views)
 
     plan = SimpleNamespace(source=src, copy_objects=copy_objects, kept=kept, keep=keep,
                            rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
