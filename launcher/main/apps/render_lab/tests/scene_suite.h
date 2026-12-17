@@ -7,7 +7,7 @@
 
 #include "app/app_arena.h"
 #include "lab/lab_scene.h"
-#include "scene/scene.h"
+#include "scene/scene_internal.h"
 
 typedef struct {
     entity_t scene;
@@ -28,4 +28,16 @@ scene_suite_release(scene_suite_t* s) {
     scene_release(s->scene);
     app_arena_rewind(s->arena_mark);
     *s = (scene_suite_t){ENTITY_NONE, app_arena_mark()}; /* a second release gives back nothing */
+}
+
+/* How far into its clip `subject` is, time owed to a pose not yet due
+ * included; 0 for an entity that plays none. */
+static __attribute__((noinline, unused)) uint32_t
+scene_suite_clip_ms(entity_t subject) {
+    scene_row_t row;
+    const scene_t* scene = scene_entity_row(subject, &row);
+    if (scene == NULL || scene->animators[row].layer.current.clip == ANIM_LAYER_CLIP_NONE) {
+        return 0;
+    }
+    return scene->animators[row].layer.current.playhead.t_ms + scene->animators[row].owed_ms;
 }

@@ -223,6 +223,19 @@ test_orbit_motion_touch_a_tap_within_its_slop_still_counts(void) {
 }
 
 void
+test_orbit_motion_touch_a_wobble_within_a_taps_slop_turns_and_zooms_nothing(void) {
+    orbit_motion_touch_t t;
+    orbit_motion_touch_init(&t);
+    const int wobbled = CENTRE_X + ORBIT_MOTION_TOUCH_TAP_SLOP_PX;
+    const orbit_motion_input_t lone = drag_on(&t, PORTRAIT, HOME_EDGE, CENTRE_X, CENTRE_Y, wobbled, CENTRE_Y);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, lone.yaw_turn);
+    (void)lift_at(&t, CENTRE_X, CENTRE_Y, wobbled, CENTRE_Y);
+    const int sunk = CENTRE_Y + ORBIT_MOTION_TOUCH_TAP_SLOP_PX;
+    const orbit_motion_input_t second = drag_on(&t, PORTRAIT, HOME_EDGE, CENTRE_X, CENTRE_Y, CENTRE_X, sunk);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, second.zoom_turn);
+}
+
+void
 test_orbit_motion_touch_taps_in_the_home_strip_never_ask_for_home(void) {
     orbit_motion_touch_t t;
     orbit_motion_touch_init(&t);
@@ -302,6 +315,7 @@ run_orbit_motion_touch_suite(void) {
     RUN_TEST(test_orbit_motion_touch_a_drag_between_two_taps_breaks_the_pair);
     RUN_TEST(test_orbit_motion_touch_a_long_press_is_not_a_tap);
     RUN_TEST(test_orbit_motion_touch_a_tap_within_its_slop_still_counts);
+    RUN_TEST(test_orbit_motion_touch_a_wobble_within_a_taps_slop_turns_and_zooms_nothing);
     RUN_TEST(test_orbit_motion_touch_taps_in_the_home_strip_never_ask_for_home);
 }
 

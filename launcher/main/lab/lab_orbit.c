@@ -2,8 +2,6 @@
 
 #include <math.h>
 
-#include "display/display.h"
-#include "gfx/gfx.h"
 #include "math/scalar/math_const.h"
 #include "math/scalar/units.h"
 #include "scene/camera/camera.h"
@@ -50,9 +48,7 @@ lab_orbit_fit(lab_orbit_t* orbit, entity_t camera, spheref_t subject, const lab_
     orbit_motion_init(&orbit->motion, subject.centre,
                       (orbit_motion_state_t){frame->home_yaw, frame->home_pitch, logf(fit * home_zoom)},
                       limits(&frame->reach, lens, subject.radius, fit));
-    orbit_motion_touch_init(&orbit->touch);
     orbit->camera = camera;
-    orbit->tap_home = true;
     orbit->room = NULL;
     place_camera(orbit);
     return true;
@@ -80,34 +76,19 @@ lab_orbit_take(lab_orbit_t* orbit, entity_t camera, vec3f_t focus, const lab_orb
     reaches.log_dist_max = fmaxf(reaches.log_dist_max, at.log_dist);
     orbit_motion_init(&orbit->motion, focus, at, reaches);
     orbit->camera = camera;
-    orbit->tap_home = false;
     orbit->room = room;
     orbit->room_margin = reach->near_clearance * lens->near_z;
     return true;
 }
 
 void
-lab_orbit_follow(lab_orbit_t* orbit, vec3f_t focus) {
-    orbit->motion.target = focus;
-}
-
-lab_orbit_step_t
-lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const input_t* input, gesture_edge_t home_edge, int turn_ms) {
-    const viewport_t panel = {GFX_WIDTH, GFX_HEIGHT, display_quarter_now()};
-    orbit_motion_input_t steering = orbit_motion_touch_step(&orbit->touch, input, dt_ms, panel, home_edge);
-    const lab_orbit_step_t step = {
-        .double_tap = steering.reset,
-        .steered =
-            steering.held && (steering.yaw_turn != 0.0F || steering.pitch_turn != 0.0F || steering.zoom_turn != 0.0F),
-    };
-    steering.reset = steering.reset && orbit->tap_home;
-    orbit_motion_update(&orbit->motion, &steering, (float)dt_ms / (float)MATH_MS_PER_S);
+lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const orbit_motion_input_t* steering, int turn_ms) {
+    orbit_motion_update(&orbit->motion, steering, (float)dt_ms / (float)MATH_MS_PER_S);
     if (turn_ms > 0) {
         orbit->motion.at.yaw = fmodf(orbit->motion.at.yaw + (MATH_TAU * (float)dt_ms / (float)turn_ms), MATH_TAU);
     }
     keep_in_room(orbit);
     place_camera(orbit);
-    return step;
 }
 
 void

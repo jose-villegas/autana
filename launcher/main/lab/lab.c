@@ -8,16 +8,19 @@
 
 #include "app/app_arena.h"
 #include "build/build_variant.h"
+#include "display/display.h"
 #include "esp_log.h"
 #include "gfx/gfx.h"
 #include "image/pixel/rgb565.h"
 #include "lab/ui/lab_hud_screen.h"
 #include "lab/ui/lab_menu_screen.h"
+#include "math/linear/quatf.h"
 #include "math/scalar/units.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
 #include "scene/entity/entity.h"
+#include "scene/scene.h"
 #include "scene/scene_shell.h"
 #include "scene/transform/transform.h"
 #include "ui/ui.h"
@@ -94,6 +97,9 @@ scene_title_alpha(const lab_t* lab) {
     return (uint8_t)(lab->state.title_ms * TITLE_OPAQUE / SCENE_TITLE_FADE_MS);
 }
 
+/* Lets a scene the finger paused go on. */
+static void resume_scene(lab_t* lab);
+
 static void
 enter_scene(lab_t* lab) {
     lab->state.scene_mark = app_arena_mark();
@@ -108,6 +114,7 @@ enter_scene(lab_t* lab) {
  * clip list) goes back by rewinding the arena after its exit(). */
 static void
 exit_scene(lab_t* lab) {
+    resume_scene(lab);
     if (lab->hooks.scene_leaving != NULL) {
         lab->hooks.scene_leaving();
     }
@@ -428,7 +435,8 @@ seek_path(const lab_path_t* path, uint32_t t_ms, uint32_t duration_ms) {
 }
 
 bool
-lab_seek_path(const lab_t* lab, uint32_t t_ms) {
+lab_seek_path(lab_t* lab, uint32_t t_ms) {
+    resume_scene(lab);
     const lab_path_t path = shown_path(lab);
     return seek_path(&path, t_ms, path_duration_ms(&path));
 }
@@ -445,92 +453,105 @@ play_path(const lab_path_t* path) {
 }
 
 void
-lab_play_path(const lab_t* lab) {
+lab_play_path(lab_t* lab) {
+    resume_scene(lab);
     const lab_path_t path = shown_path(lab);
     play_path(&path);
 }
 
-/* What the orbit needs of the showing path: its orbit, NULL when it has none
- * or a seek holds it; whether it has ended; and the seek and play that run
- * it again. A director's or a clip's path has no orbit yet. */
-typedef struct {
-    const lab_path_orbit_t* orbit;
-    bool ended;
-    bool (*seek)(uint32_t t_ms);
-    void (*play)(void);
-} orbited_path_t;
-
-/* Out of line, so the path's copy is gone before the orbit steers or the
- * path runs again. */
-static __attribute__((noinline)) orbited_path_t
-orbited_path(const lab_t* lab) {
-    const lab_path_t path = shown_path(lab);
-    if (path.orbit == NULL || path.seek == NULL || path.held) {
-        return (orbited_path_t){0};
-    }
-    return (orbited_path_t){path.orbit, path.duration_ms > 0 && path.at_ms >= path.duration_ms, path.seek, path.play};
-}
-
-bool
+__attribute__((noinline)) bool
 lab_path_ended(const lab_t* lab) {
-    return orbited_path(lab).ended;
+    const lab_path_t path = shown_path(lab);
+    return path.duration_ms > 0 && path.at_ms >= path.duration_ms;
 }
 
-/* The finger on a path with an orbit. On the track the orbit is taken from
- * the path's camera each frame; a drag that moves it takes the camera off,
- * to follow the target as the path plays on, as it does once the path has
- * ended. A double tap returns to the authored camera: back on the track, or
- * the ended path, returned to be played again from its start. Out of line,
- * so its frame is gone while the path runs again. */
-static __attribute__((noinline)) orbited_path_t
-steer_path_orbit(lab_t* lab, uint32_t dt_ms, const input_t* input) {
+/* The showing scene's fitted orbit, or NULL. */
+static lab_orbit_t*
+fitted_orbit(const lab_t* lab) {
+    const lab_scene_t* scene = lab_current(lab);
+    return scene->orbit == NULL ? NULL : scene->orbit();
+}
+
+/* Puts path_orbit round what the showing path gives to orbit, from where the
+ * camera stands. False when it gives nothing or the camera cannot orbit. Out
+ * of line, as every path copy on the frame loop: gone before the scene runs. */
+static __attribute__((noinline)) bool
+take_path_camera(lab_t* lab) {
     lab_state_t* s = &lab->state;
-    lab_orbit_t* orbit = &s->path_orbit;
-    const orbited_path_t path = orbited_path(lab);
-    if (path.orbit == NULL) {
-        s->off_track = false;
-        return (orbited_path_t){0};
-    }
     const entity_t camera = camera_active();
-    const transformf_t track = transform_local(camera);
-    if (!s->off_track) {
-        const lab_path_orbit_t* o = path.orbit;
-        if (!lab_orbit_take(orbit, camera, o->target, &o->reach, box3f_is_empty(o->room) ? NULL : &o->room)) {
-            return (orbited_path_t){0};
-        }
-        s->off_track = path.ended;
+    const lab_path_orbit_t* around = shown_path(lab).orbit;
+    if (around == NULL || handle_is_none(camera)) {
+        return false;
     }
-    lab_orbit_follow(orbit, path.orbit->target);
-    const lab_orbit_step_t step = lab_orbit_steer(orbit, dt_ms, input, shell_home_edge(), 0);
-    s->off_track = s->off_track || step.steered;
-    if (step.double_tap) {
-        s->off_track = false;
-    }
-    if (!s->off_track) {
-        transform_set_local(camera, track); /* the path's own camera, not the orbit's copy of it */
-    }
-    return step.double_tap && path.ended ? path : (orbited_path_t){0};
+    s->track = transform_local(camera);
+    const vec3f_t ahead = vec3f_scale(quatf_rotate(s->track.rotation, vec3f_unit_z()), around->ahead);
+    const vec3f_t focus = around->ahead > 0.0F ? vec3f_add(s->track.position, ahead) : around->target;
+    return lab_orbit_take(&s->path_orbit, camera, focus, &around->reach, around->room);
 }
 
-/* The scene's own steer() and update(), overlapped with the send of the
- * frame drawn last pass, then the orbit of a path the finger has taken off its track, then the
- * app's hook, last so it wins over a scene that places its own camera. A switch or the menu takes effect in
- * lab_frame(), after this, so a scene must cope with a frame() that has no
- * matching update(). */
+/* Lets a scene the finger paused go on from that moment, a path's camera back
+ * on its track; does nothing to one it has not. */
+static __attribute__((noinline)) void
+resume_scene(lab_t* lab) {
+    lab_state_t* s = &lab->state;
+    if (!s->finger_paused) {
+        return;
+    }
+    s->finger_paused = false;
+    scene_hold_time(false);
+    if (!handle_is_none(s->path_orbit.camera)) {
+        transform_set_local(s->path_orbit.camera, s->track);
+        camera_cut(s->path_orbit.camera);
+        s->path_orbit = (lab_orbit_t){0};
+    }
+}
+
+/* The finger on the showing scene. A drag or a zoom pauses it on the frame
+ * shown and turns its camera about the fitted orbit's subject or the path's
+ * (lab_path_orbit_t); a double tap lets it go on. A scene with neither orbit
+ * is left alone, as is one whose camera the app has taken. True when the
+ * double tap asks for an ended path again. Out of line, its frame gone before
+ * the path runs again or the scene updates. */
+static __attribute__((noinline)) bool
+steer_scene(lab_t* lab, uint32_t dt_ms, const input_t* input) {
+    if (lab->hooks.camera_taken != NULL && lab->hooks.camera_taken()) {
+        return false;
+    }
+    lab_state_t* s = &lab->state;
+    const viewport_t panel = {GFX_WIDTH, GFX_HEIGHT, display_quarter_now()};
+    const orbit_motion_input_t steering = orbit_motion_touch_step(&s->touch, input, dt_ms, panel, shell_home_edge());
+    lab_orbit_t* fitted = fitted_orbit(lab);
+    const bool moved = steering.yaw_turn != 0.0F || steering.pitch_turn != 0.0F || steering.zoom_turn != 0.0F;
+    if (moved && !s->finger_paused && (fitted != NULL || take_path_camera(lab))) {
+        s->finger_paused = true;
+        scene_hold_time(true);
+    }
+    if (steering.reset) {
+        resume_scene(lab);
+    }
+    if (fitted != NULL) {
+        lab_orbit_steer(fitted, dt_ms, &steering, s->finger_paused ? 0 : lab_view_orbit_ms(lab->view));
+    } else if (s->finger_paused) {
+        lab_orbit_steer(&s->path_orbit, dt_ms, &steering, 0);
+    }
+    return steering.reset && lab_path_ended(lab);
+}
+
+/* The finger, then the scene's own update() unless the finger has paused it,
+ * overlapped with the send of the frame drawn last pass, then the app's hook,
+ * last so it wins over a scene that places its own camera. A switch or the
+ * menu takes effect in lab_frame(), after this, so a scene must cope with a
+ * frame() that has no matching update(). */
 void
 lab_update(lab_t* lab, uint32_t dt_ms, const input_t* input) {
-    const lab_scene_t* scene = lab_current(lab);
     if (!lab->state.menu_open) {
-        if (scene->steer != NULL) {
-            scene->steer(dt_ms, input);
+        if (steer_scene(lab, dt_ms, input)) {
+            (void)lab_seek_path(lab, 0);
+            lab_play_path(lab);
         }
-        if (scene->update != NULL) {
+        const lab_scene_t* scene = lab_current(lab);
+        if (scene->update != NULL && !lab->state.finger_paused) {
             scene->update(dt_ms);
-        }
-        const orbited_path_t again = steer_path_orbit(lab, dt_ms, input);
-        if (again.seek != NULL) {
-            (void)again.seek(0);
-            again.play();
         }
     }
     if (lab->hooks.update_end != NULL) {
@@ -538,23 +559,19 @@ lab_update(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     }
 }
 
-/* "pose <ms> | play": the reply to the words after "pose ". Out of line, so
- * its path copy is not on lab_console()'s frame under a scene's console. */
+/* "pose <ms> | play": the reply to the words after "pose ". */
 static __attribute__((noinline)) void
-pose_console(const lab_t* lab, const char* rest) {
+pose_console(lab_t* lab, const char* rest) {
     const char* tag = lab->reply_tag;
-    const bool play = strcmp(rest, "play") == 0;
     char* end;
     const unsigned long t_ms = strtoul(rest, &end, 10);
-    const lab_path_t path = shown_path(lab);
-    const uint32_t duration = path_duration_ms(&path);
-    if (duration == 0) {
+    if (lab_path_duration_ms(lab) == 0) {
         (void)printf("%s_ERR scene %s has no path\n", tag, lab_current(lab)->key);
-    } else if (play) {
-        play_path(&path);
+    } else if (strcmp(rest, "play") == 0) {
+        lab_play_path(lab);
         (void)printf("%s pose=play\n%s_END\n", tag, tag);
     } else if (!isdigit((unsigned char)rest[0]) || *end != '\0' || t_ms > UINT32_MAX
-               || !seek_path(&path, (uint32_t)t_ms, duration)) {
+               || !lab_seek_path(lab, (uint32_t)t_ms)) {
         (void)printf("%s_ERR usage: %s pose <ms> | %s pose play\n", tag, lab->console_word, lab->console_word);
     } else {
         (void)printf("%s pose=%lu\n%s_END\n", tag, t_ms, tag);
