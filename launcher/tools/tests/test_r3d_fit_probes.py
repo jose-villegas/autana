@@ -194,13 +194,17 @@ class PrepareReferencesTests(unittest.TestCase):
     SOURCE = SimpleNamespace(p="positions", tri_v="triangles", names=["wall"], textures=[None], tri_m=[0])
     PROBES = SimpleNamespace(face=8, spacing=1.0)
 
+    def probe_inputs(self, settings, camera, alpha_keep=None):
+        job = SimpleNamespace(settings=SimpleNamespace(double_sided=(), alpha_keep=alpha_keep,
+                                                       fit=SimpleNamespace(probes=settings)))
+        return SimpleNamespace(scene=lambda: SimpleNamespace(region=None, camera=SimpleNamespace(components={"camera": camera})),
+                               probes=settings, job=lambda: job)
+
     def prepare(self, settings, path=None):
-        camera = SimpleNamespace(path=path, near_z=0.1)
-        job = SimpleNamespace(settings=SimpleNamespace(double_sided=(), alpha_keep=None, fit=SimpleNamespace(probes=settings)))
-        inputs = SimpleNamespace(scene=lambda: SimpleNamespace(region=None, camera=SimpleNamespace(components={"camera": camera})),
-                                 probes=settings, job=lambda: job,
-                                 sets=reference_set.fit_sets,
-                                 samples=1, denoise=False)
+        inputs = self.probe_inputs(settings, SimpleNamespace(path=path, near_z=0.1))
+        inputs.sets = reference_set.fit_sets
+        inputs.samples = 1
+        inputs.denoise = False
         rendered = []
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory) / "work"
@@ -225,10 +229,7 @@ class PrepareReferencesTests(unittest.TestCase):
 
     def test_the_probe_files_hold_the_faces_select_returns_at_its_face_lens(self):
         camera = SimpleNamespace(near_z=0.1)
-        job = SimpleNamespace(settings=SimpleNamespace(double_sided=(), alpha_keep=None, fit=SimpleNamespace(probes=self.PROBES)))
-        inputs = SimpleNamespace(scene=lambda: SimpleNamespace(region=None, camera=SimpleNamespace(components={"camera": camera})),
-                                 probes=self.PROBES,
-                                 job=lambda: job)
+        inputs = self.probe_inputs(self.PROBES, camera)
         views = probes.ProbeViews([[1.0] * 6], [[2.0] * 6] * 2, {"probes": 3}, probes.FACE_LENS / 2)
         with tempfile.TemporaryDirectory() as directory, \
              mock.patch("r3d.mesh_source.load_source", return_value=self.SOURCE), \
@@ -249,10 +250,7 @@ class PrepareReferencesTests(unittest.TestCase):
 
         for keep_alpha in (None, 0.5):
             camera = SimpleNamespace(near_z=0.1)
-            job = SimpleNamespace(settings=SimpleNamespace(double_sided=(), alpha_keep=keep_alpha, fit=SimpleNamespace(probes=self.PROBES)))
-            inputs = SimpleNamespace(scene=lambda: SimpleNamespace(region=None, camera=SimpleNamespace(components={"camera": camera})),
-                                     probes=self.PROBES,
-                                     job=lambda: job)
+            inputs = self.probe_inputs(self.PROBES, camera, keep_alpha)
             selected = {}
 
             def select(*args, **kwargs):
