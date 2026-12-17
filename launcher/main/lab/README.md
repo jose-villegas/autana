@@ -34,6 +34,7 @@ A hook is optional; the lab calls each at one point of its loop.
 | `scene_settle` | after a scene's `enter()`, and after each `frame()` it draws |
 | `scene_leaving` | before a scene's `exit()` |
 | `frame_begin` | before a scene's `frame()` |
+| `camera_taken` | before the finger is read; true leaves the finger and its orbit alone |
 | `update_end` | after the finger's orbit and the scene's `update()`, menu open or not |
 | `console` | for console words the lab's own did not take, before the scene's |
 | `test_render` | in suites only, just before a test frame renders |
