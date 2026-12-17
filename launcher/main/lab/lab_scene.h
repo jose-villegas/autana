@@ -7,7 +7,6 @@
 
 #include "app/app_console.h"
 #include "build/build_variant.h"
-#include "input/input.h"
 #include "lab/lab_orbit.h"
 #include "lab/ui/lab_menu_screen.h"
 #include "scene/scene.h"
@@ -15,14 +14,15 @@
 /* The longest status line a scene's `status` hook returns, its NUL included. */
 #define LAB_STATUS_LEN 48
 
-/* What a path's camera orbits when the finger takes it off the track: the
- * target, which the scene moves as the path plays, and how far the orbit may
- * go (lab_orbit_take()). All in the camera's parent's space; an empty room
- * (box3f_empty()) leaves the reach's zoom_out to bound it. */
+/* What a path's camera orbits once the finger has paused the scene: a subject
+ * the scene names, or, with `ahead` above 0, the point that far along the
+ * camera's view where the pause found it; and how far the orbit may go
+ * (lab_orbit_take()). All in the camera's parent's space. */
 typedef struct {
-    vec3f_t target;
+    float ahead;
+    vec3f_t target; /* read only with no `ahead`; the scene moves it as the path plays */
     lab_orbit_reach_t reach;
-    box3f_t room;
+    const box3f_t* room; /* keeps the eye within its walls; NULL for none */
 } lab_path_orbit_t;
 
 /* What the scene plays along a clip: the entity animated, in its loaded scene. */
@@ -38,12 +38,9 @@ typedef struct {
     bool (*seek)(uint32_t t_ms);
     void (*play)(void);
     uint32_t duration_ms; /* the seek path's length */
-    /* The seek path's playback: how far along it is, and whether a seek holds it there. */
-    uint32_t at_ms;
-    bool held;
-    /* Optional, for a seek path that plays once: what a drag turns the camera
-     * about, off the track, while it plays and once it has ended
-     * (lab_state_t.off_track); NULL, the finger leaves the camera to the path. */
+    uint32_t at_ms;       /* how far along a seek path that plays once is: at its length it has ended */
+    /* What a drag turns the path's camera about. NULL: the finger leaves the
+     * scene alone, unless it has a fitted orbit (lab_scene_t.orbit). */
     const lab_path_orbit_t* orbit;
 } lab_path_t;
 
@@ -68,12 +65,13 @@ typedef struct lab_scene {
     /* Optional. Runs while the previous frame is still being sent to the
      * panel, so it may only touch the scene's own memory; never gfx or the
      * framebuffer (app.h's update() contract). Not called while the menu is
-     * open. */
+     * open or the finger has paused the scene. */
     void (*update)(uint32_t dt_ms);
 
-    /* Optional. The frame's touch, just before update() and under the same
-     * rules: for a scene the finger steers. Not called while the menu is open. */
-    void (*steer)(uint32_t dt_ms, const input_t* input);
+    /* Optional. The orbit the scene has fitted to its subject
+     * (lab_orbit_fit()), steered by the lab every frame; NULL while it has
+     * none, as when it did not load. */
+    lab_orbit_t* (*orbit)(void);
     /* Optional. Drawn in the BOOT menu below the Scene row while the scene is
      * paused; may call public scene_* calls only. */
     lab_controls_fn controls;

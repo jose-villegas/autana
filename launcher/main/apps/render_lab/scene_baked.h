@@ -13,10 +13,15 @@
 
 #include "baked_families.h"
 #include "lab/lab_scene.h"
+#include "math/geometry/box3f.h"
 
 /* `family`'s bake under `root`; ENTITY_NONE, with `failure` naming it, when
  * the scene lacks it. */
 entity_t scene_baked_find(entity_t root, const scene_baked_t* family, char* failure, size_t size);
+
+/* `bake`'s box in `camera`'s parent's space, where a path's orbit turns
+ * (lab_path_orbit_t.room). */
+box3f_t scene_baked_room(entity_t bake, entity_t camera);
 
 /* Draws `bake` with its pack mesh's textures when `on`, plain when not. False,
  * logged, with `failure` (`size` bytes) naming the mesh for the panel, when

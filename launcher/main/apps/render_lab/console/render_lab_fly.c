@@ -107,6 +107,11 @@ render_lab_fly_console(const char* args) {
     return true;
 }
 
+bool
+render_lab_flying(void) {
+    return flight.flying;
+}
+
 void
 render_lab_fly_frame(uint32_t dt_ms) {
     if (!flight.flying) {

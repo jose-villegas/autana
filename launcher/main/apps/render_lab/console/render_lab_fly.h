@@ -67,7 +67,10 @@ render_lab_fly_start_speed(box3f_t bounds) {
  * "render ". False for any other line. */
 bool render_lab_fly_console(const char* args);
 
-/* Each pass, after the scene's own steer and update and before it draws:
+/* Whether a flight moves the camera; the finger leaves it alone meanwhile. */
+bool render_lab_flying(void);
+
+/* Each pass, after the scene's own update and before it draws:
  * steps the flight, if there is one. */
 void render_lab_fly_frame(uint32_t dt_ms);
 
@@ -79,6 +82,11 @@ void render_lab_fly_stop(void);
 static inline bool
 render_lab_fly_console(const char* args) {
     (void)args;
+    return false;
+}
+
+static inline bool
+render_lab_flying(void) {
     return false;
 }
 

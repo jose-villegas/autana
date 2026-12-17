@@ -72,7 +72,7 @@ bool scene_world_init(void);
 void scene_step(uint32_t dt_ms);
 
 /* An app has exited: releases every scene, blocking and async, releases the
- * render context and lifts a pause. */
+ * render context and lifts a pause and a time hold. */
 void scene_unload_all(void);
 
 /* The id of a scene still held, in any state, or NULL when none is. */

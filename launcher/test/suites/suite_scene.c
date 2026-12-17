@@ -3902,6 +3902,27 @@ test_a_paused_scene_neither_advances_nor_draws_until_resumed(void) {
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(-2.5F)); /* the paused 500 ms did not count */
 }
 
+/* With time held the camera can still be moved about the frozen picture. */
+static void
+test_held_time_draws_every_frame_and_advances_no_clock(void) {
+    fixture();
+    const entity_t scene = show("test_flight");
+    frame(500);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(-2.5F));
+    scene_hold_time(true);
+    const entity_t camera = camera_first(scene);
+    const transformf_t flown = transform_local(camera);
+    transformf_t moved = flown;
+    moved.position.x += 1.0F;
+    transform_set_local(camera, moved);
+    frame(250);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(-3.5F));
+    transform_set_local(camera, flown);
+    scene_hold_time(false);
+    frame(250); /* the held time did not count */
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(-3.75F));
+}
+
 static void
 test_a_scale_renders_smaller_and_the_picture_is_upscaled_to_the_target(void) {
     fixture();
@@ -10480,6 +10501,7 @@ run_scene_suite(void) {
     RUN_TEST(test_camera_aliases_advance_independently);
     RUN_TEST(test_a_frame_drawn_in_two_steps_is_the_frame_drawn_in_one);
     RUN_TEST(test_a_paused_scene_neither_advances_nor_draws_until_resumed);
+    RUN_TEST(test_held_time_draws_every_frame_and_advances_no_clock);
     RUN_TEST(test_a_scale_renders_smaller_and_the_picture_is_upscaled_to_the_target);
     RUN_TEST(test_the_stats_count_what_the_last_draw_kept);
     RUN_TEST(test_leaving_the_app_unloads_every_scene_and_frees_the_scratch);
