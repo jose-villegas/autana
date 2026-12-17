@@ -736,10 +736,9 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                                                        if np.any(tri_o == obj)})
     edges = contact.contact_graph(pos, tris, tri_o, position_scale)
     parts, policies = _mesh_passes(tri_o, selected, edges)
-    locks = held_locks.copy()
-    _lock_contacts(locks, edges, policies)
-    if rim is not None:
-        locks |= rim
+    other_locks = held_locks.copy()
+    _lock_contacts(other_locks, edges, policies)
+    locks = other_locks if rim is None else other_locks | rim
     single = {}
     for index, sel in enumerate(parts):
         objects = np.unique(tri_o[sel])
@@ -751,6 +750,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         mask = None if rim is None else np.logical_or.reduce([rim[indices] for _, indices in placements])
         piece = allocate.Piece(shape.instances[0].object_name, shape.positions, shape.triangles,
                                len(shape.instances), vertex_lock=mask if np.any(mask) else None)
+        if piece.vertex_lock is not None:
+            piece = replace(piece, without_rim=replace(piece, vertex_lock=None))
         prototypes.append((shape, _reuse_piece(piece_cache, piece), placements))
     waiting = [sel for index, sel in enumerate(parts) if index not in single.values()]
     rest = np.logical_or.reduce(waiting) if waiting else np.zeros(len(tris), dtype=bool)
@@ -761,9 +762,11 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     pairs, partners = contact.classify_contacts(pos, tris[rest], tri_o[rest], edges, tick)
     if pairs:
         _, before = weld_map(pos.astype(np.float32), tolerance=None)
-        locks |= _shared_seams(before, tris, ~rest)
+        other_locks |= _shared_seams(before, tris, ~rest)
+        locks |= other_locks
         pos, rejected_locks, snapped, stuck = weld_borders(pos, tris, pairs, locks)
         locks |= rejected_locks
+        other_locks |= rejected_locks
     else:
         snapped = stuck = 0
     _, welded = weld_map(pos.astype(np.float32), tolerance=None)
@@ -779,7 +782,9 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         rest_names[group] = [object_names[obj] for obj in members]
         owner_groups[members] = group
         seam_owners[rows] = group
-    rest_locks = locks | _shared_seams(welded, tris, seam_owners)
+    seams = _shared_seams(welded, tris, seam_owners)
+    rest_locks = locks | seams
+    other_locks = other_locks | seams
     rest_options = options | REST_OPTIONS
     owner_material, face_labels = np.unique(np.column_stack([tri_o, labels]), axis=0, return_inverse=True)
     face_labels = face_labels.reshape(-1)
@@ -789,8 +794,14 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                                           rest_locks, deviation, rest_options, int(held[rows].sum()))
         prepared[group] = used, collapse
         pinned = rest_locks[used]
+        released = None
+        if rim is not None and rim[used].any():
+            released = other_locks[used]
+            free = replace(piece, measure=partial(collapse.run, held=released))
+            piece = replace(piece, without_rim=free)
         # Global face codes can shift when a different group disappears.
-        rest_pieces[group] = _reuse_piece(piece_cache, piece, collapse.colours, labels[rows], collapse.owners, pinned)
+        rest_pieces[group] = _reuse_piece(piece_cache, piece, collapse.colours, labels[rows], collapse.owners,
+                                          pinned, released)
     stand_ins = allocation.stand_ins or {}
     stand_in_pieces = {obj: allocate.Piece(str(obj), mesh[0], mesh[2], 1, constant=True)
                        for obj, mesh in stand_ins.items()}

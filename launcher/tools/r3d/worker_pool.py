@@ -4,6 +4,7 @@ of the bakers' code, so its estimates never move a bake key."""
 import concurrent.futures
 import contextlib
 import multiprocessing
+import os
 import pathlib
 import sys
 
@@ -15,6 +16,10 @@ def worker_pool(max_workers=None, initializer=None, initargs=(), context=None):
     """A process pool whose workers end with this process (spawn unless `context` is given).
 
     Every pool in the tools starts here, so none can miss the parent-death hook."""
+    # Python before 3.13 ignores the interpreter's CPU override.
+    limit = os.environ.get("PYTHON_CPU_COUNT", "")
+    if limit.isdecimal() and int(limit) > 0:
+        max_workers = int(limit) if max_workers is None else min(max_workers, int(limit))
     return concurrent.futures.ProcessPoolExecutor(max_workers, mp_context=context or multiprocessing.get_context("spawn"),
                                                   initializer=_pool_worker_init, initargs=(initializer, initargs))
 

@@ -300,7 +300,7 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     """Return pricing and placement functions. Units use full-source row indices."""
     from r3d.cards.emit import SIDE_PERCENTILES
     from r3d.cards.openings.capture import capture_opaque, probe_pixels, texel_size
-    from r3d.cards.openings.emit import budget_scale, opening_mesh, opening_shape, rim_mesh
+    from r3d.cards.openings.emit import budget_scale, opening_mesh, opening_shape, picture_tiles, rim_mesh
     from r3d.cards.openings.holes import wall_holes
     from itertools import groupby
     from r3d.cards.openings.choice import opening_candidates
@@ -480,7 +480,7 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
             captures = []
             for slot, (owned, pocket) in enumerate(zip(selections, captured, strict=True)):
                 index = openings[slot][0]
-                tiles = choices[index].triangles // len(QUAD_TRIANGLES)
+                tiles = len(picture_tiles(pocket.picture))
                 pitch = texel_size(pocket, size, camera.half_fov_short_tan, index, choice=records[index]["choice"],
                                    eyes=eyes, scale=scale, tiles=tiles)
                 plane = pocket.hole.plane
@@ -572,13 +572,14 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
         return next(passes)
 
     from r3d.cards.floor_saving import settle_cards
+    from r3d.cards.openings.choice import report_store
 
     price, place = candidates
-    prepared, pieces, prices = {}, {}, {}
+    prepared, pieces, prices, rejected = {}, {}, {}, {}
 
     def choose(share):
         with recorder.step("opening choice", len(rows), summed=True) as step:
-            choice = price(share)
+            choice = price(share, rejected=rejected, report=None)
             step["triangles_out"] = int(choice.owned.sum())
         prices[share] = choice
         return choice
@@ -592,19 +593,54 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
             prepared[choice] = next(passes), passes, shapes, capture
         return prepared[choice][0]
 
-    winner, budget = settle_cards(choose, allocate_choice)
-    summary = ", ".join(f"{share:g} ({len(c.kept)} kept)" for share, c in prices.items())
-    log(f"openings settlement: priced {summary}, settled {budget.floor_share:g}, "
-        f"second allocation {'yes' if len(prepared) > 1 else 'no'}")
-    _, passes, shapes, capture = prepared[winner]
-    # Equal choices keep the first allocation, but the report uses the settled prices.
-    repriced = prices.get(budget.floor_share)
-    if repriced == winner and repriced is not winner:
-        for record, result in zip(mesh_bundle.opening_records(shapes[0]), repriced.prices, strict=True):
+    def report_prices(choice, *, fitted=False):
+        for index, offer in enumerate(choice.prices):
+            pocket, offer = rejected.get(index, (choice.evaluated[index], offer))
+            preview = index not in rejected and not (offer.card and fitted)
+            scale = (settings.position_scale or POSITION_SCALE) if preview else None
+            report_store(log, index, pocket, offer, scale=scale)
+
+    def check_joint():
+        # A fitted lid may need extra faces along the surviving wall boundary.
+        for index, pocket in winner.kept:
+            offer = settled.prices[index]
+            record = records[index]["choice"]
+            triangles = record["triangles"]
+            offer = offer._replace(triangles=triangles, cost=triangles + offer.ring)
+            if getattr(openings, "choice", "auto") is not None and offer.floor_saved <= triangles:
+                offer = offer._replace(card=False, reason="joint")
+                rejected[index] = pocket, offer
+            settled.prices[index] = offer
+            record.update(offer._asdict())
+        if any(index in rejected for index in winner.indices):
+            return False
+        capture()
+        return True
+
+    # Each retry excludes at least one more opening and restores its source rows.
+    while True:
+        try:
+            winner, budget = settle_cards(choose, allocate_choice)
+        except SettingsError:
+            if prices:
+                report_prices(next(reversed(prices.values())))
+            raise
+        summary = ", ".join(f"{share:g} ({len(c.kept)} kept)" for share, c in prices.items())
+        log(f"openings settlement: priced {summary}, settled {budget.floor_share:g}, "
+            f"second allocation {'yes' if len(prepared) > 1 else 'no'}")
+        _, passes, shapes, capture = prepared[winner]
+        records = mesh_bundle.opening_records(shapes[0])
+        settled = prices.get(budget.floor_share)
+        if settled != winner:
+            settled = winner
+        for record, result in zip(records, settled.prices, strict=True):
             record["choice"].update(result._asdict())
-    prepared.clear()
-    pieces.clear()
-    return passes.send(capture)
+        prepared.clear()
+        prices.clear()
+        geometry = passes.send(check_joint if capture else None)
+        if geometry is not None:
+            report_prices(settled, fitted=True)
+            return geometry
 
 
 def retained_curves(parts, keep):
@@ -917,7 +953,9 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
         with recorder.step("opening capture", int(replaced.sum())) as step:
             if not len(required_owners):
                 fit_lids(positions, tris)
-            capture()
+            if not capture():
+                yield None
+                return
             step["triangles_out"] = len(opening_shapes[0]["tris"])
         rim = rim_ticks(opening_shapes, position_scale)
     geometry = SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris,

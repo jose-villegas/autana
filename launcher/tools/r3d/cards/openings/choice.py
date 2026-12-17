@@ -1,8 +1,11 @@
 """Price a flat capture against the source visible from the region."""
 
+from contextlib import closing
 from dataclasses import dataclass, field, replace
 from functools import cache
+from hashlib import sha256
 from itertools import combinations
+import sqlite3
 from time import perf_counter
 from typing import NamedTuple
 
@@ -12,7 +15,7 @@ from r3d import log
 from r3d.cards.floor_saving import floor_saving
 from r3d.cards.openings.pockets import COVERAGE_SAMPLES, card_query, verify_coverage
 from r3d.geometry import compact, grouped_indices, weld_map
-from r3d.objects.allocate import Piece, measure_floors
+from r3d.objects.allocate import Piece, cap, measure_floors
 from r3d.ray_query import LAUNCH, STEP, chunks
 from r3d.surface_samples import uniform_barycentric
 
@@ -73,6 +76,66 @@ class OpeningChoice:
     variants: tuple
     evaluated: list = field(compare=False)
     sizing: tuple[float, int] | None = field(compare=False, default=None)
+
+
+# Bump when the collapse policy or shape thresholds change.
+PRICE_VERSION = 1
+
+
+def _piece_key(*arrays):
+    digest = sha256()
+    for array in arrays:
+        if array is not None:
+            digest.update(repr((array.dtype.str, array.shape)).encode())
+            digest.update(np.ascontiguousarray(array))
+    return digest.hexdigest()
+
+
+def _measure_prices(pieces, share, prices, rest_keys):
+    """Share exact prices across drop rounds and imports, including the outline cap."""
+    from bake.bake import default_cache
+
+    pending, keyed, local = {}, [], []
+    for piece in pieces:
+        if piece is None:
+            continue
+        geometry = rest_keys.get(id(piece))
+        if geometry is None:
+            if piece.constant or piece.measure is not None:
+                local.append(piece)
+                continue
+            geometry = _piece_key(piece.positions, piece.triangles, piece.vertex_lock)
+        key = f"{geometry}-{piece.copies}-{piece.fixed}-{float(share).hex()}"
+        keyed.append((piece, key))
+        if key not in prices:
+            pending[key] = piece
+    if not pending:
+        count = measure_floors(local, share)[0] if local else 0
+    else:
+        root = default_cache()
+        root.mkdir(parents=True, exist_ok=True)
+        # One transaction per batch, with no writer lock held during measurement.
+        with closing(sqlite3.connect(root / f"opening-prices-{PRICE_VERSION}.sqlite")) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS prices (key TEXT PRIMARY KEY, error REAL, floor INTEGER, "
+                       "limit_error REAL, best INTEGER)")
+            for key in list(pending):
+                row = db.execute("SELECT error, floor, limit_error, best FROM prices WHERE key=?", (key,)).fetchone()
+                if row is not None:
+                    prices[key] = row
+                    del pending[key]
+            todo = [*local, *pending.values()]
+            count = measure_floors(todo, share)[0] if todo else 0
+            for key, piece in pending.items():
+                limit = cap(piece, share)
+                prices[key] = *piece._outline_floor, limit, piece._prices[limit]
+            with db:
+                db.executemany("INSERT OR IGNORE INTO prices VALUES (?, ?, ?, ?, ?)",
+                               ((key, *prices[key]) for key in pending))
+    for piece, key in keyed:
+        error, floor, limit, best = prices[key]
+        piece.__dict__["_outline_floor"] = error, floor
+        piece._prices[limit] = best
+    return count
 
 
 def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, tick=None, budget=None,
@@ -191,7 +254,7 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
         return min(trials, key=lambda trial: trial[0], default=(np.inf, p))
 
     endpoints = {}
-    interned = {}
+    interned, rest_keys, prices = {}, {}, {}
 
     @cache
     def piece(group, row_bytes, cuts=()):
@@ -220,9 +283,11 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
         pos, tris = weld_keeping(pos, tris)
         locks = rim_locks(np.rint(pos / tick), np.rint(rim / tick)) if cuts else np.zeros(len(pos), dtype=bool)
         pos[locks] = np.rint(pos[locks] / tick) * tick
-        identity = (group, pos.tobytes(), tris.tobytes(), owners.tobytes(), locks.tobytes())
+        owners = np.unique(owners, return_inverse=True)[1].reshape(-1)
+        identity = _piece_key(pos, tris, owners, locks)
         if identity not in interned:
             interned[identity] = rest_piece(group, pos, np.zeros_like(pos), tris, owners, owners, locks)[0]
+            rest_keys[id(interned[identity])] = identity
         return interned[identity]
 
     @cache
@@ -311,7 +376,7 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
         log(f"openings timing: growth trials={trials} {perf_counter() - start:.3f}s")
         return rims, tuple(grown)
 
-    def price(share):
+    def price(share, *, rejected=None, report=report):
         start = perf_counter()
         rims, grown = grow()
         measured, priced = set(), {}
@@ -321,7 +386,7 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
                        if p is not None and id(p) not in measured}
             if pending:
                 begin = perf_counter()
-                count, _ = measure_floors(pending.values(), share)
+                count = _measure_prices(pending.values(), share, prices, rest_keys)
                 log(f"openings timing: pieces priced={count} {perf_counter() - begin:.3f}s")
                 measured.update(pending)
             for row in rows:
@@ -338,17 +403,21 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
                 old, new = priced[id(row)], priced[id(full[i])]
                 if new.floor_saved - new.triangles > old.floor_saved - old.triangles:
                     selected[i], row = key, full[i]
-            report_store(report, i, row[1], priced[id(row)])
+            if report is not None:
+                report_store(report, i, row[1], priced[id(row)], scale=1 / tick if place else None)
 
         def joint(indices):
             rows, sizing = coverage(tuple(selected[i] for i in indices))
             for_reprice = [row for row in rows if id(row) not in priced]
             batch(for_reprice)
-            for row in for_reprice:
-                report_store(report, *row[:2], priced[id(row)])
             return rows, sizing
 
-        result = chosen_cards(joint, len(detected), len(groups), choice, share, evaluate=lambda row: priced[id(row)])
+        def evaluate(row):
+            if rejected and row[0] in rejected:
+                return rejected[row[0]][1]
+            return priced[id(row)]
+
+        result = chosen_cards(joint, len(detected), len(groups), choice, share, evaluate=evaluate)
         log(f"openings timing: total share={share:g} {perf_counter() - start:.3f}s")
         return result
 
@@ -373,27 +442,41 @@ def price_offer(offer, share, choice):
     return Choice(len(saved), floor - ring, triangles + ring, shift, bool(card), ring, triangles, texels, reason)
 
 
-def report_store(report, index, p, price):
+def report_store(report, index, p, price, *, scale=None):
+    from r3d.cards.openings.emit import RIM_TRIANGLES, picture_tiles, rim_mesh
+
     detected = replace(p, envelope=None)
     rim = np.ptp(detected.outline @ detected.axes.T, axis=0)
     size = np.ptp(p.outline @ p.axes.T, axis=0)
-    saving = price.floor_saved - price.triangles
+    card = len(RIM_TRIANGLES) * (len(picture_tiles(p.picture)) if p.picture else 1)
+    triangles = price.triangles
+    if scale is not None and p.picture:
+        # An unplaced opening has no simplified boundary. Include the corner reveal.
+        plane = p.hole.plane
+        border = p.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
+        triangles = sum(len(t) for _, _, t in rim_mesh(p, p.picture, border=border, scale=scale))
+    lid = triangles - card
+    joint = lid + price.ring
+    replaced = price.floor_saved + price.ring
     report(f"openings store: {index} rim={rim} footprint={size} ratio={np.prod(size) / np.prod(rim):g} "
            f"plane={p.plane_name} depth={p.card_depth:g} shift_px={price.parallax_px:g} rows={price.saved} "
-           f"floor={price.floor_saved + price.ring} ring={price.ring} triangles={price.triangles} "
-           f"texels={price.texels} net={saving} {'kept' if price.card else 'dropped'} {price.reason}")
+           f"floor={replaced} ring={price.ring} triangles={triangles} "
+           f"card={card} lid={lid} joint={joint} replaced={replaced} "
+           f"texels={price.texels} net={card + joint - replaced} {'kept' if price.card else 'dropped'} {price.reason}")
 
 
 def chosen_cards(coverage, count, triangles, choice, share, *, evaluate=None):
     """Reprice after drops so shared cuts are charged once in opening order."""
     choices, evaluated = [None] * count, [None] * count
+    prices = {}
     active = tuple(range(count))
     while active:
         freed = np.zeros(triangles, dtype=bool)
         kept = []
         offers, sizing = coverage(active)
         if evaluate is None:
-            measure_floors((p for row in offers for pair in row[5] + row[6] for p in pair), share)
+            pieces = {id(p): p for row in offers for pair in row[5] + row[6] for p in pair}
+            _measure_prices(pieces.values(), share, prices, {})
         for row in offers:
             index, pocket, saved = row[:3]
             evaluated[index] = pocket

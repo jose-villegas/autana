@@ -12,7 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from r3d.cards import decide  # noqa: E402
-from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
+from r3d.import_settings import SettingsError, load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.mesh_import import bake_geometry, load_source  # noqa: E402
 from r3d.mesh_source import alpha_kept_source  # noqa: E402
 from r3d.scene_name import scene_id  # noqa: E402
@@ -155,7 +155,10 @@ def main(argv=None):
             from r3d.lod.levels_stage import levels
 
             args.levels.mkdir(parents=True, exist_ok=True)
-            mesh_import.write_baked(job, scene, args.levels, job.asset_name)
+            try:
+                mesh_import.write_baked(job, scene, args.levels, job.asset_name)
+            except SettingsError as error:
+                raise SystemExit(str(error)) from None
             start = mesh_bundle.start_file(job, args.levels)
             output = start.with_suffix('.levels' + start.suffix)
             output.write_bytes(levels(start.read_bytes(), job.asset_name, True, job.settings.meshlet_triangles))

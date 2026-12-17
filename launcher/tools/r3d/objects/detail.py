@@ -56,6 +56,7 @@ class SourceSurface:
         self.positions = positions
         self.triangles = triangles
         self.index_only = index_only
+        self._last_error = None
 
     def index_limit(self, triangles, limit):
         """Only removed vertices can have nonzero distance in either direction."""
@@ -119,10 +120,18 @@ class SourceSurface:
         corners = positions[triangles]
         if reuse and len(triangles) == len(self.triangles) and np.array_equal(corners, self.search.corners):
             return self._whole_error
+        # Adjacent grid errors often collapse to exactly the same mesh.
+        if reuse and self._last_error is not None:
+            previous, faces, distance = self._last_error
+            if np.array_equal(faces, triangles) and np.array_equal(previous, positions):
+                return distance
         there = nearest_triangles(self.samples, triangle_search(corners))[2]
         samples = positions[np.unique(triangles)]
         back = self._back(samples) if reuse else nearest_triangles(samples, self.search)[2]
-        return float(max(there.max(initial=0.0), back.max(initial=0.0)))
+        distance = float(max(there.max(initial=0.0), back.max(initial=0.0)))
+        if reuse:
+            self._last_error = positions.copy(), triangles.copy(), distance
+        return distance
 
     def measured(self, error, run, whole):
         asked = error

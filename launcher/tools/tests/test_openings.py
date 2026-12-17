@@ -362,6 +362,71 @@ class PipelineTests(unittest.TestCase):
                  for row in record.get("source_triangles", ())]
         self.assertFalse(np.intersect1d(rear, freed).size, "visible back-face triangles were freed")
 
+    def test_levels_budget_failure_exits_cleanly(self):
+        from r3d import mesh_import
+        from r3d.cards import cards_report
+        from r3d.import_settings import SettingsError
+
+        message = "floors exceed the triangle budget"
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(cards_report, "load_scene"),
+              patch.object(cards_report, "scene_mesh_renderer"),
+              patch.object(mesh_import, "write_baked", side_effect=SettingsError(message)),
+              self.assertRaises(SystemExit) as failure):
+            cards_report.main(["fixture", "--object", "wall", "--levels", directory, "--keep-every-opening"])
+        self.assertEqual(failure.exception.code, message)
+
+    def test_content_prices_across_rounds_and_runs(self):
+        from bake.bake import CACHE_VARIABLE
+        from r3d.cards.openings.choice import chosen_cards
+        from r3d.objects import allocate
+        from test_card_floor_saving import plate
+
+        points, faces = plate(cells=2)
+        rounds = 3
+
+        def coverage(active):
+            # A different group owns the same geometry after each drop.
+            piece = allocate.Piece(str(len(active)), points.copy(), faces.copy(), 1)
+            rows = [(i, None, np.array([i]), len(faces) if i and i == active[-1] else 0,
+                     0., [(piece, None)], []) for i in active]
+            return rows, None
+
+        def run():
+            result = chosen_cards(coverage, rounds, len(faces), "card", allocate.FLOOR_SHARE)
+            self.assertEqual(result.indices, (0,))
+            return result.prices
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.dict(os.environ, {CACHE_VARIABLE: directory}),
+              patch.object(allocate, "_floor_price", wraps=allocate._floor_price) as price):
+            cold = run()
+            self.assertEqual(price.call_count, 1)
+            self.assertTrue(any(pathlib.Path(directory).iterdir()))
+            price.reset_mock()
+            self.assertEqual(run(), cold)
+            self.assertEqual(price.call_count, 0)
+            points[0, 1] += UNIT
+            run()
+            self.assertEqual(price.call_count, 1)
+
+    @needs_llvm
+    def test_cached_facade_choices(self):
+        import profile_opening_prices as profile
+        from bake.bake import CACHE_VARIABLE
+        from r3d.objects import allocate
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.dict(os.environ, {CACHE_VARIABLE: directory}),
+              patch.object(profile, "STORES", 2)):
+            cold = profile.facade()(profile.FLOOR_SHARE)
+            with patch.object(allocate, "_floor_price", wraps=allocate._floor_price) as price:
+                warm = profile.facade()(profile.FLOOR_SHARE)
+            self.assertEqual(warm.prices, cold.prices)
+            self.assertEqual(warm.variants, cold.variants)
+            np.testing.assert_array_equal(warm.owned, cold.owned)
+            self.assertEqual(price.call_count, 0)
+
     def test_shared_rest_measured_once_across_drops_and_repricing(self):
         from r3d.cards.emit import QUAD_TRIANGLES
         from r3d.cards.openings.choice import chosen_cards
@@ -1215,6 +1280,7 @@ class PipelineTests(unittest.TestCase):
         with (self.railing_fixture(bars, (64, 64)) as fixture,
               patch.object(capture, "capture_opaque", wraps=capture.capture_opaque) as picture):
             _, job, scene, groups, captured, log = fixture
+            job.settings.openings.choice = None  # Exercise capture even when the lid outweighs the railing.
             geometry = mesh_import.bake_geometry(job, scene)
         for card in (0, "total"):
             log.assert_any_call(f"openings thin parts: card={card} painted=1 shift=0 crossing=1")
@@ -1949,6 +2015,7 @@ class PipelineTests(unittest.TestCase):
 
     @needs_llvm
     def test_store_growth(self):
+        from bake.bake import CACHE_VARIABLE
         from r3d.cards.openings import choice
         from r3d.mesh_import import detect_openings
         from r3d.objects import allocate
@@ -1964,7 +2031,9 @@ class PipelineTests(unittest.TestCase):
                 with (patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
                       patch("r3d.mesh_import.switch_inputs", return_value=((30, 30), 1., 1.))):
                     price, _ = detect_openings(src, job, scene, UNIT, np.arange(len(src.tri_v)), (), ())
-                    with (patch.object(choice, "measure_floors", wraps=choice.measure_floors) as batches,
+                    with (tempfile.TemporaryDirectory() as directory,
+                          patch.dict(os.environ, {CACHE_VARIABLE: directory}),
+                          patch.object(choice, "measure_floors", wraps=choice.measure_floors) as batches,
                           patch.object(allocate, "_measure", wraps=allocate._measure) as samples):
                         result = price(allocate.FLOOR_SHARE)
                 self.assertEqual(samples.call_count, 0)
@@ -1979,11 +2048,14 @@ class PipelineTests(unittest.TestCase):
 
     @needs_llvm
     def test_facade_prices_only_endpoints_together(self):
+        from bake.bake import CACHE_VARIABLE
         import profile_opening_prices as profile
         from r3d.cards.openings import choice
 
         stores = 2
-        with (patch.object(profile, "STORES", stores),
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.dict(os.environ, {CACHE_VARIABLE: directory}),
+              patch.object(profile, "STORES", stores),
               patch.object(choice, "measure_floors", wraps=choice.measure_floors) as batches,
               patch.object(choice, "price_offer", wraps=choice.price_offer) as prices):
             result = profile.facade()(profile.FLOOR_SHARE)
@@ -2169,7 +2241,7 @@ class PipelineTests(unittest.TestCase):
             capture()
         return shapes, choice.owned
 
-    def settled_panel(self, drop):
+    def settled_panel(self, drop, *, keep_every=False):
         from r3d import mesh_import, reference_render
         from r3d.cards.openings import capture, choice, emit
         from r3d.import_settings import load_geometry
@@ -2191,6 +2263,8 @@ class PipelineTests(unittest.TestCase):
 
         load_geometry({"openings": {"metre": UNIT, "choice": "card", "texture_bytes": PAGE_BYTES},
                        "simplify": {"dense_edge": 1., "seal_seams": False, "colour_deviation": 1.}}, job.settings)
+        if keep_every:
+            job.settings.openings.choice = None
         # Reserve enough for the wall and sphere at the second floor share.
         panel_budget = 900
         job.renderer.variant.triangles = panel_budget
@@ -2222,21 +2296,23 @@ class PipelineTests(unittest.TestCase):
             geometry = mesh_import.bake_geometry(job, scene)
         self.assertGreater(allocations[0], allocate.FLOOR_SHARE)
         self.assertIn(allocations[0], shares)
-        self.assertEqual(len(allocations), 2 if drop else 1)
+        # The paired panel saves four faces. Its recessed lid alone needs ten.
+        self.assertEqual(len(allocations), 1 if keep_every else 2)
         self.assertGreater(coverage.call_count, 0)
         self.assertIs(curved[0], curved[-1])
-        self.assertEqual(captures.call_count, int(not drop))
-        self.assertEqual(pages.call_count, int(not drop))
+        self.assertEqual(captures.call_count, int(keep_every))
+        self.assertEqual(pages.call_count, int(keep_every))
         shape, = geometry.shapes
-        self.assertEqual(bool(len(shape["tris"])), not drop)
+        self.assertEqual(bool(len(shape["tris"])), keep_every)
 
     @needs_llvm
     def test_settled_share_drops_opening(self):
         self.settled_panel(True)
 
     @needs_llvm
-    def test_settled_share_keeps_opening_without_reallocation(self):
+    def test_settled_share_charges_the_recess_before_capture(self):
         self.settled_panel(False)
+        self.settled_panel(False, keep_every=True)
 
     @needs_llvm
     def test_card_must_lower_the_drawn_floor(self):
@@ -2306,6 +2382,7 @@ class PipelineTests(unittest.TestCase):
         from r3d.cards.openings.emit import PAGE_BYTES
 
         load_geometry({"openings": {"metre": UNIT, "choice": "card", "texture_bytes": PAGE_BYTES}}, job.settings)
+        job.settings.openings.choice = None  # The leak audit needs the recessed card.
         with (patch.object(reference_render, "load_source", return_value=source),
               patch.object(mesh_import, "load_source", return_value=source),
               patch("r3d.mesh_source.load_source", return_value=source),
@@ -2381,6 +2458,46 @@ class PipelineTests(unittest.TestCase):
         record, = mesh_bundle.opening_records(geometry.shapes[0])
         self.assertTrue(record["choice"]["card"])
         self.assertNotIn(EXTRA, geometry.src.tri_o)
+
+    @needs_llvm
+    def test_fitted_joint_can_outcost_the_pocket(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from r3d import mesh_import, reference_render
+        from r3d.cards.openings import emit
+        from r3d.import_settings import load_geometry
+        from r3d.mesh_bundle import opening_records
+
+        # A subdivided border makes a flush lid fan out to every surviving wall edge.
+        segments = 16
+
+        def border(pocket, boundary, scale):
+            corners = emit_border(pocket, boundary, scale)
+            plane = pocket.hole.plane
+            edge = pocket.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
+            samples = np.linspace(edge, np.roll(edge, -1, axis=0), segments, endpoint=False)
+            return np.unique(np.vstack((corners, samples.reshape(-1, 3))), axis=0)
+
+        emit_border = emit.held_rim
+        for keep in (False, True):
+            source, job, scene = self.panel_fixture((.05, 3, 1.))
+            load_geometry({"openings": {"metre": UNIT}}, job.settings)
+            if keep:
+                job.settings.openings.choice = None
+            output = StringIO()
+            with (redirect_stderr(output), patch.object(reference_render, "load_source", return_value=source),
+                  patch.object(mesh_import, "load_source", return_value=source),
+                  patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
+                  patch.object(mesh_import, "switch_inputs", return_value=((30, 30), 1., 1.)),
+                  patch.object(emit, "held_rim", side_effect=border)):
+                result = mesh_import.bake_geometry(job, scene)
+            record, = opening_records(result.shapes[-1])
+            self.assertEqual(record["choice"]["card"], keep)
+            self.assertEqual("source_triangles" in record, keep)
+            line, = [line for line in output.getvalue().splitlines() if "openings store:" in line]
+            for field in ("card=", "joint=", "replaced=", "net=", "kept measurement" if keep else "dropped joint"):
+                self.assertIn(field, line)
+            self.assertGreater(int(line.split("net=")[1].split()[0]), 0)
 
     @needs_llvm
     def test_split_cost_must_beat_savings(self):
@@ -2471,8 +2588,8 @@ class PipelineTests(unittest.TestCase):
         from r3d.cards.openings.report import opening_leaks
         from r3d.ray_query import RayQuery
 
-        for mode, depth, expected in (("auto", .02, True), ("auto", .9, True),
-                                      ("fit", .02, False), ("card", .9, True)):
+        for mode, depth, expected in (("auto", .02, True), ("auto", .9, False),
+                                      ("fit", .02, False), ("card", .9, False), (None, .9, True)):
             with self.subTest(mode=mode, depth=depth):
                 source, job, scene = self.panel_fixture()
                 # Isolate flattening from the detector's wall thickness bin.
@@ -2492,7 +2609,8 @@ class PipelineTests(unittest.TestCase):
                 source.materials["jamb"] = {"Kd": (1., 0., 0.)}
                 source.textures.append(None)
                 source.tri_m = np.r_[source.tri_m, np.full(len(faces), source.names.index("jamb"))]
-                load_geometry({"openings": {"metre": UNIT, "choice": mode, "ornaments": True}}, job.settings)
+                load_geometry({"openings": {"metre": UNIT, "choice": mode or "auto", "ornaments": True}}, job.settings)
+                job.settings.openings.choice = mode
                 with (patch.object(mesh_import, "load_source", return_value=source),
                       patch("r3d.cards.openings.walls.wall_planes", return_value=planes),
                       patch.object(reference_render, "load_source", return_value=source),
@@ -2623,6 +2741,10 @@ class PipelineTests(unittest.TestCase):
                   patch.object(mesh_import, 'switch_inputs', return_value=((24, 24), 1., 1.)),
                   tempfile.TemporaryDirectory() as directory):
                 load_geometry(dict(cards, openings={'metre': UNIT}), job.settings)
+                fitted = mesh_import.bake_geometry(job, scene)
+                self.assertIn(EXTRA, fitted.src.tri_o)
+                # Measure the same losing opening to exercise removal, light and reference.
+                job.settings.openings.choice = None
                 geometry = mesh_import.bake_geometry(job, scene)
                 root = pathlib.Path(directory)
                 mesh_import.write_baked(job, scene, root, job.asset_name, geometry)

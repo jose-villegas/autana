@@ -1,6 +1,7 @@
 """Shape error allocation for prototypes and whole source objects."""
 
 import math
+import os
 import pathlib
 import sys
 from functools import partial
@@ -85,6 +86,55 @@ def plaque(cells, relief, waves=3):
     return points, faces
 
 class CurveTests(unittest.TestCase):
+    @staticmethod
+    def rim_allocation(limit):
+        from test_card_floor_saving import plate
+
+        cells = 8
+        points, faces = plate(cells)
+        radius = np.max(np.abs(points[:, ::2] - .5), axis=1)
+        hole = .25
+        faces = faces[(radius[faces] > hole).any(axis=1)]
+        labels = np.zeros(len(faces), dtype=int)
+        return simplify.simplify(points, points * 0, faces, labels, limit, colour_deviation=1.,
+                                 position_scale=cells, locked_ticks=points[radius == hole] * cells,
+                                 allocation=simplify.Allocation(ceiling=limit), defer=True)[0]
+
+    def test_rim_increment_is_fixed_before_reserve(self):
+        limit = 24
+        allocation = self.rim_allocation(limit)
+        count = sum(allocation.counts.values())
+        self.assertGreater(count, limit * owner.FLOOR_BUDGET_SHARE)
+        self.assertLessEqual(count, limit)
+
+    def test_floor_split_with_and_without_openings(self):
+        with patch.object(owner, "log") as report:
+            self.rim_allocation(24)
+        line = report.call_args_list[0].args[0]
+        self.assertIn("held rims 12 drawn and 12 stored", line)
+        self.assertIn("opening walls 8 drawn and 8 stored", line)
+        self.assertIn("other floors 0 drawn and 0 stored", line)
+
+        points, faces = sphere(rings=SPHERE_RINGS)
+        copies = 2
+        piece = owner.Piece("sphere", points, faces, copies)
+        with patch.object(owner, "log") as report:
+            owner.allocate([piece], copies * len(faces) - 1, None)
+        line = report.call_args_list[0].args[0]
+        count = owner.piece_count(piece, math.inf, owner.FLOOR_SHARE)
+        self.assertIn("held rims 0 drawn and 0 stored", line)
+        self.assertIn("opening walls 0 drawn and 0 stored", line)
+        self.assertIn(f"other floors {copies * count} drawn and {count} stored", line)
+
+    def test_impossible_rim_reports_each_share(self):
+        with self.assertRaises(SettingsError) as raised:
+            self.rim_allocation(1)
+        message = str(raised.exception)
+        for share in owner.FLOOR_SHARES:
+            self.assertIn(f"share {share:g} ", message)
+        for field in ("budget 1", "ceiling 1", "held rims", "over by"):
+            self.assertIn(field, message)
+
     def test_wall_rim_stays_clear_at_the_outline_floor(self):
         from scipy.spatial import cKDTree
         from r3d.geometry import open_edges
@@ -185,6 +235,20 @@ class CurveTests(unittest.TestCase):
             with self.subTest(drawn=drawn, stored=stored):
                 self.assertEqual(owner.allocate(lazy, drawn, stored, costs={}),
                                  owner.allocate(eager, drawn, stored, costs={}))
+
+    def test_measurement_pool_honours_cpu_limit(self):
+        from r3d.worker_pool import worker_pool
+
+        limit = 2
+        with (patch.dict(os.environ, {"PYTHON_CPU_COUNT": str(limit)}),
+              patch("concurrent.futures.ProcessPoolExecutor") as executor):
+            with owner._measurement_pool([], outlines=False) as pool:
+                pool()
+            self.assertEqual(executor.call_args.args[0], limit)
+            worker_pool(limit + 1)
+            self.assertEqual(executor.call_args.args[0], limit)
+            worker_pool(1)
+            self.assertEqual(executor.call_args.args[0], 1)
 
     def test_pool_maps_individual_points_largest_piece_first(self):
         positions, faces = sphere(rings=SPHERE_RINGS)

@@ -97,6 +97,7 @@ class Piece:
     fixed: int = 0
     constant: bool = False
     vertex_lock: np.ndarray | None = None
+    without_rim: "Piece | None" = field(default=None, repr=False, compare=False)
     _prices: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def _candidate(self, error):
@@ -541,25 +542,54 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
     if fits(full):
         return full[0]
 
-    floor_drawn = None if drawn is None else FLOOR_BUDGET_SHARE * (drawn - fixed[0])
-    floor_stored = None if stored is None else FLOOR_BUDGET_SHARE * (stored - fixed[1])
-    with _measurement_pool(pieces) as pool:
+    walls = [piece for piece in pieces if piece.without_rim is not None]
+    samples = (*pieces, *(piece.without_rim for piece in walls))
+    history = []
+    with _measurement_pool(samples) as pool:
         for share in FLOOR_SHARES:
-            caps = [cap(piece, share) for piece in pieces]
-            high = max(caps, default=0.0)
-            _measure(pieces, caps, pool)
+            caps = [cap(piece, share) for piece in samples]
+            high = max(caps[:len(pieces)], default=0.0)
+            _measure(samples, caps, pool)
             floors = trial(high, share)
+            # Charge only the incremental floor forced by locks. Trial counts already include it.
+            held = [0, 0]
+            wall = [0, 0]
+            other = [0, 0]
+            for piece in pieces:
+                count = floors[0].counts[piece.name]
+                stored_meshes = costs.get(piece.name, (0, 1))[1]
+                category = other
+                if piece.without_rim is not None:
+                    free = min(count, piece_count(piece.without_rim, math.inf, share))
+                    held[0] += piece.copies * (count - free)
+                    held[1] += stored_meshes * (count - free)
+                    count, category = free, wall
+                category[0] += piece.copies * count
+                category[1] += stored_meshes * count
+            paid = tuple(base + rim for base, rim in zip(fixed, held))
+            reserve = tuple(None if limit is None else FLOOR_BUDGET_SHARE * (limit - cost)
+                            for limit, cost in zip((drawn, stored), paid))
+            needed = tuple(total - cost for total, cost in zip(floors[1:], paid))
+            split = (f"held rims {held[0]} drawn and {held[1]} stored, "
+                     f"opening walls {wall[0]} drawn and {wall[1]} stored, "
+                     f"other floors {other[0]} drawn and {other[1]} stored")
             log(f"  floors need {floors[1]} drawn and {floors[2]} stored triangles at share {share:g} "
-                f"including {fixed[0]} drawn and {fixed[1]} stored fixed "
-                f"(drawn reserve {floor_drawn}, stored reserve {floor_stored})")
-            if within(floors[1] - fixed[0], floors[2] - fixed[1], floor_drawn, floor_stored):
+                f"including {paid[0]} drawn and {paid[1]} stored fixed "
+                f"({split}, drawn reserve {reserve[0]}, stored reserve {reserve[1]})")
+            if within(*needed, *reserve):
                 break
+            over = [max(0, count - limit) if limit is not None else 0 for count, limit in zip(needed, reserve)]
+            excess = [max(0, total - limit) if limit is not None else 0
+                      for total, limit in zip(floors[1:], (drawn, stored))]
+            history.append(f"share {share:g} floors {floors[1]}/{floors[2]}, held rims {held[0]}/{held[1]}, "
+                           f"reserve over by {over[0]:g}/{over[1]:g}, budget over by {excess[0]}/{excess[1]}")
         else:
             if not estimated:
                 raise SettingsError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
-                                    f"including {fixed[0]} drawn and {fixed[1]} stored fixed triangles at share {share:g}, over the reserve of "
-                                    f"{FLOOR_BUDGET_SHARE:g} after fixed triangles in budget {drawn} and ceiling "
-                                    f"{stored} (drawn reserve {floor_drawn}, stored reserve {floor_stored})")
+                                    f"including {paid[0]} drawn and {paid[1]} stored fixed triangles at share {share:g}, "
+                                    f"over the reserve of {FLOOR_BUDGET_SHARE:g} after fixed triangles in budget "
+                                    f"{drawn} and ceiling {stored} (drawn reserve {reserve[0]}, stored reserve "
+                                    f"{reserve[1]}). Drawn/stored: " + " | ".join(history))
             return floors[0]
 
     minimum = ERROR_RESOLUTION * min((piece.diagonal for piece in pieces if piece.diagonal > 0), default=0.0)
