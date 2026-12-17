@@ -99,7 +99,7 @@ def barred_triangles(src, units):
     """Source rows belonging to the supplied barred units."""
     reserved = np.zeros(len(src.tri_m), bool)
     for unit in units:
-        if unit.is_row:
+        if unit.is_row and not unit.flush:
             reserved[unit.triangles] = True
     return reserved
 
@@ -392,7 +392,7 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
         for copy in copies:
             log(f"cards: unit {src.object_names[copy.owner]}[{copy.ordinal}]: "
                 f"bars={copy.unit.bars} planar={copy.unit.planar}")
-        barred = {i: copy for i, copy in enumerate(copies) if copy.unit.is_row}
+        barred = {i: copy for i, copy in enumerate(copies) if copy.unit.is_row and not copy.unit.flush}
         for group in unit_candidates(src, barred):
             consider(group)
         reserved = [copy for group, _, _ in accepted for copy in group.units.values()]
@@ -402,7 +402,7 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
             matches = (shape['rule']['match'] for group, shape, _ in accepted if group.unit is None)
             claimed = replaced_triangles(src, matches, units=units)
             fallback = {i: copy for i, copy in enumerate(copies)
-                        if not copy.unit.is_row and not claimed[copy.unit.triangles].any()}
+                        if not copy.unit.is_row and not copy.unit.flush and not claimed[copy.unit.triangles].any()}
     aggregates = thinning(accepted) if fallback and thinning is not None else set()
     with recorder.step("cards", 0, summed=True) as step:
         skipped = [i for i, copy in fallback.items()

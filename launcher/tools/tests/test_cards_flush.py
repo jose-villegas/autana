@@ -9,7 +9,9 @@ from unittest.mock import patch
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from r3d.cards.decide import barred_triangles
 from r3d.cards.flush import flush_units
+from r3d.cards.units import ThinUnit
 from r3d.ray_query import RayQuery
 from r3d.source.selection import window_grilles_left
 from soup import box, concatenate
@@ -40,7 +42,7 @@ def scene():
     offsets = np.cumsum([0] + [len(part.vertices) for part in parts])
     tri_v = np.concatenate([part.faces + offset for part, offset in zip(parts, offsets)])
     counts = np.cumsum([0] + [len(part.faces) for part in parts])
-    units = [NS(triangles=np.arange(counts[i], counts[i + 1])) for i in (1, 2)]
+    units = [ThinUnit(np.arange(counts[i], counts[i + 1]), np.zeros(3), np.eye(3), np.ones(3), bars=8) for i in (1, 2)]
     return NS(p=p, tri_v=tri_v), units
 
 
@@ -65,16 +67,20 @@ class FlushTests(unittest.TestCase):
         flush = flush_units(src, units, grille_faces + railing_faces, LENS, SIDE, query)
         self.assertEqual(flush.tolist(), [True, False])
 
-    def test_selection_leaves_the_flush_grille_out_of_the_card_units(self):
+    def test_selection_marks_the_flush_grille_and_keeps_the_unit_order(self):
         src, units = scene()
-        src.tri_o = np.zeros(len(src.tri_v), int)
+        src.tri_o = src.tri_m = np.zeros(len(src.tri_v), int)
         src.object_names = ["facade"]
         views = NS(training=faces(np.array([-158., 60., 6.])), held_out=faces(np.array([142., 60., 80.])),
                    face_lens=LENS)
         settings = NS(alpha_keep=None, fit=NS())
         with patch("r3d.source.selection.AlphaTest", lambda src, keep: None):
             left = window_grilles_left(src, settings, units, np.zeros(len(src.tri_v), bool), lambda: (views, SIDE))
-        self.assertEqual(left, [units[1]])
+        # The grille stays in the list, so later units keep their ordinals, but is marked to stay geometry.
+        self.assertEqual([unit.flush for unit in left], [True, False])
+        self.assertIs(left[1], units[1])
+        # Only the railing's rows are reserved for bar cards.
+        self.assertEqual(np.flatnonzero(barred_triangles(src, left)).tolist(), units[1].triangles.tolist())
 
 
 if __name__ == "__main__":

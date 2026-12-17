@@ -56,6 +56,8 @@ class ThinUnit:
     outline: np.ndarray | None = None
     rail: tuple = ()
     repeats: int = 0
+    # Flush on the surface behind it (cards.flush): kept in the list so unit ordinals stay, but never carded.
+    flush: bool = False
 
     @property
     def is_row(self):

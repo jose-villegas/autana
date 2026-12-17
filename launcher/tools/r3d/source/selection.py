@@ -3,6 +3,7 @@
 import json
 from collections import Counter
 from copy import copy, deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -159,7 +160,7 @@ def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
     local[rest_rows] = np.arange(len(rest_rows))
     candidates = []
     for unit in plan.units:
-        if not unit.is_row:
+        if not unit.is_row or unit.flush:
             continue
         for member in unit.members:
             rows = local[member]
@@ -362,8 +363,8 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
 
 
 def window_grilles_left(src, settings, units, dropped, bar_views):
-    """`units` without the opaque bar units that sit flush on what is behind them (cards.flush): a window card
-    draws those with their window, so they stay source geometry here."""
+    """`units` with the opaque units that sit flush on what is behind them (cards.flush) marked `flush`: a window
+    card draws those with their window, so they stay source geometry here. Marking keeps every unit's ordinal."""
     opaque = [unit for unit in units if not dropped[unit.triangles].any()]
     # Without a fit there are no probe faces to measure the shift in.
     if not opaque or settings.fit is None:
@@ -376,7 +377,7 @@ def window_grilles_left(src, settings, units, dropped, bar_views):
         if id(unit) in left:
             log(f"cards: unit {src.object_names[src.tri_o[unit.triangles[0]]]} sits flush on its window; "
                 "left to the window card")
-    return [unit for unit in units if id(unit) not in left]
+    return [replace(unit, flush=True) if id(unit) in left else unit for unit in units]
 
 
 def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_names=None):
