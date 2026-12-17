@@ -1281,14 +1281,21 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
                 except MeshIndexLimit:
                     records = mesh_bundle.opening_records(shape)
                     active = [i for i, record in enumerate(records) if "source_triangles" in record]
-                    if len(active) < 2:
+                    if not active:
                         raise
-                    # Keep each lid, its reveal and its source metadata in the same part.
-                    split = active[len(active) // 2]
                     (instance, (p, rgb, t, labels)), = copies
+                    if len(active) > 1:
+                        split = active[len(active) // 2]
+                        middle = sum(records[i]["choice"]["triangles"] for i in active if i < split)
+                        batches = records[:split], records[split:]
+                    elif len(t) > 1:
+                        # Both parts of a single lid need its source record to remain fixed occluders.
+                        middle = len(t) // 2
+                        batches = records, [records[active[0]]]
+                    else:
+                        raise
                     start = 0
-                    for index, batch in enumerate((records[:split], records[split:]), start=1):
-                        end = start + sum(r["choice"]["triangles"] for r in batch if "source_triangles" in r)
+                    for index, (batch, end) in enumerate(zip(batches, (middle, len(t)), strict=True), start=1):
                         faces = t[start:end]
                         pages = np.unique(shape["vertex_pages"][faces])
                         part = dict(shape, name=mesh_bundle.part_name(shape["name"], index),

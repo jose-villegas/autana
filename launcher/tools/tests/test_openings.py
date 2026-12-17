@@ -457,6 +457,13 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual([r for draw in draws for r in mesh_bundle.opening_records(draw)], records)
         self.assertEqual(sum(len(lit_mesh.read_bundle_mesh(parts, d["mesh"]).tris) for d in draws),
                          len(shape["tris"]))
+        # A single lid can also exceed a part. Its triangles must survive across the child draws.
+        with patch.object(lit_mesh, "MAX_VERTICES", limit // 2):
+            pieces, children = mesh_import.write_shape(job, scene, None, job.asset_name, geometry, shape, NULL_RECORDER)
+        meshes = [lit_mesh.read_bundle_mesh(pieces, d["mesh"]) for d in children]
+        self.assertTrue(all(len(m.pos) <= limit // 2 for m in meshes))
+        self.assertEqual(len({d["mesh"] for d in children}), len(children))
+        self.assertEqual(sum(len(m.tris) for m in meshes), len(shape["tris"]))
         pocket, _, _ = next(row for row in captured if row[0].has_glass)
         plane = pocket.hole.plane
         self.assertGreater(pocket.card_depth, 0.)
