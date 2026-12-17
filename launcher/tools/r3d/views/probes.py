@@ -258,16 +258,14 @@ def region_poses(query, normals, lo, hi, spacing, near, seed):
 
 
 def shown(query, triangles, poses, width, height, lens):
-    """Per pose, (the triangles it shows at MIN_PIXELS or more, the share of its picture that meets a surface), one
-    ray per pixel."""
-    sets, shares = [], []
+    """Per pose, the triangles it shows at MIN_PIXELS or more, one ray per pixel."""
+    sets = []
     for pose in poses:
         origins, directions = camera_rays(width, height, lens, pose[:3], pose[3:6], 1)
         hit, _, tri = query.first_hits(origins, directions)
         counts = np.bincount(tri[hit], minlength=triangles)
         sets.append(np.flatnonzero(counts >= MIN_PIXELS))
-        shares.append(float(np.mean(hit)))
-    return sets, shares
+    return sets
 
 
 def stands_on_ground(query, normals, walls, points, wanted, trace):
@@ -281,22 +279,16 @@ def stands_on_ground(query, normals, walls, points, wanted, trace):
     return np.count_nonzero(inside & wanted) >= GROUND_SHOWS * np.count_nonzero(everywhere & wanted)
 
 
-def greedy_faces(sets, seen, plateau=PLATEAU, limit=None, worth=None):
+def greedy_faces(sets, seen, plateau=PLATEAU, limit=None):
     """Lazy greedy maximum coverage: (picked face indices, each pick's gain), picking the face that adds the most
-    triangles not in `seen`, each counted at the face's `worth` (1 without), until a pick adds less than `plateau` of
-    the first pick's gain."""
+    triangles not in `seen`, until a pick adds less than `plateau` of the first pick's gain."""
     seen = seen.copy()
-    worth = [1] * len(sets) if worth is None else worth
-
-    def gain_of(i):
-        return int(np.count_nonzero(~seen[sets[i]])) * worth[i]
-
-    heap = [(-gain_of(i), i) for i in range(len(sets))]
+    heap = [(-int(np.count_nonzero(~seen[s])), i) for i, s in enumerate(sets)]
     heapq.heapify(heap)
     picked, gains = [], []
     while heap and (limit is None or len(picked) < limit):
         stale, i = heapq.heappop(heap)
-        gain = gain_of(i)
+        gain = int(np.count_nonzero(~seen[sets[i]]))
         if gain != -stale:
             heapq.heappush(heap, (-gain, i))
             continue
@@ -319,8 +311,7 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
            select_size=SELECT_SIZE, face_lens=FACE_LENS, held_out_faces=HELD_OUT_FACES):
     """Keep cube faces from probes in the region, or in the source bounds without one.
     The ray query is opaque by default. A targets mask limits which triangles count toward a face's gain.
-    With `walls`, the triangles drawn from their front only, training probes stand inside the scene (place) and
-    a face's gain is weighed by the share of its picture that shows the scene.
+    With `walls`, the triangles drawn from their front only, training probes stand inside the scene (place).
     Both roles start with no targets shown and trace at select_size and face_lens.
     """
     positions, tris = np.asarray(positions, dtype=float), np.asarray(tris)
@@ -342,7 +333,7 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
     ground, train_spacing = False, spacing
     if walls is not None:
         moved, state = place(query, normals, lo, hi, spacing, near, seed)
-        ground = stands_on_ground(query, normals, walls, moved[state == "kept"], ~unseen, lambda poses: trace(poses)[0])
+        ground = stands_on_ground(query, normals, walls, moved[state == "kept"], ~unseen, trace)
         if ground:
             train_spacing = ground_spacing(query, normals, lo, hi, spacing, near, seed, walls)
     kept = {}
@@ -352,8 +343,8 @@ def select(positions, tris, region, near, spacing, seed, *, query=None, targets=
         moved, state = place_training(query, positions, tris, lo, hi, role_spacing, spacing, near, role_seed, solid,
                                       ground)
         poses = cube_poses(moved[state == "kept"])
-        sets, shares = trace(poses)
-        picked, _ = greedy_faces(sets, start, limit=limit, worth=None if solid is None else shares)
+        sets = trace(poses)
+        picked, _ = greedy_faces(sets, start, limit=limit)
         covered = start.copy()
         for i in picked:
             covered[sets[i]] = True

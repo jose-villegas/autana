@@ -173,9 +173,7 @@ two open places with no such path between them, the smaller goes.
 A source has ground when the probes over it show `GROUND_SHOWS` of what all probes
 show. A single model does not, and keeps the probes around it. Each probe has
 six 90-degree cube faces, each `face` pixels square. The greedy pick keeps
-faces that add source coverage<sup>[[120]](../../Citations.md#minoux-1978)</sup>. A
-training face's gain counts by the share of its picture that shows the scene, so a
-fuller view of the same triangles wins over one that is mostly sky.
+faces that add source coverage<sup>[[120]](../../Citations.md#minoux-1978)</sup>.
 
 | Key | What it is | Default |
 |---|---|---|
