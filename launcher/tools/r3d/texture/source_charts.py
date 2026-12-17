@@ -3,8 +3,8 @@
 A chart is one material and one UV per vertex of its cluster. A triangle takes the piece of the source's UV layout
 nearest its centre, and each corner the UV of that piece's surface nearest it, or of the triangle's own source plane
 where a UV seam lies between. Triangles whose shared corners agree share a chart; at a UV seam, a repeat's jump or
-another material they need the cluster's next one. Those left over, and those whose texels lie past ERROR_LIMIT from
-the source's, draw plain. Reading attributes back off the source after simplification is Cignoni et al. 1998's. The
+another material they need the cluster's next one. Those left over, and those whose texels lie too far from the
+source's (ERROR_LIMIT, WORST_LIMIT), draw plain. Reading attributes back off the source after simplification is Cignoni et al. 1998's. The
 LUVS entry they go in belongs to uv_transfer.py."""
 from typing import NamedTuple
 
@@ -20,6 +20,8 @@ from r3d.texture.uv_transfer import (CHARTS, INT16, MATERIALS_MAX, NONE, PLAIN, 
 # Texels a triangle's UVs may lie from its source's, the median over SAMPLES, before a chart moves them by up to JOIN.
 # 1, 2, 4 and 8 were tried: 2 scored best over both scenes' training views with their own texture lists.
 ERROR_LIMIT = 2.0
+# Texels any of the SAMPLES may lie off: a triangle stretched past its surface's edge is right at most of them.
+WORST_LIMIT = 8.0
 # Barycentric points inside a triangle; uneven, so a corner off by whole sides is seen at most of the points.
 SAMPLES = np.array([[0.61, 0.23, 0.16], [0.16, 0.61, 0.23], [0.23, 0.16, 0.61], [0.43, 0.38, 0.19], [0.19, 0.43, 0.38],
                     [0.38, 0.19, 0.43], [0.35, 0.33, 0.32]])
@@ -78,12 +80,12 @@ def _plane_uvs(points, corners, uv):
 
 
 def _texels_off(corners, uv, layout):
-    """Each triangle's median distance in texels, over SAMPLES, from its UVs to those of the source surface nearest."""
+    """(triangles, SAMPLES) distance in texels from each triangle's UVs to those of the source surface nearest."""
     at = np.einsum("sk,nkc->nsc", SAMPLES, corners)
     under = nearest_triangles(at.reshape(-1, 3), layout.search)[0]
     wanted = _plane_uvs(at.reshape(-1, 3), layout.search.corners[under], layout.texels[under]).reshape(*at.shape[:2], 2)
     off = np.einsum("sk,nkd->nsd", SAMPLES, uv) - wanted
-    return np.median(np.linalg.norm(off - np.rint(off / layout.size) * layout.size, axis=2), axis=1)
+    return np.linalg.norm(off - np.rint(off / layout.size) * layout.size, axis=2)
 
 
 def corner_uvs(points, tris, layout):
@@ -110,7 +112,9 @@ def corner_uvs(points, tris, layout):
     straight, across = (np.linalg.norm((each - beside).mean(axis=1), axis=1) for each in (uv, moved))
     crossed = (across < straight)[:, None] & (moved != uv).any(axis=2)
     uv = np.where(crossed[:, :, None], beside, uv)
-    return CornerUvs(uv, np.where(_texels_off(corners, uv, layout) <= ERROR_LIMIT, layout.material[near], UNMAPPED))
+    off = _texels_off(corners, uv, layout)
+    mapped = (np.median(off, axis=1) <= ERROR_LIMIT) & (off.max(axis=1) <= WORST_LIMIT)
+    return CornerUvs(uv, np.where(mapped, layout.material[near], UNMAPPED))
 
 
 class _Chart:

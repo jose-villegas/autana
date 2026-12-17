@@ -181,18 +181,22 @@ class SourceChartsTests(unittest.TestCase):
         assert_whole_sides_agree(self, drawn_uv(charts, mesh),
                                  luvs.texel_uvs(textured(p[ends], mesh.tris, uv[ends], mesh.tris), SIZE))
 
-    def test_a_triangle_partly_over_another_piece_keeps_its_own_texture(self):
-        # From x = 0.8 on the source's texture starts elsewhere: two of the first triangle's seven points lie there.
+    def test_a_triangle_partly_over_another_piece_is_textured_while_its_worst_point_is_near(self):
+        # From x = 0.8 on the source's texture starts elsewhere, by this share of a side: two of the first triangle's
+        # seven points lie there, so the median of them is right in both cases.
         x = np.array([0.0, 0.4, 0.8, 0.8, 1.0])
         p = np.concatenate([np.column_stack([x, np.full(5, y), 0 * x]) for y in (0.0, 1.0)])
-        along = x + [0.0, 0.0, 0.0, 0.3, 0.3]
-        uv = np.concatenate([np.column_stack([along, np.full(5, v)]) for v in (0.0, 1.0)])
         tris, ends = grid_tris(4)[[0, 1, 3, 4, 5, 7]], [0, 4, 5, 9]
         mesh = baked(p[ends], grid_tris(1))
-        charts = self.luvs_of(mesh, textured(p, tris, uv, tris))
-        self.assertEqual(charts.codes.tolist(), [1, 1])
-        assert_whole_sides_agree(self, drawn_uv(charts, mesh),
-                                 luvs.texel_uvs(textured(p[ends], mesh.tris, p[ends][:, :2], mesh.tris), SIZE))
+        for aside, code in ((0.05, 1), (0.3, luvs.PLAIN)):
+            with self.subTest(aside=aside):
+                along = x + aside * (np.arange(5) > 2)
+                uv = np.concatenate([np.column_stack([along, np.full(5, v)]) for v in (0.0, 1.0)])
+                charts = self.luvs_of(mesh, textured(p, tris, uv, tris))
+                self.assertEqual(charts.codes[0], code)
+                if code != luvs.PLAIN:
+                    right = luvs.texel_uvs(textured(p[ends], mesh.tris, p[ends][:, :2], mesh.tris), SIZE)
+                    assert_whole_sides_agree(self, drawn_uv(charts, mesh)[:1], right[:1])
 
     def test_a_corner_wrong_by_any_whole_sides_is_seen(self):
         mesh, source = fake_scene()
@@ -201,7 +205,7 @@ class SourceChartsTests(unittest.TestCase):
         for sides in range(1, 20):
             off = right + np.array([[sides, 0], [0, 0], [0, 0]]) * SIZE
             error = source_charts._texels_off(source.p[mesh.tris], off, layout)
-            self.assertGreater(error.min(), source_charts.ERROR_LIMIT, sides)
+            self.assertGreater(np.median(error, axis=1).min(), source_charts.ERROR_LIMIT, sides)
 
     def test_zero_area_triangles_stay_plain(self):
         # The second material's: the first holds no triangle, so a search by area alone would return to it for ever.
