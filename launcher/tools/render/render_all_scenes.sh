@@ -20,6 +20,7 @@
 # Every render also runs the frame watch (render_watch.h): a scene whose
 # steady state allocates or prints fails. tests/check_frame_watch.sh, run
 # first, proves that check still fails what it should.
+# tests/check_render_clock.sh proves a render never reads this machine's clock.
 # tests/check_scene_assets.sh, run next, proves a scene's scene_assets
 # packs are found, overridable and required.
 #
@@ -75,6 +76,8 @@ fi
 
 echo "--- frame watch"
 sh "$TOOLS_DIR/tests/check_frame_watch.sh"
+echo "--- render clock"
+sh "$TOOLS_DIR/tests/check_render_clock.sh"
 echo "--- scene assets"
 sh "$TOOLS_DIR/tests/check_scene_assets.sh"
 

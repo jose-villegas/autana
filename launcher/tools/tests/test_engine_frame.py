@@ -118,14 +118,14 @@ class EngineFrameTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "int16"):
             build_pack.to_engine(mesh_asset.TYPE, source.read_bytes())
 
-    def test_unrepresentable_entry_is_a_named_usage_error(self):
+    def test_unrepresentable_entry_is_refused_by_name(self):
         source = self.root / "probe.bundle"
         write_mesh(source, (2, 3, INT16_MIN))
         error = io.StringIO()
         with mock.patch.object(build_pack, "pack_jobs", return_value=({"probe": {"probe": source}}, {})), \
-                contextlib.redirect_stderr(error), self.assertRaises(SystemExit) as caught:
-            build_pack.main([str(self.root), "-o", str(self.root / "packs")])
-        self.assertEqual(caught.exception.code, 2)
+                contextlib.redirect_stderr(error):
+            status = build_pack.main([str(self.root), "-o", str(self.root / "packs")])
+        self.assertEqual(status, build_pack.REFUSED_STATUS)
         self.assertIn("probe", error.getvalue())
         self.assertIn("int16", error.getvalue())
         self.assertNotIn("Traceback", error.getvalue())

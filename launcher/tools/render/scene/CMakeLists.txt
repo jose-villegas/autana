@@ -6,6 +6,8 @@ separate_arguments(scene_defines NATIVE_COMMAND "${SCENE_DEFINES}")
 add_compile_options(-std=c11 -Wall -Wextra
                     -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -O1 -g
                     ${scene_defines})
+# render_host.c's frame time is the clock: no draw sees how fast this machine runs.
+add_compile_definitions(TIMING_SIMULATED=1)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(SCENE_PROVIDER)
     add_compile_definitions("RENDER_HOST_PROVIDER=${SCENE_PROVIDER}")

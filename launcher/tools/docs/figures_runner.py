@@ -3,7 +3,7 @@
 
     figures_runner.py list [--area AREA] [--outputs]
     figures_runner.py which IMAGE ...
-    figures_runner.py build [SELECTION] [--into DIR] [--changed] [--jobs N]
+    figures_runner.py build [SELECTION] [--into DIR] [--changed] [--keep-going] [--jobs N]
     figures_runner.py check [SELECTION] [--changed] [--jobs N]
     figures_runner.py index [--check]
 
@@ -34,7 +34,8 @@ go in parallel, those needing a GPU or a board one at a time, each into its
 own folder with its own log under launcher/tools/results/doc_images/work/figures/.
 A run that fails, leaves out a declared image or writes one it does not
 declare, or that uses {cc} or a shell script and lists nothing it read, stops
-the command.
+the command. With --keep-going it loses only its own images: the others are
+made and recorded, its committed images stay, and the exit is 3.
 
 build copies the images into docs/images/, or into DIR with --into, where a
 skipped run's committed images are copied too. check compares each with the committed image by decoded pixels (compare_images.py)
@@ -53,7 +54,8 @@ it shows (figure_index.py); --check says what differs instead, and an image
 no page shows, or a picture a page shows that is not a tracked file, fails it.
 
 Exit status: 0 done (check: nothing changed), 1 check or index --check found a
-change, an orphan or a missing picture, 2 the images could not be made or compared.
+change, an orphan or a missing picture, 2 the images could not be made or compared,
+3 (--keep-going) some runs failed and the rest were made.
 """
 import argparse
 import concurrent.futures
@@ -87,6 +89,8 @@ FINGERPRINTS = RESULTS / "fingerprints.json"
 # The modules a host producer imports beyond the standard library.
 HOST_MODULES = ("PIL", "numpy", "matplotlib")
 LOG_TAIL_LINES = 40
+# Exit status of a --keep-going build some of whose runs failed; render_doc_images.sh reads it.
+SOME_FAILED = 3
 
 
 class Failed(Exception):
@@ -312,9 +316,9 @@ def run_one(run, values):
 
 
 def run_all(runs, values, jobs):
-    """Each run's result by name; every failure is reported once all have finished. Runs needing a GPU or a
-    board go one at a time, beside the others."""
-    results, failures = {}, []
+    """Each run's result and each failed run's message, by name, once all have finished. Runs needing a GPU or
+    a board go one at a time, beside the others."""
+    results, failures = {}, {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool, \
             concurrent.futures.ThreadPoolExecutor(max_workers=1) as alone:
         running = {(alone if set(run.found.producer.needs) & set(EXCLUSIVE) else pool).submit(run_one, run, values): run
@@ -323,16 +327,16 @@ def run_all(runs, values, jobs):
             try:
                 results[running[future].name] = future.result()
             except Failed as error:
-                failures.append(str(error))
-    makers = {}
+                failures[running[future].name] = str(error)
+    makers, clashes = {}, []
     for name, (_, made, _) in sorted(results.items()):
         for image in made:
             if image in makers:
-                failures.append(f"{image}: made by both {makers[image]} and {name}")
+                clashes.append(f"{image}: made by both {makers[image]} and {name}")
             makers[image] = name
-    if failures:
-        raise Failed("\n".join(failures))
-    return results
+    if clashes:
+        raise Failed("\n".join([*failures.values(), *clashes]))
+    return results, failures
 
 
 def deliver(results, target):
@@ -418,7 +422,14 @@ def make(args, found):
         for run in skipped:
             print(f"unchanged {run.name}")
         runs = [run for run in runs if run not in skipped]
-    results = run_all(runs, preflight(runs, problems), args.jobs)
+    results, failures = run_all(runs, preflight(runs, problems), args.jobs)
+    if failures:
+        if not args.keep_going:
+            raise Failed("\n".join(failures.values()))
+        print("\n".join(failures.values()), file=sys.stderr)
+        # A failed run keeps its committed images, as a skipped one does, and gets no record.
+        skipped += [run for run in runs if run.name in failures]
+        runs = [run for run in runs if run.name not in failures]
     if args.command == "build" and args.into.resolve() == IMAGES.resolve():
         deliver(results, args.into)
         recorded, status = {run.name for run in runs}, 0
@@ -441,7 +452,7 @@ def make(args, found):
             probe = results[run.name][2]
             records[run.name] = {"fingerprint": fingerprint(run, probe, code, committed), "probe": probe}
     write_records(args.fingerprints, records)
-    return status
+    return SOME_FAILED if failures else status
 
 
 def main(argv=None):
@@ -462,6 +473,9 @@ def main(argv=None):
         command.add_argument("--jobs", type=int, default=os.cpu_count())
         if name == "build":
             command.add_argument("--into", type=pathlib.Path, default=IMAGES)
+            command.add_argument("--keep-going", action="store_true")
+        else:
+            command.set_defaults(keep_going=False)
     args = parser.parse_args(argv)
     try:
         found = find()

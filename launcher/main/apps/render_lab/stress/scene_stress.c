@@ -607,10 +607,17 @@ scene_stress_status(void) {
     return render_lab_copies_status(failure, shown->copies);
 }
 
+/* The finger's orbit, as far ahead as the swinging camera stands from the
+ * origin its copies surround, at any angle about it. */
+#define STRESS_ORBIT_AHEAD 10.0F
+static const lab_path_orbit_t path_orbit = {
+    .ahead = STRESS_ORBIT_AHEAD,
+    .reach = {.pitch_min = -ORBIT_MOTION_PITCH_LIMIT, .zoom_in = 0.25F, .zoom_out = 2.0F, .near_clearance = 2.0F}};
+
 /* The camera shown: swinging, unless the start named a still one. */
 static lab_path_t
 scene_stress_path(void) {
-    lab_path_t path = {.scene = loaded, .entity = handle_is_none(loaded) ? ENTITY_NONE : viewer};
+    lab_path_t path = {.scene = loaded, .entity = handle_is_none(loaded) ? ENTITY_NONE : viewer, .orbit = &path_orbit};
     if (!handle_is_none(loaded) && shown->surface == STRESS_SURFACE_HINGED) {
         path.seek = seek_flap;
         path.play = play_flap;

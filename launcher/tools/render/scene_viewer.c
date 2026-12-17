@@ -156,7 +156,7 @@ select_objects(entity_t scene) {
     return true;
 }
 
-/* Draws the renderer --textured names with its textures. */
+/* Draws the renderer --textured names, and those under it, with their textures. */
 static bool
 texture_object(entity_t scene) {
     if (textured_name == NULL) {

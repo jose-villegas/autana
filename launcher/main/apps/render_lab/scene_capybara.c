@@ -2,9 +2,8 @@
  * scene_capybara: the capybara on its meadow, orbited by one finger.
  *
  * The camera circles its bounding sphere at the distance that fits it from
- * every angle (orbit_motion.h); a drag turns it, a double tap brings it home
- * (orbit_motion_touch.h). The capybara is skinned and lit at run time; the
- * meadow's light is baked.
+ * every angle (lab_orbit_fit()), steered by the lab. The capybara is skinned
+ * and lit at run time; the meadow's light is baked.
  */
 
 #include <math.h>
@@ -59,10 +58,13 @@ static const char* TAG = "capybara";
 static const lab_orbit_frame_t CAPYBARA_FRAME = {
     .home_yaw = CAPYBARA_HOME_YAW,
     .home_pitch = CAPYBARA_HOME_PITCH,
-    .pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE,
-    .zoom_in = 0.5F,
-    .zoom_out = 3.0F,
-    .near_clearance = 2.0F,
+    .reach =
+        {
+            .pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE,
+            .zoom_in = 0.5F,
+            .zoom_out = 3.0F,
+            .near_clearance = 2.0F,
+        },
 };
 
 /* The console's named views: side and back are quarter turns on from the
@@ -142,16 +144,10 @@ scene_capybara_exit(void) {
     subject_entity = ENTITY_NONE;
 }
 
-/* The finger turns the camera before the shell draws this frame. */
-static void
-scene_capybara_steer(uint32_t dt_ms, const input_t* input) {
-    if (handle_is_none(capybara) || failure[0] != '\0') {
-        return;
-    }
-    lab_orbit_steer(&orbit, dt_ms, input, shell_home_edge(), lab_view_orbit_ms(&render_lab_view_tunables));
+static lab_orbit_t*
+scene_capybara_orbit(void) {
+    return handle_is_none(capybara) || failure[0] != '\0' ? NULL : &orbit;
 }
-
-/* Every frame already redraws the whole screen. */
 
 /* The shell has already drawn the scene into the framebuffer. */
 static void
@@ -229,7 +225,7 @@ const lab_scene_t scene_capybara = {.name = "Capybara",
                                     .frame = scene_capybara_frame,
                                     .exit = scene_capybara_exit,
                                     .status = LAB_SCENE_DEV(capybara_status),
-                                    .steer = scene_capybara_steer,
+                                    .orbit = scene_capybara_orbit,
                                     .controls = scene_capybara_controls,
                                     .console = LAB_SCENE_DEV(scene_capybara_console),
                                     .path = capybara_path};

@@ -266,6 +266,42 @@ normal, Laplacian and cost penalties. The surface loss is reported beside
 drift. The generated normal-angle
 heatmaps and sweep findings live in the scene tools README.
 
+## The colours stage
+
+The fit moves points and colours together, and it draws no texture. Once the levels and the texture are baked,
+both are fixed, so the best colours are a linear solve: vertex baking by least squares<sup>[[164]](../../Citations.md#kavan-2011)</sup>
+against the fit's own training views ([`colours/`](../../../launcher/tools/r3d/colours/colours_stage.py)).
+
+A pixel $`p`$ shows one triangle, with barycentrics $`w_{p,i}`$ of its colour rows $`C_i`$ and the texture's factor
+$`x_p`$, its texel over `ONE`, or 1 where it draws plain. Both sides are display values, per channel:
+
+```math
+\min_{C}\; \sum_{p} \frac{\max(0,\, n_p \cdot N_p)}{r_p + r_0} \left(x_p \sum_i w_{p,i}\,C_i - T_p\right)^2
++ \mu \sum_i \left(C_i - C^0_i\right)^2
+```
+
+| Term | Is |
+|---|---|
+| $`T_p`$ | the reference's pixel; a pixel showing a back face reads the back colours |
+| $`n_p`$, $`N_p`$ | the triangle's normal and the reference's, zero at its sky: a triangle takes no colour from a surface it does not stand for |
+| $`r_p`$ | the pixel's error with the last round's colours, and $`r_0`$ is `ERROR_FLOOR`: pixels where the mesh shows another surface than the reference count for little |
+| $`C^0`$, $`\mu`$ | the fitted colours, counted as `PRIOR_PIXELS` exact pixels of a row: rows few pixels see keep them |
+
+Every level is solved over the same views. Clusters share no rows, so `covering_cuts` draws the surface once per
+round of coarsening, and a cluster's pixels count in the first cut that draws it. A copied
+shape's rows are solved once per colour set, over every copy that draws the set. Masked copies keep their colours, since the references leave out what they replace.
+
+Curves are drawn in front of what they hide and keep their colours. Points, triangles, UVs, textures and copies keep
+their bytes.
+
+The board's textured span differs from this sum in three ways the solve leaves out:
+
+| Board | Solve |
+|---|---|
+| light in 32 dithered levels | the exact light |
+| the hue of the triangle's tint group, at most 16 a material | each row's own hue |
+| from `far_level` on, the corners' mean without the pattern | the pattern at every level |
+
 ## A flat fit
 
 A renderer with both `shading = { flat = ... }` and a `fit` table is fitted

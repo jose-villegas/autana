@@ -47,7 +47,7 @@ and where it is now. A negative count means anything may have changed.
 | The draw refitted its depth scale | kept rows hold depth at the old scale |
 | A level pick changed an instance's cut | picks spread over frames may land on a still frame, and the kept rows hold the old cut |
 | The last picture went to another destination, or none (no framebuffer) | the kept rows are not in this one; the compose writes every row |
-| The shell composed into the framebuffer, not the half picture | the app and its UI paint the framebuffer after the compose; the compose writes every row |
+| The shell composed into the framebuffer, not the half picture, and the UI painted over it | the app and its UI paint the framebuffer after the compose; the compose writes every row, unless the UI put the picture back under what of it changed and called `scene_shell_keep_picture()` |
 
 Level picks ([Levels-of-Detail](Levels-of-Detail.md)) are made in the
 cull, before the rows are drawn, so a pick that changed any cut is known in
@@ -85,7 +85,7 @@ drew nothing, else destination rows `[rows_first, rows_end)`.
 `render_context_rects()` gives the destination rects inside them, which the
 shell marks dirty one by one.
 
-An expanded frame presents only the bands those rects mark, whole rows of
-them, from the half picture. The UI,
-replayed over the panel, marks the bands whose own content changed, so
-text that changes over a held picture still reaches the panel.
+An expanded frame presents only the cells and leaves those rects mark, from
+the half picture. The UI, replayed over the panel, marks the rects of the
+entries that changed, so text that changes over a held picture still
+reaches the panel, one glyph at a time.

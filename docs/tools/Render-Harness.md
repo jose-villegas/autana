@@ -116,10 +116,13 @@ CPU `--check` renders into `launcher/tools/results/doc_images/out/cpu/`
 and compares decoded pixels with `compare_images.py`, never bytes: another
 Pillow can write different bytes for the same pixels. It prints
 `same` or `changed` per image, and `orphan` for a file nothing makes.
+A step that fails loses only its own images: the rest are still compared, the
+step is printed as `failed`, and the exit is 3.
 `--orphans` renders nothing and reports an image whose name no script
 mentions, whole or as a loop's name ending in its variable (`name-$key`); the Comment Rules workflow runs it on every pull request. The
 `doc-images` workflow runs it on pushes to main that touch `launcher/` or
-`docs/`, and opens one pull request when an image or table changed.
+`docs/`, and opens one pull request when an image or table changed. When some
+steps fail it still refreshes the rest, then ends red naming the failed steps.
 
 ### Refresh pull requests
 
@@ -447,6 +450,13 @@ Restoring rewinds inputs, retained pictures and measured costs, without
 rewinding output files or the wall clock. Timed choices (frame generation
 and predicted resolution) replay only as exactly as their clock.
 Byte comparisons use frame generation off and a fixed or declared size.
+
+A scene script's renderer (`render_scene.sh`) has no wall clock: its
+`timing_now_us()` is the frame's elapsed time, so the same command draws the
+same pixels on every run and machine. Drawing then costs no time, so frame
+generation, dynamic resolution and settling choose differently from the board.
+A program linking `render_host` itself
+reads the real clock unless it defines `TIMING_SIMULATED`.
 
 `stream_render.sh --stream FILE --check -o out.bmp` redraws a frame recording
 with packs from `AUTANA_ASSET_DIR`. It reports each drawn CHECK and fails on

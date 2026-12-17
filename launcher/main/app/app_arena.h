@@ -28,8 +28,9 @@
 
 /* PSRAM the system holds besides its framebuffers, in the build variant that
  * holds most: a self-test build adds about 21 KB to a development build's
- * 41 KB. With room for the heap's own fragments. */
-#define APP_ARENA_SYSTEM_OTHER_BYTES   (80u * 1024u)
+ * 41 KB, and the UI's band history 22 KB more. With room for the heap's own
+ * fragments. */
+#define APP_ARENA_SYSTEM_OTHER_BYTES   (104u * 1024u)
 
 /* Leaves the system its framebuffer, a second buffer, and heap headroom.
  * The second buffer serves boot animation, back-buffer, audit, snapshot or

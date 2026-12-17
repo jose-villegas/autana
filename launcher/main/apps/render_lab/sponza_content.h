@@ -28,4 +28,7 @@
 /* The camera a start with none named follows; the tour is the other. */
 #define SPONZA_CAMERA               "camera"
 #define SPONZA_CAMERA_COUNT         2
+/* How far ahead of the eye a finger's orbit turns: short, so a full turn
+ * swings the eye behind no wall along the path. */
+#define SPONZA_ORBIT_AHEAD_CM       150.0F
 extern const char* const sponza_cameras[SPONZA_CAMERA_COUNT];

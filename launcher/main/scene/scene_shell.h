@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include "core/memory.h"
+#include "math/geometry/recti.h"
 #include "scene/scene.h"
 
 /* The picture a frame is composed into. NULL pixels: nothing to upscale into,
@@ -44,6 +45,23 @@ void scene_shell_compose(uint32_t dt_ms);
 /* Composes a frame already drawn through the main context; true for the half picture. */
 bool scene_shell_compose_drawn(void);
 
+/* A UI over the framebuffer's picture paints over it: the next compose
+ * writes every row, unless the UI puts the picture back under its changes
+ * (ui_end_over_places() with scene_shell_backdrop()) and keeps it. */
+
+/* Whether this frame's picture is in the full framebuffer, with no debug
+ * lines over it, to be put back; `composed` the full rows this frame's
+ * compose wrote, already the picture (none when it composed nothing). */
+bool scene_shell_backdrop_ready(recti_t* composed);
+/* Puts the picture back over `area`, but for the composed rows, marking it
+ * drawn. Only when the backdrop is ready. */
+void scene_shell_backdrop(recti_t area);
+/* The framebuffer holds this frame's picture under what the UI painted: the
+ * next compose writes only what changed. Nothing unless the backdrop is
+ * ready. */
+void scene_shell_keep_picture(void);
+void scene_shell_forget_picture(void);
+
 /* Allocates the world's entity table, kept for the run; does nothing once it
  * exists. Boot calls it before any app, so no visit's memory holds it; a host
  * tool may leave it to its first load. False when PSRAM cannot: loads fail. */
@@ -54,7 +72,7 @@ bool scene_world_init(void);
 void scene_step(uint32_t dt_ms);
 
 /* An app has exited: releases every scene, blocking and async, releases the
- * render context and lifts a pause. */
+ * render context and lifts a pause and a time hold. */
 void scene_unload_all(void);
 
 /* The id of a scene still held, in any state, or NULL when none is. */

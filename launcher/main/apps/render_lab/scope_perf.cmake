@@ -9,6 +9,7 @@ list(APPEND perf_scope_srcs
     "${CMAKE_CURRENT_LIST_DIR}/tests/suite_water_perf.c"
     "${CMAKE_CURRENT_LIST_DIR}/tests/suite_herd_perf.c"
     "${CMAKE_CURRENT_LIST_DIR}/tests/suite_partial_perf.c"
+    "${CMAKE_CURRENT_LIST_DIR}/tests/suite_ui_cost_perf.c"
     "${CMAKE_CURRENT_LIST_DIR}/tests/suite_stress_perf.c"
     "${CMAKE_CURRENT_LIST_DIR}/tests/suite_framegen_perf.c"
 )

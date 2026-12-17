@@ -276,7 +276,7 @@ freezes the shown pose when interrupted.
 See the [scene animator](../scene/Scene-Files.md#animator) for how block time
 and blends are sampled.
 
-### Exported animations
+### Editing a keys file
 
 A program can edit a keys file and keep its comments and layout:
 [`scene_edit.py`](../../../launcher/tools/scene/scene_edit.py) `read-keys`
@@ -288,6 +288,20 @@ reads that path.
 ```sh
 python launcher/tools/scene/scene_edit.py set-keys walk.keys.toml --key 0:0:0,1,5:0,1,0 --key new:1:3,1,3:0,1,0 --key 1:2.5:6,1,0:0,1,0
 ```
+
+A track-form file has `read-tracks` and `set-tracks --tracks FILE.json`, which
+takes the printed JSON back. Each row's `"from"` is its index in the file; a
+row without one is new, and a file row no row names is deleted.
+
+`set-tracks` keeps the file's tracks in order. Keys, blocks, tangents and
+interpolation change; adding, removing or rebinding a track is refused.
+
+`trck` writes the TRCK entry a pack would hold for the file, or for `--tracks`
+given in its place. A host editor hands those bytes to `director_set_tracks()`
+([`director_edit.h`](../../../launcher/tools/render/edit/director_edit.h)),
+which plays them without a rebuilt pack. That call is in host builds only.
+
+### Exported animations
 
 1. Animate in Blender and export glTF binary (`.glb`) with animation on. Name
    the action: the bake finds it by name. Blender exports keys as

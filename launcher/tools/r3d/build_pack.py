@@ -5,6 +5,7 @@
                                             [--skip-unlocked FILE]
     python launcher/tools/r3d/build_pack.py --pack-of ID [PATH ...]
     python launcher/tools/r3d/build_pack.py --formats
+    python launcher/tools/r3d/build_pack.py --export ARCHIVE
 
 Each PATH is an .import.toml, a .scene.toml, an .anim.toml, an .image.toml, an
 .icons.toml, a .curve.toml, a .sound.toml or a folder searched for these
@@ -39,12 +40,24 @@ the user cache, or --bake-cache DIR, or AUTANA_BAKE_CACHE when a process sets
 it. What the cache lacks is downloaded, so a cold cache needs the network once;
 --offline never downloads, and a bake that is not available fails, naming
 each; --skip-unlocked FILE instead leaves out a pack whose bakes only lack
-their lock rows, writing its name to FILE. The lock is this repository's: a
-mesh of a scene outside it is the file beside it.
+their lock rows, writing its name to FILE. The lock is this repository's,
+and it serves a scene in another autana checkout (a folder holding
+launcher/bakes.lock) too: its bakes are this lock's by key, which reads their
+sources by content, so a source that differs from this checkout's fails
+unlocked, naming it. A mesh of a scene outside any checkout is the file
+beside it.
 --formats prints, as JSON, every versioned entry format this tool writes and
 its version: each writer it loads reads its version from the reader's header
 (build/c_header.py read_version), so a reader can tell whether this checkout
 writes the packs it reads. An unversioned format (LMSH) is not covered.
+--export writes ARCHIVE, a .tar.gz of the files of this checkout
+the tools read when they run, which run from it unpacked anywhere, with no
+git (r3d/tool_export.py); an application carries it to build packs for its
+own reader's formats.
+It exits 3 when a file it was given, or one that file names, is refused: a
+setting it does not know, a value out of range, broken TOML. Anything else
+that fails, a wrong argument or a bake that is not available among them, exits
+another status, so a caller can tell them apart without reading the message.
 --pack-of prints the pack that holds entry ID. Run from the repository
 root; standard library only, and no mesh or sound is baked. Packs are build
 products, never committed.
@@ -94,6 +107,23 @@ FETCHED = (mesh_bundle.SUFFIX, SOUND)
 FOLDER_PACK = ".pack.toml"
 PACK_DEVELOPMENT, PACK_RENDER = "development", "render"
 PACK_SUFFIX = ".apak"
+# The exit status for a refused input file, and what its readers raise.
+REFUSED_STATUS = 3
+REFUSED = (SettingsError, PackError, tracks_asset.TracksError, scene_asset.SceneError, image_asset.ImageError,
+           icons_asset.IconsError, sound_asset.SoundError, tomllib.TOMLDecodeError)
+
+
+class ArgumentError(SettingsError):
+    """The command names something that is not there."""
+
+
+def naming(load, path):
+    """load(path), with a refusal saying what was being read: `path`, or a file it names."""
+    try:
+        return load(path)
+    except (SettingsError, tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        said = str(error)
+        raise SettingsError(said if str(path) in said else f"while reading {path}: {said}") from error
 
 
 def input_files(paths):
@@ -116,10 +146,12 @@ def input_files(paths):
                     if not demo.is_dir():
                         raise SettingsError(f"{manifest}: no demo folder for {name!r}")
                     pending.append(demo)
+        elif not path.exists():
+            raise ArgumentError(f"{path}: no such file or folder")
         elif path.name.endswith((*ROOTS, FOLDER_PACK)):
             found.add(path)
         else:
-            raise SettingsError(f"{path}: not an .import.toml, a .scene.toml, an .anim.toml, an .image.toml, "
+            raise ArgumentError(f"{path}: not an .import.toml, a .scene.toml, an .anim.toml, an .image.toml, "
                                 "an .icons.toml, a .curve.toml, a .sound.toml, a .pack.toml or a folder")
     return sorted(found)
 
@@ -192,14 +224,14 @@ def pack_jobs(paths, development=True):
     roots, placed, jobs = {}, set(), {}
     for path in files:
         if path.name.endswith(SCENE):
-            scene = load_scene(path)
+            scene = naming(load_scene, path)
             placed.update(item.settings.path for item in scene.renderers)
             roots[path] = scene_entries(path, scene)
             jobs.update((item.asset_path.resolve(), (item, scene, path)) for item in scene.renderers)
             placed.update(source.resolve() for source in roots[path].values() if source.name.endswith(CLIP))
     for path in files:
         if path.name.endswith(IMPORT) and path.resolve() not in placed:
-            settings = load_import_settings(path)
+            settings = naming(load_import_settings, path)
             imports = albedo_jobs(settings)
             roots[path] = {item.asset_name: item.asset_path for item in imports}
             jobs.update((item.asset_path.resolve(), (item, None, path)) for item in imports)
@@ -243,12 +275,26 @@ def pack_jobs(paths, development=True):
     return packs, jobs
 
 
+def checkout_of(path):
+    """The autana checkout holding `path`: the nearest folder above it with launcher/bakes.lock; None for none."""
+    lock = bake.LOCK.relative_to(REPO)
+    return next((folder for folder in pathlib.Path(path).resolve().parents if (folder / lock).is_file()), None)
+
+
+def locked_jobs(jobs):
+    """The `jobs` (pack_jobs()'s) whose bakes come from this repository's lock: those of a source in a
+    checkout, this one or another. Bake keys read sources by content, never by path, so a source another checkout
+    holds unchanged keys as this one's does."""
+    return {path: job for path, job in jobs.items() if checkout_of(path) is not None}
+
+
 def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
                max_influences=skin_asset.DEFAULT_INFLUENCES, development=True, host_provenance=False):
     """{pack name: its bytes}. Every mesh and sound come from the bake cache by its locked key (bake/bake.py),
     `cache` or the user cache, downloading what it lacks unless `offline`; each --replace NAME=FILE takes
-    mesh NAME from FILE instead and is never fetched. The lock is this repository's: a mesh of a scene
-    or import outside it (a test's or a scratch scene) is the file beside it. With `unlocked` a list, a
+    mesh NAME from FILE instead and is never fetched. The lock is this repository's, for its own scenes
+    and those of another checkout (locked_jobs); a mesh of a scene or import outside any (a test's or a
+    scratch scene) is the file beside it. With `unlocked` a list, a
     pack whose bakes only lack their lock rows (bake.BakeUnlocked) is left out and its name appended.
     The uncached skin step adds rig entries with `max_influences` weights per vertex.
     `development=False` omits development-only folder packs. `host_provenance` records the
@@ -259,9 +305,9 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
         mesh, _, file = item.partition("=")
         holder = next((entries for entries in packs.values() if mesh in entries), None)
         if holder is None or not holder[mesh].name.endswith((mesh_bundle.SUFFIX,)):
-            raise SettingsError(f"--replace {mesh}: no such mesh")
+            raise ArgumentError(f"--replace {mesh}: no such mesh")
         replaced[mesh] = pathlib.Path(file)
-    locked = {path: job for path, job in jobs.items() if path.is_relative_to(REPO)}
+    locked = locked_jobs(jobs)
     owner = {source.resolve(): name for name, entries in packs.items() for source in entries.values()}
     wanted = {}
     for found in bake.bakes_in(packs, locked):
@@ -300,7 +346,7 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
         entries.update((mesh, file) for mesh, file in replaced.items() if mesh in entries)
     missing = [str(source) for sources in packs.values() for source in sources.values() if not source.is_file()]
     if missing:
-        raise SettingsError("no baked mesh at " + ", ".join(missing) + "; run mesh_import.py first")
+        raise bake.BakeMissing("no baked mesh at " + ", ".join(missing) + "; run mesh_import.py first")
     result = {}
     for name, sources in sorted(packs.items()):
         texture_packs = {found.start.tree.resolve(): fetched[found.tree.resolve()].read_bytes()
@@ -544,6 +590,8 @@ def main(argv=None):
     parser.add_argument("--pack-of", metavar="ID", help="print the pack that holds entry ID and write nothing")
     parser.add_argument("--formats", action="store_true",
                         help="print every versioned entry format written and its version, as JSON, and write nothing")
+    parser.add_argument("--export", metavar="ARCHIVE",
+                        help="write the tools as one archive that runs unpacked, with no git, and build nothing")
     parser.add_argument("--bake-cache", metavar="DIR", help="the bake cache; the user cache when omitted")
     parser.add_argument("--offline", action="store_true", help="never download a bake the cache lacks")
     parser.add_argument("--max-influences", type=int, choices=skin_asset.INFLUENCES, default=skin_asset.DEFAULT_INFLUENCES,
@@ -556,6 +604,15 @@ def main(argv=None):
     try:
         if args.formats:
             print(json.dumps(written_formats(), indent=1))
+            return 0
+        if args.export:
+            from r3d import tool_export
+
+            try:
+                files, size, packed = tool_export.export(args.export)
+            except tool_export.ExportError as error:
+                parser.error(str(error))
+            print(f"wrote {args.export}: {files} files, {size} bytes, {packed} packed")
             return 0
         if args.pack_of:
             holder = [name for name, entries in pack_files(paths).items() if args.pack_of in entries]
@@ -575,14 +632,12 @@ def main(argv=None):
             pathlib.Path(args.skip_unlocked).write_text("".join(f"{name}\n" for name in unlocked), newline="\n")
         for name in write_packs(pathlib.Path(args.out), packs, pathlib.Path(args.image) if args.image else None):
             print(f"wrote {name}{PACK_SUFFIX} ({len(packs[name])} bytes): " + ", ".join(sorted(parse_pack(packs[name]))))
-    except (SettingsError, PackError, tracks_asset.TracksError, scene_asset.SceneError,
-            image_asset.ImageError, icons_asset.IconsError, sound_asset.SoundError) as error:
+    except ArgumentError as error:
         parser.error(str(error))
-    except Exception as error:
-        from bake import bake
-
-        if not isinstance(error, bake.BakeMissing):
-            raise
+    except REFUSED as error:
+        print(f"build_pack.py: {error}", file=sys.stderr)
+        return REFUSED_STATUS
+    except bake.BakeMissing as error:
         print(f"build_pack.py: {error}", file=sys.stderr)
         return 2
     return 0

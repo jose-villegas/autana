@@ -480,7 +480,7 @@ Each `[[objects.meshes]]` rule carves out matching source objects:
 Overlapping rules are rejected. A carved bake also carves rigid repeats whose copies touch nothing.
 
 The scene fit trains the rest and the unmasked copies' colours. Coarse copy rows take colours from the nearest
-finest rows on each stored side.
+finest rows on each stored side. The [colours stage](Appearance-Fit.md#the-colours-stage) then solves both again.
 
 Training and held-out views draw fixed copies with alpha-tested cut pages where the reference retains the replaced source.
 

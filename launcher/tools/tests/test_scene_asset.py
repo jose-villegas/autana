@@ -1210,7 +1210,7 @@ class ScenePackTests(SceneFiles):
         packs = build_pack.pack_bytes([self.root], [f"a={self.root / 'scratch.bundle'}"])
         self.assertEqual(parse_pack(packs["hall"])["a"], (LIT_MESH, to_engine(LIT_MESH, mesh_entry((9, 3, -7)))))
         for entry in ("hall", "fly"):
-            with self.subTest(entry=entry), self.assertRaisesRegex(SettingsError, "no such mesh"):
+            with self.subTest(entry=entry), self.assertRaisesRegex(build_pack.ArgumentError, "no such mesh"):
                 build_pack.pack_bytes([self.root], [f"{entry}={self.root / 'scratch.bundle'}"])
 
     def test_a_scene_and_its_clip_cannot_share_an_id_and_the_refusal_names_both_files(self):

@@ -5,7 +5,7 @@
 never [generated](Frame-Generation.md).
 
 Look for the silhouette against the sky and the upper arch in Sponza,
-then the brick detail and small-triangle shading on the textured wall.
+then the brick rows that shift on the textured wall.
 
 ![Live and settled views of Sponza and the textured wall](../../images/render/settle.png)
 

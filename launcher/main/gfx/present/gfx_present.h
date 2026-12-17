@@ -59,6 +59,8 @@ bool gfx_draw_begin(gfx_surface_t* out);
 
 /* The caller intersects the box with the screen before setting it. */
 void gfx_set_clip(recti_t clip);
+/* The clip draws are bounded by now. */
+recti_t gfx_clip(void);
 
 /* gfx_mark_dirty() for a draw call already inside gfx_draw_begin(), which ran
  * the present guard: one guard per primitive, not two. Rows claim whole

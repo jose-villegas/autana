@@ -97,6 +97,24 @@ test_box3_asymmetric_scale_and_extreme_bounds(void) {
     }
 }
 
+/* Along an axis, along a diagonal, from a face and from outside; a shrunk box
+ * moves every face in, and shrunk past its middle it is empty. */
+static void
+test_box3_ray_exit_and_grow(void) {
+    const box3f_t b = box3f_from_box3s(BOX_TICKS, BOX_SCALE);
+    const vec3f_t diagonal = {1.0F, 2.0F, 0.0F};
+    TEST_ASSERT_FLOAT_WITHIN(BOX_TOLERANCE, 1.0F, box3f_ray_exit(b, vec3f_zero(), vec3f_unit_y()));
+    TEST_ASSERT_FLOAT_WITHIN(BOX_TOLERANCE, 0.5F, box3f_ray_exit(b, vec3f_zero(), diagonal));
+    TEST_ASSERT_FLOAT_WITHIN(BOX_TOLERANCE, 2.0F, box3f_ray_exit(b, b.hi, vec3f_scale(vec3f_unit_x(), -1.0F)));
+    TEST_ASSERT_EQUAL_FLOAT(mathf_zero(), box3f_ray_exit(b, b.hi, vec3f_unit_x()));
+    TEST_ASSERT_EQUAL_FLOAT(mathf_zero(), box3f_ray_exit(b, BOX_END, vec3f_unit_y()));
+    TEST_ASSERT_EQUAL_FLOAT(mathf_zero(), box3f_ray_exit(box3f_empty(), vec3f_zero(), vec3f_unit_y()));
+    const box3f_t shrunk = box3f_grow(b, -0.25F);
+    TEST_ASSERT_FLOAT_WITHIN(BOX_TOLERANCE, 0.75F, box3f_ray_exit(shrunk, vec3f_zero(), vec3f_unit_y()));
+    TEST_ASSERT_TRUE(box3f_contains(box3f_grow(b, 0.25F), b));
+    TEST_ASSERT_TRUE(box3f_is_empty(box3f_grow(b, -2.0F)));
+}
+
 static void
 test_box3_segment_slabs(void) {
     const box3f_t b = box3f_from_box3s(BOX_TICKS, BOX_SCALE);
@@ -415,6 +433,7 @@ suite_box3(void) {
     RUN_TEST(test_box3_closed_queries_and_empty_identity);
     RUN_TEST(test_box3_asymmetric_scale_and_extreme_bounds);
     RUN_TEST(test_box3_segment_slabs);
+    RUN_TEST(test_box3_ray_exit_and_grow);
     RUN_TEST(test_box3_planes_preserve_only_crossing_bits);
     RUN_TEST(test_box3_plane_distance_axis_aligned_is_exact);
     RUN_TEST(test_box3_plane_distance_oblique_matches_the_corners);

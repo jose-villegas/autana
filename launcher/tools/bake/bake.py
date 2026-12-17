@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cached bakes: the content a pack needs, named by a digest of what makes them.
 
-    python launcher/tools/bake/bake.py list [PATH ...] [--missing] [--kind mesh|reference|fit|levels|texture|sound]
+    python launcher/tools/bake/bake.py list [PATH ...] [--missing] [--kind mesh|reference|fit|levels|texture|colours|sound]
     python launcher/tools/bake/bake.py bake [PATH ...] [--kind KIND ...] [--only OUTPUT ...] [--again] [--out DIR]
                                             [--from-run N ...]
     python launcher/tools/bake/bake.py lock [PATH ...] [--from-run N ... [--partial] | --seed] [--cache DIR]
@@ -23,13 +23,13 @@ bake made on one, and a rerun adopts only what an earlier attempt made on a matc
 
 A fitted renderer has a CPU start (`<entry>.start.bundle`), a GPU reference set
 (`<entry>.reference.tar.xz`, reference_set.pack_references), a GPU fit without rest levels
-(`<entry>.fit.bundle`) and CPU levels (`<entry>.bundle`). Each later key names its inputs' locked
-bytes; only the final bundle enters a pack. The reference set is keyed on what it reads
+(`<entry>.fit.bundle`), CPU levels (`<entry>.levels.bundle`) and CPU colours (`<entry>.bundle`). Each later key
+names its inputs' locked bytes; only the final bundle enters a pack. The reference set is keyed on what it reads
 (reference_set.ReferenceInputs), not on the start, so fits that share those inputs share it. A fit reads
 only locked bytes, so it makes the same bytes on any GPU in the pinned environment.
 A renderer with `textures` adds a CPU texture bake (`<entry>.texture.pack`, r3d/texture/) whose key
-names its packed mesh's locked bytes, or those `bake` made of it in the same command; its entries join that
-mesh's pack.
+names its mesh's locked bytes (a fitted renderer's levels), or those `bake` made of it in the same command; its
+entries join that mesh's pack. A fitted renderer's colours are solved with its texture drawn, so their key names both.
 
 `list` prints every bake with its key, or with `--missing` those a run must make: LOCK has no row for it, or a
 seeded one. `bake` makes each of them into the cache (produce.py), and with `--out` also copies each one there as it is made, the folder a CI
@@ -101,6 +101,8 @@ from r3d.import_settings import (  # noqa: E402
 )
 
 LOCK = REPO / "launcher" / "bakes.lock"
+# The git index an unpacked build_pack.py --export carries (r3d/tool_export.py).
+INDEX = REPO / "launcher" / "tools" / "git-index.txt"
 RELEASE_TAG = "bakes"
 RELEASE_URL = f"https://github.com/jose-villegas/autana/releases/download/{RELEASE_TAG}/"
 API_URL = "https://api.github.com/repos/jose-villegas/autana"
@@ -108,6 +110,7 @@ API_URL = "https://api.github.com/repos/jose-villegas/autana"
 START_MARKER = ".start"
 START_SUFFIX = START_MARKER + BUNDLE_SUFFIX
 FIT_MARKER = ".fit"
+LEVELS_MARKER = ".levels"
 # A fit's reference set, packed (reference_set.pack_references).
 REFERENCE_MARKER = ".reference"
 REFERENCE_SUFFIX = ".tar.xz"
@@ -142,6 +145,7 @@ STAGES = {
                        "r3d/reference_render.py:write_pose"),
     "fit": ("r3d/fit/stage.py:fit", "r3d/reference_set.py:unpack_references"),
     "levels": ("r3d/lod/levels_stage.py:levels",),
+    "colours": ("r3d/colours/colours_stage.py:colours", "r3d/reference_set.py:unpack_references"),
     "blend": ("gltf/blend_skin_to_glb.py",),
     "sound": ("audio/sound_import.py",),
     "texture": ("r3d/texture/texture_stage.py:texture",),
@@ -150,12 +154,12 @@ STAGES = {
 BLEND_EXPORT = "gltf/blend_skin_to_glb.py"
 GLB_SUFFIX = ".glb"
 # The order kinds are made in: a mesh reads the export of its .blend, a fit its start and reference set.
-KINDS = ("blend", "mesh", "reference", "fit", "levels", "texture", "sound", "sh_probes")
-# The kinds whose key names the locked bytes of a packed bake before them, so a run makes them after it.
-FOLLOWING_KINDS = ("levels", "texture")
+KINDS = ("blend", "mesh", "reference", "fit", "levels", "texture", "colours", "sound", "sh_probes")
+# The kinds whose key names the locked bytes of a bake before them, so a run makes them after it.
+FOLLOWING_KINDS = ("levels", "texture", "colours")
 # A textured renderer's texture bake: its materials' LTEX entries and its mesh's LUVS (r3d/texture/), as a pack.
 TEXTURE_SUFFIX = ".texture.pack"
-WAITS = {"levels": "waits for its fit", "texture": "waits for its mesh"}
+WAITS = {"levels": "waits for its fit", "texture": "waits for its mesh", "colours": "waits for its levels and texture"}
 # What a fit whose key waits for its inputs asks for, when the same run would make it.
 BAKE_INPUTS_FIRST = "bake its start and reference set first: bake.py bake --kind mesh, then --kind reference"
 SOUND_SUFFIX = ".sond"
@@ -202,9 +206,10 @@ class Bake:
     job: object = dataclasses.field(default=None, compare=False, repr=False)
     scene: object = dataclasses.field(default=None, compare=False, repr=False)
     stages: dict = dataclasses.field(default=None, compare=False, repr=False)
-    packed: bool = dataclasses.field(default=True, compare=False)  # a pack holds it: not an export or a fit's start
+    packed: bool = dataclasses.field(default=True, compare=False)  # a pack holds it: not an export, a fit's start or its levels
     start: object = dataclasses.field(default=None, compare=False, repr=False)  # a fit's start Bake
     reference: object = dataclasses.field(default=None, compare=False, repr=False)  # a fit's reference set Bake
+    texture: object = dataclasses.field(default=None, compare=False, repr=False)  # the texture Bake colours draw with
 
 
 def default_cache():
@@ -219,8 +224,21 @@ def digest(value):
 
 
 def git_lines(*args):
-    return subprocess.run(["git", "-C", str(REPO), *args], check=True, capture_output=True,
-                          text=True, stdin=subprocess.DEVNULL).stdout.splitlines()
+    """git's lines for `args`; in a tree unpacked from build_pack.py --export, which is no checkout,
+    the same lines read from the index it carries (INDEX): `ls-files -s`, `ls-files *.py` and
+    `ls-files -- FOLDER`, the three this tool asks."""
+    if (REPO / ".git").exists() or not INDEX.is_file():
+        return subprocess.run(["git", "-C", str(REPO), *args], check=True, capture_output=True,
+                              text=True, stdin=subprocess.DEVNULL).stdout.splitlines()
+    rows = INDEX.read_text(encoding="utf-8").splitlines()
+    paths = [row.partition("\t")[2] for row in rows]
+    if args == ("ls-files", "-s"):
+        return rows
+    if args == ("ls-files", "*.py"):
+        return [path for path in paths if path.endswith(".py")]
+    if args[:2] == ("ls-files", "--") and len(args) == 3:
+        return [path for path in paths if path.startswith(args[2].rstrip("/") + "/")]
+    raise SettingsError(f"git {' '.join(args)}: {relative(INDEX)} answers only the index's listings")
 
 
 @functools.cache
@@ -806,6 +824,23 @@ def texture_bake(mesh, entry, textures, starts, tools):
                 start=mesh)
 
 
+def colours_bake(levels, reference, texture, output, starts, tools):
+    """The colours bake of the levels bake `levels`, the bundle a pack holds: its key names the locked bytes of the
+    levels, of the reference set and of the texture bake (None for a renderer without textures)."""
+    inputs = {"levels": levels, "reference": reference, **({"texture": texture} if texture is not None else {})}
+    stages = {name: item.key for name, item in inputs.items()}
+    stages |= {f"{name}_sha256": None if item.key is None else starts.get(item.key) for name, item in inputs.items()}
+    known = [stages[f"{name}_sha256"] for name in inputs]
+    key = None if None in known else digest(["colours", known, tools["colours"]])
+    return dataclasses.replace(levels, output=output, kind="colours", key=key, stages={**stages, "colours": key},
+                               packed=True, start=levels, reference=reference, texture=texture)
+
+
+def drawn_kind(job):
+    """The kind of the bake whose bundle a pack draws for the renderer of `job`."""
+    return "colours" if job.renderer.fit else "mesh"
+
+
 def bakes_in(packs, jobs, starts=None):
     """The bakes of build_pack.pack_jobs()'s packs. A fit's start is a mesh bake of its own and its reference set
     a reference bake, which no pack holds; the fit's key reads their bytes from `starts` ({key: sha256}, the
@@ -873,11 +908,18 @@ def bakes_in(packs, jobs, starts=None):
                 found.append(fitted)
                 start = fitted
                 kind = "levels"
-            found.append(Bake(output=f"{entry}{suffix}", source=asker, holder=holder, kind=kind, key=keys[kind],
-                              suffix=suffix, tree=source, job=job, scene=scene, stages=keys, start=start))
+            fitted = kind == "levels"
+            # A fitted renderer's levels keep the path of the mesh the pack draws: a texture joins its mesh by it.
+            mesh = Bake(output=f"{entry}{LEVELS_MARKER if fitted else ''}{suffix}", source=asker, holder=holder, kind=kind,
+                        key=keys[kind], suffix=suffix, tree=source, job=job, scene=scene, stages=keys, start=start,
+                        packed=not fitted)
+            found.append(mesh)
             textures = renderer_textures(asker, holder) if job.object is not None else None
-            if textures is not None:
-                found.append(texture_bake(found[-1], entry, textures, starts, tools))
+            texture = None if textures is None else texture_bake(mesh, entry, textures, starts, tools)
+            if texture is not None:
+                found.append(texture)
+            if fitted:
+                found.append(colours_bake(mesh, reference, texture, f"{entry}{suffix}", starts, tools))
     return list(exports.values()) + list(fit_starts.values()) + list(references.values()) + list(probes.values()) + found
 
 
@@ -959,9 +1001,10 @@ def describe(bake, why, again):
 def unlocked(bake):
     """Why LOCK has no row for `bake`."""
     if bake.key is None:
-        names = {"levels": ("fit",), "texture": ("start",)}.get(bake.kind, ("start", "reference"))
+        names = {"levels": ("fit",), "texture": ("start",), "colours": ("levels", "reference", "texture")}.get(
+            bake.kind, ("start", "reference"))
         waiting = " and ".join(f"{name} {bake.stages[name]}" for name in names
-                               if bake.stages.get(f"{name}_sha256") is None)
+                               if name in bake.stages and bake.stages.get(f"{name}_sha256") is None)
         verb = "is" if " and " not in waiting else "are"
         return f"its {waiting} {verb} not locked, so its key, which names those bytes, is not known yet"
     return f"{relative(LOCK)} has no row for this key: its recipe, a source or its tool changed"
@@ -982,6 +1025,8 @@ def bake_again(bake):
         return "lock its fit first: bake.py lock --from-run N with the Bakes GPU run that made it"
     if bake.key is None and bake.kind == "texture":
         return "lock its mesh first: bake.py lock --from-run N with the run that made it"
+    if bake.key is None and bake.kind == "colours":
+        return "lock its levels and texture first: bake.py lock --from-run N with the run that made them"
     if bake.key is None:
         return ("lock its start and reference set first: bake.py lock --from-run N with the Bakes run that made "
                 "them, then run the Bakes GPU workflow on this branch")
@@ -1090,8 +1135,8 @@ def seed(found, cache, lock=None, made=None):
     previous = {row["output"]: row for key, row in lock.items() if key not in needed}
     rows, missing = [], []
     for bake in found:
-        if bake.key is None and bake.kind == "levels":
-            # Its key names its fit's bytes: the CPU run makes the levels once this seed locks the fit.
+        if bake.key is None and bake.kind in FOLLOWING_KINDS:
+            # Its key names the bytes of a bake before it: the CPU run makes it once this seed locks that one.
             print(f"skipped {bake.output}: {unlocked(bake)}")
             continue
         if bake.key is None:
@@ -1294,7 +1339,8 @@ def lock_rows(found, lock, made=None, missing=None):
             why = unlocked(bake) if bake.key is None else "no CI run has made this key"
             missing.append(describe(bake, why, bake_again(bake)))
             continue
-        rows.append({name: row[name] for name in ROW_FIELDS if name in row})
+        # The output is this tree's: a key names no file, so a renamed output keeps its row.
+        rows.append({**{name: row[name] for name in ROW_FIELDS if name in row}, "output": bake.output})
     if missing and not collect:
         raise BakeMissing("cannot lock:\n" + "\n".join(missing))
     return rows

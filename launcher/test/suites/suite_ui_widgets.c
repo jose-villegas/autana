@@ -4,6 +4,8 @@
  * ui_begin() and microui.
  */
 
+#include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -32,6 +34,7 @@
 #include "gfx/present/gfx_test.h"
 #include "image/pixel/rgb565.h"
 #include "input/input.h"
+#include "math/scalar/mathi.h"
 #include "ui/controls/ui_widgets.h"
 #include "ui/input/ui_bridge.h"
 #include "ui/layout/ui_transform.h"
@@ -1202,6 +1205,199 @@ test_fresh_places_sharing_a_row_replay_as_a_whole_repaint(void) {
     assert_replay_matches_a_whole_repaint_given(REPLAY_OVERLAP, 0, STEP_FRESH_OVERLAPPING, true);
 }
 
+/* A UI that changes every frame over the stripe backdrop: a translucent
+ * button stepping right, its label the step, its whole screen gone every
+ * few steps, over the stripe said fresh or not. */
+#define MOVING_STEP_PX    17
+#define MOVING_GONE_EVERY 3
+static const recti_t MOVING_BUTTON = {20, 40, 120, 40};
+
+static void
+moving_button_frame(int step) {
+    const input_t idle = {0};
+    const ui_skin_t faces = {.normal = &face_skin->normal, .pressed = &face_skin->pressed};
+    char label[8];
+    (void)snprintf(label, sizeof label, "%d", step);
+    ui_begin(&idle);
+    if (step % MOVING_GONE_EVERY == MOVING_GONE_EVERY - 1) {
+        (void)ui_end_over(paint_stripe_backdrop, stripe_fresh_given());
+        return;
+    }
+    ui_screen();
+    ui_skin(&faces);
+    (void)ui_button(
+        (recti_t){MOVING_BUTTON.x + (step * MOVING_STEP_PX), MOVING_BUTTON.y, MOVING_BUTTON.w, MOVING_BUTTON.h}, label);
+    (void)ui_end_over(paint_stripe_backdrop, stripe_fresh_given());
+}
+
+/* A changed UI goes back over its old ink and its new, and where the
+ * backdrop drew: it leaves what a whole repaint leaves, and sends nothing
+ * the button and the stripe never reached. */
+static void
+assert_a_changed_ui_repaints_only_its_ink(bool says_fresh) {
+    stripe_says_fresh = says_fresh;
+    face_fixture();
+    stripe_phase = 0;
+    gfx_color_t* changed = face_frame;
+    moving_button_frame(0);
+    gfx_present();
+    for (int step = 1; step < STRIPE_FRAMES; step++) {
+        step_backdrop(STEP_STRIPE);
+        moving_button_frame(step);
+        const recti_t stripe = stripe_rect();
+        TEST_ASSERT_FALSE_MESSAGE(gfx_region_dirty(0, recti_bottom(stripe) + GFX_DIRTY_STRIP_HEIGHT, GFX_WIDTH,
+                                                   GFX_HEIGHT - recti_bottom(stripe) - GFX_DIRTY_STRIP_HEIGHT),
+                                  "a changed UI marks only what its ink and the backdrop reached");
+        memcpy(changed, gfx_framebuffer(), GFX_FRAMEBUFFER_BYTES);
+        ui_invalidate();
+        moving_button_frame(step);
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(gfx_framebuffer(), changed, GFX_FRAMEBUFFER_BYTES,
+                                         "a changed UI leaves what a whole repaint leaves");
+        gfx_present();
+    }
+    face_fixture_end();
+}
+
+static void
+test_a_changed_ui_repaints_only_its_ink(void) {
+    assert_a_changed_ui_repaints_only_its_ink(false);
+    assert_a_changed_ui_repaints_only_its_ink(true);
+}
+
+/* A list of rows over UI_BACKGROUND in the framebuffer, the first row's
+ * check flipping: what a settings screen does when one value changes. A
+ * popup may lie over the flipping row. */
+#define LIST_ROWS        8
+#define LIST_DIFF_FRAMES 3
+static const mu_Rect LIST_POPUP = {8, 8, 160, 60};
+
+static recti_t list_flipped_row;
+
+static void
+list_frame(bool first_on, bool popup) {
+    const input_t idle = {0};
+    ui_begin(&idle);
+    ui_screen();
+    for (int i = 0; i < LIST_ROWS; i++) {
+        const recti_t row = ui_next();
+        bool on = i == 0 ? first_on : true;
+        (void)ui_toggle(row, "Row", &on);
+        if (i == 0) {
+            list_flipped_row = row;
+        }
+    }
+    if (popup && mu_begin_window_ex(ui_context(), "Popup", LIST_POPUP, MU_OPT_NOTITLE | MU_OPT_NORESIZE)) {
+        mu_draw_rect(ui_context(), mu_rect(LIST_POPUP.x + 4, LIST_POPUP.y + 4, 40, 20), ui_rgb(MENU_INK));
+        mu_end_window(ui_context());
+    }
+    (void)ui_end(UI_BACKGROUND);
+}
+
+/* The list's frame `step`: the row flips every frame, and the popup is
+ * shown as `popup_from` says from that step on (-1: never). */
+static void
+list_step(int step, int popup_from, int popup_until) {
+    list_frame(step % 2 == 0, popup_from >= 0 && step >= popup_from && step < popup_until);
+}
+
+/* Some frames of the list diffed back to back, then each compared with a
+ * whole repaint of the same frame; nothing marked a strip below the row or
+ * the popup. */
+static void
+assert_list_frames_repaint_only_what_changed(int popup_from, int popup_until) {
+    face_fixture();
+    gfx_color_t* changed = face_frame;
+    list_step(0, popup_from, popup_until);
+    gfx_present();
+    for (int step = 1; step <= LIST_ROWS; step++) {
+        for (int k = 0; k < LIST_DIFF_FRAMES; k++) {
+            list_step(step + k, popup_from, popup_until);
+        }
+        const int top = mathi_max(recti_bottom(list_flipped_row), LIST_POPUP.y + LIST_POPUP.h);
+        const int below = top + GFX_DIRTY_STRIP_HEIGHT;
+        TEST_ASSERT_FALSE_MESSAGE(gfx_region_dirty(0, below, GFX_WIDTH, GFX_HEIGHT - below),
+                                  "a changed row marks only its own place");
+        memcpy(changed, gfx_framebuffer(), GFX_FRAMEBUFFER_BYTES);
+        ui_invalidate();
+        list_step(step + LIST_DIFF_FRAMES - 1, popup_from, popup_until);
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(gfx_framebuffer(), changed, GFX_FRAMEBUFFER_BYTES,
+                                         "a changed row leaves what a whole repaint leaves");
+        gfx_present();
+    }
+    face_fixture_end();
+}
+
+/* One changed row of a window over a background goes again over its own
+ * place only, with a popup over it, opening or closing. */
+static void
+test_a_changed_row_repaints_only_its_own_place(void) {
+    assert_list_frames_repaint_only_what_changed(-1, -1);
+    assert_list_frames_repaint_only_what_changed(0, INT_MAX);
+    assert_list_frames_repaint_only_what_changed(LIST_DIFF_FRAMES, LIST_DIFF_FRAMES * 3);
+}
+
+/* A held list under up to two overlapping windows, either one in front. */
+typedef enum { WINDOWS_NONE, WINDOWS_ONE, WINDOWS_TWO, WINDOWS_TWO_SWAPPED } list_windows_t;
+
+static void
+list_window(const char* name, mu_Rect r, uint32_t rgb) {
+    if (mu_begin_window_ex(ui_context(), name, r, MU_OPT_NOTITLE | MU_OPT_NORESIZE)) {
+        mu_draw_rect(ui_context(), mu_rect(r.x + 4, r.y + 4, r.w - 8, r.h - 8), ui_rgb(rgb));
+        mu_end_window(ui_context());
+    }
+}
+
+static void
+held_list_frame(list_windows_t windows) {
+    const input_t idle = {0};
+    ui_begin(&idle);
+    ui_screen();
+    for (int i = 0; i < LIST_ROWS; i++) {
+        bool on = true;
+        (void)ui_toggle(ui_next(), "Row", &on);
+    }
+    if (windows != WINDOWS_NONE) {
+        list_window("Popup", LIST_POPUP, MENU_INK);
+    }
+    if (windows >= WINDOWS_TWO) {
+        list_window("Second", mu_rect(LIST_POPUP.x + 40, LIST_POPUP.y + 20, LIST_POPUP.w, LIST_POPUP.h), 0x00FF00);
+        mu_bring_to_front(ui_context(),
+                          mu_get_container(ui_context(), windows == WINDOWS_TWO_SWAPPED ? "Popup" : "Second"));
+    }
+    (void)ui_end(UI_BACKGROUND);
+}
+
+/* Frames whose rows never change, the last left by diffs alone, must match a
+ * whole repaint of it. */
+static void
+assert_held_list_ends_whole(const list_windows_t* frames, int count) {
+    face_fixture();
+    held_list_frame(frames[0]);
+    gfx_present();
+    for (int i = 1; i < count; i++) {
+        held_list_frame(frames[i]);
+        gfx_present();
+    }
+    memcpy(face_frame, gfx_framebuffer(), GFX_FRAMEBUFFER_BYTES);
+    ui_invalidate();
+    held_list_frame(frames[count - 1]);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(gfx_framebuffer(), face_frame, GFX_FRAMEBUFFER_BYTES,
+                                     "windows over a held list leave what a whole repaint leaves");
+    face_fixture_end();
+}
+
+static void
+test_a_window_reopened_unchanged_comes_back(void) {
+    static const list_windows_t frames[] = {WINDOWS_ONE, WINDOWS_ONE, WINDOWS_NONE, WINDOWS_NONE, WINDOWS_ONE};
+    assert_held_list_ends_whole(frames, (int)(sizeof frames / sizeof frames[0]));
+}
+
+static void
+test_windows_that_swap_order_repaint_where_they_overlap(void) {
+    static const list_windows_t frames[] = {WINDOWS_TWO, WINDOWS_TWO, WINDOWS_TWO_SWAPPED, WINDOWS_TWO_SWAPPED};
+    assert_held_list_ends_whole(frames, (int)(sizeof frames / sizeof frames[0]));
+}
+
 /* Places that touch along an edge share no pixel and stay; one more than
  * the list holds, or one sharing a pixel, overflows it; an empty one is no
  * place. */
@@ -1326,6 +1522,98 @@ test_changed_ui_over_a_held_expanded_picture_dirties_its_band(void) {
     TEST_ASSERT_TRUE(gfx_region_dirty(0, 0, GFX_WIDTH, GFX_HEIGHT));
     gfx_present();
     gfx_reset_for_test();
+}
+
+/* An expanded frame over an unchanged picture whose UI draws `rects`, after
+ * a clip to `clip` when there is one. */
+static void
+expanded_rects_frame(const mu_Rect* clip, const mu_Rect* rects, int count) {
+    gfx_expand_frame(false, NULL, 0);
+    const input_t idle = {0};
+    ui_begin(&idle);
+    if (ui_begin_screen(ui_context(), "Rects", MU_OPT_NOTITLE | MU_OPT_NOFRAME)) {
+        if (clip != NULL) {
+            mu_set_clip(ui_context(), *clip);
+        }
+        for (int i = 0; i < count; i++) {
+            mu_draw_rect(ui_context(), rects[i], ui_rgb(MENU_INK));
+        }
+        mu_end_window(ui_context());
+    }
+    TEST_ASSERT_TRUE(ui_end(UI_NO_BACKGROUND));
+}
+
+/* The dirt now is exactly the leaves of `r`. */
+static void
+assert_dirt_is(mu_Rect r) {
+    gfx_dirty_leaves_t every;
+    memset(every.rows, UINT8_MAX, sizeof every.rows);
+    gfx_dirty_leaves_t expected = {0};
+    gfx_dirty_leaves_add(&expected, &every, (recti_t){r.x, r.y, r.w, r.h});
+    gfx_dirty_leaves_t got;
+    gfx_dirty_leaves(&got);
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(expected.rows, got.rows, GFX_DIRTY_LEAF_ROWS);
+}
+
+/* Frames without the change, with it, and without it again: the dirt is
+ * exactly `dirt` both times it changes. */
+static void
+assert_change_dirties(void (*frame)(bool changed), mu_Rect dirt) {
+    TEST_ASSERT_TRUE(gfx_init());
+    fixture();
+    TEST_ASSERT_NOT_NULL(gfx_half_picture());
+    frame(false);
+    gfx_present();
+    frame(true);
+    assert_dirt_is(dirt);
+    gfx_present();
+    frame(false);
+    assert_dirt_is(dirt);
+    gfx_present();
+    gfx_reset_for_test();
+}
+
+/* Three rects in three leaf columns apart, the middle one optional. */
+static const mu_Rect STREAM_FIRST = {10, 200, 20, 20};
+static const mu_Rect STREAM_MIDDLE = {150, 200, 20, 20};
+static const mu_Rect STREAM_LAST = {300, 200, 20, 20};
+
+static void
+stream_frame(bool middle) {
+    const mu_Rect all[] = {STREAM_FIRST, STREAM_MIDDLE, STREAM_LAST};
+    const mu_Rect ends[] = {STREAM_FIRST, STREAM_LAST};
+    if (middle) {
+        expanded_rects_frame(NULL, all, (int)(sizeof all / sizeof all[0]));
+    } else {
+        expanded_rects_frame(NULL, ends, (int)(sizeof ends / sizeof ends[0]));
+    }
+}
+
+/* An element that appears or goes mid-stream dirties its own leaves only,
+ * not the unchanged one after it. */
+static void
+test_an_element_appearing_mid_stream_dirties_only_itself(void) {
+    assert_change_dirties(stream_frame, STREAM_MIDDLE);
+}
+
+/* Two rects over two leaf columns, one leaf row pair each, and a clip over
+ * the first one's first column; the second lies outside it. */
+static const mu_Rect CLIPPED_RECT = {276, 200, 40, 20};
+static const mu_Rect CLIPPED_RECT_BELOW = {276, 224, 40, 20};
+static const mu_Rect CLIPPED_BOTH = {276, 200, 40, 44};
+static const mu_Rect CLIPPED_CLIP = {276, 200, 20, 20};
+
+static void
+clip_frame(bool clipped) {
+    const mu_Rect rects[] = {CLIPPED_RECT, CLIPPED_RECT_BELOW};
+    expanded_rects_frame(clipped ? &CLIPPED_CLIP : NULL, rects, (int)(sizeof rects / sizeof rects[0]));
+}
+
+/* A clip that appears or goes before unchanged rects changes every one of
+ * them: both whole rects are dirty, not just the clip's own. */
+static void
+test_a_clip_appearing_before_unchanged_rects_dirties_them(void) {
+    assert_change_dirties(clip_frame, CLIPPED_BOTH);
 }
 
 static void
@@ -1951,10 +2239,16 @@ run_ui_widgets_suite(void) {
     RUN_TEST(test_dirt_beside_a_window_replays_its_face_as_a_whole_repaint);
     RUN_TEST(test_fresh_places_past_the_max_replay_as_a_whole_repaint);
     RUN_TEST(test_fresh_places_sharing_a_row_replay_as_a_whole_repaint);
+    RUN_TEST(test_a_changed_ui_repaints_only_its_ink);
+    RUN_TEST(test_a_changed_row_repaints_only_its_own_place);
+    RUN_TEST(test_a_window_reopened_unchanged_comes_back);
+    RUN_TEST(test_windows_that_swap_order_repaint_where_they_overlap);
     RUN_TEST(test_the_fresh_list_keeps_disjoint_places_only);
     RUN_TEST(test_closing_the_list_restores_the_pixels_under_it);
     RUN_TEST(test_ui_end_in_band_mode_is_replayed_over_each_band);
     RUN_TEST(test_changed_ui_over_a_held_expanded_picture_dirties_its_band);
+    RUN_TEST(test_an_element_appearing_mid_stream_dirties_only_itself);
+    RUN_TEST(test_a_clip_appearing_before_unchanged_rects_dirties_them);
     RUN_TEST(test_open_list_stays_on_top_during_held_and_idle_partial_frames);
     RUN_TEST(test_open_list_stays_on_top_during_held_and_idle_band_frames);
 #endif

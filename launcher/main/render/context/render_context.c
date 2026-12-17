@@ -138,6 +138,7 @@ render_context_drop_scratch(render_context_t* c) {
     c->scratch_bytes = 0;
     c->raster.scratch = NULL;
     render_partial_forget(&c->partial); /* the picture went with it */
+    c->composed_again = NULL;
     render_settle_release(&c->settle);
 }
 
@@ -175,6 +176,7 @@ forget_costs(render_context_t* c) {
 void
 render_context_forget(render_context_t* c) {
     render_partial_forget(&c->partial);
+    c->composed_again = NULL;
     raster_split_forget(&c->split);
     c->raster.pick_round = 0; /* the first frame picks every instance */
     c->kept = false;
@@ -309,7 +311,8 @@ render_context_debug_view_widest(void) {
 
 /* The scratch the raster needs as it stands, and in a build that can show a
  * debug view no less than with the widest view's pixels: showing a view, or
- * another after it, then needs no larger block. Keep the attachment
+ * another after it, then needs no larger block; one row more at its tail
+ * (RENDER_COMPOSE_AGAIN_ROW_BYTES). Keep the attachment
  * locals off the raster draw's stack chain. */
 static __attribute__((noinline)) size_t
 scratch_bytes_with_view(render_context_t* c) {
@@ -328,7 +331,7 @@ scratch_bytes_with_view(render_context_t* c) {
         needed = with_widest > needed ? with_widest : needed;
     }
 #endif
-    return needed;
+    return needed + RENDER_COMPOSE_AGAIN_ROW_BYTES;
 }
 
 /* Dynamic resolution needs the finest step's scratch so a step never
@@ -922,6 +925,7 @@ render_context_compose(render_context_t* c, uint16_t* destination, uint16_t* hal
     const bool expanded = half != NULL && size.width != r->destination_width;
     destination = expanded ? half : destination;
     uint8_t* seams = expanded ? half_seams : NULL;
+    c->composed_again = expanded || c->frame.generated ? NULL : destination;
     if (destination == NULL) {
         (void)render_partial_composed(&c->partial, NULL);
         return false;
@@ -963,6 +967,22 @@ render_context_compose(render_context_t* c, uint16_t* destination, uint16_t* hal
     }
     c->drawn_us = cost_us; /* after pricing: this frame was drawn as the last one decided */
     return expanded;
+}
+
+bool
+render_context_can_compose_again(const render_context_t* c, const uint16_t* destination) {
+    return destination != NULL && destination == c->composed_again;
+}
+
+bool
+render_context_compose_again(render_context_t* c, uint16_t* destination, recti_t area) {
+    if (!render_context_can_compose_again(c, destination)) {
+        return false;
+    }
+    assert(c->scratch_bytes >= RENDER_COMPOSE_AGAIN_ROW_BYTES);
+    uint16_t* beside = (uint16_t*)((uint8_t*)c->scratch + c->scratch_bytes - RENDER_COMPOSE_AGAIN_ROW_BYTES);
+    raster_upscale_again(&c->raster, destination, area, beside);
+    return true;
 }
 
 render_context_frame_t

@@ -10,7 +10,6 @@ main/input/motion/shake.c
 main/input/motion/imu_rest.c
 main/input/motion/imu_calib.c
 test/input_fake.c
-test/clock_fake.c
 main/apps/sand/sand.c
 main/apps/sand/sand_chunk_sched.c
 main/apps/sand/sand_impulse.c

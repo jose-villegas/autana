@@ -9,6 +9,7 @@
 #include "collections/sort.h"
 #include "core/job.h"
 #include "core/memory.h"
+#include "gfx/gfx.h"
 #include "profile/frame_cost.h"
 #include "profile/frame_laps.h"
 #include "render/batch/r3d_batch.h"
@@ -1888,6 +1889,27 @@ raster_destination_rect(const raster_t* raster, int width, int height, recti_t r
     return recti_from_edges(x0, y0, x1, y1);
 }
 
+/* Destination rows [top, bottom) of the upscale the maps already describe,
+ * split across both cores. */
+static void
+upscale_destination_rows(raster_t* raster, const gfx_target_t* picture, uint16_t* destination, uint8_t* seams, int top,
+                         int bottom, int16_t* share) {
+    const int mid = top + job_share_core1_count(share, bottom - top);
+    upscale_slice_t mine = {.raster = raster,
+                            .first = mid,
+                            .count = bottom - mid,
+                            .destination = destination,
+                            .seams = seams,
+                            .picture = picture};
+    const upscale_slice_t other = {.raster = raster,
+                                   .first = top,
+                                   .count = mid - top,
+                                   .destination = destination,
+                                   .seams = seams,
+                                   .picture = picture};
+    job_run_steered(share, upscale_slice, &mine, &other, sizeof mine);
+}
+
 void
 raster_upscale_picture(raster_t* raster, const gfx_target_t* picture, uint16_t* destination, uint8_t* seams, int width,
                        int height) {
@@ -1914,19 +1936,39 @@ raster_upscale_picture(raster_t* raster, const gfx_target_t* picture, uint16_t* 
         raster_destination_rows(raster, height, &top, &bottom);
         share = NULL;
     }
-    const int mid = top + job_share_core1_count(share, bottom - top);
-    upscale_slice_t mine = {.raster = raster,
-                            .first = mid,
-                            .count = bottom - mid,
-                            .destination = destination,
-                            .seams = seams,
-                            .picture = picture};
-    const upscale_slice_t other = {.raster = raster,
-                                   .first = top,
-                                   .count = mid - top,
-                                   .destination = destination,
-                                   .seams = seams,
-                                   .picture = picture};
-    job_run_steered(share, upscale_slice, &mine, &other, sizeof mine);
+    upscale_destination_rows(raster, picture, destination, seams, top, bottom, share);
     FRAME_COST_END(upscaled_from, R3D_STAGE_UPSCALE_NAME);
+}
+
+/* One destination row of `area`'s written again on this core, the pixels
+ * beside the area kept aside in `beside` while it is. */
+static void
+upscale_row_again(raster_t* raster, uint16_t* destination, int width, recti_t area, int y, uint16_t* beside) {
+    const int left = area.x;
+    const int right = width - recti_right(area);
+    uint16_t* row = destination + ((size_t)y * (size_t)width);
+    memcpy(beside, row, sizeof *row * (size_t)left);
+    memcpy(beside + left, row + recti_right(area), sizeof *row * (size_t)right);
+    upscale_slice_t slice = {.raster = raster, .first = y, .count = 1, .destination = destination};
+    upscale_slice(&slice);
+    memcpy(row, beside, sizeof *row * (size_t)left);
+    memcpy(row + recti_right(area), beside + left, sizeof *row * (size_t)right);
+}
+
+void
+raster_upscale_again(raster_t* raster, uint16_t* destination, recti_t area, uint16_t* beside) {
+    assert(raster->upscaled && destination != NULL);
+    const int width = raster->upscale.destination_width;
+    assert(width <= GFX_WIDTH); /* the framebuffer, at most */
+    area = recti_intersect(area, (recti_t){0, 0, width, raster->upscale.destination_height});
+    if (recti_is_empty(area)) {
+        return;
+    }
+    if (area.w == width) {
+        upscale_destination_rows(raster, NULL, destination, NULL, area.y, recti_bottom(area), NULL);
+        return;
+    }
+    for (int y = area.y; y < recti_bottom(area); y++) {
+        upscale_row_again(raster, destination, width, area, y, beside);
+    }
 }

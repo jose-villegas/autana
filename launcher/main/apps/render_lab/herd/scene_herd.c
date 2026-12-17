@@ -88,10 +88,13 @@ static bool still;                           /* scene_herd_hold(): the next ente
  * a zoom reaches in among the copies and out to twice the fitting distance. */
 static const lab_orbit_frame_t HERD_FRAME = {
     .home_pitch = 15.0F * MATH_RADIANS_PER_DEGREE,
-    .pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE,
-    .zoom_in = 0.25F,
-    .zoom_out = 2.0F,
-    .near_clearance = 2.0F,
+    .reach =
+        {
+            .pitch_min = 5.0F * MATH_RADIANS_PER_DEGREE,
+            .zoom_in = 0.25F,
+            .zoom_out = 2.0F,
+            .near_clearance = 2.0F,
+        },
 };
 
 /* What the panel says in place of the triangle count when the scene could not load. */
@@ -316,12 +319,9 @@ scene_herd_exit(void) {
     wander.count = 0;
 }
 
-/* The finger turns the camera before the shell draws this frame. */
-static void
-scene_herd_steer(uint32_t dt_ms, const input_t* input) {
-    if (!handle_is_none(loaded) && failure[0] == '\0') {
-        lab_orbit_steer(&orbit, dt_ms, input, shell_home_edge(), lab_view_orbit_ms(&render_lab_view_tunables));
-    }
+static lab_orbit_t*
+scene_herd_orbit(void) {
+    return handle_is_none(loaded) || failure[0] != '\0' ? NULL : &orbit;
 }
 
 /* The copies walk on, before the shell draws this frame; a held herd stays put. */
@@ -374,7 +374,7 @@ HERD_SIZES(HERD_COPIES)
                     .enter = scene_herd_enter,                                                                         \
                     .frame = scene_herd_frame,                                                                         \
                     .exit = scene_herd_exit,                                                                           \
-                    .steer = scene_herd_steer,                                                                         \
+                    .orbit = scene_herd_orbit,                                                                         \
                     .update = scene_herd_update,                                                                       \
                     .status = LAB_SCENE_DEV(scene_herd_status),                                                        \
                     .path = scene_herd_path},

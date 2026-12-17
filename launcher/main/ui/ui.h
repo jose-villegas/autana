@@ -84,6 +84,9 @@ typedef enum {
     UI_TEXT_SHADOWED,  /* a single offset halo, down-right */
 } ui_text_style_t;
 
+/* How far a halo reaches past the ink, each way: one panel pixel. */
+#define UI_TEXT_HALO_PX 1
+
 void ui_init(void);
 
 /* Start a UI frame: touch becomes the controls' pointer events. A NULL
@@ -161,13 +164,13 @@ bool ui_end(uint32_t background_rgb);
  * lands it. Otherwise returns false and the frame goes on to ui_end(). */
 bool ui_end_if_unsettled(void);
 
-/* ui_end() over a backdrop that is drawn, not a colour. `paint_backdrop`
- * paints the backdrop inside `area`, a panel rectangle, and marks it drawn.
- * When the UI changed it is asked for the whole screen and every canvas goes
- * over it. A backdrop that animates draws its own changes before this call;
- * the unchanged UI is replayed over just those places, the backdrop first
- * put back under all but opaque rects there, so nothing translucent blends
- * over itself. Full framebuffer only. */
+/* ui_end() over a drawn backdrop, full framebuffer only. `paint_backdrop`
+ * paints it inside `area` and marks it drawn. A changed UI has it put back
+ * over the leaves its last and this frame's commands covered, and is
+ * replayed there (the whole screen after ui_invalidate() or ui_end()). An
+ * animating backdrop draws its changes first; the unchanged UI is replayed
+ * over just those, the backdrop put back under all but opaque rects, so
+ * nothing translucent blends over itself. */
 typedef void (*ui_backdrop_fn)(recti_t area);
 
 /* The places a backdrop painted fresh this frame: disjoint, each pixel the
@@ -193,6 +196,9 @@ void ui_fresh_whole(ui_fresh_t* fresh);
  * UI is replayed over just those places and nothing is put back. NULL, or
  * one overflowed, replays over the frame's dirt as above. */
 bool ui_end_over(ui_backdrop_fn paint_backdrop, const ui_fresh_t* fresh);
+/* ui_end_over() with the fresh places as `count` disjoint rects, NULL for
+ * none given. */
+bool ui_end_over_places(ui_backdrop_fn paint_backdrop, const recti_t* fresh, int count);
 
 /* Declare that the framebuffer no longer holds this UI's output, so the
  * next ui_end() must repaint even if the UI is unchanged. Needed

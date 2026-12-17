@@ -27,6 +27,12 @@
 
 /* A fling's speed halves every this many seconds once steering lets go. */
 #define ORBIT_MOTION_FLING_HALF_LIFE_S         0.35F
+/* A coasting angle or log distance stops dead once its speed per second
+ * falls below this, so a fling ends on a pose that holds still. A speed
+ * only, unlike ORBIT_MOTION_RESET_SETTLED's offset and speed: the coast it
+ * cuts short would have gone this times ORBIT_MOTION_FLING_HALF_LIFE_S / ln 2
+ * further, about 5e-4 radians. */
+#define ORBIT_MOTION_COAST_REST                1.0E-3F
 
 /* How fast the fling speed follows the steering while it is held: its speed
  * is averaged over about this half-life, so one jittery frame does not decide
@@ -80,6 +86,10 @@ void orbit_motion_update(orbit_motion_t* orbit, const orbit_motion_input_t* inpu
 
 /* Where the transform stands, its +z facing the target and its +x level. */
 transformf_t orbit_motion_pose(const orbit_motion_t* orbit);
+
+/* The state whose pose stands at `eye` around `target`: the inverse of
+ * orbit_motion_pose(), unclamped. `eye` must not be on the target. */
+orbit_motion_state_t orbit_motion_state_from(vec3f_t target, vec3f_t eye);
 
 /* For a camera that orbits: the distance at which a sphere of `radius`
  * centred on the view axis fits a lens of `half_fov_short_tan` (fitted to

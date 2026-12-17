@@ -26,6 +26,7 @@ main/app/app_registry.c
 main/input/touch/gesture.c
 main/input/mapping/orbit_motion_touch.c
 main/input/motion/gravity.c
+main/shell/shell_home_edge.c
 main/apps/render_lab/tools/render_lab_render_host.c
 $(CDPATH= cd -- "$SCRIPT_DIR/../../../../" &&
     find main/apps/render_lab main/lab \( -type d \( -name tools -o -name tests -o -name test \) -prune \) -o \

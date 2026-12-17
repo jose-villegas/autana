@@ -55,7 +55,7 @@ def kept_source(scene, job, source, *, thin):
 def drawn_bake(scene, job, locked=None):
     """The bundle the renderer draws, with world-space positions and its cut pages."""
     if locked is None:
-        locked = bake.locked_bake(scene.path, job.object.name, "levels" if job.renderer.fit else "mesh")
+        locked = bake.locked_bake(scene.path, job.object.name, bake.drawn_kind(job))
     bundle = bake.fetch(locked)
     mesh = drawn_mesh(bundle)
     return (placed(mesh.points[mesh.vertex_point], scene, job), np.asarray(mesh.tris),

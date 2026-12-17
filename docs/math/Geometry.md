@@ -15,6 +15,7 @@ width or height is empty. Queries clamp result sizes to zero.
 | `P_bottom(r)` | exclusive bottom edge | $`r_y + r_h`$ |
 | `P_from_edges(left, top, right, bottom)` | rectangle from half-open edges; crossed edges are empty | $`(left, top, \max(right-left,0), \max(bottom-top,0))`$ |
 | `P_is_empty(r)` | a nonpositive extent | $`r_w \le 0 \lor r_h \le 0`$ |
+| `P_equals(a, b)` | the same rectangle, field by field | $`a_x = b_x \land a_y = b_y \land a_w = b_w \land a_h = b_h`$ |
 | `P_area(r)` | width times height in the type's own multiply; zero when empty | $`r_w \cdot r_h`$, or $`0`$ when empty |
 | `P_intersect(a, b)` | shared area, with nonnegative extents | $`l = \max(a_x,b_x),\ t = \max(a_y,b_y)`$<br>$`r = \min(a_x+a_w,b_x+b_w),\ b = \min(a_y+a_h,b_y+b_h)`$<br>$`\mathrm{from\_edges}(l,t,r,b)`$ |
 | `P_union(a, b)` | smallest rectangle holding both; empty inputs add nothing; two empty inputs give zero size at a's corner | $`l = \min(a_x,b_x),\ t = \min(a_y,b_y)`$<br>$`r = \max(a_x+a_w,b_x+b_w),\ b = \max(a_y+a_h,b_y+b_h)`$<br>$`\mathrm{from\_edges}(l,t,r,b)`$ for nonempty inputs |
@@ -112,10 +113,12 @@ and union; any crossed axis is empty.
 | `P_contains(outer, inner)` | inner bounds within outer | $`\forall k: outer_{lo,k} \le inner_{lo,k}`$<br>$`inner_{hi,k} \le outer_{hi,k}`$ |
 | `P_overlaps(a, b)` | shared points, including touching faces | $`\neg\mathrm{is\_empty}(\mathrm{intersect}(a,b))`$ |
 | `P_closest_point(b, p)` | closest point on a nonempty box | $`\mathrm{clamp}(p,lo,hi)`$ |
+| `P_grow(b, d)` | every face moved out by `d`; a negative `d` shrinks it, to empty past its middle | $`(lo-d,\ hi+d)`$ |
 | `P_corner(b, k)` | corner `k` of eight; bit 0 picks $`hi_x`$, bit 1 $`hi_y`$, bit 2 $`hi_z`$ | $`(k_0\,?\,hi_x:lo_x,\ k_1\,?\,hi_y:lo_y,\ k_2\,?\,hi_z:lo_z)`$ |
 | `P_centre(b)` | midpoint (`f`) | $`c = 0.5(lo+hi)`$ |
 | `P_half_extent(b)` | half size (`f`) | $`e = 0.5(hi-lo)`$ |
 | `P_segment_hit(b, a, c, &t)` | slab entry in `[0,1]` (`f`); inside starts at zero | $`v=c-a`$; intersect $`[0,1]`$ with each axis's $`[(lo_k-a_k)/v_k,(hi_k-a_k)/v_k]`$, sorted |
+| `P_ray_exit(b, p, v)` | distance along `v` (not zero) from `p` to where it leaves the box; zero from outside or for an empty box (`f`) | $`\min_{k: v_k \ne 0} ((v_k>0\,?\,hi_k:lo_k)-p_k)/v_k`$ |
 | `P_outside_planes(b, planes, count, &mask)` | reject outside; clear wholly inside bits (`f`) | See [frustum](#frustum) |
 | `P_plane_distance_min(b, plane)` | the least signed distance of any point of `b` (`f`, `box3f.h`) | $`n \cdot c + d - r`$ |
 | `P_plane_distance_max(b, plane)` | the greatest (`f`, `box3f.h`) | $`n \cdot c + d + r`$ |

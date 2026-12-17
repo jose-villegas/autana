@@ -784,6 +784,15 @@ class FittedBakeCase(unittest.TestCase):
         return next(item for item in self.bakes(starts)
                     if item.kind == "levels")
 
+    def colour(self, sha256):
+        """The colours bake over the fit and levels of that start."""
+        starts = {self.start.key: sha256, self.reference.key: REFERENCE_SHA256, self.fit(sha256).key: FIT_SHA256,
+                  self.level(sha256).key: FIT_SHA256}
+        return next(item for item in self.bakes(starts) if item.kind == "colours")
+
+    def fitted_keys(self, sha256):
+        return [item.key for item in (self.fit(sha256), self.level(sha256), self.colour(sha256))]
+
     def command(self, argv, lock, made=None, cpu=None, status="completed"):
         """Runs bake.py main over the tree with the lock, the runs' makes and status and this host's CPU vendor given
         and produce.produce stubbed: a start is made with MADE_SHA256, a fit with FIT_SHA256. Returns what it did."""
@@ -854,6 +863,7 @@ class FittedBakeTests(FittedBakeCase):
         for sha256 in (LOCKED_SHA256, SEEDED_SHA256, MADE_SHA256):
             made[self.fit(sha256).key] = row_of(self.fit(sha256), FIT_SHA256, run=RUN)
             made[self.level(sha256).key] = row_of(self.level(sha256), FIT_SHA256, run=RUN)
+            made[self.colour(sha256).key] = row_of(self.colour(sha256), FIT_SHA256, run=RUN)
         return self.command(["lock", "--from-run", str(RUN)], lock, made)
 
     def test_produce_fit_fetches_the_locked_start_and_unpacks_the_locked_reference(self):
@@ -970,6 +980,57 @@ class FittedBakeTests(FittedBakeCase):
         self.assertEqual([item.kind for item in chained.produced], ["levels", "texture"])
         self.assertEqual(chained.produced[1].stages["start_sha256"], FIT_SHA256)
 
+    def test_colours_key_on_the_levels_reference_and_texture_bytes_and_wait_for_each(self):
+        fit, level, colour = self.fit(LOCKED_SHA256), self.level(LOCKED_SHA256), self.colour(LOCKED_SHA256)
+        known = {self.start.key: LOCKED_SHA256, self.reference.key: REFERENCE_SHA256, fit.key: FIT_SHA256,
+                 level.key: FIT_SHA256}
+
+        def colours(starts):
+            return next(item for item in self.bakes(starts) if item.kind == "colours")
+
+        self.assertEqual((colour.packed, level.packed), (True, False))
+        self.assertEqual(colour.output, level.output.replace(bake.LEVELS_MARKER, ""))
+        self.assertNotEqual(colours({**known, level.key: MADE_SHA256}).key, colour.key)
+        self.assertIsNone(colours({key: value for key, value in known.items() if key != level.key}).key)
+        with mock.patch("r3d.texture.texture_settings.renderer_textures", return_value={"size": 1}):
+            waiting = colours(known)
+            self.assertIsNone(waiting.key)
+            self.assertIn(f"its texture {waiting.texture.key} is not locked", bake.unlocked(waiting))
+            self.assertEqual(waiting.texture.stages["start_sha256"], FIT_SHA256, "the texture is keyed on the levels")
+            textured = [colours({**known, waiting.texture.key: sha256}).key for sha256 in (MADE_SHA256, LOCKED_SHA256)]
+        self.assertEqual(len({*textured, colour.key}), 3)
+
+    def test_a_lock_row_whose_output_was_renamed_takes_the_new_name_and_keeps_its_bytes(self):
+        level = self.level(LOCKED_SHA256)
+        row = {**row_of(level, FIT_SHA256, run=RUN), "output": "before.bundle"}
+        written, = bake.lock_rows([level], {level.key: row})
+        self.assertEqual((written["output"], written["sha256"], written["run"]), (level.output, FIT_SHA256, RUN))
+
+    def test_the_colours_stage_reads_the_locked_levels_texture_and_unpacked_references(self):
+        from r3d import reference_set
+        from test_r3d_reference import write_reference_tree
+
+        source = self.root / "references"
+        source.mkdir()
+        expected = write_reference_tree(source)
+        data = {"levels": b"levels", "texture": b"texture",
+                "reference": reference_set.pack_references(source, reference_set.fit_sets())}
+        paths = {name: self.root / name for name in data}
+        for name, path in paths.items():
+            path.write_bytes(data[name])
+
+        def stage(levels, references, texture):
+            self.assertEqual({path.relative_to(references).as_posix(): path.read_bytes()
+                              for path in references.rglob("*") if path.is_file()}, expected)
+            return levels + b"|" + (texture or b"none")
+
+        for texture, made in ((object(), b"levels|texture"), (None, b"levels|none")):
+            item = dataclasses.replace(self.colour(LOCKED_SHA256), texture=texture)
+            with mock.patch("r3d.colours.colours_stage.colours", side_effect=stage), \
+                    mock.patch.object(produce, "input_file", side_effect=lambda _bake, _cache, _lock, name: paths[name]):
+                row = produce.produce_colours(item, self.cache, {})
+            self.assertEqual(bake.cached(row, item.suffix, self.cache).read_bytes(), made)
+
     def test_a_start_made_by_the_mesh_pass_keys_its_fit_in_the_fit_pass(self):
         done = self.bake_keys_fit_on(["bake"], {}, MADE_SHA256)
         fitted = next(item for item in done.produced if item.kind == "fit")
@@ -997,7 +1058,7 @@ class FittedBakeTests(FittedBakeCase):
         done = self.command(args, locked)
         self.assertEqual(done.code, code, done.err)
         self.assertEqual([item.key for item in done.produced],
-                         [self.start.key, self.reference.key, self.fit(sha256).key, self.level(sha256).key])
+                         [self.start.key, self.reference.key, *self.fitted_keys(sha256)])
         return done
 
     def test_a_bake_prunes_first_and_only_a_run_made_again_renders_fresh_references(self):
@@ -1014,7 +1075,7 @@ class FittedBakeTests(FittedBakeCase):
 
     def test_a_locked_start_is_not_made_and_keys_its_fit(self):
         done = self.command(["bake"], self.locked(LOCKED_SHA256, run=RUN))
-        self.assertEqual([item.key for item in done.produced], [self.fit(LOCKED_SHA256).key, self.level(LOCKED_SHA256).key])
+        self.assertEqual([item.key for item in done.produced], self.fitted_keys(LOCKED_SHA256))
 
     def test_a_fit_whose_start_is_neither_locked_nor_made_raises_naming_it_and_makes_nothing(self):
         fit_output = self.fit(MADE_SHA256).output
@@ -1272,6 +1333,7 @@ class CpuVendorTests(FittedBakeCase):
         fit = self.fit(MADE_SHA256)
         made[fit.key] = row_of(fit, FIT_SHA256, run=RUN)
         made[self.level(MADE_SHA256).key] = row_of(self.level(MADE_SHA256), FIT_SHA256, run=RUN)
+        made[self.colour(MADE_SHA256).key] = row_of(self.colour(MADE_SHA256), FIT_SHA256, run=RUN)
         return made
 
     def test_a_run_on_either_vendor_locks_and_the_rows_name_none(self):
@@ -1399,7 +1461,8 @@ class GpuRowTests(FittedBakeCase):
         made = {self.start.key: row_of(self.start, MADE_SHA256, run=RUN, cpu_vendor="AuthenticAMD"),
                 self.reference.key: row_of(self.reference, REFERENCE_SHA256, run=RUN, cpu_vendor="AuthenticAMD"),
                 fit.key: row_of(fit, FIT_SHA256, run=RUN, gpu=self.GPU),
-                self.level(MADE_SHA256).key: row_of(self.level(MADE_SHA256), FIT_SHA256, run=RUN)}
+                self.level(MADE_SHA256).key: row_of(self.level(MADE_SHA256), FIT_SHA256, run=RUN),
+                self.colour(MADE_SHA256).key: row_of(self.colour(MADE_SHA256), FIT_SHA256, run=RUN)}
         done = self.command(["lock", "--from-run", str(RUN)], {}, made)
         self.assertEqual(done.code, 0, done.err)
         self.assertEqual(done.rows[fit.output]["gpu"], self.GPU)
@@ -1916,6 +1979,11 @@ class LockTests(unittest.TestCase):
         self.assertEqual(len(problems), 2)
         self.assertIn("n" * 64, problems[0])
         self.assertIn("nothing needs it", problems[1])
+
+    def test_a_path_that_is_not_there_is_said_in_one_line(self):
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+            self.assertEqual(bake.main(["check", str(self.root / "absent")]), 1)
+        self.assertIn("no such file or folder", said.getvalue())
 
     def test_a_branch_push_names_the_run_to_request_and_a_bake_run_names_itself(self):
         found = [bake_of("n" * 64, self.tree)]

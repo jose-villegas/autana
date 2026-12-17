@@ -344,13 +344,9 @@ open_texturing(scene_t* scene, int i, scene_failure_t* why) {
     return scene_report(why, SCENE_OK, ASSET_OK, mesh_id);
 }
 
-bool
-renderer_set_textured(entity_t entity, bool on, scene_failure_t* why) {
-    scene_t* scene;
-    const int i = renderer_of(entity, &scene);
-    if (i < 0 || i >= scene->asset.renderer_count) {
-        return scene_report(why, SCENE_ERR_ASSET, ASSET_ERR_NOT_FOUND, "");
-    }
+/* Draws renderer `i` of `scene` with its pack mesh's textures, or plain. */
+static bool
+set_textured(scene_t* scene, int i, bool on, scene_failure_t* why) {
     scene_renderer_t* r = &scene->renderers[i];
     const char* mesh_id = scene->asset.renderers[i].mesh;
     if (on && r->texturing == NULL && !open_texturing(scene, i, why)) {
@@ -392,6 +388,26 @@ static bool
 renderer_cuts(const scene_renderer_t* r) {
     const r3d_mesh_textures_t* block = r->texturing;
     return block != NULL && r3d_texture_texturing_cuts(&block->texturing);
+}
+
+bool
+renderer_set_textured(entity_t entity, bool on, scene_failure_t* why) {
+    scene_t* scene;
+    const int own = renderer_of(entity, &scene);
+    if (own < 0 || own >= scene->asset.renderer_count) {
+        return scene_report(why, SCENE_ERR_ASSET, ASSET_ERR_NOT_FOUND, "");
+    }
+    if (!set_textured(scene, own, on, why)) {
+        return false;
+    }
+    for (entity_t e = entity_next(entity, ENTITY_NONE); !handle_is_none(e); e = entity_next(entity, e)) {
+        const int i = renderer_of(e, &scene);
+        const bool takes = renderer_has_textures(e) && (on || !renderer_cuts(&scene->renderers[i]));
+        if (takes && !set_textured(scene, i, on, why)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 scene_failure_t

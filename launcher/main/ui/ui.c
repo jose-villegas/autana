@@ -32,6 +32,7 @@
 
 #include <assert.h>
 #include <limits.h>
+#include <string.h>
 
 #include "esp_log.h"
 
@@ -53,6 +54,18 @@
 #include "ui/ui_internal.h"
 
 static uint32_t ui_band_fallbacks;
+
+/* Which UI end kept the shown history: each compares only against a last
+ * frame of its own. */
+typedef enum { UI_SHOWN_NONE, UI_SHOWN_BANDS, UI_SHOWN_FRAMEBUFFER } ui_shown_owner_t;
+
+static ui_shown_owner_t ui_shown_owner;
+
+/* The leaves the last ui_end_over() paint's commands covered, while that
+ * paint is what the framebuffer holds (ink_known): where a changed UI has
+ * ink to take away. */
+static gfx_dirty_leaves_t ink_last;
+static bool ink_known;
 
 #if CONFIG_LAUNCHER_DEVELOPMENT
 static const char* TAG = "ui";
@@ -368,10 +381,34 @@ ui_fresh_whole(ui_fresh_t* fresh) {
  * command has yet to be drawn over, kept here so no frame under the
  * command walk holds a copy. */
 typedef struct {
-    const ui_fresh_t* fresh;
+    const recti_t* fresh;
+    int fresh_count;
     gfx_dirty_leaves_t dirt;
     gfx_dirty_leaves_t left;
 } replay_area_t;
+
+/* ui_end_over_places()'s area, off the main task's stack: the UI ends on
+ * that task alone, one frame at a time. */
+static replay_area_t over_area;
+/* Its leaf sets, off the stack the same way: this frame's ink, every leaf,
+ * and the leaves the backdrop goes back over. */
+static gfx_dirty_leaves_t over_ink;
+static gfx_dirty_leaves_t over_every;
+/* ui_end()'s leaves whose pixels its frame changed, off the stack the same way. */
+static gfx_dirty_leaves_t end_changed;
+
+/* Every leaf of the screen: the `within` that keeps all of an area. */
+static const gfx_dirty_leaves_t*
+every_leaf(void) {
+    static bool filled;
+    if (!filled) {
+        memset(&over_every, UINT8_MAX, sizeof over_every);
+        filled = true;
+    }
+    return &over_every;
+}
+
+static gfx_dirty_leaves_t over_under;
 
 /* In a replay, a command is drawn again only over the replay's area.
  * Anywhere else its last paint still stands, and a translucent one drawn
@@ -385,8 +422,8 @@ replay_command(const mu_Command* cmd, recti_t clip, replay_area_t* area) {
     const recti_t drawn = recti_intersect(clip, ui_recti_from_mu(r));
     recti_t under;
     if (area->fresh != NULL) {
-        for (int i = 0; i < area->fresh->count; i++) {
-            under = recti_intersect(drawn, area->fresh->rects[i]);
+        for (int i = 0; i < area->fresh_count; i++) {
+            under = recti_intersect(drawn, area->fresh[i]);
             if (!recti_is_empty(under)) {
                 draw_set_clip(under.x, under.y, under.w, under.h);
                 draw_command(cmd);
@@ -467,8 +504,8 @@ static bool
 canvas_in_area(const mu_Container* cnt, const replay_area_t* area) {
     const recti_t phys = ui_recti_from_mu(canvas_physical_rect(cnt));
     if (area->fresh != NULL) {
-        for (int i = 0; i < area->fresh->count; i++) {
-            if (!recti_is_empty(recti_intersect(phys, area->fresh->rects[i]))) {
+        for (int i = 0; i < area->fresh_count; i++) {
+            if (!recti_is_empty(recti_intersect(phys, area->fresh[i]))) {
                 return true;
             }
         }
@@ -532,6 +569,12 @@ take_vanished_canvases(mu_Rect* out) {
             present[slot] = true;
         }
     }
+    /* A window that comes back paints anew, though it says what it last said. */
+    for (int slot = 0; slot < MU_CONTAINERPOOL_SIZE; slot++) {
+        if (!present[slot]) {
+            ui_canvas_hash[slot] = 0;
+        }
+    }
     return ui_canvas_marks_take_vanished(&ui_canvas_marks, present, out, MU_CONTAINERPOOL_SIZE);
 }
 
@@ -551,6 +594,23 @@ clear_vanished_canvases(uint32_t background_rgb) {
     }
 }
 
+/* Clears the canvas's rect to the background, not the screen; in a replay,
+ * only where its area lies. Everything gfx draws marks its own bands, so
+ * nothing else needs marking here. */
+static void
+clear_canvas(const mu_Container* cnt, uint32_t background_rgb, const replay_area_t* area) {
+    const recti_t phys = ui_recti_from_mu(canvas_physical_rect(cnt));
+    if (area == NULL) {
+        draw_rect(phys.x, phys.y, phys.w, phys.h, RGB565BE(background_rgb));
+        return;
+    }
+    over_under = area->dirt;
+    recti_t under;
+    while (gfx_dirty_leaves_take(&over_under, phys, &under)) {
+        draw_rect(under.x, under.y, under.w, under.h, RGB565BE(background_rgb));
+    }
+}
+
 static bool
 repaint_marked_canvases(int n, const bool* repaint, uint32_t background_rgb, replay_area_t* area) {
     bool drew = false;
@@ -561,11 +621,8 @@ repaint_marked_canvases(int n, const bool* repaint, uint32_t background_rgb, rep
         }
         const mu_Container* cnt = ui_ctx.root_list.items[i];
 
-        /* Clear only this canvas's rect, not the screen. Everything gfx draws
-         * marks its own bands, so nothing else needs marking here. */
         if (background_rgb != UI_NO_BACKGROUND) {
-            const mu_Rect phys = canvas_physical_rect(cnt);
-            draw_rect(phys.x, phys.y, phys.w, phys.h, RGB565BE(background_rgb));
+            clear_canvas(cnt, background_rgb, area);
         }
 
         paint_canvas(cnt, area);
@@ -578,6 +635,22 @@ repaint_marked_canvases(int n, const bool* repaint, uint32_t background_rgb, rep
         drew = true;
     }
     return drew;
+}
+
+/* Over a background, ui_end() goes again only over the places its frame
+ * changed and the dirt under it: each canvas there, its background and then
+ * its commands, in painting order, so what is left is a whole repaint's. */
+static __attribute__((noinline)) bool
+repaint_changed_places(int n, uint32_t background_rgb, const gfx_dirty_leaves_t* changed) {
+    replay_area_t* area = &over_area;
+    memset(area, 0, sizeof *area);
+    gfx_dirty_leaves(&area->dirt);
+    gfx_dirty_leaves_add(&area->dirt, changed, GFX_SCREEN_RECT);
+    bool repaint[MU_ROOTLIST_SIZE] = {false};
+    for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
+        repaint[i] = canvas_in_area(ui_ctx.root_list.items[i], area);
+    }
+    return repaint_marked_canvases(n, repaint, background_rgb, area);
 }
 
 void
@@ -621,11 +694,17 @@ any_translucent_face(int n) {
 }
 #endif
 
+/* Out of line like the helpers above: inlined, its frame and
+ * repaint_changed_places()'s would ride under every paint. */
+static __attribute__((noinline)) bool framebuffer_ui_changes(int n, uint32_t background_rgb,
+                                                             gfx_dirty_leaves_t* changed);
+
 bool
 ui_end(uint32_t background_rgb) {
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
     finish_band_stats();
 #endif
+    ink_known = false; /* this paint's ink is not tracked */
     ui_band_fallbacks = 0;
     /* No framebuffer to paint: the bands replay it as gfx sends them. */
     if (gfx_frame_expanded() || gfx_mode_current()->layout == GFX_LAYOUT_BANDS) {
@@ -642,10 +721,18 @@ ui_end(uint32_t background_rgb) {
     bool repaint[MU_ROOTLIST_SIZE] = {false};
 
     clear_vanished_canvases(background_rgb);
-    mark_changed_canvases(n, repaint);
-    assert(background_rgb != UI_NO_BACKGROUND || !any_translucent_face(n));
-    propagate_repaint_over_overlaps(n, repaint);
-    const bool drew = repaint_marked_canvases(n, repaint, background_rgb, NULL);
+    bool drew;
+    if (background_rgb != UI_NO_BACKGROUND && framebuffer_ui_changes(n, background_rgb, &end_changed)) {
+        drew = repaint_changed_places(n, background_rgb, &end_changed);
+    } else {
+        if (background_rgb == UI_NO_BACKGROUND) {
+            ui_shown_owner = UI_SHOWN_NONE;
+        }
+        mark_changed_canvases(n, repaint);
+        assert(background_rgb != UI_NO_BACKGROUND || !any_translucent_face(n));
+        propagate_repaint_over_overlaps(n, repaint);
+        drew = repaint_marked_canvases(n, repaint, background_rgb, NULL);
+    }
 
     ui_invalidated = false;
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
@@ -657,35 +744,70 @@ ui_end(uint32_t background_rgb) {
     return drew;
 }
 
-/* Before an unchanged UI is replayed over the dirt, the backdrop goes back
- * under every command there but an opaque rect, so each blends over the
- * backdrop alone and the dirt ends as a whole repaint would leave it. */
+/* The leaves within `within` that the frame's commands cover, clipped as
+ * they draw; an opaque rect only with `opaque_rects`. */
 static void
-backdrop_under_replay(int n, ui_backdrop_fn paint_backdrop, const gfx_dirty_leaves_t* dirt) {
-    gfx_dirty_leaves_t under = {0};
+ui_ink(int n, const gfx_dirty_leaves_t* within, bool opaque_rects, gfx_dirty_leaves_t* out) {
+    *out = (gfx_dirty_leaves_t){0};
     for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
         recti_t clip = GFX_SCREEN_RECT;
         mu_Command* cmd = NULL;
         mu_Rect r;
         while (next_clipped_command(ui_ctx.root_list.items[i], &cmd, &clip)) {
-            if (cmd->type != MU_COMMAND_CLIP && cmd->type != MU_COMMAND_RECT && command_rect(cmd, &r)) {
-                gfx_dirty_leaves_add(&under, dirt, recti_intersect(clip, ui_recti_from_mu(r)));
+            if (cmd->type != MU_COMMAND_CLIP && (opaque_rects || cmd->type != MU_COMMAND_RECT)
+                && command_rect(cmd, &r)) {
+                gfx_dirty_leaves_add(out, within, recti_intersect(clip, ui_recti_from_mu(r)));
             }
         }
     }
+}
+
+/* Puts the backdrop back over every run of `leaves`, taking them. Inline:
+ * its pointer call stays its caller's. */
+static inline __attribute__((always_inline)) void
+backdrop_over(ui_backdrop_fn paint_backdrop, gfx_dirty_leaves_t* leaves) {
     recti_t area;
-    while (gfx_dirty_leaves_take(&under, GFX_SCREEN_RECT, &area)) {
+    while (gfx_dirty_leaves_take(leaves, GFX_SCREEN_RECT, &area)) {
         paint_backdrop(area);
     }
 }
 
-/* A backdrop is shared by every canvas, so once the UI itself has changed
- * it is painted whole and every canvas goes over it. A UI that is unchanged
- * and only drawn under (the backdrop animating) is replayed over just the
- * places the backdrop painted fresh, or, without them, over the dirt that
- * left, the backdrop first put back under it. */
+/* Where the replay's area needs it, the backdrop back first: the whole
+ * screen, a changed UI's old ink and new (outside them there is no UI to
+ * wipe or redraw), or under every command over the dirt but an opaque rect,
+ * so each blends over the backdrop alone. Inline: its pointer calls stay
+ * its caller's. */
+static inline __attribute__((always_inline)) void
+put_back_backdrop(int n, ui_backdrop_fn paint_backdrop, bool changed, bool whole, replay_area_t* area) {
+    if (whole) {
+        paint_backdrop(GFX_SCREEN_RECT);
+    } else if (changed) {
+        area->fresh = NULL;
+        area->dirt = ink_last;
+        gfx_dirty_leaves_add(&area->dirt, &over_ink, GFX_SCREEN_RECT);
+        over_under = area->dirt;
+        backdrop_over(paint_backdrop, &over_under);
+    } else if (area->fresh == NULL) {
+        gfx_dirty_leaves(&area->dirt);
+        ui_ink(n, &area->dirt, false, &over_under);
+        backdrop_over(paint_backdrop, &over_under);
+    }
+}
+
+/* A UI that is unchanged and only drawn under (the backdrop animating) is
+ * replayed over just the places the backdrop painted fresh, or, without
+ * them, over the dirt that left, the backdrop first put back under it. Once
+ * the UI itself has changed, the backdrop goes back over its old ink and its
+ * new, and the UI is replayed there; with no last paint to go by it is
+ * painted whole and every canvas goes over it. */
 bool
 ui_end_over(ui_backdrop_fn paint_backdrop, const ui_fresh_t* fresh) {
+    const bool given = fresh != NULL && !fresh->overflow;
+    return ui_end_over_places(paint_backdrop, given ? fresh->rects : NULL, given ? fresh->count : 0);
+}
+
+bool
+ui_end_over_places(ui_backdrop_fn paint_backdrop, const recti_t* fresh, int count) {
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
     finish_band_stats();
 #endif
@@ -706,19 +828,25 @@ ui_end_over(ui_backdrop_fn paint_backdrop, const ui_fresh_t* fresh) {
     /* A replay draws nothing outside its area, so a canvas goes again only
      * where the area reaches it; above it, a canvas the area misses keeps
      * its pixels. */
-    replay_area_t area = {.fresh = fresh != NULL && !fresh->overflow ? fresh : NULL};
-    if (changed) {
-        paint_backdrop(GFX_SCREEN_RECT);
-    } else if (area.fresh == NULL) {
-        gfx_dirty_leaves(&area.dirt);
-        backdrop_under_replay(n, paint_backdrop, &area.dirt);
+    replay_area_t* area = &over_area;
+    memset(area, 0, sizeof *area);
+    area->fresh = fresh;
+    area->fresh_count = count;
+    /* Unchanged commands ink what they inked last frame. */
+    if (changed || !ink_known) {
+        ui_ink(n, every_leaf(), true, &over_ink);
     }
+    const bool whole = changed && (ui_invalidated || !ink_known);
+    put_back_backdrop(n, paint_backdrop, changed, whole, area);
     for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
-        repaint[i] = changed || canvas_in_area(ui_ctx.root_list.items[i], &area);
+        repaint[i] = whole || canvas_in_area(ui_ctx.root_list.items[i], area);
     }
-    const bool drew = repaint_marked_canvases(n, repaint, UI_NO_BACKGROUND, changed ? NULL : &area);
+    const bool drew = repaint_marked_canvases(n, repaint, UI_NO_BACKGROUND, whole ? NULL : area);
+    ink_last = over_ink;
+    ink_known = true;
 
     ui_invalidated = false;
+    ui_shown_owner = UI_SHOWN_NONE; /* this frame's UI went to the framebuffer */
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
     if (began_us != 0) {
         report_band_stats(0, timing_now_us() - began_us);
@@ -752,31 +880,70 @@ typedef struct {
         const mu_Command* cmd;
 
         struct {
-            mu_Rect rect;
+            mu_Rect fill;
             mu_Color color;
         };
     };
 
     ui_band_entry_kind_t kind;
-    int y0, y1;  /* this entry's own row range, ignored when always is true */
-    bool always; /* replay regardless of a band's own range: UI_BAND_ENTRY_CLIP_RESET,
+    recti_t rect; /* the physical pixels its drawing touches; a clip's own rect, none for a reset */
+    bool always;  /* replay regardless of a band's own range: UI_BAND_ENTRY_CLIP_RESET,
                                 and any command type command_rect() does not
                                 recognise (currently just MU_COMMAND_CLIP, whose
                                 effect is state for what follows, not pixels of
                                 its own) */
 } ui_band_entry_t;
 
-#define UI_EXTRA_RECT_MAX 4
+/* A bound entry as the last band frame drew it, kept past its commands:
+ * enough to tell next frame which of its pixels changed. */
+typedef struct {
+    recti_t rect;
+    uint64_t hash;      /* kind and bytes; a text's style too */
+    uint64_t glyph_key; /* a monospace text: all but its characters; 0 for anything else */
+    uint16_t text_at;   /* a monospace text: where its characters sit in the kept text */
+    uint16_t text_len;  /* UI_BAND_TEXT_UNKEPT once the kept text ran out of room */
+    uint16_t bin_at;    /* its entry in the bin, while this frame's */
+} ui_band_shown_t;
+
+_Static_assert(UI_BAND_BIN_MAX <= UINT16_MAX, "bin_at holds a bin index");
+
+/* The kept characters of a frame's monospace texts; past it, a changed text marks its whole rect. */
+#define UI_BAND_TEXT_MAX    1024
+#define UI_BAND_TEXT_UNKEPT UINT16_MAX
+/* The last band frame's entries and the frame being bound, swapped each frame. */
+#define UI_BAND_SIDES       2
+
+#define UI_EXTRA_RECT_MAX   4
 
 static ui_band_entry_t* ui_band_bin;
 static bool ui_band_bin_initialized;
+
+static ui_band_shown_t* ui_band_shown[UI_BAND_SIDES];
+static char* ui_band_shown_text[UI_BAND_SIDES];
+static int ui_band_shown_count;
+static int ui_band_shown_side;
 
 void
 ui_band_init(void) {
     if (!ui_band_bin_initialized) {
         ui_band_bin_initialized = true;
         ui_band_bin = memory_alloc(UI_BAND_BIN_MAX * sizeof *ui_band_bin, MEMORY_PSRAM);
+        for (int side = 0; side < UI_BAND_SIDES; side++) {
+            ui_band_shown[side] = memory_alloc(UI_BAND_BIN_MAX * sizeof *ui_band_shown[side], MEMORY_PSRAM);
+            ui_band_shown_text[side] = memory_alloc(UI_BAND_TEXT_MAX, MEMORY_PSRAM);
+        }
     }
+}
+
+/* Whether the kept history could be allocated. */
+static bool
+ui_band_shown_ready(void) {
+    for (int side = 0; side < UI_BAND_SIDES; side++) {
+        if (ui_band_shown[side] == NULL || ui_band_shown_text[side] == NULL) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static int ui_band_bin_count;
@@ -800,6 +967,33 @@ ui_queue_band_overlay_rect(int x, int y, int w, int h, uint32_t rgb) {
     }
 }
 
+/* The physical rect characters [first, first + count) of text `cmd` touch (count -1: the rest),
+ * after the transform, with the passes of an opaque text's style. */
+static mu_Rect
+text_span(const mu_Command* cmd, int first, int count) {
+    const affine2x_t t = ui_effective_transform();
+    const ui_font_scaled_t fs = ui_resolve_font_scaled(cmd->text.font);
+    const int before = draw_font_text_width(fs.font, cmd->text.str, first, fs.scale);
+    const int tw = draw_font_text_width(fs.font, cmd->text.str + first, count, fs.scale); /* count -1: to the end */
+    const int th = draw_font_height(fs.font, fs.scale);
+    const mu_Rect box = ui_transform_mu_rect(t, (mu_Rect){cmd->text.pos.x + before, cmd->text.pos.y, tw, th});
+    int x0 = box.x;
+    int y0 = box.y;
+    int x1 = box.x + box.w;
+    int y1 = box.y + box.h;
+    if (cmd->text.color.a == 255) {
+        ui_text_pass_t passes[UI_TEXT_MAX_PASSES];
+        const int n = ui_text_passes(ui_text_style, passes, UI_TEXT_MAX_PASSES);
+        for (int i = 0; i < n; i++) {
+            x0 = mathi_min(x0, box.x + passes[i].dx);
+            y0 = mathi_min(y0, box.y + passes[i].dy);
+            x1 = mathi_max(x1, box.x + box.w + passes[i].dx);
+            y1 = mathi_max(y1, box.y + box.h + passes[i].dy);
+        }
+    }
+    return (mu_Rect){x0, y0, x1 - x0, y1 - y0};
+}
+
 /* The physical rect `cmd`'s own drawing would touch, after the transform:
  * geometry only, no colour or font-pass work. False means "no extent of its
  * own" (MU_COMMAND_CLIP), which callers take to mean "always replay". */
@@ -813,28 +1007,7 @@ command_rect(const mu_Command* cmd, mu_Rect* out) {
         case UI_COMMAND_SWATCHES: *out = ui_transform_mu_rect(t, ((const ui_swatch_command_t*)cmd)->rect); return true;
         case UI_COMMAND_SPRITE: *out = ui_transform_mu_rect(t, ((const ui_sprite_command_t*)cmd)->rect); return true;
         case MU_COMMAND_ICON: *out = ui_transform_mu_rect(t, cmd->icon.rect); return true;
-        case MU_COMMAND_TEXT: {
-            const ui_font_scaled_t fs = ui_resolve_font_scaled(cmd->text.font);
-            const int tw = draw_font_text_width(fs.font, cmd->text.str, -1, fs.scale);
-            const int th = draw_font_height(fs.font, fs.scale);
-            const mu_Rect box = ui_transform_mu_rect(t, (mu_Rect){cmd->text.pos.x, cmd->text.pos.y, tw, th});
-            int x0 = box.x;
-            int y0 = box.y;
-            int x1 = box.x + box.w;
-            int y1 = box.y + box.h;
-            if (cmd->text.color.a == 255) {
-                ui_text_pass_t passes[UI_TEXT_MAX_PASSES];
-                const int n = ui_text_passes(ui_text_style, passes, UI_TEXT_MAX_PASSES);
-                for (int i = 0; i < n; i++) {
-                    x0 = mathi_min(x0, box.x + passes[i].dx);
-                    y0 = mathi_min(y0, box.y + passes[i].dy);
-                    x1 = mathi_max(x1, box.x + box.w + passes[i].dx);
-                    y1 = mathi_max(y1, box.y + box.h + passes[i].dy);
-                }
-            }
-            *out = (mu_Rect){x0, y0, x1 - x0, y1 - y0};
-            return true;
-        }
+        case MU_COMMAND_TEXT: *out = text_span(cmd, 0, -1); return true;
         default: return false;
     }
 }
@@ -851,7 +1024,7 @@ bin_entry(const ui_band_entry_t* entry) {
     if (!entry->always) {
         for (int b = 0; b < GFX_HEIGHT / GFX_BAND_HEIGHT; b++) {
             const int row0 = b * GFX_BAND_HEIGHT;
-            if (entry->y0 < row0 + GFX_BAND_HEIGHT && entry->y1 > row0) {
+            if (entry->rect.y < row0 + GFX_BAND_HEIGHT && recti_bottom(entry->rect) > row0) {
                 ui_band_overflow |= UINT32_C(1) << b;
             }
         }
@@ -862,76 +1035,293 @@ bin_entry(const ui_band_entry_t* entry) {
 static void
 bin_fill_rect(mu_Rect rect, mu_Color color) {
     const ui_band_entry_t entry = {
-        .kind = UI_BAND_ENTRY_FILL_RECT, .rect = rect, .color = color, .y0 = rect.y, .y1 = rect.y + rect.h};
+        .kind = UI_BAND_ENTRY_FILL_RECT, .fill = rect, .color = color, .rect = ui_recti_from_mu(rect)};
     (void)bin_entry(&entry);
 }
 
-/* Overflowed bands cannot hash omitted content, so remain dirty until their
- * complete stream fits the bin again. Other bands retain their hashes. */
-#define UI_BAND_HASH_MAX (GFX_HEIGHT / GFX_BAND_HEIGHT)
-_Static_assert(UI_BAND_HASH_MAX <= sizeof(uint32_t) * CHAR_BIT, "overflow mask holds every band");
-static uint64_t ui_band_hash[UI_BAND_HASH_MAX];
+/* Bands whose complete stream did not fit the bin: ui_band_overflow's bits. */
+#define UI_BAND_COUNT_MAX (GFX_HEIGHT / GFX_BAND_HEIGHT)
+_Static_assert(UI_BAND_COUNT_MAX <= sizeof(uint32_t) * CHAR_BIT, "overflow mask holds every band");
 
-/* Hashes whichever bound entries overlap [row0, row1): a COMMAND entry by
- * its own bytes (cmd->base.size is trustworthy: paint_canvas() already
- * relies on it the same way), a UI_BAND_ENTRY_FILL_RECT by its rect and
- * colour. Two
- * frames whose relevant entries hash the same drew the identical picture
- * in this band, mu_Command byte layout and all. */
+/* A COMMAND entry by its own bytes (cmd->base.size is trustworthy:
+ * paint_canvas() already relies on it the same way), and a text by the style
+ * it draws in; a UI_BAND_ENTRY_FILL_RECT by its rect and colour. Two entries
+ * that hash the same draw the same pixels at the same place. */
 static uint64_t
-hash_band_entries(int row0, int row1) {
-    uint64_t h = NAME_HASH64_OFFSET_BASIS;
-
-    for (int i = 0; i < ui_band_bin_count; i++) {
-        const ui_band_entry_t* e = &ui_band_bin[i];
-        if (!e->always && !(e->y0 < row1 && e->y1 > row0)) {
-            continue;
-        }
-        h = name_hash64_n(h, &e->kind, sizeof e->kind);
-        switch (e->kind) {
-            case UI_BAND_ENTRY_COMMAND: h = name_hash64_n(h, e->cmd, (size_t)e->cmd->base.size); break;
-            case UI_BAND_ENTRY_FILL_RECT:
-                h = name_hash64_n(h, &e->rect, sizeof e->rect);
-                h = name_hash64_n(h, &e->color, sizeof e->color);
-                break;
-            case UI_BAND_ENTRY_CLIP_RESET: break;
-        }
+hash_entry(const ui_band_entry_t* e) {
+    uint64_t h = name_hash64_n(NAME_HASH64_OFFSET_BASIS, &e->kind, sizeof e->kind);
+    switch (e->kind) {
+        case UI_BAND_ENTRY_COMMAND:
+            h = name_hash64_n(h, e->cmd, (size_t)e->cmd->base.size);
+            if (e->cmd->type == MU_COMMAND_TEXT) {
+                h = name_hash64_n(h, &ui_text_style, sizeof ui_text_style);
+            }
+            break;
+        case UI_BAND_ENTRY_FILL_RECT:
+            h = name_hash64_n(h, &e->fill, sizeof e->fill);
+            h = name_hash64_n(h, &e->color, sizeof e->color);
+            break;
+        case UI_BAND_ENTRY_CLIP_RESET: break;
     }
     return h;
 }
 
-/* The UI's own half of the per-band dirty decision in band mode and in an
- * expanded frame, whose picture may leave most rows clean: marks a band
- * dirty (gfx_mark_dirty(), gfx_present.c) exactly when what would replay into it
- * changed since last frame, at that band's own full width: an entry's own
- * rect narrower than the band is not tracked per-entry here, only per-band. */
+/* A monospace text's all but its characters: two texts with the same key and
+ * length differ only in the glyphs whose characters differ. 0 otherwise. */
+static uint64_t
+glyph_key(const ui_band_entry_t* e) {
+    if (e->kind != UI_BAND_ENTRY_COMMAND || e->cmd->type != MU_COMMAND_TEXT
+        || ui_resolve_font_scaled(e->cmd->text.font).font->advance != NULL) {
+        return 0;
+    }
+    const mu_TextCommand* text = &e->cmd->text;
+    uint64_t h = name_hash64_n(NAME_HASH64_OFFSET_BASIS, &text->font, sizeof text->font);
+    h = name_hash64_n(h, &text->pos, sizeof text->pos);
+    h = name_hash64_n(h, &text->color, sizeof text->color);
+    h = name_hash64_n(h, &ui_text_style, sizeof ui_text_style);
+    return h == 0 ? 1 : h;
+}
+
+/* Entry `e` drawn under `clip` as next frame compares it, its characters
+ * kept in `text` from *used. The clip is part of what it draws. */
+static ui_band_shown_t
+shown_of(const ui_band_entry_t* e, recti_t clip, char* text, int* used) {
+    const uint64_t key = glyph_key(e);
+    ui_band_shown_t shown = {
+        .rect = recti_intersect(e->rect, clip),
+        .hash = name_hash64_n(hash_entry(e), &clip, sizeof clip),
+        .glyph_key = key == 0 ? 0 : name_hash64_n(key, &clip, sizeof clip) | 1,
+    };
+    if (shown.glyph_key != 0) {
+        const int len = (int)strlen(e->cmd->text.str);
+        shown.text_len = UI_BAND_TEXT_UNKEPT;
+        if (len < UI_BAND_TEXT_UNKEPT && *used + len <= UI_BAND_TEXT_MAX) {
+            memcpy(text + *used, e->cmd->text.str, (size_t)len);
+            shown.text_at = (uint16_t)*used;
+            shown.text_len = (uint16_t)len;
+            *used += len;
+        }
+    }
+    return shown;
+}
+
+/* Marks `r` changed: into `sink`'s leaves, which ui_end() in the framebuffer
+ * then paints again, or with a NULL sink into the gfx dirt. */
 static void
-mark_changed_ui_bands(void) {
-    const gfx_mode_t* const mode = gfx_mode_current();
-    const bool bands = mode->layout == GFX_LAYOUT_BANDS;
-    if (!bands && !gfx_frame_expanded()) {
+mark_rect(gfx_dirty_leaves_t* sink, recti_t r) {
+    if (recti_is_empty(r)) {
         return;
     }
-    const int band_height = bands ? mode->band_height : GFX_BAND_HEIGHT;
-    const int band_count = mode->height / band_height;
+    if (sink != NULL) {
+        gfx_dirty_leaves_add(sink, every_leaf(), r);
+    } else {
+        gfx_mark_dirty(r.x, r.y, r.w, r.h);
+    }
+}
 
-    for (int b = 0; b < band_count && b < UI_BAND_HASH_MAX; b++) {
-        const int row0 = b * band_height;
-        const uint64_t h = hash_band_entries(row0, row0 + band_height);
-        const bool overflow = (ui_band_overflow & (UINT32_C(1) << b)) != 0;
-        if (overflow || h != ui_band_hash[b]) {
-            gfx_mark_dirty(0, row0, mode->width, band_height);
-            ui_band_hash[b] = overflow ? 0 : h;
+/* Whether two kept entries draw the same pixels at the same place. */
+static bool
+shown_same(const ui_band_shown_t* a, const ui_band_shown_t* b) {
+    return a->hash == b->hash && recti_equals(a->rect, b->rect);
+}
+
+/* Entry `now` drew `was`'s place last frame: marks the pixels that may differ.
+ * A monospace text that changed only characters marks only their glyphs. */
+static void
+mark_entry_change(gfx_dirty_leaves_t* sink, const ui_band_entry_t* now, const ui_band_shown_t* now_shown,
+                  const ui_band_shown_t* was, const char* was_text) {
+    if (shown_same(now_shown, was)) {
+        return;
+    }
+    if (now_shown->glyph_key != 0 && now_shown->glyph_key == was->glyph_key && was->text_len != UI_BAND_TEXT_UNKEPT
+        && recti_equals(now_shown->rect, was->rect) && strlen(now->cmd->text.str) == was->text_len) {
+        for (int i = 0; i < was->text_len; i++) {
+            if (now->cmd->text.str[i] != was_text[was->text_at + i]) {
+                mark_rect(sink, ui_recti_from_mu(text_span(now->cmd, i, 1)));
+            }
         }
+        return;
+    }
+    mark_rect(sink, was->rect);
+    mark_rect(sink, now_shown->rect);
+}
+
+/* This frame's drawing entries kept into `now`, each with the clip in force:
+ * clips and resets draw nothing themselves, so a changed clip changes every
+ * entry under it. Returns their count. */
+static int
+keep_shown(ui_band_shown_t* now, char* text) {
+    int used = 0;
+    int count = 0;
+    recti_t clip = GFX_SCREEN_RECT;
+    for (int i = 0; i < ui_band_bin_count; i++) {
+        const ui_band_entry_t* e = &ui_band_bin[i];
+        if (e->kind == UI_BAND_ENTRY_CLIP_RESET) {
+            clip = GFX_SCREEN_RECT;
+        } else if (e->kind == UI_BAND_ENTRY_COMMAND && e->cmd->type == MU_COMMAND_CLIP) {
+            clip = e->rect;
+        } else {
+            now[count] = shown_of(e, clip, text, &used);
+            now[count++].bin_at = (uint16_t)i;
+        }
+    }
+    return count;
+}
+
+/* Last frame's kept entries against this frame's in stream order, each
+ * change marked at its own rect. One entry inserted or removed is seen one
+ * ahead and marks only itself. */
+static void
+mark_shown_changes(gfx_dirty_leaves_t* sink, const ui_band_shown_t* was, int was_count, const char* was_text,
+                   const ui_band_shown_t* now, int now_count) {
+    int i = 0; /* last frame's entry */
+    int j = 0; /* this frame's */
+    while (i < was_count && j < now_count) {
+        if (j + 1 < now_count && !shown_same(&now[j], &was[i]) && shown_same(&now[j + 1], &was[i])) {
+            mark_rect(sink, now[j++].rect); /* inserted before was[i] */
+        } else if (i + 1 < was_count && !shown_same(&now[j], &was[i]) && shown_same(&now[j], &was[i + 1])) {
+            mark_rect(sink, was[i++].rect); /* removed before now[j] */
+        } else {
+            mark_entry_change(sink, &ui_band_bin[now[j].bin_at], &now[j], &was[i], was_text);
+            i++;
+            j++;
+        }
+    }
+    for (; i < was_count; i++) {
+        mark_rect(sink, was[i].rect);
+    }
+    for (; j < now_count; j++) {
+        mark_rect(sink, now[j].rect);
+    }
+}
+
+/* Keeps this frame's bin as `self`'s shown history, marking into `sink`
+ * (NULL: the gfx dirt) what changed since `self`'s last frame. False when
+ * there was no such frame to compare against, or the bin overflowed and
+ * nothing is kept. */
+static bool
+advance_shown(ui_shown_owner_t self, gfx_dirty_leaves_t* sink) {
+    if (ui_band_overflow != 0 || !ui_band_shown_ready()) {
+        ui_shown_owner = UI_SHOWN_NONE;
+        return false;
+    }
+    const int side = ui_band_shown_side;
+    const int now_count = keep_shown(ui_band_shown[!side], ui_band_shown_text[!side]);
+    const bool diffed = ui_shown_owner == self;
+    if (diffed) {
+        mark_shown_changes(sink, ui_band_shown[side], ui_band_shown_count, ui_band_shown_text[side],
+                           ui_band_shown[!side], now_count);
+    }
+    ui_band_shown_side = !side;
+    ui_band_shown_count = now_count;
+    ui_shown_owner = self;
+    return diffed;
+}
+
+/* The UI's half of the dirty decision in band mode and in an expanded frame:
+ * what changed since the last frame, marked where it changed. With no last
+ * frame, or an overflowed bin, every band is marked whole. */
+static void
+mark_changed_ui_entries(void) {
+    const gfx_mode_t* const mode = gfx_mode_current();
+    if (mode->layout != GFX_LAYOUT_BANDS && !gfx_frame_expanded()) {
+        ui_shown_owner = UI_SHOWN_NONE;
+        return;
+    }
+    if (!advance_shown(UI_SHOWN_BANDS, NULL)) {
+        gfx_mark_dirty(0, 0, mode->width, mode->height);
     }
 }
 
 void
 ui_clear_band_overlay(void) {
+    /* The last frame bound no UI: what the one before drew has gone. Seen here,
+     * a UI that stops drawing clears one frame after its last. */
+    if (!ui_band_active && ui_shown_owner == UI_SHOWN_BANDS) {
+        for (int i = 0; i < ui_band_shown_count; i++) {
+            mark_rect(NULL, ui_band_shown[ui_band_shown_side][i].rect);
+        }
+        ui_band_shown_count = 0;
+    }
     ui_band_bin_count = 0;
     extra_rect_count = 0;
     ui_band_active = false;
     ui_band_overflow = 0;
+}
+
+/* A command's entry: a clip changes what follows inside it; a command of no
+ * known extent, anything. */
+static ui_band_entry_t
+command_entry(mu_Command* cmd) {
+    ui_band_entry_t entry = {.kind = UI_BAND_ENTRY_COMMAND, .cmd = cmd};
+    mu_Rect rect = {0};
+    entry.always = !command_rect(cmd, &rect);
+    if (!entry.always) {
+        entry.rect = ui_recti_from_mu(rect);
+    } else if (cmd->type == MU_COMMAND_CLIP) {
+        entry.rect = command_clip(cmd);
+    } else {
+        entry.rect = GFX_SCREEN_RECT;
+    }
+    return entry;
+}
+
+/* Every canvas into a fresh bin in painting order: its background, if it has
+ * one, its commands, then its clip reset. */
+static void
+bin_canvases(uint32_t background_rgb) {
+    ui_band_bin_count = 0;
+    ui_band_overflow = 0;
+    for (int i = 0; i < ui_ctx.root_list.idx && i < MU_ROOTLIST_SIZE; i++) {
+        const mu_Container* cnt = ui_ctx.root_list.items[i];
+        if (background_rgb != UI_NO_BACKGROUND) {
+            bin_fill_rect(canvas_physical_rect(cnt), ui_rgb(background_rgb));
+        }
+        mu_Command* cmd = NULL;
+        while (next_canvas_command(cnt, &cmd)) {
+            const ui_band_entry_t entry = command_entry(cmd);
+            (void)bin_entry(&entry);
+        }
+        const ui_band_entry_t reset = {.kind = UI_BAND_ENTRY_CLIP_RESET, .cmd = cnt->tail, .always = true};
+        (void)bin_entry(&reset);
+    }
+}
+
+/* The whole frame over its background, in painting order: each canvas's slot,
+ * place and commands. Two frames with the same key draw the same pixels. */
+static uint64_t
+hash_framebuffer_ui(int n, uint32_t background_rgb) {
+    uint64_t h = name_hash64_n(NAME_HASH64_OFFSET_BASIS, &background_rgb, sizeof background_rgb);
+    h = name_hash64_n(h, &ui_text_style, sizeof ui_text_style);
+    for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
+        const mu_Container* cnt = ui_ctx.root_list.items[i];
+        const int slot = (int)(cnt - ui_ctx.containers);
+        const mu_Rect phys = canvas_physical_rect(cnt);
+        const uint64_t commands = hash_canvas(cnt);
+        h = name_hash64_n(h, &slot, sizeof slot);
+        h = name_hash64_n(h, &phys, sizeof phys);
+        h = name_hash64_n(h, &commands, sizeof commands);
+    }
+    return h;
+}
+
+/* ui_end()'s frame over a background against the last it kept: true, with
+ * the leaves whose pixels may differ in `changed`, when there is one to
+ * compare against. A frame with the kept one's key is that frame, and
+ * nothing is binned. */
+static __attribute__((noinline)) bool
+framebuffer_ui_changes(int n, uint32_t background_rgb, gfx_dirty_leaves_t* changed) {
+    static uint64_t kept_key;
+    *changed = (gfx_dirty_leaves_t){0};
+    const uint64_t key = hash_framebuffer_ui(n, background_rgb);
+    if (ui_shown_owner == UI_SHOWN_FRAMEBUFFER && !ui_invalidated && key == kept_key) {
+        return true;
+    }
+    kept_key = key;
+    bin_canvases(background_rgb);
+    const bool diffed = advance_shown(UI_SHOWN_FRAMEBUFFER, changed) && !ui_invalidated;
+    ui_band_bin_count = 0;
+    return diffed;
 }
 
 void
@@ -941,35 +1331,12 @@ ui_end_for_bands(uint32_t background_rgb) {
     const int64_t began_us = band_stats_frames > 0 ? timing_now_us() : 0;
 #endif
     ui_band_active = true;
-    ui_band_overflow = 0;
     ui_band_fallbacks = 0;
     ui_band_background = background_rgb;
     ui_end_commands();
     FRAME_COST_BEGIN(paint_from);
 
-    ui_band_bin_count = 0;
-    const int n = ui_ctx.root_list.idx;
-
-    for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
-        const mu_Container* cnt = ui_ctx.root_list.items[i];
-
-        if (background_rgb != UI_NO_BACKGROUND) {
-            bin_fill_rect(canvas_physical_rect(cnt), ui_rgb(background_rgb));
-        }
-
-        mu_Command* cmd = NULL;
-        while (next_canvas_command(cnt, &cmd)) {
-            ui_band_entry_t entry = {.kind = UI_BAND_ENTRY_COMMAND, .cmd = cmd};
-            mu_Rect rect = {0};
-            entry.always = !command_rect(cmd, &rect);
-            entry.y0 = rect.y;
-            entry.y1 = rect.y + rect.h;
-            (void)bin_entry(&entry);
-        }
-
-        const ui_band_entry_t reset = {.kind = UI_BAND_ENTRY_CLIP_RESET, .cmd = cnt->tail, .always = true};
-        (void)bin_entry(&reset);
-    }
+    bin_canvases(background_rgb);
 
     for (int i = 0; i < extra_rect_count; i++) {
         const ui_extra_rect_t* r = &extra_rects[i];
@@ -977,7 +1344,7 @@ ui_end_for_bands(uint32_t background_rgb) {
     }
     replay_rect_count = extra_rect_count;
     extra_rect_count = 0;
-    mark_changed_ui_bands();
+    mark_changed_ui_entries();
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
     ui_band_cost_us = began_us != 0 ? timing_now_us() - began_us : 0;
     ui_band_stats_pending = began_us != 0;
@@ -987,7 +1354,7 @@ ui_end_for_bands(uint32_t background_rgb) {
 
 static bool
 band_overflows(int row0, int row1) {
-    for (int b = 0; b < UI_BAND_HASH_MAX; b++) {
+    for (int b = 0; b < UI_BAND_COUNT_MAX; b++) {
         if (b * GFX_BAND_HEIGHT < row1 && (b + 1) * GFX_BAND_HEIGHT > row0
             && (ui_band_overflow & (UINT32_C(1) << b)) != 0) {
             return true;
@@ -1012,19 +1379,27 @@ replay_full_band(void) {
     }
 }
 
+/* Replays the entries touching `area` (rows [row0, row1), or the box the
+ * replay was clipped to), every clip they set kept inside it. */
 static void
-replay_binned_band(int row0, int row1) {
+replay_binned_band(recti_t area) {
     for (int i = 0; i < ui_band_bin_count; i++) {
         const ui_band_entry_t* e = &ui_band_bin[i];
-        if (!e->always && !(e->y0 < row1 && e->y1 > row0)) {
+        if (!e->always && recti_is_empty(recti_intersect(e->rect, area))) {
             continue;
         }
         switch (e->kind) {
-            case UI_BAND_ENTRY_COMMAND: draw_command(e->cmd); break;
-            case UI_BAND_ENTRY_FILL_RECT:
-                draw_rect(e->rect.x, e->rect.y, e->rect.w, e->rect.h, mu_color_to_gfx(e->color));
+            case UI_BAND_ENTRY_COMMAND:
+                if (e->cmd->type == MU_COMMAND_CLIP) {
+                    gfx_set_clip(recti_intersect(e->rect, area));
+                } else {
+                    draw_command(e->cmd);
+                }
                 break;
-            case UI_BAND_ENTRY_CLIP_RESET: draw_clear_clip();
+            case UI_BAND_ENTRY_FILL_RECT:
+                draw_rect(e->fill.x, e->fill.y, e->fill.w, e->fill.h, mu_color_to_gfx(e->color));
+                break;
+            case UI_BAND_ENTRY_CLIP_RESET: gfx_set_clip(area);
 #ifndef ESP_PLATFORM
                 if (ui_canvas_painted_for_test != NULL) {
                     for (int root = 0; root < ui_ctx.root_list.idx; root++) {
@@ -1053,7 +1428,8 @@ ui_replay_band(int row0, int row1) {
         ui_band_fallbacks++;
         replay_full_band();
     } else {
-        replay_binned_band(row0, row1);
+        /* The clip the replay starts with bounds it: the box an expanded frame sends. */
+        replay_binned_band(recti_intersect(gfx_clip(), (recti_t){0, row0, GFX_WIDTH, row1 - row0}));
     }
 
 #if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
