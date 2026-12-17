@@ -117,23 +117,50 @@ def main(argv=None):
     parser.add_argument('--object')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--choice', action='store_true', help='price openings without baking')
+    parser.add_argument('--keep-every-opening', action='store_true',
+                        help='measure closed openings with covered rows regardless of saving, shift or deep share')
+    parser.add_argument('--metre', type=float, help='enable openings with this many source units per metre')
+    modes.add_argument('--levels', type=Path, metavar='DIR', help='write simplified start and CPU levels without fitting')
     modes.add_argument('--docs', action='store_true')
     modes.add_argument('--audit', type=Path, metavar='BUNDLE',
                        help='audit an existing start or fit and write opening counts beside it')
     parser.add_argument('--table', nargs='?', const='-', metavar='OUTPUT')
     args = parser.parse_args(argv)
-    if (args.choice or args.audit) and args.table is not None:
-        parser.error('--choice and --audit cannot produce a CSV table')
-    if not args.choice and not args.docs and not args.audit and args.table is None:
-        parser.error('specify --choice, --docs, --audit or --table')
+    if (args.keep_every_opening or args.metre is not None) and not (args.choice or args.levels):
+        parser.error('opening options require --choice or --levels')
+    if (args.choice or args.levels or args.audit) and args.table is not None:
+        parser.error('--choice, --levels and --audit cannot produce a CSV table')
+    if not args.choice and not args.levels and not args.docs and not args.audit and args.table is None:
+        parser.error('specify --choice, --levels, --docs, --audit or --table')
     path = args.scene
-    if args.choice or args.docs or args.audit:
+    if args.choice or args.levels or args.docs or args.audit:
         if not args.object:
-            parser.error('--choice, --docs and --audit require --object')
+            parser.error('--choice, --levels, --docs and --audit require --object')
         scene = load_scene(args.scene)
         job = scene_mesh_renderer(scene, args.object)
         if job is None:
             parser.error('--object must name a mesh renderer')
+        if args.metre is not None:
+            from r3d.import_settings import load_geometry
+
+            settings = copy(job.settings)
+            load_geometry({"openings": {"metre": args.metre}}, settings)
+            job.settings.openings = settings.openings
+        if args.keep_every_opening:
+            if job.settings.openings is None:
+                parser.error('specify --metre or configure geometry.openings')
+            job.settings.openings.choice = None
+        if args.levels:
+            from r3d import mesh_bundle, mesh_import
+            from r3d.lod.levels_stage import levels
+
+            args.levels.mkdir(parents=True, exist_ok=True)
+            mesh_import.write_baked(job, scene, args.levels, job.asset_name)
+            start = mesh_bundle.start_file(job, args.levels)
+            output = start.with_suffix('.levels' + start.suffix)
+            output.write_bytes(levels(start.read_bytes(), job.asset_name, True, job.settings.meshlet_triangles))
+            print(start, output)
+            return 0
         if args.choice:
             report_choice(job, scene)
             return 0

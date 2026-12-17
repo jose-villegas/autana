@@ -366,7 +366,9 @@ def price_offer(offer, share, choice):
     floor = sum(floor_saving(whole, rest, share) for whole, rest in pairs)
     ring = ring_cost(rings, share)
     card = len(saved) and floor > triangles + ring and (choice == "card" or (choice == "auto" and shift <= PARALLAX_LIMIT))
-    reason = ("saving" if card else "fit" if choice == "fit" else "shift"
+    if choice is None:
+        card = len(saved) > 0
+    reason = ("measurement" if card and choice is None else "saving" if card else "fit" if choice == "fit" else "shift"
               if choice == "auto" and shift > PARALLAX_LIMIT else "no rows" if not len(saved) else "saving too low")
     return Choice(len(saved), floor - ring, triangles + ring, shift, bool(card), ring, triangles, texels, reason)
 

@@ -167,6 +167,9 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
                              inspection.cards[drawn_face[shown]]]
                 where = origins[over] + rays[over] * drawn_z[over, None]
                 over = over[polygon(np.asarray(choice["quad"])).contains_points(plane.uv(where))]
+                # A reveal can be visible outside the back plane but inside the wall's cut.
+                wall_hits = origins[over] + rays[over] * source_z[over, None]
+                over = over[~cut.contains_points(plane.uv(wall_hits))]
                 row["over_wall"] += len(over)
                 objects.update(inspection.src.tri_o[source_face[over]])
                 missing = inside & source_hit & ~drawn_hit

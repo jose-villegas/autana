@@ -90,10 +90,10 @@ def _slab_source(source, reach, triangles):
 
 
 def _capture_samples(plane, polygon, depth_range, texel, source, job, scene, triangles, *, opaque=False, tiled=False,
-                     footprint=None, background=None):
+                     footprint=None, background=None, resolution=None):
     corners = polygon[0]
     axes = corners[[1, -1]] - corners[0]
-    width, height = picture_size(corners, texel)
+    width, height = resolution or picture_size(corners, texel)
     if opaque and not tiled and max(width, height) > PAGE_CONTENT_SIDE:
         raise ValueError(f"opening capture exceeds one page at pitch {texel}")
     uv = corners[0] + texel_grid(width, height, SUPERSAMPLES) @ axes
@@ -140,10 +140,10 @@ def capture(plane, polygon, depth_range, texel, source, job, scene, triangles=No
 
 
 def capture_opaque(plane, polygon, depth_range, texel, source, job, scene, triangles=None, *, tiled=False,
-                   footprint=None, background=()):
+                   footprint=None, background=(), resolution=None):
     """Fill missed and unlit samples with the picture's mean hit colour before downsampling."""
     samples, hits = _capture_samples(plane, polygon, depth_range, texel, source, job, scene, triangles, opaque=True,
-                                     tiled=tiled, footprint=footprint, background=background)
+                                     tiled=tiled, footprint=footprint, background=background, resolution=resolution)
     if hits.any():
         samples[~hits] = samples[hits].mean(axis=0)
     return samples.mean(axis=(1, 3))

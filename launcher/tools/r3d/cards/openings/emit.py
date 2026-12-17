@@ -1,4 +1,4 @@
-"""Pack opaque opening pictures and emit one quad per mip-aligned tile."""
+"""Pack opaque opening pictures and emit tiled lids on the wall boundary."""
 
 import numpy as np
 from scipy.cluster.hierarchy import DisjointSet
@@ -61,16 +61,80 @@ def budget_scale(pockets, pitches, budget):
     return high, trials
 
 
-def rim_mesh(pocket, size=None):
-    """Inward axes give counterclockwise UV triangles inward normals."""
-    uv, = pocket.loops
+def held_rim(pocket, boundary, scale):
+    """Match the simplified wall's open edges to the rectangle in output ticks."""
     plane = pocket.hole.plane
-    points = uv @ np.array([plane.u, plane.v]) + (plane.d0 - pocket.card_depth) * plane.n
-    if size is None:
-        return points, RIM_UVS, RIM_TRIANGLES
-    axes = points[[1, -1]] - points[0]
-    return [(points[0] + ((lo + RIM_UVS * (hi - lo)) / size) @ axes, RIM_UVS, RIM_TRIANGLES)
-            for lo, hi in picture_tiles(size)]
+    corners = pocket.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
+    centre = corners.mean(axis=0)
+    slack = np.sqrt(plane.n.size) / (2 * scale)
+    ids = boundary.query_ball_point(centre, np.linalg.norm(corners[0] - centre) + slack)
+    points = boundary.data[ids]
+    points = points[np.abs(plane.depth(points)) <= slack]
+    lo, hi = pocket.outline[[0, 2]] @ pocket.axes.T
+    uv = plane.uv(points) @ pocket.axes.T
+    distance = np.maximum(lo - uv, uv - hi).max(axis=1)
+    points = points[np.abs(distance) <= slack]
+    # A corner can be over a freed neighbour with no surviving wall face.
+    missing = (np.linalg.norm(corners[:, None] - points, axis=2) > slack).all(axis=1)
+    return np.unique(np.rint(np.vstack((points, corners[missing])) * scale), axis=0) / scale
+
+
+def rim_mesh(pocket, size=None, *, border=None, scale=None):
+    """Coverage preview or tiled lid. The outer loop uses the wall's exact stored positions."""
+    plane = pocket.hole.plane
+    uv = pocket.loops[0] if border is None else pocket.outline
+    wall = uv @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
+    depth = pocket.card_depth
+    if border is not None:
+        depth = max(depth, plane.depth(border).max())
+    points = wall - depth * plane.n
+    basis = wall[[1, -1]] - wall[0]
+    if border is None:
+        if size is None:
+            return points, RIM_UVS, RIM_TRIANGLES
+        return [(points[0] + ((lo + RIM_UVS * (hi - lo)) / size) @ basis, RIM_UVS, RIM_TRIANGLES)
+                for lo, hi in picture_tiles(size)]
+
+    from scipy.spatial import Delaunay
+
+    span = np.linalg.norm(basis, axis=1)
+    local = np.clip((border - wall[0]) @ basis.T / span**2, 0., 1.)
+    # Only the texture coordinates snap to an edge.
+    local = np.where(np.abs(local - np.rint(local)) * span <= np.sqrt(plane.n.size) / (2 * scale),
+                     np.rint(local), local)
+    recessed = np.any(np.rint(points * scale) != np.rint(wall * scale))
+    bounds = [(np.zeros(2), np.ones(2))] if size is None else [(a / size, b / size) for a, b in picture_tiles(size)]
+    meshes = []
+    for lo, hi in bounds:
+        tile = lo + RIM_UVS * (hi - lo)
+        base = points[0] + tile @ basis
+        if not recessed:
+            inside = ((local >= lo) & (local <= hi)).all(axis=1)
+            coords, index = np.unique(np.vstack((local[inside], tile)), axis=0, return_index=True)
+            positions = np.vstack((border[inside], base))[index]
+            triangles = Delaunay(coords).simplices[:, ::-1]
+        else:
+            # Walk each outer edge once. At a tile seam the next strip starts at the same rim vertex.
+            triangles = list(RIM_TRIANGLES)
+            for i, a in enumerate(tile):
+                j = (i + 1) % len(tile)
+                b = tile[j]
+                fixed = np.flatnonzero(a == b)[0]
+                if a[fixed] not in (0., 1.):
+                    continue
+                edge = np.flatnonzero(local[:, fixed] == a[fixed])
+                along = (local[edge] - a) @ (b - a) / np.dot(b - a, b - a)
+                order = np.argsort(along)
+                start, end = np.searchsorted(along[order], [0., 1.], side="right")
+                run = edge[order[max(0, start - 1):end]] + len(tile)
+                triangles.extend([u, i, v] for u, v in zip(run, run[1:]))
+                triangles.append([run[-1], i, j])
+            used, ids = np.unique(triangles, return_inverse=True)
+            positions = np.vstack((base, border))[used]
+            coords = np.vstack((tile, local))[used]
+            triangles = ids.reshape(-1, 3)
+        meshes.append((np.rint(positions * scale) / scale, np.clip((coords - lo) / (hi - lo), 0., 1.), triangles))
+    return meshes[0] if size is None else meshes
 
 
 def opening_mesh(meshes):

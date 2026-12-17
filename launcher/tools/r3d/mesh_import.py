@@ -50,7 +50,7 @@ from r3d.light import (  # noqa: E402
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.morph import morph_blob
 from r3d.lit_mesh import (  # noqa: E402
-    POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK, back_rows, bundle_entries, build_lit_mesh, rest_bundle_entries,
+    POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK, MeshIndexLimit, back_rows, bundle_entries, build_lit_mesh, rest_bundle_entries,
 )
 from r3d.mesh_source import load_source, load_glb_source, path_light_for, with_triangles
 from r3d.meshopt import PERMISSIVE
@@ -299,7 +299,7 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
 def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units=None, *, flat=None):
     """Return pricing and placement functions. Units use full-source row indices."""
     from r3d.cards.emit import SIDE_PERCENTILES
-    from r3d.cards.openings.capture import capture_opaque, picture_size, probe_pixels, texel_size
+    from r3d.cards.openings.capture import capture_opaque, probe_pixels, texel_size
     from r3d.cards.openings.emit import budget_scale, opening_mesh, opening_shape, rim_mesh
     from r3d.cards.openings.holes import wall_holes
     from itertools import groupby
@@ -335,13 +335,16 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
         return None
     src.alpha_test = AlphaTest(src, job.settings.alpha_keep)
     query = RayQuery(src.p, src.tri_v, hit_filter=camera_filter(src))
-    detected = pockets(src, holes, query, glass, **({} if flat is None else {"flat": flat}))
+    settings = getattr(job.settings, "openings", None)
+    mode = getattr(settings, "choice", "auto")
+    options = {} if flat is None else {"flat": flat}
+    if mode is None:
+        options["keep_every"] = True
+    detected = pockets(src, holes, query, glass, **options)
     if not detected:
         log(f"openings timing: detection {perf_counter() - started:.3f}s")
         log("openings: 0 detected, 0 merged, 0 surviving")
         return None
-    settings = getattr(job.settings, "openings", None)
-    mode = getattr(settings, "choice", "auto")
     count = len(detected)
     points = src.p[src.tri_v]
     reserved = [np.flatnonzero(np.isin(source_rows, rows)) for rows in units or ()] + curve_rows
@@ -408,14 +411,12 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
         meshes, selections = [], []
         retained = {i for i, rows in enumerate(curve_rows) if not choice.owned[rows[0]]}
         counts = {}
-        for (index, pocket), pitch in zip(openings, pitches, strict=True):
+        for index, pocket in openings:
             plane = pocket.hole.plane
             corners, = pocket.loops
-            if choice.sizing:
-                meshes.extend(rim_mesh(pocket, picture_size(pocket.loops[0], pitch * choice.sizing[0])))
-            else:
-                meshes.append(rim_mesh(pocket))
             wall = pocket.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
+            # Reserve the corners and reveal before the allocator chooses the wall's remaining vertices.
+            meshes.extend(rim_mesh(pocket, pocket.picture, border=wall, scale=1 / tick))
             records[index][mesh_bundle.OPENING_RIM] = dict(polygons=[pocket.aperture.tolist()],
                                                            points=pocket.rim.points.tolist())
             records[index]["corners"] = (wall - pocket.card_depth * plane.n).tolist()
@@ -438,6 +439,38 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
         shape["foreground"] = [part for parts in growth for part in parts]
         shape["wall_cuts"] = [(p, records[i][mesh_bundle.OPENING_RIM]) for i, p in openings]
 
+        initial = len(shape["tris"])
+        supports = {}
+
+        def fit_lids(positions, tris):
+            """Charge the surviving boundary to this allocation trial before accepting its budget."""
+            from scipy.spatial import cKDTree
+            from r3d.cards.openings.emit import held_rim
+            from r3d.geometry import open_edges, weld_keeping
+
+            stored, faces = weld_keeping(np.rint(positions / tick), tris)
+            edges, _ = open_edges(faces)
+            boundary = cKDTree(stored[np.unique(edges)] * tick)
+            meshes.clear()
+            for index, pocket in openings:
+                rim = records[index][mesh_bundle.OPENING_RIM]
+                supports.setdefault(index, rim["points"])
+                pocket = replace(pocket, footprint=np.asarray(rim["polygons"][0]), envelope=None)
+                border = held_rim(pocket, boundary, 1 / tick)
+                plane = pocket.hole.plane
+                depth = max(pocket.card_depth, plane.depth(border).max())
+                corners = pocket.outline @ np.array([plane.u, plane.v]) + (plane.d0 - depth) * plane.n
+                records[index]["corners"] = (np.rint(corners / tick) * tick).tolist()
+                rim["points"] = np.unique(np.vstack((supports[index], border)), axis=0).tolist()
+                tiles = rim_mesh(pocket, pocket.picture, border=border, scale=1 / tick)
+                meshes.extend(tiles)
+                records[index]["choice"].update(vertices=sum(len(m[0]) for m in tiles),
+                                                 triangles=sum(len(m[2]) for m in tiles))
+            shape.update(opening_mesh(meshes))
+            return len(shape["tris"]) - initial
+
+        shape["fit_lids"] = fit_lids
+
         def capture():
             scale, trials = choice.sizing or budget_scale(captured, pitches, budget)
             source = lit_source(job, scene, hide_cards=True, hidden_cards=hidden_cards, variant=reference_variant())
@@ -453,7 +486,8 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
                 plane = pocket.hole.plane
                 rows = np.union1d(owned, pocket.fragments)
                 behind = owned[(plane.depth(points[owned]) > pocket.card_depth).any(axis=1)]
-                image = capture_opaque(plane, pocket.loops, (pocket.near, pocket.card_depth), pitch, source, job, scene,
+                image = capture_opaque(plane, (pocket.outline,), (pocket.near, pocket.card_depth), pitch, source, job, scene,
+                                       resolution=pocket.picture,
                                        triangles=source_rows[rows], tiled=tiles > 1, footprint=pocket.outline,
                                        background=source_rows[behind])
                 captures.append(image)
@@ -570,11 +604,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
             record["choice"].update(result._asdict())
     prepared.clear()
     pieces.clear()
-    if capture:
-        with recorder.step("opening capture", int(winner.owned.sum())) as step:
-            capture()
-            step["triangles_out"] = len(shapes[0]["tris"])
-    return next(passes)
+    return passes.send(capture)
 
 
 def retained_curves(parts, keep):
@@ -848,6 +878,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
         step["triangles_out"] = len(tris)
     ceiling = getattr(renderer.variant, "ceiling", None)
     # Cards are paid first: each copy draws its card and each prototype stores it.
+    fit_lids = opening_shapes[0].pop("fit_lids", None) if opening_shapes else None
     opening_triangles = sum(len(shape["tris"]) for shape in opening_shapes)
     card_triangles = (opening_triangles + sum(report['drawn'] for _, _, report in accepted_cards),
                       opening_triangles + sum(report['triangles'] for _, _, report in accepted_cards))
@@ -859,7 +890,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
             allocation = Allocation(
                 tri_o=owners, object_names=src.object_names, material_names=src.names, selection=selected,
                 double_sided=tuple(i for i, name in enumerate(src.names) if name in double_names),
-                ceiling=ceiling, fixed=card_triangles,
+                ceiling=ceiling, fixed=card_triangles, boundary_cost=fit_lids,
                 split_rate=allocate.SPLIT_RATE if getattr(renderer, "fit", None) is not None else 0.0,
                 shade=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m, occluder, bounce, **kw))
                       if job.bake else None,
@@ -873,7 +904,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
                 positions, rgb.astype(np.float64), tris, tri_mat, renderer.variant.triangles,
                 allocation=allocation, colour_deviation=steps.colour_deviation, seal_seams=steps.seal_seams,
                 locked_ticks=rim, defer=True, piece_cache=piece_cache, **scale)
-    yield budget
+    capture = yield budget
     with recorder.step("simplify", len(tris)) as step:
         if len(required_owners):
             positions, rgb, tris, tri_mat = next(passes)
@@ -882,6 +913,13 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
             rgb = np.clip(np.round(rgb), 0, 255).astype(np.int64)
             tri_double = np.isin(tri_mat, [index for index, name in enumerate(src.names) if name in double_names]).astype(np.int64)
         step["triangles_out"] = len(tris)
+    if capture:
+        with recorder.step("opening capture", int(replaced.sum())) as step:
+            if not len(required_owners):
+                fit_lids(positions, tris)
+            capture()
+            step["triangles_out"] = len(opening_shapes[0]["tris"])
+        rim = rim_ticks(opening_shapes, position_scale)
     geometry = SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris,
                                tri_double=tri_double, tri_mat=tri_mat, scale=scale, bounce=bounce,
                                mesh_report=mesh_report, curves=curves, skirts=deferred_skirts, rim=rim)
@@ -925,15 +963,16 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
                 counts[owner] = counts.get(owner, 0) + len(shape['tris'])
         for shape in opening_shapes:
             for record in mesh_bundle.opening_records(shape):
-                triangles = record["choice"]["cost"]
+                triangles = record["choice"]["triangles"]
                 for owner in record.get("stand_in_objects", ()):
                     counts[owner] = counts.get(owner, 0) + triangles
         mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts.get(obj, 0))
                                            for obj in source_owners]
         mesh_report['visibility_floors'] = {source.object_names[obj]: len(stand_ins[obj][2])
                                           for obj in stand_ins if obj in visibility_culled}
-    drawn = mesh_report.get('scene_total', len(tris) + card_triangles[0]) + far_drawn
-    stored = mesh_report.get('stored_total', len(tris) + card_triangles[1]) + far_stored
+    extra = 0 if len(required_owners) else sum(len(shape["tris"]) for shape in opening_shapes) - opening_triangles
+    drawn = mesh_report.get('scene_total', len(tris) + card_triangles[0]) + far_drawn + extra
+    stored = mesh_report.get('stored_total', len(tris) + card_triangles[1]) + far_stored + extra
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
     allocate.check(drawn, stored, renderer.variant.triangles, ceiling)
     geometry.shapes = shapes
@@ -1237,7 +1276,31 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
         if not cards_only:
             built = meshes.get(id(first))
             if built is None:
-                built = shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder)
+                try:
+                    built = shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder)
+                except MeshIndexLimit:
+                    records = mesh_bundle.opening_records(shape)
+                    active = [i for i, record in enumerate(records) if "source_triangles" in record]
+                    if len(active) < 2:
+                        raise
+                    # Keep each lid, its reveal and its source metadata in the same part.
+                    split = active[len(active) // 2]
+                    (instance, (p, rgb, t, labels)), = copies
+                    start = 0
+                    for index, batch in enumerate((records[:split], records[split:]), start=1):
+                        end = start + sum(r["choice"]["triangles"] for r in batch if "source_triangles" in r)
+                        faces = t[start:end]
+                        pages = np.unique(shape["vertex_pages"][faces])
+                        part = dict(shape, name=mesh_bundle.part_name(shape["name"], index),
+                                    pages=[shape["pages"][page] for page in pages],
+                                    vertex_pages=np.searchsorted(pages, shape["vertex_pages"]),
+                                    copies=[(instance, (p, rgb, faces, labels[start:end]))])
+                        part[mesh_bundle.OPENINGS] = batch
+                        products, placed = write_shape(job, scene, out_dir, name, geometry, part, recorder)
+                        entries.extend(products)
+                        rows.extend(placed)
+                        start = end
+                    return entries, rows
             entries.extend(shape_products(job, shape, mesh_id, built))
         fars = []
         for level in chain:

@@ -106,6 +106,8 @@ class Allocation:
     camera: object = None
     # Triangles drawn and stored outside the allocation (cards): (drawn, stored).
     fixed: tuple = (0, 0)
+    # Adjustment to both fixed totals once the trial has its final boundary.
+    boundary_cost: object = None
     # Seam splits a fit adds per rest triangle (allocate.SPLIT_RATE for a fitted start), reserved in both totals.
     split_rate: float = 0.0
     double_sided: tuple = ()
@@ -831,14 +833,17 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                                     output_triangles=count, locked_vertices=0, object_triangles={obj: count}))
         rest_count = sum(row['output_triangles'] for row in rest_report) + skirt_triangles
         rest_budget = sum(row['budget'] for row in rest_report)
-        drawn = allocation.fixed[0] + rest_count + sum(row['drawn_triangles'] for row in shared)
-        stored = allocation.fixed[1] + rest_count + sum(row['stored_triangles'] for row in shared)
+        adjustment = 0
+        if allocation.boundary_cost and rest_mesh is not None:
+            adjustment = allocation.boundary_cost(rest_mesh[0], rest_mesh[2])
+        drawn = allocation.fixed[0] + adjustment + rest_count + sum(row['drawn_triangles'] for row in shared)
+        stored = allocation.fixed[1] + adjustment + rest_count + sum(row['stored_triangles'] for row in shared)
         reserve = allocate.split_reserve(rest_count, allocation.split_rate)
         log(f"  shared error trial {trial + 1}: {budget.error:.6g}, drawn {drawn}/{triangles}, "
             f"stored {stored}/{allocation.ceiling}, split reserve {reserve}")
         if allocate.within(drawn + reserve, stored + reserve, triangles, allocation.ceiling):
             break
-        rest_excess = max(rest_excess, rest_count - rest_budget)
+        rest_excess = max(rest_excess, rest_count + adjustment - rest_budget)
         costs = {piece.name: (max(0, row['output_triangles'] - budget.counts[piece.name]), row['stored_meshes'])
                  for (_, piece, _), row in zip(prototypes, shared)}
     allocate.check(drawn + reserve, stored + reserve, triangles, allocation.ceiling)

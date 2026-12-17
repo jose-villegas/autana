@@ -101,7 +101,7 @@ struct Levels {
 
 } // namespace
 
-// Regular (border-locked) simplify with the sloppy fallback for stuck groups,
+// Regular simplify with the sloppy fallback only on meshes without locks,
 // position error only. max_triangles is clusterlod's cluster size, 4..256.
 // locks, one per vertex or null, holds meshopt_SimplifyVertex_Lock where a
 // vertex must stay put at every level.
@@ -113,7 +113,9 @@ lod_build(const float* positions, size_t vertex_count, const unsigned int* indic
           size_t cluster_count) {
     clodConfig config = clodDefaultConfig(max_triangles);
     config.simplify_permissive = false;
-    config.simplify_fallback_sloppy = true;
+    // Grid clustering can span a locked loop even when its individual vertices survive.
+    config.simplify_fallback_sloppy =
+        !locks || std::none_of(locks, locks + vertex_count, [](unsigned char lock) { return lock != 0; });
     clodMesh mesh = {};
     mesh.indices = indices;
     mesh.index_count = index_count;

@@ -237,7 +237,7 @@ def merge_pockets(detected):
     return merged
 
 
-def _closed_pockets(holes, query, flat):
+def _closed_pockets(holes, query, flat, keep_every=False):
     """Trace inward rays in hole order to find closed, deep pockets."""
     rng = np.random.default_rng(SEED)
     origins, directions, sizes, indices = [], [], [], []
@@ -267,7 +267,7 @@ def _closed_pockets(holes, query, flat):
         if closed.mean() < CLOSED:
             continue
         share = (closed & (depth > DEEP * unit)).mean()
-        if share >= DEEP_SHARE:
+        if keep_every or share >= DEEP_SHARE:
             cards.append(index)
         else:
             lo, hi = np.reshape(holes[index].box, (2, 2))
@@ -288,14 +288,14 @@ def prism_rows(pocket, depth, uv):
     return candidates[intersects_xy(Polygon(pocket.outline), uv[candidates, :, 0], uv[candidates, :, 1]).all(axis=1)]
 
 
-def pockets(src, holes: list[Hole], query: RayQuery, glass=(), *, flat=None) -> list[Pocket]:
+def pockets(src, holes: list[Hole], query: RayQuery, glass=(), *, flat=None, keep_every=False) -> list[Pocket]:
     """Find every source triangle wholly inside each pocket's prism."""
     result = []
     previous = None
     points = src.p[src.tri_v]
     glass = np.asarray(glass).reshape(-1, *src.tri_v.shape[1:], src.p.shape[-1])
     glass_centres = glass.mean(axis=1)
-    for index in _closed_pockets(holes, query, flat or log):
+    for index in _closed_pockets(holes, query, flat or log, keep_every):
         hole = holes[index]
         plane = hole.plane
         if plane is not previous:
