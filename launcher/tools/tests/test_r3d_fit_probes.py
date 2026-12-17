@@ -40,24 +40,40 @@ class ClosureTests(unittest.TestCase):
 
     @unittest.skipUnless(torch is not None and torch.cuda.is_available(), "requires CUDA")
     def test_a_lost_wall_is_a_hole_whether_sky_or_a_farther_wall_shows_through_it(self):
+        from scipy.ndimage import binary_opening
+
         from r3d.fit import gbuffer
+        from r3d.leaks import OPENING
+        from r3d.poses import camera_rays
         from tests.test_r3d_appearance import cuda
         from tests.test_r3d_views_probes import closed_box
 
         size = (32, 32)
-        matrix = appearance_simplify.projection((-3, 0, 0), np.array([1., 0., 0.]), *size, lens=1, near=0.1)
-        points, tris = closed_box(1.0)
+        eye, forward = (-3, 0, 0), np.array([1., 0., 0.])
+        lens, half = 1, 1.0
+        matrix = appearance_simplify.projection(eye, forward, *size, lens=lens, near=0.1)
+        points, tris = closed_box(half)
         box = FitMesh(points, np.zeros_like(points), tris, np.zeros(len(tris), bool), 1, np.arange(len(points)))
         render = appearance_simplify.Renderer(tris, box.double, box.vertex_point, size, "cuda")
         depth = gbuffer.distance(render, cuda(points), cuda(matrix))[0].cpu().numpy()
         surface = np.count_nonzero(np.isfinite(depth))
-        self.assertGreater(surface, 0)
+        self.assertEqual(surface, 256)
         views = [(matrix, np.zeros((*size, 3), np.float32))]
         self.assertEqual(appearance_simplify.hole_pixels(box, views, size, [depth]), [0])
-        for double in (True, False):
-            with self.subTest(double=double):
-                opened = box._replace(tris=tris[2:], double=np.full(len(tris[2:]), double))
-                self.assertEqual(appearance_simplify.hole_pixels(opened, views, size, [depth]), [surface])
+
+        opened = box._replace(tris=tris[2:], double=box.double[2:])
+        single, = appearance_simplify.hole_pixels(opened, views, size, [depth])
+        self.assertEqual(single, surface)
+
+        origins, rays = camera_rays(*size, lens, eye, forward, samples=1)
+        distance = (half - origins[:, 0]) / rays[:, 0]
+        far = origins + distance[:, None] * rays
+        hits = np.all(np.abs(far[:, 1:]) <= half, axis=1).reshape(depth.shape) & np.isfinite(depth)
+        interior = binary_opening(hits, np.ones((OPENING, OPENING), bool))
+        both = opened._replace(double=np.ones_like(opened.double))
+        double, = appearance_simplify.hole_pixels(both, views, size, [depth])
+        self.assertGreaterEqual(double, np.count_nonzero(interior))
+        self.assertLessEqual(double, single)
 
     def test_closure_allows_the_limit_and_refuses_one_pixel_more(self):
         growth = int(appearance_simplify.CLOSURE_GROWTH * self.PIXELS)
@@ -175,12 +191,14 @@ class FitArgumentTests(unittest.TestCase):
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class PrepareReferencesTests(unittest.TestCase):
+    SOURCE = SimpleNamespace(p="positions", tri_v="triangles", names=["wall"], textures=[None], tri_m=[0])
     PROBES = SimpleNamespace(face=8, spacing=1.0)
 
     def prepare(self, settings, path=None):
         camera = SimpleNamespace(path=path, near_z=0.1)
+        job = SimpleNamespace(settings=SimpleNamespace(double_sided=(), alpha_keep=None, fit=SimpleNamespace(probes=settings)))
         inputs = SimpleNamespace(scene=lambda: SimpleNamespace(region=None, camera=SimpleNamespace(components={"camera": camera})),
-                                 probes=settings, job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=None, fit=SimpleNamespace(probes=settings))),
+                                 probes=settings, job=lambda: job,
                                  sets=reference_set.fit_sets,
                                  samples=1, denoise=False)
         rendered = []
@@ -188,7 +206,7 @@ class PrepareReferencesTests(unittest.TestCase):
             work = pathlib.Path(directory) / "work"
             with mock.patch("r3d.reference_render.render_sets", autospec=True,
                             side_effect=lambda _inputs, sets, store=None, progress=None: rendered.append(sets)), \
-                 mock.patch("r3d.mesh_source.load_source", lambda *a, **k: SimpleNamespace(p=None, tri_v=None)), \
+                 mock.patch("r3d.mesh_source.load_source", return_value=self.SOURCE), \
                  mock.patch("r3d.views.probes.select", lambda *a, **k: probes.ProbeViews([[1.0] * 6], [[2.0] * 6] * 2, {})), \
                  mock.patch("r3d.poses.sample_camera_rows", side_effect=AssertionError("fit sampled the path")):
                 count = reference_set.prepare_references(inputs, work)
@@ -207,12 +225,13 @@ class PrepareReferencesTests(unittest.TestCase):
 
     def test_the_probe_files_hold_the_faces_select_returns_at_its_face_lens(self):
         camera = SimpleNamespace(near_z=0.1)
+        job = SimpleNamespace(settings=SimpleNamespace(double_sided=(), alpha_keep=None, fit=SimpleNamespace(probes=self.PROBES)))
         inputs = SimpleNamespace(scene=lambda: SimpleNamespace(region=None, camera=SimpleNamespace(components={"camera": camera})),
                                  probes=self.PROBES,
-                                 job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=None, fit=SimpleNamespace(probes=self.PROBES))))
+                                 job=lambda: job)
         views = probes.ProbeViews([[1.0] * 6], [[2.0] * 6] * 2, {"probes": 3}, probes.FACE_LENS / 2)
         with tempfile.TemporaryDirectory() as directory, \
-             mock.patch("r3d.mesh_source.load_source", lambda *a, **k: SimpleNamespace(p=None, tri_v=None)), \
+             mock.patch("r3d.mesh_source.load_source", return_value=self.SOURCE), \
              mock.patch("r3d.views.probes.select", lambda *a, **k: views):
             work = pathlib.Path(directory)
             count = reference_set.probe_poses(inputs, work)
@@ -228,12 +247,12 @@ class PrepareReferencesTests(unittest.TestCase):
     def test_an_alpha_masked_import_traces_probes_through_cut_texels_of_the_unmasked_source(self):
         from r3d.light import AlphaTest
 
-        source = SimpleNamespace(p="positions", tri_v="triangles", textures=[])
         for keep_alpha in (None, 0.5):
             camera = SimpleNamespace(near_z=0.1)
+            job = SimpleNamespace(settings=SimpleNamespace(double_sided=(), alpha_keep=keep_alpha, fit=SimpleNamespace(probes=self.PROBES)))
             inputs = SimpleNamespace(scene=lambda: SimpleNamespace(region=None, camera=SimpleNamespace(components={"camera": camera})),
                                      probes=self.PROBES,
-                                     job=lambda: SimpleNamespace(settings=SimpleNamespace(alpha_keep=keep_alpha, fit=SimpleNamespace(probes=self.PROBES))))
+                                     job=lambda: job)
             selected = {}
 
             def select(*args, **kwargs):
@@ -241,7 +260,7 @@ class PrepareReferencesTests(unittest.TestCase):
                 return probes.ProbeViews([], [], {})
 
             with self.subTest(keep_alpha=keep_alpha), tempfile.TemporaryDirectory() as directory, \
-                 mock.patch("r3d.mesh_source.load_source", return_value=source), \
+                 mock.patch("r3d.mesh_source.load_source", return_value=self.SOURCE), \
                  mock.patch("r3d.ray_query.RayQuery", lambda *a, **k: SimpleNamespace(args=a, **k)), \
                  mock.patch("r3d.views.probes.select", select):
                 reference_set.probe_poses(inputs, pathlib.Path(directory))
