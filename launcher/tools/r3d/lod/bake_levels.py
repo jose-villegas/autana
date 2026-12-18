@@ -24,13 +24,14 @@ count is dropped with every coarser one.
 """
 
 from collections import defaultdict
+from time import perf_counter
 from typing import NamedTuple
 
 import numpy as np
 from scipy.spatial import cKDTree
 
 from r3d.geometry import closest_point_on_triangles, edge_uses, face_normals, vertex_normals
-from r3d import face_fit, lit_mesh
+from r3d import face_fit, lit_mesh, log
 from r3d.lit_mesh import oriented
 from r3d.lod.levels import build_levels
 from r3d.mesh_asset import LOD_ENCLOSE_MARGIN, LOD_NONE
@@ -353,8 +354,10 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triang
     rows = np.concatenate([np.arange(starts[c], starts[c] + counts[c]) for c in by_cut])
     tris, double = tris[rows], double[rows]
     face = None if face is None else face[rows]
+    started = perf_counter()
     levels = bake_levels(q, col, tris, double, face, meshlet_triangles, np.repeat(np.arange(len(counts)), counts[by_cut]),
                          locked_ticks)
+    log(f"levels timing: triangles={len(tris)} {perf_counter() - started:.3f}s")
     if not len(levels.groups):
         return plain
     sided = (plain.back_rgb if face is None else plain.back_face_colors) is not None

@@ -6,6 +6,7 @@ from functools import cached_property, partial
 import math
 import pathlib
 import sys
+from time import perf_counter
 
 import numpy as np
 
@@ -242,7 +243,7 @@ class _Collapse:
         p, c, t, m = _join_passes([(p, c, t[keep], m[keep]), *restored])
         return p, t, (c, m)
 
-    def run(self, error, held, on_floor=None):
+    def run(self, error, held, on_floor=None, *, beat=None):
         points, triangles = self.points, self.triangles
         whole = points, triangles, (self.colours, self.labels)
         if self.target is None and error == 0:
@@ -275,7 +276,7 @@ class _Collapse:
 
         if error >= UNLIMITED_ERROR or on_floor is not None:
             return collapse(error)
-        return self.surface.measured(error, collapse, whole)[0]
+        return self.surface.measured(error, collapse, whole, beat=beat)[0]
 
 
 def _prepare_pass(pos, rgb, tris, labels, deviation, options, target, owners=None):
@@ -494,9 +495,12 @@ def _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, opt
             if len(pins):
                 held = locks.copy()
                 held[pins] = True
+            started = perf_counter()
             carved, row = _carve_shape(
                 shape, pos, rgb, tris, labels, selected, policies, parts, single, placements, held, options,
                 target, error, sample)
+            elapsed = perf_counter() - started
+            log(f"simplify timing: materials={np.unique(labels[rows]).tolist()} {elapsed:.3f}s")
             meshes = [lit for _, lit in carved['copies']]
             if len(pins):
                 if row['surface_error'] > error:
@@ -646,9 +650,13 @@ def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks,
 
         def run(pins):
             floor_labels = set()
+            started = perf_counter()
             p, c, t, m = _run_pass(pos, rgb, source, material, target, deviation, options, locks,
                                    target_error=target_error, on_floor=floor_labels.add if accepts is not None else None,
                                    prepared=collapse, pins=pins)
+            elapsed = perf_counter() - started
+            ids = np.unique(owner_material[material, 1])
+            log(f"simplify timing: materials={ids.tolist()} {elapsed:.3f}s")
             owners, materials = owner_material[m].T
             if accepts is not None:
                 floor_groups = set(owner_groups[owner_material[list(floor_labels), 0]])

@@ -13,7 +13,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import mesh_import, simplify
+from r3d import geometry, mesh_import, simplify
 from r3d.geometry import BOX_FACES, bounds_diagonal
 from r3d.import_settings import SettingsError, rotation_matrix
 from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
@@ -100,6 +100,36 @@ class CurveTests(unittest.TestCase):
                                  position_scale=cells, locked_ticks=points[radius == hole] * cells,
                                  allocation=simplify.Allocation(ceiling=limit), defer=True)[0]
 
+    def test_price_matches_full_grid(self):
+        from dataclasses import replace
+
+        def reference(points, search, limit=0.):
+            distances = geometry.nearest_triangles(points, geometry.triangle_search(search.corners))[2]
+            return max(limit, distances.max(initial=0.))
+
+        for points, faces in (sphere(rings=SPHERE_RINGS), arch_ring(SPHERE_RINGS)):
+            labels = np.zeros(len(faces), dtype=int)
+            rest, _, _ = simplify.rest_piece(0, points, points * 0, faces, labels, labels,
+                                             np.zeros(len(points), dtype=bool))
+            for piece in (rest, owner.Piece("prototype", points, faces, 1)):
+                original = replace(piece)
+                with patch.object(detail, "_distance", reference):
+                    limit = owner.cap(original, owner.FLOOR_SHARE)
+                    expected = original._outline_floor, limit, owner.piece_count(original, limit)
+                self.assertEqual(owner._floor_price(piece, owner.FLOOR_SHARE), expected)
+
+    def test_losing_retry_skips_distance(self):
+        points, faces = sphere(rings=SPHERE_RINGS)
+        labels = np.zeros(len(faces), dtype=int)
+        piece, _, collapse = simplify.rest_piece(0, points, points * 0, faces, labels, labels,
+                                                 np.zeros(len(points), dtype=bool))
+        # Force the next ask to zero. A losing final retry and the whole fallback both lose.
+        with patch.object(collapse.surface, "error", return_value=math.inf) as distance:
+            count, matches = piece._sample(owner.FLOOR_SHARE * piece.diagonal, beat=1)
+        self.assertFalse(matches)
+        self.assertGreaterEqual(count, 1)
+        self.assertEqual(distance.call_count, 1)
+
     def test_rim_increment_is_fixed_before_reserve(self):
         limit = 24
         allocation = self.rim_allocation(limit)
@@ -112,6 +142,7 @@ class CurveTests(unittest.TestCase):
             self.rim_allocation(24)
         line = report.call_args_list[0].args[0]
         self.assertIn("held rims 12 drawn and 12 stored", line)
+        self.assertTrue(any("allocation timing: floors share=" in call.args[0] for call in report.call_args_list))
         self.assertIn("opening walls 8 drawn and 8 stored", line)
         self.assertIn("other floors 0 drawn and 0 stored", line)
 

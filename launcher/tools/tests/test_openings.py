@@ -400,6 +400,7 @@ class PipelineTests(unittest.TestCase):
 
         with (tempfile.TemporaryDirectory() as directory,
               patch.dict(os.environ, {CACHE_VARIABLE: directory}),
+              patch("r3d.cards.openings.choice.log") as report,
               patch.object(allocate, "_floor_price", wraps=allocate._floor_price) as price):
             cold = run()
             self.assertEqual(price.call_count, 1)
@@ -407,6 +408,9 @@ class PipelineTests(unittest.TestCase):
             price.reset_mock()
             self.assertEqual(run(), cold)
             self.assertEqual(price.call_count, 0)
+            timings = [call.args[0] for call in report.call_args_list if "pieces priced=" in call.args[0]]
+            for counts in ("memory=0 disk=0 measured=1", "memory=1 disk=0 measured=0", "memory=0 disk=1 measured=0"):
+                self.assertTrue(any(counts in line for line in timings), timings)
             points[0, 1] += UNIT
             run()
             self.assertEqual(price.call_count, 1)
@@ -2533,7 +2537,10 @@ class PipelineTests(unittest.TestCase):
             record, = opening_records(result.shapes[-1])
             self.assertEqual(record["choice"]["card"], keep)
             self.assertEqual("source_triangles" in record, keep)
-            line, = [line for line in output.getvalue().splitlines() if "openings store:" in line]
+            lines = output.getvalue().splitlines()
+            preview = next(line for line in lines if "openings preview:" in line)
+            self.assertLess(lines.index(preview), next(i for i, line in enumerate(lines) if "openings settlement:" in line))
+            line, = [line for line in lines if "openings store:" in line]
             for field in ("position=", "size=", "depth=", "shift_px=", "card=", "lid=", "joint=", "replaced=",
                           "net=", "kept measurement" if keep else "dropped joint"):
                 self.assertIn(field, line)

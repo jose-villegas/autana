@@ -91,10 +91,12 @@ def _piece_key(*arrays):
     return digest.hexdigest()
 
 
-def _measure_prices(pieces, share, prices, rest_keys):
+def _measure_prices(pieces, share, prices, rest_keys, *, reused=0):
     """Share exact prices across drop rounds and imports, including the outline cap."""
     from bake.bake import default_cache
 
+    begin = perf_counter()
+    disk = 0
     pending, keyed, local = {}, [], []
     for piece in pieces:
         if piece is None:
@@ -121,6 +123,7 @@ def _measure_prices(pieces, share, prices, rest_keys):
             for key in list(pending):
                 row = db.execute("SELECT error, floor, limit_error, best FROM prices WHERE key=?", (key,)).fetchone()
                 if row is not None:
+                    disk += 1
                     prices[key] = row
                     del pending[key]
             todo = [*local, *pending.values()]
@@ -135,7 +138,9 @@ def _measure_prices(pieces, share, prices, rest_keys):
         error, floor, limit, best = prices[key]
         piece.__dict__["_outline_floor"] = error, floor
         piece._prices[limit] = best
-    return count
+    total = reused + len(keyed) + len(local)
+    log(f"openings timing: pieces priced={total} memory={total - disk - count} disk={disk} "
+        f"measured={count} {perf_counter() - begin:.3f}s")
 
 
 def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, tick=None, budget=None,
@@ -388,11 +393,10 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
 
         def batch(rows):
             pending = {id(p): p for row in rows for pair in row[5] + row[6] for p in pair
-                       if p is not None and id(p) not in measured}
+                       if p is not None}
             if pending:
-                begin = perf_counter()
-                count = _measure_prices(pending.values(), share, prices, rest_keys)
-                log(f"openings timing: pieces priced={count} {perf_counter() - begin:.3f}s")
+                fresh = [p for key, p in pending.items() if key not in measured]
+                _measure_prices(fresh, share, prices, rest_keys, reused=len(pending) - len(fresh))
                 measured.update(pending)
             for row in rows:
                 if id(row) not in priced:
@@ -467,7 +471,7 @@ def corner_cost(pocket, scale):
     return sum(len(t) for _, _, t in rim_mesh(pocket, pocket.picture, border=border, scale=scale))
 
 
-def report_store(report, index, p, price):
+def report_store(report, index, p, price, *, preview=False):
     from r3d.cards.openings.emit import RIM_TRIANGLES, picture_tiles
 
     detected = replace(p, envelope=None)
@@ -478,7 +482,8 @@ def report_store(report, index, p, price):
     lid = triangles - card
     index = index if p.opening_id is None else p.opening_id
     replaced = price.floor_saved + price.ring
-    report(f"openings store: {index} position={p.centre} size={rim} "
+    stage = "preview" if preview else "store"
+    report(f"openings {stage}: {index} position={p.centre} size={rim} "
            f"rim={rim} footprint={size} ratio={np.prod(size) / np.prod(rim):g} "
            f"plane={p.plane_name} depth={p.card_depth:g} shift_px={price.parallax_px:g} rows={price.saved} "
            f"floor={replaced} ring={price.ring} triangles={triangles} "

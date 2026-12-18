@@ -592,6 +592,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
         with recorder.step("opening choice", len(rows), summed=True) as step:
             choice = price(share, rejected=rejected, report=None)
             step["triangles_out"] = int(choice.owned.sum())
+        report_prices(choice, preview=True)
         prices[share] = choice
         return choice
 
@@ -604,12 +605,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
             prepared[choice] = next(passes), passes, shapes, capture
         return prepared[choice][0]
 
-    def report_prices(choice):
+    def report_prices(choice, *, preview=False):
         for index, offer in enumerate(choice.prices):
             pocket, offer = rejected.get(index, (choice.evaluated[index], offer))
             if index not in rejected and not offer.card and pocket.picture:
                 offer = offer._replace(triangles=corner_cost(pocket, settings.position_scale or POSITION_SCALE))
-            report_store(log, index, pocket, offer)
+            report_store(log, index, pocket, offer, preview=preview)
 
     def check_joint():
         # A fitted lid may need extra faces along the surviving wall boundary.
@@ -899,6 +900,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
         all_pos, all_rgb, all_tris, all_double, all_mat, all_obj, all_held = [], [], [], [], [], [], []
         base = 0
         for material, owners, hold, mp, mt in parts:
+            started = perf_counter()
             double = src.names[material] in double_names
             if job.bake and not np.all(np.isin(owners, list(selected))):
                 vpos, vrgb, vtris, owners = shade_lit(src, job, scene, material, mp, mt, double, occluder, bounce,
@@ -914,6 +916,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
             all_held.append(np.full(len(vtris), hold))
             base += len(vpos)
             log(f"  {src.names[material]}: {len(vpos)} vertices")
+            log(f"shade timing: material={src.names[material]} {perf_counter() - started:.3f}s")
         positions = np.concatenate(all_pos) if all_pos else np.empty((0, 3))
         rgb = np.concatenate(all_rgb) if all_rgb else np.empty((0, (2 if src.two_sided else 1) * RGB_CHANNELS), dtype=int)
         tris = np.concatenate(all_tris) if all_tris else np.empty((0, 3), dtype=int)
@@ -947,14 +950,18 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
                 report=mesh_report, shapes=shapes, held=np.concatenate(all_held) if all_held else None,
                 stand_ins=stand_ins, defer_skirts=bool(getattr(renderer, "face_samples", None)),
                 camera=seal_camera(scene) if steps.seal_seams else None)
+            started = perf_counter()
             budget, passes = simplify(
                 positions, rgb.astype(np.float64), tris, tri_mat, renderer.variant.triangles,
                 allocation=allocation, colour_deviation=steps.colour_deviation, seal_seams=steps.seal_seams,
                 locked_ticks=rim, defer=True, piece_cache=piece_cache, **scale)
+            log(f"allocation timing: total {perf_counter() - started:.3f}s")
     capture = yield budget
     with recorder.step("simplify", len(tris)) as step:
         if len(required_owners):
+            started = perf_counter()
             positions, rgb, tris, tri_mat = next(passes)
+            log(f"simplify timing: total {perf_counter() - started:.3f}s")
             del passes
             deferred_skirts = allocation.skirts
             rgb = np.clip(np.round(rgb), 0, 255).astype(np.int64)

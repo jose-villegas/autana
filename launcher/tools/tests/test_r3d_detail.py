@@ -253,6 +253,26 @@ class LevelTest(unittest.TestCase):
 @unittest.skipIf(np is None, "needs the r3d environment")
 class SurfaceErrorTest(unittest.TestCase):
 
+    def test_edge_excludes_opposite_vertex(self):
+        # The nearest point on BC has a non-binary fraction along the edge.
+        corners = np.array([[[-1., 0., 0.], [0., 0., 0.], [0., 1., 0.]]])
+        point = np.array([[0., 0.1, 0.]])
+        self.assertEqual(detail._distance(point, detail.triangle_search(corners)), 0.)
+
+    def test_native_distance_matches_both_directions(self):
+        from unittest.mock import patch
+
+        points, faces = sphere()
+        source = detail.SourceSurface(points, faces)
+        for scale in (0.9, 1.1):
+            moved = points * scale
+            kept = faces[::2]
+            forward = geometry.nearest_triangles(source.samples, geometry.triangle_search(moved[kept]))[2]
+            back = geometry.nearest_triangles(moved[np.unique(kept)], geometry.triangle_search(points[faces]))[2]
+            with patch.object(detail, "surface_limit", wraps=detail.surface_limit) as native:
+                self.assertEqual(source.error(moved, kept), max(forward.max(), back.max()))
+                native.assert_called()
+
     def test_index_only_limit_returns_exact_overrun_for_retries(self):
         points, faces = sphere()
         source = detail.SourceSurface(points, faces)

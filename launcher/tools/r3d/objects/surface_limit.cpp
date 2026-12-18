@@ -1,4 +1,4 @@
-// Maximum vertex error for an index-only simplification. A witness within
+// Maximum vertex error against a triangle surface. A witness within
 // the larger of the limit and the running maximum ends a vertex's search.
 #include <algorithm>
 #include <array>
@@ -35,7 +35,7 @@ distance_squared(const Point& q, const Face& face) {
     double d3 = dot(ab, q - b), d4 = dot(ac, q - b);
     double d5 = dot(ab, q - c), d6 = dot(ac, q - c);
     double va = d3 * d6 - d5 * d4, vb = d5 * d2 - d1 * d6, vc = d1 * d4 - d3 * d2;
-    double v = 0, w = 0;
+    double u = 0, v = 0, w = 0;
     if (d1 <= 0 && d2 <= 0) {
         return dot(q - a, q - a);
     } else if (d3 >= 0 && d4 <= d3) {
@@ -44,8 +44,10 @@ distance_squared(const Point& q, const Face& face) {
         return dot(q - c, q - c);
     } else if (vc <= 0 && d1 >= 0 && d3 <= 0) {
         v = d1 / (d1 - d3);
+        u = 1 - v;
     } else if (vb <= 0 && d2 >= 0 && d6 <= 0) {
         w = d2 / (d2 - d6);
+        u = 1 - w;
     } else if (va <= 0 && d4 >= d3 && d5 >= d6) {
         w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
         v = 1 - w;
@@ -54,10 +56,11 @@ distance_squared(const Point& q, const Face& face) {
         double denom = std::abs(sum) < min_determinant ? min_determinant : sum;
         v = vb / denom;
         w = vc / denom;
+        u = 1 - v - w;
     }
     Point delta;
     for (size_t i = 0; i < q.size(); ++i) {
-        delta[i] = ((1 - v - w) * a[i] + v * b[i] + w * c[i]) - q[i];
+        delta[i] = (u * a[i] + v * b[i] + w * c[i]) - q[i];
     }
     return dot(delta, delta);
 }
@@ -135,14 +138,24 @@ struct Surface {
 };
 } // namespace
 
+extern "C" Surface*
+surface_build(const Face* faces, size_t size) {
+    auto* surface = new Surface{faces, std::vector<size_t>(size), {}};
+    std::iota(surface->order.begin(), surface->order.end(), 0);
+    surface->build(0, size);
+    return surface;
+}
+
+extern "C" void
+surface_free(Surface* surface) {
+    delete surface;
+}
+
 extern "C" double
-surface_limit(const Point* points, size_t count, const Face* faces, size_t size, double limit) {
-    Surface surface{faces, std::vector<size_t>(size), {}};
-    std::iota(surface.order.begin(), surface.order.end(), 0);
-    surface.build(0, size);
+surface_limit(const Point* points, size_t count, const Surface* surface, double limit) {
     double worst = limit * limit;
     for (size_t i = 0; i < count; ++i) {
-        worst = std::max(worst, surface.nearest(0, points[i], std::numeric_limits<double>::infinity(), worst));
+        worst = std::max(worst, surface->nearest(0, points[i], std::numeric_limits<double>::infinity(), worst));
     }
     return std::sqrt(worst);
 }

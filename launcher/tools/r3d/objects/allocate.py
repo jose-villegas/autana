@@ -100,14 +100,16 @@ class Piece:
     without_rim: "Piece | None" = field(default=None, repr=False, compare=False)
     _prices: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
-    def _candidate(self, error):
+    def _candidate(self, error, *, beat=None):
         if self.constant:
             return self.positions, self.triangles, len(self.triangles)
         if self.measure is None:
             source = self._surface
-            triangles = level(source.positions, self.triangles, error, source=source, vertex_lock=self.vertex_lock)
+            triangles = level(source.positions, self.triangles, error, source=source,
+                              vertex_lock=self.vertex_lock, beat=beat)
             return self.positions, triangles, max(len(triangles), self.minimum)
-        positions, triangles, _ = self.measure(error)
+        positions, triangles, _ = (self.measure(error) if beat is None
+                                   else self.measure(error, beat=beat + self.fixed))
         return positions, triangles, len(triangles) - self.fixed
 
     def count(self, error):
@@ -220,7 +222,9 @@ class Piece:
         return True
 
     def _sample(self, error, *, beat=math.inf):
-        positions, triangles, count = self._candidate(error)
+        if beat < math.inf and self.measure is None and not self.constant and self.minimum >= beat:
+            return self.minimum, False
+        positions, triangles, count = self._candidate(error, beat=None if beat == math.inf else beat)
         if count >= beat:
             return count, False
         if (self.constant or not len(self.triangles) or not self.diagonal
@@ -545,6 +549,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
     walls = [piece for piece in pieces if piece.without_rim is not None]
     samples = (*pieces, *(piece.without_rim for piece in walls))
     history = []
+    started = perf_counter()
     with _measurement_pool(samples) as pool:
         for share in FLOOR_SHARES:
             caps = [cap(piece, share) for piece in samples]
@@ -576,6 +581,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
             log(f"  floors need {floors[1]} drawn and {floors[2]} stored triangles at share {share:g} "
                 f"including {paid[0]} drawn and {paid[1]} stored fixed "
                 f"({split}, drawn reserve {reserve[0]}, stored reserve {reserve[1]})")
+            log(f"allocation timing: floors share={share:g} {perf_counter() - started:.3f}s")
             if within(*needed, *reserve):
                 break
             over = [max(0, count - limit) if limit is not None else 0 for count, limit in zip(needed, reserve)]
@@ -583,6 +589,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
                       for total, limit in zip(floors[1:], (drawn, stored))]
             history.append(f"share {share:g} floors {floors[1]}/{floors[2]}, held rims {held[0]}/{held[1]}, "
                            f"reserve over by {over[0]:g}/{over[1]:g}, budget over by {excess[0]}/{excess[1]}")
+            started = perf_counter()
         else:
             if not estimated:
                 raise SettingsError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
