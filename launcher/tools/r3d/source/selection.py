@@ -179,7 +179,7 @@ def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
     views, side = plan.bar_views()
     centres = np.array([corners.mean(axis=0) for _, _, (corners, _) in candidates])
     nearest = np.full(len(centres), np.inf)
-    for ids, depth, _, _ in probe_rays(centres, [*views.training, *views.held_out], views.face_lens):
+    for ids, depth, *_ in probe_rays(centres, [*views.training, *views.held_out], views.face_lens):
         np.minimum.at(nearest, ids, depth)
     # A strip crossing one pixel covers its projected width's share of that pixel.
     pixel = nearest / focal_px(side, side, views.face_lens)
