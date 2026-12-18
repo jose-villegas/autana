@@ -101,8 +101,8 @@ class FlushTests(unittest.TestCase):
         views = NS(training=faces(np.array([-158., 60., 6.])), held_out=faces(np.array([142., 60., 80.])),
                    face_lens=LENS)
         settings = NS(alpha_keep=None, fit=NS())
-        with patch("r3d.source.selection.AlphaTest", lambda src, keep: None):
-            left = window_grilles_left(src, settings, units, np.zeros(len(src.tri_v), bool), lambda: (views, SIDE))
+        left = window_grilles_left(src, settings, units, np.zeros(len(src.tri_v), bool),
+                                   lambda: (views, SIDE), lambda: RayQuery(src.p, src.tri_v))
         # The grille stays in the list, so later units keep their ordinals, but is marked to stay geometry.
         self.assertEqual([unit.flush for unit in left], [True, False])
         self.assertIs(left[1], units[1])

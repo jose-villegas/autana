@@ -458,13 +458,17 @@ def masked_floor(src, group, rule, keep_alpha):
     return group, shape, dict(drawn=len(ids) * len(group.copies), triangles=len(ids) * len(group.prototypes()))
 
 
+def source_query(src, settings):
+    return RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+
+
 def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None,
-           recorder=NULL_RECORDER, allocations=None, floors=None):
+           recorder=NULL_RECORDER, allocations=None, floors=None, get_query=None):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
     with recorder.step("cards", len(src.tri_v), summed=True) as step:
-        query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
+        query = get_query() if get_query else source_query(src, settings)
         step["triangles_out"] = 0
 
     material_probes = {}
@@ -493,8 +497,8 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
 def material_views(src, material, settings, scene, *, query=None):
     """Target one material through the unmasked alpha-tested source, using the shared probe selection."""
     region, _ = seal_camera(scene) or (None, None)
-    query = (RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
-             if query is None else query)
+    if query is None:
+        query = source_query(src, settings)
     views = probe_views(settings, scene, source=src, query=query, targets=src.tri_m == material)
     if region is not None:
         views.record['camera_floor'] = region[0][1]

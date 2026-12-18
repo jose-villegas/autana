@@ -4,6 +4,7 @@ import json
 from collections import Counter
 from copy import copy, deepcopy
 from dataclasses import replace
+from functools import cache
 from types import SimpleNamespace
 
 import numpy as np
@@ -18,7 +19,7 @@ from r3d.curves.thin_parts import thin_parts_at
 from r3d.fit.held_parts import EXACT, FREE, PINNED
 from r3d.geometry import closed_shells, edge_uses, face_normals, grouped_indices, weld_keeping
 from r3d.import_settings import SettingsError, far_skin_region, thinned_triangles
-from r3d.light import AlphaTest, mean_area, visible_from_region
+from r3d.light import mean_area, visible_from_region
 from r3d.lit_mesh import POSITION_SCALE
 from r3d.mesh_source import with_triangles
 from r3d.objects import stand_ins
@@ -362,7 +363,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                            aggregates=aggregates)
 
 
-def window_grilles_left(src, settings, units, dropped, bar_views):
+def window_grilles_left(src, settings, units, dropped, bar_views, query):
     """`units` with the opaque units that sit flush on what is behind them (cards.flush) marked `flush`: a window
     card draws those with their window, so they stay source geometry here. Marking keeps every unit's ordinal."""
     opaque = [unit for unit in units if not dropped[unit.triangles].any()]
@@ -370,8 +371,7 @@ def window_grilles_left(src, settings, units, dropped, bar_views):
     if not opaque or settings.fit is None:
         return units
     views, side = bar_views()
-    query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
-    flush = flush_units(src, opaque, [*views.training, *views.held_out], views.face_lens, side, query)
+    flush = flush_units(src, opaque, [*views.training, *views.held_out], views.face_lens, side, query())
     left = {id(unit) for unit, on in zip(opaque, flush) if on}
     for unit in opaque:
         if id(unit) in left:
@@ -391,12 +391,16 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         units = card_decide.source_units(src, settings.alpha_keep, dropped=dropped)
     floors = SimpleNamespace(meshes=[], masked=[], probes=None, job=job)
 
+    @cache
+    def query():
+        return card_emit.source_query(src, settings)
+
     def bar_views():
         if floors.probes is None:
-            floors.probes = probe_views(settings, scene, source=src)
+            floors.probes = probe_views(settings, scene, source=src, query=query())
         return floors.probes, probe_face(settings)
 
-    units = window_grilles_left(src, settings, units, dropped, bar_views)
+    units = window_grilles_left(src, settings, units, dropped, bar_views, query)
 
     plan = SimpleNamespace(source=src, copy_objects=copy_objects, kept=kept, keep=keep,
                            rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
@@ -476,7 +480,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             del geometry
 
     plan.accepted, plan.reports = card_emit.carded(
-        src, settings, scene, selected, budget=job.renderer.variant.triangles, units=units,
+        src, settings, scene, selected, get_query=query, budget=job.renderer.variant.triangles, units=units,
         thinning=thinning if settings.simplify else None, returned=plan.returned, recorder=recorder,
         allocations=allocations if settings.simplify else None, floors=plan.floors if settings.simplify else None)
     for group, _, _ in plan.floors.masked:
