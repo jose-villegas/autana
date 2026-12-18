@@ -22,34 +22,40 @@
 
 enum { STRESS_PRESETS(STRESS_PRESET_SURFACE) };
 
-#define STRESS_SURFACE_OF(id_)      ((stress_surface_t)STRESS_##id_##_SURFACE)
+#define STRESS_SURFACE_OF(id_)       ((stress_surface_t)STRESS_##id_##_SURFACE)
 
-#define STRESS_OPEN_CUTS            8
-#define STRESS_OPEN_COVERAGE        60
-#define STRESS_CABLE_COVERAGE       80
-#define STRESS_OFFSCREEN_COVERAGE   300
-#define STRESS_DEPTH_COVERAGE       90
-#define STRESS_CABLE_COUNT          300
-#define STRESS_CABLE_KNOTS          3
-#define STRESS_DENSE_CURVE_COUNT    (2 * STRESS_CABLE_COUNT)
-#define STRESS_DENSE_CURVE_KNOTS    5
-#define STRESS_DENSE_FIRST_INNER    (1.0F / 2048.0F)
-#define STRESS_CURVE_COPY_COUNT     64
-#define STRESS_CURVE_DEPTH_COUNT    32
-#define STRESS_CABLE_WIDTH_PX       2.0F
-#define STRESS_HAIR_WIDTH_PX        0.5F
-#define STRESS_DEPTH_WIDTH_PX       1.0F
-#define STRESS_CURVE_DEPTH_Z        (-2.0F)
-#define STRESS_CURVE_LIFT           0.01F
-#define STRESS_CURVE_FRONT_LIFT     0.1F
-#define STRESS_CURVE_FAR_FACTOR     2.82842712F
-#define STRESS_CURVE_DISTANT_FACTOR 8.0F
-#define STRESS_CURVE_HIDDEN_COUNT   (STRESS_CABLE_COUNT * 3 / 4)
-#define STRESS_CURVE_SHORT_PX       (GFX_WIDTH * LAB_SCALE_UNIT / LAB_SCALE_DEFAULT)
-#define STRESS_OCCLUSION_FAR_CUTS   24
-#define STRESS_OCCLUSION_WALL_CUTS  1
-#define STRESS_OCCLUSION_COVERAGE   160
-#define STRESS_OCCLUSION_POSES      1
+#define STRESS_OPEN_CUTS             8
+#define STRESS_OPEN_COVERAGE         60
+#define STRESS_CABLE_COVERAGE        80
+#define STRESS_OFFSCREEN_COVERAGE    300
+#define STRESS_DEPTH_COVERAGE        90
+#define STRESS_CABLE_COUNT           300
+#define STRESS_CABLE_KNOTS           3
+#define STRESS_DENSE_CURVE_COUNT     (2 * STRESS_CABLE_COUNT)
+#define STRESS_DENSE_CURVE_KNOTS     5
+#define STRESS_DENSE_FIRST_INNER     (1.0F / 2048.0F)
+#define STRESS_CURVE_COPY_COUNT      64
+#define STRESS_CURVE_DEPTH_COUNT     32
+#define STRESS_CABLE_WIDTH_PX        2.0F
+#define STRESS_HAIR_WIDTH_PX         0.5F
+#define STRESS_DEPTH_WIDTH_PX        1.0F
+#define STRESS_CURVE_DEPTH_Z         (-2.0F)
+#define STRESS_CURVE_LIFT            0.01F
+#define STRESS_CURVE_FRONT_LIFT      0.1F
+#define STRESS_CURVE_FAR_FACTOR      2.82842712F
+#define STRESS_CURVE_DISTANT_FACTOR  8.0F
+#define STRESS_CURVE_HIDDEN_COUNT    (STRESS_CABLE_COUNT * 3 / 4)
+#define STRESS_CURVE_SHORT_PX        (GFX_WIDTH * LAB_SCALE_UNIT / LAB_SCALE_DEFAULT)
+#define STRESS_OCCLUSION_FAR_CUTS    24
+#define STRESS_OCCLUSION_WALL_CUTS   1
+#define STRESS_OCCLUSION_COVERAGE    160
+#define STRESS_OCCLUSION_POSES       1
+/* Railing walls: near, panels whose bars are a few pixels wide; far, panels
+ * a third of a pixel wide and a pixel and a half apart. */
+#define STRESS_RAILING_NEAR_COPIES   4
+#define STRESS_RAILING_NEAR_COVERAGE 120
+#define STRESS_RAILING_FAR_COPIES    64
+#define STRESS_RAILING_FAR_COVERAGE  40
 
 /* Shape, cuts, copies, layout, coverage percent, surface, camera, replay poses and recording. */
 const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
@@ -161,6 +167,22 @@ const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
                             STRESS_CAMERA, 6},
     [STRESS_FOLIAGE_FAR_OPAQUE] = {STRESS_SHAPE_FOLIAGE, 24, 36, STRESS_LAYOUT_WALL, 70,
                                    STRESS_SURFACE_OF(FOLIAGE_FAR_OPAQUE), STRESS_CAMERA, 6},
+    /* A railing near, a few panels over the view, and far, many small ones
+     * whose bars are thinner than a pixel; each a card cut by the MASK1
+     * railing beside its twin, whose rails and bars are drawn as geometry: the
+     * card keeps every bar through its mips where thin geometry drops them. */
+    [STRESS_RAILING_NEAR] = {STRESS_SHAPE_RAILING, 1, STRESS_RAILING_NEAR_COPIES, STRESS_LAYOUT_WALL,
+                             STRESS_RAILING_NEAR_COVERAGE, STRESS_SURFACE_OF(RAILING_NEAR), STRESS_CAMERA, 1,
+                             .hold_camera = true},
+    [STRESS_RAILING_NEAR_BARS] = {STRESS_SHAPE_RAILING_BARS, 1, STRESS_RAILING_NEAR_COPIES, STRESS_LAYOUT_WALL,
+                                  STRESS_RAILING_NEAR_COVERAGE, STRESS_SURFACE_OF(RAILING_NEAR_BARS), STRESS_CAMERA, 1,
+                                  .hold_camera = true},
+    [STRESS_RAILING_FAR] = {STRESS_SHAPE_RAILING, 1, STRESS_RAILING_FAR_COPIES, STRESS_LAYOUT_WALL,
+                            STRESS_RAILING_FAR_COVERAGE, STRESS_SURFACE_OF(RAILING_FAR), STRESS_CAMERA, 1,
+                            .hold_camera = true},
+    [STRESS_RAILING_FAR_BARS] = {STRESS_SHAPE_RAILING_BARS, 1, STRESS_RAILING_FAR_COPIES, STRESS_LAYOUT_WALL,
+                                 STRESS_RAILING_FAR_COVERAGE, STRESS_SURFACE_OF(RAILING_FAR_BARS), STRESS_CAMERA, 1,
+                                 .hold_camera = true},
     [STRESS_BUTTERFLIES] = {STRESS_SHAPE_PLANE, 1, STRESS_BUTTERFLY_COPIES, STRESS_LAYOUT_WALL, 80,
                             STRESS_SURFACE_OF(BUTTERFLIES), STRESS_CAMERA, 6, .scene = STRESS_BUTTERFLY_SCENE},
     [STRESS_FEW_BUTTERFLIES] = {STRESS_SHAPE_PLANE, 1, STRESS_FEW_BUTTERFLY_COPIES, STRESS_LAYOUT_WALL, 80,
@@ -381,6 +403,52 @@ make_card(const stress_params_t* p, const stress_buffers_t* b) {
     }
 }
 
+/* The railing mask's texels a side, and the quads its twin draws: the two
+ * rails and every bar. */
+#define STRESS_RAILING_SIDE  (1 << STRESS_MASK_SIZE_LOG2)
+#define STRESS_RAILING_QUADS (2 + STRESS_RAILING_BARS)
+
+/* One card over the unit square, its corners the mask's corners. */
+static void
+make_railing(const stress_buffers_t* b) {
+    for (int k = 0; k < QUAD_VERTICES; k++) {
+        b->positions[k] = (vec3f_t){(float)quad_corners[k][0] - 0.5F, (float)quad_corners[k][1] - 0.5F, 0.0F};
+        b->triangles[k / 3][k % 3] = (uint16_t)k;
+    }
+}
+
+/* Texel `texel` of the railing mask's side, as a unit-square coordinate. */
+static float
+railing_at(int texel) {
+    return ((float)texel / (float)STRESS_RAILING_SIDE) - 0.5F;
+}
+
+/* The railing card's rails and bars, each its own quad over the texels the
+ * mask keeps: the geometry a railing costs undrawn as a card. */
+static void
+make_railing_bars(const stress_buffers_t* b) {
+    const int last = STRESS_RAILING_INSET + (STRESS_RAILING_PITCH * (STRESS_RAILING_BARS - 1));
+    const int bottom = STRESS_RAILING_SIDE - STRESS_RAILING_INSET - STRESS_RAILING_RAIL;
+    for (int q = 0; q < STRESS_RAILING_QUADS; q++) {
+        int x0 = STRESS_RAILING_INSET;
+        int x1 = last + 1;
+        int y0 = q == 0 ? STRESS_RAILING_INSET : bottom;
+        int y1 = y0 + STRESS_RAILING_RAIL;
+        if (q >= 2) {
+            x0 = STRESS_RAILING_INSET + (STRESS_RAILING_PITCH * (q - 2));
+            x1 = x0 + 1;
+            y0 = STRESS_RAILING_INSET + STRESS_RAILING_RAIL;
+            y1 = bottom;
+        }
+        for (int k = 0; k < QUAD_VERTICES; k++) {
+            const int v = (QUAD_VERTICES * q) + k;
+            b->positions[v] =
+                (vec3f_t){railing_at(quad_corners[k][0] ? x1 : x0), railing_at(quad_corners[k][1] ? y1 : y0), 0.0F};
+            b->triangles[(2 * q) + (k / 3)][k % 3] = (uint16_t)v;
+        }
+    }
+}
+
 /* The preset's shape's counts. */
 static primitive_counts_t
 counts_of(const stress_params_t* p) {
@@ -395,6 +463,9 @@ counts_of(const stress_params_t* p) {
             return (primitive_counts_t){3 * triangles, triangles};
         }
         case STRESS_SHAPE_FOLIAGE: return (primitive_counts_t){QUAD_VERTICES * p->cuts, 2 * p->cuts};
+        case STRESS_SHAPE_RAILING: return (primitive_counts_t){QUAD_VERTICES, 2};
+        case STRESS_SHAPE_RAILING_BARS:
+            return (primitive_counts_t){QUAD_VERTICES * STRESS_RAILING_QUADS, 2 * STRESS_RAILING_QUADS};
         case STRESS_SHAPE_PLANE: return primitive_plane_counts(&s.plane);
         case STRESS_SHAPE_SPHERE: return primitive_sphere_counts(&s.sphere);
         case STRESS_SHAPE_CUBE: return primitive_cube_counts(&s.cube);
@@ -434,6 +505,8 @@ make(const stress_params_t* p, const stress_buffers_t* b, primitive_mesh_t* m) {
         case STRESS_SHAPE_GRID: make_mixed(p, b); break;
         case STRESS_SHAPE_CARD: make_card(p, b); break;
         case STRESS_SHAPE_FOLIAGE: make_foliage(p, b); break;
+        case STRESS_SHAPE_RAILING: make_railing(b); break;
+        case STRESS_SHAPE_RAILING_BARS: make_railing_bars(b); break;
         case STRESS_SHAPE_PLANE: return primitive_plane(&s.plane, m);
         case STRESS_SHAPE_SPHERE: return primitive_sphere(&s.sphere, m);
         case STRESS_SHAPE_CUBE: return primitive_cube(&s.cube, m);
@@ -615,6 +688,8 @@ stress_cut_px(const stress_params_t* p, int short_px) {
         case STRESS_SHAPE_SPHERE: return MATH_PI * width / (float)sphere_segments(p->cuts);
         case STRESS_SHAPE_CYLINDER: return 0.5F * width;
         case STRESS_SHAPE_FOLIAGE: return STRESS_FOLIAGE_CARD_SIDE * width;
+        case STRESS_SHAPE_RAILING:
+        case STRESS_SHAPE_RAILING_BARS: return width;
     }
     return 0.0F;
 }
@@ -650,6 +725,9 @@ size_t
 stress_texture_bytes(stress_surface_t surface) {
     if (surface == STRESS_SURFACE_MASKED) {
         return sizeof stress_mask_ltex;
+    }
+    if (surface == STRESS_SURFACE_RAILING) {
+        return sizeof stress_railing_ltex;
     }
     size_t bytes = STRESS_BRICK_TEXELS_OFF;
     for (int l = 0; l < STRESS_TEXTURE_LEVELS; l++) {
@@ -687,6 +765,10 @@ stress_texture_write(stress_surface_t surface, uint8_t* ltex) {
         memcpy(ltex, stress_mask_ltex, sizeof stress_mask_ltex);
         return;
     }
+    if (surface == STRESS_SURFACE_RAILING) {
+        memcpy(ltex, stress_railing_ltex, sizeof stress_railing_ltex);
+        return;
+    }
     memset(ltex, 0, stress_texture_bytes(surface));
     const uint16_t version = R3D_TEXTURE_VERSION;
     const uint16_t format = R3D_TEXTURE_INDEX4;
@@ -701,13 +783,13 @@ stress_texture_write(stress_surface_t surface, uint8_t* ltex) {
 }
 
 /* Each vertex's UV in 1/16 texel (R3D_TEXTURE_UV_SHIFT) from origin 0: a
- * foliage card's corners span its texture once, a plane's spans the brick
+ * foliage or railing card's corners span its texture once, a plane's spans the brick
  * STRESS_TEXTURE_REPEATS times from where each vertex lies on it. */
 static void
 texture_uvs(const stress_params_t* p, int vertex_count, const stress_buffers_t* b) {
     const int one = 1 << R3D_TEXTURE_UV_SHIFT;
-    if (p->shape == STRESS_SHAPE_FOLIAGE) {
-        const int log2_side = p->surface == STRESS_SURFACE_MASKED ? STRESS_MASK_SIZE_LOG2 : STRESS_TEXTURE_SIZE_LOG2;
+    if (p->shape == STRESS_SHAPE_FOLIAGE || p->shape == STRESS_SHAPE_RAILING) {
+        const int log2_side = p->surface == STRESS_SURFACE_TEXTURED ? STRESS_TEXTURE_SIZE_LOG2 : STRESS_MASK_SIZE_LOG2;
         const int side = (1 << log2_side) * one;
         for (int v = 0; v < vertex_count; v++) {
             const uint8_t* corner = quad_corners[v % QUAD_VERTICES];

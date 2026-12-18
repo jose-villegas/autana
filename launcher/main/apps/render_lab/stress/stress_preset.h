@@ -13,13 +13,15 @@
 #include "scene/scene.h"
 
 typedef enum {
-    STRESS_SHAPE_PLANE,    /* primitive_plane(): a square facing the camera */
-    STRESS_SHAPE_SPHERE,   /* primitive_sphere(): closed, half of it facing away */
-    STRESS_SHAPE_CUBE,     /* primitive_cube(): closed, its back face facing away */
-    STRESS_SHAPE_CYLINDER, /* primitive_cylinder(): its axis toward the camera, an end's fan of slivers in view */
-    STRESS_SHAPE_GRID,     /* independent triangle corners on a tessellated square */
-    STRESS_SHAPE_CARD,     /* perforated square with uneven tessellation */
-    STRESS_SHAPE_FOLIAGE,  /* a bush: `cuts` small square cards scattered, turned and overlapping several deep */
+    STRESS_SHAPE_PLANE,        /* primitive_plane(): a square facing the camera */
+    STRESS_SHAPE_SPHERE,       /* primitive_sphere(): closed, half of it facing away */
+    STRESS_SHAPE_CUBE,         /* primitive_cube(): closed, its back face facing away */
+    STRESS_SHAPE_CYLINDER,     /* primitive_cylinder(): its axis toward the camera, an end's fan of slivers in view */
+    STRESS_SHAPE_GRID,         /* independent triangle corners on a tessellated square */
+    STRESS_SHAPE_CARD,         /* perforated square with uneven tessellation */
+    STRESS_SHAPE_FOLIAGE,      /* a bush: `cuts` small square cards scattered, turned and overlapping several deep */
+    STRESS_SHAPE_RAILING,      /* one square card spanning the railing mask once */
+    STRESS_SHAPE_RAILING_BARS, /* the railing card's rails and bars as geometry: a thin quad each */
 } stress_shape_t;
 
 typedef enum {
@@ -37,6 +39,7 @@ typedef enum {
     STRESS_SURFACE_SKINNED_SH_BLOBS, /* animated pack skins with sampled irradiance and contact discs */
     STRESS_SURFACE_MASKED,           /* banded light, each foliage card cut by a generated MASK1 texture */
     STRESS_SURFACE_HINGED,           /* the butterfly pack's body and two wings per copy, hinges turned every frame */
+    STRESS_SURFACE_RAILING,          /* banded light, each railing card cut by a generated MASK1 railing */
 
     STRESS_SURFACE_CURVES, /* banded, carrying thin curves the view draws (stress_curves()) */
 } stress_surface_t;
@@ -131,6 +134,10 @@ typedef struct {
     X(FOLIAGE_NEAR_OPAQUE, "foliage-near-opaque", TEXTURED)                                                            \
     X(FOLIAGE_FAR, "foliage-far", MASKED)                                                                              \
     X(FOLIAGE_FAR_OPAQUE, "foliage-far-opaque", TEXTURED)                                                              \
+    X(RAILING_NEAR, "railing-near", RAILING)                                                                           \
+    X(RAILING_NEAR_BARS, "railing-near-bars", BANDED)                                                                  \
+    X(RAILING_FAR, "railing-far", RAILING)                                                                             \
+    X(RAILING_FAR_BARS, "railing-far-bars", BANDED)                                                                    \
     X(SKINNED_SH_BLOBS, "skinned-sh-blobs", SKINNED_SH_BLOBS)                                                          \
     X(SKINNED_FEET_BLOBS, "skinned-feet-blobs", SKINNED_SH_BLOBS)                                                      \
     X(SKINNED_SILHOUETTE_WARPED, "skinned-silhouette-warped", SKINNED_SH_BLOBS)                                        \
@@ -196,7 +203,8 @@ int stress_triangle_count(const stress_params_t* p);
 /* Whether a preset draws its triangles textured. */
 static inline bool
 stress_textured(const stress_params_t* p) {
-    return p->surface == STRESS_SURFACE_TEXTURED || p->surface == STRESS_SURFACE_MASKED;
+    return p->surface == STRESS_SURFACE_TEXTURED || p->surface == STRESS_SURFACE_MASKED
+           || p->surface == STRESS_SURFACE_RAILING;
 }
 
 /* What stress_source() writes into: stress_vertex_count() positions and
@@ -256,6 +264,16 @@ stress_params_t stress_copy_params(const stress_params_t* p, int copy);
 #define STRESS_TEXTURE_SIZE_LOG2 6
 #define STRESS_TEXTURE_REPEATS   3
 #define STRESS_MASK_SIZE_LOG2    5
+
+/* The railing mask, STRESS_MASK_SIZE_LOG2 texels a side: a rail
+ * STRESS_RAILING_RAIL texels tall STRESS_RAILING_INSET in from the top and
+ * from the bottom, and between them STRESS_RAILING_BARS bars one texel wide,
+ * STRESS_RAILING_PITCH apart from STRESS_RAILING_INSET in. The bars twin
+ * draws the same rails and bars as geometry. */
+#define STRESS_RAILING_BARS      8
+#define STRESS_RAILING_PITCH     4
+#define STRESS_RAILING_INSET     1
+#define STRESS_RAILING_RAIL      2
 
 /* The entry's bytes, and the entry written into `ltex`, that many long. */
 size_t stress_texture_bytes(stress_surface_t surface);

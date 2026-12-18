@@ -92,6 +92,10 @@ stress-foliage-near|--quarter 1 --no-hud --scene stress-foliage-near --frames 2|
 stress-foliage-near-opaque|--quarter 1 --no-hud --scene stress-foliage-near-opaque --frames 2|448x368|nopin
 stress-foliage-far|--quarter 1 --no-hud --scene stress-foliage-far --frames 2|448x368|nopin
 stress-foliage-far-opaque|--quarter 1 --no-hud --scene stress-foliage-far-opaque --frames 2|448x368|nopin
+stress-railing-near|--quarter 1 --no-hud --scene stress-railing-near --frames 2|448x368|nopin
+stress-railing-near-bars|--quarter 1 --no-hud --scene stress-railing-near-bars --frames 2|448x368|nopin
+stress-railing-far|--quarter 1 --no-hud --scene stress-railing-far --frames 2|448x368|nopin
+stress-railing-far-bars|--quarter 1 --no-hud --scene stress-railing-far-bars --frames 2|448x368|nopin
 stress-cull-setup|--quarter 1 --no-hud --scene stress-cull-setup --frames 2|448x368|nopin
 stress-noisy-tiny|--quarter 1 --no-hud --scene stress-noisy-tiny --frames 2|448x368|nopin
 stress-carved-near|--quarter 1 --no-hud --scene stress-carved-near --frames 2|448x368|nopin
