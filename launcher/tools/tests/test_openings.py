@@ -1,5 +1,6 @@
 """Geometric opening cards on synthetic walls and interiors."""
 
+from contextlib import contextmanager
 import os
 import pathlib
 import subprocess
@@ -161,20 +162,164 @@ class RectangleTests(unittest.TestCase):
         job.asset_name = 'fixture'
         return source, job, scene
 
+    @staticmethod
+    def add_slats(source):
+        # Independent slats inside the rectangle have the card as their floor.
+        for x in np.linspace(-.4, .4, 32):
+            start = len(source.p)
+            source.p = np.vstack((source.p, [[x, -.3, .1], [x + .01, -.3, .1], [x, .3, .1]]))
+            source.tri_v = np.vstack((source.tri_v, np.arange(start, start + 3)))
+            source.tri_m = np.append(source.tri_m, 0)
+            source.tri_o = np.append(source.tri_o, SCREEN)
+        source.tri_t = source.tri_v.copy()
+        source.uv = np.zeros((len(source.p), 2))
 
-    @needs_llvm
-    def test_packed_window(self):
-        from r3d import mesh_bundle, mesh_import, reference_render, lit_mesh
-        from r3d.import_settings import load_geometry
-        from r3d.cards.openings.emit import RIM_TRIANGLES
+    def append_panel(self, source, *, shared=False):
+        second, _, _ = self.panel_fixture()
+        width = np.ptp(second.p[:, 0])
+        shift = np.array([width if shared else 6., 0., 0.])
+        source.tri_v = np.vstack((source.tri_v, second.tri_v + len(source.p)))
+        source.p = np.vstack((source.p, second.p + shift))
+        source.tri_t = source.tri_v.copy()
+        source.uv = np.zeros((len(source.p), 2))
+        source.tri_m = np.r_[source.tri_m, second.tri_m]
+        offset = len(source.object_names)
+        source.tri_o = np.r_[source.tri_o, second.tri_o if shared else second.tri_o + offset]
+        if not shared:
+            source.object_names = list(map(str, range(offset * 2)))
+        return second
 
-        source, job, scene = self.panel_fixture()
+    @staticmethod
+    @contextmanager
+    def panel_import(source):
+        from r3d import mesh_import, reference_render
+
         with (patch.object(mesh_import, 'load_source', return_value=source),
               patch('r3d.mesh_source.load_source', return_value=source),
               patch.object(reference_render, 'load_source', return_value=source),
               patch('r3d.cards.openings.street.street_eyes', return_value=STREET_EYES),
-              patch.object(mesh_import, 'switch_inputs', return_value=((24, 24), 1., 1.)),
-              tempfile.TemporaryDirectory() as directory):
+              patch.object(mesh_import, 'switch_inputs', return_value=((24, 24), 1., 1.))):
+            yield
+
+    @needs_llvm
+    def test_shared_wall(self):
+        """The winner splits the join that the uncut wall can collapse across.
+        The loser's planar coverage must agree within each object's fitted error.
+        A winner-only import must produce identical geometry and constraints.
+        """
+        from shapely import Polygon, box, union_all
+        from r3d import mesh_import, mesh_bundle
+        from r3d.import_settings import load_geometry
+        from r3d.cards.openings import choice, pockets
+        from r3d.procedural.wave_sheet import sheet
+
+        source, job, scene = self.panel_fixture()
+        self.add_slats(source)
+        join = source.p[:, 0].max()
+        self.append_panel(source, shared=True)
+        # A curved backing behind the slab forces a nonzero shared error even after restoration.
+        grid = sheet(12, shape="sine", frequency=(1., 1.), amplitude=.1, z=-2.)
+        job.renderer.variant.triangles = len(grid.tris)
+        source.tri_v = np.vstack((source.tri_v, grid.tris + len(source.p)))
+        source.p = np.vstack((source.p, grid.positions))
+        source.tri_o = np.r_[source.tri_o, np.full(len(grid.tris), INTERIOR)]
+        source.tri_m = np.zeros(len(source.tri_o), dtype=int)
+        source.tri_t = source.tri_v.copy()
+        source.uv = np.zeros((len(source.p), 2))
+        simplify = dict(dense_edge=np.ptp(source.p[:, 0]), seal_seams=False, colour_deviation=1.)
+        with self.panel_import(source):
+            load_geometry(dict(simplify=simplify), job.settings)
+            baseline = mesh_import.bake_geometry(job, scene, carve=True)
+            load_geometry(dict(simplify=simplify, openings=dict(metre=UNIT)), job.settings)
+            with (patch.object(choice, 'decide', wraps=choice.decide) as decision,
+                  patch.object(mesh_import, 'log') as log,
+                  patch.object(choice, 'log') as listing,
+                  patch.object(mesh_import, 'simplify', wraps=mesh_import.simplify) as fit):
+                mixed = mesh_import.bake_geometry(job, scene, carve=True)
+            cards, whole, trial = decision.call_args.args
+            rows = mixed.mesh_report['openings']
+            self.assertCountEqual([row['card'] for row in rows], [True, False])
+            winner, = [row for row in rows if row['card']]
+            with (patch.object(pockets, 'closed_openings', return_value=winner['members']),
+                  patch.object(mesh_import, 'simplify', wraps=mesh_import.simplify) as clean_fit):
+                clean = mesh_import.bake_geometry(job, scene, carve=True)
+
+        loser = next(i for i, row in enumerate(rows) if not row['card'])
+        row = rows[loser]
+        self.assertTrue(all(WALL in card.objects for card in cards))
+        self.assertEqual(cards[0].wall, cards[1].wall)
+        self.assertGreater(winner['net'], 0)
+        self.assertLess(winner['position'][0], join)
+        self.assertGreater(row['position'][0], join)
+        self.assertEqual(row['reason'], 'no saving')
+        self.assertEqual(row['uncut'], choice.attribution(cards, baseline)[0][loser])
+        self.assertEqual(row['cut'], choice.attribution(cards, trial)[0][loser])
+        self.assertEqual(row['triangles'], len(cards[loser].mesh[2]))
+        self.assertEqual(row['stitches'], row['triangles'] - len(choice.RIM_TRIANGLES))
+        self.assertGreater(row['stitches'], 0)
+        self.assertEqual(row['net'], row['uncut'] - row['cut'] - row['triangles'])
+        self.assertLess(row['net'], 0)
+        line = listing.call_args_list[loser].args[0]
+        for field in ('members', 'position', 'uncut', 'cut', 'triangles', 'stitches', 'net', 'reason'):
+            self.assertIn(f"{field}={row[field]}", line)
+
+        def recount(mesh):
+            self.assertGreater(mesh.mesh_report['error'], 0)
+            total = len(mesh.tris) + sum(len(shape['tris']) for shape in mesh.shapes or ())
+            for key in ('scene_total', 'stored_total', 'output_triangles'):
+                self.assertEqual(mesh.mesh_report[key], total)
+            return total
+
+        log.assert_any_call(f"openings totals: uncut={recount(whole)} cut={recount(trial)} "
+                            f"restored={recount(mixed)} kept=1")
+
+        def attributed(mesh):
+            for t, owner in zip(mesh.tris, mesh.owners, strict=True):
+                face = SimpleNamespace(positions=mesh.positions, tris=t[None], owners=np.array([owner]), shapes=None)
+                counts, corners = choice.attribution(cards, face)
+                if counts[loser]:
+                    yield owner, corners[0]
+
+        region = list(attributed(mixed))
+        self.assertEqual({owner for owner, _ in region}, {WALL, SCREEN})
+        panel = box(join, source.p[:, 1].min(), *source.p[:, :2].max(axis=0))
+        for owner in (WALL, SCREEN):
+            fitted = np.array([face for obj, face in region if obj == owner])
+            uncut = baseline.positions[baseline.tris[baseline.owners == owner]]
+            # The uncut wall can span the join even when its centroid falls on the winner's side.
+            uncut = uncut[uncut[:, :, 0].max(axis=1) > join]
+            error, = [part['error'] for part in mixed.mesh_report['passes'] if owner in part['object_triangles']]
+            before = union_all([Polygon(t[:, :2]) for t in uncut])
+            after = union_all([Polygon(t[:, :2]) for t in fitted])
+            self.assertTrue(before.covers(after))
+            self.assertTrue(after.covers(before.intersection(panel)))
+            depth = uncut[:, :, 2]
+            self.assertLessEqual(fitted[:, :, 2].max() - depth.min(), error)
+            self.assertLessEqual(depth.max() - fitted[:, :, 2].min(), error)
+
+        for attr in ('positions', 'tris', 'owners', 'rim', 'rectangles'):
+            np.testing.assert_array_equal(getattr(mixed, attr), getattr(clean, attr))
+        shape, = mixed.shapes
+        reference, = clean.shapes
+        for key in ('positions', 'tris'):
+            np.testing.assert_array_equal(shape[key], reference[key])
+        actual, = mesh_bundle.opening_records(shape)
+        expected, = mesh_bundle.opening_records(reference)
+        self.assertEqual(actual[mesh_bundle.OPENING_RIM], expected[mesh_bundle.OPENING_RIM])
+        self.assertEqual(actual['choice']['supports'], expected['choice']['supports'])
+        restored = fit.call_args.kwargs
+        only_winner, = [call.kwargs for call in clean_fit.call_args_list if call.kwargs['allocation'].cards]
+        np.testing.assert_array_equal(restored['locked_ticks'], only_winner['locked_ticks'])
+        np.testing.assert_array_equal(restored['allocation'].held, only_winner['allocation'].held)
+
+    @needs_llvm
+    def test_packed_window(self):
+        from r3d import mesh_bundle, mesh_import, lit_mesh
+        from r3d.import_settings import load_geometry
+        from r3d.cards.openings.emit import RIM_TRIANGLES
+
+        source, job, scene = self.panel_fixture()
+        with self.panel_import(source), tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             path = root / (job.asset_name + mesh_bundle.SUFFIX)
             load_geometry({}, job.settings)
@@ -185,15 +330,7 @@ class RectangleTests(unittest.TestCase):
             mesh_import.write_baked(job, scene, root, job.asset_name, loser)
             self.assertEqual(uncut, path.read_bytes())
             self.assertFalse(loser.mesh_report['openings'][0]['card'])
-            # Independent slats inside the rectangle have the card as their floor.
-            for x in np.linspace(-.4, .4, 32):
-                start = len(source.p)
-                source.p = np.vstack((source.p, [[x, -.3, .1], [x + .01, -.3, .1], [x, .3, .1]]))
-                source.tri_v = np.vstack((source.tri_v, np.arange(start, start + 3)))
-                source.tri_m = np.append(source.tri_m, 0)
-                source.tri_o = np.append(source.tri_o, SCREEN)
-            source.tri_t = source.tri_v.copy()
-            source.uv = np.zeros((len(source.p), 2))
+            self.add_slats(source)
             job.settings.lod = True
             geometry = mesh_import.bake_geometry(job, scene, carve=True)
             mesh_import.write_baked(job, scene, root, job.asset_name, geometry)
@@ -237,15 +374,7 @@ class RectangleTests(unittest.TestCase):
             self.assertIn('openings', fitted.mesh_report)
             self.assertTrue(all(row['triangles'] for row in fitted.mesh_report['object_triangles']))
 
-            second, _, _ = self.panel_fixture()
-            shift = np.array([6., 0., 0.])
-            source.tri_v = np.vstack((source.tri_v, second.tri_v + len(source.p)))
-            source.p = np.vstack((source.p, second.p + shift))
-            source.tri_t = source.tri_v.copy()
-            source.uv = np.zeros((len(source.p), 2))
-            source.tri_m = np.r_[source.tri_m, second.tri_m]
-            source.tri_o = np.r_[source.tri_o, second.tri_o + len(source.object_names)]
-            source.object_names = list(map(str, range(len(source.object_names) * 2)))
+            second = self.append_panel(source)
             load_geometry({}, job.settings)
             baseline = mesh_import.bake_geometry(job, scene, carve=True)
             load_geometry({'openings': {'metre': UNIT}}, job.settings)
