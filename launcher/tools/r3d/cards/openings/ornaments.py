@@ -6,7 +6,8 @@ import numpy as np
 from shapely import MultiPoint, Polygon, box, constrained_delaunay_triangles, union_all
 
 from r3d.cards.openings.rims import hole_rim, wall_rims
-from r3d.geometry import WELD_TOLERANCE, grouped_indices, part_labels, triangle_search, triangles_within, weld_map
+from r3d.geometry import (WELD_TOLERANCE, grouped_indices, part_labels, triangle_areas, triangle_search,
+                          triangles_within, weld_map)
 from r3d.mesh_source import with_triangles
 
 # Distances in metres, converted once per plane.
@@ -201,6 +202,9 @@ def cut_wall(src, cards):
     ids[fresh] = len(src.p) + np.arange(len(new))
     points = np.vstack((src.p, added[new]))
     faces = np.vstack((src.tri_v[keep], ids[inverse[len(used):]].reshape(-1, 3)))
+    # Welding can collapse a positive barycentric area to an edge in model space.
+    valid = np.ones(len(faces), dtype=bool)
+    valid[len(keep):] = triangle_areas(points, faces[len(keep):]) > 0
     colours = src.colors
     if colours is not None:
         colours = np.vstack((colours, interpolate(colours, src.tri_v)[new]))
@@ -210,8 +214,8 @@ def cut_wall(src, cards):
         added = interpolate(uv, src.tri_t)
         textures = np.vstack((src.tri_t[keep], len(uv) + np.arange(len(added)).reshape(-1, 3)))
         uv = np.vstack((uv, added))
-    return with_triangles(src, faces, textures, src.tri_m[owners], p=points, uv=uv, colors=colours,
-                          tri_o=src.tri_o[owners])
+    return with_triangles(src, faces[valid], textures[valid], src.tri_m[owners[valid]], p=points, uv=uv,
+                          colors=colours, tri_o=src.tri_o[owners[valid]])
 
 
 def collapse_edges(cards, surface, p, t, labels, cap, fixed, *, planar=False):

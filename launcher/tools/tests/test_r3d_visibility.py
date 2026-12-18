@@ -146,9 +146,10 @@ class ImportWiringTests(unittest.TestCase):
         simplify = mesh_import.simplify
 
         def drop_seen(*args, allocation, **kwargs):
-            positions, colours, triangles, labels = simplify(*args, allocation=allocation, **kwargs)
+            budget, passes = simplify(*args, allocation=allocation, **kwargs)
+            positions, colours, triangles, labels = next(passes)
             allocation.report['object_triangles'].pop(0)
-            return positions, colours, triangles[:0], labels[:0]
+            return budget, iter([(positions, colours, triangles[:0], labels[:0])])
 
         with mock.patch.object(mesh_import, "simplify", side_effect=drop_seen):
             with self.assertRaisesRegex(SettingsError, 'zero triangles: 0'):

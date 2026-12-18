@@ -124,7 +124,8 @@ def bake_curves(folder, geometry=''):
     def passthrough(p, c, t, m, *args, allocation, **options):
         # Every triangle is kept, so each object reports all of its own, as simplify's report does.
         allocation.report['object_triangles'] = dict(zip(*np.unique(allocation.tri_o, return_counts=True)))
-        return p, c, t, m
+        allocation.output_owners = allocation.tri_o
+        return None, iter([(p, c, t, m)])
 
     job, = albedo_jobs(curve_import_settings(folder, geometry))
     with mock.patch.object(mesh_import, 'simplify', side_effect=passthrough):

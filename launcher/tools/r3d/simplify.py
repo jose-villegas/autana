@@ -112,6 +112,7 @@ class Allocation:
     cards: tuple = ()
     output_owners: object = None
     comparison: bool = False
+    floors: dict | None = None
     # Seam splits a fit adds per rest triangle (allocate.SPLIT_RATE for a fitted start), reserved in both totals.
     split_rate: float = 0.0
     double_sided: tuple = ()
@@ -826,6 +827,23 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     stand_ins = allocation.stand_ins or {}
     stand_in_pieces = {obj: allocate.Piece(str(obj), mesh[0], mesh[2], 1, constant=True)
                        for obj, mesh in stand_ins.items()}
+    if allocation.floors is not None:
+        from hashlib import blake2b
+        import pickle
+
+        # Match complete local inputs, including colours and seam locks. Global label numbers can shift
+        # when a lower-numbered object disappears. Only equality of those labels matters to the collapse.
+        def reusable(piece, inputs):
+            key = blake2b(pickle.dumps(inputs, protocol=pickle.HIGHEST_PROTOCOL)).digest()
+            return replace(piece, measurements=allocation.floors.setdefault(key, allocate.Measurements()))
+
+        prototypes = [(shape, reusable(piece, piece), placements) for shape, piece, placements in prototypes]
+        for group, piece in rest_pieces.items():
+            used, collapse = prepared[group]
+            if not collapse.cards:
+                codes = np.unique(collapse.labels, return_inverse=True)[1]
+                inputs = replace(collapse, labels=codes), rest_locks[used], piece.fixed
+                rest_pieces[group] = reusable(piece, inputs)
     pieces = [*(piece for _, piece, _ in prototypes), *rest_pieces.values(), *stand_in_pieces.values()]
     held_count = int(np.count_nonzero(held & rest))
     fixed = tuple(count + held_count for count in allocation.fixed)

@@ -234,10 +234,39 @@ def fidelity_poses(scene, object_name, frames, dt):
                             number_format=".9g")
 
 
-def visible_triangles(visibility, scene, p, tri_v, double, intersector, seed, unit):
+def visible_triangles(visibility, scene, p, tri_v, double, intersector, seed, unit, *, views=None, card=None):
     """Which source triangles the camera can see from its region; `unit` is the loaded source's mean triangle area,
     so dropping faces (cards, masks) changes no other face's tries."""
-    return visible_from_region(p, tri_v, double, intersector, visibility.rounds, seed, *scene.region, unit=unit)
+    if views is None:
+        return visible_from_region(p, tri_v, double, intersector, visibility.rounds, seed, *scene.region, unit=unit)
+    from r3d.light import VISIBILITY_OFFSET, triangle_keys
+
+    keys = triangle_keys(p, tri_v, seed)
+    faces = p[tri_v]
+    if card is not None:
+        faces = np.vstack((faces, card["positions"][card["tris"]]))
+    seen = np.zeros(len(tri_v), dtype=bool)
+    retry = np.ones(len(tri_v), dtype=bool)
+    if views:
+        _, old, new = np.intersect1d(views["keys"], keys, return_indices=True)
+        same = (views["double"][old] == double[new]) & (views["faces"][old] == faces[new]).all(axis=(1, 2))
+        old, new = old[same], new[same]
+        seen[new] = views["seen"][old]
+        retry[new] = False
+        # A camera ray stays inside the bounds of its triangle and eye box, expanded by its origin offset.
+        # Recheck any face whose rays might meet an added or removed occluder, including the card itself.
+        lo, hi = scene.region
+        ray_low = np.minimum(faces[:len(keys)].min(axis=1), lo) - VISIBILITY_OFFSET
+        ray_high = np.maximum(faces[:len(keys)].max(axis=1), hi) + VISIBILITY_OFFSET
+        for mesh, common in ((views["faces"], old), (faces, new)):
+            changed = np.delete(mesh, common, axis=0)
+            if len(changed):
+                retry |= ((ray_high >= changed.min(axis=(0, 1))) & (ray_low <= changed.max(axis=(0, 1)))).all(axis=1)
+    if retry.any():
+        seen[retry] = visible_from_region(p, tri_v[retry], double[retry], intersector, visibility.rounds,
+                                          seed, *scene.region, unit=unit)
+    views.update(keys=keys, faces=faces, double=double, seen=seen.copy())
+    return seen
 
 
 def thin_meshes(src, selected, thin, seed):
@@ -385,6 +414,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
     from r3d.cards.openings.emit import capture_cards
 
     cards, eyes, focal = candidates
+    prepare = partial(prepare, reuse=SimpleNamespace(frames={}, views={}, floors={}))
     trial = prepare(cards, source_rows)
     whole = prepare(comparison=True)
     results = decide(cards, whole, trial)
@@ -423,7 +453,7 @@ def retained_curves(parts, keep):
 
 
 def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, selected, accepted_cards,
-                      card_report, recorder, selected_cards, cards=(), source_rows=None, comparison=False):
+                      card_report, recorder, selected_cards, cards=(), source_rows=None, comparison=False, reuse=None):
     """Cut the source before measuring any object floor."""
     opening_shapes = []
     settings, renderer = job.settings, job.renderer
@@ -523,7 +553,9 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
         step["triangles_out"] = len(tri_v)
     if curve_parts is None:
         thinned = thinned_triangles(settings.thin, tri_m, src.names)
-        curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, thinned) if settings.curves else []
+        frames = reuse.frames if reuse is not None else None
+        curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, thinned,
+                                    frames=frames) if settings.curves else []
     if cards:
         curve_parts = [part for part in curve_parts if src.tri_o[part.triangles[0]] not in cut_objects]
     excluded = np.zeros(len(tri_v), dtype=bool)
@@ -555,12 +587,13 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
         if visibility and len(tri_v):
             double = np.array([src.names[material] in double_names for material in tri_m])
             view_query = intersector
+            card = None
             if opening_shapes and len(opening_shapes[0]["tris"]):
                 card, = opening_shapes
                 view_query = RayQuery(np.concatenate((src.p, card["positions"])),
                                       np.concatenate((tri_v, card["tris"] + len(src.p))))
             seen = visible_triangles(visibility, scene, src.p, tri_v, double, view_query, settings.seed,
-                                     visibility_unit)
+                                     visibility_unit, views=reuse.views if reuse is not None else None, card=card)
         if rim is not None:
             from r3d.cards.openings.rims import rim_locks
 
@@ -692,6 +725,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
                 double_sided=tuple(i for i, name in enumerate(src.names) if name in double_names),
                 ceiling=ceiling, fixed=card_triangles, boundary_cost=stitch_cost if cards else None,
                 cards=cards, comparison=comparison,
+                floors=reuse.floors if reuse is not None else None,
                 split_rate=allocate.SPLIT_RATE if getattr(renderer, "fit", None) is not None else 0.0,
                 shade=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m, occluder, bounce, **kw))
                       if job.bake else None,

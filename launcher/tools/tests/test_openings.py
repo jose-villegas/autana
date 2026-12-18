@@ -20,6 +20,7 @@ STREET_EYES = np.array([[-.1, 0, 3], [0, .1, 3], [.1, 0, 3]])
 WALL, SCREEN, INTERIOR, EXTRA = range(4)
 # Metre-scale fixtures need millimetre output ticks to resolve the individual slats.
 TICKS_PER_METRE = 1000
+PANEL_BUDGET = 1000
 # A clipped neighbour can fan from a tip just in front of the plane to the deep back.
 FAN_POINTS = ((-1., 0., .009), (0., -.4, -3.92), (0., 0., -3.92), (0., .4, -3.92), (.2, .5, -3.92))
 
@@ -70,6 +71,47 @@ def fixture(*, panel=False, extra=None, window=None):
 
 
 class RectangleTests(unittest.TestCase):
+    def test_empty_curve_source(self):
+        from r3d.curves.thin_parts import thin_parts_at
+
+        src = fixture(panel=True)
+        self.assertEqual(thin_parts_at(src.p, src.tri_v[:0], len(src.tri_v)), [])
+        # A needle can lose its last transverse displacement in the detector's float32 copy.
+        needle = np.array([[0., 1., 0.], [1., 1. + np.finfo(float).eps, 0.], [2., 1., 0.]])
+        self.assertEqual(thin_parts_at(needle, np.array([[0, 1, 2]]), len(src.tri_v)), [])
+
+    def test_clipped_bar(self):
+        from r3d.cards.openings.holes import wall_holes
+        from r3d.cards.openings.ornaments import cut_wall, rectangles
+        from r3d.cards.openings.walls import wall_planes
+        from r3d.curves.thin_parts import find_thin_parts
+        from r3d.geometry import WELD_TOLERANCE, triangle_areas
+
+        src = fixture(panel=True)
+        plane = wall_planes(src, UNIT)[0]
+        card, = rectangles(src, plane, wall_holes(src, plane))
+        # A tapered bar crosses the right edge. Its projecting flange carries virtually all the remaining area.
+        edge = card.corners[:, 0].max()
+        tip = edge + .9
+        joint = edge + .04
+        depth = -.1
+        bar = [(0., 0., depth), (tip, 0., depth), (joint, WELD_TOLERANCE ** 2, depth),
+               (edge + .1, -.16, depth), (edge + .1, .16, depth)]
+        faces = np.array([[0, 1, 2], [2, 3, 4]])
+        src.tri_v = np.vstack((src.tri_v, faces + len(src.p)))
+        src.p = np.vstack((src.p, bar))
+        src.tri_o = np.r_[src.tri_o, np.full(len(faces), EXTRA)]
+        src.tri_m = np.zeros(len(src.tri_o), dtype=int)
+        src.colors, src.uv, src.tri_t = None, np.empty((0, 2)), src.tri_v
+        cut = cut_wall(src, [card])
+        remnant = cut.tri_v[cut.tri_o == EXTRA]
+        self.assertIn(EXTRA, card.objects)
+        self.assertEqual(len(remnant), len(faces))
+        self.assertFalse(find_thin_parts(cut.p, remnant, UNIT))
+        self.assertTrue((triangle_areas(cut.p, remnant) > 0).all())
+        self.assertEqual(len(cut.tri_t), len(cut.tri_v))
+        self.assertEqual(len(cut.tri_m), len(cut.tri_v))
+
     def test_neighbour_fan(self):
         from r3d.cards.openings.ornaments import crosses, rectangles
         from r3d.cards.openings.walls import wall_planes
@@ -202,6 +244,80 @@ class RectangleTests(unittest.TestCase):
             yield
 
     @needs_llvm
+    def test_swallowed_source(self):
+        from r3d import mesh_import
+        from r3d.cards.openings import choice
+        from r3d.cards.openings.holes import wall_holes
+        from r3d.cards.openings.ornaments import rectangles
+        from r3d.cards.openings.walls import wall_planes
+        from r3d.import_settings import load_geometry
+        from r3d.mesh_source import with_triangles
+
+        source, job, scene = self.panel_fixture()
+        plane = wall_planes(source, UNIT)[0]
+        cards = rectangles(source, plane, wall_holes(source, plane))
+        # End the wall at the grown perimeter. Its original face indices still address the plane.
+        rows = np.isin(source.tri_o, [WALL, SCREEN])
+        corners = cards[0].corners
+        source.p[:, :2] = np.clip(source.p[:, :2], corners[:, :2].min(axis=0), corners[:, :2].max(axis=0))
+        source = with_triangles(source, source.tri_v[rows], source.tri_t[rows], source.tri_m[rows],
+                                tri_o=source.tri_o[rows])
+        job.renderer.variant.triangles = PANEL_BUDGET
+        job.renderer.visibility = SimpleNamespace(rounds=1)
+        simplify = dict(dense_edge=np.ptp(source.p[:, 0]), seal_seams=False, colour_deviation=1.)
+        load_geometry(dict(curves=True, simplify=simplify, openings=dict(metre=UNIT)), job.settings)
+        with (self.panel_import(source),
+              patch.object(mesh_import, 'detect_openings', return_value=(cards, STREET_EYES, UNIT)),
+              patch.object(choice, 'decide', wraps=choice.decide) as decision):
+            results = mesh_import.bake_geometry(job, scene, carve=True, choice_only=True)
+        trial = decision.call_args.args[-1]
+        self.assertEqual(len(trial.tris), 0)
+        self.assertEqual(results[0]['card_floor'], [WALL, SCREEN])
+        self.assertEqual(trial.mesh_report['scene_total'], results[0]['triangles'])
+
+    @needs_llvm
+    def test_untouched_triangle(self):
+        from r3d import geometry, mesh_import
+        from r3d.cards.openings import choice
+        from r3d.import_settings import load_geometry
+
+        source, job, scene = self.panel_fixture()
+        # A separate triangle between the camera region and every changed occluder.
+        front = 1.5
+        source.p[source.tri_v[source.tri_o == EXTRA], 2] = front
+        # Only the tip of this triangle crosses out of the prism.
+        bar = len(source.object_names)
+        source.object_names.append(str(bar))
+        tip = np.array([[0., -.01, -.1], [1.5, 0., -.1], [0., .01, -.1]])
+        source.tri_v = np.vstack((source.tri_v, np.arange(len(tip)) + len(source.p)))
+        source.p = np.vstack((source.p, tip))
+        source.tri_o = np.append(source.tri_o, bar)
+        source.tri_m = np.append(source.tri_m, 0)
+        source.tri_t = source.tri_v.copy()
+        source.uv = np.zeros((len(source.p), 2))
+        job.renderer.visibility = SimpleNamespace(rounds=1)
+        job.renderer.variant.triangles = PANEL_BUDGET
+        load_geometry(dict(curves=True, openings=dict(metre=UNIT)), job.settings)
+        with (self.panel_import(source),
+              patch.object(choice, 'decide', wraps=choice.decide) as decision,
+              patch.object(geometry, 'principal_frame', wraps=geometry.principal_frame) as frames,
+              patch.object(mesh_import, 'visible_from_region', wraps=mesh_import.visible_from_region) as views):
+            mesh_import.bake_geometry(job, scene, carve=True, choice_only=True)
+        trial = decision.call_args.args[-1]
+        self.assertEqual(np.count_nonzero(trial.src.tri_o == bar), 1)
+        self.assertTrue(np.isfinite(trial.positions).all())
+        self.assertTrue(np.isfinite(trial.rgb).all())
+        self.assertEqual(len(views.call_args_list), 2)
+        with self.subTest(stage='visibility'):
+            back = source.p[source.tri_v[source.tri_o == INTERIOR], 2].min()
+            for call in views.call_args_list:
+                self.assertTrue(np.any(call.args[0][call.args[1], 2] == back))
+            self.assertEqual(sum(np.all(call.args[0][call.args[1], 2] == front, axis=1).sum()
+                                 for call in views.call_args_list), 1)
+        with self.subTest(stage='thin'):
+            self.assertEqual(sum(np.all(call.args[0][:, 2] == front) for call in frames.call_args_list), 1)
+
+    @needs_llvm
     def test_shared_wall(self):
         """The winner splits the join that the uncut wall can collapse across.
         The loser's planar coverage must agree within each object's fitted error.
@@ -212,6 +328,7 @@ class RectangleTests(unittest.TestCase):
         from r3d.import_settings import load_geometry
         from r3d.cards.openings import choice, pockets
         from r3d.procedural.wave_sheet import sheet
+        from r3d.objects import allocate
 
         source, job, scene = self.panel_fixture()
         self.add_slats(source)
@@ -231,11 +348,27 @@ class RectangleTests(unittest.TestCase):
             load_geometry(dict(simplify=simplify), job.settings)
             baseline = mesh_import.bake_geometry(job, scene, carve=True)
             load_geometry(dict(simplify=simplify, openings=dict(metre=UNIT)), job.settings)
+            pool = allocate._measurement_pool
+            backings, measured = [], []
+
+            def count_floors(pieces):
+                for piece in pieces:
+                    if piece.name == str(INTERIOR):
+                        colours = piece.measure.func.__self__.colours.tobytes()
+                        backings.append(colours)
+                        if '_outline_floor' not in vars(piece):
+                            measured.append(colours)
+                return pool(pieces)
+
             with (patch.object(choice, 'decide', wraps=choice.decide) as decision,
+                  patch.object(allocate, '_measurement_pool', side_effect=count_floors),
                   patch.object(mesh_import, 'log') as log,
                   patch.object(choice, 'log') as listing,
                   patch.object(mesh_import, 'simplify', wraps=mesh_import.simplify) as fit):
                 mixed = mesh_import.bake_geometry(job, scene, carve=True)
+            self.assertGreaterEqual(len(backings), 3)
+            self.assertLess(len(measured), len(backings))
+            self.assertCountEqual(measured, set(backings))
             cards, whole, trial = decision.call_args.args
             rows = mixed.mesh_report['openings']
             self.assertCountEqual([row['card'] for row in rows], [True, False])
@@ -369,7 +502,7 @@ class RectangleTests(unittest.TestCase):
             np.testing.assert_array_equal(rebaked.pos[rebaked.tris], stitched)
             load_geometry(dict(openings={'metre': UNIT},
                                simplify=dict(dense_edge=.35, seal_seams=False, colour_deviation=1.)), job.settings)
-            job.renderer.variant.triangles = 1000
+            job.renderer.variant.triangles = PANEL_BUDGET
             fitted = mesh_import.bake_geometry(job, scene, carve=True)
             self.assertIn('openings', fitted.mesh_report)
             self.assertTrue(all(row['triangles'] for row in fitted.mesh_report['object_triangles']))

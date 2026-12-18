@@ -244,6 +244,7 @@ FINALIZER_SHIFTS = (30, 27, 31)
 UNIFORM_BITS = 53
 # Visibility draws five uniforms per try and round: two for the point on the triangle, three for the eye.
 VISIBILITY_DRAWS = 5
+VISIBILITY_OFFSET = 0.5
 
 
 def splitmix(values, multipliers=FINALIZER_MULTIPLIERS):
@@ -323,7 +324,8 @@ def visible_from_region(p, tri_v, double, intersector, rounds, seed, lo, hi, *, 
         if np.any(facing):
             f = np.nonzero(facing)[0]
             if target_inset is None:
-                origin = on[f] + gathered_normal[f] * np.where(side[f] >= 0, 0.5, -0.5)[:, None]
+                offset = np.where(side[f] >= 0, VISIBILITY_OFFSET, -VISIBILITY_OFFSET)
+                origin = on[f] + gathered_normal[f] * offset[:, None]
                 locations, index_ray, _ = intersector.first_hit(origin, d[f])
                 hit_dist = np.full(len(f), np.inf)
                 hit_dist[index_ray] = np.linalg.norm(locations - origin[index_ray], axis=1)

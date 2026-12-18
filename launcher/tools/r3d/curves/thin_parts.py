@@ -5,6 +5,7 @@ geometry.curves is off; protection and curve extraction never act together.
 """
 
 from dataclasses import dataclass, replace
+from hashlib import blake2b
 
 import numpy as np
 
@@ -43,18 +44,20 @@ def budget_side(positions, triangles, budget):
     return float(np.sqrt(triangle_areas(np.asarray(positions), np.asarray(triangles)).sum() / budget))
 
 
-def thin_parts_at(positions, triangles, budget, owned=None):
+def thin_parts_at(positions, triangles, budget, owned=None, *, frames=None):
     """find_thin_parts at the side of the start `budget`, on the positions rounded to float32 first: the bake and the
     fit load the source at different precisions and must pick the same parts. Triangles in the `owned` mask belong
     to another step (material thinning) and are never searched; the side still counts every triangle."""
     positions = np.asarray(positions, dtype=np.float32).astype(np.float64)
     triangles = np.asarray(triangles)
     side = budget_side(positions, triangles, budget)
+    if side == 0:
+        return []
     if owned is None or not np.any(owned):
-        return find_thin_parts(positions, triangles, side)
+        return find_thin_parts(positions, triangles, side, frames=frames)
     rest = np.flatnonzero(~np.asarray(owned))
     return [replace(part, triangles=rest[part.triangles])
-            for part in find_thin_parts(positions, triangles[rest], side)]
+            for part in find_thin_parts(positions, triangles[rest], side, frames=frames)]
 
 
 def thin_triangles(positions, triangles, budget, owned=None):
@@ -73,7 +76,8 @@ def centreline_width(positions, triangles, rows, centre, axes, station):
 
     from r3d.surface_samples import area_samples
 
-    length = np.ptp((positions[np.unique(triangles[rows])] - centre) @ axes[:, 0])
+    vertices = positions[np.unique(triangles[rows])] - centre
+    length = np.ptp(vertices @ axes[:, 0])
     stations = max(1, int(np.ceil(length / station)))
     source = SimpleNamespace(p=positions, tri_v=triangles)
     samples, _ = area_samples(source, rows, stations * WIDTH_SAMPLES_PER_STATION,
@@ -81,6 +85,9 @@ def centreline_width(positions, triangles, rows, centre, axes, station):
     local = (samples - centre) @ axes
     index = np.minimum(((local[:, 0] - local[:, 0].min()) / station).astype(int), stations - 1)
     used = np.unique(index)
+    if len(used) == 1:
+        # One occupied station cannot establish a bend. Keep the straight frame's full transverse span.
+        return float(np.ptp(vertices @ axes[:, 1]))
     mids = np.array([local[index == k].mean(axis=0) for k in used])
     along = local[:, 0]
     line = np.empty((len(local), 2))
@@ -98,12 +105,12 @@ def centreline_width(positions, triangles, rows, centre, axes, station):
     return width
 
 
-def find_thin_parts(positions, triangles, side):
+def find_thin_parts(positions, triangles, side, *, frames=None):
     """Position-welded connected parts that read as a line: long, and narrow across their own centreline."""
     if not np.isfinite(side) or side <= 0:
         raise ValueError("budget side must be finite and positive")
     positions, triangles = np.asarray(positions), np.asarray(triangles)
-    from r3d.geometry import principal_frame, triangle_areas
+    from r3d.geometry import grouped_indices, principal_frame, triangle_areas
     from r3d.simplify import object_groups
 
     if not len(triangles):
@@ -111,11 +118,17 @@ def find_thin_parts(positions, triangles, side):
     grid = np.rint(positions / (side / WELD_CELLS_PER_SIDE))
     groups = object_groups(grid, triangles, np.arange(len(triangles)))
     result = []
-    for group in np.unique(groups):
-        rows = np.flatnonzero(groups == group)
-        points = np.unique(positions[triangles[rows]].reshape(-1, 3), axis=0)
-        centre, axes, local = principal_frame(points)
-        axes, extents = axes[:, ::-1], np.ptp(local, axis=0)[::-1]
+    for rows in grouped_indices(groups).values():
+        # A cut changes the budget side and resting neighbours even for an unchanged connected surface.
+        corners = positions[triangles[rows]]
+        key = blake2b(corners).digest() if frames is not None else None
+        if frames is not None and key in frames:
+            centre, axes, extents = frames[key]
+        else:
+            centre, axes, local = principal_frame(np.unique(corners.reshape(-1, 3), axis=0))
+            axes, extents = axes[:, ::-1], np.ptp(local, axis=0)[::-1]
+            if frames is not None:
+                frames[key] = centre, axes, extents
         limit = side * THIN_WIDTH_PER_SIDE
         if extents[0] < side * THIN_LENGTH_PER_SIDE:
             continue
@@ -123,7 +136,7 @@ def find_thin_parts(positions, triangles, side):
         if width > limit:
             # A tube `limit` across has pi * limit of surface per unit of its length: with more, no centreline is
             # that thin, and the samples are not drawn.
-            if triangle_areas(positions, triangles[rows]).sum() <= np.pi * limit * extents[0]:
+            if 0 < triangle_areas(positions, triangles[rows]).sum() <= np.pi * limit * extents[0]:
                 width = centreline_width(positions, triangles, rows, centre, axes, limit)
         if width <= limit and extents[0] >= THIN_SLENDERNESS_MIN * width:
             result.append(ThinPart(np.asarray(rows), centre, axes, extents, width))

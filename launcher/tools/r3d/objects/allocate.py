@@ -3,7 +3,7 @@
 import math
 from bisect import bisect_right
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache, cached_property
 from multiprocessing import get_all_start_methods, get_context, set_forkserver_preload
 from pathlib import Path
@@ -83,6 +83,14 @@ REFINE_STEPS = 8
 _worker_pieces = ()
 
 
+@dataclass
+class Measurements:
+    """Local observations shared by trials. Each allocation refines its own error grid."""
+
+    outline: tuple | None = None
+    samples: dict = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class Piece:
     """A rest group, prototype or stand-in with positions in source units."""
@@ -95,6 +103,7 @@ class Piece:
     fixed: int = 0
     constant: bool = False
     vertex_lock: np.ndarray | None = None
+    measurements: Measurements | None = None
 
     def _candidate(self, error, *, beat=None):
         if self.constant:
@@ -361,7 +370,9 @@ def _measure(pieces, limits, pool=None):
         end = bisect_right(errors, limit) or len(errors)
         for error in errors[len(counts):end]:
             tasks.append((index, error))
-            if error == floor:
+            if piece.measurements is not None and error in piece.measurements.samples:
+                floors[index, error] = piece.measurements.samples[error]
+            elif error == floor:
                 floors[index, error] = floor_count, True
             else:
                 pending.append((index, error))
@@ -374,8 +385,10 @@ def _measure(pieces, limits, pool=None):
     samples = dict(zip(pending, measured))
     samples.update(floors)
     for task in tasks:
-        index, _ = task
+        index, error = task
         count, matches = samples[task]
+        if pieces[index].measurements is not None:
+            pieces[index].measurements.samples[error] = count, matches
         counts = pieces[index]._measured_curve[1]
         if counts:
             count = min(count, counts[-1]) if matches else counts[-1]
@@ -478,9 +491,15 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
 
     history = []
     started = perf_counter()
+    for piece in pieces:
+        if piece.measurements is not None and piece.measurements.outline is not None:
+            piece.__dict__["_outline_floor"] = piece.measurements.outline
     with _measurement_pool(pieces) as pool:
         for share in FLOOR_SHARES:
             caps = [cap(piece, share) for piece in pieces]
+            for piece in pieces:
+                if piece.measurements is not None:
+                    piece.measurements.outline = piece._outline_floor
             high = max(caps, default=0.0)
             _measure(pieces, caps, pool)
             floors = trial(high, share)
