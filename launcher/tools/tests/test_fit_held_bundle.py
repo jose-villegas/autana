@@ -35,15 +35,23 @@ class HeldBundleTests(unittest.TestCase):
         tris = np.array([[0, 1, 2], [0, 2, 3]])
         held_parts.check_bundle(*start(points, tris))
 
-    def test_a_held_face_narrower_than_a_tick_fails_as_the_start_is_written(self):
+    def test_a_held_face_with_two_corners_on_one_tick_is_not_recorded(self):
         points = np.array([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]])
         tris = np.array([[0, 1, 2], [0, 2, 3]])
-        # A bar a tenth of a tick wide: its corners round together and the pack has no such face.
+        # A bar a tenth of a tick wide: two corners round together and the pack keeps no such face.
         sliver = np.array([[2., 0., 0.], [2. + .1 / POSITION_SCALE, 0., 0.], [2., 1., 0.]])
-        with self.assertRaisesRegex(ValueError, "held source face missing"):
-            held_parts.check_bundle(*start(points, tris, np.vstack([points, sliver]),
-                                           np.vstack([tris, [[4, 5, 6]]])))
+        entries, copies = start(points, tris, np.vstack([points, sliver]), np.vstack([tris, [[4, 5, 6]]]))
+        held_parts.check_bundle(entries, copies)
+        rows = held_parts.records(np.vstack([points, sliver]), np.vstack([tris, [[4, 5, 6]]]), np.zeros(3, int),
+                                  np.zeros(3, int), np.ones(3, bool), POSITION_SCALE)
+        self.assertEqual(len(rows), len(tris))
 
+    def test_a_held_face_missing_from_the_pack_fails_as_the_start_is_written(self):
+        points = np.array([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]])
+        tris = np.array([[0, 1, 2], [0, 2, 3]])
+        far = points + [5., 0., 0.]
+        with self.assertRaisesRegex(ValueError, "held source face missing"):
+            held_parts.check_bundle(*start(points, tris, np.vstack([points, far]), np.vstack([tris, tris[:1] + 4])))
 
 if __name__ == "__main__":
     unittest.main()

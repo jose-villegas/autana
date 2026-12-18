@@ -31,7 +31,12 @@ def keys(points, tris, scale):
 
 
 def records(points, tris, owners, materials, held, scale):
-    return np.column_stack([owners[held], materials[held], keys(points, tris[held], scale)]).astype(RECORD_DTYPE)
+    """Held faces as source part and tick corners. A face with two corners on one tick has no face in the pack and
+    is not recorded."""
+    corners = keys(points, tris, scale)
+    ticks = corners.reshape(len(tris), CORNERS, 3)
+    held = held & np.any(ticks != np.roll(ticks, 1, axis=1), axis=2).all(axis=1)
+    return np.column_stack([owners[held], materials[held], corners[held]]).astype(RECORD_DTYPE)
 
 
 def entry(name, rows):
