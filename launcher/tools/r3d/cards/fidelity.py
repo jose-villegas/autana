@@ -15,14 +15,15 @@ from r3d.cards.units import lattice_members
 from r3d.cards.volume import replace_with_cards
 from r3d.geometry import compact, corner_normals, grouped_indices, hit_barycentrics, object_groups, weld_keeping
 from r3d.leaks import view_batches
-from r3d.light import AlphaTest, encode_srgb8, hit_albedo, light, to_srgb8
+from r3d.light import AlphaTest, encode_srgb8, hit_albedo
+from r3d.lit_mesh import RGB_CHANNELS
 from r3d.mesh_source import path_light_for, with_triangles
 from r3d.objects import stand_ins
 from r3d.objects.allocate import FLOOR_REFINE_STEPS, FLOOR_SHARE, BudgetError, Piece, cap, sample_error
 from r3d.objects.detail import MAX_ERROR_SHRINK, level
 from r3d.objects.view_raster import polygon_mask
 from r3d.ray_query import RayQuery
-from r3d.shade import albedo_at, shade_cards, shade_placed, vertex_spacing
+from r3d.shade import albedo_at, lit_colour, shade_cards, shade_placed, vertex_spacing
 from r3d.reference_set import probe_face, probe_views
 from r3d.simplify import _join_passes
 from render.colour_maths import blurred_delta_e
@@ -230,6 +231,7 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
     bounce = None
     if lit:
         normals = corner_normals(src.p, src.tri_v)
+        double = np.array([name in settings.double_sided for name in src.names])
         bounce = path_light_for(src, job, scene)
 
     def shade(hits, points, directions):
@@ -239,10 +241,15 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
             return encode_srgb8(albedo)
         n = np.einsum("ij,ijk->ik", bary, normals[hits])
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), np.finfo(float).eps)
-        n[(n * directions).sum(axis=1) > 0] *= -1
-        radiance = light(points, n, np.zeros(len(n), bool), query, scene.lights, lit.ray_offset, bounce,
-                         ao=lit.ao, bounce_intensity=scene.indirect.intensity)
-        return to_srgb8(albedo * radiance, scene.tonemap_white)
+        two = double[src.tri_m[hits]]
+        reverse = (n * directions).sum(axis=1) > 0
+        back = reverse & two & src.two_sided
+        n[reverse & ~back] *= -1
+        colours = lit_colour(src, job, scene, points, n, albedo, np.zeros(len(n)), two & src.two_sided, query, bounce)
+        front = colours[:, :RGB_CHANNELS]
+        if back.any():
+            front[back] = colours[back, RGB_CHANNELS:]
+        return front
 
     references = list(probe_source(src, query, views, side, shade))
     costs = [report.get('drawn', len(shape['tris']) * len(group.copies)) for group, shape, report in accepted]

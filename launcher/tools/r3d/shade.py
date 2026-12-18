@@ -59,6 +59,18 @@ def sided_light(points, normals, double, front_albedo, back_albedo, intersector,
     return np.concatenate([front, back], axis=1)
 
 
+def lit_colour(src, job, scene, points, normals, albedo, spacing, double, query, bounce, groups=None):
+    """Bake front and, for two-sided sources, back colours at vertices or probe hits."""
+    double = np.broadcast_to(double, (len(points),))
+    if src.two_sided:
+        back = back_albedo_at(src, points, normals, albedo, spacing) if double.any() else albedo
+        return sided_light(points, normals, double, albedo, back, query, scene, job,
+                           bounce=bounce, bounce_groups=groups)
+    radiance = light(points, normals, double, query, scene.lights, job.bake.ray_offset, bounce,
+                     bounce_groups=groups, ao=job.bake.ao, bounce_intensity=scene.indirect.intensity)
+    return to_srgb8(albedo * radiance, scene.tonemap_white)
+
+
 def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *, labels, preserve_corners=False):
     """Vertices split along creases and lit on their own normals, near colours merged. With `preserve_corners`,
     for geometry already simplified, the colours are fitted to its faces instead (face_fit) and no vertex merges. In a scene with a
@@ -73,14 +85,7 @@ def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *,
 
     def lit(points, normals, spacing, groups=None):
         albedo = albedo_at(src, points, spacing, material)
-        if src.two_sided:
-            back = back_albedo_at(src, points, normals, albedo, spacing) if double else albedo
-            return sided_light(points, normals, np.full(len(points), double), albedo, back, intersector, scene, job,
-                               bounce=bounce, bounce_groups=groups)
-        radiance = light(points, normals, np.full(len(points), double), intersector, scene.lights,
-                         job.bake.ray_offset, bounce, bounce_groups=groups, ao=job.bake.ao,
-                         bounce_intensity=scene.indirect.intensity)
-        return to_srgb8(albedo * radiance, scene.tonemap_white)
+        return lit_colour(src, job, scene, points, normals, albedo, spacing, double, intersector, bounce, groups)
 
     if preserve_corners:
         face, weights, area, points, normals, spacing = face_fit.face_points(vpos, vn, vtris, intersector,
