@@ -253,8 +253,8 @@ Each connected member of a scored group has its own geometry floor. A welded lat
 
 When a masked quad wins as geometry, its original faces carry a MASK1 page sampled at their source UVs.
 
-An unclaimed row needs at least `UNIT_BARS_MIN` slender bars with a width coefficient of variation
-at most `UNIT_REPEAT_CV_MAX` to reserve individual floors. Other members stay in the shared collapse.
+An unclaimed row needs at least `UNIT_BARS_MIN` slender bars to reserve individual floors, whatever their widths.
+Other members stay in the shared collapse.
 
 The importer projects each visible bar's width at its centre depth in the nearest probe face containing that centre.
 At `KEEP_ANY_COVERAGE` pixels or wider, it holds a two-sided rectangle or the source faces if they cost no more.

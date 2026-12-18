@@ -309,7 +309,7 @@ class ThinUnitTests(unittest.TestCase):
                     job, = albedo_jobs(settings)
                     self.assertEqual(len(mesh_import.bake_geometry(job, None).tris), count + 1)
 
-    def test_irregular_stock_does_not_reserve_separate_floors(self):
+    def test_bars_of_mixed_widths_still_reserve_separate_floors(self):
         mesh = railing()
         unit, = find_parts(mesh)
         for member in unit.members[::2]:
@@ -318,7 +318,7 @@ class ThinUnitTests(unittest.TestCase):
             mesh.vertices[ids, 0] = x.mean() + (x - x.mean()) / UNIT_BARS_MIN
         mixed, = find_parts(mesh)
         self.assertEqual(mixed.bars, BAR_COUNT)
-        self.assertFalse(mixed.members)
+        self.assertEqual(len(mixed.members), BAR_COUNT)
 
     def test_planar_pickets_share_one_unit_with_both_rails(self):
         mesh = railing(count=PICKET_COUNT, pitch=2 * PICKET_SIZE[0], size=PICKET_SIZE)
