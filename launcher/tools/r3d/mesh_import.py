@@ -736,6 +736,8 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
         data = mesh_bundle.encode(entries, copies)
         if getattr(geometry, "ownership", None) is not None:
             geometry.ownership.check_bundle(*mesh_bundle.decode(data))
+        if getattr(geometry, "held", None) is not None:
+            held_parts.check_bundle(*mesh_bundle.decode(data))
         (out_dir / f"{name}{mesh_bundle.SUFFIX}").write_bytes(data)
     return mesh
 

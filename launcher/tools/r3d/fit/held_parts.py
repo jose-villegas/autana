@@ -71,6 +71,16 @@ def labels(entries, q, tris):
     return None
 
 
+def check_bundle(entries, copies):
+    """Match a written start's held faces as the fit will read them, so a start the fit cannot load fails as it is
+    written, not after its references are traced."""
+    from r3d.lit_mesh import finest_triangles, read_rest_mesh
+
+    if any(kind == mesh_bundle.HOLD_TYPE for _, kind, _ in entries):
+        q, _, tris, _, _ = finest_triangles(read_rest_mesh(entries, copies))
+        labels(entries, q, tris)
+
+
 def pixel_parts(mesh, source):
     """Common integer part ids for the start and the camera reference."""
     source_parts = np.column_stack([source.tri_o, source.tri_m])
