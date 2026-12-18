@@ -154,7 +154,7 @@ class StandInOwnership:
                                 f"extra cards {cards - self.cards}, curves {curves} expected {self.curves}")
 
 
-def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen, position_scale):
+def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
     """A shared object floor can spend every triangle on the wall behind a row of bars."""
     local = np.full(len(plan.returned), -1)
     local[rest_rows] = np.arange(len(rest_rows))
@@ -189,10 +189,6 @@ def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen, positi
         faces = faces[:len(card_emit.QUAD_TRIANGLES)]
         if len(rows) <= len(faces):
             held[rows] = PINNED
-            continue
-        # The pack rounds positions to ticks and drops faces that round to nothing; such a bar stays in the rest.
-        ticks = np.rint(corners * position_scale)[faces]
-        if not np.all(np.linalg.norm(np.cross(ticks[:, 1] - ticks[:, 0], ticks[:, 2] - ticks[:, 0]), axis=1)):
             continue
         seen[rows] = False
         yield corners, faces, rows
@@ -353,7 +349,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
             raise ValueError(f"{job.asset_name}: every shown triangle is thin; its curves need a mesh to belong to")
         bars = []
         if settings.simplify and floor and floor < seen_for_thinning and units:
-            bars = list(bar_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, position_scale))
+            bars = list(bar_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen))
         for _, _, rows in bars:
             ownership.claim(rest_rows[rows], 'bar floor')
         for rows, _, _ in plan.floors.meshes:
