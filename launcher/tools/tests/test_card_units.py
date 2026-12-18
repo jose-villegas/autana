@@ -363,7 +363,7 @@ class CardContractTests(unittest.TestCase):
                                                 query, CARD_EPSILON, owners=np.zeros(len(points), int),
                                                 measure_spill=lambda *_: 0.,
                                                 measure_silhouettes=lambda _: (CARD_SILHOUETTE_MIN, None),
-                                                texel_size=texel_size, unit=True)
+                                                sampling=emit.CardSampling(texel_size, np.ones((len(faces), 3))))
 
                 self.assertAlmostEqual(report['covered'], 1.)
                 self.assertAlmostEqual(np.ptp(shape['positions'] @ x), span)
