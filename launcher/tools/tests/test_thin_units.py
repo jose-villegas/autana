@@ -230,6 +230,7 @@ class ThinUnitTests(unittest.TestCase):
         expected = np.tile([stand_ins.RGB_MAX, 0, 0], (len(rectangle), 2))
         np.testing.assert_array_equal(rgb, expected)
 
+    @needs_llvm
     def test_bar_rectangle_budget_and_sidedness_survive_allocation(self):
         settings, count = self.source_fixture()
         settings.simplify = SimpleNamespace(dense_edge=BAR_HEIGHT, colour_deviation=1., seal_seams=False)
@@ -261,6 +262,7 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(geometry.mesh_report['scene_total'], len(geometry.tris))
         self.assertGreaterEqual(geometry.mesh_report['object_triangles'][0]['triangles'], expected)
 
+    @needs_llvm
     def test_coincident_grids_leave_one_card_and_no_rest_twin(self):
         settings, count = self.source_fixture()
         job, = albedo_jobs(settings)
@@ -977,6 +979,7 @@ class ThinUnitTests(unittest.TestCase):
         self.assertIn(f"budget {budget}, step {int(np.ceil(budget * RATE_STEP_SHARE))}", log.getvalue())
         self.assertIn("rate", plan.reports["leaf"])
 
+    @needs_llvm
     def test_rd_rejection_returns_all_bars_and_masked_copies_without_scored_floors(self):
         for kind in ('barred', 'material', 'fallback'):
             masked = kind != 'barred'
@@ -1039,6 +1042,7 @@ class ThinUnitTests(unittest.TestCase):
         hits, _, _ = query.first_hits(np.tile(pose[:3], (len(x), 1)), rays)
         np.testing.assert_array_equal(hits, np.arange(len(x)) % 2 == 0)
 
+    @needs_llvm
     def test_rejected_row_keeps_its_bars_through_the_shared_collapse(self):
         settings, count = self.source_fixture(wall=True)
         settings.simplify = SimpleNamespace(dense_edge=BAR_COUNT * BAR_PITCH, colour_deviation=1., seal_seams=False)
@@ -1055,6 +1059,7 @@ class ThinUnitTests(unittest.TestCase):
             member = bars[np.all(abs(bars[:, :, 0] - centre) < BAR_PITCH / 2, axis=1)]
             self.assertTrue(len(member) and np.ptp(member[:, :, 1]) >= BAR_HEIGHT)
 
+    @needs_llvm
     def test_visible_unclaimed_opaque_barred_unit_stays_geometry(self):
         settings, _ = self.source_fixture(wall=True)
         job, = albedo_jobs(settings)
@@ -1179,6 +1184,7 @@ class ThinUnitTests(unittest.TestCase):
         np.testing.assert_array_equal(decide.replaced_triangles(fresh, [match]), expected)
         np.testing.assert_array_equal(camera_hidden(fresh, settings, hidden_cards=[match]), expected)
 
+    @needs_llvm
     def test_bake_refuses_a_unit_and_material_card_claiming_one_triangle(self):
         settings, _ = self.source_fixture()
         source = load_source(settings)

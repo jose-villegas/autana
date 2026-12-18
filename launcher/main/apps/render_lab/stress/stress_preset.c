@@ -411,7 +411,7 @@ make_card(const stress_params_t* p, const stress_buffers_t* b) {
 static float
 railing_at(int texel, bool down) {
     const float t = (float)texel / (float)(1 << STRESS_MASK_SIZE_LOG2);
-    return down ? 0.5F - t : t - 0.5F;
+    return down ? (0.5F - t) : (t - 0.5F);
 }
 
 /* Each of the railing mask's parts as its own quad over the texels it
@@ -788,7 +788,7 @@ texture_uvs(const stress_params_t* p, int vertex_count, const stress_buffers_t* 
         return;
     }
     const bool masked = mask_of(p->surface).ltex != NULL;
-    const int span = masked ? (1 << STRESS_MASK_SIZE_LOG2) : STRESS_TEXTURE_SIDE * STRESS_TEXTURE_REPEATS;
+    const int span = masked ? (1 << STRESS_MASK_SIZE_LOG2) : (STRESS_TEXTURE_SIDE * STRESS_TEXTURE_REPEATS);
     const float to_texels = (float)(span * one);
     for (int v = 0; v < vertex_count; v++) {
         b->uvs[v][0] = (int16_t)lroundf((b->positions[v].x + 0.5F) * to_texels);

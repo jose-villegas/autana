@@ -724,18 +724,27 @@ kept_texels(const r3d_texture_t* t, int level, int side) {
     return kept;
 }
 
+/* `surface`'s generated mask, written into `ltex` and opened into `t`: a
+ * MASK1 texture with every mip down to the format's smallest. */
+static void
+open_mask(stress_surface_t surface, uint8_t** ltex, r3d_texture_t** t) {
+    const size_t bytes = stress_texture_bytes(surface);
+    *ltex = memory_alloc(bytes, MEMORY_PSRAM);
+    *t = memory_alloc(sizeof **t, MEMORY_PSRAM);
+    TEST_ASSERT_NOT_NULL(*ltex);
+    TEST_ASSERT_NOT_NULL(*t);
+    stress_texture_write(surface, *ltex);
+    const asset_view_t view = {*ltex, (uint32_t)bytes};
+    TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, *t));
+    TEST_ASSERT_EQUAL_UINT8(R3D_TEXTURE_MASK1, (*t)->format);
+    TEST_ASSERT_EQUAL_INT(STRESS_MASK_SIZE_LOG2 - R3D_TEXTURE_MASK1_SIZE_LOG2_MIN + 1, (*t)->levels);
+}
+
 static void
 test_foliage_mask_opens_as_mask1_and_keeps_about_0_7_of_a_card(void) {
-    const size_t bytes = stress_texture_bytes(STRESS_SURFACE_MASKED);
-    uint8_t* ltex = memory_alloc(bytes, MEMORY_PSRAM);
-    r3d_texture_t* t = memory_alloc(sizeof *t, MEMORY_PSRAM);
-    TEST_ASSERT_NOT_NULL(ltex);
-    TEST_ASSERT_NOT_NULL(t);
-    stress_texture_write(STRESS_SURFACE_MASKED, ltex);
-    const asset_view_t view = {ltex, (uint32_t)bytes};
-    TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, t));
-    TEST_ASSERT_EQUAL_UINT8(R3D_TEXTURE_MASK1, t->format);
-    TEST_ASSERT_EQUAL_INT(STRESS_MASK_SIZE_LOG2 - R3D_TEXTURE_MASK1_SIZE_LOG2_MIN + 1, t->levels);
+    uint8_t* ltex = NULL;
+    r3d_texture_t* t = NULL;
+    open_mask(STRESS_SURFACE_MASKED, &ltex, &t);
     const int side = 1 << STRESS_MASK_SIZE_LOG2;
     const float share = (float)kept_texels(t, 0, side) / (float)(side * side);
     TEST_ASSERT_GREATER_THAN_FLOAT(FOLIAGE_KEPT_LEAST, share);
@@ -755,16 +764,9 @@ test_foliage_mask_opens_as_mask1_and_keeps_about_0_7_of_a_card(void) {
  * exactly the texels the mask keeps: the twin is the card as geometry. */
 static void
 test_railing_card_spans_its_mask_and_its_bars_cover_the_kept_texels(void) {
-    const size_t bytes = stress_texture_bytes(STRESS_SURFACE_RAILING);
-    uint8_t* ltex = memory_alloc(bytes, MEMORY_PSRAM);
-    r3d_texture_t* t = memory_alloc(sizeof *t, MEMORY_PSRAM);
-    TEST_ASSERT_NOT_NULL(ltex);
-    TEST_ASSERT_NOT_NULL(t);
-    stress_texture_write(STRESS_SURFACE_RAILING, ltex);
-    const asset_view_t view = {ltex, (uint32_t)bytes};
-    TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, t));
-    TEST_ASSERT_EQUAL_UINT8(R3D_TEXTURE_MASK1, t->format);
-    TEST_ASSERT_EQUAL_INT(STRESS_MASK_SIZE_LOG2 - R3D_TEXTURE_MASK1_SIZE_LOG2_MIN + 1, t->levels);
+    uint8_t* ltex = NULL;
+    r3d_texture_t* t = NULL;
+    open_mask(STRESS_SURFACE_RAILING, &ltex, &t);
     const int side = 1 << STRESS_MASK_SIZE_LOG2;
     const int kept = kept_texels(t, 0, side);
     memory_free(t);

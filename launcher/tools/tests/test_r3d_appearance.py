@@ -89,6 +89,17 @@ def write_flat_start(directory, count=4):
     return pathlib.Path(directory) / "flat.bundle"
 
 
+def wall_and_bar(width):
+    """A unit wall and a held bar `width` of its width in front of it: their points, triangles, and which are held."""
+    from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
+
+    xy = QUAD_CORNERS * 2. - 1.
+    wall = np.column_stack([xy, np.zeros(len(xy))])
+    bar = wall * [width, .8, 1.] + [0., 0., .5]
+    tris = np.vstack([QUAD_TRIANGLES, QUAD_TRIANGLES + len(wall)])
+    return wall, bar, np.vstack([wall, bar]), tris, np.arange(len(tris)) >= len(QUAD_TRIANGLES)
+
+
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class SeamHoldTests(unittest.TestCase):
     SNAP_HEIGHT = 0.75
@@ -1267,15 +1278,10 @@ class AppearanceFitTests(unittest.TestCase):
 
     def test_held_dark_bar_on_bright_wall(self):
         from r3d.appearance_simplify import Renderer, optimise
-        from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
+        from r3d.cards.emit import QUAD_TRIANGLES
         from r3d.geometry import triangle_areas
 
-        xy = QUAD_CORNERS * 2. - 1.
-        wall = np.column_stack([xy, np.zeros(len(xy))])
-        bar = wall * [.06, .8, 1.] + [0., 0., .5]
-        points = np.vstack([wall, bar])
-        tris = np.vstack([QUAD_TRIANGLES, QUAD_TRIANGLES + len(wall)])
-        held = np.arange(len(tris)) >= len(QUAD_TRIANGLES)
+        wall, bar, points, tris, held = wall_and_bar(.06)
         rgb = np.broadcast_to(np.where(held[:, None], .1, 1.), (len(tris), 3)).copy()
         mesh = FitMesh(points, rgb, tris, np.ones(len(tris)), 100, np.arange(len(points)), flat=True)
         size = (64, 48)
@@ -1307,14 +1313,8 @@ class AppearanceFitTests(unittest.TestCase):
 
     def test_held_face_trains_to_its_own_pixels(self):
         from r3d.appearance_simplify import Renderer, optimise
-        from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
 
-        xy = QUAD_CORNERS * 2. - 1.
-        wall = np.column_stack([xy, np.zeros(len(xy))])
-        bar = wall * [.3, .8, 1.] + [0., 0., .5]
-        points = np.vstack([wall, bar])
-        tris = np.vstack([QUAD_TRIANGLES, QUAD_TRIANGLES + len(wall)])
-        held = np.arange(len(tris)) >= len(QUAD_TRIANGLES)
+        wall, bar, points, tris, held = wall_and_bar(.3)
         start = np.broadcast_to(np.where(held[:, None], HELD_START_GREY, 1.), (len(tris), 3)).copy()
         seen = np.broadcast_to(np.where(held[:, None], HELD_SEEN_GREY, 1.), (len(tris), 3)).copy()
         size = (64, 48)
