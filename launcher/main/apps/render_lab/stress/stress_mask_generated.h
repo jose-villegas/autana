@@ -36,3 +36,17 @@ static const uint8_t stress_railing_ltex[] = {
     0x55, 0x55, 0x00, 0x00, 0x55, 0x55, 0x00, 0x00, 0x55, 0x55, 0x88, 0x28, 0xff, 0x00, 0x04, 0x00,
     0x11, 0x00, 0x40, 0xff, 0x07, 0x60,
 };
+
+/* The railing's rails and bars, x0, y0, x1, y1 in texels, ends excluded: the bars twin draws each. */
+static const uint8_t stress_railing_parts[][4] = {
+    {1, 1, 30, 3},
+    {1, 29, 30, 31},
+    {1, 3, 2, 29},
+    {5, 3, 6, 29},
+    {9, 3, 10, 29},
+    {13, 3, 14, 29},
+    {17, 3, 18, 29},
+    {21, 3, 22, 29},
+    {25, 3, 26, 29},
+    {29, 3, 30, 29},
+};

@@ -10,7 +10,6 @@ pixels stay within COVERAGE_SLACK of the twin's at both sizes.
 """
 import pathlib
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,14 +22,16 @@ sys.path.insert(0, str(HERE.parents[5] / "launcher/tools"))
 from build.c_header import read_define  # noqa: E402
 
 # The card and the geometry rasterise the same bars by different rules (texel
-# coverage against triangle edges), so their drawn pixels differ by a few
-# percent at either size; a mip rule that thins or thickens the bars moves it
-# by a multiple.
+# coverage against triangle edges): their pixel counts differ by a few percent
+# at either size, a mip rule that thickens the bars moves it by a multiple. The
+# pixels themselves differ by a fifth even near, where each rule steps a
+# slanted bar's edge at its own rows, so the count is what is held.
 COVERAGE_SLACK = 0.10
 # A drawn pixel differs from the clear colour by more than this, summed over its channels.
 DRAWN_STEP = 30
-# The railing mask's side in texels.
-MASK_SIDE = 1 << read_define(HERE.parents[1] / "stress/stress_preset.h", "STRESS_MASK_SIZE_LOG2")
+HEADER = HERE.parents[1] / "stress/stress_preset.h"
+# A rail runs from the first bar to the last, so a panel's drawn width spans this many texels.
+RAIL_TEXELS = read_define(HEADER, "STRESS_RAILING_PITCH") * (read_define(HEADER, "STRESS_RAILING_BARS") - 1) + 1
 
 
 def drawn(path):
@@ -58,38 +59,27 @@ def panel_widths(pixels):
         yield max(xs) - min(xs) + 1
 
 
-class RailingCards(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.out = pathlib.Path(tempfile.mkdtemp(prefix="railing_cards_"))
-        cls.binary = host_render.build_render_lab_host(cls.out)
+class RailingCards(host_render.BuiltRenderer):
+    prefix = "railing_cards_"
 
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.out, ignore_errors=True)
-
-    def render(self, key):
+    def drawn(self, key):
         picture = self.out / (key + ".bmp")
-        run = subprocess.run([str(self.binary), "--quarter", "1", "--no-hud", "--scene", "stress-" + key,
-                              "--frames", "2", "-o", str(picture)], capture_output=True, text=True, timeout=120)
-        self.assertEqual(0, run.returncode, run.stderr[-2000:])
+        self.render("--quarter", "1", "--no-hud", "--scene", "stress-" + key, "--frames", "2", "-o", str(picture))
         return drawn(picture)
 
     def test_card_covers_what_its_bars_cover(self):
         for size in ("near", "far"):
             with self.subTest(size=size):
-                card = self.render("railing-" + size)
-                bars = self.render("railing-" + size + "-bars")
+                card = self.drawn("railing-" + size)
+                bars = self.drawn("railing-" + size + "-bars")
                 self.assertTrue(bars, "the bars twin drew nothing")
-                ratio = len(card) / len(bars)
-                self.assertLess(abs(ratio - 1), COVERAGE_SLACK,
+                self.assertLess(abs(len(card) / len(bars) - 1), COVERAGE_SLACK,
                                 f"{size}: the card drew {len(card)} pixels, its bars {len(bars)}")
 
-    def test_far_bars_are_under_a_pixel(self):
-        """The far wall is the sub-pixel case: its widest panel spans fewer pixels than its mask has texels."""
-        bars = self.render("railing-far-bars")
-        self.assertLess(max(width for width in panel_widths(bars)), MASK_SIDE)
-
+    def test_far_bars_are_under_half_a_pixel(self):
+        """The far wall is the sub-pixel case: a panel spans its rails' texels in under half as many pixels."""
+        bars = self.drawn("railing-far-bars")
+        self.assertLess(2 * max(panel_widths(bars)), RAIL_TEXELS)
 
 if __name__ == "__main__":
     unittest.main()

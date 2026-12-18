@@ -20,8 +20,7 @@ typedef enum {
     STRESS_SHAPE_GRID,         /* independent triangle corners on a tessellated square */
     STRESS_SHAPE_CARD,         /* perforated square with uneven tessellation */
     STRESS_SHAPE_FOLIAGE,      /* a bush: `cuts` small square cards scattered, turned and overlapping several deep */
-    STRESS_SHAPE_RAILING,      /* one square card spanning the railing mask once */
-    STRESS_SHAPE_RAILING_BARS, /* the railing card's rails and bars as geometry: a thin quad each */
+    STRESS_SHAPE_RAILING_BARS, /* the railing mask's rails and bars as geometry: a thin quad each */
 } stress_shape_t;
 
 typedef enum {
@@ -268,8 +267,8 @@ stress_params_t stress_copy_params(const stress_params_t* p, int copy);
 /* The railing mask, STRESS_MASK_SIZE_LOG2 texels a side: a rail
  * STRESS_RAILING_RAIL texels tall STRESS_RAILING_INSET in from the top and
  * from the bottom, and between them STRESS_RAILING_BARS bars one texel wide,
- * STRESS_RAILING_PITCH apart from STRESS_RAILING_INSET in. The bars twin
- * draws the same rails and bars as geometry. */
+ * STRESS_RAILING_PITCH apart from STRESS_RAILING_INSET in. A one-cut plane
+ * draws it as a card; the bars twin draws its parts as geometry. */
 #define STRESS_RAILING_BARS      8
 #define STRESS_RAILING_PITCH     4
 #define STRESS_RAILING_INSET     1

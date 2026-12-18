@@ -54,17 +54,23 @@ DISC = """
 """.split()
 
 
-def railing():
-    """The railing mask: a rail at the top and the bottom, and the bars between them."""
+def railing_parts():
+    """The railing's rails, top then bottom, then its bars, each (x0, y0, x1, y1) in texels, ends excluded."""
     side = 1 << SIZE_LOG2
     inset, rail, pitch, bars = RAILING["INSET"], RAILING["RAIL"], RAILING["PITCH"], RAILING["BARS"]
     last = inset + pitch * (bars - 1)
     if last >= side - inset:
         raise ValueError("stress railing bars must fit inside the texture")
-    bits = np.zeros((side, side), bool)
-    for top in (inset, side - inset - rail):
-        bits[top:top + rail, inset:last + 1] = True
-    bits[inset + rail:side - inset - rail, inset:last + 1:pitch] = True
+    bottom = side - inset - rail
+    rails = [(inset, top, last + 1, top + rail) for top in (inset, bottom)]
+    return rails + [(x, inset + rail, x + 1, bottom) for x in range(inset, last + 1, pitch)]
+
+
+def railing():
+    """The railing mask: the texels its parts cover."""
+    bits = np.zeros((1 << SIZE_LOG2,) * 2, bool)
+    for x0, y0, x1, y1 in railing_parts():
+        bits[y0:y1, x0:x1] = True
     return bits
 
 
@@ -90,6 +96,10 @@ def main():
              "#pragma once", "", "#include <stdint.h>"]
     lines += array("stress_mask_ltex", ltex(np.array([list(row) for row in DISC]) == "#"))
     lines += array("stress_railing_ltex", ltex(railing()))
+    lines += ["", "/* The railing's rails and bars, x0, y0, x1, y1 in texels, ends excluded: the bars twin draws each. */",
+              "static const uint8_t stress_railing_parts[][4] = {"]
+    lines += ["    {" + ", ".join(str(v) for v in part) + "}," for part in railing_parts()]
+    lines += ["};"]
     sys.stdout.buffer.write(("\n".join(lines) + "\n").encode())
 
 
