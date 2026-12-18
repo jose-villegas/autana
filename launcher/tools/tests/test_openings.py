@@ -19,6 +19,8 @@ STREET_EYES = np.array([[-.1, 0, 3], [0, .1, 3], [.1, 0, 3]])
 WALL, SCREEN, INTERIOR, EXTRA = range(4)
 # Metre-scale fixtures need millimetre output ticks to resolve the individual slats.
 TICKS_PER_METRE = 1000
+# A clipped neighbour can fan from a tip just in front of the plane to the deep back.
+FAN_POINTS = ((-1., 0., .009), (0., -.4, -3.92), (0., 0., -3.92), (0., .4, -3.92), (.2, .5, -3.92))
 
 
 def fixture(*, panel=False, extra=None, window=None):
@@ -75,9 +77,7 @@ class RectangleTests(unittest.TestCase):
         src = fixture(panel=True)
         plane = wall_planes(src, UNIT)[0]
         card, = rectangles(src, plane, wall_holes(src, plane))
-        # One tip just in front of the plane fans into the deep back of a clipped neighbour.
-        p = np.array([[-1., 0., .009], [0., -.4, -3.92], [0., 0., -3.92],
-                      [0., .4, -3.92], [.2, .5, -3.92]])
+        p = np.array(FAN_POINTS)
         fan = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]])
         self.assertTrue(crosses(card, p[fan]).all())
         # A face receding behind the card merely touches the plane at its boundary.
@@ -86,7 +86,6 @@ class RectangleTests(unittest.TestCase):
         touching[1:, 2] = -.5
         self.assertFalse(crosses(card, touching[fan]).any())
         self.assertFalse(crosses(card, p[fan] - [1., 0., 0.]).any())
-
 
     def test_merge_and_edges(self):
         from r3d.cards.openings.ornaments import rectangles, MARGIN
@@ -270,7 +269,6 @@ class RectangleTests(unittest.TestCase):
                 self.assertEqual(corners(baseline), corners(mixed))
 
 
-
     def test_floor_rejects_crossing(self):
         from r3d.cards.openings.ornaments import rectangles, crosses
         from r3d.cards.openings.walls import wall_planes
@@ -280,8 +278,7 @@ class RectangleTests(unittest.TestCase):
         src = fixture(panel=True)
         plane = wall_planes(src, UNIT)[0]
         card, = rectangles(src, plane, wall_holes(src, plane))
-        points = np.array([[-1., 0., .009], [0., -.4, -3.92], [0., 0., -3.92],
-                           [0., .4, -3.92], [.2, .5, -3.92], [-1., 0., -.5], [-1., -.4, -.5]])
+        points = np.array([*FAN_POINTS, [-1., 0., -.5], [-1., -.4, -.5]])
         faces = np.array([[5, 1, 2], [5, 2, 3], [5, 3, 4], [0, 5, 6]])
         labels = np.zeros(len(faces), int)
         locks = np.zeros(len(points), bool)
@@ -369,7 +366,6 @@ class RectangleTests(unittest.TestCase):
         np.testing.assert_array_equal(cut.tri_v[cut.tri_o == EXTRA], src.tri_v[src.tri_o == EXTRA])
         self.assertNotIn(EXTRA, card.objects)
 
-
     def test_projected_stitch(self):
         from build import packages
 
@@ -419,12 +415,10 @@ class RectangleTests(unittest.TestCase):
         source = fixture(panel=True)
         plane = wall_planes(source, UNIT)[0]
         card, = rectangles(source, plane, wall_holes(source, plane))
-        side = np.linspace(-2., 2., 33)
-        x, y = np.meshgrid(side, side)
-        p = np.column_stack((x.ravel(), y.ravel(), np.zeros(x.size)))
-        grid = np.arange(len(p)).reshape(x.shape)
-        a, b = grid[:-1, :-1].ravel(), grid[1:, :-1].ravel()
-        t = np.vstack((np.stack((a, a + 1, b), 1), np.stack((b, a + 1, b + 1), 1)))
+        from r3d.procedural.wave_sheet import sheet
+
+        grid = sheet(32, size=4.)
+        p, t = grid.positions, grid.tris
         t = t[np.max(abs(p[t].mean(axis=1)), axis=1) > 1.]
         points, _, triangles = stitched_mesh(card, p[np.unique(t)])
         ticks = points * TICKS_PER_METRE
