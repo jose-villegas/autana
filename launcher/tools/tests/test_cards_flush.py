@@ -10,9 +10,9 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d.cards.decide import barred_triangles
-from r3d.cards.flush import flush_units
+from r3d.cards.flush import behind, flush_units
 from r3d.cards.units import ThinUnit
-from r3d.ray_query import RayQuery
+from r3d.ray_query import STEP, RayQuery
 from r3d.source.selection import window_grilles_left
 from soup import box, concatenate
 from tests.r3d_env import needs_llvm  # noqa: E402
@@ -59,6 +59,33 @@ def faces(target):
 
 @needs_llvm
 class FlushTests(unittest.TestCase):
+    def test_backing_just_past_own_unit_and_sky(self):
+        gap = STEP * 4
+        triangle = np.array([[-1., -1., 1.], [1., -1., 1.], [0., 1., 1.]])
+        points = np.vstack([triangle, triangle + [0., 0., gap]])
+        query = RayQuery(points, np.arange(len(points)).reshape(-1, 3))
+        normals = np.eye(3)[:2]
+        distance, normal = behind(query, normals, np.arange(2), np.array([0, 1, 0]),
+                                  np.array([[0., 0., 0.], [0., 0., 0.], [2., 0., 0.]]),
+                                  np.tile([0., 0., 1.], (3, 1)))
+        np.testing.assert_allclose(distance, [1 + gap, 1., np.inf])
+        np.testing.assert_array_equal(normal, [normals[1], normals[0], np.zeros(3)])
+
+    def test_strict_majority_of_seeing_faces(self):
+        src, units = scene()
+        query = RayQuery(src.p, src.tri_v)
+        frontal = [142., 60., 480., 0., 0., -1.]
+        oblique = faces(np.array([142., 60., 80.]))[0]
+        unseen = [*frontal[:5], 1.]
+        def backing(query, normals, owner, own, origins, directions):
+            held = np.abs(directions[:, 0]) < 0.5
+            return np.where(held, 0., np.inf), np.zeros_like(origins)
+
+        for views, expected in (([unseen], False), ([frontal, oblique], False),
+                                ([frontal, oblique, frontal, unseen], True)):
+            with self.subTest(views=views), patch("r3d.cards.flush.behind", backing):
+                self.assertEqual(flush_units(src, units[1:], views, LENS, SIDE, query).tolist(), [expected])
+
     def test_only_the_free_standing_railing_stays_a_bar_unit(self):
         src, units = scene()
         query = RayQuery(src.p, src.tri_v)

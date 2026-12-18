@@ -6,7 +6,6 @@ import numpy as np
 from r3d.cards.choose import VISIBILITY_MARGIN
 from r3d.geometry import face_normals
 from r3d.poses import camera_basis, focal_px
-from r3d.ray_query import MAX_HITS
 
 # The flat-front cards' limit: a part flattened onto the surface behind it may move this many face pixels.
 FLAT_FRONT_SHIFT_PX = 2.0
@@ -14,8 +13,6 @@ FLAT_FRONT_SHIFT_PX = 2.0
 SHIFT_PERCENTILE = 95
 # Faces seeing a unit that must hold it within the limit: more than half.
 FLUSH_FACE_SHARE = 0.5
-# How far past a surface a continued ray starts, in source units.
-STEP_PAST = 0.02
 
 
 def behind(query, normals, owner, own, origins, directions):
@@ -23,17 +20,13 @@ def behind(query, normals, owner, own, origins, directions):
     unit `own` (an `owner` index); infinity for sky."""
     distance = np.full(len(origins), np.inf)
     normal = np.zeros((len(origins), 3))
-    live, passed = np.arange(len(origins)), np.zeros(len(origins))
-    for _ in range(MAX_HITS):
-        hit, step, tri = query.first_hits(origins[live] + directions[live] * passed[live, None], directions[live])
-        live, step, tri = live[hit], step[hit], tri[hit]
-        if not len(live):
-            break
-        other = owner[tri] != own[live]
-        done = live[other]
-        distance[done], normal[done] = passed[done] + step[other], normals[tri[other]]
-        passed[live] += step * (1 + 1e-6) + STEP_PAST
-        live = live[~other]
+    active = np.ones(len(origins), bool)
+    for tri, rays, locations in query.hit_rounds(origins, directions, active):
+        other = owner[tri] != own[rays]
+        done = rays[other]
+        distance[done] = np.linalg.norm(locations[other] - origins[done], axis=1)
+        normal[done] = normals[tri[other]]
+        active[done] = False
     return distance, normal
 
 
