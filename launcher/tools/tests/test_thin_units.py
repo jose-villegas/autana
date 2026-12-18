@@ -20,6 +20,7 @@ from r3d.cards.units import UNIT_BARS_MIN, find_units
 from r3d.fit.held_parts import PINNED
 from r3d.import_settings import SettingsError, albedo_jobs, lfs_pointer_oid
 from r3d.light import triangle_mask
+from r3d.lit_mesh import POSITION_SCALE
 from r3d.mesh_source import load_source
 from r3d.obj import alpha_tested
 from r3d.reference_render import camera_hidden
@@ -200,13 +201,33 @@ class ThinUnitTests(unittest.TestCase):
             candidate = replace(unit, bars=unit.bars if row else 0, members=(short, *unit.members[1:]))
             held = np.zeros(len(t), bool)
             plan = SimpleNamespace(units=[candidate], returned=held.copy(), bar_views=lambda: (views, side))
-            bars = list(bar_floors(plan, rows, mesh.vertices, t, owners, owners, held, ~held))
+            bars = list(bar_floors(plan, rows, mesh.vertices, t, owners, owners, held, ~held, POSITION_SCALE))
             self.assertEqual(bool(bars), expected)
             if expected:
                 self.assertEqual(len(bars), len(candidate.members) - 1)
                 for _, faces, *_ in bars:
                     self.assertEqual(len(faces), len(emit.QUAD_TRIANGLES))
             self.assertEqual(held[short].all(), expected)
+
+    def test_a_bar_narrower_than_a_position_tick_stays_in_the_rest(self):
+        from r3d.cards.bake import KEEP_ANY_COVERAGE
+        from r3d.poses import focal_px
+        from r3d.source.selection import bar_floors
+
+        mesh = railing()
+        unit, = find_parts(mesh)
+        t = mesh.faces
+        owners = np.zeros(len(t), int)
+        side = emit.probes.PROBE_FACE
+        pose = np.array([0., 0., BAR_WIDTH * focal_px(side, side, FACE_LENS) / KEEP_ANY_COVERAGE / 2, 0., 0., -1.])
+        held = np.zeros(len(t), bool)
+        plan = SimpleNamespace(units=[unit], returned=held.copy(), bar_views=lambda: (ProbeViews([pose], [], {}), side))
+        # Ticks wider than the bars: every rectangle rounds to nothing, which the pack would drop.
+        coarse = 0.1 / BAR_WIDTH
+        seen = ~held
+        self.assertEqual(list(bar_floors(plan, np.arange(len(t)), mesh.vertices, t, owners, owners, held, seen,
+                                         coarse)), [])
+        self.assertTrue(seen.all())
 
     def test_bar_floor_uses_the_member_even_with_a_wall_at_the_midplane(self):
         from r3d.objects import stand_ins
