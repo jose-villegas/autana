@@ -209,6 +209,11 @@ def ordered_repeats(points):
         yield chain, path, pitch.mean()
 
 
+def arc_stations(path):
+    """Distance along the polyline at each knot."""
+    return np.r_[0., np.linalg.norm(np.diff(path, axis=0), axis=1).cumsum()]
+
+
 def along_outline(points, path):
     """Nearest station and distance on an open horizontal polyline."""
     delta = np.diff(path, axis=0)
@@ -218,7 +223,7 @@ def along_outline(points, path):
     fraction = np.clip((offset * delta).sum(axis=2) / lengths ** 2, 0., 1.)
     distance = np.linalg.norm(offset - fraction[:, :, None] * delta, axis=2)
     rows = np.arange(len(points)), distance.argmin(axis=1)
-    stations = np.r_[0., np.cumsum(lengths)]
+    stations = arc_stations(path)
     return stations[rows[1]] + fraction[rows] * lengths[rows[1]], distance[rows]
 
 
@@ -244,7 +249,7 @@ def bent_rows(parts, points):
         vertices = np.concatenate([points[i] for i in members])
         start, end = path[0] - path[1], path[-1] - path[-2]
         path = np.vstack([path[0] + start, path, path[-1] + end])
-        span = np.linalg.norm(np.diff(path, axis=0), axis=1).sum()
+        span = arc_stations(path)[-1]
         rail = []
         for i, v in enumerate(points):
             if i in used or np.ptp(v[:, 1]) > pitch:

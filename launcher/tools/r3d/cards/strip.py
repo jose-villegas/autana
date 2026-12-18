@@ -8,7 +8,7 @@ from r3d import log
 from r3d.cards import CARD_MATCH_ORNAMENTS
 from r3d.cards.bake import bake_pixels, corner_colours, silhouette_rule
 from r3d.cards.pages import PAGE_MASK_SIDE
-from r3d.cards.units import UP, along_outline
+from r3d.cards.units import UP, along_outline, arc_stations
 from r3d.geometry import compact, triangle_areas, weld_keeping
 from r3d.light import AlphaTest, albedo_from_uv
 from r3d.mesh_source import with_triangles
@@ -21,7 +21,7 @@ SHIFT_LIMIT_PX = 2.
 
 
 def outline_at(path, stations):
-    length = np.r_[0., np.linalg.norm(np.diff(path, axis=0), axis=1).cumsum()]
+    length = arc_stations(path)
     return np.column_stack([np.interp(stations, length, axis) for axis in path.T])
 
 
@@ -32,7 +32,7 @@ def strip_picture(src, rows, path, keep_alpha):
     centre = outline_at(path, distance)
     tangent = np.gradient(path, axis=0)
     tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
-    station = np.r_[0., np.linalg.norm(np.diff(path, axis=0), axis=1).cumsum()]
+    station = arc_stations(path)
     direction = np.column_stack([np.interp(distance, station, axis) for axis in tangent.T])
     depth = ((p - centre) * np.cross(direction, UP)).sum(axis=1)
     flat = np.column_stack([distance, p[:, 1], depth])
@@ -143,7 +143,7 @@ def rail_curves(src, group, job, scene, query, bounce):
         height = vertices[:, 1]
         width = np.ptp(height)
         distance, _ = along_outline(vertices, unit.outline)
-        stations = np.r_[0., np.linalg.norm(np.diff(unit.outline, axis=0), axis=1).cumsum()]
+        stations = arc_stations(unit.outline)
         stations = np.unique(stations.clip(distance.min(), distance.max()))
         if width <= 0 or len(stations) < 2:
             return []
