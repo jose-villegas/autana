@@ -491,7 +491,7 @@ class ThinUnitTests(unittest.TestCase):
         src = load_source(settings)
         src.textures = [None] * len(src.names)
         scene = SimpleNamespace(lights=[soup.sun(direction=(0., 0., 1.))], tonemap_white=1.,
-                                indirect=SimpleNamespace(intensity=1.))
+                                indirect=SimpleNamespace(intensity=1.), camera=None)
         unit, = decide.source_units(src, settings.alpha_keep)
         group, = decide.unit_candidates(src, dict(enumerate(decide.unit_copies(src, [unit]))))
         pose = np.array([0., 0., BAR_COUNT * BAR_PITCH + PROBE_DISTANCE, 0., 0., -1.])
