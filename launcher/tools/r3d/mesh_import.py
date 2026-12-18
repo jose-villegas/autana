@@ -296,7 +296,7 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
     return stand_ins
 
 
-def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units=None, *, flat=None):
+def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, units=None, *, preview=False, skipped=None):
     """Return pricing and placement functions. Units use full-source row indices."""
     from r3d.cards.emit import SIDE_PERCENTILES
     from r3d.cards.openings.capture import capture_opaque, probe_pixels, texel_size
@@ -337,18 +337,29 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     query = RayQuery(src.p, src.tri_v, hit_filter=camera_filter(src))
     settings = getattr(job.settings, "openings", None)
     mode = getattr(settings, "choice", "auto")
-    options = {} if flat is None else {"flat": flat}
-    if mode is None:
-        options["keep_every"] = True
-    detected = pockets(src, holes, query, glass, **options)
+    missing_rims = set()
+    detected = pockets(src, holes, query, glass, missing_rims)
+    candidates = {p.opening_id for p in detected}
+    count = len(detected)
+    detected = merge_pockets(detected)
+    surviving = {p.opening_id for p in detected}
+    for index, hole in enumerate(holes):
+        if index in surviving:
+            continue
+        reason = "missing rim" if index in missing_rims else "not closed"
+        if index in candidates:
+            reason = "merged"
+        lo, hi = np.reshape(hole.box, (2, 2))
+        plane = hole.plane
+        centre = (lo + hi) / 2 @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
+        (skipped or log)(f"openings store: {index} position={centre} size={hi - lo} depth=0 card=0 lid=0 "
+                         f"joint=0 replaced=0 net=0 shift_px=0 dropped {reason}")
     if not detected:
         log(f"openings timing: detection {perf_counter() - started:.3f}s")
         log("openings: 0 detected, 0 merged, 0 surviving")
         return None
-    count = len(detected)
     points = src.p[src.tri_v]
     reserved = [np.flatnonzero(np.isin(source_rows, rows)) for rows in units or ()] + curve_rows
-    detected = merge_pockets(detected)
     growth = [[] for _ in detected]
     for _, group in groupby(range(len(detected)), key=lambda i: id(detected[i].hole.plane)):
         indices = list(group)
@@ -394,8 +405,8 @@ def detect_openings(src, job, scene, unit, source_rows, hidden_cards, glass, uni
     focal = focal_px(*size, camera.half_fov_short_tan)
     budget = getattr(settings, "texture_bytes", None)
     price = opening_candidates(src, detected, query, eyes, job.settings.seed, focal, mode, tick=tick, budget=budget,
-                               curve_rows=curve_rows, growth=growth,
-                               report=log if flat is None else partial(print, flush=True))
+                               curve_rows=curve_rows, growth=growth, preview=preview,
+                               report=log if skipped is None else partial(print, flush=True))
     log(f"openings timing: detection {perf_counter() - started:.3f}s")
 
     def place(choice):
@@ -543,7 +554,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
     openings = getattr(settings, "openings", None)
     selected_cards = card_decide.replaced_triangles(src, matches)[keep] if matches else np.zeros(len(tri_v), dtype=bool)
     candidates = None
-    flat = []
+    skipped = []
     if openings is not None:
         rows = np.flatnonzero(~selected_cards)
         remainder = with_triangles(kept_src, tri_v[rows], tri_t[rows], tri_m[rows], tri_o=kept_src.tri_o[rows])
@@ -558,11 +569,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
             glass = src.p[src.tri_v[dropped[~opaque]]]
         with recorder.step("openings", len(rows)) as step:
             candidates = detect_openings(remainder, job, scene, openings.metre, source_rows, matches, glass,
-                                         **({"flat": flat.append} if choice_only else {}))
+                                         **({"preview": True, "skipped": skipped.append} if choice_only else {}))
             step["triangles_out"] = 0
 
     if choice_only:
-        return (None if candidates is None else candidates[0](allocate.FLOOR_SHARE)), flat
+        return (None if candidates is None else candidates[0](allocate.FLOOR_SHARE)), skipped
 
     prepare = partial(_prepare_geometry, job, scene, carve, sweep_details, src, kept_src, selected,
                       accepted_cards, card_report)
@@ -572,7 +583,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
         return next(passes)
 
     from r3d.cards.floor_saving import settle_cards
-    from r3d.cards.openings.choice import report_store
+    from r3d.cards.openings.choice import corner_cost, report_store
 
     price, place = candidates
     prepared, pieces, prices, rejected = {}, {}, {}, {}
@@ -593,12 +604,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
             prepared[choice] = next(passes), passes, shapes, capture
         return prepared[choice][0]
 
-    def report_prices(choice, *, fitted=False):
+    def report_prices(choice):
         for index, offer in enumerate(choice.prices):
             pocket, offer = rejected.get(index, (choice.evaluated[index], offer))
-            preview = index not in rejected and not (offer.card and fitted)
-            scale = (settings.position_scale or POSITION_SCALE) if preview else None
-            report_store(log, index, pocket, offer, scale=scale)
+            if index not in rejected and not offer.card and pocket.picture:
+                offer = offer._replace(triangles=corner_cost(pocket, settings.position_scale or POSITION_SCALE))
+            report_store(log, index, pocket, offer)
 
     def check_joint():
         # A fitted lid may need extra faces along the surviving wall boundary.
@@ -639,7 +650,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
         prices.clear()
         geometry = passes.send(check_joint if capture else None)
         if geometry is not None:
-            report_prices(settled, fitted=True)
+            report_prices(settled)
             return geometry
 
 

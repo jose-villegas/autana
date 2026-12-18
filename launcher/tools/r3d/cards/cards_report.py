@@ -94,7 +94,7 @@ def report_choice(job, scene):
     from r3d.cards.pages import shelf_layout
     from r3d.objects.allocate import FLOOR_SHARE
 
-    choice, flats = bake_geometry(job, scene, carve=True, choice_only=True)
+    choice, skipped = bake_geometry(job, scene, carve=True, choice_only=True)
     tiles, net, texels = [], 0, 0
     prices = choice.prices if choice else []
     for index, price in enumerate(prices):
@@ -104,7 +104,7 @@ def report_choice(job, scene):
             tiles.extend((hi - lo)[::-1] for lo, hi in picture_tiles(p.picture))
             net += saving
             texels += price.texels
-    for line in flats:
+    for line in skipped:
         print(line)
     pages = shelf_layout(tiles)[0] if tiles else 0
     print(f"openings totals: share={FLOOR_SHARE:g} stores={len(prices)} kept={sum(p.card for p in prices)} "
@@ -118,7 +118,7 @@ def main(argv=None):
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--choice', action='store_true', help='price openings without baking')
     parser.add_argument('--keep-every-opening', action='store_true',
-                        help='measure closed openings with covered rows regardless of saving, shift or deep share')
+                        help='measure closed openings with covered rows regardless of saving or shift')
     parser.add_argument('--metre', type=float, help='enable openings with this many source units per metre')
     modes.add_argument('--levels', type=Path, metavar='DIR', help='write simplified start and CPU levels without fitting')
     modes.add_argument('--docs', action='store_true')

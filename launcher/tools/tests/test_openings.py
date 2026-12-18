@@ -395,6 +395,7 @@ class PipelineTests(unittest.TestCase):
         def run():
             result = chosen_cards(coverage, rounds, len(faces), "card", allocate.FLOOR_SHARE)
             self.assertEqual(result.indices, (0,))
+            self.assertIn("dependent", result.prices[1].reason)
             return result.prices
 
         with (tempfile.TemporaryDirectory() as directory,
@@ -1232,7 +1233,7 @@ class PipelineTests(unittest.TestCase):
         with (self.railing_fixture(bars, panel, "single") as fixture, tempfile.TemporaryDirectory() as work,
               patch("r3d.cards.openings.report.LEAK_SIDE", panel[0]),
               patch.object(pockets, "pockets",
-                           side_effect=lambda src, holes, query, _: detect(src, holes, query, glass))):
+                           side_effect=lambda src, holes, query, _, missing: detect(src, holes, query, glass, missing))):
             source, job, scene, groups, captured, log = fixture
             job.settings.openings.texture_bytes = PAGE_BYTES
             job.settings.position_scale = 200
@@ -2068,6 +2069,27 @@ class PipelineTests(unittest.TestCase):
             self.assertIs(pocket, grown[1])
 
     @needs_llvm
+    def test_drop_preserves_affordable_tiles(self):
+        from functools import partial
+        import profile_opening_prices as profile
+        from r3d.cards.openings import capture, choice, emit
+
+        # Both stores fit at a coarse pitch. A single store can consume all the pages.
+        tiles_across = 5
+        budget = tiles_across ** 2 * emit.PAGE_BYTES
+        pitch = UNIT / (tiles_across * emit.PAGE_CONTENT_SIDE)
+        with (patch.object(profile, "STORES", 2),
+              patch.object(capture, "probe_pixels", return_value=(pitch, pitch)),
+              patch.object(choice, "opening_candidates", partial(choice.opening_candidates, budget=budget))):
+            price = profile.facade()
+            both = price(profile.FLOOR_SHARE)
+            self.assertEqual(both.indices, (0, 1))
+            rejected = both.prices[1]._replace(card=False, reason="joint")
+            single = price(profile.FLOOR_SHARE, rejected={1: (both.evaluated[1], rejected)})
+        self.assertEqual(single.indices, (0,), single.prices)
+        self.assertEqual(single.prices[0].triangles, both.prices[0].triangles)
+
+    @needs_llvm
     def test_store_growth_split_loss(self):
         from r3d.mesh_import import detect_openings
         from r3d.objects.allocate import FLOOR_SHARE
@@ -2110,28 +2132,45 @@ class PipelineTests(unittest.TestCase):
               patch("r3d.cards.openings.capture.capture_opaque", side_effect=AssertionError)):
             self.assertEqual(cards_report.main([str(scene.path), "--object", job.object.name, "--choice"]), 0)
         self.assertEqual(table, [
-            Choice(14, 4, 11, 69.55475644809793, False, 7, 4, 100440, "saving too low"),
-            Choice(8, 1, 15, 57.42052149747621, False, 7, 8, 76368, "saving too low"),
-            Choice(20, 24, 0, 46.19210857257469, True, -4, 4, 55428, "saving"),
+            Choice(14, 4, 21, 69.55475644809793, False, 7, 14, 100440, "saving too low"),
+            Choice(8, 1, 27, 57.42052149747621, False, 7, 20, 76368, "saving too low"),
+            Choice(20, 24, 10, 46.19210857257469, True, -4, 14, 55428, "saving"),
         ])
         lines = output.getvalue().splitlines()
         first = output.getvalue().index
-        self.assertLess(first("openings store:"), first("openings round:"))
+        self.assertGreater(first("openings store:"), first("openings round:"))
         for stage in ("detection", "coverage", "growth trials=", "pieces priced=", "total"):
             self.assertIn(f"openings timing: {stage}", output.getvalue())
         self.assertIn("bytes=", lines[-1])
 
     @needs_llvm
-    def test_flat_grille(self):
+    def test_shallow_windows(self):
         from r3d.mesh_import import detect_openings
+        from r3d.objects.allocate import FLOOR_SHARE
 
-        src, job, scene = self.panel_fixture("moulding")
-        src.p[np.unique(src.tri_v[src.tri_o == INTERIOR]), 2] = -.2
-        original = src.tri_v.copy()
-        with patch("r3d.cards.openings.pockets.log") as log:
-            self.assertIsNone(detect_openings(src, job, scene, UNIT, np.arange(len(src.tri_v)), (), ()))
-        np.testing.assert_array_equal(src.tri_v, original)
-        self.assertEqual(sum(call.args[0].startswith("openings flat:") for call in log.call_args_list), 4)
+        recess = .05 * UNIT
+        for window, count in (("moulding", 4), ((recess, 3, 1.), 2)):
+            with self.subTest(window=window):
+                src, job, scene = self.panel_fixture(window)
+                for owner, depth in ((INTERIOR, recess), (SCREEN, recess / 2)):
+                    if owner == INTERIOR or isinstance(window, tuple):
+                        src.p[np.unique(src.tri_v[src.tri_o == owner]), 2] = -depth
+                original = src.tri_v.copy()
+                lines = []
+                price, _ = detect_openings(src, job, scene, UNIT, np.arange(len(original)), (), (),
+                                           preview=True, skipped=lines.append)
+                choice = price(FLOOR_SHARE, report=lines.append)
+                np.testing.assert_array_equal(src.tri_v, original)
+                self.assertEqual(len(lines), count)
+                self.assertEqual(len(lines), len(set(line.split()[2] for line in lines)))
+                for pocket, offer in zip(choice.evaluated, choice.prices, strict=True):
+                    index = pocket.opening_id
+                    line, = [line for line in lines if line.startswith(f"openings store: {index} ")]
+                    net = int(line.split("net=")[1].split()[0])
+                    self.assertEqual(offer.card, net < 0)
+                    self.assertEqual(any(p is pocket for _, p in choice.kept), offer.card)
+                if isinstance(window, tuple):
+                    self.assertTrue(choice.kept)
 
     @needs_llvm
     def test_occluded_clearance(self):
@@ -2495,9 +2534,13 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(record["choice"]["card"], keep)
             self.assertEqual("source_triangles" in record, keep)
             line, = [line for line in output.getvalue().splitlines() if "openings store:" in line]
-            for field in ("card=", "joint=", "replaced=", "net=", "kept measurement" if keep else "dropped joint"):
+            for field in ("position=", "size=", "depth=", "shift_px=", "card=", "lid=", "joint=", "replaced=",
+                          "net=", "kept measurement" if keep else "dropped joint"):
                 self.assertIn(field, line)
-            self.assertGreater(int(line.split("net=")[1].split()[0]), 0)
+            values = {key: int(line.split(key + "=")[1].split()[0])
+                      for key in ("card", "lid", "joint", "replaced", "net")}
+            self.assertGreater(values["net"], 0)
+            self.assertEqual(values["net"], values["card"] + values["lid"] + values["joint"] - values["replaced"])
 
     @needs_llvm
     def test_split_cost_must_beat_savings(self):
@@ -2517,6 +2560,16 @@ class PipelineTests(unittest.TestCase):
         self.assertGreaterEqual(choice["triangles"], choice["floor_saved"])
         self.assertFalse(choice["card"])
         self.assertIsNone(capture)
+
+        joint = len(source.tri_v) + len(QUAD_TRIANGLES)
+        lines = []
+        with patch("r3d.cards.openings.choice.ring_cost", return_value=joint):
+            result = price(FLOOR_SHARE, report=lines.append)
+        self.assertFalse(result.kept)
+        line, = lines
+        self.assertIn(f"joint={joint} ", line)
+        self.assertGreater(joint, int(line.split("replaced=")[1].split()[0]))
+        self.assertIn("dropped joint", line)
 
     @needs_llvm
     def test_two_sashes_at_break_even_stay_geometry(self):
@@ -2565,12 +2618,17 @@ class PipelineTests(unittest.TestCase):
                 with (patch.object(reference_render, "load_source", return_value=source),
                       patch("r3d.cards.openings.street.street_eyes", return_value=STREET_EYES),
                       record_captures() as captured):
-                    shapes, freed = self.capture_openings(source, job, scene, UNIT, rows, (), ())
+                    skipped = []
+                    shapes, freed = self.capture_openings(source, job, scene, UNIT, rows, (), (), skipped=skipped.append)
                 shape, = shapes
                 records = mesh_bundle.opening_records(shape)
                 print(window, len(records), len(captured), len(shape["tris"]), freed.sum(),
                       sum(np.prod(image.shape[:2]) for _, _, image in captured))
-                self.assertEqual(len(records), 2 if window == "nested" else 4)
+                if window == "nested":
+                    self.assertEqual(sum("dropped merged" in line for line in skipped), 2)
+                    self.assertEqual(len(records), 1)
+                else:
+                    self.assertEqual(len(records), 4)
                 self.assertFalse(freed[source.tri_o == EXTRA].any())
                 self.assertEqual(len(captured), sum(record["choice"]["card"] for record in records))
                 for pocket, _, _ in captured:

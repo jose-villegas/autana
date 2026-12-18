@@ -347,12 +347,14 @@ mip-aligned quads with shared colour and padding from adjacent texels. Each tile
 Within half the longer span in depth, the outer rim absorbs same-side outlines projected into its wall plane with 1 cm slack.
 Welded frames grow to their outer boundary before pricing, stopping at parts that reach the wall perimeter.
 
-Every surviving pocket records its rim, source triangles freed and estimated drawn floor saving.
-The cost includes the tiles and each affected group's floor increase from cutting and pinning the aperture.
-The logged saving subtracts that increase. A card pays when the net saving exceeds the tile count.
+Each enclosed opening gets a listing. A card pays when `card + lid + joint - replaced` is negative.
+The lid includes the reveal. The joint is the change in the remaining wall's drawn floor after cutting and pinning the aperture.
 
-Pricing starts at the allocator's `FLOOR_SHARE` and can overestimate savings if allocation selects a coarser share.
-Each card adds its faces back to the remaining pieces for comparison. Survivors are priced again after each drop.
+Pricing starts at the allocator's `FLOOR_SHARE`. Survivors keep their lip limits and texture pitch
+when another card drops. Shared cuts are priced again against the restored geometry.
+
+`--choice` estimates the lid from the corners. The import checks the fitted border before capture.
+`--keep-every-opening` measures closed openings with covered rows regardless of saving or shift.
 
 Cards pin outline corners during simplification, fitting and LOD. Straight border runs collapse between corners.
 
@@ -379,7 +381,7 @@ Replaced faces stay in the light bake and camera references.
 
 Detection is a variant of cell-and-portal generation.<sup>[[172]](../../Citations.md#teller-1991)</sup>
 Each portal is an enclosed gap in one fitted vertical wall plane. Inward
-rays from the gap find closed, deep pockets. Volumetric cell generation
+rays test whether geometry closes the gap. Volumetric cell generation
 grows cells from a distance field.<sup>[[171]](../../Citations.md#haumont-2003)</sup>
 
 An opening that spans two planes at a corner touches its plane's border.

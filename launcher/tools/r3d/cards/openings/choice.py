@@ -139,7 +139,7 @@ def _measure_prices(pieces, share, prices, rest_keys):
 
 
 def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, tick=None, budget=None,
-                       curve_rows=(), growth=None, report=log):
+                       curve_rows=(), growth=None, preview=False, report=log):
     """Trace once per candidate set and retain measured pieces across floor shares."""
     from shapely import Polygon, covers, intersects_xy, relate_pattern
     from r3d.cards.openings.capture import picture_size, probe_pixels
@@ -320,7 +320,7 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
         if place:
             size = picture_size(p.loops[0], pitch(key) * scale)
             p = replace(p, picture=tuple(size))
-            cost *= len(picture_tiles(size))
+            cost = corner_cost(p, 1 / tick) if preview else cost * len(picture_tiles(size))
         return (key[0], p, saved, cost, shift, pairs, rings), changes
 
     @cache
@@ -332,16 +332,21 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
         return pieces[group].astype(np.intp).tobytes(), ()
 
     @cache
-    def coverage(keys):
+    def coverage(keys, layout=None):
         """Apply shared cuts in opening order at the joint lip and texture limits."""
-        pockets = [endpoints[key][1] for key in keys]
-        sizing = scale = None
-        if place:
-            limits = ((pair[end], weights, half) for pair in combinations(range(len(keys)), 2)
-                      for end, weights, half in lip_constraints(*(pockets[i] for i in pair)))
-            pockets = bounded_lips(pockets, limits)
-            sizing = budget_scale(pockets, [pitch(key) for key in keys], budget)
-            scale = sizing[0]
+        if layout is None:
+            pockets = [endpoints[key][1] for key in keys]
+            sizing = None
+            if place:
+                limits = ((pair[end], weights, half) for pair in combinations(range(len(keys)), 2)
+                          for end, weights, half in lip_constraints(*(pockets[i] for i in pair)))
+                pockets = bounded_lips(pockets, limits)
+                sizing = budget_scale(pockets, [pitch(key) for key in keys], budget)
+        else:
+            # Keep the first lips and pitch. A drop must not buy extra tiles for its neighbours.
+            initial, sizing = coverage(layout)
+            pockets = [initial[i][1] for i, _ in keys]
+        scale = sizing[0] if sizing else None
         states, offers = {}, []
         for key, p in zip(keys, pockets):
             local = pocket_faces(p, search, protected)[0] if place else p.tris[:0]
@@ -402,12 +407,13 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
             if key != rims[i]:
                 old, new = priced[id(row)], priced[id(full[i])]
                 if new.floor_saved - new.triangles > old.floor_saved - old.triangles:
-                    selected[i], row = key, full[i]
-            if report is not None:
-                report_store(report, i, row[1], priced[id(row)], scale=1 / tick if place else None)
+                    selected[i] = key
+
+        layout = tuple(selected)
 
         def joint(indices):
-            rows, sizing = coverage(tuple(selected[i] for i in indices))
+            keys = tuple(layout[i] for i in indices)
+            rows, sizing = coverage(keys) if keys == layout else coverage(keys, layout)
             for_reprice = [row for row in rows if id(row) not in priced]
             batch(for_reprice)
             return rows, sizing
@@ -418,6 +424,9 @@ def opening_candidates(src, detected, source, eyes, seed, focal_px, choice, *, t
             return priced[id(row)]
 
         result = chosen_cards(joint, len(detected), len(groups), choice, share, evaluate=evaluate)
+        if report is not None:
+            for index, price in enumerate(result.prices):
+                report_store(report, index, result.evaluated[index], price)
         log(f"openings timing: total share={share:g} {perf_counter() - start:.3f}s")
         return result
 
@@ -434,35 +443,47 @@ def price_offer(offer, share, choice):
     texels = int(np.prod(pocket.picture)) if getattr(pocket, "picture", ()) else 0
     floor = sum(floor_saving(whole, rest, share) for whole, rest in pairs)
     ring = ring_cost(rings, share)
-    card = len(saved) and floor > triangles + ring and (choice == "card" or (choice == "auto" and shift <= PARALLAX_LIMIT))
-    if choice is None:
-        card = len(saved) > 0
-    reason = ("measurement" if card and choice is None else "saving" if card else "fit" if choice == "fit" else "shift"
-              if choice == "auto" and shift > PARALLAX_LIMIT else "no rows" if not len(saved) else "saving too low")
-    return Choice(len(saved), floor - ring, triangles + ring, shift, bool(card), ring, triangles, texels, reason)
+    if not len(saved):
+        card, reason = False, "no rows"
+    elif choice is None:
+        card, reason = True, "measurement"
+    elif choice == "fit":
+        card, reason = False, "fit"
+    elif choice == "auto" and shift > PARALLAX_LIMIT:
+        card, reason = False, "shift"
+    elif floor <= triangles + ring:
+        card, reason = False, "joint" if ring > 0 and ring >= floor else "saving too low"
+    else:
+        card, reason = True, "saving"
+    return Choice(len(saved), floor - ring, triangles + ring, shift, card, ring, triangles, texels, reason)
 
 
-def report_store(report, index, p, price, *, scale=None):
-    from r3d.cards.openings.emit import RIM_TRIANGLES, picture_tiles, rim_mesh
+def corner_cost(pocket, scale):
+    """Price a tiled lid before a fitted wall boundary is available."""
+    from r3d.cards.openings.emit import rim_mesh
+
+    plane = pocket.hole.plane
+    border = pocket.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
+    return sum(len(t) for _, _, t in rim_mesh(pocket, pocket.picture, border=border, scale=scale))
+
+
+def report_store(report, index, p, price):
+    from r3d.cards.openings.emit import RIM_TRIANGLES, picture_tiles
 
     detected = replace(p, envelope=None)
     rim = np.ptp(detected.outline @ detected.axes.T, axis=0)
     size = np.ptp(p.outline @ p.axes.T, axis=0)
     card = len(RIM_TRIANGLES) * (len(picture_tiles(p.picture)) if p.picture else 1)
     triangles = price.triangles
-    if scale is not None and p.picture:
-        # An unplaced opening has no simplified boundary. Include the corner reveal.
-        plane = p.hole.plane
-        border = p.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
-        triangles = sum(len(t) for _, _, t in rim_mesh(p, p.picture, border=border, scale=scale))
     lid = triangles - card
-    joint = lid + price.ring
+    index = index if p.opening_id is None else p.opening_id
     replaced = price.floor_saved + price.ring
-    report(f"openings store: {index} rim={rim} footprint={size} ratio={np.prod(size) / np.prod(rim):g} "
+    report(f"openings store: {index} position={p.centre} size={rim} "
+           f"rim={rim} footprint={size} ratio={np.prod(size) / np.prod(rim):g} "
            f"plane={p.plane_name} depth={p.card_depth:g} shift_px={price.parallax_px:g} rows={price.saved} "
            f"floor={replaced} ring={price.ring} triangles={triangles} "
-           f"card={card} lid={lid} joint={joint} replaced={replaced} "
-           f"texels={price.texels} net={card + joint - replaced} {'kept' if price.card else 'dropped'} {price.reason}")
+           f"card={card} lid={lid} joint={price.ring} replaced={replaced} "
+           f"texels={price.texels} net={triangles + price.ring - replaced} {'kept' if price.card else 'dropped'} {price.reason}")
 
 
 def chosen_cards(coverage, count, triangles, choice, share, *, evaluate=None):
@@ -480,7 +501,11 @@ def chosen_cards(coverage, count, triangles, choice, share, *, evaluate=None):
         for row in offers:
             index, pocket, saved = row[:3]
             evaluated[index] = pocket
-            choices[index] = evaluate(row) if evaluate else price_offer(row, share, choice)
+            previous = choices[index]
+            price = evaluate(row) if evaluate else price_offer(row, share, choice)
+            if previous and previous.card and not price.card:
+                price = price._replace(reason=f"dependent (previous_net={previous.triangles - previous.floor_saved})")
+            choices[index] = price
             if choices[index].card:
                 kept.append((index, pocket))
                 freed[saved] = True
