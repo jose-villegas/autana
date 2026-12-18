@@ -175,8 +175,7 @@ def reduced_arm(src, rows, limit, job, scene, query, bounce):
     return stand_ins.StandIn('geometry', *mesh, None)
 
 
-def price_strips(src, group, shape, report, rows, geometry, settings, job, scene, query, bounce,
-                 score, budget, measured):
+def price_strips(pricing, group, shape, report, rows, geometry, score, measured):
     """Compare every split at D + lambda N, charging the engine budget for the rail."""
     from r3d.cards.decide import unit_triangle_cap
     from r3d.cards.fidelity import card_arm
@@ -184,7 +183,9 @@ def price_strips(src, group, shape, report, rows, geometry, settings, job, scene
     from r3d.curves.curve_fit import tube_mesh
     from r3d.lit_mesh import POSITION_SCALE
 
-    cap = unit_triangle_cap(group.unit, budget, len(src.tri_v)) * len(group.copies)
+    src, settings, job = pricing.src, pricing.settings, pricing.job
+    scene, query, bounce = pricing.scene, pricing.query, pricing.bounce
+    cap = unit_triangle_cap(group.unit, pricing.budget, len(src.tri_v)) * len(group.copies)
     full = [*shape.pop('strips'), shape.copy()]
     variants = [(s, None, 0) for s in full]
     if settings.curves and all(c.unit.rail for c in group.units.values()):

@@ -486,11 +486,10 @@ class ThinUnitTests(unittest.TestCase):
             segments = shape[key].reshape(len(shape['masks']), len(emit.QUAD_CORNERS), -1)
             np.testing.assert_array_equal(segments[:-1, 1::2], segments[1:, ::2])
         report.update(match=shape['rule']['match'], drawn=len(shape['tris']))
-        floors = SimpleNamespace(job=job, probes=views)
+        pricing = fidelity.CardPricing(src, settings, scene, query, job, probes=views)
         capture = io.StringIO()
         with contextlib.redirect_stdout(capture), contextlib.redirect_stderr(capture):
-            _, scores = fidelity.score_groups(src, [(group, shape, report)], [unit.triangles], [True],
-                                               settings, scene, query, None, None, floors)
+            _, scores, _, _ = fidelity.score_groups(pricing, [(group, shape, report)], [unit.triangles], [True])
         self.assertRegex(capture.getvalue(), r'rail [1-9]')
         self.assertTrue(report['equal_cost'], capture.getvalue())
         for drawn, errors in report['equal_cost'].items():
@@ -751,7 +750,8 @@ class ThinUnitTests(unittest.TestCase):
                 patch.object(mesh_import, 'load_source', return_value=source), \
                 patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
                 patch.object(emit, 'make_shape', side_effect=make), \
-                patch('r3d.cards.fidelity.score_groups', return_value=(0., {0: (len(railing_rows), 1., 0.)})), \
+                patch('r3d.source.selection.probe_views'), \
+                patch('r3d.cards.fidelity.score_groups', return_value=(0., {0: (len(railing_rows), 1., 0.)}, [], [])), \
                 patch.object(mesh_import.selection, 'thin', wraps=mesh_import.selection.thin) as thin, \
                 patch.object(mesh_import, 'simplify', side_effect=InterruptedError), self.assertRaises(InterruptedError):
             mesh_import.bake_geometry(job, None)
@@ -934,7 +934,7 @@ class ThinUnitTests(unittest.TestCase):
 
     @needs_llvm
     def test_probe_comparison_scores_mask_holes_and_ignores_invisible_views(self):
-        from r3d.cards.fidelity import score_groups
+        from r3d.cards.fidelity import CardPricing, score_groups
 
         settings, count = self.source_fixture(masked=True)
         src = load_source(settings)
@@ -950,8 +950,8 @@ class ThinUnitTests(unittest.TestCase):
         side = emit.probes.PROBE_FACE
         with patch.object(emit.probes, 'select', return_value=views), \
                 patch.object(query, 'hit_rounds', wraps=query.hit_rounds) as trace:
-            _, scores = score_groups(src, [(group, shape, report)], [unit.triangles], np.array([True]),
-                                     settings, None, query, None, None)
+            pricing = CardPricing(src, settings, None, query)
+            _, scores, _, _ = score_groups(pricing, [(group, shape, report)], [unit.triangles], np.array([True]))
         drawn, card, geometry = scores[0]
         self.assertEqual(drawn, count)
         self.assertLess(card, geometry)
@@ -1003,7 +1003,8 @@ class ThinUnitTests(unittest.TestCase):
             with self.subTest(kind=kind), contextlib.redirect_stderr(io.StringIO()) as capture, \
                     patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
                     patch.object(emit, 'make_shape', side_effect=fit), \
-                    patch('r3d.cards.fidelity.score_groups', return_value=(0., {0: (count, 1., 0.)})):
+                    patch('r3d.source.selection.probe_views'), \
+                    patch('r3d.cards.fidelity.score_groups', return_value=(0., {0: (count, 1., 0.)}, [], [])):
                 cut = alpha_tested(source.textures)
                 plan = mesh_import.selection.select_source(job, None, source, cut, carve=False)
                 self.assertEqual(len(plan.accepted), 0)

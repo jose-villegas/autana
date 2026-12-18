@@ -463,7 +463,7 @@ def source_query(src, settings):
 
 
 def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None,
-           recorder=NULL_RECORDER, allocations=None, floors=None, get_query=None):
+           recorder=NULL_RECORDER, price=None, get_query=None):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
@@ -480,9 +480,10 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
                           views=material_probes[group.material], query=query, budget=budget)
 
     def fidelity(accepted, rows, keep):
-        from r3d.cards.fidelity import score_groups
+        from r3d.cards.fidelity import CardPricing, score_groups
 
-        return score_groups(src, accepted, rows, keep, settings, scene, query, budget, allocations, floors)
+        pricing = CardPricing(src, settings, scene, query, budget=budget)
+        return score_groups(pricing, accepted, rows, keep)[:2]
 
     options = {} if budget is None and units is None else dict(budget=budget, units=units)
     if recorder is not NULL_RECORDER:
@@ -491,7 +492,7 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
         options['thinning'] = thinning
     if returned is not None:
         options['returned'] = returned
-    return decide.carded(src, settings, rules, make, fidelity=fidelity, **options)
+    return decide.carded(src, settings, rules, make, fidelity=price or fidelity, **options)
 
 
 def material_views(src, material, settings, scene, *, query=None):

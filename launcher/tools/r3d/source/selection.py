@@ -13,6 +13,7 @@ from r3d import log, mesh_bundle
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.bake import KEEP_ANY_COVERAGE
 from r3d.cards.choose import probe_rays
+from r3d.cards import fidelity
 from r3d.cards.flush import flush_units
 from r3d.cards.units import UNIT_SLENDERNESS
 from r3d.curves.thin_parts import thin_parts_at
@@ -21,7 +22,7 @@ from r3d.geometry import closed_shells, edge_uses, face_normals, grouped_indices
 from r3d.import_settings import SettingsError, far_skin_region, thinned_triangles
 from r3d.light import mean_area, visible_from_region
 from r3d.lit_mesh import POSITION_SCALE
-from r3d.mesh_source import with_triangles
+from r3d.mesh_source import path_light_for, with_triangles
 from r3d.objects import stand_ins
 from r3d.objects.allocate import BudgetError
 from r3d.objects.carve import free_repeats
@@ -197,12 +198,12 @@ def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
 
 def shown_at_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen, stacked):
     """Retain the scored members of a geometry winner through the subsequent shared collapse."""
-    if not plan.floors.meshes:
+    if not plan.meshes:
         return points, (tri_v[seen], tri_m[seen], owners[seen], held[seen])
     replaced = np.zeros_like(plan.returned)
     meshes = []
     offset = len(points)
-    for rows, mesh, objects in plan.floors.meshes:
+    for rows, mesh, objects in plan.meshes:
         replaced[rows] = True
         keep = ~np.isin(objects, stacked)
         meshes.append((mesh.positions, mesh.tris[keep] + offset, mesh.materials[keep], objects[keep],
@@ -353,7 +354,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
             bars = list(bar_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen))
         for _, _, rows in bars:
             ownership.claim(rest_rows[rows], 'bar floor')
-        for rows, _, _ in plan.floors.meshes:
+        for rows, _, _ in plan.meshes:
             ownership.claim(rows, 'geometry floor')
         points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects)
         step["triangles_out"] = len(shown[0])
@@ -389,23 +390,21 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     units = []
     if settings.cards is not None or dropped.any():
         units = card_decide.source_units(src, settings.alpha_keep, dropped=dropped)
-    floors = SimpleNamespace(meshes=[], masked=[], probes=None, job=job)
 
     @cache
     def query():
         return card_emit.source_query(src, settings)
 
+    @cache
     def bar_views():
-        if floors.probes is None:
-            floors.probes = probe_views(settings, scene, source=src, query=query())
-        return floors.probes, probe_face(settings)
+        return probe_views(settings, scene, source=src, query=query()), probe_face(settings)
 
     units = window_grilles_left(src, settings, units, dropped, bar_views, query)
 
     plan = SimpleNamespace(source=src, copy_objects=copy_objects, kept=kept, keep=keep,
                            rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
                            dropped=dropped, units=units, ownership=StandInOwnership(len(src.tri_v)),
-                           returned=np.zeros(len(src.tri_v), bool), floors=floors, bar_views=bar_views,
+                           returned=np.zeros(len(src.tri_v), bool), meshes=[], bar_views=bar_views,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
     if settings.cards is None:
         return plan
@@ -452,7 +451,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         trial = copy(plan)
         trial.accepted = accepted
         trial.returned = rejected
-        trial.floors = SimpleNamespace(meshes=held)
+        trial.meshes = held
         restore(trial)
         claim(trial, accepted)
         measured = copy(job)
@@ -479,15 +478,25 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             yield geometry
             del geometry
 
+    masked = []
+
+    def price(accepted, rows, keep):
+        nonlocal masked
+        bounce = path_light_for(src, job, scene) if job.bake else None
+        pricing = fidelity.CardPricing(src, settings, scene, query(), job, bounce, bar_views()[0],
+                                       job.renderer.variant.triangles)
+        rate, scores, plan.meshes, masked = fidelity.score_groups(pricing, accepted, rows, keep, allocations)
+        return rate, scores
+
     plan.accepted, plan.reports = card_emit.carded(
         src, settings, scene, selected, get_query=query, budget=job.renderer.variant.triangles, units=units,
         thinning=thinning if settings.simplify else None, returned=plan.returned, recorder=recorder,
-        allocations=allocations if settings.simplify else None, floors=plan.floors if settings.simplify else None)
-    for group, _, _ in plan.floors.masked:
+        price=price if settings.simplify else None)
+    for group, _, _ in masked:
         for member in group.units.values():
             plan.returned[member.unit.triangles] = False
-    plan.accepted.extend(plan.floors.masked)
-    if plan.returned.any() or plan.floors.masked or any('rails' in shape for _, shape, _ in plan.accepted):
+    plan.accepted.extend(masked)
+    if plan.returned.any() or masked or any('rails' in shape for _, shape, _ in plan.accepted):
         restore(plan)
         claimed = 0
     claim(plan, plan.accepted[claimed:])

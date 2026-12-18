@@ -884,9 +884,8 @@ class CardTests(unittest.TestCase):
                                 indirect=SimpleNamespace(intensity=1.))
 
         def score():
-            floors = SimpleNamespace(job=job, probes=probes)
-            _, scores = fidelity.score_groups(src, [(group, shape, {})], [rows], [True], settings,
-                                               scene, query, None, None, floors)
+            pricing = fidelity.CardPricing(src, settings, scene, query, job, probes=probes)
+            _, scores, _, _ = fidelity.score_groups(pricing, [(group, shape, {})], [rows], [True])
             return scores[0]
 
         cost = len(shape['tris'])
@@ -1004,7 +1003,8 @@ class CardTests(unittest.TestCase):
         job.renderer.variant.ceiling = ceiling
         with patch.object(mesh_import, 'load_source', return_value=src), patch.object(emit, 'RayQuery'), \
                 patch.object(emit, 'material_views', return_value=(None, None)), patch.object(emit, 'make_shape', make), \
-                patch('r3d.cards.fidelity.score_groups', return_value=(0., {})), \
+                patch('r3d.source.selection.probe_views'), \
+                patch('r3d.cards.fidelity.score_groups', return_value=(0., {}, [], [])), \
                 patch.object(decide, 'see_through_share', return_value=CARD_SEE_THROUGH_MIN), \
                 patch.object(mesh_source, 'drop_masked', side_effect=lambda _p, _uv, v, t, m, *_:
                              (v, t, m, np.ones(len(v), bool))):

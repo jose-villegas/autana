@@ -1,5 +1,6 @@
 """Compare a placed card group with its geometry floor on visible held-out probe pixels."""
 
+from dataclasses import dataclass
 from math import inf, nextafter
 
 import numpy as np
@@ -17,7 +18,7 @@ from r3d.geometry import compact, corner_normals, grouped_indices, hit_barycentr
 from r3d.leaks import view_batches
 from r3d.light import AlphaTest, encode_srgb8, hit_albedo
 from r3d.lit_mesh import RGB_CHANNELS
-from r3d.mesh_source import path_light_for, with_triangles
+from r3d.mesh_source import with_triangles
 from r3d.objects import stand_ins
 from r3d.objects.allocate import FLOOR_REFINE_STEPS, FLOOR_SHARE, BudgetError, Piece, cap, sample_error
 from r3d.objects.detail import MAX_ERROR_SHRINK, level
@@ -31,6 +32,19 @@ from render.colour_maths import blurred_delta_e
 # Separate the ends by enough budget to distinguish a trend from allocation noise.
 RATE_STEP_SHARE = .10
 RATE_STEPS = 3
+
+
+@dataclass(frozen=True)
+class CardPricing:
+    """Inputs shared by every candidate in one source allocation."""
+    src: object
+    settings: object
+    scene: object
+    query: RayQuery
+    job: object = None
+    bounce: object = None
+    probes: object = None
+    budget: int | None = None
 
 
 def member_floor(p, rgb, t, material, lattice, share):
@@ -72,7 +86,6 @@ def member_floor(p, rgb, t, material, lattice, share):
 
 def geometry_arm(src, group, rows, share):
     """The drawn geometry at the settled floor share, including every member of every copy."""
-
     lattices = {}
     if group.unit is not None and group.unit.lattice:
         lattices = {copy.owner: copy.unit for copy in group.units.values()}
@@ -214,25 +227,21 @@ def compare_group(src, group, shape, rows, references, query, geometry, masked, 
     return tuple(map(float, distortion(visible, arms, context=context)))
 
 
-def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allocations, floors=None):
-    """Price all groups on held-out faces, settling the floor share against the chosen geometry."""
+def score_groups(pricing, accepted, rows, keep, allocations=None):
+    """Return the rate, group scores and the chosen geometry and masked floors."""
     from r3d.cards.emit import masked_floor
 
-    probes = getattr(floors, 'probes', None)
+    src, settings, scene = pricing.src, pricing.settings, pricing.scene
+    query, budget, probes = pricing.query, pricing.budget, pricing.probes
+    job, bounce = pricing.job, pricing.bounce
     if probes is None:
         probes = probe_views(settings, scene, source=src, query=query)
-        if floors is not None:
-            floors.probes = probes
     side = probe_face(settings)
     views = [(side, side, probes.face_lens, pose) for pose in probes.held_out]
-
-    job = getattr(floors, 'job', None)
-    lit = getattr(job, 'bake', None)
-    bounce = None
+    lit = job and job.bake
     if lit:
         normals = corner_normals(src.p, src.tri_v)
         double = np.array([name in settings.double_sided for name in src.names])
-        bounce = path_light_for(src, job, scene)
 
     def shade(hits, points, directions):
         bary = hit_barycentrics(src.p, src.tri_v, hits, points)
@@ -254,7 +263,7 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
     references = list(probe_source(src, query, views, side, shade))
     costs = [report.get('drawn', len(shape['tris']) * len(group.copies)) for group, shape, report in accepted]
     masks = {}
-    if floors is not None:
+    if job is not None:
         for i, (group, shape, _) in enumerate(accepted):
             masked = masked_floor(src, group, shape['rule'], settings.alpha_keep)
             if masked is not None:
@@ -301,8 +310,7 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
                 report = accepted[i][2]
                 strips[i] = []
                 errors = compare_group(*args, variants=lambda score: price_strips(
-                    src, group, shape, report, rows[i], geometry, settings, job, scene, query, bounce,
-                    score, budget, strips[i]))
+                    pricing, group, shape, report, rows[i], geometry, score, strips[i]))
             else:
                 errors = compare_group(*args)
             scores[i] = int(savings[i, 0]), *errors
@@ -363,6 +371,4 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
         if fallback:
             report['budget_fallback'] = True
         report['held_triangles'] = masks[i][2]['drawn'] if i in masks else len(meshes[i][1].tris)
-    if floors is not None:
-        floors.meshes, floors.masked = selection(choice)
-    return rate, scores
+    return rate, scores, *selection(choice)

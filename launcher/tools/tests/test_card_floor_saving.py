@@ -126,7 +126,7 @@ class CardPriceTest(unittest.TestCase):
         self.assertLess(allocate([piece], limit + step, limit + step).floor_share, base.floor_share)
         src = SimpleNamespace(p=p, tri_v=t, tri_o=np.zeros(len(t), int), textures=[None])
         variant = SimpleNamespace(triangles=limit, ceiling=limit)
-        job = SimpleNamespace(settings=SimpleNamespace(cards=True, simplify=True, alpha_keep=None),
+        job = SimpleNamespace(settings=SimpleNamespace(cards=True, simplify=True, alpha_keep=None), bake=None,
                               renderer=SimpleNamespace(variant=variant))
 
         def solve(job, *args, measure, floor_share=None):
@@ -135,7 +135,12 @@ class CardPriceTest(unittest.TestCase):
             # Fill the residual budget to isolate the share change from flat steps on the sphere's curve.
             return SimpleNamespace(mesh_report=dict(floor_share=result.floor_share, scene_total=v.triangles))
 
-        def price(*args, allocations, returned, **kwargs):
+        def exercise(*args, price, returned, **kwargs):
+            price([], [], [])
+            return [], {}
+
+        def price(pricing, accepted, rows, keep, allocations):
+            returned = np.zeros(len(t), bool)
             low, high = [a.mesh_report for a in allocations([], returned, [0, step], [])]
             self.assertGreater(high['scene_total'], low['scene_total'])
             # A change in the floor adds distortion unrelated to the extra triangles.
@@ -143,10 +148,12 @@ class CardPriceTest(unittest.TestCase):
             samples = (low['scene_total'], 1.), (high['scene_total'], penalty)
             self.assertGreater(marginal_rate(*samples), 0.)
             self.assertEqual(high['floor_share'], base.floor_share)
-            return [], {}
+            return 0., {}, [], []
 
         with patch.object(emit, 'card_rules', return_value=(src, np.ones(len(t), bool), {})), \
-                patch.object(decide, 'source_units', return_value=[]), patch.object(emit, 'carded', price), \
+                patch.object(decide, 'source_units', return_value=[]), patch.object(emit, 'carded', exercise), \
+                patch.object(selection.fidelity, 'score_groups', price), patch.object(selection, 'probe_views'), \
+                patch.object(emit, 'source_query'), patch.object(selection, 'probe_face'), \
                 patch.object(selection, 'rest_geometry'), patch.object(mesh_import, 'allocated_geometry', solve):
             selection.select_source(job, None, src, None, carve=False)
 
@@ -168,7 +175,8 @@ class CardPriceTest(unittest.TestCase):
                 yield SimpleNamespace(mesh_report=dict(floor_share=share, scene_total=CROSSED_TRIANGLES + extra))
 
         def price(accepted, rows, keep):
-            return fidelity.score_groups(src, accepted, rows, keep, None, None, None, CROSSED_TRIANGLES, allocations)
+            pricing = fidelity.CardPricing(src, None, None, None, budget=CROSSED_TRIANGLES)
+            return fidelity.score_groups(pricing, accepted, rows, keep, allocations)[:2]
 
         with patch.object(fidelity, 'probe_views', return_value=views), patch.object(fidelity, 'probe_face'), \
                 patch.object(fidelity, 'probe_source', return_value=[None]), \
@@ -232,9 +240,8 @@ class CardPriceTest(unittest.TestCase):
                 patch.object(fidelity, 'compare_group', return_value=(0., 0.)), \
                 patch.object(fidelity, 'card_arm', return_value=(SimpleNamespace(tris=src.tri_v), None)), \
                 patch.object(fidelity, 'distortion', side_effect=errors):
-            rate, scores = fidelity.score_groups(src, accepted, rows, np.ones(1, bool),
-                                                 SimpleNamespace(alpha_keep=None), None, None, CARD_TRIANGLES,
-                                                 allocations)
+            pricing = fidelity.CardPricing(src, SimpleNamespace(alpha_keep=None), None, None, budget=CARD_TRIANGLES)
+            rate, scores, _, _ = fidelity.score_groups(pricing, accepted, rows, np.ones(1, bool), allocations)
         self.assertEqual(seen, [(1, 0, 0), (0, len(t), 1)])
         self.assertEqual(scores[0][0], cost)
         self.assertEqual(rate, CROSSED_TRIANGLES)
