@@ -229,7 +229,7 @@ group becomes a double-sided shape with vertex colours,
 | Material candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
 | Group | An uncarved material fits as one group. When a mesh rule carves part of the material, split by source object and match rigid copies within the carved and uncarved sets. |
 | Acceptance | Each group must meet the coverage (`CARD_COVERED_MIN`), spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. Material cards also require coverage per object. |
-| Drawn cost | At the allocation share, subtract the floor of the remaining object from its floor with the group. Sum over owners and subtract the triangles all card copies draw. |
+| Floor saving | Per owning object, its geometry floor with the group minus its floor once the group is cards, both at the allocation's floor share; summed over owners, less the triangles every card copy draws. |
 | Fidelity | Score every fitted group. A card that costs extra triangles must reduce held-out error by more than their measured price. |
 | Lattices | An opaque welded part must meet the depth and fill limits and show regular gaps between slender parallel members on the median scanline across either principal axis. An opening claim on any face excludes the whole part. |
 | Rows | Fit parallel bars and thin pickets with nearby rails first. If a group fails planarity, split it by picket plane normal and offset. Each run needs at least `UNIT_BARS_MIN` members. |
@@ -243,32 +243,36 @@ group becomes a double-sided shape with vertex colours,
 | Mixed objects | The importer logs visible parts with unclaimed alpha-dropped triangles by material, including rejected rows. It counts parts and lost triangles. Opaque triangles without a card stay in the rest geometry. |
 | Overrides | For material candidates, `never` excludes and `always` skips the cut-out candidacy test. The acceptance gates still apply. |
 
-The importer minimises `D + lambda * N` per group<sup>[[174]](../../Citations.md#shoham-1988)</sup><sup>[[175]](../../Citations.md#sullivan-1998)</sup>.
-`N` counts drawn triangles. `D` sums blurred CIE76 error over all pixels of the held-out probe faces that see the group.
-A tie keeps geometry.
+##### Card price
 
-The comparison uses the bake lighting and the same Gaussian blur as `render_compare`.
-Each card fits both sides to light sampled over opaque texels. The source and newly exposed background take light at ray hits.
-Each connected member of a scored group has its own geometry floor. A welded lattice must retain its bar count and separate openings.
+Each group is kept as cards or as geometry by `D + lambda * N`<sup>[[174]](../../Citations.md#shoham-1988)</sup><sup>[[175]](../../Citations.md#sullivan-1998)</sup>,
+where `N` is drawn triangles and `D` is held-out error; a tie keeps geometry.
 
-When a masked quad wins as geometry, its original faces carry a MASK1 page sampled at their source UVs.
+```mermaid
+flowchart LR
+    Group["Accepted group"] --> Score["Score both forms<br/>D held-out error · N drawn triangles"]
+    Sweep["Sweep both limits around the budget<br/>all cards, one floor share"] --> Price["lambda = hull slope<br/>at the base drawn count"]
+    Score --> Pick{"card D + lambda·N<br/>below geometry's?"}
+    Price --> Pick
+    Pick -- yes --> Card["Cards"]
+    Pick -- no --> Geo["Geometry, own floor per member"]
+    Card --> Fit{"Choice fits<br/>the budget?"}
+    Geo --> Fit
+    Fit -- no --> Raise["Raise lambda past the lower-median<br/>break-even price, once"]
+    Raise --> Again{"Fits?"}
+    Again -- no --> All["All cards, as the sweep allocated"]
+```
 
-An unclaimed row needs at least `UNIT_BARS_MIN` slender bars with a width coefficient of variation
-at most `UNIT_REPEAT_CV_MAX` to reserve individual floors. Other members stay in the shared collapse.
+| Step | Rule |
+|---|---|
+| Error `D` | Blurred CIE76 summed over every pixel of the held-out probe faces that see the group, under the bake lighting and `render_compare`'s blur. Cards fit both sides to light sampled over opaque texels; the source and newly exposed background take light at ray hits. |
+| Price `lambda` | The negative slope of the lower convex hull of (drawn triangles, held-out error) at the base drawn count. At a hull vertex it averages the adjacent rates; a flat count or no gain gives zero. The log lists the points, the hull and the RMS distance above it. |
+| Geometry floor | Each connected member of a scored group has its own floor; a welded lattice keeps its bar count and separate openings. A masked quad that wins as geometry keeps its faces with a MASK1 page at their source UVs. |
+| Held bars | An unclaimed row with at least `UNIT_BARS_MIN` slender bars whose width varies by at most `UNIT_REPEAT_CV_MAX` reserves a floor per bar; other members stay in the shared collapse. A bar at least `KEEP_ANY_COVERAGE` pixels wide, measured at its centre depth in the nearest probe face, holds a two-sided rectangle, or its source faces if they cost no more. |
+| Lattice mask | Projects the full depth onto the principal plane; the middle scanlines avoid the end rails. `units.py` sets the scan range, minimum member count and aspect, gap variation, depth and fill. |
+| Over budget | The raised lambda is tried once. The all-card fallback is the allocation the sweep already ran, so it fits. Every group then uses the same price and floor share. |
 
-The importer projects each visible bar's width at its centre depth in the nearest probe face containing that centre.
-At `KEEP_ANY_COVERAGE` pixels or wider, it holds a two-sided rectangle or the source faces if they cost no more.
-
-The importer sweeps both limits around the renderer budget with all cards and the same floor share.
-The price is the negative slope of the lower convex hull of (drawn triangles, held-out error) at the base drawn count.
-
-At a hull vertex the price averages the adjacent rates. A flat count or no improvement gives zero.
-The log includes the points, hull and RMS distance in error above the hull.
-
-Lattice masks project the full depth onto the principal plane. The middle scanlines avoid the end rails.
-`units.py` sets the scan range, minimum member count and aspect, maximum gap variation, depth and fill.
-
-Material cards follow this fit.
+Material cards are fitted as follows.
 
 1. Select and bake planes by probe-weighted area. Resume selection by the
    combined shortfall in individual object coverage or if the silhouettes
@@ -333,8 +337,8 @@ The same seen-area weights and coverage threshold apply to slab and crossed card
 | Unit sampling | The nearest training eye sets the slab and texel sizes in panel pixels. Unit depth caps the slab. Bar width and page size bound the texel size. Any supersample hit keeps the texel. |
 
 On a unit mask, a square of equally covered partial blocks can turn bars into a checkerboard.
-The importer counts source transitions along each axis and breaks ties across the bars first.
-Both half-size masks below have the same coverage.
+The importer counts source transitions along each axis and breaks ties across the bars first: the source
+mask, then its half size by plain Bayer order (a checkerboard) and with ties across the bars (bars kept).
 
 ![A striped mask and its half-size mips with two different tie orders](../images/unit-mask-ties.png)
 
@@ -349,12 +353,6 @@ chart. No `textures.toml` entry is needed.
 | Fit | A card copy match names the material and, for partial coverage, lists accepted source object names in `objects`. The importer and camera references both use this match. The full source still casts and bounces light. |
 | Unit match | `unit` lists pairs of source object name and zero-based unit index within that object. A material match lists accepted rows in `exclude_units` using the same pairs. Each source triangle belongs to at most one stand-in. |
 | Levels | Cards bypass simplification and carry no coarser levels. |
-
-All groups use the same measured price and floor share.
-
-If a choice exceeds the budget, the importer raises lambda past the lower median break-even price
-of the remaining triangle-saving cards. It tries that choice once, then falls back to the measured
-all-card selection. That selection must fit.
 
 The CSV reports coverage, spill, IoU, accepted and rest object counts, and
 stored and drawn triangle costs per group. Generate it with

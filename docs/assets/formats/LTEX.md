@@ -73,7 +73,7 @@ title Header, 20 bytes at 0, one cell a byte
 | Texels | Row-major. INDEX4: two texels a byte, the low nibble the even column. MASK1: eight a byte, the low bit the first; 0 draws nothing. A sampler wraps u and v by the level's side |
 | Sides | `size_log2` up to 8; the last level is at least 2 texels a side for INDEX4, 4 for MASK1, so every level is whole bytes |
 | MASK1 mips | Each mip divides level-zero coverage, rounded to the nearest texel (ties to even), among 8-connected nonempty parts by largest remainder. Each part keeps its fullest blocks first, breaking ties by Bayer rank<sup>[[172]](../../Citations.md#castano-2010)</sup>. |
-| Unit masks | On parts with a two-by-two square of equally covered partial blocks, Bayer rank along the axis with more source transitions takes priority. [Example](../../render/offline/Mesh-Import.md#cards). |
-| Compact impostors | Thin parts can disappear under minification<sup>[[173]](../../Citations.md#wyman-2017)</sup>. Bayer order spreads equal-coverage samples along thin parts on compact impostor pages. |
+| Unit masks | A unit card's mask: on parts with a two-by-two square of equally covered partial blocks, Bayer rank along the axis with more source transitions takes priority ([unit masks](../../render/offline/Mesh-Import.md#cards)). |
+| Compact impostors | Thin parts can disappear under minification<sup>[[173]](../../Citations.md#wyman-2017)</sup>. Impostor pages take the same coverage mips, so equal-coverage ties spread by Bayer order along thin parts. |
 | Palette | A channel of 128 is the pattern's mean; up to 255, twice it, as the PS1's modulate. The device builds a colormap of `R3D_TEXTURE_LIGHT_LEVELS` light levels from the palette and the tint at open |
 | Refusals | Versions other than 1 return `ASSET_ERR_VERSION`; another format, side or level count, or nonzero reserved bytes `ASSET_ERR_FORMAT`; a palette or level outside the entry `ASSET_ERR_BOUNDS` |
