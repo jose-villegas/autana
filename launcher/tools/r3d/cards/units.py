@@ -31,7 +31,7 @@ UNIT_PLANARITY_MAX = 0.25
 LATTICE_SCAN_SHARE = 0.60
 LATTICE_MEMBERS_MIN = 5
 LATTICE_ASPECT_MIN = 8.
-# Maximum coefficient of variation for lattice gaps.
+# Maximum coefficient of variation for lattice gaps and the widths of repeated bars.
 UNIT_REPEAT_CV_MAX = 0.35
 LATTICE_FILL_MAX = 0.80
 # Repeated stock may differ by one facet at a trimmed edge. Reject a branch or a right-angle corner.
@@ -139,8 +139,9 @@ def planar_rows(part_rows, points):
         spacing = float(np.median(spacings[members]))
         bars = len(parts) - len(planar)
         narrow = members[slender[members]]
-        # Each slender bar is held or collapsed by its own projected width, whatever its neighbours' widths.
-        stock = tuple(part_rows[candidates[i]] for i in narrow) if bars >= UNIT_BARS_MIN else ()
+        stock = ()
+        if bars >= UNIT_BARS_MIN and widths[narrow].std() <= UNIT_REPEAT_CV_MAX * widths[narrow].mean():
+            stock = tuple(part_rows[candidates[i]] for i in narrow)
         core = box_unit(np.concatenate([part_rows[i] for i in parts]), vertices, axes, bars, width, len(planar),
                         members=stock)
         cores.append((parts, core, spacing))
