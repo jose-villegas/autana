@@ -1343,7 +1343,7 @@ def main(argv=None):
     if placed is not None and placed.openings:
         from r3d.cards.openings.rims import rim_ticks
 
-        locked_ticks = rim_ticks(placed.openings, mesh.scale)
+        locked_ticks = rim_ticks(placed.openings, mesh.scale, fit=True)
     for index, shot in enumerate(shots):
         views, size = load_views(shot, args.scale)
         out = pathlib.Path(args.out) / (f"shot{index}" if args.per_shot else "")

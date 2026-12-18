@@ -325,17 +325,10 @@ def load_geometry(table, steps):
     if "openings" in table:
         where = "geometry.openings"
         values = table["openings"]
-        check_keys(values, ("metre",), where, optional=("choice", "surround", "ornaments", "texture_bytes"))
+        check_keys(values, ("metre",), where, optional=("texture_bytes",))
         steps.openings = SimpleNamespace(metre=number(values["metre"], f"{where}.metre"))
-        if "choice" in values:
-            if values["choice"] not in ("auto", "fit", "card"):
-                raise SettingsError(f"{where}.choice must be auto, fit or card")
-            steps.openings.choice = values["choice"]
         if "texture_bytes" in values:
             steps.openings.texture_bytes = count(values["texture_bytes"], f"{where}.texture_bytes")
-        steps.openings.ornaments = boolean(values.get("ornaments", False), f"{where}.ornaments")
-        if "surround" in values:
-            steps.openings.surround = boolean(values["surround"], f"{where}.surround")
         if steps.openings.metre <= 0:
             raise SettingsError(f"{where}.metre must be positive")
     if "thin" in table:

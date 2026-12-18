@@ -88,37 +88,12 @@ def table(data):
     return '\n'.join(lines)
 
 
-def report_choice(job, scene):
-    """Run the import through its first price, before lighting, allocation and capture."""
-    from r3d.cards.openings.emit import PAGE_BYTES, picture_tiles
-    from r3d.cards.pages import shelf_layout
-    from r3d.objects.allocate import FLOOR_SHARE
-
-    choice, skipped = bake_geometry(job, scene, carve=True, choice_only=True)
-    tiles, net, texels = [], 0, 0
-    prices = choice.prices if choice else []
-    for index, price in enumerate(prices):
-        p = choice.evaluated[index]
-        saving = price.floor_saved - price.triangles
-        if price.card:
-            tiles.extend((hi - lo)[::-1] for lo, hi in picture_tiles(p.picture))
-            net += saving
-            texels += price.texels
-    for line in skipped:
-        print(line)
-    pages = shelf_layout(tiles)[0] if tiles else 0
-    print(f"openings totals: share={FLOOR_SHARE:g} stores={len(prices)} kept={sum(p.card for p in prices)} "
-          f"net={net} texels={texels} pages={pages} bytes={pages * PAGE_BYTES}")
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('scene', type=Path)
     parser.add_argument('--object')
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument('--choice', action='store_true', help='price openings without baking')
-    parser.add_argument('--keep-every-opening', action='store_true',
-                        help='measure closed openings with covered rows regardless of saving or shift')
+    modes.add_argument('--choice', action='store_true', help='measure fitted opening savings without capture')
     parser.add_argument('--metre', type=float, help='enable openings with this many source units per metre')
     modes.add_argument('--levels', type=Path, metavar='DIR', help='write simplified start and CPU levels without fitting')
     modes.add_argument('--docs', action='store_true')
@@ -126,7 +101,7 @@ def main(argv=None):
                        help='audit an existing start or fit and write opening counts beside it')
     parser.add_argument('--table', nargs='?', const='-', metavar='OUTPUT')
     args = parser.parse_args(argv)
-    if (args.keep_every_opening or args.metre is not None) and not (args.choice or args.levels):
+    if args.metre is not None and not (args.choice or args.levels):
         parser.error('opening options require --choice or --levels')
     if (args.choice or args.levels or args.audit) and args.table is not None:
         parser.error('--choice, --levels and --audit cannot produce a CSV table')
@@ -146,10 +121,6 @@ def main(argv=None):
             settings = copy(job.settings)
             load_geometry({"openings": {"metre": args.metre}}, settings)
             job.settings.openings = settings.openings
-        if args.keep_every_opening:
-            if job.settings.openings is None:
-                parser.error('specify --metre or configure geometry.openings')
-            job.settings.openings.choice = None
         if args.levels:
             from r3d import mesh_bundle, mesh_import
             from r3d.lod.levels_stage import levels
@@ -165,7 +136,7 @@ def main(argv=None):
             print(start, output)
             return 0
         if args.choice:
-            report_choice(job, scene)
+            bake_geometry(job, scene, carve=True, choice_only=True)
             return 0
         if args.audit:
             from r3d.cards.openings.report import report_opening_leaks

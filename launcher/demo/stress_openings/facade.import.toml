@@ -8,4 +8,4 @@ position_scale = 1024
 
 [geometry]
 alpha_mask = { keep_alpha = 0.5 }
-openings = { metre = 1.0, choice = "card" }
+openings = { metre = 1.0 }

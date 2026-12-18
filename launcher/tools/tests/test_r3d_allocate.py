@@ -86,21 +86,7 @@ def plaque(cells, relief, waves=3):
     return points, faces
 
 class CurveTests(unittest.TestCase):
-    @staticmethod
-    def rim_allocation(limit):
-        from test_card_floor_saving import plate
-
-        cells = 8
-        points, faces = plate(cells)
-        radius = np.max(np.abs(points[:, ::2] - .5), axis=1)
-        hole = .25
-        faces = faces[(radius[faces] > hole).any(axis=1)]
-        labels = np.zeros(len(faces), dtype=int)
-        return simplify.simplify(points, points * 0, faces, labels, limit, colour_deviation=1.,
-                                 position_scale=cells, locked_ticks=points[radius == hole] * cells,
-                                 allocation=simplify.Allocation(ceiling=limit), defer=True)[0]
-
-    def test_price_matches_full_grid(self):
+    def test_measured_floor_matches_reference_distance(self):
         from dataclasses import replace
 
         def reference(points, search, limit=0.):
@@ -116,7 +102,8 @@ class CurveTests(unittest.TestCase):
                 with patch.object(detail, "_distance", reference):
                     limit = owner.cap(original, owner.FLOOR_SHARE)
                     expected = original._outline_floor, limit, owner.piece_count(original, limit)
-                self.assertEqual(owner._floor_price(piece, owner.FLOOR_SHARE), expected)
+                actual = owner.cap(piece, owner.FLOOR_SHARE)
+                self.assertEqual((piece._outline_floor, actual, owner.piece_count(piece, actual)), expected)
 
     def test_losing_retry_skips_distance(self):
         points, faces = sphere(rings=SPHERE_RINGS)
@@ -129,42 +116,6 @@ class CurveTests(unittest.TestCase):
         self.assertFalse(matches)
         self.assertGreaterEqual(count, 1)
         self.assertEqual(distance.call_count, 1)
-
-    def test_rim_increment_is_fixed_before_reserve(self):
-        limit = 24
-        allocation = self.rim_allocation(limit)
-        count = sum(allocation.counts.values())
-        self.assertGreater(count, limit * owner.FLOOR_BUDGET_SHARE)
-        self.assertLessEqual(count, limit)
-
-    def test_floor_split_with_and_without_openings(self):
-        with patch.object(owner, "log") as report:
-            self.rim_allocation(24)
-        line = report.call_args_list[0].args[0]
-        self.assertIn("held rims 12 drawn and 12 stored", line)
-        self.assertTrue(any("allocation timing: floors share=" in call.args[0] for call in report.call_args_list))
-        self.assertIn("opening walls 8 drawn and 8 stored", line)
-        self.assertIn("other floors 0 drawn and 0 stored", line)
-
-        points, faces = sphere(rings=SPHERE_RINGS)
-        copies = 2
-        piece = owner.Piece("sphere", points, faces, copies)
-        with patch.object(owner, "log") as report:
-            owner.allocate([piece], copies * len(faces) - 1, None)
-        line = report.call_args_list[0].args[0]
-        count = owner.piece_count(piece, math.inf, owner.FLOOR_SHARE)
-        self.assertIn("held rims 0 drawn and 0 stored", line)
-        self.assertIn("opening walls 0 drawn and 0 stored", line)
-        self.assertIn(f"other floors {copies * count} drawn and {count} stored", line)
-
-    def test_impossible_rim_reports_each_share(self):
-        with self.assertRaises(SettingsError) as raised:
-            self.rim_allocation(1)
-        message = str(raised.exception)
-        for share in owner.FLOOR_SHARES:
-            self.assertIn(f"share {share:g} ", message)
-        for field in ("budget 1", "ceiling 1", "held rims", "over by"):
-            self.assertIn(field, message)
 
     def test_wall_rim_stays_clear_at_the_outline_floor(self):
         from scipy.spatial import cKDTree
@@ -273,7 +224,7 @@ class CurveTests(unittest.TestCase):
         limit = 2
         with (patch.dict(os.environ, {"PYTHON_CPU_COUNT": str(limit)}),
               patch("concurrent.futures.ProcessPoolExecutor") as executor):
-            with owner._measurement_pool([], outlines=False) as pool:
+            with owner._measurement_pool([]) as pool:
                 pool()
             self.assertEqual(executor.call_args.args[0], limit)
             worker_pool(limit + 1)
@@ -683,7 +634,7 @@ class SharedErrorTests(unittest.TestCase):
         large.__dict__["_measured_curve"] = ([0, threshold / 2, threshold * 2, .05 * large.diagonal], [112, 100, 60, 40])
         other.__dict__["_measured_curve"] = ([0], [1])
 
-        def measure(positions, triangles, error, *, source=None, vertex_lock=None):
+        def measure(positions, triangles, error, *, source=None, vertex_lock=None, beat=None):
             self.assertIsNone(vertex_lock)
             self.assertEqual(len(triangles), len(self.tris))
             return triangles[:80 if error >= np.nextafter(threshold, 0) else 100]

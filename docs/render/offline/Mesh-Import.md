@@ -335,81 +335,32 @@ requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 7
 
 #### openings
 
-`geometry.openings = { metre = 1.0, choice = "auto", surround = true, ornaments = false }` enables opening detection.
-Set `metre` to the positive number of source units per metre. The renderer needs a light bake and a camera region.
+`geometry.openings = { metre = 1.0 }` enables detection. Set `metre` to the positive number of source units per metre.
+The renderer needs a light bake and a camera region.
 
-Pitch is one pixel at the median visible probe distance, falling back to the nearest clear eye or nearest probe.
-Optional `texture_bytes` caps packed opening textures in bytes. Without it there is no ceiling.
-
-A common pitch multiplier coarsens all cards until their pages fit. Oversized pictures split into
-mip-aligned quads with shared colour and padding from adjacent texels. Each tile costs two triangles.
-
-Within half the longer span in depth, the outer rim absorbs same-side outlines projected into its wall plane with 1 cm slack.
-Welded frames grow to their outer boundary before pricing, stopping at parts that reach the wall perimeter.
-
-Each enclosed opening gets a listing. A card pays when `card + lid + joint - replaced` is negative.
-The lid includes the reveal. The joint is the change in the remaining wall's drawn floor after cutting and pinning the aperture.
-
-Pricing starts at the allocator's `FLOOR_SHARE`. Survivors keep their lip limits and texture pitch
-when another card drops. Shared cuts are priced again against the restored geometry.
-
-`--choice` estimates the lid from the corners. The import checks the fitted border before capture.
-`--keep-every-opening` measures closed openings with covered rows regardless of saving or shift.
-
-Cards pin outline corners during simplification, fitting and LOD. Straight border runs collapse between corners.
-
-The lip projects the foremost local wall depth onto the card from visible probes, with one tick of padding.
-Each side can grow by at most one aperture span. Distant relief cannot set the front edge of the opening.
-
-| `choice` | When a pocket gets a card |
-| --- | --- |
-| `"auto"` (default) | The card pays and its parallax fits the pixel limit in `cards/openings/choice.py`. |
-| `"fit"` | Never. The fit keeps the pocket as geometry. |
-| `"card"` | Whenever the card pays. |
-
-Parallax is the 95th percentile of the pixel shift from each visible source sample to its normal projection
-on the card. Only clear probe rays count. An unseen pocket scores zero.
-
-The card and its capture cover the outer outline, including any islands.
-The importer accepts `surround` without adding locks on frames or reveals.
-
-Coverage and texel sizing use outdoor probes in the camera region, falling back
-to its centre if none qualify. The camera path is for evaluation only.
-
-Opening detection uses the triangles left after any alpha-card replacements.
-Replaced faces stay in the light bake and camera references.
-
-Detection is a variant of cell-and-portal generation.<sup>[[172]](../../Citations.md#teller-1991)</sup>
-Each portal is an enclosed gap in one fitted vertical wall plane. Inward
-rays test whether geometry closes the gap. Volumetric cell generation
-grows cells from a distance field.<sup>[[171]](../../Citations.md#haumont-2003)</sup>
-
-An opening that spans two planes at a corner touches its plane's border.
-
-The [opening-card fixture](../../../launcher/demo/stress_openings/stress_openings.scene.toml)
-exercises this with W1 through W3, three pocketed windows, E1, an open sky gap,
-and E2, a hole across the corner.
-
-Interior mapping traces rays per pixel at runtime<sup>[[173]](../../Citations.md#van-dongen-2008)</sup>.
-An opening card stores a flat picture from rays traced during the bake.
-
-| | |
+| Stage | Rule |
 |---|---|
-| Plane | Choose the least parallax among the median glass or rim depth, the wall and the frontmost owned point. Ties follow that order. |
-| Freeing | A card takes its ornaments and prism triangles for which cards block every probe ray reaching a sample. |
-| Capture | Orthographic rays average shaded hits on every surface, filling misses with the picture's mean hit colour. |
-| Texel size | One camera pixel per texel at the nearest probe with a clear ray into the rim, clamped to the bounds in `capture.py`. If no ray is clear, the nearest probe sets the size. |
-| Pages | The cards share mip-padded INDEX4 pages, each with a single palette. |
-| Outline | The card follows the outer boundary of the opening and its owned parts. The outline determines the capture, wall cut and locks. |
+| Detect | Find enclosed gaps in each wall raster after alpha-card replacement. Inward rays check for a closed interior. |
+| Grow | Extend each side up to 50 cm in 5 cm strips at least 95% covered by wall or opening. Merge overlapping rectangles on the same plane. |
+| Cut | Clip in a slab from 1 m in front to 50 cm behind the wall. A connected part projecting more than 25 cm stays whole unless it carries the wall. |
+| Simplify | Measure floors on the cut objects. Reject a result that introduces a face across the card plane inside its rectangle. |
+| Border | Hold corners. Contract adjacent points on the same edge within the surface error cap. Reject flips and crossings. |
+| Draw | Two textured triangles cover the rectangle. Each surviving mid-edge point adds a zero-area stitch to close rounding gaps. |
+| Levels | Hold the stitched edge and discard coarse groups that introduce a crossing, along with their dependants. |
 
-With `ornaments = true`, the capture includes projecting mouldings and relief that returns to the wall.
-A connected part must meet only that opening and belong to no other stand-in unit. A band crossing openings stays in the fit.
+The distance and coverage settings live in `cards/openings/ornaments.py`.
+The original source supplies lighting and the slab picture, including parts that remain in front of the card.
 
-Capture rays start ahead of the card and all its owned geometry.
-Training and held-out views draw the fixed card with its captured texture.
+Pitch follows the median probe distance. Each picture fits on one page.
+Optional `texture_bytes` caps the packed opening pages by coarsening all pictures together.
 
-A unit owned by another stand-in is eligible for freeing and capture only when
-all its triangles lie behind the card and inside the rim.
+`cards_report.py --choice` measures savings on simplified geometry without capturing pictures.
+Each triangle of a touched object counts once, by centroid in the slab within a metre of the nearest rectangle.
+
+A card stays only if the uncut count exceeds the cut count plus the quad and stitches.
+The listing includes rejected rectangles and objects whose entire floor is the card.
+Sky misses and hits beyond the slab are reported separately.
+The importer restores losing cuts together and reports the final total.
 
 #### thin
 
@@ -521,8 +472,8 @@ prototype mesh once, including mirrored and sidedness variants.
 | `REFINE_SLACK` | Refinement stops within 1% of a budget. |
 | `REFINE_STEPS` | At most eight rounds of extra measurements. |
 
-The importer pins opening rims when measuring outline limits and floor counts.
-Collapse keeps the same pins at every error so the wall stays outside the cut.
+The importer measures opening walls after clipping. Border points stay fixed during floor measurement.
+The emitted pass can contract them along a rectangle edge.
 
 The importer chooses the smallest grid share whose floors fit both floor budgets.
 It adds geometric midpoints only for pieces whose count changes across the

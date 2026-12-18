@@ -193,7 +193,54 @@ def within_format(rows, kept, cost, used):
     return kept
 
 
-def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, locked_ticks=None):
+def guarded_groups(kept, coarse, sources, fine, rectangles):
+    """Reject new plane crossings after the coarse push, then drop every dependent group."""
+    from r3d.cards.openings.ornaments import Rectangle, collapse_edges, crosses
+    from r3d.objects.detail import SourceSurface
+    from r3d.cards.openings.walls import WallPlane
+
+    if not coarse:
+        return
+    faces = np.concatenate([entry["corners"] for entry in coarse])
+    groups = np.repeat([entry["own"] for entry in coarse], [len(entry["corners"]) for entry in coarse])
+    cards = []
+    for corners in rectangles:
+        u, v = corners[[1, -1]] - corners[0]
+        u, v = u / np.linalg.norm(u), v / np.linalg.norm(v)
+        normal = np.cross(v, u)
+        plane = WallPlane(normal, corners[0] @ normal, u, v, None, 1.)
+        uv = plane.uv(corners)
+        card = Rectangle(plane, [], uv.min(axis=0), uv.max(axis=0), None, 0)
+        cards.append(card)
+        changed = np.flatnonzero(crosses(card, faces))
+        if len(changed):
+            original = {frozenset(map(tuple, face)) for face in fine[crosses(card, fine)]}
+            for row in changed:
+                if frozenset(map(tuple, faces[row])) not in original:
+                    kept[groups[row]] = False
+    for group, children in enumerate(sources):
+        if any(not kept[child] for child in children):
+            kept[group] = False
+
+    # A cluster is independent of its neighbours only on a complete planar fan.
+    # Require zero additional error so every object cap and group bound still holds.
+    for entry in coarse:
+        if not kept[entry["own"]]:
+            continue
+        corners = entry["corners"]
+        lo, hi = corners.min(axis=(0, 1)), corners.max(axis=(0, 1))
+        nearby = [card for card in cards if (card.corners.max(axis=0) >= lo).all()
+                  and (card.corners.min(axis=0) <= hi).all()]
+        if nearby:
+            p, inverse = np.unique(corners.reshape(-1, 3), axis=0, return_inverse=True)
+            t = inverse.reshape(-1, 3)
+            surface = SourceSurface(p.astype(float), t)
+            reduced, _ = collapse_edges(nearby, surface, surface.positions, t, np.zeros(len(t), int),
+                                        0., np.zeros(len(p), bool), planar=True)
+            entry["corners"] = p[reduced]
+
+
+def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, locked_ticks=None, rectangles=()):
     """The levels of a welded bake (q ticks, col and face colours or None,
     tris rows into q, double per triangle), clusters of at most
     meshlet_triangles; triangles whose corners share a position draw nothing
@@ -232,6 +279,8 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, locked_t
     # The plain bake's clusters in its order, both sidednesses together.
     entries = [{k: v for k, v in e.items() if k != "rows"} for e in sorted(entries, key=lambda e: int(e["rows"][0]))]
     rows, kept = quantised_groups(np.array(spheres).reshape(-1, 4), np.array(errors), sources)
+    if rectangles:
+        guarded_groups(kept, coarse, sources, q[tris], rectangles)
     cost = np.zeros((len(rows), 3), dtype=np.int64)
     for e in coarse:
         cost[e["own"]] += (len(np.unique(e["corners"].reshape(-1, 3), axis=0)), len(e["corners"]), 1)
@@ -334,7 +383,7 @@ def finish(q, col, level0, entries, coarse, rows, kept):
 
 def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triangles=None,
                   meshlet_triangles=None, face_rgb=None, lod=True, vertex_uvs=None, vertex_pages=None,
-                  back_rgb=None, back_face_rgb=None, triangles_per_cluster=None, locked_ticks=None):
+                  back_rgb=None, back_face_rgb=None, triangles_per_cluster=None, locked_ticks=None, rectangles=()):
     """Assemble a plain mesh or its CPU-built hierarchy from the same welded triangles; back colours ride every
     level beside the front ones (lit_mesh.both_sides())."""
     position_scale = lit_mesh.POSITION_SCALE if position_scale is None else position_scale
@@ -356,7 +405,7 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triang
     face = None if face is None else face[rows]
     started = perf_counter()
     levels = bake_levels(q, col, tris, double, face, meshlet_triangles, np.repeat(np.arange(len(counts)), counts[by_cut]),
-                         locked_ticks)
+                         locked_ticks, rectangles)
     log(f"levels timing: triangles={len(tris)} {perf_counter() - started:.3f}s")
     if not len(levels.groups):
         return plain

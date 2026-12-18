@@ -3,7 +3,7 @@
 import math
 from bisect import bisect_right
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from functools import cache, cached_property
 from multiprocessing import get_all_start_methods, get_context, set_forkserver_preload
 from pathlib import Path
@@ -19,7 +19,7 @@ from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.mapped_file import read_mapped, write_mapped
 from r3d.meshopt import load_library
-from r3d.objects.detail import SourceSurface, level, surface_limit
+from r3d.objects.detail import SourceSurface, level
 from r3d.objects.view_raster import coverage_width, mask_iou, outline_fill, outline_spill, outline_thickness, polygon_depth
 from r3d.worker_pool import worker_pool
 
@@ -67,8 +67,6 @@ REPEAT_SHADING_AGREEMENT = 0.5
 SPLIT_RATE = 0.09
 # Leave part of each budget after fixed triangles for the shared error to spend.
 FLOOR_BUDGET_SHARE = 0.75
-# Small card batches cost less to sample locally than to start the worker processes.
-FLOOR_POOL_TRIANGLES = 1024
 # The simplifier takes a float32 error.
 ERROR_RESOLUTION = float(np.finfo(np.float32).eps)
 BISECTION_TOLERANCE = 1e-3
@@ -97,8 +95,6 @@ class Piece:
     fixed: int = 0
     constant: bool = False
     vertex_lock: np.ndarray | None = None
-    without_rim: "Piece | None" = field(default=None, repr=False, compare=False)
-    _prices: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def _candidate(self, error, *, beat=None):
         if self.constant:
@@ -329,7 +325,7 @@ def _outline_piece(index):
 
 
 @contextmanager
-def _measurement_pool(pieces, *, outlines=True):
+def _measurement_pool(pieces):
     with ExitStack() as stack:
         @cache
         def pool():
@@ -342,9 +338,6 @@ def _measurement_pool(pieces, *, outlines=True):
             return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(path, write_mapped(path, pieces)),
                                                    context=get_context(method)))
 
-        if not outlines:
-            yield pool
-            return
         need_outlines = sorted((i for i, piece in enumerate(pieces)
                                 if "_outline_floor" not in piece.__dict__ and not piece.constant),
                                key=lambda i: -len(pieces[i].triangles))
@@ -403,62 +396,6 @@ def _needs_measurement(piece, error):
     return len(counts) < bisect_right(errors, error)
 
 
-def _price_piece(task):
-    index, share = task
-    return _floor_price(_worker_pieces[index], share)
-
-
-def _floor_price(original, share):
-    # Release surface and raster caches as soon as this price is known.
-    piece = replace(original)
-    if "_outline_floor" in original.__dict__:
-        piece.__dict__["_outline_floor"] = original._outline_floor
-    if not piece.constant and len(piece.triangles):
-        piece.__dict__["_surface"] = SourceSurface(piece.positions - piece.positions[0], piece.triangles,
-                                                  index_only=True)
-    limit = cap(piece, share)
-    floor, count = piece._outline_floor
-    previous = max((error for error in original._prices if error <= limit), default=None)
-    if previous is not None:
-        best = original._prices[previous]
-    else:
-        best = count if floor == 0 else piece.count(0.)
-        previous = 0.
-    if floor <= limit:
-        best = min(best, count)
-    # Counts need not be monotone. Coarse candidates usually win, so try them first.
-    for error in reversed(piece._measured_curve[0]):
-        if previous < error <= limit and error != floor:
-            candidate, matches = piece._sample(error, beat=best)
-            if matches:
-                best = candidate
-    return piece._outline_floor, limit, best
-
-
-def measure_floors(pieces, share):
-    """Fill missing floor samples once per piece. The caller interns pieces by source rows."""
-    unique = {id(piece): piece for piece in pieces if piece is not None}
-    pending = [piece for piece in unique.values() if "_outline_floor" not in piece.__dict__
-               or (cap(piece, share) not in piece._prices and _needs_measurement(piece, cap(piece, share)))]
-    triangles = sum(len(piece.triangles) for piece in pending)
-    if triangles >= FLOOR_POOL_TRIANGLES:
-        surface_limit()
-        pending.sort(key=lambda piece: -len(piece.triangles))
-        with _measurement_pool(pending, outlines=False) as pool:
-            tasks = ((index, share) for index in range(len(pending)))
-            for piece, (floor, limit, best) in zip(pending, pool().map(_price_piece, tasks), strict=True):
-                piece.__dict__["_outline_floor"] = floor
-                piece._prices[limit] = best
-    elif pending and all(piece.constant for piece in pending):
-        _measure(pending, [cap(piece, share) for piece in pending])
-    else:
-        for piece in pending:
-            floor, limit, best = _floor_price(piece, share)
-            piece.__dict__["_outline_floor"] = floor
-            piece._prices[limit] = best
-    return len(pending), triangles
-
-
 def piece_count(piece, error, share=FLOOR_SHARE) -> int:
     """Count a piece at its capped error, excluding faces charged separately."""
     error = piece_error(piece, error, share)
@@ -466,13 +403,6 @@ def piece_count(piece, error, share=FLOOR_SHARE) -> int:
         _measure((piece,), (error,))
     errors, counts = piece._measured_curve
     return counts[bisect_right(errors, error) - 1]
-
-
-def drawn_floor(piece, share) -> int:
-    """The drawn triangles the floor check charges a piece at `share`: its count at its cap, once per copy."""
-    if piece._prices and (limit := cap(piece, share)) in piece._prices:
-        return piece.copies * piece._prices[limit]
-    return piece.copies * piece_count(piece, math.inf, share)
 
 
 def sample_error(piece, error) -> float:
@@ -546,54 +476,33 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
     if fits(full):
         return full[0]
 
-    walls = [piece for piece in pieces if piece.without_rim is not None]
-    samples = (*pieces, *(piece.without_rim for piece in walls))
     history = []
     started = perf_counter()
-    with _measurement_pool(samples) as pool:
+    with _measurement_pool(pieces) as pool:
         for share in FLOOR_SHARES:
-            caps = [cap(piece, share) for piece in samples]
-            high = max(caps[:len(pieces)], default=0.0)
-            _measure(samples, caps, pool)
+            caps = [cap(piece, share) for piece in pieces]
+            high = max(caps, default=0.0)
+            _measure(pieces, caps, pool)
             floors = trial(high, share)
-            # Charge only the incremental floor forced by locks. Trial counts already include it.
-            held = [0, 0]
-            wall = [0, 0]
-            other = [0, 0]
-            for piece in pieces:
-                count = floors[0].counts[piece.name]
-                stored_meshes = costs.get(piece.name, (0, 1))[1]
-                category = other
-                if piece.without_rim is not None:
-                    free = min(count, piece_count(piece.without_rim, math.inf, share))
-                    held[0] += piece.copies * (count - free)
-                    held[1] += stored_meshes * (count - free)
-                    count, category = free, wall
-                category[0] += piece.copies * count
-                category[1] += stored_meshes * count
-            paid = tuple(base + rim for base, rim in zip(fixed, held))
             reserve = tuple(None if limit is None else FLOOR_BUDGET_SHARE * (limit - cost)
-                            for limit, cost in zip((drawn, stored), paid))
-            needed = tuple(total - cost for total, cost in zip(floors[1:], paid))
-            split = (f"held rims {held[0]} drawn and {held[1]} stored, "
-                     f"opening walls {wall[0]} drawn and {wall[1]} stored, "
-                     f"other floors {other[0]} drawn and {other[1]} stored")
+                            for limit, cost in zip((drawn, stored), fixed))
+            needed = tuple(total - cost for total, cost in zip(floors[1:], fixed))
             log(f"  floors need {floors[1]} drawn and {floors[2]} stored triangles at share {share:g} "
-                f"including {paid[0]} drawn and {paid[1]} stored fixed "
-                f"({split}, drawn reserve {reserve[0]}, stored reserve {reserve[1]})")
+                f"including {fixed[0]} drawn and {fixed[1]} stored fixed "
+                f"(drawn reserve {reserve[0]}, stored reserve {reserve[1]})")
             log(f"allocation timing: floors share={share:g} {perf_counter() - started:.3f}s")
             if within(*needed, *reserve):
                 break
             over = [max(0, count - limit) if limit is not None else 0 for count, limit in zip(needed, reserve)]
             excess = [max(0, total - limit) if limit is not None else 0
                       for total, limit in zip(floors[1:], (drawn, stored))]
-            history.append(f"share {share:g} floors {floors[1]}/{floors[2]}, held rims {held[0]}/{held[1]}, "
+            history.append(f"share {share:g} floors {floors[1]}/{floors[2]}, "
                            f"reserve over by {over[0]:g}/{over[1]:g}, budget over by {excess[0]}/{excess[1]}")
             started = perf_counter()
         else:
             if not estimated:
                 raise SettingsError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
-                                    f"including {paid[0]} drawn and {paid[1]} stored fixed triangles at share {share:g}, "
+                                    f"including {fixed[0]} drawn and {fixed[1]} stored fixed triangles at share {share:g}, "
                                     f"over the reserve of {FLOOR_BUDGET_SHARE:g} after fixed triangles in budget "
                                     f"{drawn} and ceiling {stored} (drawn reserve {reserve[0]}, stored reserve "
                                     f"{reserve[1]}). Drawn/stored: " + " | ".join(history))

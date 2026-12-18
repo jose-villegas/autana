@@ -10,6 +10,8 @@ from r3d.ray_query import RayQuery, STEP, chunks
 
 # Sample the opening and its border at the fixture's square probe resolution.
 LEAK_SIDE = 64
+CLEARANCE_STEPS = 1
+DEPTH_SHARE = .5
 
 
 def opening_rays(rim, probes, lens, border=0):
@@ -62,7 +64,6 @@ def opening_leaks(before, after, eyes, records, lens, *, inspection=None):
     from r3d import mesh_bundle
     from shapely import Polygon
     from r3d.cards.openings.ornaments import slab_section
-    from r3d.cards.openings.pockets import CLEARANCE_STEPS, DEPTH_SHARE
     from r3d.cards.openings.rims import polygon
     from r3d.geometry import nearest_triangles, triangle_areas, triangle_search
     from r3d.leaks import BEHIND, OPENING, see_through_count

@@ -1491,26 +1491,15 @@ class AppearanceFitTests(unittest.TestCase):
         self.fit_copy_gap(cut_count=3)
 
     def test_opening_card_against_nudged_wall(self):
-        from dataclasses import replace
-        from r3d.cards.openings.choice import opening_candidates
-        from r3d.cards.openings.emit import rim_mesh
-        from r3d.objects.allocate import FLOOR_SHARE
         from r3d.appearance_simplify import optimise
         from r3d.fit.copies import PlacedCopies, check_hidden_copies, hidden_copy_pixels
         from r3d.fit.stage import FRONT_WEIGHT
-        from r3d.poses import focal_px
         from r3d.fitted_variant import poses_text
-        from r3d.ray_query import RayQuery
-        from tests.test_openings import frontal_pocket
-
         # Metre units. A cut border overlaps the opening by 5 mm and drifts 4 mm towards the eye.
         half, overlap, nudge = .5, .005, .004
         panel = self.card(0., half)
         source = SimpleNamespace(p=panel.points, tri_v=panel.tris)
         carved = np.ones(len(panel.tris), bool)
-        square = half * np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
-        # A recessed rim leaves the wall plane the minimum-parallax choice.
-        pocket = replace(frontal_pocket((square,), 4, panel.points), card_depth=.01, front=np.arange(len(panel.tris)))
         wall = self.card(0., half)
         wall.points[:, 0] += 2 * half - overlap
         moved = wall._replace(points=wall.points.copy())
@@ -1518,13 +1507,7 @@ class AppearanceFitTests(unittest.TestCase):
         # A normal approach and a close inspection across the cut edge.
         eyes = np.array([[half, 0., 1.], [half, 0., .03]])
         size, lens, near = (64, 48), .62, .005
-        query = RayQuery(source.p, source.tri_v)
-        price = opening_candidates(source, [pocket], query, eyes, 1, focal_px(*size, lens), "card")
-        choice = price(FLOOR_SHARE)
-        points, _, tris = rim_mesh(choice.kept[0][1])
-        np.testing.assert_array_equal(points[:, 2], 0.)
-        card = self.card(0.)._replace(points=points, tris=tris, vertex_point=np.arange(len(points)),
-                                      double=np.ones(len(tris), bool), rgb=np.ones_like(points))
+        card = self.card(0., half)._replace(double=np.ones(len(panel.tris), bool))
         with tempfile.TemporaryDirectory() as directory:
             poses = pathlib.Path(directory) / "poses.txt"
             poses.write_text(poses_text(*size, lens, near, [[*eye, 0., 0., -1.] for eye in eyes]))
@@ -1539,7 +1522,7 @@ class AppearanceFitTests(unittest.TestCase):
                                   lr_colour=0., laplacian=0., seam_margin=0., copies=fixed, source=source,
                                   carved=np.zeros_like(carved), front_weight=FRONT_WEIGHT)
             corrected, = hidden_copy_pixels(source, carved, (moved._replace(points=points),), poses, occluders=card)
-        print(f"wall drift {nudge}: {start} -> {fitted} -> {corrected}, parallax {choice.prices[0].parallax_px} px")
+        print(f"wall drift {nudge}: {start} -> {fitted} -> {corrected}")
         check_hidden_copies(start, corrected)
 
     def test_hidden_copy_pixels_count_where_a_mesh_stands_in_front_of_a_copy(self):

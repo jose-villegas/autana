@@ -1,64 +1,102 @@
-"""Offer connected pieces for growth and cut the retained wall at the chosen footprint."""
+"""Grow wall rectangles and clip connected source parts in barycentric coordinates."""
+
+from dataclasses import dataclass
 
 import numpy as np
-from shapely import Polygon, STRtree, convex_hull, multipoints
+from shapely import MultiPoint, Polygon, box, constrained_delaunay_triangles, union_all
 
-from r3d.cards.openings.walls import LAYER
-from r3d.cards.openings.pockets import CLEARANCE_STEPS
+from r3d.cards.openings.rims import hole_rim, wall_rims
 from r3d.geometry import WELD_TOLERANCE, grouped_indices, part_labels, triangle_search, triangles_within, weld_map
+from r3d.mesh_source import with_triangles
 
-# A wall face within its plane bin cannot also be an ornament.
-WALL_LAYER = LAYER
-# Limit facade ownership to this many metres in front of the wall.
-REACH = 1.0
+# Distances in metres, converted once per plane.
+MARGIN = .50
+STRIP = .05
+COVERAGE = .95
+FRONT = 1.
+BEHIND = .50
+FLATTEN = .25
+NEIGHBOURHOOD = 1.
+# Suppress roundoff slivers where half-spaces meet on a source edge.
+BARYCENTRIC_GRID = 1e-12
 
 
-def off_wall_parts(src, plane):
-    """Connected non-wall pieces within reach of the opening plane."""
-    within = (np.abs(plane.depth(src.p)) <= REACH * plane.unit)[src.tri_v]
-    local = within.any(axis=1)
-    local[plane.tris] = False
-    rows = np.flatnonzero(local)
-    if not len(rows):
+@dataclass(eq=False)
+class Rectangle:
+    plane: object
+    members: list
+    lo: np.ndarray
+    hi: np.ndarray
+    margin: np.ndarray
+    wall: int
+    rows: object = None
+    touched: object = None
+    objects: object = None
+    swallowed: object = None
+    mesh: object = None
+    sky: float = 0.
+    beyond: float = 0.
+
+    @property
+    def outline(self):
+        from .emit import RIM_UVS
+        return self.lo + RIM_UVS * (self.hi - self.lo)
+
+    @property
+    def corners(self):
+        plane = self.plane
+        return self.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
+
+
+def rectangles(src, plane, holes, wall=0, indices=None):
+    """Grow each side only over wall or opening, then merge to a fixed point."""
+    loops = wall_rims(src, plane)
+    outlines = []
+    for index, hole in zip(range(len(holes)) if indices is None else indices, holes, strict=True):
+        rim = hole_rim(hole, loops)
+        outline = box(*hole.box) if rim is None else Polygon(rim).buffer(0)
+        outlines.append((index, outline))
+    if not outlines:
         return []
-    labels, _ = part_labels(src.p, src.tri_v[rows], np.zeros(len(rows), dtype=int))
-    within = within[rows].all(axis=1)
-    return [rows[group] for group in grouped_indices(labels).values() if within[group].all()]
+    faces = plane.uv(src.p[src.tri_v[plane.tris]])
+    covered = union_all([Polygon(face) for face in faces] + [shape for _, shape in outlines])
+    result = []
+    for index, shape in outlines:
+        bounds = np.array(shape.bounds)
+        growth = np.zeros_like(bounds)
+        for side in range(len(bounds)):
+            sign = -1 if side < len(bounds) // 2 else 1
+            for step_index in range(1, int(np.ceil(MARGIN / STRIP)) + 1):
+                target = min(MARGIN, step_index * STRIP)
+                step = target - growth[side]
+                strip = bounds.copy()
+                strip[(side + 2) % len(strip)] = bounds[side]
+                strip[side] += sign * step * plane.unit
+                region = box(*strip)
+                if region.area * COVERAGE > covered.intersection(region).area:
+                    break
+                growth[side] = target
+                bounds[side] = strip[side]
+        lo, hi = bounds.reshape(2, -1)
+        members = [index]
+        while True:
+            other = next((r for r in result if (r.lo < hi).all() and (lo < r.hi).all()), None)
+            if other is None:
+                break
+            result.remove(other)
+            members += other.members
+            growth = np.where(np.r_[other.lo < lo, other.hi > hi], other.margin, growth)
+            lo, hi = np.minimum(lo, other.lo), np.maximum(hi, other.hi)
+        result.append(Rectangle(plane, sorted(members), lo, hi, growth, wall))
+    return result
 
 
-def owned_parts(parts, pockets, plane, points, units):
-    """Offer whole pieces to just one opening, excluding reserved units."""
-    rims = STRtree([Polygon(p.outline) for p in pockets])
-    reserved = np.zeros(len(points), dtype=bool)
-    for unit in units:
-        reserved[unit] = True
-    owned = [[] for _ in pockets]
-    for part in parts:
-        if reserved[part].any():
-            continue
-        footprint = convex_hull(multipoints(plane.uv(points[part])))
-        hits = np.unique(rims.query(footprint, predicate="intersects")[1])
-        if len(hits) == 1:
-            owned[hits[0]].append(part)
-    return dict(enumerate(owned))
-
-
-# Coordinates in the source triangle, along its two edges from the first corner.
 BASIS = np.array([[0., 0.], [1., 0.], [0., 1.]])
 FACE = Polygon(BASIS)
 
 
-def face_coordinates(face, polygon):
-    """Express a projected polygon in the source triangle's barycentric chart."""
-    from shapely.affinity import affine_transform
-
-    inverse = np.linalg.inv((face[1:] - face[0]).T)
-    return affine_transform(polygon, [*inverse.flat, *(-inverse @ face[0])])
-
-
 def slab_section(face, depth, aperture, far):
     """Pull the aperture prism back to the triangle, including faces edge-on to the wall."""
-    from shapely import LineString, MultiPoint, get_parts, union_all
 
     def half_space(values):
         inside = values >= 0
@@ -75,179 +113,75 @@ def slab_section(face, depth, aperture, far):
     slab = half_space(depth).intersection(half_space(far - depth))
     if not slab.area:
         return Polygon()
-    edges = (face[1:] - face[0]).T
-    if np.linalg.matrix_rank(edges) == len(edges):
-        return slab.intersection(face_coordinates(face, aperture))
-
-    axis = np.ptp(face, axis=0).argmax()
-    values = face[:, axis]
-    line = LineString(face[[values.argmin(), values.argmax()]])
-    strips = []
-    for part in get_parts(line.intersection(aperture).difference(aperture.boundary)):
-        if part.length:
-            lo, hi = part.bounds[axis::len(edges)]
-            strips.append(half_space(values - lo).intersection(half_space(hi - values)))
-    return slab.intersection(union_all(strips))
+    lo, hi = np.array(aperture.bounds).reshape(2, -1)
+    for values in (face - lo, hi - face):
+        for distances in values.T:
+            if distances.max() <= 0:
+                return Polygon()
+            slab = slab.intersection(half_space(distances))
+    return slab
 
 
-def pocket_faces(pocket, search, protected=None):
-    """Bound the retained ring and the volume cut by the actual quad and wall depth."""
-    from shapely import intersects
-
-    plane = pocket.hole.plane
-    quad, = pocket.loops
-    near = min(-pocket.reach, pocket.near)
-    far = max(0., pocket.card_depth + pocket.clearance)
-    centre = quad.mean(axis=0)
-    middle = (near + far) / 2
-    point = centre @ np.array([plane.u, plane.v]) + (plane.d0 - middle) * plane.n
-    radius = np.hypot(np.linalg.norm(quad - centre, axis=1).max(), far - middle)
-    rows = triangles_within(search, point, radius + WELD_TOLERANCE)
-    if protected is not None:
-        rows = rows[~protected[rows]]
-    corners = search.corners[rows]
-    depth = plane.depth(corners)
-    uv = plane.uv(corners)
-    local = (uv - centre) @ pocket.axes.T
-    extent = np.ptp(quad @ pocket.axes.T, axis=0) / 2 + WELD_TOLERANCE
-    near_quad = ((local.max(axis=1) >= -extent) & (local.min(axis=1) <= extent)).all(axis=1)
-    near_quad &= (depth.max(axis=1) >= near) & (depth.min(axis=1) <= far)
-    indices = np.flatnonzero(near_quad)
-    footprints = convex_hull(multipoints(uv[indices]))
-    keep = intersects(Polygon(quad), footprints)
-    indices = indices[keep]
-    return rows[indices], uv[indices], depth[indices], footprints[keep]
+def crosses(card, faces):
+    """Intersect the triangle with the plane, then test that section against the open rectangle."""
+    uv, depth = card.plane.uv(faces), card.plane.depth(faces)
+    depth[np.abs(depth) < BARYCENTRIC_GRID * card.plane.unit] = 0.
+    lo, hi = card.lo + WELD_TOLERANCE, card.hi - WELD_TOLERANCE
+    possible = ((depth.min(axis=1) <= 0.) & (depth.max(axis=1) >= 0.)
+                & (uv.max(axis=1) > lo).all(axis=1) & (uv.min(axis=1) < hi).all(axis=1))
+    region = box(*lo, *hi)
+    for i in np.flatnonzero(possible):
+        z, points = depth[i], uv[i]
+        a = np.flatnonzero(z * np.roll(z, -1) < 0)
+        b = (a + 1) % len(z)
+        hits = points[a] + (z[a] / (z[a] - z[b]))[:, None] * (points[b] - points[a])
+        section = MultiPoint(np.vstack((points[z == 0], hits))).convex_hull
+        possible[i] = region.intersects(section)
+    return possible
 
 
-def volume_cuts(pocket, nearby, wall):
-    """Clip the footprint through the card clearance, keeping the lip over the intact wall."""
-    from shapely import area, covered_by, covers, relate_pattern
-
-    rows, uv, depths, footprints = nearby
-    aperture = Polygon(pocket.outline)
-    far = pocket.card_depth + pocket.clearance
-    low, high = depths.min(axis=1), depths.max(axis=1)
-    wall_faces = np.isin(rows, wall)
-    eligible = (high >= pocket.near) & (low <= far) & ~wall_faces
-    inside = relate_pattern(footprints, aperture, "T********")
-    edge = (area(footprints) == 0) & covered_by(footprints, aperture.boundary.buffer(WELD_TOLERANCE))
-    inside &= ~edge
-    full = (high <= far) & (low >= pocket.near) & covers(aperture, footprints)
-    for i in np.flatnonzero(eligible & inside):
-        section = FACE if full[i] else slab_section(uv[i], depths[i] - pocket.near, aperture, far - pocket.near)
-        if section.area:
-            yield rows[i], section
-
-
-def border_corners(pocket, points, triangles):
-    """Endpoints and turns of open runs on the capture volume, including freed neighbours."""
-    from shapely import dwithin, points as xy
-    from r3d.geometry import open_edges
-
-    plane = pocket.hole.plane
-    used, local = np.unique(triangles, return_inverse=True)
-    first, welded = weld_map(points[used])
-    edges, _ = open_edges(welded[local.reshape(triangles.shape)])
-    vertices = points[used[first]]
-    uv = plane.uv(vertices)
-    shape = Polygon(pocket.loops[0])
-    inside = dwithin(shape, xy(uv), WELD_TOLERANCE)
-    edges = edges[inside[edges].any(axis=1)]
-    both = np.vstack((edges, edges[:, ::-1]))
-    delta = vertices[both[:, 1]] - vertices[both[:, 0]]
-    lengths = np.linalg.norm(delta, axis=1)
-    directions = np.zeros_like(vertices)
-    np.add.at(directions, both[:, 0], delta / lengths[:, None])
-    degree = np.bincount(both[:, 0], minlength=len(vertices))
-    turns = np.linalg.norm(directions, axis=1) > np.finfo(float).eps ** .5
-    return vertices[inside & (degree > 0) & ((degree != 2) | turns)]
-
-
-def cut_wall(src, cards, replaced, *, protected=None):
-    """Cut the wall and intersecting surfaces once per face, retaining winding and UVs."""
-    from shapely import constrained_delaunay_triangles, dwithin, points as xy, union_all
-    from r3d.mesh_source import with_triangles
-
+def cut_wall(src, cards):
+    """Subtract all prisms from each source face once, including edge-on faces."""
+    labels, _ = part_labels(src.p, src.tri_v, src.tri_o)
+    search = triangle_search(src.p[src.tri_v])
+    parts = grouped_indices(labels)
     cuts = {}
-    supports = []
-    borders = []
-    search = triangle_search(src.p[src.tri_v]) if len(src.tri_v) else None
-    remap = np.cumsum(~replaced) - 1
-    for pocket, rim in cards:
-        plane = pocket.hole.plane
-        polygon = Polygon(pocket.aperture)
-        wall = remap[plane.tris[~replaced[plane.tris]]]
-        adjacent = np.empty(0, dtype=int)
-        if search is not None and (pocket.card_depth > pocket.near or np.any(pocket.lip)):
-            nearby = pocket_faces(pocket, search, protected)
-            # A second skin can supply corners missing from the detected plane.
-            rows, _, depths, _ = nearby
-            skin = (np.abs(depths) <= WALL_LAYER * plane.unit).all(axis=1)
-            adjacent = rows[skin]
-            # Coplanar skins share the wall's coordinates so both cuts land on the same line.
-            coplanar = (depths == 0).all(axis=1)
-            borders.append((pocket, rim, rows))
-            wall = np.union1d(wall, rows[coplanar])
-            for row, section in volume_cuts(pocket, nearby, wall):
-                cuts.setdefault(row, []).append((BASIS, section, rim))
-        uv = plane.uv(src.p[src.tri_v[wall]])
-        lo, hi = pocket.box.reshape(2, 2)
-        near = ((uv.max(axis=1) >= lo) & (uv.min(axis=1) <= hi)).all(axis=1)
-        supports.append(np.union1d(wall[near], adjacent))
-        vertices = np.unique(src.tri_v[supports[-1]])
-        border = dwithin(polygon.boundary, xy(plane.uv(src.p[vertices])), WELD_TOLERANCE)
-        rim["points"].extend(src.p[vertices[border]].tolist())
-        for row, face in zip(wall[near], uv[near], strict=True):
-            # Boundary-only contact can carry a rim corner in the middle of a long wall edge.
-            overlap = Polygon(face).intersection(polygon)
-            if overlap.area or overlap.length:
-                cuts.setdefault(row, []).append((face, polygon, rim))
-    rows, weights = [], []
+    for card in cards:
+        plane = card.plane
+        near, far = -FRONT * plane.unit, BEHIND * plane.unit
+        radius = np.linalg.norm(np.r_[(card.hi - card.lo) / 2, max(-near, far)])
+        candidates = triangles_within(search, card.corners.mean(axis=0), radius)
+        points = search.corners[candidates]
+        faces, z = plane.uv(points), plane.depth(points)
+        nearby = ((faces.min(axis=1) < card.hi).all(axis=1) & (faces.max(axis=1) > card.lo).all(axis=1)
+                  & (z.min(axis=1) <= far) & (z.max(axis=1) >= near))
+        region = box(*card.lo, *card.hi)
+        card.rows = candidates[nearby]
+        wall = set(labels[plane.tris])
+        allowed = {part for part in np.unique(labels[card.rows])
+                   if part in wall or plane.depth(search.corners[parts[part]]).min() >= -FLATTEN * plane.unit}
+        removed = []
+        for local in np.flatnonzero(nearby):
+            row = candidates[local]
+            if labels[row] not in allowed:
+                continue
+            section = slab_section(faces[local], z[local] - near, region, far - near)
+            if section.area:
+                cuts.setdefault(row, []).append(section)
+                removed.append(row)
+        card.touched = np.asarray(removed, dtype=int)
+        card.objects = np.unique(src.tri_o[card.touched])
+    weights, rows = [], []
     for row, sections in cuts.items():
-        face = sections[0][0]
-        if all(np.array_equal(uv, face) for uv, _, _ in sections):
-            polygons = [(polygon, rim) for _, polygon, rim in sections]
-        else:
-            # One source face can meet openings on different planes.
-            face = BASIS
-            polygons = [(face_coordinates(uv, polygon), rim) for uv, polygon, rim in sections]
-        triangle = Polygon(face)
-        outside = triangle.difference(union_all([polygon for polygon, _ in polygons]))
+        outside = FACE.difference(union_all(sections), grid_size=BARYCENTRIC_GRID)
         for piece in constrained_delaunay_triangles(outside).geoms:
-            points = np.array(piece.exterior.coords)[:-1]
-            if piece.exterior.is_ccw != triangle.exterior.is_ccw:
-                points = points[::-1]
-            pairs = np.linalg.solve((face[1:] - face[0]).T, (points - face[0]).T).T
-            basis = np.column_stack((1 - pairs.sum(axis=1), pairs))
-            for polygon, rim in polygons:
-                on_edge = dwithin(polygon.boundary, xy(points), WELD_TOLERANCE)
-                rim["points"].extend((basis[on_edge] @ src.p[src.tri_v[row]]).tolist())
-            weights.append(basis)
+            if piece.area <= np.finfo(float).eps:
+                continue
+            pairs = np.asarray(piece.exterior.coords)[:-1]
+            if not piece.exterior.is_ccw:
+                pairs = pairs[::-1]
+            weights.append(np.column_stack((1 - pairs.sum(axis=1), pairs)))
             rows.append(row)
-    for pocket, rim in cards:
-        # The aperture owns its corners even where no wall survives. Keep off-plane supports locked too.
-        plane = pocket.hole.plane
-        outline = Polygon(pocket.aperture).simplify(WELD_TOLERANCE)
-        corners = np.asarray(outline.exterior.coords)[:-1]
-        border = corners @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
-        if rim["points"]:
-            supports_at_rim = np.asarray(rim["points"])
-            match = dwithin(multipoints(corners), xy(plane.uv(supports_at_rim)), WELD_TOLERANCE)
-            border = np.vstack((supports_at_rim[match], border))
-        first, _ = weld_map(border)
-        rim["points"] = border[first].tolist()
-    # Coincident wedges make a border ambiguous to the permissive simplifier.
-    used = np.unique(src.tri_v[np.concatenate(supports)]) if supports else []
-    key = src.p[used]
-    if src.colors is not None:
-        key = np.column_stack((key, src.colors[used]))
-    first, inverse = weld_map(key, tolerance=None)
-    if len(first) < len(used):
-        remap = np.arange(len(src.p))
-        remap[used] = used[first[inverse]]
-        src = with_triangles(src, remap[src.tri_v], src.tri_t, src.tri_m)
-    if not cuts and not borders:
-        return src, np.empty(0, dtype=int)
     removed = np.array(list(cuts), dtype=int)
     keep = np.setdiff1d(np.arange(len(src.tri_v)), removed)
     owners = np.concatenate((keep, np.asarray(rows, dtype=int)))
@@ -267,28 +201,6 @@ def cut_wall(src, cards, replaced, *, protected=None):
     ids[fresh] = len(src.p) + np.arange(len(new))
     points = np.vstack((src.p, added[new]))
     faces = np.vstack((src.tri_v[keep], ids[inverse[len(used):]].reshape(-1, 3)))
-    for pocket, rim, nearby in borders:
-        local = faces[np.isin(owners, nearby)]
-        if len(local):
-            rim["points"].extend(border_corners(pocket, points, local).tolist())
-            step = pocket.clearance / CLEARANCE_STEPS
-            if step and pocket.card_depth > step:
-                # A cut rounded outwards exposes the lip through an intact source wall.
-                plane = pocket.hole.plane
-                ids = np.unique(local)
-                corners = pocket.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
-                values = np.vstack((points[ids], rim["points"], corners))
-                axes = pocket.axes @ np.array([plane.u, plane.v])
-                bounds = pocket.outline[[0, 2]] @ pocket.axes.T
-                for axis, (lo, hi) in zip(axes, bounds.T, strict=True):
-                    uv = values @ axis
-                    rounded = np.rint(values / step) * step @ axis
-                    for edge, sign in ((lo, 1), (hi, -1)):
-                        outside = (rounded - edge) * sign < -np.spacing(abs(edge))
-                        values[outside & (np.abs(uv - edge) < WELD_TOLERANCE)] += sign * axis * step
-                points[ids] = values[:len(ids)]
-                rim["points"] = values[len(ids):-len(corners)].tolist()
-                rim["polygons"] = [plane.uv(np.rint(values[-len(corners):] / step) * step).tolist()]
     colours = src.colors
     if colours is not None:
         colours = np.vstack((colours, interpolate(colours, src.tri_v)[new]))
@@ -299,4 +211,42 @@ def cut_wall(src, cards, replaced, *, protected=None):
         textures = np.vstack((src.tri_t[keep], len(uv) + np.arange(len(added)).reshape(-1, 3)))
         uv = np.vstack((uv, added))
     return with_triangles(src, faces, textures, src.tri_m[owners], p=points, uv=uv, colors=colours,
-                          tri_o=src.tri_o[owners]), removed
+                          tri_o=src.tri_o[owners])
+
+
+def collapse_edges(cards, surface, p, t, labels, cap, fixed, *, planar=False):
+    """Contract adjacent border points only along one side, preserving owners and orientation."""
+    from .emit import edge_runs
+
+    for card in cards:
+        for _, run in edge_runs(card, p, WELD_TOLERANCE):
+            active = list(run[np.isin(run, t)])
+            for vertex in active.copy():
+                if fixed[vertex] or np.min(np.linalg.norm(card.corners - p[vertex], axis=1)) <= WELD_TOLERANCE:
+                    continue
+                at = active.index(vertex)
+                incident = (t == vertex).any(axis=1)
+                neighbours = active[max(0, at - 1):at] + active[at + 1:at + 2]
+                if planar:
+                    ring, counts = np.unique(t[incident], return_counts=True)
+                    ends = ring[(ring != vertex) & (counts == 1)]
+                    if len(ends) != 2 or set(ends) != set(neighbours):
+                        continue
+                    if np.any(np.abs(card.plane.depth(p[ring])) > BARYCENTRIC_GRID):
+                        continue
+                for other in neighbours:
+                    removed = incident & (t == other).any(axis=1)
+                    if not removed.any() or not np.isin(labels[removed], labels[~removed]).all():
+                        continue
+                    changed = t[incident & ~removed]
+                    trial = np.where(changed == vertex, other, changed)
+                    before, after = p[changed], p[trial]
+                    normals = [np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0]) for f in (before, after)]
+                    if (np.einsum("ij,ij->i", *normals) <= 0).any() or any(crosses(c, after).any() for c in cards):
+                        continue
+                    candidate = np.where(t[~removed] == vertex, other, t[~removed])
+                    if surface.error(p, candidate) <= cap:
+                        t, labels = candidate, labels[~removed]
+                        active.remove(vertex)
+                        break
+    return t, labels

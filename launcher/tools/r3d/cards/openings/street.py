@@ -3,7 +3,7 @@
 import numpy as np
 
 from r3d.cards.openings.holes import DEPTH, Hole
-from r3d.ray_query import RayQuery, chunks
+from r3d.ray_query import RayQuery
 from r3d.views import probes
 
 # Independent probe jitters and spacing relative to the reference probe spacing.
@@ -12,11 +12,6 @@ PROBE_SPACING_SHARE = 0.5
 # Sky rays include straight up and these four tilted azimuths.
 SKY_TILT = np.radians(30)
 SKY_AZIMUTHS = np.radians([0, 90, 180, 270])
-# Avoid a hit on the glazing or rim at the opening end of the sightline.
-RAY_INSET = 0.005
-# Interior test points along each axis of the rim box.
-SIGHT_GRID = 5
-SIGHT_EYES_PER_BATCH = 128
 
 
 def street_eyes(query: RayQuery, normals: np.ndarray, holes: list[Hole], region, near_z, *, local_eyes=None) -> np.ndarray:
@@ -45,30 +40,3 @@ def street_eyes(query: RayQuery, normals: np.ndarray, holes: list[Hole], region,
     directions = np.vstack([[0., 1., 0.], up])
     blocked = query.blocked(np.repeat(eyes, len(directions), axis=0), np.tile(directions, (len(eyes), 1)))
     return eyes[~blocked.reshape(len(eyes), len(directions)).all(axis=1)]
-
-
-
-def nearest_opening_eye(pocket, eyes, query):
-    """The nearest eye in front of the wall with a clear ray into the rim."""
-    from r3d.cards.openings.capture import texel_grid
-
-    plane = pocket.hole.plane
-    front = eyes[plane.depth(eyes) < 0]
-    if not len(front):
-        return None
-    corners = pocket.outline
-    targets = corners[0] + texel_grid(SIGHT_GRID, SIGHT_GRID) @ (corners[[1, -1]] - corners[0])
-    offset = (plane.d0 - pocket.card_depth) * plane.n
-    targets = targets @ np.array([plane.u, plane.v]) + offset
-    order = np.argsort(np.linalg.norm(front - pocket.centre, axis=1), kind="stable")
-    for first, count in chunks(len(order), SIGHT_EYES_PER_BATCH):
-        eyes = front[order[first:first + count]]
-        directions = targets[None] - eyes[:, None]
-        reach = np.linalg.norm(directions, axis=-1)
-        directions /= reach[..., None]
-        blocked = query.blocked(np.repeat(eyes, len(targets), axis=0), directions.reshape(-1, 3),
-                                np.maximum(0, reach.ravel() - RAY_INSET * plane.unit))
-        visible = np.flatnonzero(~blocked.reshape(reach.shape).all(axis=1))
-        if len(visible):
-            return eyes[visible[0]]
-    return None

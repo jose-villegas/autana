@@ -1,6 +1,6 @@
 """Collapse lit geometry under shared shape error, preserving contacts and placed copies."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 import math
@@ -109,6 +109,9 @@ class Allocation:
     fixed: tuple = (0, 0)
     # Adjustment to both fixed totals once the trial has its final boundary.
     boundary_cost: object = None
+    cards: tuple = ()
+    output_owners: object = None
+    comparison: bool = False
     # Seam splits a fit adds per rest triangle (allocate.SPLIT_RATE for a fitted start), reserved in both totals.
     split_rate: float = 0.0
     double_sided: tuple = ()
@@ -136,7 +139,7 @@ def object_groups(pos, tris, tri_o, *, welded=None):
 
 
 def simplify(pos, rgb, tris, labels, triangles, *, colour_deviation, seal_seams=False,
-             position_scale=POSITION_SCALE, allocation, locked_ticks=None, defer=False, piece_cache=None):
+             position_scale=POSITION_SCALE, allocation, locked_ticks=None, defer=False):
     """Collapse the rest together, and carve repeated shapes through their own stand-ins.
     With defer, return the first allocation and an iterator yielding the finished mesh on demand.
     """
@@ -170,7 +173,7 @@ def simplify(pos, rgb, tris, labels, triangles, *, colour_deviation, seal_seams=
 
         probes = LeakProbes(pos, tris, *allocation.camera)
     passes = _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, colour_deviation,
-                              options, position_scale, locks, held, probes, caller_locks, piece_cache)
+                              options, position_scale, locks, held, probes, caller_locks)
     budget = next(passes)
     return (budget, passes) if defer else next(passes)
 
@@ -191,6 +194,7 @@ class _Collapse:
     options: int
     target: int | None
     owners: np.ndarray | None
+    cards: tuple = ()
 
     @cached_property
     def surface(self):
@@ -254,7 +258,7 @@ class _Collapse:
         face_labels, lookup = self.face_labels
         locks = merge_vertex_locks(points, held, self.surface.flap_locks)
 
-        def collapse(asked):
+        def attempt(asked):
             p, c, t, kept = simplify_with_update(points, self.colours, triangles, target, self.weight, options,
                                                  vertex_lock=locks, target_error=asked)
             # PRUNE may discard entire components containing locked vertices.
@@ -273,6 +277,24 @@ class _Collapse:
             else:
                 owners, labels = lookup[labels].T
             return self.keep_objects((p, t, (c, labels)), owners, held, on_floor)
+
+        def collapse(asked):
+            result = attempt(asked)
+            if not self.cards:
+                return result
+            from .cards.openings.ornaments import crosses
+
+            p, t, _ = result
+            for card in self.cards:
+                faces = p[t]
+                crossing = faces[crosses(card, faces)]
+                if len(crossing):
+                    # A deep part can already pass through the plane in the source.
+                    source = points[triangles]
+                    allowed = {face.tobytes() for face in source[crosses(card, source)]}
+                    if any(face.tobytes() not in allowed for face in crossing):
+                        return whole
+            return result
 
         if error >= UNLIMITED_ERROR or on_floor is not None:
             return collapse(error)
@@ -627,7 +649,7 @@ def _lock_contacts(locks, edges, policies):
 
 
 def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks, held, budget, deviation, options,
-               names, *, owner_material, owner_groups, pieces, prepared):
+               names, *, owner_material, owner_groups, pieces, prepared, fixed_locks):
     """Emit the pooled rest, moving groups that need their own error-controlled pass out of it."""
     caps = {group: allocate.piece_error(piece, budget.error, budget.floor_share) if budget.error else 0.0
             for group, piece in pieces.items()}
@@ -655,6 +677,13 @@ def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks,
                                    target_error=target_error, on_floor=floor_labels.add if accepts is not None else None,
                                    prepared=collapse, pins=pins)
             elapsed = perf_counter() - started
+            if collapse[1].cards:
+                from .cards.openings.ornaments import collapse_edges
+
+                fixed = np.isin(collapse[0], pins) | fixed_locks[collapse[0]]
+                blocked = {tuple(point) for point in collapse[1].points[fixed]}
+                fixed = np.array([tuple(point) in blocked for point in p], dtype=bool)
+                t, m = collapse_edges(collapse[1].cards, collapse[1].surface, p, t, m, error, fixed)
             ids = np.unique(owner_material[material, 1])
             log(f"simplify timing: materials={ids.tolist()} {elapsed:.3f}s")
             owners, materials = owner_material[m].T
@@ -717,28 +746,17 @@ def _shared_seams(welded, tris, owners):
     return first[welded] < last[welded]
 
 
-def _reuse_piece(cache, piece, *inputs):
-    """Reuse measured curves only for identical geometry, collapse inputs and locks within this import."""
-    if cache is None:
-        return piece
-    key = piece.name, piece.copies, piece.fixed, piece.constant, bool(piece.measure)
-    arrays = piece.positions, piece.triangles, piece.vertex_lock, *inputs
-    for previous, saved in cache.get(key, ()):
-        if all(np.array_equal(a, b) for a, b in zip(arrays, saved, strict=True)):
-            return previous
-    cache.setdefault(key, []).append((piece, arrays))
-    return piece
-
-
-def rest_piece(group, pos, rgb, tris, labels, owners, locks, deviation=0., options=REST_OPTIONS | PERMISSIVE, fixed=0):
-    """Prepare a rest group's floor with the same collapse and retained objects for pricing and allocation."""
+def rest_piece(group, pos, rgb, tris, labels, owners, locks, deviation=0., options=REST_OPTIONS | PERMISSIVE, fixed=0, cards=()):
+    """Prepare a rest group's floor with the same collapse and retained objects for measurement and emission."""
     used, collapse = _prepare_pass(pos, rgb, tris, labels, deviation, options, None, owners)
+    if cards:
+        collapse = replace(collapse, cards=cards)
     measure = partial(collapse.run, held=locks[used])
     return allocate.Piece(str(group), collapse.points, collapse.triangles, 1, measure, fixed), used, collapse
 
 
 def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, deviation, options, position_scale,
-                     held_locks, held, probes, rim, piece_cache):
+                     held_locks, held, probes, rim):
     selected = (match_meshes(tri_o, labels, allocation.object_names, allocation.material_names, allocation.meshes)
                 if allocation.selection is None else {obj: rule for obj, rule in allocation.selection.items()
                                                        if np.any(tri_o == obj)})
@@ -758,9 +776,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         mask = None if rim is None else np.logical_or.reduce([rim[indices] for _, indices in placements])
         piece = allocate.Piece(shape.instances[0].object_name, shape.positions, shape.triangles,
                                len(shape.instances), vertex_lock=mask if np.any(mask) else None)
-        if piece.vertex_lock is not None:
-            piece = replace(piece, without_rim=replace(piece, vertex_lock=None))
-        prototypes.append((shape, _reuse_piece(piece_cache, piece), placements))
+        prototypes.append((shape, piece, placements))
     waiting = [sel for index, sel in enumerate(parts) if index not in single.values()]
     rest = np.logical_or.reduce(waiting) if waiting else np.zeros(len(tris), dtype=bool)
 
@@ -797,19 +813,16 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     owner_material, face_labels = np.unique(np.column_stack([tri_o, labels]), axis=0, return_inverse=True)
     face_labels = face_labels.reshape(-1)
     prepared, rest_pieces = {}, {}
+    by_group = defaultdict(list)
+    for card in allocation.cards:
+        for group in np.unique(owner_groups[np.intersect1d(card.objects, tri_o[rest])]):
+            by_group[group].append(card)
     for group, rows in rest_rows.items():
+        cards = tuple(by_group[group])
         piece, used, collapse = rest_piece(group, pos, rgb, tris[rows], face_labels[rows], tri_o[rows],
-                                          rest_locks, deviation, rest_options, int(held[rows].sum()))
+                                          rest_locks, deviation, rest_options, int(held[rows].sum()), cards)
         prepared[group] = used, collapse
-        pinned = rest_locks[used]
-        released = None
-        if rim is not None and rim[used].any():
-            released = other_locks[used]
-            free = replace(piece, measure=partial(collapse.run, held=released))
-            piece = replace(piece, without_rim=free)
-        # Global face codes can shift when a different group disappears.
-        rest_pieces[group] = _reuse_piece(piece_cache, piece, collapse.colours, labels[rows], collapse.owners,
-                                          pinned, released)
+        rest_pieces[group] = piece
     stand_ins = allocation.stand_ins or {}
     stand_in_pieces = {obj: allocate.Piece(str(obj), mesh[0], mesh[2], 1, constant=True)
                        for obj, mesh in stand_ins.items()}
@@ -827,12 +840,17 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
             yield budget
         capped = {group: allocate.cap(piece, budget.floor_share) for group, piece in rest_pieces.items()
                   if budget.error and allocate.cap(piece, budget.floor_share) <= budget.error}
+        for group, (_, collapse) in prepared.items():
+            # If pooling overspent both trials, emit the measured pieces at their own caps.
+            if collapse.cards or (allocation.comparison and trial == ALLOCATION_TRIALS - 1 and rest_excess):
+                capped[group] = allocate.piece_error(rest_pieces[group], budget.error, budget.floor_share)
         carved_passes = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks,
                                        options, allocation.shapes is not None, prototypes, single, budget,
                                        allocation.double_sided)
         rest_passes = _rest_pass(
             pos, rgb, tris, face_labels, tri_o, rest_rows, capped, rest_locks, held, budget, deviation, rest_options,
-            rest_names, owner_material=owner_material, owner_groups=owner_groups, pieces=rest_pieces, prepared=prepared)
+            rest_names, owner_material=owner_material, owner_groups=owner_groups, pieces=rest_pieces,
+            prepared=prepared, fixed_locks=other_locks)
         if probes is not None:
             _seal_passes(probes, carved_passes + rest_passes)
         shapes, shared = [p.result for p in carved_passes], [p.row for p in carved_passes]
@@ -873,6 +891,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
             # Shared copies shade in prototype material order, which their triangle list shares.
             shape['copies'] = [(instance, shade(*lit, groups=shape['materials'])[0]) for instance, lit in shape['copies']]
     emitted = []
+    rest_owners = np.concatenate([p.result[1] for p in rest_passes]) if rest_passes else np.empty(0, int)
     if rest_mesh is not None:
         p, c, t, m = rest_mesh
         if len(rest_passes) > 1:
@@ -881,6 +900,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         if len(t) and shade is not None and np.any(np.isin(tri_o[rest], list(selected))):
             source_count = len(t)
             (p, c, t, m), source_rows = shade(p, c, t, m)
+            rest_owners = rest_owners[source_rows]
             removed = source_count - len(t)
             if borders is not None:
                 rows = np.full(source_count, -1, dtype=int)
@@ -897,6 +917,11 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
             stored -= removed
             reserve = allocate.split_reserve(rest_count - removed, allocation.split_rate)
         emitted.append((p, c, t, m))
+    owners = [rest_owners, *(np.full(len(mesh[2]), obj) for obj, mesh in stand_ins.items())]
+    if allocation.shapes is None:
+        owners[:0] = [np.full(len(lit[2]), int(instance.object_name))
+                      for shape in shapes for instance, lit in shape["copies"]]
+    allocation.output_owners = np.concatenate(owners)
     emitted.extend(stand_ins.values())
     if allocation.shapes is None:
         placed = [lit for shape in shapes for _, lit in shape['copies']]
@@ -933,6 +958,9 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         allocation.skirts = borders
     else:
         positions, colours, triangles, materials = skirts.append_skirts(positions, colours, triangles, materials, borders)
+    if len(triangles) > len(allocation.output_owners):
+        allocation.output_owners = np.pad(allocation.output_owners, (0, len(triangles) - len(allocation.output_owners)),
+                                          constant_values=-1)
     yield positions, colours, triangles, materials
 
 
