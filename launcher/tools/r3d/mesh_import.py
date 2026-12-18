@@ -396,12 +396,12 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
         owners = np.concatenate(all_obj) if all_obj else np.empty(0, dtype=int)
         holds = np.concatenate(all_held) if all_held else np.empty(0, dtype=int)
         represented = set(part_rows(owners, tri_mat))
-        bar_count, bar_objects = 0, frozenset()
+        bar_count = 0
         if rest.bars:
             if not hasattr(rest, 'lit_bars'):
                 rest.lit_bars = shade_bars(src, rest.bars, job, scene, occluder, bounce)
             bars, bar_owners = rest.lit_bars
-            bar_count, bar_objects = len(bar_owners), frozenset(bar_owners.tolist())
+            bar_count = len(bar_owners)
             represented.update(part_rows(bar_owners, bars[3]))
             mesh_report['bar_triangles'] = bar_count
             log(f"held bars: {len(rest.bars)} rectangles, {bar_count} triangles")
@@ -444,7 +444,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                                                                    preserve_corners=True, **kw))
                              if job.bake and carve else None,
                 report=mesh_report, shapes=shapes, held=holds != FREE,
-                bar_count=bar_count, bar_objects=bar_objects, stand_ins=stand_ins, defer_skirts=not measure and bool(getattr(renderer, "face_samples", None)),
+                bar_count=bar_count, stand_ins=stand_ins, defer_skirts=not measure and bool(getattr(renderer, "face_samples", None)),
                 camera=seal_camera(scene) if steps.seal_seams else None)
             track = not measure and getattr(renderer, "fit", None) is not None
             pinned = holds == PINNED
