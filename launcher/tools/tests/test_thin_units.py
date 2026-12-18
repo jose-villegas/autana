@@ -255,9 +255,9 @@ class ThinUnitTests(unittest.TestCase):
         doubled = start._replace(tris=np.tile(start.tris, (2, 1)), double=np.tile(start.double, 2))
         with self.assertRaisesRegex(ValueError, "duplicate"):
             held_parts.check(start, doubled)
-        for changed in (start._replace(points=start.points * 1.2), start._replace(rgb=start.rgb + .2)):
-            with self.assertRaisesRegex(ValueError, "held"):
-                held_parts.check(start, changed)
+        with self.assertRaisesRegex(ValueError, "held"):
+            held_parts.check(start, start._replace(points=start.points * 1.2))
+        held_parts.check(start, start._replace(rgb=start.rgb + .2))
         self.assertEqual(geometry.mesh_report['scene_total'], len(geometry.tris))
         self.assertGreaterEqual(geometry.mesh_report['object_triangles'][0]['triangles'], expected)
 

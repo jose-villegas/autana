@@ -1019,8 +1019,6 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         parts = torch.as_tensor(faces, device=device)
         rows = np.flatnonzero(locked) if flat else np.unique(tris[locked])
         locked_rgb = torch.as_tensor(rows, device=device)
-        original = colours.detach()[locked_rgb]
-        spread = torch.as_tensor(np.resize(held_parts.TRAIN_SPREAD, rgb0.shape[1]), device=device) / STORED_CHANNEL_MAX
     step_scale = point_scale / point_scale.max()
     reach = MOVE_REACH * shortest_edge(start, edges) / step_scale
 
@@ -1185,8 +1183,6 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         with torch.no_grad():
             for param in colour_params:
                 param.clamp_(0.0, 1.0)
-            if held is not None:
-                colours[locked_rgb] = colours[locked_rgb].clamp(original - spread, original + spread)
             # A point moves step_scale * delta, so a cap of MOVE_REACH shortest edges bounds its row of delta.
             length = delta.norm(dim=1, keepdim=True)
             delta.mul_(torch.where(length > reach, reach / length.clamp_min(torch.finfo(length.dtype).tiny), 1.0))

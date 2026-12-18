@@ -199,7 +199,7 @@ The scene camera's path supplies only a held-out score when present.
 A probe fit keeps the triangles set by the import's [shared shape error](#shared-shape-error).
 Border positions within the seam tolerance stay at their start where the hold rule pins them.
 Held bars and members kept at their floor also stay at their start. Their colours train only on the pixels they own.
-A check on the stored bundle compares each held part's area and colour with its start.
+A check on the stored bundle compares each held part's area with its start.
 
 A hole pixel shows no fitted surface where the reference differs from the clear
 colour by more than `HOLE_DE`. The closure gate rejects held-out hole growth of

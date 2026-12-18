@@ -55,6 +55,12 @@ def cuda(array):
     return torch.as_tensor(array, dtype=torch.float32, device="cuda")
 
 
+# The held bar's colour may drift this far (0-255) toward the shadow drawn beside it.
+HELD_SHADOW_DRIFT = 9
+# A held face's start grey and the grey its own pixels show in the reference.
+HELD_START_GREY, HELD_SEEN_GREY = .1, .8
+
+
 def draw(renderer, points, colours, matrix):
     """What `renderer` draws of `points` in `colours` through `matrix`, as a NumPy image."""
     with torch.no_grad():
@@ -1289,7 +1295,8 @@ class AppearanceFitTests(unittest.TestCase):
 
         self.assertAlmostEqual(area.sum(), triangle_areas(points, tris[held]).sum())
         luma = np.average(colours[held].mean(axis=1), weights=area) * STORED_CHANNEL_MAX
-        self.assertLessEqual(abs(luma - rgb[held].mean() * STORED_CHANNEL_MAX), held_parts.COLOUR_SPREAD.max())
+        # The shadow beside the bar does not lift it: its colour trains only on the pixels it owns.
+        self.assertLessEqual(abs(luma - rgb[held].mean() * STORED_CHANNEL_MAX), HELD_SHADOW_DRIFT)
         held_parts.check(mesh, mesh._replace(points=fitted, rgb=colours))
         normals = np.broadcast_to(np.array([0., 0., 1.], dtype=np.float32), target.shape).copy()
         view = (matrix, target, normals, [0., 0., 3.])
@@ -1297,6 +1304,31 @@ class AppearanceFitTests(unittest.TestCase):
         points, _, _, _ = optimise(smooth, [view], size, steps=2, batch=1, lr_position=.005,
                                    lr_colour=.01, laplacian=.1, source=source, normal_weight=1., report=0)
         np.testing.assert_allclose(points[len(wall):], bar)
+
+    def test_held_face_trains_to_its_own_pixels(self):
+        from r3d.appearance_simplify import Renderer, optimise
+        from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES
+
+        xy = QUAD_CORNERS * 2. - 1.
+        wall = np.column_stack([xy, np.zeros(len(xy))])
+        bar = wall * [.3, .8, 1.] + [0., 0., .5]
+        points = np.vstack([wall, bar])
+        tris = np.vstack([QUAD_TRIANGLES, QUAD_TRIANGLES + len(wall)])
+        held = np.arange(len(tris)) >= len(QUAD_TRIANGLES)
+        start = np.broadcast_to(np.where(held[:, None], HELD_START_GREY, 1.), (len(tris), 3)).copy()
+        seen = np.broadcast_to(np.where(held[:, None], HELD_SEEN_GREY, 1.), (len(tris), 3)).copy()
+        size = (64, 48)
+        matrix = projection([0., 0., 3.], [0., 0., -1.], *size, .62, .5)
+        renderer = Renderer(tris, np.ones(len(tris)), np.arange(len(points)), size, "cuda", flat=True)
+        source = SimpleNamespace(p=points, tri_v=tris, tri_o=held.astype(int), tri_m=np.zeros(len(tris), int))
+        mesh = FitMesh(points, start, tris, np.ones(len(tris)), 100, np.arange(len(points)), flat=True,
+                       held=np.where(held[:, None], np.column_stack([source.tri_o, source.tri_m]), -1))
+        target = draw(renderer, points, seen, matrix)
+        fitted, colours, _, _ = optimise(mesh, [(matrix, target)], size, steps=100, batch=1,
+                                         lr_position=.005, lr_colour=.02, laplacian=.1, source=source, report=0)
+        # A held face that starts dark under a bright view of itself is brightened, and keeps its place.
+        np.testing.assert_allclose(fitted[len(wall):], bar)
+        self.assertGreater(colours[held].mean(), (HELD_START_GREY + HELD_SEEN_GREY) / 2)
 
     def test_image_error_falls(self):
         from r3d.appearance_simplify import Renderer, optimise

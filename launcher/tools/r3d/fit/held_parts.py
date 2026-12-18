@@ -6,13 +6,8 @@ import numpy as np
 
 from r3d import lcol_asset, mesh_bundle
 from r3d.geometry import grouped_indices, object_groups, triangle_areas
-from r3d.lit_mesh import RGB_CHANNELS, turned
+from r3d.lit_mesh import turned
 
-# The masked copies outside the fit had zero area and RGB spread across 82 prototypes.
-# Across all 256 greys panel_colour/rgb888 moves RGB by (7, 3, 7) at most. Training within that
-# error can cross one panel step. The largest adjacent decoded steps are (9, 5, 9).
-TRAIN_SPREAD = np.array([7, 3, 7])
-COLOUR_SPREAD = np.array([9, 5, 9])
 AREA_SPREAD = 0.
 # A face's hold: free, kept exact by the simplifier, and kept by the fit as well. Thinned leaves stop at EXACT.
 FREE, EXACT, PINNED = range(3)
@@ -96,7 +91,7 @@ def pixel_parts(mesh, source):
 
 
 def check(start, stored):
-    """Compare every connected held member against its lit start after encoding."""
+    """Compare every connected held member's area against its start after encoding. Its colour trains on its own pixels."""
     faces = np.flatnonzero(start.held[:, 0] >= 0)
     components = object_groups(start.points, start.tris[faces], faces, welded=start.vertex_point)
     _, codes = np.unique(np.column_stack([start.held[faces], components]), axis=0, return_inverse=True)
@@ -104,25 +99,12 @@ def check(start, stored):
                          start.held[:, 0] >= 0, start.scale)
     fitted = match(stored.points, stored.vertex_point[stored.tris], stored.scale, records_in)
 
-    def measures(mesh, rows):
-        tris = mesh.tris[rows]
-        area = triangle_areas(np.rint(mesh.points * mesh.scale), mesh.vertex_point[tris]) / mesh.scale ** 2
-        rgb = mesh.rgb[rows] if mesh.flat else mesh.rgb[tris].mean(axis=1)
-        rgb = rgb * lcol_asset.STORED_CHANNEL_MAX
-        if rgb.shape[1] > RGB_CHANNELS:
-            rgb[~mesh.double[rows].astype(bool), RGB_CHANNELS:] = 0
-        return area, rgb
+    def area(mesh, rows):
+        return triangle_areas(np.rint(mesh.points * mesh.scale), mesh.vertex_point[mesh.tris[rows]]) / mesh.scale ** 2
 
-    area, rgb = measures(start, faces)
-    after, colour = measures(stored, fitted)
+    before, after = area(start, faces), area(stored, fitted)
     for indices in grouped_indices(codes.ravel()).values():
-        before_area, after_area = area[indices].sum(), after[indices].sum()
-        if not before_area:
-            continue
-        before = np.average(rgb[indices], weights=area[indices], axis=0)
-        final = np.average(colour[indices], weights=after[indices], axis=0)
-        channels = len(before)
-        drift = abs(final[:channels] - before).reshape(-1, RGB_CHANNELS)
-        if abs(after_area - before_area) > AREA_SPREAD or np.any(np.round(drift) > COLOUR_SPREAD):
+        before_area, after_area = before[indices].sum(), after[indices].sum()
+        if before_area and abs(after_area - before_area) > AREA_SPREAD:
             owner = start.held[faces[indices[0]]]
-            raise ValueError(f"held part {owner} area {before_area:g} -> {after_area:g}, RGB {before} -> {final}")
+            raise ValueError(f"held part {owner} area {before_area:g} -> {after_area:g}")
