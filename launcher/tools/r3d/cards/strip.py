@@ -14,6 +14,7 @@ from r3d.light import AlphaTest, albedo_from_uv
 from r3d.mesh_source import with_triangles
 from r3d.objects.instances import place
 from r3d.ray_query import RayQuery
+from r3d.shade import albedo_at, shade_cards, shade_curve, shade_placed, vertex_spacing
 from r3d.texture.texture_asset import pack_ltex
 
 # Maximum panel shift to report as meeting the outline target. Segment count is priced independently.
@@ -133,7 +134,6 @@ def make_strip(src, group, keep_alpha, views, query, budget):
 
 def rail_curves(src, group, job, scene, query, bounce):
     from r3d.curves.curve_fit import simplify_knots
-    from r3d.mesh_import import shade_curve
 
     curves = []
     for copy in group.units.values():
@@ -157,7 +157,6 @@ def rail_curves(src, group, job, scene, query, bounce):
 
 def reduced_arm(src, rows, limit, job, scene, query, bounce):
     """The triangle-budget control. Only the per-member floor can win as rest geometry."""
-    from r3d.mesh_import import shade_placed
     from r3d.objects import stand_ins
 
     p, t = weld_keeping(*compact(src.p, src.tri_v[rows]))
@@ -166,7 +165,6 @@ def reduced_arm(src, rows, limit, job, scene, query, bounce):
         return None
     if job is None:
         from r3d.light import encode_srgb8
-        from r3d.mesh_import import albedo_at, vertex_spacing
 
         for material in np.unique(reduced.materials):
             ids = np.unique(reduced.tris[reduced.materials == material])
@@ -185,7 +183,6 @@ def price_strips(src, group, shape, report, rows, geometry, settings, job, scene
     from r3d.curves import curve_asset, curve_format
     from r3d.curves.curve_fit import tube_mesh
     from r3d.lit_mesh import POSITION_SCALE
-    from r3d.mesh_import import shade_cards
 
     cap = unit_triangle_cap(group.unit, budget, len(src.tri_v)) * len(group.copies)
     full = [*shape.pop('strips'), shape.copy()]

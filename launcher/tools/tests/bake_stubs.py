@@ -6,7 +6,7 @@ from unittest import mock
 
 import numpy as np
 
-from r3d import mesh_import
+from r3d import mesh_import, shade
 
 
 def unlit_bake_geometry(job, scene, query, path_light_for=lambda *rest: None, **options):
@@ -29,7 +29,8 @@ def unlit_bake_geometry(job, scene, query, path_light_for=lambda *rest: None, **
     scene = SimpleNamespace(lights=[], indirect=SimpleNamespace(intensity=1.0), tonemap_white=1.0, **scene)
     with mock.patch.object(mesh_import.selection, "RayQuery", side_effect=ray_query), \
             mock.patch.object(mesh_import, "shade_lit", side_effect=shade_lit), \
-            mock.patch.object(mesh_import, "light", side_effect=lambda p, *rest, **kw: np.ones((len(p), 3))), \
+            mock.patch.object(shade, "shade_lit", side_effect=shade_lit), \
+            mock.patch.object(shade, "light", side_effect=lambda p, *rest, **kw: np.ones((len(p), 3))), \
             mock.patch.object(mesh_import, "path_light_for", side_effect=path_light_for):
         geometry = mesh_import.bake_geometry(job, scene, **options)
     return geometry, built, shaded

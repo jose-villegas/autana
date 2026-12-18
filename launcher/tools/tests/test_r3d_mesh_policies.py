@@ -368,7 +368,7 @@ class MeshPolicyTests(unittest.TestCase):
                 np.testing.assert_array_equal(found, np.array(expected)[shape_materials])
 
     def test_shading_runs_per_group_in_group_order_lit_as_each_groups_material(self):
-        from r3d import mesh_import
+        from r3d import shade
         lit = []
 
         def shade_lit(src, job, scene, material, p, t, double, intersector, bounce, labels, preserve_corners):
@@ -379,14 +379,14 @@ class MeshPolicyTests(unittest.TestCase):
         positions = np.arange(18, dtype=float).reshape(6, 3)
         tris = np.array([[0, 1, 2], [3, 4, 5], [0, 2, 4]])
         labels = np.array([2, 0, 2])
-        with patch.object(mesh_import, 'shade_lit', side_effect=shade_lit):
-            (*_, by_groups), group_rows = mesh_import.shade_placed(src, job, None, positions, None, tris, labels, None, None,
+        with patch.object(shade, 'shade_lit', side_effect=shade_lit):
+            (*_, by_groups), group_rows = shade.shade_placed(src, job, None, positions, None, tris, labels, None, None,
                                                      groups=np.array([0, 1, 0]))
             self.assertEqual(lit, [(2, 2), (0, 1)])
             np.testing.assert_array_equal(by_groups, [2, 2, 0])
             np.testing.assert_array_equal(group_rows, [0, 2, 1])
             lit.clear()
-            (*_, by_labels), label_rows = mesh_import.shade_placed(src, job, None, positions, None, tris, labels, None, None)
+            (*_, by_labels), label_rows = shade.shade_placed(src, job, None, positions, None, tris, labels, None, None)
             self.assertEqual(lit, [(0, 1), (2, 2)])
             np.testing.assert_array_equal(by_labels, [0, 2, 2])
             np.testing.assert_array_equal(label_rows, [1, 0, 2])

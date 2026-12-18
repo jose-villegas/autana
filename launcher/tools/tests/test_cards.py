@@ -13,7 +13,7 @@ from r3d.cards import CARD_EPSILON, CANDIDATE_MIN_SAMPLES, SAMPLES_PER_TRIANGLE
 from r3d.cards.choose import card_batches, card_from, probe_weights, samples, split_cards
 from r3d.views.probes import FACE_LENS
 from r3d.cards.bake import bake_card, corner_colours
-from r3d import mesh_bundle, mesh_import
+from r3d import mesh_bundle, mesh_import, shade
 from r3d.lit_mesh import read_bundle_mesh
 from r3d.texture import texture_asset, uv_transfer
 from r3d.cards import CARD_MASK_TEXELS
@@ -919,7 +919,7 @@ class CardTests(unittest.TestCase):
         bright = to_srgb8(np.ones_like(points), scene.tonemap_white)
         for double in (False, True):
             settings.double_sided = (src.names[group.material],) if double else ()
-            with self.subTest(double=double), patch.object(mesh_import, 'light', wall):
+            with self.subTest(double=double), patch.object(shade, 'light', wall):
                 mesh_import.shade_cards(src, job, scene, group.keeping([0]), shape, None, None)
                 front, back = np.split(shape['copies'][0][1][1], 2, axis=1)
                 np.testing.assert_array_equal(front, bright)

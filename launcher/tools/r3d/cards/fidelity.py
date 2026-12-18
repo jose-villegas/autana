@@ -22,6 +22,7 @@ from r3d.objects.allocate import FLOOR_REFINE_STEPS, FLOOR_SHARE, BudgetError, P
 from r3d.objects.detail import MAX_ERROR_SHRINK, level
 from r3d.objects.view_raster import polygon_mask
 from r3d.ray_query import RayQuery
+from r3d.shade import albedo_at, shade_cards, shade_placed, vertex_spacing
 from r3d.reference_set import probe_face, probe_views
 from r3d.simplify import _join_passes
 from render.colour_maths import blurred_delta_e
@@ -70,7 +71,6 @@ def member_floor(p, rgb, t, material, lattice, share):
 
 def geometry_arm(src, group, rows, share):
     """The drawn geometry at the settled floor share, including every member of every copy."""
-    from r3d.mesh_import import albedo_at, vertex_spacing
 
     lattices = {}
     if group.unit is not None and group.unit.lattice:
@@ -224,7 +224,6 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
             floors.probes = probes
     side = probe_face(settings)
     views = [(side, side, probes.face_lens, pose) for pose in probes.held_out]
-    from r3d.mesh_import import shade_cards, shade_placed
 
     job = getattr(floors, 'job', None)
     lit = getattr(job, 'bake', None)
