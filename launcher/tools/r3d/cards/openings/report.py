@@ -43,10 +43,28 @@ def opening_rays(rim, probes, lens):
             yield tuple(np.concatenate(part) for part in zip(*rays))
 
 
-def opening_leaks(after, eyes, records, lens, scale):
+def _blocked(faces, origin, ray, expected):
+    """Recheck a float32 miss against opaque packed triangles in float64."""
+    from r3d.geometry import barycentric
+
+    if not len(faces):
+        return False
+    a, b, c = faces.transpose(1, 0, 2)
+    normal = np.cross(b - a, c - a)
+    along = normal @ ray
+    distance = np.divide(np.sum((a - origin) * normal, axis=1), along,
+                         out=np.full(len(faces), -1.), where=along != 0)
+    before = (distance > 0) & (distance <= expected + STEP)
+    hits = origin + distance[before, None] * ray
+    return (barycentric(faces[before], hits) >= 0).all(axis=1).any()
+
+
+def opening_leaks(after, eyes, records, lens, scale, *, masked=()):
     """A ray through an opaque card must meet the drawn mesh by the card, even over source sky."""
     from .emit import RIM_TRIANGLES
 
+    opaque = after.positions[np.delete(after.tris, masked, axis=0) if len(masked) else after.tris]
+    low, high = opaque.min(axis=1), opaque.max(axis=1)
     table = []
     for index, record in enumerate(records):
         if "source_triangles" not in record:
@@ -63,11 +81,17 @@ def opening_leaks(after, eyes, records, lens, scale):
             length = np.linalg.norm(normal)
             if not length:
                 continue
+            nearby = None
             for origins, rays, expected in opening_rays(face, probes, lens):
                 hit, distance, _ = after.first_hits(origins, rays)
                 gap = (distance - expected) * np.abs(rays @ (normal / length))
                 tolerance = max(STEP, STEP_RELATIVE * np.max(np.abs(face)))
-                row["through"] += int(np.count_nonzero(~hit | (gap > tolerance)))
+                for i in np.flatnonzero(~hit | (gap > tolerance)):
+                    if nearby is None:
+                        overlaps = (low <= face.max(axis=0) + STEP) & (high >= face.min(axis=0) - STEP)
+                        nearby = opaque[overlaps.all(axis=1)]
+                    if not _blocked(nearby, origins[i], rays[i], expected[i]):
+                        row["through"] += 1
     return table
 
 
@@ -113,7 +137,9 @@ def report_opening_leaks(job, scene, bundle):
         atlas = cut_atlas(len(mesh.tris), mesh.cut_pages) if any(page.cut for page in mesh.cut_pages) else None
         cut = CutPageFilter(atlas, np.arange(len(mesh.tris))) if atlas is not None else None
         after = RayQuery(mesh.points, mesh.vertex_point[mesh.tris], hit_filter=cut)
-        table = opening_leaks(after, eyes, records, camera.half_fov_short_tan, mesh.scale)
+        masked = [page.faces for page in mesh.cut_pages if page.cut]
+        table = opening_leaks(after, eyes, records, camera.half_fov_short_tan, mesh.scale,
+                              masked=np.concatenate(masked) if masked else ())
     bundle.with_suffix(REPORT_SUFFIX).write_text(json.dumps(table, indent=2) + "\n", encoding="utf-8")
     failures = []
     for row in table:

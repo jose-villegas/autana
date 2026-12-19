@@ -265,10 +265,37 @@ class RectangleTests(unittest.TestCase):
                     distance = ((depth or 0.) - origins[:, 2]) / directions[:, 2]
                     return np.full(len(distance), depth is not None), distance, np.zeros(len(distance), int)
 
-                drawn = SimpleNamespace(first_hits=hits)
+                drawn = SimpleNamespace(first_hits=hits, positions=np.empty((0, 3)),
+                                        tris=np.empty((0, 3), int), hit_filter=None)
                 row, = opening_leaks(drawn, eyes, [record], lens, TICKS_PER_METRE)
                 self.assertEqual(row["opening"], 0)
                 self.assertEqual(row["through"] > 0, leaks)
+
+    def test_packed_card_rechecks_a_ray_just_inside_an_edge(self):
+        from r3d.cards.openings import report
+        from r3d.cards.openings.emit import RIM_TRIANGLES
+
+        corners = np.array([[-963.75, 114.5, 684.75], [-792., 114.5, 882.75],
+                            [-792., 414.5, 882.75], [-963.75, 414.5, 684.75]])
+        record = dict(corners=corners, source_triangles=[0], choice={})
+        origin = np.array([[-906.8655611292029, 1208.2379267892088, 278.89326535815326]])
+        ray = np.array([[.029381856838097554, -.8811558412022272, .47191216344139814]])
+        expected = np.array([1076.238928304409])
+        packed = corners[RIM_TRIANGLES]
+        drawn = SimpleNamespace(first_hits=lambda o, d: (np.array([True]), np.array([1344.81]), np.array([0])))
+
+        def probes(face, *_):
+            if np.array_equal(face, packed[0]):
+                yield origin, ray, expected
+
+        with patch.object(report, 'opening_rays', side_effect=probes):
+            for faces, masked, through in ((packed, (), 0), (packed[1:], (), 1),
+                                           (packed + [0., 0., 1.], (), 1), (packed, [0], 1)):
+                drawn.positions = faces.reshape(-1, 3)
+                drawn.tris = np.arange(len(drawn.positions)).reshape(-1, 3)
+                drawn.hit_filter = None
+                row, = report.opening_leaks(drawn, origin, [record], .5, 4, masked=masked)
+                self.assertEqual(row['through'], through)
 
     def test_merge_and_edges(self):
         from r3d.cards.openings.ornaments import rectangles, MARGIN
