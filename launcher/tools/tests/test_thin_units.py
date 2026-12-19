@@ -88,6 +88,36 @@ def welded_frame(depth=BAR_DEPTH):
 
 
 class StripTests(unittest.TestCase):
+    def test_strip_breaks_stop_at_a_perfect_fit_or_picture_width(self):
+        from r3d.cards.strip import breaks
+        from r3d.cards.units import along_outline, arc_stations
+
+        straight = np.array([[0., 0., 0.], [1., 0., 0.], [2., 0., 0.]])
+        kink = np.vstack([straight, [2., 0., 1.], [2., 0., 2.], [2., 0., 3.]])
+        for path, width, expected in ((straight, 5, [[0, 5]]), (kink, 5, [[0, 5], [0, 2, 5]]),
+                                      (kink, 2, [[0, 2], [0, 1, 2]])):
+            with self.subTest(path=path, width=width):
+                pieces = list(breaks(path, 0., arc_stations(path)[-1], width))
+                self.assertEqual([cuts.tolist() for cuts, _ in pieces], expected)
+                if width == 5:
+                    distance, residual = along_outline(path, pieces[-1][1])
+                    np.testing.assert_allclose(residual, 0.)
+                    np.testing.assert_allclose(distance, arc_stations(path))
+
+    def test_uniform_split_beats_the_first_maximum_on_a_plateau(self):
+        from r3d.cards.strip import breaks, outline_at
+        from r3d.cards.units import along_outline, arc_stations
+
+        path = np.array([[0., 0., 0.], [1., 0., 1.], [2., 0., 1.], [3., 0., 0.]])
+        width = 12
+        end = arc_stations(path)[-1]
+        samples = outline_at(path, np.linspace(0., end, width + 1))
+        first = along_outline(samples, path[[0, -1]])[1].argmax()
+        cuts, knots = list(breaks(path, 0., end, width))[1]
+        np.testing.assert_array_equal(cuts, [0, width // 2, width])
+        self.assertLess(along_outline(samples, knots)[1].max(),
+                        along_outline(samples, samples[[0, first, -1]])[1].max())
+
     def test_strip_rate_tie_and_mirrored_storage(self):
         from r3d.cards.strip import select_strip
 
