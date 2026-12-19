@@ -72,43 +72,64 @@ def box_unit(rows, points, axes, bars, width=None, planar=0, lattice=False, memb
                     lattice, members)
 
 
+def wider_pairs(tree, row, reach):
+    """Expand a local search until the caller has the complete nearest neighbourhood, including ties."""
+    radius = max(reach, WELD_TOLERANCE)
+    while True:
+        radius *= 2
+        others = np.asarray(tree.query_ball_point(tree.data[row], radius, return_sorted=True))
+        yield np.full(len(others), row), others, radius
+        if len(others) == tree.n:
+            return
+
+
 def bar_rows(centres, directions, lengths, normals, slender, *, depths=None):
     """Connected parallel bars with compatible nearest-neighbour row directions."""
-    pairs = cKDTree(centres).query_pairs(UNIT_BAR_REACH * lengths.max(), output_type='ndarray')
-    i, j = pairs.T
-    distance = np.linalg.norm(centres[i] - centres[j], axis=1)
-    parallel = np.abs((directions[i] * directions[j]).sum(axis=1)) > UNIT_PARALLEL_COS
-    parallel &= slender[i] | slender[j] | (np.abs((normals[i] * normals[j]).sum(axis=1)) > UNIT_PARALLEL_COS)
 
-    def projections(axes):
+    def projections(axes, i, j):
         # Both endpoints need their own signed offset. Matrix products preserve the rounding at axial ties.
         pairs = np.column_stack([i, j])
         cross = axes[pairs] @ centres[pairs].transpose(0, 2, 1)
-        origin = (axes * centres).sum(axis=1)
-        return cross[:, 0, 1] - origin[i], cross[:, 1, 0] - origin[j]
+        return cross[:, 0, 1] - (axes[i] * centres[i]).sum(axis=1), cross[:, 1, 0] - (axes[j] * centres[j]).sum(axis=1)
 
-    if depths is not None:
-        for a, offset in zip((i, j), projections(normals)):
-            parallel &= slender[a] | (np.abs(offset) <= depths[a] / 2 + WELD_TOLERANCE)
-    i, j, distance = i[parallel], j[parallel], distance[parallel]
+    def candidates(i, j):
+        parallel = np.abs((directions[i] * directions[j]).sum(axis=1)) > UNIT_PARALLEL_COS
+        parallel &= slender[i] | slender[j] | (np.abs((normals[i] * normals[j]).sum(axis=1)) > UNIT_PARALLEL_COS)
+        if depths is not None:
+            for a, offset in zip((i, j), projections(normals, i, j)):
+                parallel &= slender[a] | (np.abs(offset) <= depths[a] / 2 + WELD_TOLERANCE)
+        i, j = i[parallel], j[parallel]
+        distance = np.linalg.norm(centres[i] - centres[j], axis=1)
+        offsets = [np.sqrt(np.maximum(distance ** 2 - along ** 2, 0.)) for along in projections(directions, i, j)]
+        return i, j, distance, offsets
+
+    reach = UNIT_BAR_REACH * lengths.max()
+    tree = cKDTree(centres)
+    pairs = tree.query_pairs(reach, output_type='ndarray')
+    i, j, distance, offsets = candidates(*pairs.T)
     nearest = np.full(len(centres), np.inf)
-    offsets = []
-    for a, along in zip((i, j), projections(directions)):
-        off = np.sqrt(np.maximum(distance ** 2 - along ** 2, 0.))
-        offsets.append(off)
+    for a, off in zip((i, j), offsets):
         valid = off > np.finfo(float).eps
         np.minimum.at(nearest, a[valid], distance[valid])
     neighbour = np.full(len(centres), len(centres))
     for (a, b), off in zip(((i, j), (j, i)), offsets):
         tied = (distance == nearest[a]) & (off > np.finfo(float).eps)
         np.minimum.at(neighbour, a[tied], b[tied])
-    neighbour[neighbour == len(centres)] = 0
+    # Linking has a reach limit, but the row direction and spacing use the nearest parallel bar at any distance.
+    for row in np.flatnonzero(~np.isfinite(nearest)):
+        neighbour[row] = 0
+        for a, b, _ in wider_pairs(tree, row, reach):
+            _, other, d, (off, _) = candidates(a, b)
+            valid = off > np.finfo(float).eps
+            if valid.any():
+                neighbour[row] = other[valid][d[valid].argmin()]
+                break
     rows = centres[neighbour] - centres
     rows -= np.sum(rows * directions, axis=1, keepdims=True) * directions
     spacing = np.linalg.norm(rows, axis=1, keepdims=True)
     rows = np.divide(rows, spacing, out=np.zeros_like(rows), where=spacing > np.finfo(float).eps)
     links = np.abs((rows[i] * rows[j]).sum(axis=1)) > UNIT_PARALLEL_COS
-    for along, off in zip(projections(rows), offsets):
+    for along, off in zip(projections(rows, i, j), offsets):
         links &= np.abs(along) > UNIT_PARALLEL_COS * off
     links &= distance <= UNIT_BAR_REACH * np.maximum(lengths[i], lengths[j])
     graph = csr_matrix((np.ones(links.sum(), bool), (i[links], j[links])), shape=(len(centres),) * 2)
@@ -220,7 +241,10 @@ def ordered_repeats(points):
     edges = [(i, j, distance)]
     # Pitch has no absolute limit. Widen only searches whose tolerance extends past the local pairs.
     for row in np.flatnonzero(factor * nearest > reach):
-        a, b, d = similar_pairs(np.full(len(centres), row), np.arange(len(centres)))
+        for a, b, radius in wider_pairs(tree, row, reach):
+            a, b, d = similar_pairs(a, b)
+            if len(d) and factor * d.min() <= radius:
+                break
         if len(d):
             nearest[row] = d.min()
             extra = (d > reach) & (d <= factor * nearest[row]) & (a < b)
