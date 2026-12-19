@@ -1152,7 +1152,7 @@ class CardTests(unittest.TestCase):
                 carded.assert_called_once()
                 self.assertEqual(carded.call_args.args, (src, settings, inputs.scene(), expected))
                 self.assertEqual(carded.call_args.kwargs['budget'], variant.triangles)
-                self.assertTrue(callable(carded.call_args.kwargs.get('allocations')))
+                self.assertTrue(callable(carded.call_args.kwargs.get('price')))
 
     def test_partial_card_acceptance_hides_only_carded_source_objects(self):
         from r3d.cards import CARD_COVERED_MIN
