@@ -144,6 +144,7 @@ card selection, with `geometry.cards` tuning its decisions.
 |---|---|---|---|---|---|
 | `geometry.cards` | `never`, `always`, `epsilon`, `area_cost` | Selects cut-out materials for billboard clouds. | Automatic with `alpha_mask`. | Probe selection and mask tracing / cut-out quads. | [cards](#cards) |
 | `geometry.alpha_mask` | `keep_alpha` | Drops alpha-tested triangles that are mostly transparent. | Off. | Seconds / fewer triangles. | [alpha_mask](#alpha_mask) |
+| `geometry.openings` | `metre`, `texture_bytes` | Replaces shallow windows and flush details with lit quads. | Off. | Extra allocations and capture / textured quads and stitches. | [openings](#openings) |
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
 | `geometry.curves` | Boolean | Extracts long thin connected parts as lit curves before simplifying the start; requires a start triangle budget. | `false` | Surface sampling and lighting / ribbons. | [curves](#curves) |
 | `geometry.simplify` | `dense_edge`, `seal_seams`, `colour_deviation` | Splits long edges and simplifies each variant to its budget, colour steering the collapses; can seal seams. | Off. | Seconds / set by the budget. | [simplify](#simplify) |
@@ -383,6 +384,40 @@ requested 37988, ceiling 35500, rest budget 23550, emitted by the unlit import 3
 
 requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 73216
 <!-- /generated: bistro-street-fitted-full-cards -->
+
+#### openings
+
+In `[geometry]`, set `openings = { metre = 1.0 }` for a source in metres.
+`metre` is the number of source units per metre. The renderer needs baked
+lighting and a camera region. Optional `texture_bytes` limits the combined
+LTEX pages, including mip levels.
+
+The importer finds enclosed gaps in vertical walls and checks for backing
+with inward rays. It grows rectangles over supported wall strips, merges
+overlaps and clips the covered faces. Flush grilles can go into the picture.
+Free-standing rows, rails and parts projecting more than 25 cm stay separate.
+Only replaced faces appear on primary capture rays. The full source still
+casts shadows and supplies bounce light.
+
+The comparison first measures the ordinary card and geometry fallback.
+Both sides use its floor share. Each surviving window must save triangles
+after paying for two faces and every stitch to the final wall. Restoring a
+neighbour triggers a new comparison of the remaining windows. Local savings
+can differ from scene totals because the shared error and copy groups can
+change. Compare drawn and stored totals separately.
+
+Clipping uses Shapely from `launcher/tools/r3d/requirements.txt`. The start
+stores the accepted rectangles, their source rows and support points in
+the offline copy manifest. The fit keeps the window atlas and its colours
+fixed. When cut-out cards compete with windows, a separate reference bake
+repeats selection without capturing the atlas so it hides the same source
+rows as the start's cut-out cards.
+
+`launcher/tools/r3d/cards/cards_report.py` accepts a scene, `--object NAME`
+and `--choice` for the initial comparison or `--levels DIR` for a CPU start
+and levels. `--audit BUNDLE` checks packed coverage and writes
+`.openings.json` beside the bundle. The synthetic scene is
+`launcher/demo/stress_openings/stress_openings.scene.toml`, object `wall`.
 
 #### thin
 
