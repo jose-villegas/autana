@@ -588,6 +588,21 @@ class SharedErrorTests(unittest.TestCase):
         with self.assertRaisesRegex(SettingsError, r"24 drawn.*12 stored.*0.2.*20.*10"):
             owner.allocate([piece], 20, 10)
 
+    def test_openings_compare_at_the_uncut_reserve_share(self):
+        piece = owner.Piece("wall", self.positions, self.tris, 2)
+        piece.__dict__["_outline_floor"] = (np.inf, None)
+        piece.__dict__["_measured_curve"] = ([share * piece.diagonal for share in (0., .05, .1, .2)],
+                                             [112, 30, 20, 12])
+        baseline = owner.allocate([piece], 224, 32, floors_only=owner.FLOOR_SHARES)
+        self.assertEqual(baseline.floor_share, .1)
+        for ceiling in (10, 112):
+            trial = owner.allocate([piece], 224, ceiling, floors_only=(baseline.floor_share,))
+            self.assertEqual(trial.counts, {"wall": 20})
+        over = owner.allocate([piece], 224, 10, floors_only=owner.FLOOR_SHARES)
+        self.assertEqual(over.floor_share, owner.MAX_FLOOR_SHARE)
+        with self.assertRaises(owner.BudgetError):
+            owner.allocate([piece], 224, 10)
+
     def test_floor_reserve_uses_budgets_left_after_fixed_triangles(self):
         # Fixed copies draw more triangles than they store.
         fixed_drawn, fixed_stored = 8, 6

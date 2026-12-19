@@ -111,7 +111,7 @@ class Allocation:
     boundary_cost: object = None
     cards: tuple = ()
     output_owners: object = None
-    comparison: bool = False
+    comparison: tuple = ()
     floors: dict | None = None
     # Seam splits a fit adds per rest triangle (allocate.SPLIT_RATE for a fitted start), reserved in both totals.
     split_rate: float = 0.0

@@ -467,11 +467,11 @@ def _refine(pieces, below, best):
     return calls
 
 
-def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), floors_only=False,
+def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), floors_only=(),
              stitched=False) -> SharedError:
     """Solve the floor and shared error, allowing estimated costs to overrun. `fixed` holds the (drawn, stored)
     triangles outside the pieces; each trial also charges both totals the split reserve of its rest.
-    For opening comparisons, return the first share's floors without imposing either budget."""
+    For comparisons, try the supplied shares and return the first feasible floor or the last tried."""
     pieces = tuple(pieces)
     estimated = costs is not None
     costs = {} if costs is None else costs
@@ -501,7 +501,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
         if piece.measurements is not None and piece.measurements.outline is not None:
             piece.__dict__["_outline_floor"] = piece.measurements.outline
     with _measurement_pool(pieces) as pool:
-        for share in FLOOR_SHARES:
+        for share in floors_only or FLOOR_SHARES:
             caps = [cap(piece, share) for piece in pieces]
             for piece in pieces:
                 if piece.measurements is not None:
@@ -516,7 +516,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
                 f"including {fixed[0]} drawn and {fixed[1]} stored fixed "
                 f"(drawn reserve {reserve[0]}, stored reserve {reserve[1]})")
             log(f"allocation timing: floors share={share:g} {perf_counter() - started:.3f}s")
-            if floors_only:
+            if floors_only and (share == floors_only[-1] or within(*needed, *reserve)):
                 return floors[0]
             if within(*needed, *reserve):
                 break

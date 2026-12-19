@@ -409,12 +409,13 @@ class RectangleTests(unittest.TestCase):
 
     def test_unchanged_material_passes(self):
         from r3d import mesh_import
-        from r3d.cards.openings import choice, emit, ornaments
+        from r3d.cards.openings import emit, ornaments
         from r3d.cards.openings.holes import wall_holes
         from r3d.cards.openings.walls import wall_planes
         from r3d.import_settings import load_geometry
 
         source, job, scene = self.panel_fixture()
+        self.add_slats(source)
         material = len(source.names)
         source.names.append('back')
         source.textures.append(None)
@@ -432,9 +433,9 @@ class RectangleTests(unittest.TestCase):
               patch.object(mesh_import, 'RayQuery') as queries,
               patch.object(mesh_import, 'shade_lit', side_effect=shade) as lit,
               patch.object(ornaments, 'slab_section', wraps=ornaments.slab_section) as sections,
-              patch.object(choice, 'decide', return_value=[dict(card=True)]),
-              patch.object(emit, 'capture_cards')):
+              patch.object(emit, 'capture_cards') as capture):
             mesh_import.bake_geometry(job, scene, carve=True)
+        capture.assert_called_once()
         self.assertEqual(sum(call.args[3] == material for call in lit.call_args_list), 1)
         self.assertEqual(queries.call_count, 1)
         self.assertEqual(sections.call_count, len(cards[0].touched))
@@ -605,6 +606,31 @@ class RectangleTests(unittest.TestCase):
         np.testing.assert_array_equal(restored['allocation'].held, only_winner['allocation'].held)
 
     @needs_llvm
+    def test_final_stitches_can_consume_the_last_triangle_saved(self):
+        from r3d import mesh_import
+        from r3d.cards.openings import choice
+        from r3d.import_settings import load_geometry
+
+        source, job, scene = self.panel_fixture()
+        self.add_slats(source)
+        load_geometry({'openings': {'metre': UNIT}}, job.settings)
+        decide = choice.decide
+
+        def cheaper_joint(*args):
+            row, = decide(*args)
+            self.assertGreater(row['stitches'], 0)
+            row.update(uncut=row['cut'] + row['triangles'], stitches=row['stitches'] - 1,
+                       triangles=row['triangles'] - 1, net=1)
+            return [row]
+
+        with self.panel_import(source), patch.object(choice, 'decide', side_effect=cheaper_joint):
+            mesh = mesh_import.bake_geometry(job, scene, carve=True)
+        row, = mesh.mesh_report['openings']
+        self.assertFalse(row['card'])
+        self.assertEqual(row['net'], 0)
+        self.assertIn(SCREEN, mesh.owners)
+
+    @needs_llvm
     def test_packed_window(self):
         from r3d import mesh_bundle, mesh_import, lit_mesh
         from r3d.import_settings import load_geometry
@@ -692,6 +718,7 @@ class RectangleTests(unittest.TestCase):
 
     @staticmethod
     def dense_floors():
+        from r3d.objects.allocate import FLOOR_SHARES
         from r3d.cards.openings.emit import edge_runs, stitched_mesh
         from r3d.cards.openings.ornaments import Rectangle, cut_wall
         from r3d.cards.openings.walls import WallPlane
@@ -729,7 +756,7 @@ class RectangleTests(unittest.TestCase):
             runs = [run for card in active for _, run in edge_runs(card, p, WELD_TOLERANCE)]
             ticks = np.rint(p[np.concatenate(runs)] * TICKS_PER_METRE) if runs else None
             report = {}
-            allocation = Allocation(tri_o=mesh.tri_o, report=report, cards=active, comparison=True)
+            allocation = Allocation(tri_o=mesh.tri_o, report=report, cards=active, comparison=FLOOR_SHARES)
             budget, passes = simplify(p, np.ones_like(p), t, mesh.tri_m, len(t), allocation=allocation,
                                       colour_deviation=0., position_scale=TICKS_PER_METRE,
                                       locked_ticks=ticks, defer=True)
@@ -806,6 +833,32 @@ class RectangleTests(unittest.TestCase):
         self.assertTrue(any(set(row['objects']) == {str(WALL), str(EXTRA)}
                             for row in trial.mesh_report['meshes']))
         self.assertIn(WALL, trial.owners)
+
+    @needs_llvm
+    def test_opening_keeps_shared_mesh_across_different_visibility(self):
+        from r3d import mesh_import
+        from r3d.cards.openings import choice
+        from r3d.import_settings import load_geometry
+
+        source, job, scene = self.panel_fixture()
+        copy = len(source.object_names)
+        source.object_names.append(str(copy))
+        face = source.tri_v[source.tri_o == EXTRA][0]
+        append_triangle(source, copy, source.p[face] + [4., 0., 0.])
+        job.renderer.visibility = SimpleNamespace(rounds=1)
+        job.renderer.variant.triangles = PANEL_BUDGET
+        simplify = dict(dense_edge=np.ptp(source.p[:, 0]), seal_seams=False, colour_deviation=1.)
+        load_geometry(dict(simplify=simplify, openings=dict(metre=UNIT)), job.settings)
+
+        def visible(settings, scene, p, faces, *args, **kwargs):
+            return ~np.all(faces == face, axis=1)
+
+        with (self.panel_import(source), patch.object(mesh_import, 'visible_triangles', side_effect=visible),
+              patch.object(choice, 'decide', wraps=choice.decide) as decision):
+            mesh_import.bake_geometry(job, scene, carve=True, choice_only=True)
+        for mesh in decision.call_args.args[1:]:
+            self.assertTrue(any(set(row['objects']) == {str(EXTRA), str(copy)}
+                                for row in mesh.mesh_report['meshes']))
 
     def test_local_crossing_floor(self):
         from r3d.cards.openings.ornaments import crosses, cut_wall, rectangles

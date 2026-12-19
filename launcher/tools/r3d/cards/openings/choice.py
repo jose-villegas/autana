@@ -1,4 +1,4 @@
-"""Decide once from the emitted triangles, including every border stitch."""
+"""Price opening rectangles including every border stitch."""
 
 import numpy as np
 from shapely import box, union_all
@@ -68,20 +68,23 @@ def hidden_area(card, faces):
         return None
 
 
+def charge(row, cost):
+    net = row["uncut"] - row["cut"] - cost
+    row.update(triangles=cost, stitches=cost - len(RIM_TRIANGLES), net=net,
+               card=net > 0, reason="saving" if net > 0 else "no saving")
+
+
 def decide(cards, whole, trial):
     before, _ = attribution(cards, whole)
     after, faces = attribution(cards, trial)
     results = []
     for card, uncut, cut in zip(cards, before.tolist(), after.tolist(), strict=True):
-        cost = len(card.mesh[2])
-        net = uncut - cut - cost
         hidden = hidden_area(card, faces)
         row = dict(members=card.members, position=card.corners.mean(axis=0).tolist(),
                    size=(card.hi - card.lo).tolist(), margin_m=card.margin.tolist(),
-                   uncut=uncut, cut=cut, card_triangles=len(RIM_TRIANGLES), stitches=cost - len(RIM_TRIANGLES), triangles=cost,
-                   net=net, hidden=hidden, sky=card.sky, beyond=card.beyond, card_floor=card.swallowed,
-                   card=net > 0,
-                   reason="saving" if net > 0 else "no saving")
+                   uncut=uncut, cut=cut, card_triangles=len(RIM_TRIANGLES),
+                   hidden=hidden, sky=card.sky, beyond=card.beyond, card_floor=card.swallowed)
+        charge(row, len(card.mesh[2]))
         results.append(row)
         list_rectangle(row)
     return results

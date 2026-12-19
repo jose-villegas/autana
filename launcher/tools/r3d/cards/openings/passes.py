@@ -62,6 +62,8 @@ class OpeningPasses:
             cards = [dict(objects=card.objects.tolist(), swallowed=card.swallowed,
                           mesh=[values.tolist() for values in card.mesh]) for card in cuts]
             report = {name: int(mesh.mesh_report[name]) for name in ("scene_total", "stored_total")}
+            if "floor_share" in mesh.mesh_report:
+                report["floor_share"] = mesh.mesh_report["floor_share"]
             self.store(key, corners=corners, owners=owners, cards=json.dumps(cards), report=json.dumps(report))
             return mesh
         for card, saved in zip(cuts, json.loads(str(data["cards"])), strict=True):

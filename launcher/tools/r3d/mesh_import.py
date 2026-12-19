@@ -416,7 +416,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
     if candidates is None:
         return [] if choice_only else prepare()
 
-    from r3d.cards.openings.choice import decide
+    from r3d.cards.openings.choice import charge, decide
     from r3d.cards.openings.emit import capture_cards
 
     cards, eyes, focal = candidates
@@ -428,9 +428,9 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
         passes = OpeningPasses(job, scene, carve, cards, reuse.floors)
     prepare = partial(prepare, reuse=reuse)
 
-    def floors(cuts):
+    def floors(cuts, shares):
         started = perf_counter()
-        compare = partial(prepare, source_rows=source_rows, comparison=True)
+        compare = partial(prepare, source_rows=source_rows, comparison=shares)
         mesh = passes.floors(cuts, compare) if passes else compare(cuts)
         report = mesh.mesh_report
         objects = {obj for card in cuts for obj in card.objects}
@@ -440,8 +440,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
 
     saved = passes.results() if passes else None
     if saved is None:
-        whole = floors(())
-        trial = floors(cards)
+        whole = floors((), allocate.FLOOR_SHARES)
+        trial = floors(cards, (whole.mesh_report.get("floor_share", allocate.FLOOR_SHARE),))
         totals = [int(g.mesh_report["scene_total"]) for g in (whole, trial)]
         results = decide(cards, whole, trial)
         del whole, trial
@@ -453,23 +453,30 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
     log(f"openings floors: uncut={totals[0]} cut={totals[1]} net={totals[0] - totals[1]} kept={len(kept)}")
     if choice_only:
         return results
-    try:
-        final = prepare(kept, source_rows)
-    except allocate.BudgetError:
-        if not kept:
-            raise
-        # Interacting cuts and split reserves can cost more than the individual savings predict.
-        for row in results:
-            if row["card"]:
+    while kept:
+        winners = [row for row in results if row["card"]]
+        try:
+            final = prepare(kept, source_rows)
+        except allocate.BudgetError:
+            for row in winners:
                 row.update(card=False, reason="over budget")
                 log(f"openings restored: {row}")
-        kept = []
-        log(f"openings floors: uncut={totals[0]} kept=0 reason=over budget")
+            kept = []
+            log(f"openings floors: uncut={totals[0]} kept=0 reason=over budget")
+            continue
+        # Restoring a neighbour can change the border. Each retry removes at least one cut.
+        for card, row in zip(kept, winners, strict=True):
+            charge(row, len(card.mesh[2]))
+            if not row["card"]:
+                log(f"openings restored: {row}")
+        if all(row["card"] for row in winners):
+            break
+        kept = [card for card, row in zip(kept, winners, strict=True) if row["card"]]
+    else:
         final = prepare()
     if kept:
         with recorder.step("opening capture", len(source_rows)) as step:
             shape = final.shapes[-1]
-            winners = [result for result in results if result["card"]]
             for record, result in zip(shape[mesh_bundle.OPENINGS], winners, strict=True):
                 record["choice"] = result | record["choice"]
             capture_cards(kept, shape, job, scene, matches, source_rows, eyes, focal)
@@ -496,7 +503,7 @@ def retained_curves(parts, keep):
 
 
 def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, selected, accepted_cards,
-                      card_report, recorder, selected_cards, cards=(), source_rows=None, comparison=False, reuse=None):
+                      card_report, recorder, selected_cards, cards=(), source_rows=None, comparison=(), reuse=None):
     """Cut the source before measuring any object floor."""
     opening_shapes = []
     settings, renderer = job.settings, job.renderer
@@ -682,10 +689,9 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
         if selected:
             carved = np.isin(src.tri_o, list(selected))
             if cards:
-                seen[carved] &= carved_keep[carved]
-                seen |= rim_faces
-            else:
-                seen[carved] = carved_keep[carved]
+                # Only detached components share a prototype. The rim stays with the wall.
+                carved &= repeat_rows
+            seen[carved] = carved_keep[carved]
         seen &= ~excluded
         if curve_parts and not seen.any():
             raise ValueError(f"{job.asset_name}: every shown triangle is thin; its curves need a mesh to belong to")
