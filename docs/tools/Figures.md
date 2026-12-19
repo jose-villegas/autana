@@ -18,7 +18,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [overview](#overview) | 61 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
-| [render](#render) | 152 | 36 | 0 |
+| [render](#render) | 156 | 36 | 0 |
 | [ui](#ui) | 65 | 0 | 0 |
 
 ## anim
@@ -291,6 +291,10 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/render/framegen-bistro.gif"><img src="figure-thumbnails/render/framegen-bistro.gif" width="160" alt=""></a> | Bistro: the generated frames around the one with the most holes | [render/frame/Frame-Generation](../render/frame/Frame-Generation.md) | not declared yet |
 | <a href="../images/render/framegen-sponza-holes.png"><img src="../images/render/framegen-sponza-holes.png" width="160" alt=""></a> | Sponza: true frame, generated frame and its holes | [render/frame/Frame-Generation](../render/frame/Frame-Generation.md) | not declared yet |
 | <a href="../images/render/gfx-layout-costs.png"><img src="../images/render/gfx-layout-costs.png" width="160" alt=""></a> | Frame cost by framebuffer layout | [gfx/Targets-and-Modes](../gfx/Targets-and-Modes.md) | not declared yet |
+| <a href="../images/render/gpu/appearance-indirect.crops.png"><img src="../images/render/gpu/appearance-indirect.crops.png" width="160" alt=""></a> | appearance-indirect.crops | [render/offline/Bake-Quality](../render/offline/Bake-Quality.md) | not declared yet |
+| <a href="../images/render/gpu/appearance-indirect.png"><img src="../images/render/gpu/appearance-indirect.png" width="160" alt=""></a> | appearance-indirect | [render/offline/Bake-Quality](../render/offline/Bake-Quality.md) | not declared yet |
+| <a href="../images/render/gpu/appearance-normal-heat.png"><img src="../images/render/gpu/appearance-normal-heat.png" width="160" alt=""></a> | Normal angle heatmaps | [render/offline/Bake-Quality](../render/offline/Bake-Quality.md) | not declared yet |
+| <a href="../images/render/gpu/appearance-pareto.png"><img src="../images/render/gpu/appearance-pareto.png" width="160" alt=""></a> | Cost weight sweep | [render/offline/Bake-Quality](../render/offline/Bake-Quality.md) | not declared yet |
 | <a href="../images/render/gpu/bake-ao-compare.crops.png"><img src="../images/render/gpu/bake-ao-compare.crops.png" width="160" alt=""></a> | Where occlusion changes the picture | [render/offline/Bake-Quality](../render/offline/Bake-Quality.md) | not declared yet |
 | <a href="../images/render/gpu/bake-ao-compare.png"><img src="../images/render/gpu/bake-ao-compare.png" width="160" alt=""></a> | Reference, bake without occlusion and bake with it, with error heatmaps | [render/offline/Bake-Quality](../render/offline/Bake-Quality.md) | not declared yet |
 | <a href="../images/render/gpu/bake-ao-map.png"><img src="../images/render/gpu/bake-ao-map.png" width="160" alt=""></a> | The occlusion factor beside the reference | [render/offline/Bake-Method](../render/offline/Bake-Method.md) | not declared yet |
