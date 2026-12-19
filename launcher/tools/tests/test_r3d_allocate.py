@@ -996,6 +996,69 @@ class SharedErrorTests(unittest.TestCase):
         self.assertLess(local[1], len(t))
         self.assertEqual(distant, local)
 
+    def test_unchanged_contact_pair(self):
+        points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.],
+                           [.25, .25, 0.], [.25, .25, 1.], [.5, .25, 1.]])
+        faces = np.arange(len(points)).reshape(-1, 3)
+        owners = np.arange(len(faces))
+        floors = {}
+        # Skirt probes query emitted edges independently of the source contact graph.
+        with (patch.object(simplify.skirts, "skirt_edges", return_value=None),
+              patch.object(contact, "_surface_border", wraps=contact._surface_border) as border,
+              patch.object(contact, "_seam_pairs", wraps=contact._seam_pairs) as seams):
+            for shift in range(3):
+                padded = np.pad(points, ((shift, 0), (0, 0)))
+                _, report = self.emit_scene(padded, faces + shift, owners, ("base", "tip"), len(faces),
+                                            floors=floors)
+                edge, = report["contacts"]
+                self.assertEqual(edge["vertices_b"], [len(points) // 2 + shift])
+            self.assertEqual((border.call_count, seams.call_count), (2, 2))
+
+    def test_opening_passes_reuse_local_emission(self):
+        points, faces, owners = self.two_objects()
+        floors = {}
+        selection = {1: {"match": {"object": "copy"}}}
+        with (patch.object(simplify, "_run_pass", wraps=simplify._run_pass) as rest,
+              patch.object(simplify, "stand_in_within", wraps=simplify.stand_in_within) as prototype):
+            for comparison in (True, True, False):
+                self.emit_scene(points, faces, owners, ("rest", "copy"), len(faces),
+                                selection=selection, floors=floors, comparison=comparison)
+            # Two identical floors, then a different full-detail target.
+            self.assertEqual((rest.call_count, prototype.call_count), (2, 2))
+
+    def test_stitch_retry_searches_past_the_soft_reserve(self):
+        ceiling, stitches = 100, 8
+        fine, floor = 82, 68
+        self.assertGreater(floor + owner.split_reserve(floor), owner.FLOOR_BUDGET_SHARE * (ceiling - stitches))
+        allocate = owner.allocate
+        owners = np.zeros(len(self.tris), dtype=int)
+
+        def measured(pieces, *args, **kwargs):
+            piece, = pieces
+            piece.__dict__["_outline_floor"] = (np.inf, None)
+            threshold = owner.FLOOR_SHARE * piece.diagonal
+            errors = [0., threshold / 2, threshold, owner.MAX_FLOOR_SHARE * piece.diagonal]
+            piece.__dict__["_measured_curve"] = (errors, [len(self.tris), *counts, floor])
+            return allocate(pieces, *args, **kwargs)
+
+        def emit(p, c, t, m, budget, *args, **kwargs):
+            return p, c, t[:budget], m[:budget]
+
+        with (patch.object(owner, "allocate", side_effect=measured),
+              patch.object(owner, "_refine", return_value=0),
+              patch.object(simplify, "_run_pass", side_effect=emit)):
+            counts = [ceiling, fine + stitches + 1]
+            args = self.positions, self.tris, owners, ("rest",), len(self.tris)
+            _, whole = self.emit_scene(*args, ceiling=ceiling, split_rate=owner.SPLIT_RATE)
+            # The first nominal level fits before stitches, then exceeds only the stored limit with splits.
+            counts = [fine + stitches, fine]
+            _, cut = self.emit_scene(*args, ceiling=ceiling, split_rate=owner.SPLIT_RATE,
+                                     boundary_cost=lambda p, t: stitches)
+        self.assertEqual(cut["allocation_trials"], 2)
+        self.assertEqual(cut["stored_total"], fine + stitches)
+        self.assertLess(cut["stored_total"], whole["stored_total"])
+        self.assertLessEqual(cut["error"], whole["error"])
+
     def test_retry_emits_at_the_floor_when_the_learned_excess_cannot_fit(self):
         attempts = []
         limit, floor_count, excess = 90, 65, 26

@@ -1,11 +1,11 @@
 """Decide once from the emitted triangles, including every border stitch."""
 
 import numpy as np
-from shapely import Polygon, box, union_all
+from shapely import MultiPoint, box, union_all
 
 from r3d import log
 from .emit import RIM_TRIANGLES
-from .ornaments import FRONT, BEHIND, NEIGHBOURHOOD
+from .ornaments import FRONT, BEHIND, NEIGHBOURHOOD, slab_section
 
 
 def attribution(cards, geometry):
@@ -37,20 +37,21 @@ def attribution(cards, geometry):
 
 
 def hidden_area(card, faces):
-    """Union of foreground projections clipped at the card plane."""
+    """Union of foreground projections inside the cut prism."""
     plane = card.plane
     region = box(*card.lo, *card.hi)
     uv, depth = plane.uv(faces), plane.depth(faces)
+    reach = FRONT * plane.unit
     near = ((uv.min(axis=1) < card.hi).all(axis=1) & (uv.max(axis=1) > card.lo).all(axis=1)
-            & (depth.min(axis=1) < 0))
+            & (depth.min(axis=1) < 0) & (depth.max(axis=1) >= -reach))
     polygons = []
     for row in np.flatnonzero(near):
         z, points = depth[row], uv[row]
-        a = np.flatnonzero((z < 0) != np.roll(z < 0, -1))
-        b = (a + 1) % len(z)
-        hits = points[a] + (z[a] / (z[a] - z[b]))[:, None] * (points[b] - points[a])
-        polygons.append(Polygon(np.vstack((points[z < 0], hits))).convex_hull)
-    return union_all(polygons).intersection(region).area / region.area
+        section = slab_section(points, -z, region, reach)
+        if section.area:
+            pairs = np.asarray(section.exterior.coords)
+            polygons.append(MultiPoint(points[0] + pairs @ (points[1:] - points[0])).convex_hull)
+    return min(1., union_all(polygons).area / region.area)
 
 
 def decide(cards, whole, trial):

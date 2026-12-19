@@ -14,6 +14,14 @@ BOX_FACES = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0,
                       [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
 
 
+def trial_key(*inputs):
+    """Fingerprint local inputs independently of the scene's vertex numbering."""
+    from hashlib import blake2b
+    import pickle
+
+    return blake2b(pickle.dumps(inputs, protocol=pickle.HIGHEST_PROTOCOL)).digest()
+
+
 def grouped_indices(keys):
     """Indices for each integer key, preserving input order within each group."""
     keys = np.asarray(keys)

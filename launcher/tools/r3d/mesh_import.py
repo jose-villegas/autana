@@ -30,7 +30,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import face_fit, lcol_asset, mesh_bundle, mesh_asset, log  # noqa: E402
 from r3d.geometry import (  # noqa: E402
-    closed_shells, compact, corner_normals, edge_uses, face_normals, grouped_indices, vertex_normals, weld_keeping,
+    closed_shells, compact, corner_normals, edge_uses, face_normals, grouped_indices, trial_key, vertex_normals, weld_keeping,
 )
 from r3d.import_settings import (  # noqa: E402
     IMPOSTOR_ALWAYS, IMPOSTOR_AUTO, IMPOSTOR_NEVER, SettingsError, albedo_jobs, far_skin_region, load_import_settings,
@@ -414,7 +414,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
     from r3d.cards.openings.emit import capture_cards
 
     cards, eyes, focal = candidates
-    prepare = partial(prepare, reuse=SimpleNamespace(frames={}, views={}, floors={}))
+    reuse = SimpleNamespace(frames={}, views={}, floors={}, sections={}, queries={}, shading={})
+    prepare = partial(prepare, reuse=reuse)
 
     def floors(cuts):
         started = perf_counter()
@@ -508,7 +509,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
         from r3d.cards.openings.emit import edge_runs, opening_mesh, stitched_mesh
 
         uncut = kept_src
-        kept_src = cut_wall(uncut, cards)
+        kept_src = cut_wall(uncut, cards, sections=reuse.sections if reuse is not None else None)
         tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
         drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(uncut.tri_o, kept_src.tri_o))
         border = []
@@ -597,19 +598,31 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
     if carve and settings.simplify and scene is not None:
         masked = np.flatnonzero(alpha_tested(src.textures))
         selected |= free_repeats(src.p, tri_v[repeat_rows], tri_m[repeat_rows], src.tri_o[repeat_rows],
-                                 src.object_names, selected, position_scale, masked)
+                                 src.object_names, selected, position_scale, masked,
+                                 reuse=reuse.floors if reuse is not None else None)
     carved_keep = thin_meshes(src, selected, settings.thin, settings.seed) if selected else None
     with recorder.step("visibility", len(tri_v), summed=True) as step:
         intersector = None
         visibility = renderer.visibility
-        if visibility or job.bake:
-            intersector = RayQuery(src.p, tri_v) if len(tri_v) else None
         # Visibility is the drawn geometry's own; light also meets the replaced material.
         light_src = src if uncut is None else uncut
         if light_only is not None:
             drawn = (tri_v, tri_t, tri_m) if uncut is None else (uncut.tri_v, uncut.tri_t, uncut.tri_m)
             light_src = with_triangles(src, *(np.concatenate(pair) for pair in zip(drawn, light_only, strict=True)))
-        occluder = intersector if light_src is src or not job.bake else RayQuery(light_src.p, light_src.tri_v)
+        light_key = None
+        if reuse is not None and job.bake:
+            light_key = trial_key(light_src.p[light_src.tri_v])
+            if light_key not in reuse.queries:
+                reuse.queries[light_key] = RayQuery(light_src.p, light_src.tri_v) if len(light_src.tri_v) else None
+            occluder = reuse.queries[light_key]
+            if light_src is src:
+                intersector = occluder
+            elif visibility and not opening_shapes and len(tri_v):
+                intersector = RayQuery(src.p, tri_v)
+        else:
+            if visibility or job.bake:
+                intersector = RayQuery(src.p, tri_v) if len(tri_v) else None
+            occluder = intersector if light_src is src or not job.bake else RayQuery(light_src.p, light_src.tri_v)
         double_names = settings.double_sided
         seen = np.ones(len(tri_v), dtype=bool)
         if visibility and len(tri_v):
@@ -669,7 +682,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
     with recorder.step("light", len(shown_v), summed=True) as step:
         bounce = path_light_for(light_src, job, scene)
         curves = []
-        for part in curve_parts:
+        for part in (() if comparison else curve_parts):
             curve = fit_curve(src.p, src.tri_v, part)
             if job.bake:
                 curve = light_curve(curve, src, part, occluder, scene.lights, job.bake.ray_offset, bounce,
@@ -705,14 +718,29 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
                  for mask in [(dm == material) & split & (dh.astype(bool) == hold)] if np.any(mask)]
         all_pos, all_rgb, all_tris, all_double, all_mat, all_obj, all_held = [], [], [], [], [], [], []
         base = 0
+        material_rows = grouped_indices(src.tri_m) if reuse is not None and src.far_skin is None else {}
         for material, owners, hold, mp, mt in parts:
             started = perf_counter()
             double = src.names[material] in double_names
-            if job.bake and not np.all(np.isin(owners, list(selected))):
-                vpos, vrgb, vtris, owners = shade_lit(src, job, scene, material, mp, mt, double, occluder, bounce,
-                                                         labels=owners)
+            lit = job.bake and not np.all(np.isin(owners, list(selected)))
+            key = None
+            if material in material_rows:
+                # Nearest-source albedo can change even when the visible part does not.
+                rows = material_rows[material]
+                faces = src.tri_v[rows]
+                uv = src.uv[src.tri_t[rows]] if src.textures[material] is not None else None
+                colours = src.colors[faces] if src.colors is not None else None
+                key = trial_key(material, mp, mt, owners, src.p[faces], uv, colours, light_key if lit else None)
+            if key is not None and key in reuse.shading:
+                vpos, vrgb, vtris, owners = reuse.shading[key]
             else:
-                vpos, vrgb, vtris = shade_unlit(src, material, mp, mt, double)
+                if lit:
+                    vpos, vrgb, vtris, owners = shade_lit(src, job, scene, material, mp, mt, double, occluder, bounce,
+                                                           labels=owners)
+                else:
+                    vpos, vrgb, vtris = shade_unlit(src, material, mp, mt, double)
+                if key is not None:
+                    reuse.shading[key] = vpos, vrgb, vtris, owners
             all_pos.append(vpos)
             all_rgb.append(vrgb)
             all_tris.append(vtris + base)
@@ -806,7 +834,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
                                mesh_report=mesh_report, curves=curves, skirts=deferred_skirts, rim=rim,
                                rectangles=card_rectangles(opening_shapes, position_scale) if cards else ())
     far_stored = far_drawn = 0
-    if shapes is not None:
+    if shapes is not None and not comparison:
         rows = mesh_report['impostors'] = []
         region = getattr(scene, "region", None)
         full_query = (RayQuery(original_src.p, original_src.tri_v,
@@ -827,7 +855,8 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
             far_stored += stored
             far_drawn += drawn
     for group, card_shape, _ in accepted_cards:
-        shade_cards(src, job, scene, group, card_shape, occluder, bounce)
+        if not comparison:
+            shade_cards(src, job, scene, group, card_shape, occluder, bounce)
         shapes = [] if shapes is None else shapes
         shapes.append(card_shape)
     if opening_shapes:

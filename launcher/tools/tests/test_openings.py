@@ -37,12 +37,16 @@ def fixture(*, panel=False, extra=None, window=None):
     def rectangle(owner, x0, y0, x1, y1, z):
         quad(owner, [(x0, y0, z), (x1, y0, z), (x0, y1, z), (x1, y1, z)])
 
-    if window in ('paired', 'nested'):
+    if window in ('paired', 'nested', 'panes'):
         rectangle(WALL, -2., -2., -1., 2., 0.)
         rectangle(WALL, 1., -2., 2., 2., 0.)
         rectangle(WALL, -1., -2., 1., -1., 0.)
         rectangle(WALL, -1., 1., 1., 2., 0.)
-        if window == 'paired':
+        if window == 'panes':
+            from r3d.cards.openings.ornaments import MARGIN
+            rectangle(WALL, -MARGIN, -1., MARGIN, 1., 0.)
+            rectangle(WALL, -1., -MARGIN, 1., MARGIN, 0.)
+        elif window == 'paired':
             rectangle(WALL, -.1, -1., .1, 1., 0.)
         else:
             rectangle(WALL, -.5, -.5, -.4, .5, 0.)
@@ -138,6 +142,87 @@ class RectangleTests(unittest.TestCase):
         touching[1:, 2] = -.5
         self.assertFalse(crosses(card, touching[fan]).any())
         self.assertFalse(crosses(card, p[fan] - [1., 0., 0.]).any())
+
+    def test_seam_and_wall_edge(self):
+        from r3d.cards.openings.ornaments import rectangles, MARGIN, STRIP
+        from r3d.cards.openings.walls import wall_planes
+        from r3d.cards.openings.holes import wall_holes
+
+        src = fixture(panel=True)
+        seam = -.75
+        edge = .75 + STRIP / 2
+        src.p[src.p[:, 0] == -2, 0] = seam
+        src.p[src.p[:, 0] == 2, 0] = edge
+        outer = seam - STRIP / 4
+        a, b, c, d = [(-2., -2., 0.), (outer, -2., 0.), (-2., 2., 0.), (outer, 2., 0.)]
+        append_triangle(src, WALL, [a, b, c])
+        append_triangle(src, WALL, [c, b, d])
+        # A detached coplanar piece extends the plane bounds beyond the actual right edge.
+        append_triangle(src, WALL, [(2., -2., 0.), (3., -2., 0.), (2., 2., 0.)])
+        plane = wall_planes(src, UNIT)[0]
+        card, = rectangles(src, plane, wall_holes(src, plane))
+        x = card.corners[:, 0]
+        with self.subTest(side="seam"):
+            self.assertAlmostEqual(x.min(), -.5 - MARGIN)
+        with self.subTest(side="edge"):
+            self.assertLessEqual(x.max(), edge)
+            self.assertAlmostEqual(x.max(), edge)
+
+    def test_touching_panes(self):
+        from r3d.cards.openings.ornaments import rectangles
+        from r3d.cards.openings.walls import wall_planes
+        from r3d.cards.openings.holes import wall_holes
+
+        src = fixture(window='panes')
+        plane = wall_planes(src, UNIT)[0]
+        holes = wall_holes(src, plane)
+        self.assertEqual(len(holes), 4)
+        card, = rectangles(src, plane, holes)
+        self.assertEqual(card.members, list(range(len(holes))))
+
+    def test_foreground_prism(self):
+        from r3d.cards.openings.choice import hidden_area
+        from r3d.cards.openings.ornaments import rectangles, FRONT, cut_wall
+        from r3d.cards.openings.walls import wall_planes
+        from r3d.cards.openings.holes import wall_holes
+
+        for near, far, share in [(FRONT * 4, FRONT * 4, 0.), (FRONT / 2, FRONT * 1.5, .5)]:
+            with self.subTest(far=far):
+                src = fixture(panel=True)
+                plane = wall_planes(src, UNIT)[0]
+                card, = rectangles(src, plane, wall_holes(src, plane))
+                src.colors = None
+                a, b, c, d = [(-1., -1., near), (-1., 1., near), (1., -1., far), (1., 1., far)]
+                append_triangle(src, EXTRA, [a, b, c])
+                append_triangle(src, EXTRA, [c, b, d])
+                cut = cut_wall(src, [card])
+                self.assertNotIn(EXTRA, card.objects)
+                self.assertAlmostEqual(hidden_area(card, cut.p[cut.tri_v]), share)
+
+    def test_opaque_card_leaks(self):
+        from r3d import mesh_bundle
+        from r3d.cards.openings.ornaments import rectangles, FRONT
+        from r3d.cards.openings.report import opening_leaks
+        from r3d.cards.openings.walls import wall_planes
+        from r3d.cards.openings.holes import wall_holes
+
+        src = fixture(panel=True)
+        plane = wall_planes(src, UNIT)[0]
+        card, = rectangles(src, plane, wall_holes(src, plane))
+        record = {mesh_bundle.OPENING_RIM: dict(points=card.corners, polygons=[card.outline]),
+                  "corners": card.corners, "source_triangles": plane.tris, "choice": dict(wall=0, quad=card.outline)}
+        eyes = STREET_EYES[1:2]
+        lens = .5
+        for depth, leaks in [(None, True), (-FRONT, True), (0., False), (FRONT, False)]:
+            with self.subTest(depth=depth):
+                def hits(origins, directions):
+                    distance = ((depth or 0.) - origins[:, 2]) / directions[:, 2]
+                    return np.full(len(distance), depth is not None), distance, np.zeros(len(distance), int)
+
+                drawn = SimpleNamespace(first_hits=hits)
+                row, = opening_leaks(drawn, eyes, [record], lens, TICKS_PER_METRE)
+                self.assertEqual(row["opening"], 0)
+                self.assertEqual(row["through"] > 0, leaks)
 
     def test_merge_and_edges(self):
         from r3d.cards.openings.ornaments import rectangles, MARGIN
@@ -275,6 +360,38 @@ class RectangleTests(unittest.TestCase):
         self.assertEqual(len(trial.tris), 0)
         self.assertEqual(results[0]['card_floor'], [WALL, SCREEN])
         self.assertEqual(trial.mesh_report['scene_total'], results[0]['triangles'])
+
+    def test_unchanged_material_passes(self):
+        from r3d import mesh_import
+        from r3d.cards.openings import choice, emit, ornaments
+        from r3d.cards.openings.holes import wall_holes
+        from r3d.cards.openings.walls import wall_planes
+        from r3d.import_settings import load_geometry
+
+        source, job, scene = self.panel_fixture()
+        material = len(source.names)
+        source.names.append('back')
+        source.textures.append(None)
+        source.tri_m[source.tri_o == INTERIOR] = material
+        job.renderer.variant.triangles = PANEL_BUDGET
+        load_geometry(dict(openings=dict(metre=UNIT)), job.settings)
+        plane = wall_planes(source, UNIT)[0]
+        cards = ornaments.rectangles(source, plane, wall_holes(source, plane))
+
+        def shade(src, job, scene, material, points, faces, *args, labels):
+            return points, np.ones_like(points), faces, labels
+
+        with (self.panel_import(source),
+              patch.object(mesh_import, 'detect_openings', return_value=(cards, STREET_EYES, UNIT)),
+              patch.object(mesh_import, 'RayQuery') as queries,
+              patch.object(mesh_import, 'shade_lit', side_effect=shade) as lit,
+              patch.object(ornaments, 'slab_section', wraps=ornaments.slab_section) as sections,
+              patch.object(choice, 'decide', return_value=[dict(card=True)]),
+              patch.object(emit, 'capture_cards')):
+            mesh_import.bake_geometry(job, scene, carve=True)
+        self.assertEqual(sum(call.args[3] == material for call in lit.call_args_list), 1)
+        self.assertEqual(queries.call_count, 1)
+        self.assertEqual(sections.call_count, len(cards[0].touched))
 
     @needs_llvm
     def test_untouched_triangle(self):

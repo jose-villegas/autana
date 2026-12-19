@@ -467,7 +467,8 @@ def _refine(pieces, below, best):
     return calls
 
 
-def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), floors_only=False) -> SharedError:
+def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), floors_only=False,
+             stitched=False) -> SharedError:
     """Solve the floor and shared error, allowing estimated costs to overrun. `fixed` holds the (drawn, stored)
     triangles outside the pieces; each trial also charges both totals the split reserve of its rest.
     For opening comparisons, return the first share's floors without imposing either budget."""
@@ -532,7 +533,9 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
                                     f"over the reserve of {FLOOR_BUDGET_SHARE:g} after fixed triangles in budget "
                                     f"{drawn} and ceiling {stored} (drawn reserve {reserve[0]}, stored reserve "
                                     f"{reserve[1]}). Drawn/stored: " + " | ".join(history))
-            return floors[0]
+            # A learned stitch charge can miss the soft reserve while finer levels still fit both limits.
+            if not stitched or not fits(floors):
+                return floors[0]
 
     minimum = ERROR_RESOLUTION * min((piece.diagonal for piece in pieces if piece.diagonal > 0), default=0.0)
 

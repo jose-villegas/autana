@@ -3,8 +3,9 @@
 from dataclasses import dataclass
 
 import numpy as np
-from shapely import MultiPoint, Polygon, box, constrained_delaunay_triangles, union_all
+from shapely import MultiPoint, Polygon, STRtree, box, constrained_delaunay_triangles, union_all
 
+from r3d.cards.openings.holes import RASTER
 from r3d.cards.openings.rims import hole_rim, wall_rims
 from r3d.geometry import (WELD_TOLERANCE, grouped_indices, part_labels, triangle_areas, triangle_search,
                           triangles_within, weld_map)
@@ -12,7 +13,7 @@ from r3d.mesh_source import with_triangles
 
 # Distances in metres, converted once per plane.
 MARGIN = .50
-STRIP = .05
+STRIP = RASTER
 COVERAGE = .95
 FRONT = 1.
 BEHIND = .50
@@ -49,6 +50,26 @@ class Rectangle:
         return self.outline @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
 
 
+def strip_extent(covered, strip, side, sign, pitch, unit):
+    """Furthest covered coordinate in a strip with enough occupied cell interiors."""
+    lo, hi = np.sort(strip.reshape(2, -1), axis=0)
+    axis = (side + 1) % len(lo)
+    starts = np.arange(0., hi[axis] - lo[axis], pitch)
+    lower = np.tile(lo, (len(starts), 1))
+    upper = np.tile(hi, (len(starts), 1))
+    lower[:, axis] += starts
+    upper[:, axis] = np.minimum(lower[:, axis] + pitch, hi[axis])
+    inset = BARYCENTRIC_GRID * unit
+    valid = ((upper - lower) > 2 * inset).all(axis=1)
+    cells = box(*(lower[valid] + inset).T, *(upper[valid] - inset).T)
+    hits, shapes = covered.query(cells, predicate="intersects")
+    if not len(cells) or len(np.unique(hits)) < COVERAGE * len(cells):
+        return None
+    # Another coplanar wall can extend the overall bounds past this edge.
+    region = box(*lo, *hi)
+    return sign * max(sign * covered.geometries[i].intersection(region).bounds[side] for i in np.unique(shapes))
+
+
 def rectangles(src, plane, holes, wall=0, indices=None):
     """Grow each side only over wall or opening, then merge to a fixed point."""
     loops = wall_rims(src, plane)
@@ -60,28 +81,33 @@ def rectangles(src, plane, holes, wall=0, indices=None):
     if not outlines:
         return []
     faces = plane.uv(src.p[src.tri_v[plane.tris]])
-    covered = union_all([Polygon(face) for face in faces] + [shape for _, shape in outlines])
+    pitch = STRIP * plane.unit
+    covered = STRtree([Polygon(face) for face in faces] + [shape for _, shape in outlines])
     result = []
     for index, shape in outlines:
         bounds = np.array(shape.bounds)
         growth = np.zeros_like(bounds)
         for side in range(len(bounds)):
             sign = -1 if side < len(bounds) // 2 else 1
+            start = previous = bounds[side]
+            advanced = 0.
             for step_index in range(1, int(np.ceil(MARGIN / STRIP)) + 1):
                 target = min(MARGIN, step_index * STRIP)
-                step = target - growth[side]
                 strip = bounds.copy()
-                strip[(side + 2) % len(strip)] = bounds[side]
-                strip[side] += sign * step * plane.unit
-                region = box(*strip)
-                if region.area * COVERAGE > covered.intersection(region).area:
+                strip[(side + 2) % len(strip)] = previous
+                previous = strip[side] = previous + sign * (target - advanced) * plane.unit
+                advanced = target
+                extent = strip_extent(covered, strip, side, sign, pitch, plane.unit)
+                if extent is None:
                     break
-                growth[side] = target
-                bounds[side] = strip[side]
+                # Keep testing on the strip grid across seams, but end on the actual wall.
+                growth[side] = min(target, sign * (extent - start) / plane.unit)
+                bounds[side] = extent
         lo, hi = bounds.reshape(2, -1)
         members = [index]
         while True:
-            other = next((r for r in result if (r.lo < hi).all() and (lo < r.hi).all()), None)
+            other = next((r for r in result if (r.lo <= hi + WELD_TOLERANCE).all()
+                          and (lo <= r.hi + WELD_TOLERANCE).all()), None)
             if other is None:
                 break
             result.remove(other)
@@ -177,13 +203,22 @@ def crossing_patch(cards, points, active, faces, origins):
     return reject
 
 
-def cut_wall(src, cards):
+def cut_wall(src, cards, *, sections=None):
     """Subtract all prisms from each source face once, including edge-on faces."""
-    labels, _ = part_labels(src.p, src.tri_v, src.tri_o)
-    search = triangle_search(src.p[src.tri_v])
-    parts = grouped_indices(labels)
+    # The retained set is a subset of the same cards on the same uncut source.
     cuts = {}
+    if sections is None:
+        sections = {}
+    if any(card not in sections for card in cards):
+        labels, _ = part_labels(src.p, src.tri_v, src.tri_o)
+        search = triangle_search(src.p[src.tri_v])
+        parts = grouped_indices(labels)
     for card in cards:
+        if card in sections:
+            for row, section in sections[card]:
+                cuts.setdefault(row, []).append(section)
+            continue
+        sections[card] = []
         plane = card.plane
         near, far = -FRONT * plane.unit, BEHIND * plane.unit
         radius = np.linalg.norm(np.r_[(card.hi - card.lo) / 2, max(-near, far)])
@@ -205,12 +240,13 @@ def cut_wall(src, cards):
             section = slab_section(faces[local], z[local] - near, region, far - near)
             if section.area:
                 cuts.setdefault(row, []).append(section)
+                sections[card].append((row, section))
                 removed.append(row)
         card.touched = np.asarray(removed, dtype=int)
         card.objects = np.unique(src.tri_o[card.touched])
     weights, rows = [], []
-    for row, sections in cuts.items():
-        outside = FACE.difference(union_all(sections), grid_size=BARYCENTRIC_GRID)
+    for row, pieces in cuts.items():
+        outside = FACE.difference(union_all(pieces), grid_size=BARYCENTRIC_GRID)
         for piece in constrained_delaunay_triangles(outside).geoms:
             if piece.area <= np.finfo(float).eps:
                 continue

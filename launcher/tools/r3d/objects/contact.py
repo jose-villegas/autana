@@ -9,7 +9,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from r3d.geometry import (TriangleSearch, closest_point_on_triangles, face_normals, grouped_indices, nearest_triangles, open_edges,
-                          triangle_search, triangles_near, weld_map)
+                          trial_key, triangle_search, triangles_near, weld_map)
 from r3d.lit_mesh import POSITION_SCALE
 from r3d.repair import seal_tolerance
 
@@ -104,7 +104,7 @@ def _overlapping_pairs(lows, highs, incident):
         yield from ((min(a, b), max(a, b)) for b in others)
 
 
-def contact_pairs(pos, tris, tri_o, position_scale=POSITION_SCALE, among=None):
+def contact_pairs(pos, tris, tri_o, position_scale=POSITION_SCALE, among=None, *, reuse=None):
     """Surface contacts after a bounds sweep; `among` limits the incident objects."""
     groups = grouped_indices(tri_o)
     if not groups:
@@ -122,18 +122,33 @@ def contact_pairs(pos, tris, tri_o, position_scale=POSITION_SCALE, among=None):
     def query(index):
         return _face_query(pos, objects[index], tolerance)
 
+    @cache
+    def geometry(index):
+        ids = vertices[index]
+        return trial_key(pos[ids], np.searchsorted(ids, objects[index]), tolerance)
+
     edges = []
     for a, b in sorted(_overlapping_pairs(lows, highs, incident)):
+        key = (geometry(a), geometry(b)) if reuse is not None else None
+        if key is not None and key in reuse:
+            left, right, unshared = reuse[key]
+            if len(left):
+                edges.append(Contact(owners[a], owners[b], vertices[a][left], vertices[b][right], unshared))
+            continue
         sa, sb, unshared_a = _surface_border(vertices[a], *points[a], query(b), tolerance)
         rb, ra, unshared_b = _surface_border(vertices[b], *points[b], query(a), tolerance)
-        if sa or rb:
-            edges.append(Contact(owners[a], owners[b], np.array(sorted(sa | ra), dtype=int),
-                                 np.array(sorted(sb | rb), dtype=int), unshared_a or unshared_b))
+        left = np.array(sorted(sa | ra), dtype=int)
+        right = np.array(sorted(sb | rb), dtype=int)
+        unshared = unshared_a or unshared_b
+        if len(left):
+            edges.append(Contact(owners[a], owners[b], left, right, unshared))
+        if key is not None:
+            reuse[key] = np.searchsorted(vertices[a], left), np.searchsorted(vertices[b], right), unshared
     return edges
 
 
-def contact_graph(pos, tris, tri_o, position_scale=POSITION_SCALE):
-    return contact_pairs(pos, tris, tri_o, position_scale)
+def contact_graph(pos, tris, tri_o, position_scale=POSITION_SCALE, *, reuse=None):
+    return contact_pairs(pos, tris, tri_o, position_scale, reuse=reuse)
 
 
 # A probe must step past the one-tick contact tolerance to identify an open border.
@@ -148,6 +163,10 @@ class _Surface:
     faces: np.ndarray
     vertices: np.ndarray
     tolerance: float
+
+    @cached_property
+    def key(self):
+        return trial_key(self.points, self.faces, self.tolerance)
 
     @cached_property
     def query(self):
@@ -248,7 +267,7 @@ def _seam_pairs(surface, partner):
     return np.column_stack((nodes, targets[nodes]))
 
 
-def classify_contacts(points, faces, owners, links, tolerance):
+def classify_contacts(points, faces, owners, links, tolerance, *, reuse=None):
     """Find seam snaps and cache the supporting surfaces of prepared rest objects."""
     partners = defaultdict(list)
     pairs = set()
@@ -265,7 +284,13 @@ def classify_contacts(points, faces, owners, links, tolerance):
             continue
         for owner, other in ((link.a, link.b), (link.b, link.a)):
             a, b = surface(owner), surface(other)
-            seam = _seam_pairs(a, b)
+            if reuse is None:
+                seam = _seam_pairs(a, b)
+            else:
+                key = (_seam_pairs, a.key, b.key)
+                if key not in reuse:
+                    reuse[key] = _seam_pairs(a, b)
+                seam = reuse[key]
             pairs.update((min(i, j), max(i, j)) for i, j in zip(a.vertices[seam[:, 0]], b.vertices[seam[:, 1]]))
             partners[owner].append((other, b, cKDTree(a.points[seam[:, 0]]) if len(seam) else None))
     return sorted(pairs), dict(partners)

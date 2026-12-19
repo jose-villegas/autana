@@ -11,14 +11,14 @@ FREE_REPEAT = {"match": {"repeat": "touches nothing"}, "seam": "free"}
 MIN_COPIES = 2
 
 
-def touching(pos, tri_v, tri_o, candidates, position_scale):
+def touching(pos, tri_v, tri_o, candidates, position_scale, *, reuse=None):
     """The candidate objects that touch any other object: a vertex of either within the seal tolerance of the
     other's surface (contact.py's test)."""
-    return {obj for edge in contact_pairs(pos, tri_v, tri_o, position_scale, among=candidates)
+    return {obj for edge in contact_pairs(pos, tri_v, tri_o, position_scale, among=candidates, reuse=reuse)
             for obj in (edge.a, edge.b) if obj in candidates}
 
 
-def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked=()):
+def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked=(), *, reuse=None):
     """{object: FREE_REPEAT} for shapes with at least MIN_COPIES copies and no touching copies.
     Objects in `selected` or with a triangle of a `masked` (alpha-tested) material are ineligible."""
     names = [str(i) for i in range(len(object_names))]
@@ -27,7 +27,7 @@ def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scal
     shapes = [shape for shape in match_instances(source_objects(pos, tri_v[rest], tri_m[rest], tri_o[rest], names))
               if len(shape.instances) >= MIN_COPIES]
     copies = {int(instance.object_name) for shape in shapes for instance in shape.instances}
-    touched = touching(pos, tri_v, tri_o, copies, position_scale)
+    touched = touching(pos, tri_v, tri_o, copies, position_scale, reuse=reuse)
     return {int(instance.object_name): FREE_REPEAT for shape in shapes
             if not any(int(instance.object_name) in touched for instance in shape.instances)
             for instance in shape.instances}
