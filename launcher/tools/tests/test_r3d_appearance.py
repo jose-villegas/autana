@@ -1293,6 +1293,7 @@ class AppearanceFitTests(unittest.TestCase):
         shadow = points.copy()
         shadow[len(wall):, 0] *= 2
         target = (draw(renderer, shadow, rgb, matrix) + draw(renderer, points, rgb, matrix)) / 2
+        start = mesh._replace(points=mesh.points.copy(), rgb=mesh.rgb.copy())
         fitted, colours, _, _ = optimise(mesh, [(matrix, target)], size, steps=50, batch=1,
                                          lr_position=.005, lr_colour=.01, laplacian=.1, source=source, report=0)
         area = triangle_areas(fitted, tris[held])
@@ -1303,7 +1304,7 @@ class AppearanceFitTests(unittest.TestCase):
         luma = np.average(colours[held].mean(axis=1), weights=area) * STORED_CHANNEL_MAX
         # The shadow beside the bar does not lift it: its colour trains only on the pixels it owns.
         self.assertLessEqual(abs(luma - rgb[held].mean() * STORED_CHANNEL_MAX), HELD_SHADOW_DRIFT)
-        held_parts.check(mesh, mesh._replace(points=fitted, rgb=colours))
+        held_parts.check(start, mesh._replace(points=fitted, rgb=colours))
         normals = np.broadcast_to(np.array([0., 0., 1.], dtype=np.float32), target.shape).copy()
         view = (matrix, target, normals, [0., 0., 3.])
         smooth = mesh._replace(flat=False, rgb=np.repeat(rgb, len(wall) // len(QUAD_TRIANGLES), axis=0))
@@ -1329,6 +1330,38 @@ class AppearanceFitTests(unittest.TestCase):
         # A held face that starts dark under a bright view of itself is brightened, and keeps its place.
         np.testing.assert_allclose(fitted[len(wall):], bar)
         self.assertGreater(colours[held].mean(), (HELD_START_GREY + HELD_SEEN_GREY) / 2)
+
+    def test_held_parts_train_apart_and_unseen_faces_keep_their_start(self):
+        from r3d.appearance_simplify import Renderer, optimise
+        from r3d.cards.emit import QUAD_TRIANGLES
+        from r3d.fit import held_parts
+
+        wall, bar, *_ = wall_and_bar(.2)
+        offsets = (-.5, .5, 10.)
+        points = np.vstack([wall, *(bar + [x, 0., 0.] for x in offsets)])
+        tris = np.vstack([QUAD_TRIANGLES + index * len(wall) for index in range(len(offsets) + 1)])
+        labels = np.repeat([[0, 0], [1, 0], [2, 1], [1, 1]], len(QUAD_TRIANGLES), axis=0)
+        source = SimpleNamespace(p=points, tri_v=tris, tri_o=labels[:, 0], tri_m=labels[:, 1])
+        held = labels.copy()
+        held[source.tri_o == 0] = -1
+        middle = (HELD_START_GREY + HELD_SEEN_GREY) / 2
+        rgb = np.full((len(tris), 3), middle)
+        mesh = FitMesh(points, rgb, tris, np.ones(len(tris)), 100, np.arange(len(points)), flat=True, held=held)
+        start = mesh._replace(points=points.copy(), rgb=rgb.copy())
+        size = (64, 48)
+        matrix = projection([0., 0., 3.], [0., 0., -1.], *size, .62, .5)
+        renderer = Renderer(tris, mesh.double, mesh.vertex_point, size, "cuda", flat=True)
+        _, dark, bright, unseen = np.split(np.arange(len(tris)), len(offsets) + 1)
+        seen = rgb.copy()
+        seen[dark], seen[bright], seen[unseen] = HELD_START_GREY, HELD_SEEN_GREY, HELD_SEEN_GREY
+        target = draw(renderer, points, seen, matrix)
+        fitted, colours, _, _ = optimise(mesh, [(matrix, target)], size, steps=100, batch=1,
+                                         lr_position=.005, lr_colour=.02, laplacian=.1, source=source, report=0)
+        held_parts.check(start, mesh._replace(points=fitted, rgb=colours))
+        np.testing.assert_allclose(fitted[tris[unseen]], start.points[tris[unseen]])
+        np.testing.assert_allclose(colours[unseen], start.rgb[unseen])
+        self.assertLess(colours[dark].max(), (middle + HELD_START_GREY) / 2)
+        self.assertGreater(colours[bright].min(), (middle + HELD_SEEN_GREY) / 2)
 
     def test_image_error_falls(self):
         from r3d.appearance_simplify import Renderer, optimise
