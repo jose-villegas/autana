@@ -87,6 +87,30 @@ def welded_frame(depth=BAR_DEPTH):
     return soup.concatenate(parts)
 
 
+class StripTests(unittest.TestCase):
+    def test_strip_rate_tie_and_mirrored_storage(self):
+        from r3d.cards.strip import select_strip
+
+        copies = tuple(SimpleNamespace(mirrored=mirror) for mirror in (False, True, False))
+        group = decide.CardGroup(0, None, copies, np.arange(len(emit.QUAD_TRIANGLES)))
+        side = 1 << texture_asset.MASK1_SIZE_LOG2_MIN
+        page = texture_asset.mask_texture(np.ones((side, side), bool), 1)
+        options = []
+        for count, error in ((2, 0.), (1, 1.)):
+            tris = np.tile(emit.QUAD_TRIANGLES, (count, 1))
+            shape = dict(tris=tris, masks=[page] * count, pages=[page], rule=dict(match=count), shift_px=0.)
+            options.append((len(tris) * len(copies), error, shape))
+        fine, cheap = options
+        tie = (cheap[1] - fine[1]) / (fine[0] - cheap[0])
+        for rate, expected in ((0., fine), (tie, cheap), (2 * tie, cheap)):
+            with self.subTest(rate=rate):
+                shape, report = {}, {}
+                self.assertEqual(select_strip(group, shape, report, options, rate), expected[:2])
+                self.assertEqual(report['drawn'], expected[0])
+                self.assertEqual(report['triangles'], len(expected[2]['tris']) * 2)
+                self.assertEqual(report['texture_bytes'], len(texture_asset.pack_ltex(page)) * 2)
+
+
 class LatticeTests(unittest.TestCase):
     def test_welded_lattice_uses_its_plane(self):
         shape = welded_frame()
