@@ -142,6 +142,61 @@ class StripTests(unittest.TestCase):
 
 
 class LatticeTests(unittest.TestCase):
+    def test_floor_refines_merged_openings_or_returns_the_whole_lattice(self):
+        from dataclasses import replace
+        from r3d.cards import fidelity
+
+        mesh = welded_frame()
+        unit, = find_parts(mesh)
+        p, t = mesh.vertices, mesh.faces
+        front = t[np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])[:, 2] > 0]
+        centres = p[front].mean(axis=1)
+        second = BAR_PITCH + BAR_WIDTH + BAR_WIDTH / 2
+        merged = front[(abs(centres[:, 0] - second) > BAR_WIDTH / 2) | (abs(centres[:, 1]) > BAR_HEIGHT / 2)]
+        self.assertLess(len(merged), len(front))
+        transposed = replace(unit, axes=unit.axes[:, [1, 0, 2]], extents=unit.extents[[1, 0, 2]])
+        for lattice in (unit, transposed):
+            for finer, expected in ((front, front), (merged, t)):
+                levels = [merged] + [finer] * fidelity.FLOOR_REFINE_STEPS
+                with self.subTest(axes=lattice.axes, fine=len(finer)), patch.object(
+                        fidelity, 'level', side_effect=levels) as level:
+                    _, _, faces, _ = fidelity.member_floor(p, p, t, 0, lattice, fidelity.FLOOR_SHARE)
+                    np.testing.assert_array_equal(faces, expected)
+                    self.assertGreater(level.call_count, 1)
+                    self.assertLess(level.call_args_list[1].args[2], level.call_args_list[0].args[2])
+
+    def test_lattice_members_read_across_the_transposed_mask(self):
+        from r3d.cards.units import lattice_members
+
+        pitch = STRIPE_TEXELS
+        across = pitch * BAR_COUNT
+        along = across // 2
+        mask = np.broadcast_to((np.arange(across) % pitch < STRIPE_KEPT)[:, None], (across, along))
+        self.assertIsNone(lattice_members(mask, along, across))
+        self.assertEqual(lattice_members(mask.T, across, along), (BAR_COUNT, STRIPE_KEPT))
+
+    def test_a_long_member_cannot_absorb_a_one_quad_neighbour(self):
+        from r3d.cards import fidelity
+
+        long = soup.box((BAR_WIDTH, BAR_HEIGHT, BAR_DEPTH))
+        short = np.column_stack([emit.QUAD_CORNERS + BAR_PITCH, np.zeros(len(emit.QUAD_CORNERS))])
+        p = np.vstack([long.vertices, short])
+        t = np.vstack([long.faces, emit.QUAD_TRIANGLES + len(long.vertices)])
+        labels = np.zeros(len(t), int)
+        src = SimpleNamespace(p=p, tri_v=t, tri_t=t, tri_m=labels, tri_o=labels)
+        with patch.object(fidelity, 'level') as simplify:
+            _, _, faces, _ = fidelity.member_floor(short, short, emit.QUAD_TRIANGLES, 0, None, fidelity.FLOOR_SHARE)
+            simplify.assert_not_called()
+            np.testing.assert_array_equal(faces, emit.QUAD_TRIANGLES)
+        with patch.object(fidelity, 'albedo_at', return_value=np.ones_like(p)), patch.object(
+                fidelity, 'member_floor', wraps=fidelity.member_floor) as floor:
+            mesh, _ = fidelity.geometry_arm(src, SimpleNamespace(unit=None), np.arange(len(t)), fidelity.FLOOR_SHARE)
+        self.assertEqual(sorted(len(call.args[2]) for call in floor.call_args_list),
+                         [len(emit.QUAD_TRIANGLES), len(long.faces)])
+        drawn = mesh.positions[mesh.tris]
+        small = drawn[(drawn[:, :, 0] >= BAR_PITCH).all(axis=1)]
+        np.testing.assert_array_equal(small, short[emit.QUAD_TRIANGLES])
+
     def test_welded_lattice_uses_its_plane(self):
         shape = welded_frame()
         unit, = find_parts(shape)
