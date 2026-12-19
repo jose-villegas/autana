@@ -22,13 +22,12 @@ def unlit_bake_geometry(job, scene, query, path_light_for=lambda *rest: None, **
 
     def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *, labels, **shade_options):
         shaded.append(intersector)
-        return (*mesh_import.shade_unlit(src, material, mp, mt, double), labels)
+        return (*shade.shade_unlit(src, material, mp, mt, double), labels)
 
     job = copy(job)
     job.bake = SimpleNamespace(ray_offset=0.0, ao=None, indirect=None)
     scene = SimpleNamespace(lights=[], indirect=SimpleNamespace(intensity=1.0), tonemap_white=1.0, **scene)
     with mock.patch.object(mesh_import.selection, "RayQuery", side_effect=ray_query), \
-            mock.patch.object(mesh_import, "shade_lit", side_effect=shade_lit), \
             mock.patch.object(shade, "shade_lit", side_effect=shade_lit), \
             mock.patch.object(shade, "light", side_effect=lambda p, *rest, **kw: np.ones((len(p), 3))), \
             mock.patch.object(mesh_import, "path_light_for", side_effect=path_light_for):

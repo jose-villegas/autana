@@ -12,7 +12,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import mesh_import, simplify
+from r3d import mesh_import, shade, simplify
 from r3d.geometry import BOX_FACES, bounds_diagonal
 from r3d.import_settings import SettingsError, rotation_matrix
 from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
@@ -802,7 +802,7 @@ class SharedErrorTests(unittest.TestCase):
         with patch.object(mesh_import, "load_source", return_value=source), \
                 patch.object(mesh_import.selection, "RayQuery"), \
                 patch.object(mesh_import.selection, "visible_triangles", return_value=seen), \
-                patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)), \
+                patch.object(shade, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)), \
                 patch.object(owner, "allocate", wraps=owner.allocate) as allocate:
             mesh_import.bake_geometry(job, None)
         (piece,) = allocate.call_args.args[0]

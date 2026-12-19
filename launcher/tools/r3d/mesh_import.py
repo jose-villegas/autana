@@ -25,7 +25,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import face_fit, lcol_asset, mesh_bundle, mesh_asset, log  # noqa: E402
+from r3d import face_fit, lcol_asset, mesh_bundle, mesh_asset, log, shade  # noqa: E402
 from r3d.geometry import (  # noqa: E402
     compact, grouped_indices, vertex_normals, weld_keeping,
 )
@@ -64,7 +64,7 @@ from r3d.source import selection  # noqa: E402
 from r3d.source.selection import far_skins as far_skins
 from r3d.curves.curve_fit import fit_curve
 from r3d.curves import curve_asset, curve_format
-from r3d.shade import albedo_at, back_albedo_at, shade_cards, shade_curve, shade_lit, shade_placed, shade_unlit, sided_light
+from r3d.shade import albedo_at, back_albedo_at, shade_cards, shade_curve, shade_placed, sided_light
 from r3d.simplify import Allocation, join_passes, densify, simplify  # noqa: E402
 from r3d.cards.switch_inputs import bake_inputs as switch_inputs
 
@@ -267,10 +267,10 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
             if measure and index in rest.lighting:
                 vpos, vrgb, vtris, owners = rest.lighting[index]
             elif job.bake and not np.all(np.isin(owners, list(selected))):
-                vpos, vrgb, vtris, owners = shade_lit(src, job, scene, material, mp, mt, double, occluder, bounce,
-                                                         labels=owners)
+                vpos, vrgb, vtris, owners = shade.shade_lit(src, job, scene, material, mp, mt, double, occluder, bounce,
+                                                               labels=owners)
             else:
-                vpos, vrgb, vtris = shade_unlit(src, material, mp, mt, double)
+                vpos, vrgb, vtris = shade.shade_unlit(src, material, mp, mt, double)
             if measure:
                 rest.lighting[index] = vpos, vrgb, vtris, owners
             all_pos.append(vpos)

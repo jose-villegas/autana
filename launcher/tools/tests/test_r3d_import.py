@@ -25,7 +25,7 @@ try:
     from tests.soup import sun
     from tests import soup
 
-    from r3d import mesh_import, mesh_source, ray_query
+    from r3d import mesh_import, mesh_source, ray_query, shade
     from r3d.light import LIGHTS, encode_srgb8, light, to_srgb8
     from r3d.lit_mesh import read_lit_mesh
     from r3d.objects.allocate import SPLIT_RATE
@@ -823,8 +823,8 @@ class AuthoredImportTests(unittest.TestCase):
 
     def test_an_albedo_bake_runs_no_step(self):
         steps = ((mesh_source, "drop_masked"), (mesh_import.selection, "visible_from_region"),
-                 *((mesh_import, name) for name in (
-                     "light", "simplify", "densify", "face_colours", "merge_matching_colours")))
+                 (shade, "light"), (shade, "merge_matching_colours"),
+                 *((mesh_import, name) for name in ("simplify", "densify", "face_colours")))
         for scene in (None, renderer()):
             with self.subTest(scene=bool(scene)), tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
                 for module, name in steps:
@@ -969,7 +969,7 @@ class BakeStepTests(unittest.TestCase):
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(mesh_import.selection, "RayQuery"), \
                 mock.patch.object(mesh_import.selection, "visible_triangles", side_effect=lambda v, *rest: seen.append(v) or np.array([True])), \
-                mock.patch.object(mesh_import, "shade_unlit",
+                mock.patch.object(shade, "shade_unlit",
                                   return_value=(np.zeros((3, 3)), np.zeros((3, 3)), np.array([[0, 1, 2]]))):
             for visibility in (own, None):
                 renderer_ = SimpleNamespace(visibility=visibility, variant=SimpleNamespace(triangles=None))
@@ -985,7 +985,7 @@ class BakeStepTests(unittest.TestCase):
             p = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]])
             source = triangle_source(p)
             with mock.patch.object(mesh_import, "load_source", return_value=source), \
-                    mock.patch.object(mesh_import, "shade_unlit",
+                    mock.patch.object(shade, "shade_unlit",
                                       side_effect=lambda src, m, points, tris, d: (points, np.zeros_like(points), tris)), \
                     mock.patch.object(mesh_import.selection, "thin_keep", wraps=mesh_import.selection.thin_keep) as thin, \
                     mock.patch.object(mesh_import, "simplify", wraps=mesh_import.simplify) as simplify:
@@ -1013,7 +1013,7 @@ class BakeStepTests(unittest.TestCase):
             return run(*args, **options)
 
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
-                mock.patch.object(mesh_import, "shade_unlit", return_value=(p, np.zeros((3, 3)), np.array([[0, 1, 2]]))), \
+                mock.patch.object(shade, "shade_unlit", return_value=(p, np.zeros((3, 3)), np.array([[0, 1, 2]]))), \
                 mock.patch.object(mesh_import, "simplify", side_effect=simplify):
             renderer_ = SimpleNamespace(visibility=None, variant=SimpleNamespace(triangles=1))
             mesh_import.bake_geometry(SimpleNamespace(settings=settings, renderer=renderer_, bake=None), None)
