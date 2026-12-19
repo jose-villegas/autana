@@ -14,7 +14,7 @@ try:
     import numpy as np
     from tests import soup
 
-    from r3d import mesh_import
+    from r3d import mesh_import, shade
     from r3d import simplify as simplifier
     from r3d.light import coincident_faces, visible_from_region
     from r3d.import_settings import SettingsError
@@ -70,7 +70,7 @@ class ImportWiringTests(unittest.TestCase):
                                  textures=[None], colors=None, uv=None, tri_t=None)
         job = SimpleNamespace(bake=None, settings=SimpleNamespace(double_sided=set()))
         boxes = []
-        emitted = mesh_import._missing_stand_ins(source, np.array([0]), {0}, boxes, job, None, None, None)
+        emitted = mesh_import._missing_stand_ins(source, {(0, 0)}, {0}, boxes, job, None, None, None)
         return source, emitted[0], boxes
 
     def test_unseen_object_emits_its_source_or_smaller_box(self):
@@ -108,21 +108,35 @@ class ImportWiringTests(unittest.TestCase):
         self.assertTrue(all(np.any(np.all(points[faces] == corners, axis=(1, 2)))
                             for corners in shape.positions[shape.tris]))
 
-    def import_cards(self, cards, owners, *, alpha=None, seen=None, budget=None):
+    def import_cards(self, cards, owners, *, alpha=None, transparent=False, seen=None, budget=None, second_material=False):
         points = np.concatenate([p for p, _ in cards]).astype(float)
         starts = np.cumsum([0] + [len(p) for p, _ in cards[:-1]])
         tris = np.concatenate([np.asarray(t) + start for (_, t), start in zip(cards, starts)])
         tri_o = np.repeat(owners, [len(t) for _, t in cards])
-        names = [str(obj) for obj in range(max(owners) + 1)]
+        object_names = [str(obj) for obj in range(max(owners) + 1)]
         materials, textures, uv, tri_t = np.zeros(len(tris), dtype=int), [None], None, None
+        names = ['m']
+        if second_material:
+            names.append('trim')
+            textures.append(None)
+            materials[len(cards[0][1]):] = 1
         if alpha is not None:
             pixels = np.ones((2, 2, 4))
             pixels[:, 0, 3] = 0
             textures = [Texture.from_levels([pixels])]
-            uv = np.array([[0.25, 0.25], [0.75, 0.25]])
+            repetitions = 5
+            uv = np.array([[0.25, 0.25], [0.75, 0.25], [repetitions + 0.25, 0.25]])
             tri_t = np.repeat(np.asarray(alpha)[:, None], tris.shape[1], axis=1)
+            first = tri_o == owners[0]
+            # UVs wrap so the triangle alpha probes mostly see holes while per-hit rays can see solid stripes.
+            xs = points[tris[first], 0]
+            tri_t[first] = np.where(xs == xs.max(), len(uv) - 1, 0)
+            if transparent:
+                names.append('clear')
+                textures.append(Texture.from_levels([np.zeros_like(pixels)]))
+                materials[first] = 1
         source = SimpleNamespace(p=points, colors=None, uv=uv, tri_v=tris, tri_t=tri_t, tri_o=tri_o,
-                                 tri_m=materials, names=["m"], textures=textures, object_names=names, two_sided=False)
+                                 tri_m=materials, names=names, textures=textures, object_names=object_names, two_sided=False)
         settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=0.5 if alpha is not None else None,
                                    thin=None, curves=False, simplify=SimpleNamespace(dense_edge=32.0, colour_deviation=1.0,
                                                                        seal_seams=False), double_sided=set(), meshes=[])
@@ -130,17 +144,41 @@ class ImportWiringTests(unittest.TestCase):
                                    variant=SimpleNamespace(triangles=budget or len(tris)))
         job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
-                mock.patch.object(mesh_import, "RayQuery"), \
-                mock.patch.object(mesh_import, "visible_triangles", return_value=seen), \
-                mock.patch.object(mesh_import, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
+                mock.patch.object(mesh_import.selection, "RayQuery"), \
+                mock.patch.object(mesh_import.selection, "visible_triangles", return_value=seen), \
+                mock.patch.object(shade, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
             return mesh_import.bake_geometry(job, None)
 
-    def test_fully_masked_object_emits_zero_and_partial_mask_keeps_its_floor(self):
-        geometry = self.import_cards([card([0, 0, 0]), card([3, 0, 0])], [0, 1], alpha=[0, 0, 1, 0])
-        totals = {row["name"]: row["triangles"] for row in geometry.mesh_report["object_triangles"]}
-        self.assertEqual(totals, {"0": 0, "1": 1})
-        self.assertEqual(geometry.mesh_report["masked_objects"], ["0"])
-        self.assertEqual(len(geometry.tris), 1)
+    def test_zero_check_rejects_an_uncarded_fully_masked_object(self):
+        with self.assertRaisesRegex(SettingsError, 'zero triangles: 0'):
+            self.import_cards([card([0, 0, 0]), card([3, 0, 0])], [0, 1], alpha=[0, 0, 1, 0])
+
+    def test_level_zero_transparent_object_has_no_card_or_rest_triangles(self):
+        geometry = self.import_cards([card([0, 0, 0]), card([3, 0, 0])], [0, 1], alpha=[0, 0, 1, 0], transparent=True)
+        totals = {row['name']: row['triangles'] for row in geometry.mesh_report['object_triangles']}
+        self.assertEqual(totals, {'0': 0, '1': 1})
+
+    def test_thinned_material_is_charged_beside_its_surviving_owner(self):
+        cards = [card([0, 0, 0]), card([3, 0, 0])]
+        keep = np.repeat([True, False], len(cards[0][1]))
+        with mock.patch.object(mesh_import.selection, "thin_choice", return_value=(keep.astype(float), None)), \
+                mock.patch.object(mesh_import.selection, "thin", side_effect=lambda p, t, *args: (keep, p, t)):
+            geometry = self.import_cards(cards, [0, 0], second_material=True)
+        self.assertEqual(set(geometry.tri_mat), {0, 1})
+        self.assertEqual(geometry.mesh_report["scene_total"], len(keep))
+        self.assertEqual(geometry.mesh_report["object_triangles"][0]["triangles"], len(keep))
+
+    def test_zero_check_names_the_missing_material_on_a_surviving_object(self):
+        simplify = mesh_import.simplify
+
+        def drop_trim(*args, allocation, **kwargs):
+            p, c, t, m = simplify(*args, allocation=allocation, **kwargs)
+            allocation.output_owners = allocation.output_owners[m == 0]
+            return p, c, t[m == 0], m[m == 0]
+
+        with mock.patch.object(mesh_import, 'simplify', side_effect=drop_trim):
+            with self.assertRaisesRegex(SettingsError, 'zero triangles: 0.*trim'):
+                self.import_cards([card([0, 0, 0]), card([3, 0, 0])], [0, 0], second_material=True)
 
     def test_zero_check_rejects_a_seen_unmasked_object(self):
         simplify = mesh_import.simplify
@@ -148,6 +186,7 @@ class ImportWiringTests(unittest.TestCase):
         def drop_seen(*args, allocation, **kwargs):
             positions, colours, triangles, labels = simplify(*args, allocation=allocation, **kwargs)
             allocation.report['object_triangles'].pop(0)
+            allocation.output_owners = allocation.output_owners[:0]
             return positions, colours, triangles[:0], labels[:0]
 
         with mock.patch.object(mesh_import, "simplify", side_effect=drop_seen):
@@ -221,8 +260,8 @@ class ImportWiringTests(unittest.TestCase):
     def test_the_import_step_uses_the_camera_region(self):
         scene = SimpleNamespace(region=((-1, -1, -1), (1, 1, 1)))
         visibility = SimpleNamespace(rounds=2)
-        with mock.patch.object(mesh_import, "visible_from_region") as region:
-            mesh_import.visible_triangles(visibility, scene, "positions", "triangles", "double", "query", 7, 0.5)
+        with mock.patch.object(mesh_import.selection, "visible_from_region") as region:
+            mesh_import.selection.visible_triangles(visibility, scene, "positions", "triangles", "double", "query", 7, 0.5)
         region.assert_called_once_with("positions", "triangles", "double", "query", 2, 7, *scene.region, unit=0.5)
 
 
@@ -250,7 +289,7 @@ class RegionTests(unittest.TestCase):
                                    renderer.visibility.rounds, settings.seed, *region)
         self.assertFalse(seen[owners == 1].any())
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
-                mock.patch.object(mesh_import, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
+                mock.patch.object(shade, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
             geometry = mesh_import.bake_geometry(job, SimpleNamespace(region=region), carve=True)
         return geometry, box_minimum(points, tris[owners == 1])
 

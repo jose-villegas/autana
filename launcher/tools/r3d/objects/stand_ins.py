@@ -10,12 +10,12 @@ from scipy.sparse.csgraph import connected_components
 from render.colour_maths import lab
 from r3d import log
 from r3d.geometry import (BOX_FACES, bounds_diagonal, closest_point_on_triangles, face_normals, flap_groups,
-                          nearest_triangles, principal_frame, triangle_areas, triangle_search)
+                          nearest_triangles, object_groups, principal_frame, triangle_areas, triangle_search)
 from r3d.lit_mesh import RGB_CHANNELS
 from r3d.meshopt import PRUNE, merge_vertex_locks, simplify_sloppy, simplify_with_update, vertex_locks
 from r3d.objects.contact import surface_border
 from r3d.ray_query import RayQuery
-from r3d.simplify import _label_after, object_groups
+from r3d.simplify import _label_after
 
 # Every side a copy can be seen from, without a scene camera.
 VIEW_DIRECTIONS = np.array([v for v in product((-1., 0., 1.), repeat=3) if any(v)])
@@ -67,14 +67,20 @@ def _frame(points):
 BOX_TRIANGLES = len(BOX_FACES)
 
 
+def rectangle(centre, axes, low, high):
+    """Two-sided plate through the middle of a box in its local frame."""
+    middle = (low[0] + high[0]) / 2
+    corners = np.array([[middle, low[1], low[2]], [middle, high[1], low[2]],
+                        [middle, high[1], high[2]], [middle, low[1], high[2]]])
+    return corners @ axes.T + centre, RECTANGLE_TRIS
+
+
 def oriented_box(points):
     """Fit a box in the plate frame, with a two-sided rectangle for coplanar points."""
     centre, axes, low, high = _frame(points)
     extent = high - low
     if extent[0] <= extent[-1] * np.finfo(axes.dtype).eps:
-        corners = np.array([[low[0], low[1], low[2]], [low[0], high[1], low[2]],
-                            [low[0], high[1], high[2]], [low[0], low[1], high[2]]])
-        return corners @ axes.T + centre, RECTANGLE_TRIS
+        return rectangle(centre, axes, low, high)
     corners = np.array(list(product(*zip(low, high))))
     faces = BOX_FACES if np.linalg.det(axes) > 0 else BOX_FACES[:, ::-1]
     return corners @ axes.T + centre, faces
@@ -99,9 +105,10 @@ def box_stand_in(positions, rgb, tris, materials):
     return StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
 
 
-def shape_at_floor(positions, rgb, tris, materials, options, lock=None):
+def shape_at_floor(positions, rgb, tris, materials, options, lock=None, *, floor=None):
     """Use the object's surface at its floor count, preserving locked vertices."""
-    floor = box_minimum(positions, tris)
+    if floor is None:
+        floor = box_minimum(positions, tris)
     source = StandIn('source', positions, rgb, tris, materials, np.arange(len(positions)))
     if floor == len(tris) or (lock is not None and np.any(lock)):
         return source
@@ -213,11 +220,14 @@ def plane(positions, rgb, tris, materials, budget, options, lock, *, flaps=None)
                    np.concatenate(out_m), None)
 
 
-def _draw(mesh, query, origins, directions):
+def draw(mesh, query, origins, directions, *, depth=None):
     """What each ray sees of `mesh`: with back colours beside the front ones (lit_mesh.both_sides()), the side
     of the triangle it meets."""
     colours = np.zeros((len(origins), RGB_CHANNELS))
     locations, rays, hits = query.first_hit(origins, directions)
+    if depth is not None:
+        visible = np.linalg.norm(locations - origins[rays], axis=1) < depth[rays]
+        locations, rays, hits = locations[visible], rays[visible], hits[visible]
     faces = mesh.positions[mesh.tris[hits]]
     bary, _ = closest_point_on_triangles(locations, faces[:, 0], faces[:, 1], faces[:, 2])
     seen = (mesh.rgb[mesh.tris[hits]] * bary[:, :, None]).sum(axis=1) / RGB_MAX
@@ -245,7 +255,7 @@ def view_error(source, candidate):
         up = np.cross(right, direction)
         origins = centre + direction * radius * 2 + x.ravel()[:, None] * right + y.ravel()[:, None] * up
         directions = np.broadcast_to(-direction, origins.shape)
-        images = [_draw(mesh, query, origins, directions) for mesh, query in zip((source, candidate), queries)]
+        images = [draw(mesh, query, origins, directions) for mesh, query in zip((source, candidate), queries)]
         for background in (0., 1.):
             a, b = [lab(np, np.where(mask[:, None], colours, background)) for colours, mask in images]
             errors.append(np.linalg.norm(a - b, axis=1).mean())

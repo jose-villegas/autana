@@ -360,7 +360,7 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
                 if key in replaced:
                     rows = mesh_bundle.rename_rest(rows, bundle_copies[key], key)
                 rest_parts[key] = mesh_bundle.rest_parts(rows, bundle_copies[key], allow_empty=True)[1:]
-                bundle_rows.extend(rows)
+                bundle_rows.extend(row for row in rows if row[1] != mesh_bundle.HOLD_TYPE)
                 if host_provenance:
                     texture = texture_packs.get(original_packs[name][key].resolve())
                     bundle_hash = hashlib.sha256(data).digest()

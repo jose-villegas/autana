@@ -483,7 +483,7 @@ def render_one_set(job, samples=1, denoise=False, **patches):
 class PoseStoreTests(unittest.TestCase):
     """A set traces only the poses its pose store lacks; a pose whose text changes is traced again, alone."""
 
-    def render(self, poses_text, cache, out, key="render", store=True):
+    def render(self, poses_text, cache, out, key="render", store=True, trace_key=None, crossed=()):
         """render_sets of one poses file holding `poses_text` with a PoseStore under `key` (none unless `store`);
         returns the poses traced, each of which told progress once. A traced pose's files hold its pose line, so a
         set shows which pose each index got."""
@@ -508,12 +508,15 @@ class PoseStoreTests(unittest.TestCase):
         poses.write_text(poses_text)
         inputs = SimpleNamespace(job=lambda: None, scene=lambda: None, samples=1, denoise=False)
         with patch.object(reference_render, "lit_source", return_value=object()), \
+                patch.object(reference_render, "crossed_faces", side_effect=lambda _source, _job, pose, *_: np.array(
+                    crossed if pose[2] == 1 else [], int)), \
                 patch.object(reference_render, "render_poses", side_effect=fake_render), \
                 patch.object(reference_render, "reference_variant", return_value="cuda_ad_rgb"), \
                 patch.object(produce.keys, "gpu_name", return_value="GPU"), \
                 patch.object(produce.keys, "gpu_driver", return_value="1.0"), \
                 contextlib.redirect_stdout(io.StringIO()):
-            reference_render.render_sets(inputs, [(poses, out)], store=produce.PoseStore(cache, key) if store else None,
+            reference_render.render_sets(inputs, [(poses, out)], 
+                                         store=produce.PoseStore(cache, key, trace_key) if store else None,
                                          progress=lambda: told.append(1))
         self.assertEqual(len(told), len(traced), "each traced pose is progress for the stage's guard")
         return traced
@@ -543,6 +546,29 @@ class PoseStoreTests(unittest.TestCase):
             self.assertEqual(len(self.render(poses_text(4, 4, 1.0, 0.01, moved), cache, root / "sixth", store=False)),
                              3,
                              "without a store every pose is traced, each telling progress")
+
+
+    def test_another_card_choice_traces_only_the_poses_whose_rays_cross_other_faces(self):
+        import tempfile
+        from r3d.fitted_variant import poses_text
+        from r3d.reference_render import POSE_SUFFIXES
+
+        poses = [[0.0, 0.0, float(z), 0.0, 0.0, -1.0] for z in (1, 2, 3)]
+        text = poses_text(4, 4, 1.0, 0.01, poses)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+
+            def traced(name, key, crossed, trace_key="trace"):
+                found = self.render(text, root / "cache", root / name, key=key, trace_key=trace_key, crossed=crossed)
+                for index, pose in enumerate(poses):
+                    for suffix in POSE_SUFFIXES:
+                        self.assertEqual((root / name / f"{index:04d}{suffix}").read_text(), repr(pose))
+                return found
+
+            self.assertEqual(traced("first", "cards", [4]), poses)
+            self.assertEqual(traced("repriced", "other cards", [4]), [])
+            self.assertEqual(traced("recarded", "more cards", [4, 5]), poses[:1])
+            self.assertEqual(traced("resourced", "moved", [4], trace_key="another source"), poses)
 
 
 # A floor and a wall in OBJ: a scene a spawned worker loads from its file.
@@ -589,6 +615,39 @@ class RepeatTests(unittest.TestCase):
             renders.append(np.stack([render_linear(source, job, scene, np.array(pose), 16, 12, 0.6, 2) for pose in poses]))
         self.assertGreater(renders[0].mean(), 0.0, "the poses see lit surfaces")
         self.assertEqual(renders[0].tobytes(), renders[1].tobytes())
+
+    @needs_llvm
+    def test_the_crossed_faces_settle_the_picture_whatever_else_is_hidden(self):
+        from r3d.ray_query import RayQuery
+        from r3d.reference_render import crossed_faces, trace
+        from tests.test_r3d_path_bake import SKY, SUN, corridor
+
+        source = corridor()
+        source.twin = coincident_faces(source.p, source.tri_v)[0]
+        source.intersector = RayQuery(source.p, source.tri_v)
+        source.bounce = None
+        job = SimpleNamespace(settings=SimpleNamespace(double_sided=set()), bake=SimpleNamespace(ray_offset=0.01, ao=None))
+        scene = SimpleNamespace(lights=[SUN, SKY], indirect=SimpleNamespace(intensity=1.0))
+        view = np.array([30.0, 20.0, 0.0, -0.3, -0.4, 0.0]), 16, 12, 0.6, 2
+
+        def look(hidden):
+            source.camera_hidden = hidden
+            crossed = crossed_faces(source, job, *view)
+            self.assertIs(source.camera_hidden, hidden)
+            return crossed, trace(source, job, scene, *view)[0]
+
+        faces = np.arange(len(source.tri_v))
+        pictures = {}
+        for seed in range(12):
+            hidden = np.random.default_rng(seed).random(len(faces)) < .5
+            crossed, picture = look(hidden)
+            self.assertTrue(hidden[crossed].all())
+            again, alone = look(np.isin(faces, crossed))
+            np.testing.assert_array_equal(again, crossed)
+            np.testing.assert_array_equal(alone, picture)
+            pictures.setdefault(crossed.tobytes(), picture)
+            np.testing.assert_array_equal(pictures[crossed.tobytes()], picture)
+        self.assertGreater(len(pictures), 1, "some choice changes what the pose sees")
 
     def test_a_set_traces_its_rays_and_bounced_light_on_the_reference_variant(self):
         from tests.test_r3d_path_bake import corridor

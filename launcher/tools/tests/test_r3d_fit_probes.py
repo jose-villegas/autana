@@ -153,7 +153,7 @@ class PrepareReferencesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             work = pathlib.Path(directory) / "work"
             with mock.patch("r3d.reference_render.render_sets", autospec=True,
-                            side_effect=lambda _inputs, sets, store=None, progress=None: rendered.append(sets)), \
+                            side_effect=lambda _inputs, sets, **kwargs: rendered.append(sets)), \
                  mock.patch("r3d.mesh_source.load_source", lambda *a, **k: SimpleNamespace(p=None, tri_v=None)), \
                  mock.patch("r3d.views.probes.select", lambda *a, **k: probes.ProbeViews([[1.0] * 6], [[2.0] * 6] * 2, {})), \
                  mock.patch("r3d.poses.sample_camera_rows", side_effect=AssertionError("fit sampled the path")):

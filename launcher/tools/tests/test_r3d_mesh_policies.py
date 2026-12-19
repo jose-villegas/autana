@@ -201,13 +201,14 @@ class MeshPolicyTests(unittest.TestCase):
         settings = SimpleNamespace(seed=0, position_scale=None, alpha_keep=None, thin=None, double_sided=set(), cards=None, curves=False,
                      meshes=[{'match': {'object': 'vase*'}}],
                      simplify=SimpleNamespace(dense_edge=10, seal_seams=False, colour_deviation=1))
-        job = SimpleNamespace(settings=settings, renderer=SimpleNamespace(visibility=None, variant=SimpleNamespace(name="mesh", triangles=len(faces))),
+        job = SimpleNamespace(settings=settings, object=None, asset_name='mesh',
+                              renderer=SimpleNamespace(visibility=None, variant=SimpleNamespace(name="mesh", triangles=len(faces))),
                               bake=SimpleNamespace(indirect=None, ray_offset=0.01, ao=None, colour_merge_step=6))
         scene = SimpleNamespace(lights=[{'type': 'directional', 'mode': LIGHT_MODE_BAKED, 'direction': [1, 0, 0], 'color': [1, 1, 1], 'intensity': 1}],
                                 tonemap_white=1, indirect=SimpleNamespace(intensity=1))
         query = Open()
         with patch.object(mesh_import, 'load_source', return_value=src), \
-             patch.object(mesh_import, 'RayQuery', return_value=query) as rays, \
+             patch.object(mesh_import.selection, 'RayQuery', return_value=query) as rays, \
              watched_simplify() as run, \
              patch.object(mesh_import, 'shade_placed', wraps=mesh_import.shade_placed) as shade:
             result = mesh_import.bake_geometry(job, scene, carve=True)
@@ -225,8 +226,8 @@ class MeshPolicyTests(unittest.TestCase):
         src.tri_v = np.concatenate([t, t[::-1, ::-1] + len(p)])
         visible = np.repeat([True, False], len(t))
         with patch.object(mesh_import, 'load_source', return_value=src), \
-             patch.object(mesh_import, 'RayQuery', return_value=query), \
-             patch.object(mesh_import, 'visible_triangles', return_value=visible), \
+             patch.object(mesh_import.selection, 'RayQuery', return_value=query), \
+             patch.object(mesh_import.selection, 'visible_triangles', return_value=visible), \
              watched_simplify() as run:
             result = mesh_import.bake_geometry(job, scene, carve=True)
         self.assertEqual(run.call_count, 1)
@@ -367,7 +368,7 @@ class MeshPolicyTests(unittest.TestCase):
                 np.testing.assert_array_equal(found, np.array(expected)[shape_materials])
 
     def test_shading_runs_per_group_in_group_order_lit_as_each_groups_material(self):
-        from r3d import mesh_import
+        from r3d import shade
         lit = []
 
         def shade_lit(src, job, scene, material, p, t, double, intersector, bounce, labels, preserve_corners):
@@ -378,14 +379,14 @@ class MeshPolicyTests(unittest.TestCase):
         positions = np.arange(18, dtype=float).reshape(6, 3)
         tris = np.array([[0, 1, 2], [3, 4, 5], [0, 2, 4]])
         labels = np.array([2, 0, 2])
-        with patch.object(mesh_import, 'shade_lit', side_effect=shade_lit):
-            (*_, by_groups), group_rows = mesh_import.shade_placed(src, job, None, positions, None, tris, labels, None, None,
+        with patch.object(shade, 'shade_lit', side_effect=shade_lit):
+            (*_, by_groups), group_rows = shade.shade_placed(src, job, None, positions, None, tris, labels, None, None,
                                                      groups=np.array([0, 1, 0]))
             self.assertEqual(lit, [(2, 2), (0, 1)])
             np.testing.assert_array_equal(by_groups, [2, 2, 0])
             np.testing.assert_array_equal(group_rows, [0, 2, 1])
             lit.clear()
-            (*_, by_labels), label_rows = mesh_import.shade_placed(src, job, None, positions, None, tris, labels, None, None)
+            (*_, by_labels), label_rows = shade.shade_placed(src, job, None, positions, None, tris, labels, None, None)
             self.assertEqual(lit, [(0, 1), (2, 2)])
             np.testing.assert_array_equal(by_labels, [0, 2, 2])
             np.testing.assert_array_equal(label_rows, [1, 0, 2])

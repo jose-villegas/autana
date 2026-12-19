@@ -121,7 +121,11 @@ def bake_curves(folder, geometry=''):
     """Bake the fixture with the simplifier passing triangles through."""
     from r3d import mesh_import
 
+    simplify = mesh_import.simplify
+
     def passthrough(p, c, t, m, *args, allocation, **options):
+        if allocation.stand_ins:
+            return simplify(p, c, t, m, *args, allocation=allocation, **options)
         # Every triangle is kept, so each object reports all of its own, as simplify's report does.
         allocation.report['object_triangles'] = dict(zip(*np.unique(allocation.tri_o, return_counts=True)))
         return p, c, t, m
@@ -373,13 +377,14 @@ class ThinCurvesTests(unittest.TestCase):
         rest, rest_t = body.vertices + [125, 0, 0], body.faces
         wire_name = 'wire'
         groups = [(OBJECT, wire_name, t), (OBJECT, SURFACE, rest_t + len(p))]
-        for keep, triangles_out in ((0, len(rest_t)), (1, len(t) + len(rest_t))):
+        for keep in (0, 1):
             with self.subTest(keep=keep), tempfile.TemporaryDirectory() as folder:
                 write_source(folder, np.concatenate([p, rest]), groups)
                 job, geometry = bake_curves(folder, f'thin = {{ material = "{wire_name}", keep = {keep} }}\n')
                 self.assertEqual(len(geometry.curves), 0)
-                self.assertEqual(len(geometry.tris), triangles_out)
                 source = load_source(job.settings)
+                self.assertEqual(len(geometry.tris), len(t) + len(rest_t))
+                self.assertEqual(np.count_nonzero(geometry.tri_mat == source.names.index(wire_name)), len(t))
                 owned = thinned_triangles(job.settings.thin, source.tri_m, source.names)
                 self.assertFalse(thin_triangles(source.p, source.tri_v, job.renderer.variant.triangles, owned).any())
                 self.assertTrue(thin_triangles(source.p, source.tri_v, job.renderer.variant.triangles).any())

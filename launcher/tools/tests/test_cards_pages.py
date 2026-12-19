@@ -15,6 +15,17 @@ from tests.r3d_env import needs_llvm  # noqa: E402
 
 
 class PageTests(unittest.TestCase):
+    def test_equal_coverage_bars_keep_their_direction_instead_of_a_checkerboard(self):
+        side = 1 << (texture_asset.MASK1_SIZE_LOG2_MIN + 2)
+        bars = np.indices((side, side))[1] % 2 == 0
+        for bits in (bars, bars.T):
+            page = texture_asset.mask_texture(bits, CARD_MIP_LEVELS, directional=True)
+            for level in page.levels[1:]:
+                mip = np.asarray(level)
+                self.assertEqual(mip.mean(), bits.mean())
+                axis = 0 if bits is bars else 1
+                self.assertFalse(np.diff(mip, axis=axis).any())
+
     def test_padding_nonoverlap_and_overflow(self):
         side = 1 << texture_asset.SIZE_LOG2_MAX
         padding = 1 << (CARD_MIP_LEVELS - 1)
@@ -34,6 +45,18 @@ class PageTests(unittest.TestCase):
             self.assertFalse(pages[page][y:y+height, x-padding:x].any())
         self.assertLess(len(pages), len(masks))
 
+    def test_one_texel_bars_preserve_level_zero_coverage(self):
+        pitch = 1 << (CARD_MIP_LEVELS - 1)
+        side = pitch << texture_asset.MASK1_SIZE_LOG2_MIN
+        y, x = np.indices((side, side))
+        bars = (x - y - 1) % pitch == 0
+        page = texture_asset.mask_texture(bars, CARD_MIP_LEVELS)
+        for level, rows in enumerate(page.levels):
+            with self.subTest(level=level):
+                mip = np.asarray(rows)
+                self.assertGreater(mip.sum(), 0)
+                self.assertAlmostEqual(mip.mean(), bars.mean(), delta=1 / mip.size)
+
     def test_mask1_mips_and_roundtrip(self):
         side = 1 << texture_asset.MASK1_SIZE_LOG2_MIN
         bits = np.zeros((side * 2, side * 2), bool)
@@ -43,25 +66,37 @@ class PageTests(unittest.TestCase):
             block.flat[:count] = True
         indexed = texture_asset.mask_texture(bits, 2)
         mip = np.asarray(indexed.levels[1])
-        for count in range(5):
-            y, x = divmod(count, side)
-            self.assertEqual(bool(mip[y, x]), count >= texture_asset.MASK1_MIP_KEPT)
+        # Ten hits in four-texel blocks round to two (ties to even).
+        np.testing.assert_array_equal(np.flatnonzero(mip), [3, 4])
         blob = texture_asset.pack_ltex(indexed)
-        self.assertEqual(blob.hex(), '010002000302ffffff000000140000001c0000000000000080808000f4400303000000001c00')
+        self.assertEqual(blob.hex(), '010002000302ffffff000000140000001c0000000000000080808000f4400303000000001800')
         decoded = texture_asset.decode(blob)
         self.assertEqual(decoded.format, texture_asset.MASK1)
         self.assertEqual(decoded.palette[1], (texture_asset.ONE,) * texture_asset.TINT_RGB)
         np.testing.assert_array_equal(decoded.levels[0], bits)
         np.testing.assert_array_equal(decoded.levels[1], mip)
 
-    def test_mask1_any_child_keeps_one_texel_through_each_mip(self):
-        side = 1 << (texture_asset.MASK1_SIZE_LOG2_MIN + CARD_MIP_LEVELS - 1)
+    def test_each_one_texel_bar_spans_the_page_at_every_level(self):
+        block = 1 << (CARD_MIP_LEVELS - 1)
+        side = 2 * block << texture_asset.MASK1_SIZE_LOG2_MIN
         bits = np.zeros((side, side), bool)
-        bits[-1, -1] = True
-        indexed = texture_asset.mask_texture(bits, CARD_MIP_LEVELS, keep_any=True)
-        for mip in indexed.levels:
-            self.assertEqual(np.count_nonzero(mip), 1)
-            self.assertEqual(mip[-1][-1], 1)
+        columns = np.array([block, side - block])
+        bits[:, columns] = True
+        page = texture_asset.mask_texture(bits, CARD_MIP_LEVELS)
+        for level, mip in enumerate(page.levels):
+            with self.subTest(level=level):
+                bars = np.asarray(mip)[:, columns >> level]
+                np.testing.assert_array_equal(bars.reshape(-1, 1 << level, len(columns)).sum(axis=1), 1)
+                self.assertEqual(np.count_nonzero(mip), bars.sum())
+
+    def test_largest_remainder_goes_to_the_more_covered_part(self):
+        side = 1 << (texture_asset.MASK1_SIZE_LOG2_MIN + 1)
+        bits = np.zeros((side, side), bool)
+        bits[0, :2] = True
+        bits[-1, -6::2] = True
+        mip = texture_asset.mask_texture(bits, 2).levels[1]
+        self.assertEqual(np.count_nonzero(mip), 1)
+        self.assertEqual(np.count_nonzero(mip[-1]), 1)
 
     def test_card_luvs_chart_zero_is_page_and_every_code_is_one(self):
         from types import SimpleNamespace

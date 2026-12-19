@@ -707,8 +707,9 @@ class KeeperTests(unittest.TestCase):
             self.assertIs(self.keeper.references(self.jobs[0], self.scene), first)
             folder = produce.reference_folder(self.root / "cache", self.keeper.keys(self.jobs[0], self.scene)["reference"])
         self.assertEqual(len(self.submitted), 1)
-        function, (key, _job, _scene, cache, pose_key), _options = self.submitted[0]
-        self.assertEqual(pose_key, self.keeper.keys(self.jobs[0], self.scene)["reference_pose"])
+        function, (key, _job, _scene, cache, *pose_keys), _options = self.submitted[0]
+        stage_keys = self.keeper.keys(self.jobs[0], self.scene)
+        self.assertEqual(pose_keys, [stage_keys["reference_pose"], stage_keys["traced_pose"]])
         self.assertIs(function, stages.kept_references)
         self.assertEqual((key, cache), (self.keeper.keys(self.jobs[0], self.scene)["reference"], self.root / "cache"))
         self.assertIs(first, self.keeper.made[folder])

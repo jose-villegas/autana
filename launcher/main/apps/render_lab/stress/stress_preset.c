@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <string.h>
 
-#include "collections/bits.h"
+#include "apps/render_lab/stress/stress_mask_generated.h"
 #include "collections/bytes_write.h"
 #include "core/tune.h"
 #include "gfx/gfx.h"
@@ -22,34 +22,40 @@
 
 enum { STRESS_PRESETS(STRESS_PRESET_SURFACE) };
 
-#define STRESS_SURFACE_OF(id_)      ((stress_surface_t)STRESS_##id_##_SURFACE)
+#define STRESS_SURFACE_OF(id_)       ((stress_surface_t)STRESS_##id_##_SURFACE)
 
-#define STRESS_OPEN_CUTS            8
-#define STRESS_OPEN_COVERAGE        60
-#define STRESS_CABLE_COVERAGE       80
-#define STRESS_OFFSCREEN_COVERAGE   300
-#define STRESS_DEPTH_COVERAGE       90
-#define STRESS_CABLE_COUNT          300
-#define STRESS_CABLE_KNOTS          3
-#define STRESS_DENSE_CURVE_COUNT    (2 * STRESS_CABLE_COUNT)
-#define STRESS_DENSE_CURVE_KNOTS    5
-#define STRESS_DENSE_FIRST_INNER    (1.0F / 2048.0F)
-#define STRESS_CURVE_COPY_COUNT     64
-#define STRESS_CURVE_DEPTH_COUNT    32
-#define STRESS_CABLE_WIDTH_PX       2.0F
-#define STRESS_HAIR_WIDTH_PX        0.5F
-#define STRESS_DEPTH_WIDTH_PX       1.0F
-#define STRESS_CURVE_DEPTH_Z        (-2.0F)
-#define STRESS_CURVE_LIFT           0.01F
-#define STRESS_CURVE_FRONT_LIFT     0.1F
-#define STRESS_CURVE_FAR_FACTOR     2.82842712F
-#define STRESS_CURVE_DISTANT_FACTOR 8.0F
-#define STRESS_CURVE_HIDDEN_COUNT   (STRESS_CABLE_COUNT * 3 / 4)
-#define STRESS_CURVE_SHORT_PX       (GFX_WIDTH * LAB_SCALE_UNIT / LAB_SCALE_DEFAULT)
-#define STRESS_OCCLUSION_FAR_CUTS   24
-#define STRESS_OCCLUSION_WALL_CUTS  1
-#define STRESS_OCCLUSION_COVERAGE   160
-#define STRESS_OCCLUSION_POSES      1
+#define STRESS_OPEN_CUTS             8
+#define STRESS_OPEN_COVERAGE         60
+#define STRESS_CABLE_COVERAGE        80
+#define STRESS_OFFSCREEN_COVERAGE    300
+#define STRESS_DEPTH_COVERAGE        90
+#define STRESS_CABLE_COUNT           300
+#define STRESS_CABLE_KNOTS           3
+#define STRESS_DENSE_CURVE_COUNT     (2 * STRESS_CABLE_COUNT)
+#define STRESS_DENSE_CURVE_KNOTS     5
+#define STRESS_DENSE_FIRST_INNER     (1.0F / 2048.0F)
+#define STRESS_CURVE_COPY_COUNT      64
+#define STRESS_CURVE_DEPTH_COUNT     32
+#define STRESS_CABLE_WIDTH_PX        2.0F
+#define STRESS_HAIR_WIDTH_PX         0.5F
+#define STRESS_DEPTH_WIDTH_PX        1.0F
+#define STRESS_CURVE_DEPTH_Z         (-2.0F)
+#define STRESS_CURVE_LIFT            0.01F
+#define STRESS_CURVE_FRONT_LIFT      0.1F
+#define STRESS_CURVE_FAR_FACTOR      2.82842712F
+#define STRESS_CURVE_DISTANT_FACTOR  8.0F
+#define STRESS_CURVE_HIDDEN_COUNT    (STRESS_CABLE_COUNT * 3 / 4)
+#define STRESS_CURVE_SHORT_PX        (GFX_WIDTH * LAB_SCALE_UNIT / LAB_SCALE_DEFAULT)
+#define STRESS_OCCLUSION_FAR_CUTS    24
+#define STRESS_OCCLUSION_WALL_CUTS   1
+#define STRESS_OCCLUSION_COVERAGE    160
+#define STRESS_OCCLUSION_POSES       1
+/* Railing walls: near, panels whose bars are a few pixels wide; far, panels
+ * whose bars are under half a pixel wide (test_railing_cards.py). */
+#define STRESS_RAILING_NEAR_COPIES   4
+#define STRESS_RAILING_NEAR_COVERAGE 120
+#define STRESS_RAILING_FAR_COPIES    64
+#define STRESS_RAILING_FAR_COVERAGE  40
 
 /* Shape, cuts, copies, layout, coverage percent, surface, camera, replay poses and recording. */
 const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
@@ -161,6 +167,22 @@ const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
                             STRESS_CAMERA, 6},
     [STRESS_FOLIAGE_FAR_OPAQUE] = {STRESS_SHAPE_FOLIAGE, 24, 36, STRESS_LAYOUT_WALL, 70,
                                    STRESS_SURFACE_OF(FOLIAGE_FAR_OPAQUE), STRESS_CAMERA, 6},
+    /* A railing near, a few panels over the view, and far, many small ones
+     * whose bars are thinner than a pixel; each a card cut by the MASK1
+     * railing beside its twin, whose rails and bars are drawn as geometry: the
+     * card keeps every bar through its mips where thin geometry drops them. */
+    [STRESS_RAILING_NEAR] = {STRESS_SHAPE_PLANE, 1, STRESS_RAILING_NEAR_COPIES, STRESS_LAYOUT_WALL,
+                             STRESS_RAILING_NEAR_COVERAGE, STRESS_SURFACE_OF(RAILING_NEAR), STRESS_CAMERA, 1,
+                             .hold_camera = true},
+    [STRESS_RAILING_NEAR_BARS] = {STRESS_SHAPE_RAILING_BARS, 1, STRESS_RAILING_NEAR_COPIES, STRESS_LAYOUT_WALL,
+                                  STRESS_RAILING_NEAR_COVERAGE, STRESS_SURFACE_OF(RAILING_NEAR_BARS), STRESS_CAMERA, 1,
+                                  .hold_camera = true},
+    [STRESS_RAILING_FAR] = {STRESS_SHAPE_PLANE, 1, STRESS_RAILING_FAR_COPIES, STRESS_LAYOUT_WALL,
+                            STRESS_RAILING_FAR_COVERAGE, STRESS_SURFACE_OF(RAILING_FAR), STRESS_CAMERA, 1,
+                            .hold_camera = true},
+    [STRESS_RAILING_FAR_BARS] = {STRESS_SHAPE_RAILING_BARS, 1, STRESS_RAILING_FAR_COPIES, STRESS_LAYOUT_WALL,
+                                 STRESS_RAILING_FAR_COVERAGE, STRESS_SURFACE_OF(RAILING_FAR_BARS), STRESS_CAMERA, 1,
+                                 .hold_camera = true},
     [STRESS_BUTTERFLIES] = {STRESS_SHAPE_PLANE, 1, STRESS_BUTTERFLY_COPIES, STRESS_LAYOUT_WALL, 80,
                             STRESS_SURFACE_OF(BUTTERFLIES), STRESS_CAMERA, 6, .scene = STRESS_BUTTERFLY_SCENE},
     [STRESS_FEW_BUTTERFLIES] = {STRESS_SHAPE_PLANE, 1, STRESS_FEW_BUTTERFLY_COPIES, STRESS_LAYOUT_WALL, 80,
@@ -381,6 +403,33 @@ make_card(const stress_params_t* p, const stress_buffers_t* b) {
     }
 }
 
+/* The quads the railing's bars twin draws: its rails and every bar. */
+#define STRESS_RAILING_PARTS ((int)(sizeof stress_railing_parts / sizeof stress_railing_parts[0]))
+
+/* Texel `texel` of the railing mask's side as a unit-square coordinate,
+ * across (u) or down (v), as a plane's UVs place the mask. */
+static float
+railing_at(int texel, bool down) {
+    const float t = (float)texel / (float)(1 << STRESS_MASK_SIZE_LOG2);
+    return down ? (0.5F - t) : (t - 0.5F);
+}
+
+/* Each of the railing mask's parts as its own quad over the texels it
+ * covers: the geometry a railing costs undrawn as a card. A corner's top
+ * texel row is its quad's top, so the quad keeps the card's winding. */
+static void
+make_railing_bars(const stress_buffers_t* b) {
+    for (int q = 0; q < STRESS_RAILING_PARTS; q++) {
+        const uint8_t* part = stress_railing_parts[q];
+        for (int k = 0; k < QUAD_VERTICES; k++) {
+            const int v = (QUAD_VERTICES * q) + k;
+            b->positions[v] = (vec3f_t){railing_at(part[quad_corners[k][0] ? 2 : 0], false),
+                                        railing_at(part[quad_corners[k][1] ? 1 : 3], true), 0.0F};
+            b->triangles[(2 * q) + (k / 3)][k % 3] = (uint16_t)v;
+        }
+    }
+}
+
 /* The preset's shape's counts. */
 static primitive_counts_t
 counts_of(const stress_params_t* p) {
@@ -395,6 +444,8 @@ counts_of(const stress_params_t* p) {
             return (primitive_counts_t){3 * triangles, triangles};
         }
         case STRESS_SHAPE_FOLIAGE: return (primitive_counts_t){QUAD_VERTICES * p->cuts, 2 * p->cuts};
+        case STRESS_SHAPE_RAILING_BARS:
+            return (primitive_counts_t){QUAD_VERTICES * STRESS_RAILING_PARTS, 2 * STRESS_RAILING_PARTS};
         case STRESS_SHAPE_PLANE: return primitive_plane_counts(&s.plane);
         case STRESS_SHAPE_SPHERE: return primitive_sphere_counts(&s.sphere);
         case STRESS_SHAPE_CUBE: return primitive_cube_counts(&s.cube);
@@ -434,6 +485,7 @@ make(const stress_params_t* p, const stress_buffers_t* b, primitive_mesh_t* m) {
         case STRESS_SHAPE_GRID: make_mixed(p, b); break;
         case STRESS_SHAPE_CARD: make_card(p, b); break;
         case STRESS_SHAPE_FOLIAGE: make_foliage(p, b); break;
+        case STRESS_SHAPE_RAILING_BARS: make_railing_bars(b); break;
         case STRESS_SHAPE_PLANE: return primitive_plane(&s.plane, m);
         case STRESS_SHAPE_SPHERE: return primitive_sphere(&s.sphere, m);
         case STRESS_SHAPE_CUBE: return primitive_cube(&s.cube, m);
@@ -615,6 +667,7 @@ stress_cut_px(const stress_params_t* p, int short_px) {
         case STRESS_SHAPE_SPHERE: return MATH_PI * width / (float)sphere_segments(p->cuts);
         case STRESS_SHAPE_CYLINDER: return 0.5F * width;
         case STRESS_SHAPE_FOLIAGE: return STRESS_FOLIAGE_CARD_SIDE * width;
+        case STRESS_SHAPE_RAILING_BARS: return width;
     }
     return 0.0F;
 }
@@ -633,13 +686,7 @@ stress_cut_px(const stress_params_t* p, int short_px) {
 #define STRESS_BRICK_STEP       8
 #define STRESS_TEXTURE_SIDE     (1 << STRESS_TEXTURE_SIZE_LOG2)
 #define STRESS_TEXTURE_LEVELS   (STRESS_TEXTURE_SIZE_LOG2 - R3D_TEXTURE_SIZE_LOG2_MIN + 1)
-#define STRESS_MASK_SIDE        (1 << STRESS_MASK_SIZE_LOG2)
-#define STRESS_MASK_LEVELS      (STRESS_MASK_SIZE_LOG2 - R3D_TEXTURE_MASK1_SIZE_LOG2_MIN + 1)
-/* One texel in this many inside the disc is a hole: the disc keeps pi/4 of
- * the square, so the mask keeps about 0.7 of a card. */
-#define STRESS_MASK_HOLE_PERIOD 10
-#define STRESS_MASK_SEED        0x1EAFU
-#define STRESS_MASK_TINT        128
+#define STRESS_BRICK_TEXELS_OFF (R3D_TEXTURE_HEADER_SIZE + (R3D_TEXTURE_COLOURS * R3D_TEXTURE_PALETTE_STRIDE))
 
 static int
 brick_index(int x, int y) {
@@ -652,77 +699,32 @@ brick_index(int x, int y) {
     return 1 + (int)(rng_hash(STRESS_BRICK_SEED, brick, (uint32_t)course, 0) % STRESS_BRICK_COLOURS);
 }
 
-/* A textured surface's entry: its format, level 0's side, its levels and tint. */
+/* The generated MASK1 entry a surface draws, or NULL for the brick. */
 typedef struct {
-    uint16_t format;
-    int size_log2, levels;
-    uint8_t tint;
-} stress_entry_t;
+    const uint8_t* ltex;
+    size_t bytes;
+} stress_mask_t;
 
-static stress_entry_t
-entry_of(stress_surface_t surface) {
-    return surface == STRESS_SURFACE_MASKED
-               ? (stress_entry_t){R3D_TEXTURE_MASK1, STRESS_MASK_SIZE_LOG2, STRESS_MASK_LEVELS, STRESS_MASK_TINT}
-               : (stress_entry_t){R3D_TEXTURE_INDEX4, STRESS_TEXTURE_SIZE_LOG2, STRESS_TEXTURE_LEVELS,
-                                  STRESS_BRICK_TINT};
-}
-
-static size_t
-palette_bytes(stress_entry_t e) {
-    return (size_t)r3d_texture_colours(e.format) * R3D_TEXTURE_PALETTE_STRIDE;
+static stress_mask_t
+mask_of(stress_surface_t surface) {
+    switch (surface) {
+        case STRESS_SURFACE_MASKED: return (stress_mask_t){stress_mask_ltex, sizeof stress_mask_ltex};
+        case STRESS_SURFACE_RAILING: return (stress_mask_t){stress_railing_ltex, sizeof stress_railing_ltex};
+        default: return (stress_mask_t){NULL, 0};
+    }
 }
 
 size_t
 stress_texture_bytes(stress_surface_t surface) {
-    const stress_entry_t e = entry_of(surface);
-    size_t bytes = R3D_TEXTURE_HEADER_SIZE + palette_bytes(e);
-    for (int l = 0; l < e.levels; l++) {
-        bytes += r3d_texture_level_bytes(e.format, e.size_log2 - l);
+    const stress_mask_t mask = mask_of(surface);
+    if (mask.ltex != NULL) {
+        return mask.bytes;
+    }
+    size_t bytes = STRESS_BRICK_TEXELS_OFF;
+    for (int l = 0; l < STRESS_TEXTURE_LEVELS; l++) {
+        bytes += r3d_texture_level_bytes(R3D_TEXTURE_INDEX4, STRESS_TEXTURE_SIZE_LOG2 - l);
     }
     return bytes;
-}
-
-/* Texel (x, y) of the mask's level 0: inside the disc and not a hole.
- * Doubled coordinates put the disc's centre between the middle texels. */
-static bool
-mask_kept(int x, int y) {
-    const int dx = (2 * x) + 1 - STRESS_MASK_SIDE;
-    const int dy = (2 * y) + 1 - STRESS_MASK_SIDE;
-    const bool in_disc = (dx * dx) + (dy * dy) < STRESS_MASK_SIDE * STRESS_MASK_SIDE;
-    return in_disc && rng_hash(STRESS_MASK_SEED, (uint32_t)x, (uint32_t)y, 0) % STRESS_MASK_HOLE_PERIOD != 0;
-}
-
-/* Kept texels among the 2x2 of a level `side` wide whose top-left is (x, y). */
-static int
-kept_under(const uint8_t* level, int side, int x, int y) {
-    int count = 0;
-    for (int k = 0; k < 4; k++) {
-        count += bits8_get(level, (size_t)((y + (k / 2)) * side) + (size_t)x + (size_t)(k % 2)) ? 1 : 0;
-    }
-    return count;
-}
-
-/* The mask's colour 1 is the mean, so a kept texel draws the vertex light;
- * level 0 from mask_kept(), each mip from the level above. */
-static void
-write_mask(uint8_t* palette, uint8_t* texels) {
-    memset(palette + R3D_TEXTURE_PALETTE_STRIDE, R3D_TEXTURE_ONE, R3D_TEXTURE_TINT_RGB);
-    const uint8_t* above = NULL;
-    for (int l = 0; l < STRESS_MASK_LEVELS; l++) {
-        const int side = STRESS_MASK_SIDE >> l;
-        for (int y = 0; y < side; y++) {
-            for (int x = 0; x < side; x++) {
-                const bool kept = above == NULL
-                                      ? mask_kept(x, y)
-                                      : kept_under(above, 2 * side, 2 * x, 2 * y) >= R3D_TEXTURE_MASK1_MIP_KEPT;
-                if (kept) {
-                    bits8_set(texels, (size_t)(y * side) + (size_t)x);
-                }
-            }
-        }
-        above = texels;
-        texels += r3d_texture_level_bytes(R3D_TEXTURE_MASK1, STRESS_MASK_SIZE_LOG2 - l);
-    }
 }
 
 /* Mortar is pale; bricks run a warm ramp. A level's texel is its 2x2
@@ -750,32 +752,34 @@ write_brick(uint8_t* palette, uint8_t* texels) {
 
 void
 stress_texture_write(stress_surface_t surface, uint8_t* ltex) {
-    const stress_entry_t e = entry_of(surface);
+    const stress_mask_t mask = mask_of(surface);
+    if (mask.ltex != NULL) {
+        memcpy(ltex, mask.ltex, mask.bytes);
+        return;
+    }
     memset(ltex, 0, stress_texture_bytes(surface));
     const uint16_t version = R3D_TEXTURE_VERSION;
+    const uint16_t format = R3D_TEXTURE_INDEX4;
     memcpy(ltex + R3D_TEXTURE_AT_VERSION, &version, sizeof version);
-    memcpy(ltex + R3D_TEXTURE_AT_FORMAT, &e.format, sizeof e.format);
-    ltex[R3D_TEXTURE_AT_SIZE_LOG2] = (uint8_t)e.size_log2;
-    ltex[R3D_TEXTURE_AT_LEVELS] = (uint8_t)e.levels;
-    memset(ltex + R3D_TEXTURE_AT_TINT, e.tint, R3D_TEXTURE_TINT_RGB);
+    memcpy(ltex + R3D_TEXTURE_AT_FORMAT, &format, sizeof format);
+    ltex[R3D_TEXTURE_AT_SIZE_LOG2] = STRESS_TEXTURE_SIZE_LOG2;
+    ltex[R3D_TEXTURE_AT_LEVELS] = STRESS_TEXTURE_LEVELS;
+    memset(ltex + R3D_TEXTURE_AT_TINT, STRESS_BRICK_TINT, R3D_TEXTURE_TINT_RGB);
     bytes_write_u32(ltex + R3D_TEXTURE_AT_PALETTE_OFF, R3D_TEXTURE_HEADER_SIZE);
-    bytes_write_u32(ltex + R3D_TEXTURE_AT_TEXELS_OFF, R3D_TEXTURE_HEADER_SIZE + (uint32_t)palette_bytes(e));
-    uint8_t* palette = ltex + R3D_TEXTURE_HEADER_SIZE;
-    if (surface == STRESS_SURFACE_MASKED) {
-        write_mask(palette, palette + palette_bytes(e));
-    } else {
-        write_brick(palette, palette + palette_bytes(e));
-    }
+    bytes_write_u32(ltex + R3D_TEXTURE_AT_TEXELS_OFF, STRESS_BRICK_TEXELS_OFF);
+    write_brick(ltex + R3D_TEXTURE_HEADER_SIZE, ltex + STRESS_BRICK_TEXELS_OFF);
 }
 
 /* Each vertex's UV in 1/16 texel (R3D_TEXTURE_UV_SHIFT) from origin 0: a
- * foliage card's corners span its texture once, a plane's spans the brick
- * STRESS_TEXTURE_REPEATS times from where each vertex lies on it. */
+ * foliage card's corners span its texture once; a plane spans a generated mask
+ * once and the brick STRESS_TEXTURE_REPEATS times, from where each vertex
+ * lies on it. */
 static void
 texture_uvs(const stress_params_t* p, int vertex_count, const stress_buffers_t* b) {
     const int one = 1 << R3D_TEXTURE_UV_SHIFT;
     if (p->shape == STRESS_SHAPE_FOLIAGE) {
-        const int side = (1 << entry_of(p->surface).size_log2) * one;
+        const int log2_side = p->surface == STRESS_SURFACE_TEXTURED ? STRESS_TEXTURE_SIZE_LOG2 : STRESS_MASK_SIZE_LOG2;
+        const int side = (1 << log2_side) * one;
         for (int v = 0; v < vertex_count; v++) {
             const uint8_t* corner = quad_corners[v % QUAD_VERTICES];
             b->uvs[v][0] = (int16_t)(corner[0] * side);
@@ -783,7 +787,9 @@ texture_uvs(const stress_params_t* p, int vertex_count, const stress_buffers_t* 
         }
         return;
     }
-    const float to_texels = (float)(STRESS_TEXTURE_SIDE * STRESS_TEXTURE_REPEATS * one);
+    const bool masked = mask_of(p->surface).ltex != NULL;
+    const int span = masked ? (1 << STRESS_MASK_SIZE_LOG2) : (STRESS_TEXTURE_SIDE * STRESS_TEXTURE_REPEATS);
+    const float to_texels = (float)(span * one);
     for (int v = 0; v < vertex_count; v++) {
         b->uvs[v][0] = (int16_t)lroundf((b->positions[v].x + 0.5F) * to_texels);
         b->uvs[v][1] = (int16_t)lroundf((0.5F - b->positions[v].y) * to_texels);

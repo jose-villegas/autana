@@ -53,8 +53,8 @@ class ObjectBudgetTests(unittest.TestCase):
                       thin=NS(material='leaf', keep=0.7),
                       simplify=NS(dense_edge=0.5, seal_seams=True, colour_deviation=1),
                       meshes=[{'match': {'object': 'far'}}])
-        job = NS(settings=settings, renderer=NS(visibility=NS(source='camera_region'),
-                                                variant=NS(name='full', triangles=2000)), bake=None)
+        job = NS(settings=settings, object=None, asset_name='props', bake=None,
+                 renderer=NS(visibility=NS(source='camera_region'), variant=NS(name='full', triangles=2000)))
         stages = []
         def mask(*args, **kwargs):
             result = original_mask(*args, **kwargs)
@@ -82,13 +82,13 @@ class ObjectBudgetTests(unittest.TestCase):
             return result
         original_mask = mesh_source.drop_masked
         with patch.object(importer, 'load_source', return_value=src), \
-                patch.object(importer, 'RayQuery'), \
+                patch.object(importer.selection, 'RayQuery'), \
                 patch.object(importer, 'path_light_for', return_value=None), \
                 patch.object(mesh_source, 'drop_masked', side_effect=mask), \
-                patch.object(importer, 'visible_triangles', side_effect=visible), \
+                patch.object(importer.selection, 'visible_triangles', side_effect=visible), \
                 patch.object(importer, 'densify', side_effect=dense), \
                 patch.object(owner, 'repair', side_effect=repair), \
-                patch.object(importer, 'shade_unlit', side_effect=lambda src, mat, p, t, double: (p, np.full_like(p, 100), t)):
+                patch.object(importer.shade, 'shade_unlit', side_effect=lambda src, mat, p, t, double: (p, np.full_like(p, 100), t)):
             result = importer.bake_geometry(job, None, carve=True)
         self.assertEqual(stages, ['alpha', 'visibility', 'thin/dense', 'seal'])
         _, (positions, _, faces, materials) = result.shapes[0]["copies"][0]

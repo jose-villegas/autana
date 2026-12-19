@@ -19,6 +19,9 @@ CANDIDATE_MIN_SAMPLES = 20
 CARD_RADIUS = 90.0
 # Maximum planes selected per material.
 CARD_LIMIT = 256
+# Matched masked parts share storage but each copy draws. Limit recovery so fixed
+# cards leave room for object floors and shared-error refinement.
+CARD_FALLBACK_SHARE = 0.10
 # Score multiplier for projected area just outside the slab.
 W_PENALTY = 10.0
 # Per-card score floor in squared slab half-depths.
@@ -45,3 +48,7 @@ IMPOSTOR_TEXELS = 32
 CARD_MIP_LEVELS = 3
 # Copy match metadata for the represented source object names of a partial material.
 CARD_MATCH_OBJECTS = "objects"
+# Pairs of source object name and unit ordinal, or a material match that excludes barred units.
+CARD_MATCH_UNIT = "unit"
+CARD_MATCH_ORNAMENTS = "ornaments"
+CARD_MATCH_EXCLUDE_UNITS = "exclude_units"

@@ -168,7 +168,7 @@ class PipelineMeasuresTests(unittest.TestCase):
     def test_importer_counts_real_stage_boundaries_without_gpu(self):
         import numpy as np
         from types import SimpleNamespace as NS
-        from r3d import mesh_import, lit_mesh, mesh_source
+        from r3d import mesh_import, shade, lit_mesh, mesh_source
         source = NS(p=np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]]),
                     tri_o=np.zeros(4, dtype=int), object_names=["mesh"],
                     tri_v=np.array([[0, 1, 2], [1, 3, 2], [0, 1, 2], [0, 1, 2]]), tri_t=np.zeros((4, 3), dtype=int),
@@ -180,18 +180,18 @@ class PipelineMeasuresTests(unittest.TestCase):
         recorder = process_budget.StepRecorder(probe=lambda gpu: (100, None), interval=None)
         with patch.object(mesh_import, "load_source", return_value=source), \
                 patch.object(mesh_source, "drop_masked", return_value=(source.tri_v[:3], source.tri_t[:3], source.tri_m[:3], np.array([True, True, True, False]))), \
-                patch.object(mesh_import, "RayQuery"), \
-                patch.object(mesh_import, "visible_triangles", return_value=np.array([True, True, False])), \
-                patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)):
+                patch.object(mesh_import.selection, "RayQuery"), \
+                patch.object(mesh_import.selection, "visible_triangles", return_value=np.array([True, True, False])), \
+                patch.object(shade, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)):
             geometry = mesh_import.bake_geometry(job, None, recorder=recorder)
         mesh = NS(tris=geometry.tris, lod=None, groups=None)
         with tempfile.TemporaryDirectory() as directory, patch.object(mesh_import, "bake_lit_mesh", return_value=mesh), \
                 patch.object(lit_mesh, "mesh_blob", return_value=b"mesh"):
             mesh_import.write_baked(job, None, pathlib.Path(directory), "fixture", geometry, recorder=recorder)
         self.assertEqual([row["step"] for row in recorder.rows],
-                         ["source load", "alpha mask", "stacked copies", "visibility", "thin", "light", "simplify", "meshlets", "write"])
+                         ["source load", "stacked copies", "alpha mask", "visibility", "thin", "light", "simplify", "meshlets", "write"])
         self.assertEqual([(row["triangles_in"], row["triangles_out"]) for row in recorder.rows],
-                         [(0, 4), (4, 3), (3, 3), (3, 2), (2, 1), (1, 1), (1, 1), (1, 1), (1, 1)])
+                         [(0, 4), (4, 4), (4, 3), (3, 2), (2, 1), (1, 1), (1, 1), (1, 1), (1, 1)])
         self.assertTrue(all(row["peak_vram_bytes"] is None for row in recorder.rows))
         self.assertFalse(hasattr(mesh, "measurements"))
 

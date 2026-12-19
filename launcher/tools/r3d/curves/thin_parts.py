@@ -1,7 +1,8 @@
 """Detect connected thin surfaces from the source's start budget, without names.
 
-This is the sole thin-part rule. Attribute protection must use it only when
-geometry.curves is off; protection and curve extraction never act together.
+Cables need THIN_SLENDERNESS_MIN along their centreline and a width small for the budget.
+Card rows allow stockier bars at UNIT_SLENDERNESS because parallel neighbours support the fit.
+Attribute protection and curve extraction never act together.
 """
 
 from dataclasses import dataclass, replace
@@ -103,8 +104,7 @@ def find_thin_parts(positions, triangles, side):
     if not np.isfinite(side) or side <= 0:
         raise ValueError("budget side must be finite and positive")
     positions, triangles = np.asarray(positions), np.asarray(triangles)
-    from r3d.geometry import principal_frame, triangle_areas
-    from r3d.simplify import object_groups
+    from r3d.geometry import object_groups, principal_frame, triangle_areas
 
     if not len(triangles):
         return []
@@ -136,7 +136,9 @@ def find_thin_parts(positions, triangles, side):
 
 
 def resting(part, positions, triangles, search):
-    """Whether `part` lies along the other triangles, by RESTING_SHARE and its reach; `search` holds them all."""
+    """Keep attached trim in the mesh when RESTING_SHARE of its vertices lie within RESTING_REACH_PER_WIDTH
+    times its width of other geometry. This world-space contact test works without the probe views that
+    flush_units needs to judge a grille by projected displacement."""
     reach = RESTING_REACH_PER_WIDTH * part.width
     own = np.zeros(len(triangles), dtype=bool)
     own[part.triangles] = True

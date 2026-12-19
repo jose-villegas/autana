@@ -386,11 +386,15 @@ def within(drawn, stored, triangles, ceiling) -> bool:
     return (triangles is None or drawn <= triangles) and (ceiling is None or stored <= ceiling)
 
 
+class BudgetError(SettingsError):
+    """A different card selection may fit these limits."""
+
+
 def check(drawn, stored, triangles, ceiling):
     """Report both totals and limits when either budget is exceeded."""
     if not within(drawn, stored, triangles, ceiling):
-        raise SettingsError(f"scene emitted {drawn} drawn triangles (budget {triangles}) and "
-                            f"{stored} stored triangles (ceiling {ceiling})")
+        raise BudgetError(f"scene emitted {drawn} drawn triangles (budget {triangles}) and "
+                          f"{stored} stored triangles (ceiling {ceiling})")
 
 
 def _refine(pieces, below, best):
@@ -415,7 +419,7 @@ def _refine(pieces, below, best):
     return calls
 
 
-def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -> SharedError:
+def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), floor_share=None) -> SharedError:
     """Solve the floor and shared error, allowing estimated costs to overrun. `fixed` holds the (drawn, stored)
     triangles outside the pieces; each trial also charges both totals the split reserve of its rest."""
     pieces = tuple(pieces)
@@ -437,7 +441,8 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
     def fits(result):
         return within(result[1], result[2], drawn, stored)
 
-    full = trial(0.0, FLOOR_SHARE, full=True)
+    shares = FLOOR_SHARES if floor_share is None else (floor_share,)
+    full = trial(0.0, shares[0], full=True)
     if fits(full):
         return full[0]
 
@@ -462,7 +467,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
             for index, floor in zip(need_outlines, pool().map(_outline_piece, need_outlines)):
                 pieces[index].__dict__["_outline_floor"] = floor
 
-        for share in FLOOR_SHARES:
+        for share in shares:
             caps = [cap(piece, share) for piece in pieces]
             high = max(caps, default=0.0)
             _measure(pieces, caps, pool)
@@ -470,12 +475,13 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
             if within(floors[1] - fixed[0], floors[2] - fixed[1], floor_drawn, floor_stored):
                 break
         else:
-            if not estimated:
-                raise SettingsError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
-                                    f"including {fixed[0]} drawn and {fixed[1]} stored fixed triangles at share {share:g}, over the reserve of "
-                                    f"{FLOOR_BUDGET_SHARE:g} after fixed triangles in budget {drawn} and ceiling "
-                                    f"{stored} (drawn reserve {floor_drawn}, stored reserve {floor_stored})")
-            return floors[0]
+            # The reserve only selects a share: without one, the coarsest stands wherever the limits hold it.
+            if not fits(floors):
+                if estimated:
+                    return floors[0]
+                raise BudgetError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
+                                  f"including {fixed[0]} drawn and {fixed[1]} stored fixed triangles at share {share:g}, "
+                                  f"over budget {drawn} and ceiling {stored}")
 
     minimum = ERROR_RESOLUTION * min((piece.diagonal for piece in pieces if piece.diagonal > 0), default=0.0)
 

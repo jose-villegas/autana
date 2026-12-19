@@ -14,7 +14,7 @@ from r3d.cards import CARD_EPSILON, CARD_SILHOUETTE_MIN, cards_report, decide
 from r3d.import_settings import albedo_jobs, load_import_settings
 from r3d.light import drop_masked
 from r3d.mesh_source import load_source
-from tests.test_cards import SEEDS, SIDE, leaf_import, quads, card_settings
+from tests.test_cards import profitable_cards, SEEDS, SIDE, leaf_import, quads, card_settings
 from tests.r3d_env import needs_llvm  # noqa: E402
 
 
@@ -32,6 +32,7 @@ def report_job(root):
 
 
 class CardsReportTests(unittest.TestCase):
+    @profitable_cards
     def test_material_report_weights_coverage_and_scales_cost_by_prototypes(self):
         import numpy as np
         from r3d.cards import CARD_COVERED_MIN, emit
@@ -50,7 +51,8 @@ class CardsReportTests(unittest.TestCase):
                  spill=0., objects_kept=[0], triangles=faces, pages=2, texture_bytes=32),
         ])
         with patch.object(decide, 'candidates', return_value=groups):
-            _, by_material = decide.carded(SimpleNamespace(names=['leaf']), None, {}, lambda _: (shape, next(reports)))
+            _, by_material = decide.carded(SimpleNamespace(names=['leaf']), None, {}, lambda _: (shape, next(reports)),
+                                            units=[])
         report = by_material['leaf']
         self.assertAlmostEqual(report['covered'], (4 * CARD_COVERED_MIN + 1) / 5)
         self.assertAlmostEqual(report['covered_area'], (6 * .25 + 2) / 8)

@@ -754,7 +754,10 @@ class StageTests(unittest.TestCase):
         self.assertIn(("reference_render.py", "render_sets"), kept)
         self.assertNotIn(("reference_render.py", "main"), kept)
         self.assertNotIn(("reference_set.py", "held_out_rows"), kept)
-        self.assertFalse({name for path, name in kept if path == "mesh_bundle.py"})
+        # Selection names card prototypes, but only mesh emission builds far levels and writes a bundle.
+        self.assertIn(("mesh_bundle.py", "prototype_rows"), kept)
+        self.assertNotIn(("mesh_import.py", "bake_far_level"), kept)
+        self.assertNotIn(("mesh_bundle.py", "encode"), kept)
 
 
 if __name__ == "__main__":

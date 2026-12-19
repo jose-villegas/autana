@@ -89,12 +89,17 @@ class ReferenceInputs:
     samples: int                  # the fit recipe's rays per pixel side of a reference render
     denoise: bool                 # the fit recipe's: denoise each reference render
     probes: SimpleNamespace       # the import's geometry.probes
+    triangle_ceiling: int | None = None
+    triangle_budget: int | None = None  # The start budget can change which units hide on camera rays.
+    visibility: SimpleNamespace | None = None
 
     def sets(self):
         return fit_sets()
 
     def job(self):
-        return SimpleNamespace(settings=self.settings, bake=self.bake)
+        variant = SimpleNamespace(triangles=self.triangle_budget, ceiling=self.triangle_ceiling)
+        renderer = SimpleNamespace(variant=variant, visibility=self.visibility, fit=True)
+        return SimpleNamespace(settings=self.settings, bake=self.bake, renderer=renderer)
 
     def scene(self):
         return SimpleNamespace(lights=self.lights, indirect=self.indirect, tonemap_white=self.tonemap_white,
@@ -107,10 +112,13 @@ def reference_inputs(job, scene):
     return ReferenceInputs(settings=job.settings, bake=job.bake, lights=scene.lights, indirect=scene.indirect,
                            tonemap_white=scene.tonemap_white, camera=scene.camera.components["camera"],
                            region=scene.region, samples=renderer.fit.samples, denoise=renderer.fit.denoise,
-                           probes=job.settings.fit.probes)
+                           probes=job.settings.fit.probes,
+                           triangle_ceiling=getattr(renderer.variant, "ceiling", None) if job.settings.cards else None,
+                           triangle_budget=renderer.variant.triangles if job.settings.cards is not None else None,
+                           visibility=renderer.visibility if job.settings.cards and job.settings.simplify else None)
 
 
-def prepare_references(inputs, work, store=None, progress=None):
+def prepare_references(inputs, work, store=None, progress=None, *, hidden_cards=None):
     """Write and render the probe faces and return the training view count."""
     from r3d.reference_render import render_sets
 
@@ -118,32 +126,35 @@ def prepare_references(inputs, work, store=None, progress=None):
     count = probe_poses(inputs, work)
     sets = inputs.sets()
     render_sets(inputs, [(work / poses, work / reference) for poses, reference in sets.training + sets.held_out],
-                store=store, progress=progress)
+                store=store, progress=progress, hidden_cards=hidden_cards)
     return count
 
 
-def probe_views(settings, scene):
+def probe_views(settings, scene, *, source=None, query=None, targets=None):
     """Choose training and held-out probe faces. Alpha-masked triangles let rays through cut texels."""
     import numpy as np
 
     from r3d.light import AlphaTest
     from r3d.mesh_source import load_source
     from r3d.ray_query import RayQuery
+    from r3d.import_settings import seal_camera
     from r3d.views import probes
 
-    source = load_source(settings, np.float32)
-    query = None
-    if settings.alpha_keep is not None:
+    if source is None:
+        source = load_source(settings, np.float32)
+    if query is None and settings.alpha_keep is not None:
         query = RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, settings.alpha_keep))
-    near = scene.camera.components["camera"].near_z
-    return probes.select(source.p, source.tri_v, scene.region, near, settings.fit.probes.spacing, PROBE_SEED, query=query)
+    region, near = seal_camera(scene) or (None, None)
+    options = settings.fit.probes
+    spacing = options.spacing if options is not None else None
+    return probes.select(source.p, source.tri_v, region, near, spacing, PROBE_SEED, query=query, targets=targets)
 
 
 def probe_face(settings):
     """A probe face's square size in pixels: geometry.probes.face, or the probes' default."""
     from r3d.views import probes
 
-    face = settings.fit.probes.face
+    face = settings.fit.probes.face if settings.fit.probes is not None else None
     return probes.PROBE_FACE if face is None else face
 
 

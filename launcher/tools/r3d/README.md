@@ -368,6 +368,10 @@ Each traced pose is kept in the bake cache's `reference-poses` folder (`produce.
 only the poses the store lacks, puts each in as it finishes and links the rest, so moving one camera pose re-traces
 that pose alone. The lock still records the packed set only.
 
+A new card choice moves the `reference_pose` key, yet changes a picture only where its camera rays pass a hidden face.
+So a pose the store lacks is looked up again by the `traced_pose` key, which leaves the card choice out, and the
+hidden faces its own rays cross (`crossed_faces`). Only the poses that see another choice are traced.
+
 Since a set differs between GPU models, the bake locks it: the Bakes reference job chooses its poses, renders
 them and packs what the fit reads
 (`pack_references`: the training pictures and normals and the pose files) into `<entry>.reference.tar.xz`, and a

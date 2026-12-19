@@ -3,13 +3,16 @@
 import numpy as np
 
 from r3d.cards import decide, CARD_RING_VIEWS
+from r3d.cards.bake import silhouette_rule
 from r3d.cards.choose import card_from, plane_axes
+from r3d.cards.switch_inputs import bake_inputs
 from r3d.geometry import principal_frame
+from r3d.leaks import view_batches
 from r3d.light import AlphaTest
 from r3d.mesh_source import with_triangles
 from r3d.obj import Texture
 from r3d.objects.instances import place, place_triangles
-from r3d.poses import WORLD_UP, camera_rays
+from r3d.poses import WORLD_UP
 from r3d.ray_query import RayQuery
 from r3d.texture.uv_transfer import UV_SHIFT
 from r3d.views import probes
@@ -98,33 +101,64 @@ def ring_views(points, area, copies, training, camera_floor):
     return np.column_stack([eyes, centre - eyes])
 
 
-def silhouette_iou(src, group, shape, query, faces, keep_alpha, face_lens):
+def card_prediction(src, group, shape, targets, keep_alpha):
+    """One occluding scene for all views of a placement."""
+    candidate = replace_with_cards(src, shape, group.copies, ~targets, nearest=group.unit is not None)
+    return candidate, RayQuery(candidate.p, candidate.tri_v, hit_filter=AlphaTest(candidate, keep_alpha))
+
+
+def silhouette_iou(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None, prediction=None):
     """Mean silhouette overlap over faces where either mesh shows the group."""
-    report = score_views(src, group, shape, query, faces, keep_alpha, face_lens)
+    report = score_views(src, group, shape, query, faces, keep_alpha, face_lens, targets=targets, prediction=prediction)
     return None if report is None else report['iou']
 
 
-def score_views(src, group, shape, query, faces, keep_alpha, face_lens):
+def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None, prediction=None):
     """Silhouette IoU by view, plus pooled hit counts, precision and recall."""
     if not len(faces):
         return None
-    other = ~decide.replaced_triangles(src, [shape['rule']['match']])
-    candidate = replace_with_cards(src, shape, group.copies, other)
-    predicted = RayQuery(candidate.p, candidate.tri_v, hit_filter=AlphaTest(candidate, keep_alpha))
+    if targets is None:
+        targets = decide.replaced_triangles(src, [shape['rule']['match']], keep_alpha=keep_alpha)
+    unit = group.unit is not None
+    samples, keep = silhouette_rule(unit)
+    candidate, predicted = prediction or card_prediction(src, group, shape, targets, keep_alpha)
+
+    def silhouette(hits):
+        return hits.reshape(-1, samples ** 2).mean(axis=1) >= keep
+
+    side = probes.SELECT_SIZE
+    bounds = None
+    if unit:
+        side = min(bake_inputs()[0])
+        placed = candidate.p[len(src.p):].reshape(len(group.copies), -1, 3)
+        bounds = []
+        for copy, vertices in zip(group.copies, placed):
+            rows = group.units[int(copy.object_name)].unit.triangles
+            points = np.concatenate([src.p[src.tri_v[rows]].reshape(-1, 3), vertices])
+            bounds.append([points.min(axis=0), points.max(axis=0)])
     intersection = union = expected_count = predicted_count = 0
     by_view = []
-    for pose in faces:
-        origins, directions = camera_rays(probes.SELECT_SIZE, probes.SELECT_SIZE, face_lens, pose[:3], pose[3:], 1)
+    views = [(side, side, face_lens, pose) for pose in faces]
+    batches = view_batches(views, bounds, samples=samples, ray_limit=None if unit else side ** 2)
+    for _, pixels, origins, directions in batches:
+        if not len(origins):
+            continue
         hit, _, tri = query.first_hits(origins, directions)
-        expected = hit & ~other[np.where(hit, tri, 0)]
-        hit, _, tri = predicted.first_hits(origins, directions)
-        actual = hit & (candidate.tri_m[np.where(hit, tri, 0)] >= len(src.textures))
-        common = int(np.count_nonzero(expected & actual))
-        either = int(np.count_nonzero(expected | actual))
-        if either:
-            by_view.append(common / either)
-        intersection += common
-        union += either
+        expected = hit & targets[np.where(hit, tri, 0)]
+        hit, _, card = predicted.first_hits(origins, directions)
+        actual = hit & (candidate.tri_m[np.where(hit, card, 0)] >= len(src.textures))
+        if unit:
+            expected, actual = silhouette(expected), silhouette(actual)
+        start = 0
+        for selected in pixels:
+            end = start + (side ** 2 if selected is None else len(selected))
+            common = int(np.count_nonzero(expected[start:end] & actual[start:end]))
+            either = int(np.count_nonzero(expected[start:end] | actual[start:end]))
+            if either:
+                by_view.append(common / either)
+            intersection += common
+            union += either
+            start = end
         expected_count += int(np.count_nonzero(expected))
         predicted_count += int(np.count_nonzero(actual))
     return dict(faces=len(faces), intersection=intersection, union=union,

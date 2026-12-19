@@ -12,7 +12,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import mesh_import, simplify
+from r3d import mesh_import, shade, simplify
 from r3d.geometry import BOX_FACES, bounds_diagonal
 from r3d.import_settings import SettingsError, rotation_matrix
 from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
@@ -127,8 +127,10 @@ class CurveTests(unittest.TestCase):
             piece.__dict__["_measured_curve"] = (errors, counts)
         for drawn, stored in ((420, 200), (300, 160), (220, 110)):
             with self.subTest(drawn=drawn, stored=stored):
-                self.assertEqual(owner.allocate(lazy, drawn, stored, costs={}),
-                                 owner.allocate(eager, drawn, stored, costs={}))
+                found, expected = (owner.allocate(pieces, drawn, stored, costs={}) for pieces in (lazy, eager))
+                self.assertEqual((found.counts, found.floor_share), (expected.counts, expected.floor_share))
+                # Each measures its own midpoints, so equal counts can sit at errors up to the slack apart.
+                self.assertAlmostEqual(found.error, expected.error, delta=owner.REFINE_SLACK * expected.error)
 
     def test_pool_maps_individual_points_largest_piece_first(self):
         positions, faces = sphere(rings=SPHERE_RINGS)
@@ -501,14 +503,19 @@ class SharedErrorTests(unittest.TestCase):
         self.assertLessEqual(copies * count + fixed_drawn, drawn)
         self.assertLessEqual(count + fixed_stored, stored)
 
-        for limit, ceiling in ((drawn - 1, stored), (drawn, stored - 1)):
+        # The floors leave no reserve here, and still fit.
+        least = copies * floor_count + fixed_drawn, floor_count + fixed_stored
+        for limit, ceiling in ((drawn - 1, stored), (least[0], stored), least):
+            with self.subTest(drawn=limit, stored=ceiling):
+                result = owner.allocate([piece], limit, ceiling, fixed=(fixed_drawn, fixed_stored))
+                self.assertEqual(result.floor_share, owner.MAX_FLOOR_SHARE)
+                self.assertGreaterEqual(result.counts[piece.name], floor_count)
+        for limit, ceiling in ((least[0] - 1, stored), (drawn, least[1] - 1)):
             with self.subTest(drawn=limit, stored=ceiling):
                 with self.assertRaisesRegex(
-                        SettingsError, rf"{copies * floor_count + fixed_drawn} drawn.*{floor_count + fixed_stored} stored.*"
+                        SettingsError, rf"{least[0]} drawn.*{least[1]} stored.*"
                                        rf"{fixed_drawn} drawn and {fixed_stored} stored fixed.*{owner.MAX_FLOOR_SHARE:g}.*"
-                                       rf"{owner.FLOOR_BUDGET_SHARE:g}.*budget {limit}.*ceiling {ceiling}.*"
-                                       rf"drawn reserve {owner.FLOOR_BUDGET_SHARE * (limit - fixed_drawn)}.*"
-                                       rf"stored reserve {owner.FLOOR_BUDGET_SHARE * (ceiling - fixed_stored)}"):
+                                       rf"budget {limit}.*ceiling {ceiling}"):
                     owner.allocate([piece], limit, ceiling, fixed=(fixed_drawn, fixed_stored))
 
     def test_the_split_reserve_comes_out_of_the_rest_in_both_totals(self):
@@ -672,6 +679,39 @@ class SharedErrorTests(unittest.TestCase):
         t = np.concatenate([self.tris, self.tris + len(self.positions)])
         return p, t, np.repeat([0, 1], len(self.tris))
 
+    def test_a_tiny_material_survives_inside_one_object(self):
+        p, t, materials = self.two_objects()
+        (_, _, faces, kept), _ = self.emit_scene(p, t, np.zeros_like(materials), ("whole",),
+                                                TINY_OBJECT_BUDGET, materials=materials)
+        self.assertGreaterEqual(np.count_nonzero(kept == 1), stand_ins.BOX_TRIANGLES)
+        self.assertLessEqual(len(faces), TINY_OBJECT_BUDGET)
+
+    def test_a_strip_of_another_material_leaves_no_hole_at_the_floor(self):
+        side = 12
+        x, y = (axis.ravel() for axis in np.meshgrid(np.arange(side + 1.), np.arange(side + 1.), indexing="ij"))
+        points = np.column_stack([x, y, .1 * np.sin(2.1 * x) * np.cos(1.7 * y)])
+        corner = (np.arange(side)[:, None] * (side + 1) + np.arange(side)).ravel()
+        right, across, up = corner + side + 1, corner + side + 2, corner + 1
+        faces = np.concatenate([np.column_stack([corner, right, across]), np.column_stack([corner, across, up])])
+        materials = (np.abs(points[faces, 0].mean(axis=1) - side / 2) < 1).astype(int)
+
+        def floors(pieces, *_args, **_kwargs):
+            share = owner.MAX_FLOOR_SHARE
+            caps = {piece.name: owner.cap(piece, share) for piece in pieces}
+            return owner.SharedError(max(caps.values()),
+                                     {p.name: owner.piece_count(p, caps[p.name], share) for p in pieces}, share)
+
+        with patch.object(owner, "allocate", side_effect=floors):
+            (positions, _, emitted, kept), _ = self.emit_scene(points, faces, np.zeros(len(faces), int), ("wall",),
+                                                               None, materials=materials)
+        self.assertLess(len(emitted), len(faces))
+        self.assertEqual(set(kept), {0, 1})
+        samples = np.stack(np.meshgrid(np.arange(.07, side, .25), np.arange(.07, side, .25)), axis=-1).reshape(-1, 1, 2)
+        start = positions[emitted][:, :, :2]
+        edge, away = np.roll(start, -1, axis=1) - start, samples[:, None] - start
+        inside = np.all(edge[..., 0] * away[..., 1] - edge[..., 1] * away[..., 0] >= -1e-6, axis=2)
+        self.assertEqual(np.count_nonzero(~inside.any(axis=1)), 0)
+
     def test_a_tiny_object_survives_a_tight_import(self):
         p, t, owners = self.two_objects(offset=(0, 1 + SMALL_SCALE, 0))
         (_, _, faces, materials), _ = self.emit_scene(p, t, owners, ("large", "tiny"), TINY_OBJECT_BUDGET)
@@ -760,9 +800,9 @@ class SharedErrorTests(unittest.TestCase):
         renderer = SimpleNamespace(visibility=True, variant=SimpleNamespace(triangles=len(self.tris)))
         job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
         with patch.object(mesh_import, "load_source", return_value=source), \
-                patch.object(mesh_import, "RayQuery"), \
-                patch.object(mesh_import, "visible_triangles", return_value=seen), \
-                patch.object(mesh_import, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)), \
+                patch.object(mesh_import.selection, "RayQuery"), \
+                patch.object(mesh_import.selection, "visible_triangles", return_value=seen), \
+                patch.object(shade, "shade_unlit", side_effect=lambda src, mat, p, t, double: (p, np.zeros_like(p), t)), \
                 patch.object(owner, "allocate", wraps=owner.allocate) as allocate:
             mesh_import.bake_geometry(job, None)
         (piece,) = allocate.call_args.args[0]
