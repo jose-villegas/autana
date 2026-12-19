@@ -26,7 +26,7 @@ from r3d.objects.view_raster import polygon_mask
 from r3d.ray_query import RayQuery
 from r3d.shade import albedo_at, lit_colour, shade_cards, shade_placed, vertex_spacing
 from r3d.reference_set import probe_face, probe_views
-from r3d.simplify import _join_passes
+from r3d.simplify import join_passes
 from render.colour_maths import blurred_delta_e
 
 # Separate the ends by enough budget to distinguish a trend from allocation noise.
@@ -104,7 +104,7 @@ def geometry_arm(src, group, rows, share):
                 parts.append(member_floor(p[vertices], rgb[vertices], faces.reshape(-1, 3), material,
                                           lattices.get(owner), share))
                 drawn_owners.append(np.full(len(parts[-1][2]), owner))
-    return stand_ins.StandIn('geometry', *_join_passes(parts), None), np.concatenate(drawn_owners)
+    return stand_ins.StandIn('geometry', *join_passes(parts), None), np.concatenate(drawn_owners)
 
 
 def marginal_rate(base, extra):
@@ -161,7 +161,7 @@ def card_arm(src, accepted, scene=None):
         meshes = [(scene.positions, scene.rgb, scene.tris, scene.tri_mat)]
         meshes.extend(lit for shape in scene.shapes or () for _, lit in shape['copies'])
         width = max(c.shape[1] for _, c, _, _ in meshes)
-        p, rgb, t, _ = _join_passes([(p, np.tile(c, (1, width // c.shape[1])), t, m) for p, c, t, m in meshes])
+        p, rgb, t, _ = join_passes([(p, np.tile(c, (1, width // c.shape[1])), t, m) for p, c, t, m in meshes])
     model = with_triangles(src, t, np.zeros_like(t), np.zeros(len(t), int), p=p, uv=src.uv[:0],
                            textures=[None], colors=None, names=[], materials={})
     colours = [rgb]

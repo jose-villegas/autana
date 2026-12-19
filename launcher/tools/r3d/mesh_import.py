@@ -65,7 +65,7 @@ from r3d.source.selection import far_skins as far_skins
 from r3d.curves.curve_fit import fit_curve
 from r3d.curves import curve_asset, curve_format
 from r3d.shade import albedo_at, back_albedo_at, shade_cards, shade_curve, shade_lit, shade_placed, shade_unlit, sided_light
-from r3d.simplify import Allocation, _join_passes, densify, simplify  # noqa: E402
+from r3d.simplify import Allocation, join_passes, densify, simplify  # noqa: E402
 from r3d.cards.switch_inputs import bake_inputs as switch_inputs
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
@@ -111,7 +111,7 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
         shaded, _ = shade_placed(source, job, scene, stand.positions, stand.rgb, stand.tris, stand.materials,
                                  occluder, bounce, preserve_corners=True, lit=job.bake is not None)
         stand_ins.setdefault(obj, []).append(shaded)
-    return {obj: _join_passes(meshes) for obj, meshes in stand_ins.items()}
+    return {obj: join_passes(meshes) for obj, meshes in stand_ins.items()}
 
 
 def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None):
@@ -356,7 +356,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
             if bar_count:
                 if rgb.shape[1] == RGB_CHANNELS:
                     rgb = np.tile(rgb, 2)
-                positions, rgb, tris, tri_mat = _join_passes([(positions, rgb, tris, tri_mat), bars])
+                positions, rgb, tris, tri_mat = join_passes([(positions, rgb, tris, tri_mat), bars])
                 tri_double = np.r_[tri_double, np.ones(bar_count, int)]
                 allocation.output_owners = np.r_[allocation.output_owners, bar_owners]
                 counts = mesh_report['object_triangles']
