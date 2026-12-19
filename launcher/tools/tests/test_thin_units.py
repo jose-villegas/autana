@@ -87,7 +87,116 @@ def welded_frame(depth=BAR_DEPTH):
     return soup.concatenate(parts)
 
 
+class StripTests(unittest.TestCase):
+    def test_strip_breaks_stop_at_a_perfect_fit_or_picture_width(self):
+        from r3d.cards.strip import breaks
+        from r3d.cards.units import along_outline, arc_stations
+
+        straight = np.array([[0., 0., 0.], [1., 0., 0.], [2., 0., 0.]])
+        kink = np.vstack([straight, [2., 0., 1.], [2., 0., 2.], [2., 0., 3.]])
+        for path, width, expected in ((straight, 5, [[0, 5]]), (kink, 5, [[0, 5], [0, 2, 5]]),
+                                      (kink, 2, [[0, 2], [0, 1, 2]])):
+            with self.subTest(path=path, width=width):
+                pieces = list(breaks(path, 0., arc_stations(path)[-1], width))
+                self.assertEqual([cuts.tolist() for cuts, _ in pieces], expected)
+                if width == 5:
+                    distance, residual = along_outline(path, pieces[-1][1])
+                    np.testing.assert_allclose(residual, 0.)
+                    np.testing.assert_allclose(distance, arc_stations(path))
+
+    def test_uniform_split_beats_the_first_maximum_on_a_plateau(self):
+        from r3d.cards.strip import breaks, outline_at
+        from r3d.cards.units import along_outline, arc_stations
+
+        path = np.array([[0., 0., 0.], [1., 0., 1.], [2., 0., 1.], [3., 0., 0.]])
+        width = 12
+        end = arc_stations(path)[-1]
+        samples = outline_at(path, np.linspace(0., end, width + 1))
+        first = along_outline(samples, path[[0, -1]])[1].argmax()
+        cuts, knots = list(breaks(path, 0., end, width))[1]
+        np.testing.assert_array_equal(cuts, [0, width // 2, width])
+        self.assertLess(along_outline(samples, knots)[1].max(),
+                        along_outline(samples, samples[[0, first, -1]])[1].max())
+
+    def test_strip_rate_tie_and_mirrored_storage(self):
+        from r3d.cards.strip import select_strip
+
+        copies = tuple(SimpleNamespace(mirrored=mirror) for mirror in (False, True, False))
+        group = decide.CardGroup(0, None, copies, np.arange(len(emit.QUAD_TRIANGLES)))
+        side = 1 << texture_asset.MASK1_SIZE_LOG2_MIN
+        page = texture_asset.mask_texture(np.ones((side, side), bool), 1)
+        options = []
+        for count, error in ((2, 0.), (1, 1.)):
+            tris = np.tile(emit.QUAD_TRIANGLES, (count, 1))
+            shape = dict(tris=tris, masks=[page] * count, pages=[page], rule=dict(match=count), shift_px=0.)
+            options.append((len(tris) * len(copies), error, shape))
+        fine, cheap = options
+        tie = (cheap[1] - fine[1]) / (fine[0] - cheap[0])
+        for rate, expected in ((0., fine), (tie, cheap), (2 * tie, cheap)):
+            with self.subTest(rate=rate):
+                shape, report = {}, {}
+                self.assertEqual(select_strip(group, shape, report, options, rate), expected[:2])
+                self.assertEqual(report['drawn'], expected[0])
+                self.assertEqual(report['triangles'], len(expected[2]['tris']) * 2)
+                self.assertEqual(report['texture_bytes'], len(texture_asset.pack_ltex(page)) * 2)
+
+
 class LatticeTests(unittest.TestCase):
+    def test_floor_refines_merged_openings_or_returns_the_whole_lattice(self):
+        from dataclasses import replace
+        from r3d.cards import fidelity
+
+        mesh = welded_frame()
+        unit, = find_parts(mesh)
+        p, t = mesh.vertices, mesh.faces
+        front = t[np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])[:, 2] > 0]
+        centres = p[front].mean(axis=1)
+        second = BAR_PITCH + BAR_WIDTH + BAR_WIDTH / 2
+        merged = front[(abs(centres[:, 0] - second) > BAR_WIDTH / 2) | (abs(centres[:, 1]) > BAR_HEIGHT / 2)]
+        self.assertLess(len(merged), len(front))
+        transposed = replace(unit, axes=unit.axes[:, [1, 0, 2]], extents=unit.extents[[1, 0, 2]])
+        for lattice in (unit, transposed):
+            for finer, expected in ((front, front), (merged, t)):
+                levels = [merged] + [finer] * fidelity.FLOOR_REFINE_STEPS
+                with self.subTest(axes=lattice.axes, fine=len(finer)), patch.object(
+                        fidelity, 'level', side_effect=levels) as level:
+                    _, _, faces, _ = fidelity.member_floor(p, p, t, 0, lattice, fidelity.FLOOR_SHARE)
+                    np.testing.assert_array_equal(faces, expected)
+                    self.assertGreater(level.call_count, 1)
+                    self.assertLess(level.call_args_list[1].args[2], level.call_args_list[0].args[2])
+
+    def test_lattice_members_read_across_the_transposed_mask(self):
+        from r3d.cards.units import lattice_members
+
+        pitch = STRIPE_TEXELS
+        across = pitch * BAR_COUNT
+        along = across // 2
+        mask = np.broadcast_to((np.arange(across) % pitch < STRIPE_KEPT)[:, None], (across, along))
+        self.assertIsNone(lattice_members(mask, along, across))
+        self.assertEqual(lattice_members(mask.T, across, along), (BAR_COUNT, STRIPE_KEPT))
+
+    def test_a_long_member_cannot_absorb_a_one_quad_neighbour(self):
+        from r3d.cards import fidelity
+
+        long = soup.box((BAR_WIDTH, BAR_HEIGHT, BAR_DEPTH))
+        short = np.column_stack([emit.QUAD_CORNERS + BAR_PITCH, np.zeros(len(emit.QUAD_CORNERS))])
+        p = np.vstack([long.vertices, short])
+        t = np.vstack([long.faces, emit.QUAD_TRIANGLES + len(long.vertices)])
+        labels = np.zeros(len(t), int)
+        src = SimpleNamespace(p=p, tri_v=t, tri_t=t, tri_m=labels, tri_o=labels)
+        with patch.object(fidelity, 'level') as simplify:
+            _, _, faces, _ = fidelity.member_floor(short, short, emit.QUAD_TRIANGLES, 0, None, fidelity.FLOOR_SHARE)
+            simplify.assert_not_called()
+            np.testing.assert_array_equal(faces, emit.QUAD_TRIANGLES)
+        with patch.object(fidelity, 'albedo_at', return_value=np.ones_like(p)), patch.object(
+                fidelity, 'member_floor', wraps=fidelity.member_floor) as floor:
+            mesh, _ = fidelity.geometry_arm(src, SimpleNamespace(unit=None), np.arange(len(t)), fidelity.FLOOR_SHARE)
+        self.assertEqual(sorted(len(call.args[2]) for call in floor.call_args_list),
+                         [len(emit.QUAD_TRIANGLES), len(long.faces)])
+        drawn = mesh.positions[mesh.tris]
+        small = drawn[(drawn[:, :, 0] >= BAR_PITCH).all(axis=1)]
+        np.testing.assert_array_equal(small, short[emit.QUAD_TRIANGLES])
+
     def test_welded_lattice_uses_its_plane(self):
         shape = welded_frame()
         unit, = find_parts(shape)
@@ -486,11 +595,10 @@ class ThinUnitTests(unittest.TestCase):
             segments = shape[key].reshape(len(shape['masks']), len(emit.QUAD_CORNERS), -1)
             np.testing.assert_array_equal(segments[:-1, 1::2], segments[1:, ::2])
         report.update(match=shape['rule']['match'], drawn=len(shape['tris']))
-        floors = SimpleNamespace(job=job, probes=views)
+        pricing = fidelity.CardPricing(src, settings, scene, query, job, probes=views)
         capture = io.StringIO()
         with contextlib.redirect_stdout(capture), contextlib.redirect_stderr(capture):
-            _, scores = fidelity.score_groups(src, [(group, shape, report)], [unit.triangles], [True],
-                                               settings, scene, query, None, None, floors)
+            _, scores, _, _ = fidelity.score_groups(pricing, [(group, shape, report)], [unit.triangles], [True])
         self.assertRegex(capture.getvalue(), r'rail [1-9]')
         self.assertTrue(report['equal_cost'], capture.getvalue())
         for drawn, errors in report['equal_cost'].items():
@@ -751,7 +859,8 @@ class ThinUnitTests(unittest.TestCase):
                 patch.object(mesh_import, 'load_source', return_value=source), \
                 patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
                 patch.object(emit, 'make_shape', side_effect=make), \
-                patch('r3d.cards.fidelity.score_groups', return_value=(0., {0: (len(railing_rows), 1., 0.)})), \
+                patch('r3d.source.selection.probe_views'), \
+                patch('r3d.cards.fidelity.score_groups', return_value=(0., {0: (len(railing_rows), 1., 0.)}, [], [])), \
                 patch.object(mesh_import.selection, 'thin', wraps=mesh_import.selection.thin) as thin, \
                 patch.object(mesh_import, 'simplify', side_effect=InterruptedError), self.assertRaises(InterruptedError):
             mesh_import.bake_geometry(job, None)
@@ -934,7 +1043,7 @@ class ThinUnitTests(unittest.TestCase):
 
     @needs_llvm
     def test_probe_comparison_scores_mask_holes_and_ignores_invisible_views(self):
-        from r3d.cards.fidelity import score_groups
+        from r3d.cards.fidelity import CardPricing, score_groups
 
         settings, count = self.source_fixture(masked=True)
         src = load_source(settings)
@@ -950,8 +1059,8 @@ class ThinUnitTests(unittest.TestCase):
         side = emit.probes.PROBE_FACE
         with patch.object(emit.probes, 'select', return_value=views), \
                 patch.object(query, 'hit_rounds', wraps=query.hit_rounds) as trace:
-            _, scores = score_groups(src, [(group, shape, report)], [unit.triangles], np.array([True]),
-                                     settings, None, query, None, None)
+            pricing = CardPricing(src, settings, None, query)
+            _, scores, _, _ = score_groups(pricing, [(group, shape, report)], [unit.triangles], np.array([True]))
         drawn, card, geometry = scores[0]
         self.assertEqual(drawn, count)
         self.assertLess(card, geometry)
@@ -1003,7 +1112,8 @@ class ThinUnitTests(unittest.TestCase):
             with self.subTest(kind=kind), contextlib.redirect_stderr(io.StringIO()) as capture, \
                     patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
                     patch.object(emit, 'make_shape', side_effect=fit), \
-                    patch('r3d.cards.fidelity.score_groups', return_value=(0., {0: (count, 1., 0.)})):
+                    patch('r3d.source.selection.probe_views'), \
+                    patch('r3d.cards.fidelity.score_groups', return_value=(0., {0: (count, 1., 0.)}, [], [])):
                 cut = alpha_tested(source.textures)
                 plan = mesh_import.selection.select_source(job, None, source, cut, carve=False)
                 self.assertEqual(len(plan.accepted), 0)

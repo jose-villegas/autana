@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
-from scipy.spatial.distance import cdist
+from scipy.spatial import cKDTree
 
 from r3d import log
 from r3d.cards.pages import PAGE_MASK_SIDE
@@ -72,29 +72,68 @@ def box_unit(rows, points, axes, bars, width=None, planar=0, lattice=False, memb
                     lattice, members)
 
 
+def wider_pairs(tree, row, reach):
+    """Expand a local search until the caller has the complete nearest neighbourhood, including ties."""
+    radius = max(reach, WELD_TOLERANCE)
+    while True:
+        radius *= 2
+        others = np.asarray(tree.query_ball_point(tree.data[row], radius, return_sorted=True))
+        yield np.full(len(others), row), others, radius
+        if len(others) == tree.n:
+            return
+
+
 def bar_rows(centres, directions, lengths, normals, slender, *, depths=None):
     """Connected parallel bars with compatible nearest-neighbour row directions."""
-    distances = cdist(centres, centres)
-    parallel = np.abs(directions @ directions.T) > UNIT_PARALLEL_COS
-    # A corner picket can be closer to the next side than to its own neighbour.
-    parallel &= slender[:, None] | slender | (np.abs(normals @ normals.T) > UNIT_PARALLEL_COS)
-    if depths is not None:
-        offsets = normals @ centres.T - np.sum(normals * centres, axis=1, keepdims=True)
-        coplanar = slender[:, None] | (np.abs(offsets) <= depths[:, None] / 2 + WELD_TOLERANCE)
-        parallel &= coplanar & coplanar.T
-    along = directions @ centres.T - np.sum(directions * centres, axis=1, keepdims=True)
-    off_bar = np.sqrt(np.maximum(distances ** 2 - along ** 2, 0.))
-    neighbour = np.where(parallel & (off_bar > np.finfo(float).eps), distances, np.inf).argmin(axis=1)
+
+    def projections(axes, i, j):
+        # Both endpoints need their own signed offset. Matrix products preserve the rounding at axial ties.
+        pairs = np.column_stack([i, j])
+        cross = axes[pairs] @ centres[pairs].transpose(0, 2, 1)
+        return cross[:, 0, 1] - (axes[i] * centres[i]).sum(axis=1), cross[:, 1, 0] - (axes[j] * centres[j]).sum(axis=1)
+
+    def candidates(i, j):
+        parallel = np.abs((directions[i] * directions[j]).sum(axis=1)) > UNIT_PARALLEL_COS
+        parallel &= slender[i] | slender[j] | (np.abs((normals[i] * normals[j]).sum(axis=1)) > UNIT_PARALLEL_COS)
+        if depths is not None:
+            for a, offset in zip((i, j), projections(normals, i, j)):
+                parallel &= slender[a] | (np.abs(offset) <= depths[a] / 2 + WELD_TOLERANCE)
+        i, j = i[parallel], j[parallel]
+        distance = np.linalg.norm(centres[i] - centres[j], axis=1)
+        offsets = [np.sqrt(np.maximum(distance ** 2 - along ** 2, 0.)) for along in projections(directions, i, j)]
+        return i, j, distance, offsets
+
+    reach = UNIT_BAR_REACH * lengths.max()
+    tree = cKDTree(centres)
+    pairs = tree.query_pairs(reach, output_type='ndarray')
+    i, j, distance, offsets = candidates(*pairs.T)
+    nearest = np.full(len(centres), np.inf)
+    for a, off in zip((i, j), offsets):
+        valid = off > np.finfo(float).eps
+        np.minimum.at(nearest, a[valid], distance[valid])
+    neighbour = np.full(len(centres), len(centres))
+    for (a, b), off in zip(((i, j), (j, i)), offsets):
+        tied = (distance == nearest[a]) & (off > np.finfo(float).eps)
+        np.minimum.at(neighbour, a[tied], b[tied])
+    # Linking has a reach limit, but the row direction and spacing use the nearest parallel bar at any distance.
+    for row in np.flatnonzero(~np.isfinite(nearest)):
+        neighbour[row] = 0
+        for a, b, _ in wider_pairs(tree, row, reach):
+            _, other, d, (off, _) = candidates(a, b)
+            valid = off > np.finfo(float).eps
+            if valid.any():
+                neighbour[row] = other[valid][d[valid].argmin()]
+                break
     rows = centres[neighbour] - centres
     rows -= np.sum(rows * directions, axis=1, keepdims=True) * directions
     spacing = np.linalg.norm(rows, axis=1, keepdims=True)
     rows = np.divide(rows, spacing, out=np.zeros_like(rows), where=spacing > np.finfo(float).eps)
-    same_row = np.abs(rows @ rows.T) > UNIT_PARALLEL_COS
-    along_row = rows @ centres.T - np.sum(rows * centres, axis=1, keepdims=True)
-    aligned = np.abs(along_row) > UNIT_PARALLEL_COS * off_bar
-    reach = UNIT_BAR_REACH * np.maximum(lengths[:, None], lengths)
-    links = parallel & same_row & aligned & aligned.T & (distances <= reach)
-    _, groups = connected_components(csr_matrix(links), directed=False)
+    links = np.abs((rows[i] * rows[j]).sum(axis=1)) > UNIT_PARALLEL_COS
+    for along, off in zip(projections(rows, i, j), offsets):
+        links &= np.abs(along) > UNIT_PARALLEL_COS * off
+    links &= distance <= UNIT_BAR_REACH * np.maximum(lengths[i], lengths[j])
+    graph = csr_matrix((np.ones(links.sum(), bool), (i[links], j[links])), shape=(len(centres),) * 2)
+    _, groups = connected_components(graph, directed=False)
     return grouped_indices(groups).values(), rows, spacing[:, 0]
 
 
@@ -179,24 +218,50 @@ def ordered_repeats(points):
         centres.append(centre)
         sizes.append(np.ptp(local, axis=0))
     centres, sizes = np.asarray(centres), np.asarray(sizes)
-    distances = cdist(centres, centres)
-    similar = distances > WELD_TOLERANCE
-    for length in sizes.T:
-        short = np.minimum(length[:, None], length)
-        similar &= np.abs(length[:, None] - length) <= REPEAT_SIZE_CHANGE * short + WELD_TOLERANCE
+    if len(centres) < LATTICE_MEMBERS_MIN:
+        return
     height = centres @ UP
-    similar &= abs(height[:, None] - height) <= ROW_HEIGHT_SHARE * distances
-    nearest = np.where(similar, distances, np.inf).min(axis=1)
-    links = similar & (distances <= (1 + REPEAT_SIZE_CHANGE) * np.minimum(nearest[:, None], nearest))
-    _, labels = connected_components(csr_matrix(links), directed=False)
-    degree = links.sum(axis=1)
+
+    def similar_pairs(i, j):
+        distance = np.linalg.norm(centres[i] - centres[j], axis=1)
+        similar = (distance > WELD_TOLERANCE) & (abs(height[i] - height[j]) <= ROW_HEIGHT_SHARE * distance)
+        for length in sizes.T:
+            short = np.minimum(length[i], length[j])
+            similar &= np.abs(length[i] - length[j]) <= REPEAT_SIZE_CHANGE * short + WELD_TOLERANCE
+        return i[similar], j[similar], distance[similar]
+
+    tree = cKDTree(centres)
+    factor = 1 + REPEAT_SIZE_CHANGE
+    pitch = tree.query(centres, k=[2])[0]
+    reach = factor * max(np.median(pitch), WELD_TOLERANCE)
+    i, j, distance = similar_pairs(*tree.query_pairs(reach, output_type='ndarray').T)
+    nearest = np.full(len(centres), np.inf)
+    np.minimum.at(nearest, i, distance)
+    np.minimum.at(nearest, j, distance)
+    edges = [(i, j, distance)]
+    # Pitch has no absolute limit. Widen only searches whose tolerance extends past the local pairs.
+    for row in np.flatnonzero(factor * nearest > reach):
+        for a, b, radius in wider_pairs(tree, row, reach):
+            a, b, d = similar_pairs(a, b)
+            if len(d) and factor * d.min() <= radius:
+                break
+        if len(d):
+            nearest[row] = d.min()
+            extra = (d > reach) & (d <= factor * nearest[row]) & (a < b)
+            edges.append((a[extra], b[extra], d[extra]))
+    i, j, distance = map(np.concatenate, zip(*edges))
+    keep = distance <= factor * np.minimum(nearest[i], nearest[j])
+    links = csr_matrix((np.ones(keep.sum(), bool), (i[keep], j[keep])), shape=(len(centres),) * 2)
+    links = links + links.T
+    _, labels = connected_components(links, directed=False)
+    degree = np.diff(links.indptr)
     for ids in grouped_indices(labels).values():
         ends = ids[degree[ids] == 1]
         if len(ids) < LATTICE_MEMBERS_MIN or len(ends) != 2 or degree[ids].max() > 2:
             continue
         chain = [ends[0]]
         for _ in range(len(ids) - 1):
-            chain.append(next(i for i in np.flatnonzero(links[chain[-1]]) if i not in chain))
+            chain.append(next(i for i in links[chain[-1]].indices if i not in chain))
         path = centres[chain].copy()
         path[:, 1] = 0
         steps = np.diff(path, axis=0)
@@ -209,6 +274,11 @@ def ordered_repeats(points):
         yield chain, path, pitch.mean()
 
 
+def arc_stations(path):
+    """Distance along the polyline at each knot."""
+    return np.r_[0., np.linalg.norm(np.diff(path, axis=0), axis=1).cumsum()]
+
+
 def along_outline(points, path):
     """Nearest station and distance on an open horizontal polyline."""
     delta = np.diff(path, axis=0)
@@ -218,7 +288,7 @@ def along_outline(points, path):
     fraction = np.clip((offset * delta).sum(axis=2) / lengths ** 2, 0., 1.)
     distance = np.linalg.norm(offset - fraction[:, :, None] * delta, axis=2)
     rows = np.arange(len(points)), distance.argmin(axis=1)
-    stations = np.r_[0., np.cumsum(lengths)]
+    stations = arc_stations(path)
     return stations[rows[1]] + fraction[rows] * lengths[rows[1]], distance[rows]
 
 
@@ -244,7 +314,7 @@ def bent_rows(parts, points):
         vertices = np.concatenate([points[i] for i in members])
         start, end = path[0] - path[1], path[-1] - path[-2]
         path = np.vstack([path[0] + start, path, path[-1] + end])
-        span = np.linalg.norm(np.diff(path, axis=0), axis=1).sum()
+        span = arc_stations(path)[-1]
         rail = []
         for i, v in enumerate(points):
             if i in used or np.ptp(v[:, 1]) > pitch:

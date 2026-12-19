@@ -14,7 +14,7 @@ try:
     import numpy as np
     from tests import soup
 
-    from r3d import mesh_import
+    from r3d import mesh_import, shade
     from r3d import simplify as simplifier
     from r3d.light import coincident_faces, visible_from_region
     from r3d.import_settings import SettingsError
@@ -146,7 +146,7 @@ class ImportWiringTests(unittest.TestCase):
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(mesh_import.selection, "RayQuery"), \
                 mock.patch.object(mesh_import.selection, "visible_triangles", return_value=seen), \
-                mock.patch.object(mesh_import, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
+                mock.patch.object(shade, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
             return mesh_import.bake_geometry(job, None)
 
     def test_zero_check_rejects_an_uncarded_fully_masked_object(self):
@@ -289,7 +289,7 @@ class RegionTests(unittest.TestCase):
                                    renderer.visibility.rounds, settings.seed, *region)
         self.assertFalse(seen[owners == 1].any())
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
-                mock.patch.object(mesh_import, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
+                mock.patch.object(shade, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
             geometry = mesh_import.bake_geometry(job, SimpleNamespace(region=region), carve=True)
         return geometry, box_minimum(points, tris[owners == 1])
 

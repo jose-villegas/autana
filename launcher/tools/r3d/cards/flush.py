@@ -3,10 +3,9 @@ most probe faces that see them. A window card draws such a grille with its windo
 
 import numpy as np
 
-from r3d.cards.choose import VISIBILITY_MARGIN
+from r3d.cards.choose import traced_probes
 from r3d.geometry import face_normals
-from r3d.poses import camera_basis, focal_px
-from r3d.ray_query import MAX_HITS
+from r3d.poses import focal_px
 
 # The flat-front cards' limit: a part flattened onto the surface behind it may move this many face pixels.
 FLAT_FRONT_SHIFT_PX = 2.0
@@ -14,8 +13,6 @@ FLAT_FRONT_SHIFT_PX = 2.0
 SHIFT_PERCENTILE = 95
 # Faces seeing a unit that must hold it within the limit: more than half.
 FLUSH_FACE_SHARE = 0.5
-# How far past a surface a continued ray starts, in source units.
-STEP_PAST = 0.02
 
 
 def behind(query, normals, owner, own, origins, directions):
@@ -23,24 +20,21 @@ def behind(query, normals, owner, own, origins, directions):
     unit `own` (an `owner` index); infinity for sky."""
     distance = np.full(len(origins), np.inf)
     normal = np.zeros((len(origins), 3))
-    live, passed = np.arange(len(origins)), np.zeros(len(origins))
-    for _ in range(MAX_HITS):
-        hit, step, tri = query.first_hits(origins[live] + directions[live] * passed[live, None], directions[live])
-        live, step, tri = live[hit], step[hit], tri[hit]
-        if not len(live):
-            break
-        other = owner[tri] != own[live]
-        done = live[other]
-        distance[done], normal[done] = passed[done] + step[other], normals[tri[other]]
-        passed[live] += step * (1 + 1e-6) + STEP_PAST
-        live = live[~other]
+    active = np.ones(len(origins), bool)
+    for tri, rays, locations in query.hit_rounds(origins, directions, active):
+        other = owner[tri] != own[rays]
+        done = rays[other]
+        distance[done] = np.linalg.norm(locations[other] - origins[done], axis=1)
+        normal[done] = normals[tri[other]]
+        active[done] = False
     return distance, normal
 
 
 def flush_units(src, units, faces, face_lens, side, query):
     """Which `units` sit flush on what is behind them: in more than half the probe `faces` (pose rows, `side`
     pixels square at `face_lens`) that see a unit, flattening the triangle centres it shows onto the surface behind
-    moves their 95th percentile by at most the flat-front limit. Traced through `query`."""
+    moves their 95th percentile by at most FLAT_FRONT_SHIFT_PX. A window can carry a grille across a real
+    gap if the shift stays small. Curve extraction checks physical attachment by width in thin_parts.resting."""
     flush = np.zeros(len(units), bool)
     if not units:
         return flush
@@ -54,29 +48,21 @@ def flush_units(src, units, faces, face_lens, side, query):
     focal = focal_px(side, side, face_lens)
     seeing = np.zeros(len(units), int)
     held = np.zeros(len(units), int)
-    for pose in faces:
-        eye = np.asarray(pose[:3], float)
-        right, up, forward = camera_basis(pose[3:6])
-        v = points - eye
-        z = v @ forward
-        inside = np.flatnonzero((z > 0) & (np.abs(v @ right) < face_lens * z) & (np.abs(v @ up) < face_lens * z))
-        if not len(inside):
-            continue
-        distance = np.linalg.norm(v[inside], axis=1)
-        directions = v[inside] / distance[:, None]
-        eyes = np.broadcast_to(eye, directions.shape)
-        hit, t, tri = query.first_hits(eyes, directions)
-        visible = hit & (t >= distance - VISIBILITY_MARGIN)
+    for ids, _, eyes, directions, face, hit, t, _, seen in traced_probes(points, faces, face_lens, query):
+        visible = hit & seen
         if not visible.any():
             continue
-        ids, directions, t = inside[visible], directions[visible], t[visible]
-        back, normal = behind(query, normals, owner, sample_unit[ids], eye + directions * t[:, None], directions)
+        ids, directions, t = ids[visible], directions[visible], t[visible]
+        origins = eyes[visible] + directions * t[:, None]
+        back, normal = behind(query, normals, owner, sample_unit[ids], origins, directions)
         cos = np.abs(np.einsum("ij,ij->i", normal, directions))
         with np.errstate(invalid="ignore"):
             shift = focal * back * cos * np.sqrt(np.clip(1 - cos ** 2, 0, 1)) / (t + back)
         shift[~np.isfinite(back)] = np.inf
-        for unit in np.unique(sample_unit[ids]):
-            mine = shift[sample_unit[ids] == unit]
+        votes = face[visible] * len(units) + sample_unit[ids]
+        for vote in np.unique(votes):
+            unit = vote % len(units)
+            mine = shift[votes == vote]
             seeing[unit] += 1
             held[unit] += np.percentile(mine, SHIFT_PERCENTILE, method="higher") <= FLAT_FRONT_SHIFT_PX
     return (seeing > 0) & (held > FLUSH_FACE_SHARE * seeing)

@@ -213,7 +213,7 @@ class _Collapse:
                     floor = shape_at_floor(*source, self.options)
                     shape = floor.positions, floor.rgb, floor.tris, floor.materials
                 self._part_floors[label] = shape
-        p, c, t, m = _join_passes([(p, c, t, m), *(self._part_floors[label] for label in lost.tolist())])
+        p, c, t, m = join_passes([(p, c, t, m), *(self._part_floors[label] for label in lost.tolist())])
         return p, t, (c, m)
 
     def keep_objects(self, result, owners, held, on_floor):
@@ -241,7 +241,7 @@ class _Collapse:
         if not restored:
             return result
         p, t, (c, m) = result
-        p, c, t, m = _join_passes([(p, c, t[keep], m[keep]), *restored])
+        p, c, t, m = join_passes([(p, c, t[keep], m[keep]), *restored])
         return p, t, (c, m)
 
     def run(self, error, held, on_floor=None):
@@ -370,7 +370,7 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
             floor = shape_at_floor(positions[used], rgb[first_indices[used]], local.reshape(-1, 3),
                                    shape.materials[rows], options, union[used])
             meshes.append((floor.positions, floor.rgb, floor.tris, floor.materials))
-        p, c, t, mat = _join_passes(meshes)
+        p, c, t, mat = join_passes(meshes)
     row = dict(objects=[int(i.object_name) for i in shape.instances], copies=len(shape.instances),
                        joined=sum(isinstance(i, JoinedInstance) for i in shape.instances),
                        budget=budget, policy=('lock' if np.any(union) else policies[int(shape.instances[0].object_name)]),
@@ -460,7 +460,7 @@ def _seal_passes(probes, passes):
     active = set(range(len(passes)))
     sky, changed = [], []
     for round_index in range(ROUNDS + 1):
-        p, _, t, _ = _join_passes([mesh for run in passes for mesh in run.meshes])
+        p, _, t, _ = join_passes([mesh for run in passes for mesh in run.meshes])
         holes = probes.holes(p, t, previous=sky, changed=changed)
         counts = np.zeros(len(passes), dtype=int)
         for seen in holes:
@@ -811,7 +811,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
             _seal_passes(probes, carved_passes + rest_passes)
         shapes, shared = [p.result for p in carved_passes], [p.row for p in carved_passes]
         emitted, rest_report = [p.result[0] for p in rest_passes], [p.row for p in rest_passes]
-        rest_mesh = _join_passes(emitted) if emitted else None
+        rest_mesh = join_passes(emitted) if emitted else None
         borders = None
         if partners and rest_mesh is not None:
             # Supporting objects can land in different passes with different caps.
@@ -901,7 +901,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                            vertices_a=e.vertices_a.tolist(), vertices_b=e.vertices_b.tolist()) for e in edges])
     if not emitted:
         return pos[:0], rgb[:0], tris[:0], labels[:0]
-    positions, colours, triangles, materials = _join_passes(emitted)
+    positions, colours, triangles, materials = join_passes(emitted)
     if not selected and options & REGULARIZE_LIGHT:
         rounded = np.clip(np.rint(colours), 0, 255)
         colours = merge_close_colours(np.round(positions * position_scale).astype(np.int64), rounded,
@@ -916,7 +916,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     return positions, colours, triangles, materials
 
 
-def _join_passes(passes):
+def join_passes(passes):
     """Combine pass-local meshes for scene shading and output."""
     if len(passes) == 1:
         return passes[0]

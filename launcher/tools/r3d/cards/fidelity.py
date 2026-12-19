@@ -1,5 +1,6 @@
 """Compare a placed card group with its geometry floor on visible held-out probe pixels."""
 
+from dataclasses import dataclass
 from math import inf, nextafter
 
 import numpy as np
@@ -15,20 +16,35 @@ from r3d.cards.units import lattice_members
 from r3d.cards.volume import replace_with_cards
 from r3d.geometry import compact, corner_normals, grouped_indices, hit_barycentrics, object_groups, weld_keeping
 from r3d.leaks import view_batches
-from r3d.light import AlphaTest, encode_srgb8, hit_albedo, light, to_srgb8
-from r3d.mesh_source import path_light_for, with_triangles
+from r3d.light import AlphaTest, encode_srgb8, hit_albedo
+from r3d.lit_mesh import RGB_CHANNELS
+from r3d.mesh_source import with_triangles
 from r3d.objects import stand_ins
 from r3d.objects.allocate import FLOOR_REFINE_STEPS, FLOOR_SHARE, BudgetError, Piece, cap, sample_error
 from r3d.objects.detail import MAX_ERROR_SHRINK, level
 from r3d.objects.view_raster import polygon_mask
 from r3d.ray_query import RayQuery
+from r3d.shade import albedo_at, lit_colour, shade_cards, shade_placed, vertex_spacing
 from r3d.reference_set import probe_face, probe_views
-from r3d.simplify import _join_passes
+from r3d.simplify import join_passes
 from render.colour_maths import blurred_delta_e
 
 # Separate the ends by enough budget to distinguish a trend from allocation noise.
 RATE_STEP_SHARE = .10
 RATE_STEPS = 3
+
+
+@dataclass(frozen=True)
+class CardPricing:
+    """Inputs shared by every candidate in one source allocation."""
+    src: object
+    settings: object
+    scene: object
+    query: RayQuery
+    job: object = None
+    bounce: object = None
+    probes: object = None
+    budget: int | None = None
 
 
 def member_floor(p, rgb, t, material, lattice, share):
@@ -70,8 +86,6 @@ def member_floor(p, rgb, t, material, lattice, share):
 
 def geometry_arm(src, group, rows, share):
     """The drawn geometry at the settled floor share, including every member of every copy."""
-    from r3d.mesh_import import albedo_at, vertex_spacing
-
     lattices = {}
     if group.unit is not None and group.unit.lattice:
         lattices = {copy.owner: copy.unit for copy in group.units.values()}
@@ -90,7 +104,7 @@ def geometry_arm(src, group, rows, share):
                 parts.append(member_floor(p[vertices], rgb[vertices], faces.reshape(-1, 3), material,
                                           lattices.get(owner), share))
                 drawn_owners.append(np.full(len(parts[-1][2]), owner))
-    return stand_ins.StandIn('geometry', *_join_passes(parts), None), np.concatenate(drawn_owners)
+    return stand_ins.StandIn('geometry', *join_passes(parts), None), np.concatenate(drawn_owners)
 
 
 def marginal_rate(base, extra):
@@ -126,7 +140,8 @@ def sweep_rate(samples, drawn):
 
 
 def probe_source(src, query, views, side, shade):
-    """Cache source pixels and first-hit rows once for both allocation renders and all group comparisons."""
+    """Trace source hits under bake light for every allocation and group comparison. Device-light shading
+    in shade_rays measures a different image."""
     for batch, _, origins, directions in view_batches(views):
         points, rays, hits = query.first_hit(origins, directions)
         depth = np.full(len(origins), np.inf)
@@ -147,7 +162,7 @@ def card_arm(src, accepted, scene=None):
         meshes = [(scene.positions, scene.rgb, scene.tris, scene.tri_mat)]
         meshes.extend(lit for shape in scene.shapes or () for _, lit in shape['copies'])
         width = max(c.shape[1] for _, c, _, _ in meshes)
-        p, rgb, t, _ = _join_passes([(p, np.tile(c, (1, width // c.shape[1])), t, m) for p, c, t, m in meshes])
+        p, rgb, t, _ = join_passes([(p, np.tile(c, (1, width // c.shape[1])), t, m) for p, c, t, m in meshes])
     model = with_triangles(src, t, np.zeros_like(t), np.zeros(len(t), int), p=p, uv=src.uv[:0],
                            textures=[None], colors=None, names=[], materials={})
     colours = [rgb]
@@ -213,25 +228,21 @@ def compare_group(src, group, shape, rows, references, query, geometry, masked, 
     return tuple(map(float, distortion(visible, arms, context=context)))
 
 
-def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allocations, floors=None):
-    """Price all groups on held-out faces, settling the floor share against the chosen geometry."""
+def score_groups(pricing, accepted, rows, keep, allocations=None):
+    """Return the rate, group scores and the chosen geometry and masked floors."""
     from r3d.cards.emit import masked_floor
 
-    probes = getattr(floors, 'probes', None)
+    src, settings, scene = pricing.src, pricing.settings, pricing.scene
+    query, budget, probes = pricing.query, pricing.budget, pricing.probes
+    job, bounce = pricing.job, pricing.bounce
     if probes is None:
         probes = probe_views(settings, scene, source=src, query=query)
-        if floors is not None:
-            floors.probes = probes
     side = probe_face(settings)
     views = [(side, side, probes.face_lens, pose) for pose in probes.held_out]
-    from r3d.mesh_import import shade_cards, shade_placed
-
-    job = getattr(floors, 'job', None)
-    lit = getattr(job, 'bake', None)
-    bounce = None
+    lit = job and job.bake
     if lit:
         normals = corner_normals(src.p, src.tri_v)
-        bounce = path_light_for(src, job, scene)
+        double = np.array([name in settings.double_sided for name in src.names])
 
     def shade(hits, points, directions):
         bary = hit_barycentrics(src.p, src.tri_v, hits, points)
@@ -240,15 +251,20 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
             return encode_srgb8(albedo)
         n = np.einsum("ij,ijk->ik", bary, normals[hits])
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), np.finfo(float).eps)
-        n[(n * directions).sum(axis=1) > 0] *= -1
-        radiance = light(points, n, np.zeros(len(n), bool), query, scene.lights, lit.ray_offset, bounce,
-                         ao=lit.ao, bounce_intensity=scene.indirect.intensity)
-        return to_srgb8(albedo * radiance, scene.tonemap_white)
+        two = double[src.tri_m[hits]]
+        reverse = (n * directions).sum(axis=1) > 0
+        back = reverse & two & src.two_sided
+        n[reverse & ~back] *= -1
+        colours = lit_colour(src, job, scene, points, n, albedo, np.zeros(len(n)), two & src.two_sided, query, bounce)
+        front = colours[:, :RGB_CHANNELS]
+        if back.any():
+            front[back] = colours[back, RGB_CHANNELS:]
+        return front
 
     references = list(probe_source(src, query, views, side, shade))
     costs = [report.get('drawn', len(shape['tris']) * len(group.copies)) for group, shape, report in accepted]
     masks = {}
-    if floors is not None:
+    if job is not None:
         for i, (group, shape, _) in enumerate(accepted):
             masked = masked_floor(src, group, shape['rule'], settings.alpha_keep)
             if masked is not None:
@@ -295,8 +311,7 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
                 report = accepted[i][2]
                 strips[i] = []
                 errors = compare_group(*args, variants=lambda score: price_strips(
-                    src, group, shape, report, rows[i], geometry, settings, job, scene, query, bounce,
-                    score, budget, strips[i]))
+                    pricing, group, shape, report, rows[i], geometry, score, strips[i]))
             else:
                 errors = compare_group(*args)
             scores[i] = int(savings[i, 0]), *errors
@@ -357,6 +372,4 @@ def score_groups(src, accepted, rows, keep, settings, scene, query, budget, allo
         if fallback:
             report['budget_fallback'] = True
         report['held_triangles'] = masks[i][2]['drawn'] if i in masks else len(meshes[i][1].tris)
-    if floors is not None:
-        floors.meshes, floors.masked = selection(choice)
-    return rate, scores
+    return rate, scores, *selection(choice)

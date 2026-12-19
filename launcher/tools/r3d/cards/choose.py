@@ -80,10 +80,10 @@ def candidates(points, normals, rng):
 
 
 def probe_rays(points, faces, face_lens):
-    """Visible-frustum sample indices, depths and rays in face order, batched for tracing."""
+    """In-frustum sample indices, depths, rays and face indices in face order, batched for tracing."""
     for start, count in chunks(len(faces), max(1, LAUNCH // max(1, len(points)))):
         rows = []
-        for pose in faces[start:start + count]:
+        for face, pose in enumerate(faces[start:start + count], start):
             eye = np.asarray(pose[:3])
             right, up, forward = camera_basis(pose[3:])
             v = points - eye
@@ -91,9 +91,19 @@ def probe_rays(points, faces, face_lens):
             inside = (z > 0) & (np.abs(v @ right) < face_lens * z) & (np.abs(v @ up) < face_lens * z)
             ids = np.flatnonzero(inside)
             if len(ids):
-                rows.append((ids, z[ids], np.broadcast_to(eye, (len(ids), 3)), v[ids]))
+                rows.append((ids, z[ids], np.broadcast_to(eye, (len(ids), 3)), v[ids], np.full(len(ids), face)))
         if rows:
             yield tuple(np.concatenate(column) for column in zip(*rows))
+
+
+def traced_probes(points, faces, face_lens, query):
+    """Trace probe batches, including unoccluded samples whose rays miss the mesh."""
+    for ids, z, eyes, v, face in probe_rays(points, faces, face_lens):
+        distance = np.linalg.norm(v, axis=1)
+        directions = v / distance[:, None]
+        hit, t, tri = query.first_hits(eyes, directions)
+        seen = ~hit | (t >= distance - VISIBILITY_MARGIN)
+        yield ids, z, eyes, directions, face, hit, t, tri, seen
 
 
 def probe_weights(points, faces, query, face_lens, *, near_floor, targets=None):
@@ -102,10 +112,7 @@ def probe_weights(points, faces, query, face_lens, *, near_floor, targets=None):
     and their spill contribution. The first target hit backs the texel, while foreground elsewhere occludes it."""
     weight = np.zeros(len(points))
     spill = np.zeros(len(points)) if targets is not None else None
-    for ids, z, eyes, v in probe_rays(points, faces, face_lens):
-        distance = np.linalg.norm(v, axis=1)
-        hit, t, tri = query.first_hits(eyes, v / distance[:, None])
-        seen = ~hit | (t >= distance - VISIBILITY_MARGIN)
+    for ids, z, _, _, _, hit, t, tri, seen in traced_probes(points, faces, face_lens, query):
         projected = 1 / np.maximum(z, near_floor) ** 2
         if targets is not None:
             backed = hit & targets[np.where(hit, tri, 0)]

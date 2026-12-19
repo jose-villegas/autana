@@ -8,12 +8,13 @@ from r3d import log
 from r3d.cards import CARD_MATCH_ORNAMENTS
 from r3d.cards.bake import bake_pixels, corner_colours, silhouette_rule
 from r3d.cards.pages import PAGE_MASK_SIDE
-from r3d.cards.units import UP, along_outline
+from r3d.cards.units import UP, along_outline, arc_stations
 from r3d.geometry import compact, triangle_areas, weld_keeping
 from r3d.light import AlphaTest, albedo_from_uv
 from r3d.mesh_source import with_triangles
 from r3d.objects.instances import place
 from r3d.ray_query import RayQuery
+from r3d.shade import albedo_at, shade_cards, shade_curve, shade_placed, vertex_spacing
 from r3d.texture.texture_asset import pack_ltex
 
 # Maximum panel shift to report as meeting the outline target. Segment count is priced independently.
@@ -21,7 +22,7 @@ SHIFT_LIMIT_PX = 2.
 
 
 def outline_at(path, stations):
-    length = np.r_[0., np.linalg.norm(np.diff(path, axis=0), axis=1).cumsum()]
+    length = arc_stations(path)
     return np.column_stack([np.interp(stations, length, axis) for axis in path.T])
 
 
@@ -32,7 +33,7 @@ def strip_picture(src, rows, path, keep_alpha):
     centre = outline_at(path, distance)
     tangent = np.gradient(path, axis=0)
     tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
-    station = np.r_[0., np.linalg.norm(np.diff(path, axis=0), axis=1).cumsum()]
+    station = arc_stations(path)
     direction = np.column_stack([np.interp(distance, station, axis) for axis in tangent.T])
     depth = ((p - centre) * np.cross(direction, UP)).sum(axis=1)
     flat = np.column_stack([distance, p[:, 1], depth])
@@ -133,7 +134,6 @@ def make_strip(src, group, keep_alpha, views, query, budget):
 
 def rail_curves(src, group, job, scene, query, bounce):
     from r3d.curves.curve_fit import simplify_knots
-    from r3d.mesh_import import shade_curve
 
     curves = []
     for copy in group.units.values():
@@ -143,7 +143,7 @@ def rail_curves(src, group, job, scene, query, bounce):
         height = vertices[:, 1]
         width = np.ptp(height)
         distance, _ = along_outline(vertices, unit.outline)
-        stations = np.r_[0., np.linalg.norm(np.diff(unit.outline, axis=0), axis=1).cumsum()]
+        stations = arc_stations(unit.outline)
         stations = np.unique(stations.clip(distance.min(), distance.max()))
         if width <= 0 or len(stations) < 2:
             return []
@@ -157,7 +157,6 @@ def rail_curves(src, group, job, scene, query, bounce):
 
 def reduced_arm(src, rows, limit, job, scene, query, bounce):
     """The triangle-budget control. Only the per-member floor can win as rest geometry."""
-    from r3d.mesh_import import shade_placed
     from r3d.objects import stand_ins
 
     p, t = weld_keeping(*compact(src.p, src.tri_v[rows]))
@@ -166,7 +165,6 @@ def reduced_arm(src, rows, limit, job, scene, query, bounce):
         return None
     if job is None:
         from r3d.light import encode_srgb8
-        from r3d.mesh_import import albedo_at, vertex_spacing
 
         for material in np.unique(reduced.materials):
             ids = np.unique(reduced.tris[reduced.materials == material])
@@ -177,17 +175,17 @@ def reduced_arm(src, rows, limit, job, scene, query, bounce):
     return stand_ins.StandIn('geometry', *mesh, None)
 
 
-def price_strips(src, group, shape, report, rows, geometry, settings, job, scene, query, bounce,
-                 score, budget, measured):
+def price_strips(pricing, group, shape, report, rows, geometry, score, measured):
     """Compare every split at D + lambda N, charging the engine budget for the rail."""
     from r3d.cards.decide import unit_triangle_cap
     from r3d.cards.fidelity import card_arm
     from r3d.curves import curve_asset, curve_format
     from r3d.curves.curve_fit import tube_mesh
     from r3d.lit_mesh import POSITION_SCALE
-    from r3d.mesh_import import shade_cards
 
-    cap = unit_triangle_cap(group.unit, budget, len(src.tri_v)) * len(group.copies)
+    src, settings, job = pricing.src, pricing.settings, pricing.job
+    scene, query, bounce = pricing.scene, pricing.query, pricing.bounce
+    cap = unit_triangle_cap(group.unit, pricing.budget, len(src.tri_v)) * len(group.copies)
     full = [*shape.pop('strips'), shape.copy()]
     variants = [(s, None, 0) for s in full]
     if settings.curves and all(c.unit.rail for c in group.units.values()):
