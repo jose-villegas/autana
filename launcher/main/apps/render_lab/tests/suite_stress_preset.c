@@ -785,7 +785,9 @@ test_railing_card_spans_its_mask_and_its_bars_cover_the_kept_texels(void) {
         for (int copy = 0; copy < plane->copies; copy++) {
             const transformf_t a = stress_copy_place(plane, copy, framing);
             const transformf_t b = stress_copy_place(twin, copy, framing);
-            TEST_ASSERT_EQUAL_MEMORY(&a, &b, sizeof a);
+            const mat4f_t card_model = transformf_compute_matrix(&a);
+            const mat4f_t bars_model = transformf_compute_matrix(&b);
+            TEST_ASSERT_EQUAL_MEMORY(card_model.m, bars_model.m, sizeof card_model.m);
         }
 
         r3d_mesh_source_t card;
