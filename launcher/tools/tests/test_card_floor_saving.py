@@ -168,7 +168,7 @@ class CardPriceTest(unittest.TestCase):
                 patch.object(selection, 'rest_geometry'), patch.object(mesh_import, 'allocated_geometry', solve):
             selection.select_source(job, None, src, None, carve=False)
 
-    def priced_choice(self, costs, seen, *, minimum=1, rates=None):
+    def priced_choice(self, costs, seen, *, minimum=1, rates=None, strip=False):
         from r3d.cards import fidelity
 
         views = SimpleNamespace(held_out=[None], face_lens=None)
@@ -185,7 +185,22 @@ class CardPriceTest(unittest.TestCase):
                 errors.append(-extra * (rates[0] if rates else 1.))
                 yield SimpleNamespace(mesh_report=dict(floor_share=share, scene_total=CROSSED_TRIANGLES + extra))
 
+        def compare(src, group, shape, *args, variants=None):
+            if variants is not None:
+                return variants(None)
+            return costs[group.material][1:]
+
+        def variants(pricing, group, shape, report, rows, geometry, score, measured):
+            # The larger split wins at both prices, but cannot draw within the all-card baseline.
+            _, error, geometry_error = costs[group.material]
+            base = dict(shape, pages=[], masks=[], shift_px=0.)
+            larger = dict(base, tris=np.vstack([shape['tris'], emit.QUAD_TRIANGLES]))
+            measured.extend([(len(base['tris']), math.inf, base), (len(larger['tris']), error, larger)])
+            return error, geometry_error
+
         def price(accepted, rows, keep):
+            if strip:
+                accepted[-1][1]['strips'] = []
             pricing = fidelity.CardPricing(src, None, None, None, budget=CROSSED_TRIANGLES)
             return fidelity.score_groups(pricing, accepted, rows, keep, allocations)[:2]
 
@@ -193,7 +208,7 @@ class CardPriceTest(unittest.TestCase):
                 patch.object(fidelity, 'probe_source', return_value=[None]), \
                 patch.object(fidelity, 'group_savings', return_value=(scores, None)), \
                 patch.object(fidelity, 'geometry_arm', return_value=(SimpleNamespace(tris=t), None)), \
-                patch.object(fidelity, 'compare_group', side_effect=[pair[1:] for pair in costs] * len(FLOOR_SHARES)), \
+                patch.object(fidelity, 'compare_group', compare), patch('r3d.cards.strip.price_strips', variants), \
                 patch.object(fidelity, 'card_arm', return_value=(SimpleNamespace(tris=t), None)), \
                 patch.object(fidelity, 'distortion', side_effect=lambda refs, arms: [errors.pop(0)]):
             errors = []
@@ -205,6 +220,8 @@ class CardPriceTest(unittest.TestCase):
         kept, reports, log = self.priced_choice([(saving, 2., 0.), (saving, 4., 0.)], seen)
         self.assertEqual(seen, [2, 0, 1])
         self.assertEqual(kept, ['centre'])
+        for report in reports.values():
+            self.assertNotIn('budget_fallback', report)
         self.assertGreater(reports['centre']['rate'], 2.)
         self.assertIn('infeasible', log)
 
@@ -215,9 +232,15 @@ class CardPriceTest(unittest.TestCase):
     def test_infeasible_retry_reuses_all_cards(self):
         seen = []
         saving = CROSSED_TRIANGLES + 1
-        kept, _, _ = self.priced_choice([(saving, 2., 0.), (saving, 4., 0.)], seen, minimum=2)
+        costs = [(saving, 2., 0.), (saving + CARD_TRIANGLES, 4., 0.)]
+        kept, reports, _ = self.priced_choice(costs, seen, minimum=2, strip=True)
         self.assertEqual(seen, [2, 0, 1])
         self.assertEqual(kept, ['centre', 'rim'])
+        for report in reports.values():
+            self.assertTrue(report['budget_fallback'])
+            self.assertTrue(report['accepted'])
+            self.assertGreater(report['drawn'], 0)
+            self.assertLessEqual(report['drawn'], CROSSED_TRIANGLES)
 
     def test_choice_does_not_repeat_the_sweep(self):
         seen = []
