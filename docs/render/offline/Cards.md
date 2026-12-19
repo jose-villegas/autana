@@ -24,10 +24,8 @@ simplifying. The full source still casts shadows and bounces light.
    also tries a separate [curve](Mesh-Import.md#curves) for the rail.
    A grille that barely shifts against its window across probe views
    stays with the window.
-2. **Cut-out materials.** The importer fits planes to the remaining faces, favouring
-   visible area across [probes](Mesh-Import.md#probes). For foliage seen
-   from several sides the importer can try crossed planes. This set of
-   fixed planes is a billboard cloud.<sup>[[133]](../../Citations.md#decoret-2003)</sup>
+2. **Cut-out materials.** The importer fits [clouds of cards](#leaves-at-different-depths)
+   to the remaining faces, favouring visible area across [probes](Mesh-Import.md#probes).
 3. **Fully masked parts.** The [alpha mask](Mesh-Import.md#alpha_mask) can
    drop both triangles of a fence even when its texture contains visible
    bars. Unclaimed parts get another chance, ranked by visible training
@@ -53,6 +51,28 @@ The importer packs the masks into [MASK1 pages](../../assets/formats/LTEX.md)
 with [UV coordinates](../../assets/formats/LUVS.md). Rigid copies of the
 same handedness share the shape and pages, with separate baked lighting.
 Cards use mask mips and keep the same triangles at every distance.
+
+## Leaves at different depths
+
+A single plane can show a full crown from the front and vanish edge-on.
+The importer fits several fixed planes through the leaves. Each mask
+captures foliage near its plane. Together they form a *billboard cloud*.<sup>[[133]](../../Citations.md#decoret-2003)</sup>
+
+![Leaves at three depths become three masked planes. From a second angle the same planes overlap differently and reveal gaps.](../images/leaf-cloud.svg)
+
+If the best **fitted** cloud misses the silhouette threshold in training
+views or the available ring of views around the plant, the importer tries
+**crossed** planes through the centre. These capture the full depth of
+the cluster. Both attempts face the same coverage, spill and silhouette
+checks. Accepted cards draw at every distance. An [impostor](Impostors.md)
+switches in only when its object appears small enough.
+
+In the [Bistro report](data/bistro-street-fitted-full-cards.csv), fitted
+cards cover four ivy objects; seven stay in the rest mesh. Neither the
+green nor the orange linden group got cards. For leaves left as geometry,
+[alpha filtering](Mesh-Import.md#alpha_mask) drops mostly transparent
+triangles. Optional [thinning](Mesh-Import.md#thin) keeps a share of the
+remaining pieces and enlarges them to preserve area.
 
 ## Card price
 
