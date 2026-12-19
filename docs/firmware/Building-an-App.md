@@ -79,6 +79,7 @@ board-free preview of its drawing, declare a scene with the
 | `update(dt_ms, input)` | no | every pass, before `frame()` | state only; **no `draw_*` or `gfx_*`, no framebuffer**; a dev build asserts it |
 | `invalidate()` | no | once per full-redraw request, before the next `frame()` | reset a draw cache the app keeps beyond the framebuffer |
 | `home_gesture` | no (`false`) | - | `true`: shell owns the way home (edge swipe + hint strip) |
+| `status_bar` | no (`false`) | - | `true`: reserve the [clock and battery strip](../ui/status_bar.md). Always on for `APP_KIND_SYSTEM`. |
 | `diagnostic_json(out, len)` | no | dev builds, on a screenshot capture | write one JSON object; spliced in as the capture's `"app"` key |
 | `console` | no | dev builds, at most once per frame, for a line under this app's own prefix | set with `APP_CONSOLE()`/`APP_CONSOLE_PTR()`; see [App-Commands.md](../cli/App-Commands.md) |
 

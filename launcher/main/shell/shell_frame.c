@@ -1,6 +1,9 @@
 /* shell_frame: the shell chrome drawn into a framebuffer or replayed over expanded strips. */
+#include "shell/shell_frame.h"
+
 #include <stdio.h>
 
+#include "app/app.h"
 #include "build/build_variant.h"
 #include "display/display.h"
 #include "draw/draw.h"
@@ -8,10 +11,29 @@
 #include "gfx/present/gfx_mode.h"
 #include "gfx/present/gfx_present.h"
 #include "image/pixel/rgb565.h"
+#include "math/scalar/units.h"
 #include "services/build_id.h"
-#include "shell/shell_frame.h"
 #include "ui/layout/ui_anchor.h"
-#include "ui/ui.h"
+
+#define DEFAULT_LOW_PERCENT 10
+
+void
+shell_frame_select(const app_t* app) {
+    ui_show_status(app == NULL || app->kind == APP_KIND_SYSTEM || app->status_bar);
+}
+
+ui_status_t
+shell_frame_status(const struct tm* local, const power_battery_t* battery) {
+    const bool present = battery->valid && battery->battery_present;
+    return (ui_status_t){
+        .minute_of_day = local ? local->tm_hour * (int)MATH_MIN_PER_HOUR + local->tm_min : UI_STATUS_TIME_UNSET,
+        .battery_present = present,
+        .percent = present ? battery->percent : 0,
+        .low_percent = battery->warning_percent ? battery->warning_percent : DEFAULT_LOW_PERCENT,
+        .charging = present && battery->flow == POWER_FLOW_CHARGING,
+        .charge_done = present && battery->charge == POWER_CHARGE_DONE,
+    };
+}
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 #define BUILD_MARK_GLYPH        8
@@ -53,8 +75,16 @@ shell_frame_init(const char* short_id) {
 }
 
 void
-shell_frame_overlay(int row0, int row1) {
+shell_frame_replay(int row0, int row1) {
+    const recti_t clip = gfx_clip();
     ui_replay_band(row0, row1);
+    gfx_set_clip(clip);
+    ui_replay_status(row0, row1);
+}
+
+void
+shell_frame_overlay(int row0, int row1) {
+    shell_frame_replay(row0, row1);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     draw_build_mark();
 #endif

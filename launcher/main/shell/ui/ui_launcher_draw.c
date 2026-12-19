@@ -11,6 +11,7 @@
 #include "display/display.h"
 #include "draw/draw_sprite.h"
 #include "esp_log.h"
+#include "ui/layout/ui_anchor.h"
 #include "ui/ui.h"
 
 static const char* TAG = "ui_launcher";
@@ -56,16 +57,15 @@ open_tile_skin(void) {
 void
 ui_launcher_init(void) {
     ui_init();
+    ui_show_status(true);
     open_tile_skin();
 }
 
-/* The grid fills the window below the banner strip, which is left blank: its width shared out across
- * the columns, its height across the rows. Centred while it fits, scrolling
- * once it does not. Returns which app this frame's tap chose, or NULL. */
+/* Centre the grid while it fits, then scroll. */
 static const app_t*
 draw_app_grid(void) {
-    const recti_t window = {LAUNCHER_GRID_INSET, UI_BANNER_HEIGHT, ui_width() - (2 * LAUNCHER_GRID_INSET),
-                            ui_height() - UI_BANNER_HEIGHT - LAUNCHER_GRID_INSET};
+    const recti_t window =
+        ui_rect_inset(ui_content_rect(), LAUNCHER_GRID_INSET, 0, LAUNCHER_GRID_INSET, LAUNCHER_GRID_INSET);
     const bool landscape = ui_width() > ui_height();
     const int rows = landscape ? LAUNCHER_ROWS_LANDSCAPE : LAUNCHER_ROWS_PORTRAIT;
 

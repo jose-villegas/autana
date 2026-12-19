@@ -14,6 +14,7 @@ typedef struct {
     const char* title;
     const char* footer;
     int quarter;
+    int top_inset;
     bool failures_only;
 } post_ui_report_t;
 

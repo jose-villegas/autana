@@ -29,6 +29,7 @@ typedef struct {
     post_layout_t layout;
     post_lines_t lines;
     affine2x_t transform;
+    int top_inset;
     int quarter;
 } report_pen_t;
 
@@ -43,8 +44,8 @@ text_width(const char* text, int scale) {
 static void
 report_text(const report_pen_t* pen, int x, int y, const char* text, int scale, gfx_color_t colour) {
     const draw_font_t* font = draw_font_ui();
-    const recti_t box =
-        ui_transform_rect(pen->transform, (recti_t){x, y, text_width(text, scale), draw_font_height(font, scale)});
+    const recti_t box = ui_transform_rect(
+        pen->transform, (recti_t){x, y + pen->top_inset, text_width(text, scale), draw_font_height(font, scale)});
 
     const vec2i_t origin = ui_text_glyph0_origin(font, box, pen->quarter, scale);
     draw_text_font(origin.x, origin.y, text, colour, scale, pen->quarter, font);
@@ -193,7 +194,8 @@ post_ui_draw_report(const post_ui_report_t* report) {
     };
     report_pen_t pen = {
         .layout = post_layout_for_report(draw_font_ui(), upright ? GFX_WIDTH : GFX_HEIGHT,
-                                         upright ? GFX_HEIGHT : GFX_WIDTH, &entries),
+                                         (upright ? GFX_HEIGHT : GFX_WIDTH) - report->top_inset, &entries),
+        .top_inset = report->top_inset,
         .lines = {0},
         .transform = ui_transform_quarter_turn(quarter, GFX_WIDTH, GFX_HEIGHT),
         .quarter = quarter,

@@ -58,9 +58,11 @@ static void
 frame(int i) {
     const input_t idle = {0};
     const int64_t began = timing_now_us();
+    ui_prepare_status(&(ui_status_t){.minute_of_day = 847, .battery_present = true, .percent = 62, .charging = true});
     ui_begin(&idle);
     settings_screen_draw(SECTIONS, SECTION_COUNT);
     (void)ui_end(UI_BACKGROUND);
+    ui_paint_status();
     const int64_t drawn = timing_now_us();
     test_present();
     if (i >= 0) {
@@ -94,6 +96,7 @@ test_one_changed_row_over_a_framebuffer_screen(void) {
         TEST_IGNORE_MESSAGE("the shell is not in a framebuffer mode");
     }
     ui_init();
+    ui_show_status(true);
     for (int i = 0; i < SETTINGS_ROW_COUNT; i++) {
         values[i] = true;
     }
