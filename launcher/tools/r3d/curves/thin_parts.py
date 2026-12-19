@@ -44,13 +44,17 @@ def budget_side(positions, triangles, budget):
     return float(np.sqrt(triangle_areas(np.asarray(positions), np.asarray(triangles)).sum() / budget))
 
 
-def thin_parts_at(positions, triangles, budget, owned=None, *, frames=None):
+def thin_parts_at(positions, triangles, budget, owned=None, *, frames=None, uncut=None):
     """find_thin_parts at the side of the start `budget`, on the positions rounded to float32 first: the bake and the
     fit load the source at different precisions and must pick the same parts. Triangles in the `owned` mask belong
     to another step (material thinning) and are never searched; the side still counts every triangle."""
     positions = np.asarray(positions, dtype=np.float32).astype(np.float64)
     triangles = np.asarray(triangles)
-    side = budget_side(positions, triangles, budget)
+    if uncut is None:
+        side = budget_side(positions, triangles, budget)
+    else:
+        # Removing a window must not move the curve threshold for distant parts.
+        side = budget_side(uncut.p.astype(np.float32).astype(np.float64), uncut.tri_v, budget)
     if side == 0:
         return []
     if owned is None or not np.any(owned):
@@ -119,7 +123,7 @@ def find_thin_parts(positions, triangles, side, *, frames=None):
     groups = object_groups(grid, triangles, np.arange(len(triangles)))
     result = []
     for rows in grouped_indices(groups).values():
-        # A cut changes the budget side and resting neighbours even for an unchanged connected surface.
+        # A cut can change resting neighbours even for an unchanged connected surface.
         corners = positions[triangles[rows]]
         key = blake2b(corners).digest() if frames is not None else None
         if frames is not None and key in frames:

@@ -610,7 +610,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
         thinned = thinned_triangles(settings.thin, tri_m, src.names)
         frames = reuse.frames if reuse is not None else None
         curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, thinned,
-                                    frames=frames) if settings.curves else []
+                                    frames=frames, uncut=uncut) if settings.curves else []
     if cards:
         curve_parts = [part for part in curve_parts if not rim_faces[part.triangles].any()]
     excluded = np.zeros(len(tri_v), dtype=bool)

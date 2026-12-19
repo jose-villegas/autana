@@ -835,6 +835,24 @@ class RectangleTests(unittest.TestCase):
         self.assertIn(WALL, trial.owners)
 
     @needs_llvm
+    def test_opening_does_not_turn_a_distant_mesh_into_a_curve(self):
+        from r3d import mesh_import
+        from r3d.cards.openings import choice
+        from r3d.import_settings import load_geometry
+
+        source, job, scene = self.panel_fixture()
+        rod = len(source.object_names)
+        source.object_names.append(str(rod))
+        # Its length falls between the curve thresholds before and after removing the panel area.
+        append_triangle(source, rod, [[4., 0., 0.], [4.092, 0., 0.], [4., .003, 0.]])
+        job.renderer.variant.triangles = PANEL_BUDGET
+        load_geometry(dict(curves=True, openings=dict(metre=UNIT)), job.settings)
+        with (self.panel_import(source), patch.object(choice, 'decide', wraps=choice.decide) as decision):
+            mesh_import.bake_geometry(job, scene, carve=True, choice_only=True)
+        for mesh in decision.call_args.args[1:]:
+            self.assertIn(rod, mesh.owners)
+
+    @needs_llvm
     def test_opening_keeps_shared_mesh_across_different_visibility(self):
         from r3d import mesh_import
         from r3d.cards.openings import choice
