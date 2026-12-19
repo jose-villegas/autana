@@ -1035,7 +1035,7 @@ class SharedErrorTests(unittest.TestCase):
         selection = {1: {"match": {"object": "copy"}}}
         with (patch.object(simplify, "_run_pass", wraps=simplify._run_pass) as rest,
               patch.object(simplify, "stand_in_within", wraps=simplify.stand_in_within) as prototype):
-            for comparison in (True, True, False):
+            for comparison in (owner.FLOOR_SHARES, owner.FLOOR_SHARES, ()):
                 self.emit_scene(points, faces, owners, ("rest", "copy"), len(faces),
                                 selection=selection, floors=floors, comparison=comparison)
             # Two identical floors, then a different full-detail target.

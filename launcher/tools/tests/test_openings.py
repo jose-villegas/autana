@@ -556,10 +556,14 @@ class RectangleTests(unittest.TestCase):
             self.assertGreaterEqual(len(backings), 3)
             self.assertLess(len(measured), len(backings))
             self.assertCountEqual(measured, set(backings))
-            cards, whole, trial = decision.call_args.args
+            cards, whole, trial = decision.call_args_list[0].args
             rows = mixed.mesh_report['openings']
             self.assertCountEqual([row['card'] for row in rows], [True, False])
             winner, = [row for row in rows if row['card']]
+            retained, original, restored = decision.call_args.args
+            self.assertEqual(len(retained), 1)
+            self.assertEqual(winner['uncut'], choice.attribution(retained, original)[0][0])
+            self.assertEqual(winner['cut'], choice.attribution(retained, restored)[0][0])
             with (patch.object(pockets, 'closed_openings', return_value=winner['members']),
                   patch.object(mesh_import, 'simplify', wraps=mesh_import.simplify) as clean_fit):
                 clean = mesh_import.bake_geometry(job, scene, carve=True)
@@ -631,6 +635,34 @@ class RectangleTests(unittest.TestCase):
         only_winner = clean_fit.call_args.kwargs
         np.testing.assert_array_equal(restored['locked_ticks'], only_winner['locked_ticks'])
         np.testing.assert_array_equal(restored['allocation'].held, only_winner['allocation'].held)
+
+    def test_restoring_a_neighbour_can_consume_the_saving(self):
+        from r3d import mesh_import, mesh_bundle
+        from r3d.cards.openings.emit import RIM_TRIANGLES
+
+        plane = SimpleNamespace(unit=1., uv=lambda p: p[..., :2], depth=lambda p: p[..., 2])
+        cards = [SimpleNamespace(plane=plane, objects=[i], members=[i], corners=np.zeros((4, 3)),
+                                 lo=np.zeros(2), hi=np.ones(2), mesh=(None, None, RIM_TRIANGLES),
+                                 margin=np.zeros(2), sky=False, beyond=False, swallowed=[]) for i in range(2)]
+
+        def prepare(cuts=(), source_rows=None, comparison=(), **kwargs):
+            # Cutting both clears the wall. Restoring the second puts five faces back beside the first.
+            count = (6, 5, 0)[len(cuts)]
+            if comparison and cuts:
+                self.assertEqual(comparison, (.2,))
+            shape = {mesh_bundle.OPENINGS: [dict(choice={}) for _ in cuts], "tris": RIM_TRIANGLES}
+            return SimpleNamespace(positions=np.zeros((3, 3)), tris=np.zeros((count, 3), int),
+                                   owners=np.zeros(count, int), shapes=[shape],
+                                   mesh_report=dict(scene_total=count, stored_total=count, floor_share=.2))
+
+        inputs = prepare, (cards, STREET_EYES, UNIT), [], ()
+        with (patch.object(mesh_import, '_geometry_inputs', return_value=inputs),
+              patch('r3d.cards.openings.emit.capture_cards') as capture):
+            mesh = mesh_import.bake_geometry(SimpleNamespace(settings=SimpleNamespace()), None)
+        first, second = mesh.mesh_report['openings']
+        self.assertEqual((first['uncut'], first['cut'], first['net']), (6, 5, -1))
+        self.assertFalse(first['card'] or second['card'])
+        capture.assert_not_called()
 
     @needs_llvm
     def test_final_stitches_can_consume_the_last_triangle_saved(self):

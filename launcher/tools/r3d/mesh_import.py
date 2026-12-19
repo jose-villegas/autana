@@ -444,11 +444,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
         trial = floors(cards, (whole.mesh_report.get("floor_share", allocate.FLOOR_SHARE),))
         totals = [int(g.mesh_report["scene_total"]) for g in (whole, trial)]
         results = decide(cards, whole, trial)
-        del whole, trial
+        del trial
         if passes:
             passes.save_results(results, totals)
     else:
         results, totals = saved
+        whole = None
     kept = [card for card, result in zip(cards, results, strict=True) if result["card"]]
     log(f"openings floors: uncut={totals[0]} cut={totals[1]} net={totals[0] - totals[1]} kept={len(kept)}")
     if choice_only:
@@ -456,6 +457,15 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
     while kept:
         winners = [row for row in results if row["card"]]
         try:
+            if len(kept) < len(cards):
+                # Restored neighbours change both the wall and which rectangle owns each centroid.
+                if whole is None:
+                    whole = floors((), allocate.FLOOR_SHARES)
+                share = whole.mesh_report.get("floor_share", allocate.FLOOR_SHARE)
+                trial = prepare(kept, source_rows, comparison=(share,))
+                for row, price in zip(winners, decide(kept, whole, trial), strict=True):
+                    row.update(price)
+                del trial
             final = prepare(kept, source_rows)
         except allocate.BudgetError:
             for row in winners:
