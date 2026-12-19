@@ -772,33 +772,50 @@ test_railing_card_spans_its_mask_and_its_bars_cover_the_kept_texels(void) {
     memory_free(t);
     memory_free(ltex);
 
-    r3d_mesh_source_t card;
-    TEST_ASSERT_TRUE(fixture_begin(&stress_presets[STRESS_RAILING_FAR], 1));
-    TEST_ASSERT_TRUE(stress_source(&stress_presets[STRESS_RAILING_FAR], 0, &f.at[0], &card));
-    int low = INT32_MAX;
-    int high = INT32_MIN;
-    for (int v = 0; v < card.vertex_count; v++) {
-        for (int axis = 0; axis < 2; axis++) {
-            low = mathi_min(low, f.at[0].uvs[v][axis]);
-            high = mathi_max(high, f.at[0].uvs[v][axis]);
+    const stress_preset_t pairs[][2] = {{STRESS_RAILING_NEAR, STRESS_RAILING_NEAR_BARS},
+                                        {STRESS_RAILING_FAR, STRESS_RAILING_FAR_BARS}};
+    for (size_t pair = 0; pair < sizeof pairs / sizeof pairs[0]; pair++) {
+        const stress_params_t* plane = &stress_presets[pairs[pair][0]];
+        const stress_params_t* twin = &stress_presets[pairs[pair][1]];
+        TEST_ASSERT_EQUAL_INT(STRESS_SURFACE_RAILING, plane->surface);
+        TEST_ASSERT_TRUE(plane->hold_camera && twin->hold_camera);
+        TEST_ASSERT_EQUAL_STRING(plane->camera, twin->camera);
+        TEST_ASSERT_EQUAL_INT(plane->perf_poses, twin->perf_poses);
+        TEST_ASSERT_EQUAL_INT(plane->copies, twin->copies);
+        for (int copy = 0; copy < plane->copies; copy++) {
+            const transformf_t a = stress_copy_place(plane, copy, framing);
+            const transformf_t b = stress_copy_place(twin, copy, framing);
+            TEST_ASSERT_EQUAL_MEMORY(&a, &b, sizeof a);
         }
-    }
-    TEST_ASSERT_EQUAL_INT(0, low);
-    TEST_ASSERT_EQUAL_INT(side << R3D_TEXTURE_UV_SHIFT, high);
-    release();
 
-    r3d_mesh_source_t bars;
-    TEST_ASSERT_TRUE(fixture_begin(&stress_presets[STRESS_RAILING_FAR_BARS], 1));
-    TEST_ASSERT_TRUE(stress_source(&stress_presets[STRESS_RAILING_FAR_BARS], 0, &f.at[0], &bars));
-    float area = 0.0F;
-    for (int i = 0; i < bars.triangle_count; i++) {
-        const vec3f_t a = bars.positions[bars.triangles[i][0]];
-        const vec3f_t b = bars.positions[bars.triangles[i][1]];
-        const vec3f_t c = bars.positions[bars.triangles[i][2]];
-        area += 0.5F * fabsf(((b.x - a.x) * (c.y - a.y)) - ((c.x - a.x) * (b.y - a.y)));
+        r3d_mesh_source_t card;
+        TEST_ASSERT_TRUE(fixture_begin(plane, 1));
+        TEST_ASSERT_TRUE(stress_source(plane, 0, &f.at[0], &card));
+        int low = INT32_MAX;
+        int high = INT32_MIN;
+        for (int v = 0; v < card.vertex_count; v++) {
+            for (int axis = 0; axis < 2; axis++) {
+                low = mathi_min(low, f.at[0].uvs[v][axis]);
+                high = mathi_max(high, f.at[0].uvs[v][axis]);
+            }
+        }
+        TEST_ASSERT_EQUAL_INT(0, low);
+        TEST_ASSERT_EQUAL_INT(side << R3D_TEXTURE_UV_SHIFT, high);
+        release();
+
+        r3d_mesh_source_t bars;
+        TEST_ASSERT_TRUE(fixture_begin(twin, 1));
+        TEST_ASSERT_TRUE(stress_source(twin, 0, &f.at[0], &bars));
+        float area = 0.0F;
+        for (int i = 0; i < bars.triangle_count; i++) {
+            const vec3f_t a = bars.positions[bars.triangles[i][0]];
+            const vec3f_t b = bars.positions[bars.triangles[i][1]];
+            const vec3f_t c = bars.positions[bars.triangles[i][2]];
+            area += 0.5F * fabsf(((b.x - a.x) * (c.y - a.y)) - ((c.x - a.x) * (b.y - a.y)));
+        }
+        TEST_ASSERT_FLOAT_WITHIN(TEST_RAILING_AREA_TEXELS, (float)kept, area * (float)(side * side));
+        release();
     }
-    TEST_ASSERT_FLOAT_WITHIN(TEST_RAILING_AREA_TEXELS, (float)kept, area * (float)(side * side));
-    release();
 }
 
 #define TEST_BUTTERFLY_PARTS 3
