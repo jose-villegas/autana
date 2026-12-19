@@ -26,7 +26,7 @@ ui_status_t
 shell_frame_status(const struct tm* local, const power_battery_t* battery) {
     const bool present = battery->valid && battery->battery_present;
     return (ui_status_t){
-        .minute_of_day = local ? local->tm_hour * (int)MATH_MIN_PER_HOUR + local->tm_min : UI_STATUS_TIME_UNSET,
+        .minute_of_day = local ? (local->tm_hour * (int)MATH_MIN_PER_HOUR) + local->tm_min : UI_STATUS_TIME_UNSET,
         .battery_present = present,
         .percent = present ? battery->percent : 0,
         .low_percent = battery->warning_percent ? battery->warning_percent : DEFAULT_LOW_PERCENT,
