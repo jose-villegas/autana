@@ -1,6 +1,7 @@
 """Compare a placed card group with its geometry floor on visible held-out probe pixels."""
 
 from dataclasses import dataclass
+from functools import cached_property
 from math import inf, nextafter
 
 import numpy as np
@@ -46,6 +47,10 @@ class CardPricing:
     bounce: object = None
     probes: object = None
     budget: int | None = None
+
+    @cached_property
+    def reference(self):
+        return price_reference(self)
 
 
 def member_floor(p, rgb, t, material, lattice, share):
@@ -229,13 +234,10 @@ def compare_group(src, group, shape, rows, references, query, geometry, masked, 
     return tuple(map(float, distortion(visible, arms, context=context)))
 
 
-def score_groups(pricing, accepted, rows, keep, allocations=None):
-    """Return the rate, group scores and the chosen geometry and masked floors. Each sweep allocation and priced
-    group is progress for a bake stage's guard, which would otherwise take an hours-long sweep for hung."""
-    from r3d.cards.emit import masked_floor
-
+def price_reference(pricing):
+    """Share the lit reference between the floor sweep and any later thinning comparison."""
     src, settings, scene = pricing.src, pricing.settings, pricing.scene
-    query, budget, probes = pricing.query, pricing.budget, pricing.probes
+    query, probes = pricing.query, pricing.probes
     job, bounce = pricing.job, pricing.bounce
     if probes is None:
         probes = probe_views(settings, scene, source=src, query=query)
@@ -263,7 +265,19 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
             front[back] = colours[back, RGB_CHANNELS:]
         return front
 
-    references = list(probe_source(src, query, views, side, shade))
+    return list(probe_source(src, query, views, side, shade)), shade
+
+
+def score_groups(pricing, accepted, rows, keep, allocations=None):
+    """Return the rate, group scores and the chosen geometry and masked floors. Each sweep allocation and priced
+    group is progress for a bake stage's guard, which would otherwise take an hours-long sweep for hung."""
+    from r3d.cards.emit import masked_floor
+
+    src, settings, scene = pricing.src, pricing.settings, pricing.scene
+    query, budget = pricing.query, pricing.budget
+    job, bounce = pricing.job, pricing.bounce
+    lit = job and job.bake
+    references, shade = pricing.reference
     costs = [report.get('drawn', len(shape['tris']) * len(group.copies)) for group, shape, report in accepted]
     masks = {}
     if job is not None:
@@ -289,7 +303,7 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
             samples.append((allocated.mesh_report.get('scene_total', len(arm[0].tris)), float(error)))
             del allocated, arm
             progressed()
-        log(f"cards: budget {budget}, step {step}, floor {share:g}, held-out faces {len(views)}, (drawn, D) {samples}")
+        log(f"cards: budget {budget}, step {step}, floor {share:g}, held-out faces {len(references)}, (drawn, D) {samples}")
         rate = sweep_rate(samples, samples[0][0])
 
     strips = {}

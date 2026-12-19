@@ -13,7 +13,7 @@ from r3d import log, mesh_bundle
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.bake import KEEP_ANY_COVERAGE
 from r3d.cards.choose import probe_rays
-from r3d.cards import fidelity
+from r3d.cards import fidelity, foliage
 from r3d.cards.flush import flush_units
 from r3d.cards.units import UNIT_SLENDERNESS
 from r3d.curves.thin_parts import thin_parts_at
@@ -479,9 +479,10 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             del geometry
 
     masked = []
+    pricing = None
 
     def price(accepted, rows, keep):
-        nonlocal masked
+        nonlocal masked, pricing
         bounce = path_light_for(src, job, scene) if job.bake else None
         pricing = fidelity.CardPricing(src, settings, scene, query(), job, bounce, bar_views()[0],
                                        job.renderer.variant.triangles)
@@ -500,6 +501,18 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         restore(plan)
         claimed = 0
     claim(plan, plan.accepted[claimed:])
+    if pricing is not None and getattr(settings, 'fit', None) and scene is not None:
+        parents = list(foliage.partial(src, plan, settings.thin))
+        if parents:
+            # Preparing the rest can itself claim curves and held floors.
+            trial = copy(plan)
+            trial.accepted = plan.accepted.copy()
+            trial.reports = plan.reports.copy()
+            trial.ownership = deepcopy(plan.ownership)
+            trial.rest = plan.rest or rest_geometry(job, scene, src, trial, carve=carve, recorder=recorder)
+            foliage.recover(pricing, trial, parents, claim)
+            if len(trial.accepted) > len(plan.accepted):
+                plan = trial
     if copy_names is not None:
         for group, shape, _ in plan.accepted:
             for copies in group.placed().prototypes().values():
