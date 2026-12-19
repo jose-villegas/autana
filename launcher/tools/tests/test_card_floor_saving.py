@@ -105,6 +105,17 @@ class CardPriceTest(unittest.TestCase):
         self.assertEqual(marginal_rate(low, high), 2.5)
         self.assertEqual(marginal_rate(low, low), 0.)
 
+    def test_card_must_beat_the_rate_line(self):
+        saving, drawn, rate = CROSSED_TRIANGLES, CARD_TRIANGLES, 1.
+        line = rate * (saving - drawn)
+        for error, wins in ((math.nextafter(line, 0.), True), (line, False),
+                            (math.nextafter(line, math.inf), False)):
+            with self.subTest(error=error):
+                self.assertEqual(decide.card_wins(drawn, (saving, error, 0.), rate), wins)
+        self.assertTrue(decide.card_wins(drawn, (saving, 0., 1.), 0.))
+        self.assertFalse(decide.card_wins(drawn, (saving, 0., 0.), 0.))
+        self.assertFalse(decide.card_wins(saving, (drawn, 0., 0.), rate))
+
     def test_non_improving_rate_logs_zero(self):
         from r3d.cards.fidelity import marginal_rate
 
