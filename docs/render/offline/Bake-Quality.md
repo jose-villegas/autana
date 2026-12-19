@@ -17,10 +17,10 @@ camera-path poses; the scores are defined in
 <details>
 <summary>Fidelity scores</summary>
 
-<!-- generated: sponza-fidelity sha256=fbe76b728bbaa29fb7d0f9898b29ab9b0720aab55b9973a523b718f0163d212f -->
+<!-- generated: sponza-fidelity sha256=b40e038e99488410dba0e5ce0459673294ac2fdd39a136b12da28d327edc4b9a -->
 | Variant | Mean dE76 | p95 dE76 | Blurred dE76 | Mean FLIP | Luma SSIM | Edge dE76 | Interior dE76 |
 |---|---|---|---|---|---|---|---|
-| atrium_fitted_full | 5.859 | 16.925 | 2.561 | 0.1475 | 0.7362 | 11.134 | 4.718 |
+| atrium_fitted_full | 5.853 | 16.942 | 2.559 | 0.1476 | 0.7362 | 11.142 | 4.708 |
 <!-- /generated: sponza-fidelity -->
 
 </details>
@@ -87,11 +87,11 @@ the scene without its `[indirect]` table and occlusion.
 <details>
 <summary>Indirect light scores</summary>
 
-<!-- generated: sponza-indirect sha256=a655c6889549d17f230190aca8f2028e2658b58a5a14d11b19c6ce75d1b81837 -->
+<!-- generated: sponza-indirect sha256=78826d14bdcefdd1771d4833fff4604173b9ec00165155fe10a31a4c145ba77e -->
 | Variant | Mean dE76 | p95 dE76 | Blurred dE76 | Mean FLIP | Luma SSIM | Edge dE76 | Interior dE76 |
 |---|---|---|---|---|---|---|---|
-| atrium_fitted_full, direct light | 10.095 | 24.427 | 8.193 | 0.2544 | 0.6276 | 16.569 | 8.873 |
-| atrium_fitted_full, indirect light | 6.709 | 21.633 | 3.247 | 0.1663 | 0.7078 | 14.654 | 5.223 |
+| atrium_fitted_full, direct light | 10.143 | 24.441 | 8.249 | 0.2564 | 0.6288 | 16.434 | 8.945 |
+| atrium_fitted_full, indirect light | 6.665 | 21.555 | 3.182 | 0.1652 | 0.7069 | 14.628 | 5.174 |
 <!-- /generated: sponza-indirect -->
 
 </details>
@@ -133,14 +133,14 @@ The sheet fits the standard mesh in each look, at the last held-out pose.
 <details>
 <summary>Look scores</summary>
 
-<!-- generated: sponza-indirect-look sha256=fee7503e952b87d577ee30a9596029e455c5102db2d90a4220f02a6e3e37b347 -->
+<!-- generated: sponza-indirect-look sha256=ad9b9a3e8989cd2dfb9ef2035ea1784ef8e0866813fef3b2b633a9c71fb2cc9e -->
 | Look | Mean dE76, physical | Mean dE76, own | p95 dE76, physical | Blurred dE76, physical | Blurred dE76, own | Mean FLIP, physical | Mean FLIP, own | Luma SSIM, physical | Luma SSIM, own |
 |---|---|---|---|---|---|---|---|---|---|
-| Direct light only | 10.095 | - | 24.427 | 8.193 | - | 0.2544 | - | 0.6276 | - |
-| intensity 1 | 6.709 | 6.709 | 21.633 | 3.247 | 3.247 | 0.1663 | 0.1663 | 0.7078 | 0.7078 |
-| intensity 2 | 8.096 | 7.522 | 22.932 | 4.753 | 3.606 | 0.2088 | 0.1869 | 0.6836 | 0.6629 |
-| intensity 3 | 10.296 | 8.155 | 25.688 | 7.330 | 4.004 | 0.2716 | 0.2066 | 0.6488 | 0.6280 |
-| albedo boost 2 | 8.925 | 7.781 | 24.112 | 5.739 | 3.806 | 0.2314 | 0.1931 | 0.6711 | 0.6502 |
+| Direct light only | 10.143 | - | 24.441 | 8.249 | - | 0.2564 | - | 0.6288 | - |
+| intensity 1 | 6.665 | 6.665 | 21.555 | 3.182 | 3.182 | 0.1652 | 0.1652 | 0.7069 | 0.7069 |
+| intensity 2 | 8.068 | 7.577 | 23.074 | 4.717 | 3.686 | 0.2080 | 0.1885 | 0.6843 | 0.6634 |
+| intensity 3 | 10.216 | 8.147 | 25.296 | 7.288 | 3.994 | 0.2690 | 0.2051 | 0.6521 | 0.6306 |
+| albedo boost 2 | 8.923 | 7.832 | 24.168 | 5.725 | 3.846 | 0.2319 | 0.1956 | 0.6699 | 0.6490 |
 <!-- /generated: sponza-indirect-look -->
 
 </details>
