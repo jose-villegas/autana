@@ -33,7 +33,8 @@ def behind(query, normals, owner, own, origins, directions):
 def flush_units(src, units, faces, face_lens, side, query):
     """Which `units` sit flush on what is behind them: in more than half the probe `faces` (pose rows, `side`
     pixels square at `face_lens`) that see a unit, flattening the triangle centres it shows onto the surface behind
-    moves their 95th percentile by at most the flat-front limit. Traced through `query`."""
+    moves their 95th percentile by at most FLAT_FRONT_SHIFT_PX. A window can carry a grille across a real
+    gap if the shift stays small. Curve extraction checks physical attachment by width in thin_parts.resting."""
     flush = np.zeros(len(units), bool)
     if not units:
         return flush

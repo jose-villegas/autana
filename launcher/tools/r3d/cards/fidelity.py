@@ -140,7 +140,8 @@ def sweep_rate(samples, drawn):
 
 
 def probe_source(src, query, views, side, shade):
-    """Cache source pixels and first-hit rows once for both allocation renders and all group comparisons."""
+    """Trace source hits under bake light for every allocation and group comparison. Device-light shading
+    in shade_rays measures a different image."""
     for batch, _, origins, directions in view_batches(views):
         points, rays, hits = query.first_hit(origins, directions)
         depth = np.full(len(origins), np.inf)
