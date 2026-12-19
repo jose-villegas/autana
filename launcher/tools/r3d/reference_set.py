@@ -92,6 +92,7 @@ class ReferenceInputs:
     triangle_ceiling: int | None = None
     triangle_budget: int | None = None  # The start budget can change which units hide on camera rays.
     visibility: SimpleNamespace | None = None
+    window_selection: tuple | None = None
 
     def sets(self):
         return fit_sets()
@@ -109,7 +110,9 @@ class ReferenceInputs:
 def reference_inputs(job, scene):
     """The reference inputs of a fitted renderer, with its recipe's samples and denoise."""
     renderer = job.renderer
+    competing = getattr(job.settings, "openings", None) is not None and job.settings.cards is not None
     return ReferenceInputs(settings=job.settings, bake=job.bake, lights=scene.lights, indirect=scene.indirect,
+                           window_selection=(job, scene) if competing else None,
                            tonemap_white=scene.tonemap_white, camera=scene.camera.components["camera"],
                            region=scene.region, samples=renderer.fit.samples, denoise=renderer.fit.denoise,
                            probes=job.settings.fit.probes,

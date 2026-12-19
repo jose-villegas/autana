@@ -409,6 +409,10 @@ def produce(bake, cache, lock=None, blender=None, fresh_references=None):
             target.write_bytes(levels(fit.read_bytes(), bake.job.asset_name, bake.job.settings.lod,
                                       bake.job.settings.meshlet_triangles, start=start.read_bytes(),
                                       camera=seal_camera(bake.scene)))
+            if getattr(bake.job.settings, "openings", None):
+                from r3d.cards.openings.report import report_opening_leaks
+
+                report_opening_leaks(bake.job, bake.scene, target)
             return record(bake, target, cache)
     if bake.kind == "texture":
         check_environment(("texture",))

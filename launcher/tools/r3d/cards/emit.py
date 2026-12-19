@@ -35,6 +35,13 @@ UNIT_SAMPLE_MIN = 1024
 UNIT_TEXEL_PER_BAR_WIDTH = 2
 
 
+def page_uvs(corners, rect):
+    """Map normalized vertices to an atlas rectangle in fixed-point texel units."""
+    _, x, y, width, height = rect
+    # Keep the max corner inside the last texel.
+    return corners * [width * UV_SCALE - 1, height * UV_SCALE - 1] + [x * UV_SCALE, y * UV_SCALE]
+
+
 def card_rules(src, settings, *, carve, recorder=NULL_RECORDER):
     """Resolve card grouping rules on the source triangles that survive the alpha cut."""
     with recorder.step("alpha mask", len(src.tri_v)) as step:
@@ -501,7 +508,7 @@ def source_query(src, settings):
 
 
 def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None,
-           recorder=NULL_RECORDER, price=None, get_query=None):
+           recorder=NULL_RECORDER, price=None, get_query=None, window_rows=None):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
@@ -530,6 +537,8 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
         options['thinning'] = thinning
     if returned is not None:
         options['returned'] = returned
+    if window_rows is not None:
+        options["window_rows"] = window_rows
     return decide.carded(src, settings, rules, make, fidelity=price or fidelity, **options)
 
 

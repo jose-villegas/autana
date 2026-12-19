@@ -488,6 +488,66 @@ class SharedErrorTests(unittest.TestCase):
         with self.assertRaisesRegex(SettingsError, r"24 drawn.*12 stored.*0.2.*20.*10"):
             owner.allocate([piece], 20, 10)
 
+    def test_opening_retries_reuse_each_error_on_its_own_piece(self):
+        caches = [owner.Measurements(), owner.Measurements()]
+        for retry in (False, True):
+            pieces = [owner.Piece(str(i), self.positions, self.tris, 1, measurements=cache)
+                      for i, cache in enumerate(caches)]
+            for i, piece in enumerate(pieces):
+                piece.__dict__["_measured_curve"] = ([0., .05, .1 + i], [])
+            with patch.object(owner.Piece, "_sample", side_effect=[(n, True) for n in (9, 7, 4, 8, 6, 3)]) as sample:
+                owner._measure(pieces, [np.inf, np.inf])
+                self.assertEqual(sample.call_count, 0 if retry else 6)
+            self.assertEqual([p._measured_curve[1] for p in pieces], [[9, 7, 4], [8, 6, 3]])
+
+    def test_openings_compare_at_the_uncut_reserve_share(self):
+        piece = owner.Piece("wall", self.positions, self.tris, 2)
+        piece.__dict__["_outline_floor"] = (np.inf, None)
+        piece.__dict__["_measured_curve"] = ([share * piece.diagonal for share in (0., .05, .1, .2)],
+                                             [112, 30, 20, 12])
+        baseline = owner.allocate([piece], 224, 32, comparison=owner.FLOOR_SHARES)
+        self.assertEqual(baseline.floor_share, .1)
+        for ceiling in (10, 112):
+            trial = owner.allocate([piece], 224, ceiling, comparison=(baseline.floor_share,))
+            self.assertEqual(trial.counts, {"wall": 20})
+        over = owner.allocate([piece], 224, 10, comparison=owner.FLOOR_SHARES)
+        self.assertEqual(over.floor_share, owner.MAX_FLOOR_SHARE)
+        with self.assertRaises(owner.BudgetError):
+            owner.allocate([piece], 224, 10)
+
+    def test_stitch_retry_searches_past_the_soft_reserve(self):
+        ceiling, stitches = 100, 8
+        fine, floor = 82, 68
+        self.assertGreater(floor + owner.split_reserve(floor), owner.FLOOR_BUDGET_SHARE * (ceiling - stitches))
+        allocate = owner.allocate
+        owners = np.zeros(len(self.tris), dtype=int)
+
+        def measured(pieces, *args, **kwargs):
+            piece, = pieces
+            piece.__dict__["_outline_floor"] = (np.inf, None)
+            threshold = owner.FLOOR_SHARE * piece.diagonal
+            errors = [0., threshold / 2, threshold, owner.MAX_FLOOR_SHARE * piece.diagonal]
+            piece.__dict__["_measured_curve"] = (errors, [len(self.tris), *counts, floor])
+            return allocate(pieces, *args, **kwargs)
+
+        def emit(p, c, t, m, budget, *args, **kwargs):
+            return p, c, t[:budget], m[:budget]
+
+        with (patch.object(owner, "allocate", side_effect=measured),
+              patch.object(owner, "_refine", return_value=0),
+              patch.object(simplify, "_run_pass", side_effect=emit)):
+            counts = [ceiling, fine + stitches + 1]
+            args = self.positions, self.tris, owners, ("rest",), len(self.tris)
+            _, whole = self.emit_scene(*args, ceiling=ceiling, split_rate=owner.SPLIT_RATE)
+            # The first nominal level fits before stitches, then exceeds only the stored limit with splits.
+            counts = [fine + stitches, fine]
+            _, cut = self.emit_scene(*args, ceiling=ceiling, split_rate=owner.SPLIT_RATE,
+                                     stitch_cost=lambda p, t: stitches)
+        self.assertEqual(cut["allocation_trials"], 2)
+        self.assertEqual(cut["stored_total"], fine + stitches)
+        self.assertLess(cut["stored_total"], whole["stored_total"])
+        self.assertLessEqual(cut["error"], whole["error"])
+
     def test_floor_reserve_uses_budgets_left_after_fixed_triangles(self):
         # Fixed copies draw more triangles than they store.
         fixed_drawn, fixed_stored = 8, 6

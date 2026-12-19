@@ -58,7 +58,7 @@ class Levels(NamedTuple):
     cluster_group: np.ndarray   # C: the group it belongs to
 
 
-def build_levels(positions, triangles, cluster_triangles, locked=None, finest=None):
+def build_levels(positions, triangles, cluster_triangles, locked=None, finest=None, *, opening_rims=False):
     """The levels of a welded mesh (V x 3 positions, T x 3 triangles) with
     clusters of at most `cluster_triangles`; `locked`, one flag per vertex,
     keeps those vertices at every level. `finest`, triangles per cluster with
@@ -75,7 +75,8 @@ def build_levels(positions, triangles, cluster_triangles, locked=None, finest=No
     lib.lod_build.restype = c
     handle = lib.lod_build(p.ctypes.data_as(c), ctypes.c_size_t(len(p)), i.ctypes.data_as(c), ctypes.c_size_t(len(i)),
                            ctypes.c_size_t(size), None if locks is None else locks.ctypes.data_as(c),
-                           None if given is None else given.ctypes.data_as(c), ctypes.c_size_t(0 if given is None else len(given)))
+                           None if given is None else given.ctypes.data_as(c),
+                           ctypes.c_size_t(0 if given is None else len(given)), ctypes.c_int(opening_rims))
     if not handle:
         raise ValueError(f"the given finest clusters do not fit clusterlod's clusters of {size} triangles and vertices")
     try:

@@ -289,8 +289,8 @@ def load_process(process, steps):
 
 def load_geometry(table, steps):
     """The optional steps that decide which source triangles remain."""
-    check_keys(table, (), "geometry", optional=("alpha_mask", "cards", "thin", "curves", "simplify", "meshlet_triangles", "lod", "morph",
-                                                "probes"))
+    check_keys(table, (), "geometry", optional=("alpha_mask", "cards", "openings", "thin", "curves", "simplify",
+                                                "meshlet_triangles", "lod", "morph", "probes"))
     steps.curves = boolean(table.get("curves", False), "geometry.curves")
     steps.meshlet_triangles = count(table.get("meshlet_triangles", MESHLET_TRIANGLES), "geometry.meshlet_triangles")
     steps.lod = boolean(table.get("lod", LOD), "geometry.lod")
@@ -321,6 +321,16 @@ def load_geometry(table, steps):
         if set(never) & set(always):
             raise SettingsError("geometry.cards names a material in both never and always")
         steps.cards = SimpleNamespace(never=never, always=always, epsilon=epsilon, area_cost=cost)
+    steps.openings = None
+    if "openings" in table:
+        where = "geometry.openings"
+        values = table["openings"]
+        check_keys(values, ("metre",), where, optional=("texture_bytes",))
+        steps.openings = SimpleNamespace(metre=number(values["metre"], f"{where}.metre"))
+        if "texture_bytes" in values:
+            steps.openings.texture_bytes = count(values["texture_bytes"], f"{where}.texture_bytes")
+        if steps.openings.metre <= 0:
+            raise SettingsError(f"{where}.metre must be positive")
     if "thin" in table:
         steps.thin = load_fields(table["thin"], {"material": text, "keep": number}, "geometry.thin")
     if "simplify" in table:
@@ -487,7 +497,7 @@ def load_import_settings(path):
         meshes=meshes,
         meshlet_triangles=steps.meshlet_triangles, lod=steps.lod, morph=steps.morph, fit=steps.fit,
         variants=variants, skin_lighting=lighting,
-        cards=steps.cards)
+        cards=steps.cards, openings=steps.openings)
 
 
 def source_files(settings):
@@ -1076,7 +1086,10 @@ def load_scene(path):
             raise SettingsError("scene.bake.ao.indirect is read by no placed mesh: no baked renderer takes bounced light")
     if "indirect" in values and not bounced:
         raise SettingsError("scene indirect settings is read by no placed mesh")
-    region_users = any(item.renderer.fit or ("mesh_renderer" in item.object.components and item.settings.simplify)
+    openings = [item for item in jobs if item.settings.openings is not None]
+    if openings and (not region or any(not item.bake for item in openings)):
+        raise SettingsError("geometry.openings needs a baked mesh renderer and a scene camera region")
+    region_users = bool(openings) or any(item.renderer.fit or ("mesh_renderer" in item.object.components and item.settings.simplify)
                        for item in jobs)
     for name, present, needed in (("lights", bool(lights), lit or (runtime_lit and bool(lights))),
                                   ("tonemap_white", scene.tonemap_white is not None, lit or (runtime_lit and scene.tonemap_white is not None)),

@@ -576,6 +576,16 @@ class StageTests(unittest.TestCase):
         for stage in ('reference', 'reference_pose'):
             self.assertNotEqual(before[stage], after[stage])
 
+    def test_window_choice_changes_which_material_cards_hide_in_references(self):
+        job, scene = fitted_job()
+        job.settings.cards = types.SimpleNamespace()
+        before = bake.stage_keys(job, scene, TOOL_KEYS)
+        job.settings.openings = types.SimpleNamespace(metre=100)
+        after = bake.stage_keys(job, scene, TOOL_KEYS)
+        for stage in ("reference", "reference_pose"):
+            self.assertNotEqual(before[stage], after[stage])
+        self.assertEqual(before["traced_pose"], after["traced_pose"])
+
     def test_a_stage_counts_its_entries_and_what_they_import(self):
         self.assertTrue({"r3d/mesh_import.py", "r3d/light.py", "r3d/__init__.py"} <= self.names("mesh"))
         self.assertTrue({"r3d/appearance_simplify.py", "r3d/fit/stage.py", "r3d/fit/copies.py"} <= self.names("fit"))
@@ -673,6 +683,29 @@ class StageTests(unittest.TestCase):
         job.settings.cards = other.settings.cards = types.SimpleNamespace()
         self.assertNotEqual(bake.stage_keys(job, scene, TOOL_KEYS)["reference"],
                             bake.stage_keys(other, scene, TOOL_KEYS)["reference"])
+
+    def test_openings_key_the_mesh_and_use_its_camera_region(self):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = write_fitted_tree(root, visibility="")
+        geometry = SIMPLIFY.replace("seal_seams = true", "seal_seams = false") + PROBES
+        write_import(root, output=VARIANT_OUTPUT, body=geometry + VARIANT)
+        scene = load_scene(path)
+        job = scene.renderers[0]
+        disabled = bake.stage_keys(job, scene, TOOL_KEYS)
+        write_import(root, output=VARIANT_OUTPUT, body=geometry + 'openings = { metre = 100 }\n' + VARIANT)
+        scene = load_scene(path)
+        job = scene.renderers[0]
+        self.assertIsNone(job.settings.cards)
+        self.assertIsNone(job.settings.alpha_keep)
+        enabled = bake.stage_keys(job, scene, TOOL_KEYS)
+        self.assertNotEqual(disabled["start"], enabled["start"])
+        changed = bake.stage_keys(job, scene, {**TOOL_KEYS, "traced_pose": "changed ray shading"})
+        self.assertNotEqual(enabled["start"], changed["start"])
+        for stage in ("reference", "reference_pose"):
+            self.assertEqual(disabled[stage], enabled[stage], stage)
+        lo, hi = scene.region
+        scene.region = (lo, tuple(value + 1 for value in hi))
+        self.assertNotEqual(enabled["start"], bake.stage_keys(job, scene, TOOL_KEYS)["start"])
 
     def test_the_fit_is_keyed_on_its_starts_bytes_and_unknown_without_them(self):
         job, scene = fitted_job()
