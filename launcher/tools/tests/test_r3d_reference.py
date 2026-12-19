@@ -198,6 +198,15 @@ class ReferenceRenderTest(unittest.TestCase):
         np.testing.assert_allclose(locations[:, 2], [0.5], atol=1e-6)
 
     @needs_llvm
+    def test_partial_source_only_uses_present_double_sided_materials(self):
+        source = plane_source(square(up=False))
+        job, scene = sun_scene([0., 0., 1.])
+        job.settings.double_sided = {"plane", "outside crop"}
+        origin, direction, _, rays, *_ = primary_hits(source, job, LOOK_DOWN, 1, 1, .1, 1)
+        np.testing.assert_array_equal(rays, [0])
+        np.testing.assert_array_equal(shade_rays(source, job, scene, origin, direction)[1], [1])
+
+    @needs_llvm
     def test_a_back_face_over_its_twin_draws_the_twin(self):
         # The two sides of a thin wall share positions: whichever the tracer meets, the eye sees the front one.
         source = plane_source(square(up=False), square(), square(-1.0))

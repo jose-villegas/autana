@@ -142,7 +142,7 @@ def drawn_hits(source, double_materials, origin, direction):
 def primary_hit_rows(source, job, pose, width, height, lens, samples):
     """The camera rays of a pose and their NumPy DrawnHits."""
     origin, direction = camera_rays(width, height, lens, pose[:3], pose[3:], samples)
-    double_materials = [source.names.index(name) for name in job.settings.double_sided]
+    double_materials = [i for i, name in enumerate(source.names) if name in job.settings.double_sided]
     return origin, direction, drawn_hit_rows(source, double_materials, origin, direction)
 
 
@@ -151,7 +151,7 @@ def device_ray_hits(source, job, origin, direction):
     LAUNCH rays and joined, each hit's ray counted over all of them. None and None where no ray hits."""
     import drjit as dr
 
-    double_materials = [source.names.index(name) for name in job.settings.double_sided]
+    double_materials = [i for i, name in enumerate(source.names) if name in job.settings.double_sided]
     mi = source.intersector.mi
     table = surface_table(source, mi)
     hits, albedo = [], []
