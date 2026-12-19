@@ -415,15 +415,39 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
 
     cards, eyes, focal = candidates
     prepare = partial(prepare, reuse=SimpleNamespace(frames={}, views={}, floors={}))
-    trial = prepare(cards, source_rows)
-    whole = prepare(comparison=True)
+
+    def floors(cuts):
+        started = perf_counter()
+        mesh = prepare(cuts, source_rows, comparison=True)
+        report = mesh.mesh_report
+        objects = {obj for card in cuts for obj in card.objects}
+        log(f"openings trial: objects cut={len(objects)} floors drawn={report['scene_total']} "
+            f"stored={report['stored_total']} seconds={perf_counter() - started:.3f}")
+        return mesh
+
+    whole = floors(())
+    trial = floors(cards)
+    totals = [g.mesh_report["scene_total"] for g in (whole, trial)]
     results = decide(cards, whole, trial)
+    del whole, trial
+    kept = [card for card, result in zip(cards, results, strict=True) if result["card"]]
+    log(f"openings floors: uncut={totals[0]} cut={totals[1]} net={totals[0] - totals[1]} kept={len(kept)}")
     if choice_only:
         return results
-    kept = [card for card, result in zip(cards, results, strict=True) if result["card"]]
-    final = whole
+    try:
+        final = prepare(kept, source_rows)
+    except allocate.BudgetError:
+        if not kept:
+            raise
+        # Interacting cuts and split reserves can cost more than the individual savings predict.
+        for row in results:
+            if row["card"]:
+                row.update(card=False, reason="over budget")
+                log(f"openings restored: {row}")
+        kept = []
+        log(f"openings floors: uncut={totals[0]} kept=0 reason=over budget")
+        final = prepare()
     if kept:
-        final = trial if len(kept) == len(cards) else prepare(kept, source_rows)
         with recorder.step("opening capture", len(rows)) as step:
             shape = final.shapes[-1]
             winners = [result for result in results if result["card"]]
@@ -432,7 +456,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
             capture_cards(kept, shape, job, scene, matches, source_rows, eyes, focal)
             step["triangles_out"] = len(shape["tris"])
     final.mesh_report["openings"] = results
-    totals = [g.mesh_report["scene_total"] for g in (whole, trial, final)]
+    totals.append(final.mesh_report["scene_total"])
     log(f"openings totals: uncut={totals[0]} cut={totals[1]} restored={totals[2]} kept={len(kept)}")
     return final
 
@@ -480,12 +504,12 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
     rim = None
     if cards:
         from r3d.cards.openings.ornaments import cut_wall
+        from r3d.cards.openings.rims import rim_locks, rim_parts
         from r3d.cards.openings.emit import edge_runs, opening_mesh, stitched_mesh
 
         uncut = kept_src
         kept_src = cut_wall(uncut, cards)
         tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
-        cut_objects = set(np.concatenate([card.objects for card in cards]))
         drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(uncut.tri_o, kept_src.tri_o))
         border = []
         for card in cards:
@@ -493,6 +517,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
             border.extend(kept_src.p[run] for _, run in edge_runs(card, kept_src.p, 1 / position_scale))
             card.mesh = stitched_mesh(card, kept_src.p[:0])
         rim = np.unique(np.rint(np.vstack(border) * position_scale), axis=0)
+        rim_faces = rim_locks(np.rint(kept_src.p * position_scale), rim)[tri_v].any(axis=1)
         opening_shapes.append(opening_mesh([card.mesh for card in cards]))
     src = kept_src
     # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn
@@ -505,7 +530,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
         piece = closed_shells(src.p, tri_v)
         shell = np.isin(piece, piece[listed & (piece >= 0)])
         if cards:
-            shell[np.isin(src.tri_o, list(cut_objects))] = False
+            shell[np.isin(piece, piece[rim_faces])] = False
     for part in curve_parts or ():
         shell[part.triangles] = False
     if shell.any():
@@ -529,6 +554,8 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
                 RayQuery(src.p, far_src.tri_v) if len(far_rows) else None, src.p[far_src.tri_v], piece[far_rows],
                 src.p[sheet.tri_v[sheet_rows]], piece[sheet_rows], sheet.thickness[sheet_rows]))
             keep = sheet.drawn
+            if cards:
+                rim_faces = rim_faces[keep]
             curve_parts = retained_curves(curve_parts, keep)
             tri_v, tri_t, tri_m = sheet.tri_v[keep], tri_t[keep], tri_m[keep]
             src.tri_o = src.tri_o[keep]
@@ -545,6 +572,8 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
                 f"lies on {src.object_names[copies.kept_by[int(obj)]]}")
         if copies.drop.any():
             keep = ~copies.drop
+            if cards:
+                rim_faces = rim_faces[keep]
             curve_parts = retained_curves(curve_parts, keep)
             tri_v, tri_m = tri_v[keep], tri_m[keep]
             tri_t = None if tri_t is None else tri_t[keep]
@@ -557,19 +586,18 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
         curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, thinned,
                                     frames=frames) if settings.curves else []
     if cards:
-        curve_parts = [part for part in curve_parts if src.tri_o[part.triangles[0]] not in cut_objects]
+        curve_parts = [part for part in curve_parts if not rim_faces[part.triangles].any()]
     excluded = np.zeros(len(tri_v), dtype=bool)
     for part in curve_parts:
         excluded[part.triangles] = True
     drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(src.tri_o[excluded], src.tri_o[~excluded]))
-    if selected:
-        remaining = set(src.tri_o.tolist())
-        selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
+    repeat_rows = ~rim_parts(src.p, tri_v, src.tri_o, rim_faces) if cards else slice(None)
+    remaining = set(src.tri_o[repeat_rows]) if selected else set()
+    selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
     if carve and settings.simplify and scene is not None:
         masked = np.flatnonzero(alpha_tested(src.textures))
-        selected |= free_repeats(src.p, tri_v, tri_m, src.tri_o, src.object_names, selected, position_scale, masked)
-    if cards:
-        selected = {obj: rule for obj, rule in selected.items() if obj not in cut_objects}
+        selected |= free_repeats(src.p, tri_v[repeat_rows], tri_m[repeat_rows], src.tri_o[repeat_rows],
+                                 src.object_names, selected, position_scale, masked)
     carved_keep = thin_meshes(src, selected, settings.thin, settings.seed) if selected else None
     with recorder.step("visibility", len(tri_v), summed=True) as step:
         intersector = None
@@ -595,10 +623,7 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
             seen = visible_triangles(visibility, scene, src.p, tri_v, double, view_query, settings.seed,
                                      visibility_unit, views=reuse.views if reuse is not None else None, card=card)
         if rim is not None:
-            from r3d.cards.openings.rims import rim_locks
-
-            rim_vertices = rim_locks(np.rint(src.p * position_scale), rim)
-            seen |= rim_vertices[tri_v].any(axis=1)
+            seen |= rim_faces
         visibility_culled = set(np.setdiff1d(src.tri_o, src.tri_o[seen]).tolist()) if visibility else set()
         step["triangles_out"] = int(seen.sum())
     with recorder.step("thin", int(seen.sum()), summed=True) as step:
@@ -618,14 +643,18 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
         floor = renderer.variant.triangles if settings.simplify else None
         keep, piece = thin_choice(src, tri_v, tri_m, settings, floor, seen_for_thinning, selected)
         if cards:
-            keep[np.isin(src.tri_o, list(cut_objects))] = 1
+            keep[rim_faces] = 1
         if np.any(keep < 1):
             kept, points, tri_v = thin(src.p, tri_v, piece, keep, rng)
             seen &= kept
             held = keep < 1
         if selected:
             carved = np.isin(src.tri_o, list(selected))
-            seen[carved] = carved_keep[carved]
+            if cards:
+                seen[carved] &= carved_keep[carved]
+                seen |= rim_faces
+            else:
+                seen[carved] = carved_keep[carved]
         seen &= ~excluded
         if curve_parts and not seen.any():
             raise ValueError(f"{job.asset_name}: every shown triangle is thin; its curves need a mesh to belong to")
@@ -758,12 +787,11 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
 
         stitch_cost(positions, tris)
         records = []
-        held_objects = set()
+        ticks = np.rint(positions * position_scale)
         for card in cards:
-            # One fit hold per object, even when it touches several cards.
-            affected = np.isin(owners, list(set(card.objects) - held_objects))
-            held_objects.update(card.objects)
-            supports = positions[np.unique(tris[affected])]
+            # Hold the triangles supporting this stitch through the appearance fit.
+            pinned = rim_locks(ticks, np.rint(card.mesh[0] * position_scale))
+            supports = positions[np.unique(tris[pinned[tris].any(axis=1)])]
             points = card.mesh[0]
             records.append({mesh_bundle.OPENING_RIM: dict(points=points.tolist(), polygons=[card.outline.tolist()]),
                             "corners": card.corners.tolist(), "source_triangles": source_rows[card.touched].tolist(),
@@ -828,7 +856,8 @@ def _prepare_geometry(job, scene, carve, sweep_details, original_src, kept_src, 
     drawn = mesh_report.get('scene_total', len(tris) + card_triangles[0]) + far_drawn + extra
     stored = mesh_report.get('stored_total', len(tris) + card_triangles[1]) + far_stored + extra
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
-    allocate.check(drawn, stored, renderer.variant.triangles, ceiling)
+    if not comparison:
+        allocate.check(drawn, stored, renderer.variant.triangles, ceiling)
     geometry.shapes = shapes
     return geometry
 

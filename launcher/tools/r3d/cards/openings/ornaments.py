@@ -141,6 +141,42 @@ def crosses(card, faces):
     return possible
 
 
+def changed_crossings(card, source, faces):
+    """New intersections and the original crossing rows. Corner order can change during compaction."""
+    hits = np.flatnonzero(crosses(card, faces))
+    if not len(hits):
+        return hits, hits
+    original = np.flatnonzero(crosses(card, source))
+    allowed = {frozenset(map(tuple, face)) for face in source[original]}
+    changed = [i for i in hits if frozenset(map(tuple, faces[i])) not in allowed]
+    return np.asarray(changed, dtype=int), original
+
+
+def crossing_patch(cards, points, active, faces, origins):
+    """Source faces to keep at a changed intersection, or the incident fan of a new crossing."""
+    source = points[active]
+    reject = np.zeros(len(active), bool)
+    for card in cards:
+        changed, through = changed_crossings(card, source, faces)
+        if not len(changed):
+            continue
+        if len(through):
+            strip = source[through]
+            lo, hi = strip.min(axis=1), strip.max(axis=1)
+            fans = []
+            for i in changed:
+                face = faces[i]
+                nearby = (hi >= face.min(axis=0)).all(axis=1) & (lo <= face.max(axis=0)).all(axis=1)
+                if nearby.any():
+                    reject[through[nearby]] = True
+                else:
+                    fans.append(i)
+            changed = fans
+        if len(changed):
+            reject |= np.isin(active, origins[changed]).any(axis=1)
+    return reject
+
+
 def cut_wall(src, cards):
     """Subtract all prisms from each source face once, including edge-on faces."""
     labels, _ = part_labels(src.p, src.tri_v, src.tri_o)

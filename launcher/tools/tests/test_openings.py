@@ -70,6 +70,15 @@ def fixture(*, panel=False, extra=None, window=None):
                            tri_m=np.zeros(len(triangles), dtype=int), textures=[None])
 
 
+def append_triangle(source, owner, vertices):
+    source.tri_v = np.vstack((source.tri_v, np.arange(len(vertices)) + len(source.p)))
+    source.p = np.vstack((source.p, vertices))
+    source.tri_o = np.append(source.tri_o, owner)
+    source.tri_m = np.append(source.tri_m, 0)
+    source.tri_t = source.tri_v.copy()
+    source.uv = np.zeros((len(source.p), 2))
+
+
 class RectangleTests(unittest.TestCase):
     def test_empty_curve_source(self):
         from r3d.curves.thin_parts import thin_parts_at
@@ -172,18 +181,16 @@ class RectangleTests(unittest.TestCase):
             if np.isclose(abs(vertex[:2]), 1).any() and np.max(abs(vertex[:2])) <= 1:
                 self.assertTrue(np.isclose(points[triangles], vertex).all(axis=2).any())
     @staticmethod
-    def panel_fixture(window=None):
+    def panel_fixture(window=None, *, extra=None):
         from tests.test_r3d_reference import sun_scene
 
-        source = fixture(panel=True, window=window)
+        source = fixture(panel=True, window=window, extra=extra)
         if not window:
             vertices = np.array([[-.3, -.3, -.8], [.3, -.3, -.8], [0., .3, -.8]])
-            source.tri_v = np.vstack((source.tri_v, np.arange(len(source.p), len(source.p) + len(vertices))))
-            source.p = np.vstack((source.p, vertices))
-            source.tri_o = np.append(source.tri_o, EXTRA)
-            source.tri_m = np.append(source.tri_m, 0)
-        source.tri_t = source.tri_v.copy()
-        source.uv = np.zeros((len(source.p), 2))
+            append_triangle(source, EXTRA, vertices)
+        else:
+            source.tri_t = source.tri_v.copy()
+            source.uv = np.zeros((len(source.p), 2))
         source.colors = None
         source.far_skin = None
         source.two_sided = False
@@ -208,13 +215,7 @@ class RectangleTests(unittest.TestCase):
     def add_slats(source):
         # Independent slats inside the rectangle have the card as their floor.
         for x in np.linspace(-.4, .4, 32):
-            start = len(source.p)
-            source.p = np.vstack((source.p, [[x, -.3, .1], [x + .01, -.3, .1], [x, .3, .1]]))
-            source.tri_v = np.vstack((source.tri_v, np.arange(start, start + 3)))
-            source.tri_m = np.append(source.tri_m, 0)
-            source.tri_o = np.append(source.tri_o, SCREEN)
-        source.tri_t = source.tri_v.copy()
-        source.uv = np.zeros((len(source.p), 2))
+            append_triangle(source, SCREEN, [[x, -.3, .1], [x + .01, -.3, .1], [x, .3, .1]])
 
     def append_panel(self, source, *, shared=False):
         second, _, _ = self.panel_fixture()
@@ -289,12 +290,7 @@ class RectangleTests(unittest.TestCase):
         bar = len(source.object_names)
         source.object_names.append(str(bar))
         tip = np.array([[0., -.01, -.1], [1.5, 0., -.1], [0., .01, -.1]])
-        source.tri_v = np.vstack((source.tri_v, np.arange(len(tip)) + len(source.p)))
-        source.p = np.vstack((source.p, tip))
-        source.tri_o = np.append(source.tri_o, bar)
-        source.tri_m = np.append(source.tri_m, 0)
-        source.tri_t = source.tri_v.copy()
-        source.uv = np.zeros((len(source.p), 2))
+        append_triangle(source, bar, tip)
         job.renderer.visibility = SimpleNamespace(rounds=1)
         job.renderer.variant.triangles = PANEL_BUDGET
         load_geometry(dict(curves=True, openings=dict(metre=UNIT)), job.settings)
@@ -441,7 +437,7 @@ class RectangleTests(unittest.TestCase):
         self.assertEqual(actual[mesh_bundle.OPENING_RIM], expected[mesh_bundle.OPENING_RIM])
         self.assertEqual(actual['choice']['supports'], expected['choice']['supports'])
         restored = fit.call_args.kwargs
-        only_winner, = [call.kwargs for call in clean_fit.call_args_list if call.kwargs['allocation'].cards]
+        only_winner = clean_fit.call_args.kwargs
         np.testing.assert_array_equal(restored['locked_ticks'], only_winner['locked_ticks'])
         np.testing.assert_array_equal(restored['allocation'].held, only_winner['allocation'].held)
 
@@ -530,6 +526,162 @@ class RectangleTests(unittest.TestCase):
                     return mesh.positions[mesh.tris[mesh.owners == owner]].tobytes()
                 self.assertEqual(corners(baseline), corners(mixed))
 
+
+    @staticmethod
+    def dense_floors():
+        from r3d.cards.openings.emit import edge_runs, stitched_mesh
+        from r3d.cards.openings.ornaments import Rectangle, cut_wall
+        from r3d.cards.openings.walls import WallPlane
+        from r3d.geometry import WELD_TOLERANCE, weld_keeping
+        from r3d.procedural.wave_sheet import sheet
+        from r3d.simplify import Allocation, simplify
+
+        grid = sheet(48, size=(8., 4.))
+        x, y, z = np.eye(3)
+        centres = (-2., 2.)
+        mid = grid.positions[grid.tris].mean(axis=1)
+        holes = np.logical_or.reduce([(abs(mid[:, 0] - centre) < .5) & (abs(mid[:, 1]) < .5)
+                                      for centre in centres])
+        faces = grid.tris[~holes]
+        plane = WallPlane(z, 0., x, y, np.arange(len(faces)), UNIT)
+        cards = []
+        points = grid.positions
+        for centre in centres:
+            origin = np.array([centre, 0.])
+            cards.append(Rectangle(plane, [], origin - UNIT, origin + UNIT, np.zeros(2), WALL))
+            relief = sheet(12, centre=origin, shape='zigzag', frequency=(3., 3.), amplitude=.2)
+            faces = np.vstack((faces, relief.tris + len(points)))
+            points = np.vstack((points, relief.positions))
+        neighbour = fixture(panel=True, extra='protruding')
+        bar = neighbour.tri_v[neighbour.tri_o == EXTRA]
+        owners = np.repeat([WALL, EXTRA], [len(faces), len(bar)])
+        faces = np.vstack((faces, bar + len(points)))
+        points = np.vstack((points, neighbour.p + centres[0] * x))
+        source = SimpleNamespace(p=points, tri_v=faces, tri_o=owners, tri_m=np.zeros(len(faces), int),
+                                 tri_t=faces, uv=np.empty((0, 2)), colors=None)
+        cut = cut_wall(source, cards)
+        rows = {}
+        for mesh, active in ((source, ()), (cut, cards)):
+            p, t = weld_keeping(mesh.p, mesh.tri_v)
+            runs = [run for card in active for _, run in edge_runs(card, p, WELD_TOLERANCE)]
+            ticks = np.rint(p[np.concatenate(runs)] * TICKS_PER_METRE) if runs else None
+            report = {}
+            allocation = Allocation(tri_o=mesh.tri_o, report=report, cards=active, comparison=True)
+            budget, passes = simplify(p, np.ones_like(p), t, mesh.tri_m, len(t), allocation=allocation,
+                                      colour_deviation=0., position_scale=TICKS_PER_METRE,
+                                      locked_ticks=ticks, defer=True)
+            out, _, kept, _ = next(passes)
+            border = out[np.unique(kept)]
+            cost = sum(len(stitched_mesh(card, border)[2]) for card in active)
+            for part in report['passes']:
+                owner, = part['object_triangles']
+                charge = cost if owner == WALL else 0
+                row = rows.setdefault(owner, dict(source=int((owners == owner).sum())))
+                row['cut' if active else 'uncut'] = budget.counts[str(owner)] + charge
+                if active:
+                    row.update(locked=part['locked_vertices'], emitted=part['output_triangles'] + charge,
+                               corners=sum(len(card.corners) for card in cards if owner in card.objects))
+                    print(owner, row)
+        return rows
+
+    def test_dense_floor(self):
+        rows = self.dense_floors()
+        self.assertLessEqual(rows[WALL]['cut'], rows[WALL]['uncut'])
+        self.assertLessEqual(sum(row['cut'] for row in rows.values()), sum(row['uncut'] for row in rows.values()))
+        for owner, row in rows.items():
+            self.assertEqual(row['cut'], row['emitted'], owner)
+
+    def test_dense_locks(self):
+        for owner, row in self.dense_floors().items():
+            self.assertLessEqual(row['locked'], row['corners'], owner)
+
+    @needs_llvm
+    def test_over_budget_trial(self):
+        from r3d import mesh_import
+        from r3d.cards.openings import choice
+        from r3d.import_settings import load_geometry
+
+        source, job, scene = self.panel_fixture(extra='protruding')
+        simplify = dict(dense_edge=np.ptp(source.p[:, 0]), seal_seams=False, colour_deviation=1.)
+        job.renderer.variant.triangles = len(source.tri_v)
+        with self.panel_import(source):
+            load_geometry(dict(simplify=simplify), job.settings)
+            baseline = mesh_import.bake_geometry(job, scene, carve=True)
+            load_geometry(dict(simplify=simplify, openings=dict(metre=UNIT)), job.settings)
+            with patch.object(choice, 'decide', wraps=choice.decide) as decision:
+                restored = mesh_import.bake_geometry(job, scene, carve=True)
+        _, whole, trial = decision.call_args.args
+        self.assertGreater(trial.mesh_report['scene_total'], job.renderer.variant.triangles)
+        self.assertLessEqual(whole.mesh_report['scene_total'], job.renderer.variant.triangles)
+        self.assertFalse(any(row['card'] for row in restored.mesh_report['openings']))
+        np.testing.assert_array_equal(restored.tris, baseline.tris)
+
+        # Even if attribution selects an infeasible subset, final allocation must recover.
+        winner = restored.mesh_report['openings'][0] | dict(card=True, reason='saving')
+        with self.panel_import(source), patch.object(choice, 'decide', return_value=[winner]):
+            fallback = mesh_import.bake_geometry(job, scene, carve=True)
+        self.assertEqual(fallback.mesh_report['openings'][0]['reason'], 'over budget')
+        np.testing.assert_array_equal(fallback.tris, baseline.tris)
+
+    @needs_llvm
+    def test_repeat_outside_rim(self):
+        from r3d import mesh_import
+        from r3d.cards.openings import choice
+        from r3d.import_settings import load_geometry
+
+        source, job, scene = self.panel_fixture()
+        # Two detached copies, one owned by the wall. Neither touches the cut.
+        triangle = source.tri_v[source.tri_o == EXTRA]
+        append_triangle(source, WALL, source.p[triangle[0]] + [0., 0., -UNIT])
+        job.renderer.variant.triangles = PANEL_BUDGET
+        simplify = dict(dense_edge=np.ptp(source.p[:, 0]), seal_seams=False, colour_deviation=1.)
+        load_geometry(dict(simplify=simplify, openings=dict(metre=UNIT)), job.settings)
+        with (self.panel_import(source),
+              patch.object(choice, 'decide', wraps=choice.decide) as decision):
+            mesh_import.bake_geometry(job, scene, carve=True, choice_only=True)
+        trial = decision.call_args.args[-1]
+        self.assertTrue(any(set(row['objects']) == {str(WALL), str(EXTRA)}
+                            for row in trial.mesh_report['meshes']))
+        self.assertIn(WALL, trial.owners)
+
+    def test_local_crossing_floor(self):
+        from r3d.cards.openings.ornaments import crosses, cut_wall, rectangles
+        from r3d.cards.openings.holes import wall_holes
+        from r3d.cards.openings.walls import wall_planes
+        from r3d.objects import allocate
+        from r3d.procedural.wave_sheet import sheet
+        from r3d.simplify import rest_piece
+
+        src = fixture(panel=True)
+        plane = wall_planes(src, UNIT)[0]
+        card, = rectangles(src, plane, wall_holes(src, plane))
+        # A deep sheet passes through the prism and projects too far forward to cut.
+        grid = sheet(48, size=4.)
+        grid.positions[:, 2] = grid.positions[:, 0]
+        src.tri_v = np.vstack((src.tri_v, grid.tris + len(src.p)))
+        src.p = np.vstack((src.p, grid.positions))
+        src.tri_o[src.tri_o == SCREEN] = EXTRA
+        src.tri_o = np.r_[src.tri_o, np.full(len(grid.tris), EXTRA)]
+        src.tri_m = np.zeros(len(src.tri_v), int)
+        src.colors, src.uv, src.tri_t = None, np.empty((0, 2)), src.tri_v
+        cut = cut_wall(src, [card])
+        faces = cut.tri_v[cut.tri_o == EXTRA]
+        self.assertEqual(len(faces), len(grid.tris))
+        self.assertIn(EXTRA, card.objects)
+        labels = np.zeros(len(faces), int)
+        piece, _, _ = rest_piece(EXTRA, cut.p, np.ones_like(cut.p), faces, labels, labels,
+                                 np.zeros(len(cut.p), bool), cards=(card,))
+        error = allocate.cap(piece, allocate.FLOOR_SHARE)
+        count = allocate.piece_count(piece, error)
+        out, t, _ = piece.measure(allocate.sample_error(piece, error))
+        self.assertEqual(count, len(t))
+        before, after = cut.p[faces], out[t]
+        original = {frozenset(map(tuple, face)) for face in before[crosses(card, before)]}
+        hits = after[crosses(card, after)]
+        self.assertTrue(len(hits))
+        self.assertTrue(all(frozenset(map(tuple, face)) in original for face in hits))
+        print("deep sheet", len(faces), len(t), len(hits))
+        self.assertLess(len(t), len(faces) // 2)
 
     def test_floor_rejects_crossing(self):
         from r3d.cards.openings.ornaments import rectangles, crosses

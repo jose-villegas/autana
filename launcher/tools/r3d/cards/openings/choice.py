@@ -63,7 +63,7 @@ def decide(cards, whole, trial):
         hidden = hidden_area(card, faces)
         row = dict(members=card.members, position=card.corners.mean(axis=0).tolist(),
                    size=(card.hi - card.lo).tolist(), margin_m=card.margin.tolist(),
-                   uncut=uncut, cut=cut, stitches=cost - len(RIM_TRIANGLES), triangles=cost,
+                   uncut=uncut, cut=cut, card_triangles=len(RIM_TRIANGLES), stitches=cost - len(RIM_TRIANGLES), triangles=cost,
                    net=net, hidden=hidden, sky=card.sky, beyond=card.beyond, card_floor=card.swallowed,
                    card=net > 0,
                    reason="saving" if net > 0 else "no saving")

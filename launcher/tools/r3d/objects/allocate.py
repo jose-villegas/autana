@@ -431,10 +431,14 @@ def within(drawn, stored, triangles, ceiling) -> bool:
     return (triangles is None or drawn <= triangles) and (ceiling is None or stored <= ceiling)
 
 
+class BudgetError(SettingsError):
+    """The measured floors or emitted geometry exceed a scene limit."""
+
+
 def check(drawn, stored, triangles, ceiling):
     """Report both totals and limits when either budget is exceeded."""
     if not within(drawn, stored, triangles, ceiling):
-        raise SettingsError(f"scene emitted {drawn} drawn triangles (budget {triangles}) and "
+        raise BudgetError(f"scene emitted {drawn} drawn triangles (budget {triangles}) and "
                             f"{stored} stored triangles (ceiling {ceiling})")
 
 
@@ -463,9 +467,10 @@ def _refine(pieces, below, best):
     return calls
 
 
-def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -> SharedError:
+def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), floors_only=False) -> SharedError:
     """Solve the floor and shared error, allowing estimated costs to overrun. `fixed` holds the (drawn, stored)
-    triangles outside the pieces; each trial also charges both totals the split reserve of its rest."""
+    triangles outside the pieces; each trial also charges both totals the split reserve of its rest.
+    For opening comparisons, return the first share's floors without imposing either budget."""
     pieces = tuple(pieces)
     estimated = costs is not None
     costs = {} if costs is None else costs
@@ -486,7 +491,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
         return within(result[1], result[2], drawn, stored)
 
     full = trial(0.0, FLOOR_SHARE, full=True)
-    if fits(full):
+    if not floors_only and fits(full):
         return full[0]
 
     history = []
@@ -510,6 +515,8 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
                 f"including {fixed[0]} drawn and {fixed[1]} stored fixed "
                 f"(drawn reserve {reserve[0]}, stored reserve {reserve[1]})")
             log(f"allocation timing: floors share={share:g} {perf_counter() - started:.3f}s")
+            if floors_only:
+                return floors[0]
             if within(*needed, *reserve):
                 break
             over = [max(0, count - limit) if limit is not None else 0 for count, limit in zip(needed, reserve)]
@@ -520,7 +527,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
             started = perf_counter()
         else:
             if not estimated:
-                raise SettingsError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
+                raise BudgetError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
                                     f"including {fixed[0]} drawn and {fixed[1]} stored fixed triangles at share {share:g}, "
                                     f"over the reserve of {FLOOR_BUDGET_SHARE:g} after fixed triangles in budget "
                                     f"{drawn} and ceiling {stored} (drawn reserve {reserve[0]}, stored reserve "

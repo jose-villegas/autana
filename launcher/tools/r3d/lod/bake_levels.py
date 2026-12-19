@@ -195,7 +195,7 @@ def within_format(rows, kept, cost, used):
 
 def guarded_groups(kept, coarse, sources, fine, rectangles):
     """Reject new plane crossings after the coarse push, then drop every dependent group."""
-    from r3d.cards.openings.ornaments import Rectangle, collapse_edges, crosses
+    from r3d.cards.openings.ornaments import Rectangle, changed_crossings, collapse_edges
     from r3d.objects.detail import SourceSurface
     from r3d.cards.openings.walls import WallPlane
 
@@ -212,12 +212,8 @@ def guarded_groups(kept, coarse, sources, fine, rectangles):
         uv = plane.uv(corners)
         card = Rectangle(plane, [], uv.min(axis=0), uv.max(axis=0), None, 0)
         cards.append(card)
-        changed = np.flatnonzero(crosses(card, faces))
-        if len(changed):
-            original = {frozenset(map(tuple, face)) for face in fine[crosses(card, fine)]}
-            for row in changed:
-                if frozenset(map(tuple, faces[row])) not in original:
-                    kept[groups[row]] = False
+        changed, _ = changed_crossings(card, fine, faces)
+        kept[groups[changed]] = False
     for group, children in enumerate(sources):
         if any(not kept[child] for child in children):
             kept[group] = False

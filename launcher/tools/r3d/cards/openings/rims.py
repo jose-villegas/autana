@@ -5,7 +5,7 @@ from collections import defaultdict
 from matplotlib.path import Path
 import numpy as np
 
-from r3d.geometry import (WELD_TOLERANCE, compact, corner_edges, grouped_indices, triangle_search,
+from r3d.geometry import (WELD_TOLERANCE, compact, corner_edges, grouped_indices, part_labels, triangle_search,
                           triangles_within, weld_map)
 from r3d.mesh_bundle import OPENING_RIM, opening_records
 
@@ -136,6 +136,12 @@ def rim_ticks(rows, position_scale, *, fit=False):
     if not points:
         return None
     return np.unique(np.rint(np.concatenate(points) * position_scale).astype(np.int64), axis=0)
+
+
+def rim_parts(points, triangles, owners, faces):
+    """Components that must stay with their stitched edge when repeats leave the rest."""
+    parts, _ = part_labels(points, triangles, owners)
+    return np.isin(parts, parts[faces])
 
 
 def rim_locks(ticks, rim_ticks):
