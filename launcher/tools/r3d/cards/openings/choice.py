@@ -1,15 +1,17 @@
 """Decide once from the emitted triangles, including every border stitch."""
 
 import numpy as np
-from shapely import MultiPoint, box, union_all
+from shapely import box, union_all
+from shapely.affinity import affine_transform
+from shapely.errors import ShapelyError
 
 from r3d import log
 from .emit import RIM_TRIANGLES
-from .ornaments import FRONT, BEHIND, NEIGHBOURHOOD, slab_section
+from .ornaments import FRONT, BEHIND, NEIGHBOURHOOD, polygon_parts, slab_section
 
 
-def attribution(cards, geometry):
-    """Charge each centroid to its closest eligible rectangle, once."""
+def attribution_inputs(geometry):
+    """Include every untextured instance in the floor comparison."""
     faces = [geometry.positions[geometry.tris]]
     objects = [geometry.owners]
     for shape in geometry.shapes or ():
@@ -18,8 +20,12 @@ def attribution(cards, geometry):
         for instance, (p, _, t, _) in shape.get("copies", ()):
             faces.append(p[t])
             objects.append(np.full(len(t), int(instance.object_name)))
-    corners = np.concatenate(faces)
-    objects = np.concatenate(objects)
+    return np.concatenate(faces), np.concatenate(objects)
+
+
+def attribution(cards, geometry):
+    """Charge each centroid to its closest eligible rectangle, once."""
+    corners, objects = attribution_inputs(geometry)
     centres = corners.mean(axis=1)
     best = np.full(len(centres), np.inf)
     owner = np.full(len(centres), -1)
@@ -39,19 +45,27 @@ def attribution(cards, geometry):
 def hidden_area(card, faces):
     """Union of foreground projections inside the cut prism."""
     plane = card.plane
-    region = box(*card.lo, *card.hi)
     uv, depth = plane.uv(faces), plane.depth(faces)
     reach = FRONT * plane.unit
     near = ((uv.min(axis=1) < card.hi).all(axis=1) & (uv.max(axis=1) > card.lo).all(axis=1)
             & (depth.min(axis=1) < 0) & (depth.max(axis=1) >= -reach))
-    polygons = []
-    for row in np.flatnonzero(near):
-        z, points = depth[row], uv[row]
-        section = slab_section(points, -z, region, reach)
-        if section.area:
-            pairs = np.asarray(section.exterior.coords)
-            polygons.append(MultiPoint(points[0] + pairs @ (points[1:] - points[0])).convex_hull)
-    return min(1., union_all(polygons).area / region.area)
+    if not near.any():
+        return 0.
+    try:
+        region = box(*card.lo, *card.hi)
+        polygons = []
+        for row in np.flatnonzero(near):
+            z, points = depth[row], uv[row]
+            section = slab_section(points, -z, region, reach)
+            for part in polygon_parts(section):
+                matrix = np.r_[(points[1:] - points[0]).T.ravel(), points[0]]
+                projection = affine_transform(part, matrix)
+                if projection.area:
+                    polygons.append(projection)
+        return min(1., union_all(polygons).area / region.area) if region.area else None
+    except ShapelyError as error:
+        log(f"openings hidden unavailable: members={card.members} {error}")
+        return None
 
 
 def decide(cards, whole, trial):
@@ -69,5 +83,9 @@ def decide(cards, whole, trial):
                    card=net > 0,
                    reason="saving" if net > 0 else "no saving")
         results.append(row)
-        log("openings rectangle: " + " ".join(f"{key}={value}" for key, value in row.items()))
+        list_rectangle(row)
     return results
+
+
+def list_rectangle(row):
+    log("openings rectangle: " + " ".join(f"{key}={value}" for key, value in row.items()))

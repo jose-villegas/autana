@@ -371,12 +371,9 @@ def detect_openings(src, job, scene, unit):
     return cards, eyes, focal_px(*size, camera.half_fov_short_tan)
 
 
-def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None, choice_only=False):
-    """Everything a mesh needs before its colours are final: the source, its
-    ray intersector and the simplified geometry with the colours a smooth bake
-    keeps. `scene` is None for a bare import."""
+def _geometry_inputs(job, scene, recorder, carve, sweep_details):
+    """Bind the uncut source and find candidate openings once for all passes."""
     settings = job.settings
-    recorder = NULL_RECORDER if recorder is None else recorder
     with recorder.step("source load", 0) as step:
         src = load_source(settings)
         step["triangles_out"] = len(src.tri_v)
@@ -396,7 +393,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
     matches = tuple(shape['rule']['match'] for _, shape, _ in accepted_cards)
     openings = getattr(settings, "openings", None)
     selected_cards = card_decide.replaced_triangles(src, matches)[keep] if matches else np.zeros(len(tri_v), dtype=bool)
-    candidates = None
+    candidates = source_rows = None
     if openings is not None:
         rows = np.flatnonzero(~selected_cards)
         remainder = with_triangles(kept_src, tri_v[rows], tri_t[rows], tri_m[rows], tri_o=kept_src.tri_o[rows])
@@ -407,6 +404,15 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
 
     prepare = partial(_prepare_geometry, job, scene, carve, sweep_details, src, kept_src, selected,
                       accepted_cards, card_report, recorder, selected_cards)
+    return prepare, candidates, source_rows, matches
+
+
+def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None, choice_only=False):
+    """Everything a mesh needs before its colours are final: the source, its
+    ray intersector and the simplified geometry with the colours a smooth bake
+    keeps. `scene` is None for a bare import."""
+    recorder = NULL_RECORDER if recorder is None else recorder
+    prepare, candidates, source_rows, matches = _geometry_inputs(job, scene, recorder, carve, sweep_details)
     if candidates is None:
         return [] if choice_only else prepare()
 
@@ -415,22 +421,34 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
 
     cards, eyes, focal = candidates
     reuse = SimpleNamespace(frames={}, views={}, floors={}, sections={}, queries={}, shading={})
+    passes = None
+    if hasattr(job.settings, "source") and sweep_details is None:
+        from r3d.cards.openings.passes import OpeningPasses
+
+        passes = OpeningPasses(job, scene, carve, cards, reuse.floors)
     prepare = partial(prepare, reuse=reuse)
 
     def floors(cuts):
         started = perf_counter()
-        mesh = prepare(cuts, source_rows, comparison=True)
+        compare = partial(prepare, source_rows=source_rows, comparison=True)
+        mesh = passes.floors(cuts, compare) if passes else compare(cuts)
         report = mesh.mesh_report
         objects = {obj for card in cuts for obj in card.objects}
         log(f"openings trial: objects cut={len(objects)} floors drawn={report['scene_total']} "
             f"stored={report['stored_total']} seconds={perf_counter() - started:.3f}")
         return mesh
 
-    whole = floors(())
-    trial = floors(cards)
-    totals = [g.mesh_report["scene_total"] for g in (whole, trial)]
-    results = decide(cards, whole, trial)
-    del whole, trial
+    saved = passes.results() if passes else None
+    if saved is None:
+        whole = floors(())
+        trial = floors(cards)
+        totals = [int(g.mesh_report["scene_total"]) for g in (whole, trial)]
+        results = decide(cards, whole, trial)
+        del whole, trial
+        if passes:
+            passes.save_results(results, totals)
+    else:
+        results, totals = saved
     kept = [card for card, result in zip(cards, results, strict=True) if result["card"]]
     log(f"openings floors: uncut={totals[0]} cut={totals[1]} net={totals[0] - totals[1]} kept={len(kept)}")
     if choice_only:
@@ -449,7 +467,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
         log(f"openings floors: uncut={totals[0]} kept=0 reason=over budget")
         final = prepare()
     if kept:
-        with recorder.step("opening capture", len(rows)) as step:
+        with recorder.step("opening capture", len(source_rows)) as step:
             shape = final.shapes[-1]
             winners = [result for result in results if result["card"]]
             for record, result in zip(shape[mesh_bundle.OPENINGS], winners, strict=True):

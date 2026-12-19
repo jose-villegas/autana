@@ -436,7 +436,7 @@ def stage_files(stage):
 
 
 @functools.cache
-def stage_units(stage):
+def stage_units(stage, entries=None):
     """The units (code_units.Unit) of `stage`'s files its entry functions reach, and the names the walk could
     not place (each counts its whole module)."""
     paths = stage_files(stage)
@@ -447,7 +447,7 @@ def stage_units(stage):
         return module_file(name, package, level, roots)
 
     walk = code_units.Walk(paths, find)
-    entries = [(entry_file(entry), entry.partition(":")[2]) for entry in STAGES[stage]]
+    entries = [(entry_file(entry), entry.partition(":")[2]) for entry in entries or STAGES[stage]]
     return walk.units(entries), walk.unresolved
 
 
@@ -610,15 +610,15 @@ def tool_digests():
 
 
 @functools.cache
-def tool_digest(stage):
+def tool_digest(stage, entries=None):
     """The code of a stage by content alone: its files' tokens and the C they compile as a sorted list of
     digests, no paths, so a move or rename keys the same; plus the submodules it builds and the
-    requirements it counts."""
+    requirements it counts. Intermediate results may start the same walk at a subset of the stage's functions."""
     paths = stage_files(stage)
     native = native_inputs(paths)
     pinned = {path: commit for path, commit in native.items() if (REPO / path).resolve() in submodules()}
-    if all(":" in entry for entry in STAGES[stage]):
-        contents = units_digests(stage_units(stage)[0])
+    if all(":" in entry for entry in entries or STAGES[stage]):
+        contents = units_digests(stage_units(stage, entries)[0])
     else:
         contents = [digest(code_tokens(path)) for path in paths]
     contents += [value for path, value in native.items() if path not in pinned]

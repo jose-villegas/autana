@@ -199,6 +199,52 @@ class RectangleTests(unittest.TestCase):
                 self.assertNotIn(EXTRA, card.objects)
                 self.assertAlmostEqual(hidden_area(card, cut.p[cut.tri_v]), share)
 
+    def test_section_parts(self):
+        from shapely import MultiPolygon, Polygon
+        from shapely.errors import GEOSException
+        from r3d.cards.openings import choice
+        from r3d.cards.openings.ornaments import BASIS, FACE, FRONT, Rectangle, cut_wall
+        from r3d.cards.openings.walls import WallPlane
+        from r3d.geometry import triangle_areas
+
+        u, v, n = np.eye(3)
+        plane = WallPlane(n, 0., u, v, np.array([0]), UNIT)
+        card = Rectangle(plane, [WALL], BASIS.min(axis=0), BASIS.max(axis=0), np.zeros(4), WALL)
+        card.objects = [WALL]
+        card.mesh = (card.corners, card.outline, choice.RIM_TRIANGLES)
+        src = fixture(panel=True)
+        src.colors = None
+        append_triangle(src, EXTRA, np.column_stack((BASIS, np.full(len(BASIS), FRONT / 2))))
+        row = len(src.tri_v) - 1
+        mesh = SimpleNamespace(positions=src.p, tris=src.tri_v[[row]], owners=src.tri_o[[row]], shapes=[])
+        corner = Polygon(BASIS / 4)
+        other = Polygon(BASIS / 4 + (.5, 0.))
+        edge = Polygon([(0., .5), (0., .75), (-.25, .5)])
+        point = Polygon([(0., 1.), (-.25, 1.), (0., 1.25)])
+        for name, pieces in [('empty', []), ('edge', [edge]), ('point', [point]),
+                             ('separate', [corner, other]), ('mixed edge', [corner, edge]),
+                             ('mixed point', [corner, point])]:
+            section = FACE.intersection(MultiPolygon(pieces))
+            with self.subTest(section=name, operation='cut'):
+                cut = cut_wall(src, [card], sections={card: [(row, section)]})
+                remaining = triangle_areas(cut.p, cut.tri_v[cut.tri_o == EXTRA])
+                self.assertAlmostEqual(remaining.sum(), FACE.area - section.area)
+            with (self.subTest(section=name, operation='decision'),
+                  patch.object(choice, 'slab_section', return_value=section),
+                  patch.object(choice, 'log') as listing):
+                result, = choice.decide([card], mesh, mesh)
+                self.assertAlmostEqual(result['hidden'], section.area)
+                self.assertEqual((result['uncut'], result['cut']), (0, 0))
+                self.assertEqual(result['net'], -len(choice.RIM_TRIANGLES))
+                self.assertFalse(result['card'])
+                self.assertEqual(result['reason'], 'no saving')
+                self.assertIn('reason=no saving', listing.call_args.args[0])
+
+        with patch.object(choice, 'union_all', side_effect=GEOSException('overlay failed')):
+            result, = choice.decide([card], mesh, mesh)
+            self.assertIsNone(result['hidden'])
+            self.assertFalse(result['card'])
+
     def test_opaque_card_leaks(self):
         from r3d import mesh_bundle
         from r3d.cards.openings.ornaments import rectangles, FRONT
@@ -908,6 +954,71 @@ class RectangleTests(unittest.TestCase):
                             pathlib.Path(__file__).with_name("stitch_probe.c"), main / "render/r3d_span.c",
                             main / "render/path/r3d_path.c", "-lm", "-o", probe], check=True)
             subprocess.run([probe], check=True)
+
+    def test_resume_comparisons(self):
+        from bake import bake
+        from r3d import mesh_import
+        from r3d.cards.openings import choice
+        from r3d.cards.openings.holes import wall_holes
+        from r3d.cards.openings.ornaments import rectangles
+        from r3d.cards.openings.passes import COMPARISON_ROOTS
+        from r3d.cards.openings.walls import wall_planes
+        from r3d.import_settings import load_geometry
+        from r3d.objects.allocate import Measurements
+
+        source, job, scene = self.panel_fixture()
+        job.bake = None
+        load_geometry({'openings': {'metre': UNIT}}, job.settings)
+        plane = wall_planes(source, UNIT)[0]
+        holes = wall_holes(source, plane)
+        floor = Measurements((UNIT, len(source.tri_v)), {UNIT: (len(source.tri_v), True)})
+        key = source.tri_v.tobytes()
+        original = mesh_import._prepare_geometry
+
+        def measure(*args, **kwargs):
+            if kwargs.get('comparison'):
+                kwargs['reuse'].floors[key] = floor
+            else:
+                self.assertEqual(kwargs['reuse'].floors[key], floor)
+            return original(*args, **kwargs)
+
+        with (tempfile.TemporaryDirectory() as directory, self.panel_import(source),
+              patch.dict(os.environ, {bake.CACHE_VARIABLE: directory}),
+              patch.object(mesh_import, 'detect_openings') as detect,
+              patch.object(mesh_import, '_prepare_geometry', side_effect=measure) as prepare):
+            path = pathlib.Path(directory) / 'panel.glb'
+            job.settings.source = dict(path=path)
+            path.write_bytes(source.p.tobytes())
+
+            def run(expected):
+                prepare.reset_mock()
+                detect.return_value = rectangles(source, plane, holes), STREET_EYES, UNIT
+                rows = mesh_import.bake_geometry(job, scene, carve=True, choice_only=True)
+                self.assertEqual(prepare.call_count, expected)
+                return rows
+
+            with patch.object(choice, 'decide', side_effect=RuntimeError('interrupt')):
+                with self.assertRaisesRegex(RuntimeError, 'interrupt'):
+                    run(2)
+            rows = run(0)
+            with patch.object(choice, 'decide', side_effect=AssertionError('repeated decision')):
+                self.assertEqual(run(0), rows)
+                detect.return_value = rectangles(source, plane, holes), STREET_EYES, UNIT
+                with patch('r3d.cards.openings.emit.capture_cards'):
+                    mesh_import.bake_geometry(job, scene, carve=True)
+                self.assertEqual(prepare.call_count, 1)
+            job.settings.seed += 1
+            run(2)
+            path.write_bytes(source.tri_v.tobytes())
+            run(2)
+            units, _ = bake.stage_units('mesh', COMPARISON_ROOTS)
+            names = {name for unit in units for name in unit.names}
+            self.assertIn('cut_wall', names)
+            self.assertNotIn('hidden_area', names)
+            digest = bake.tool_digest
+            with patch.object(bake, 'tool_digest', side_effect=lambda stage, entries:
+                              'changed cut code' if entries == COMPARISON_ROOTS else digest(stage, entries)):
+                run(2)
 
     @needs_llvm
     def test_solid_wall_bundle(self):

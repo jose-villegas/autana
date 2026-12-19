@@ -648,9 +648,8 @@ class StageTests(unittest.TestCase):
         self.assertNotEqual(disabled["start"], enabled["start"])
         for stage in ("reference", "reference_pose"):
             self.assertEqual(disabled[stage], enabled[stage], stage)
-        camera = scene.camera.component
-        lo, hi = camera.region
-        camera.region = (lo, tuple(value + 1 for value in hi))
+        lo, hi = scene.region
+        scene.region = (lo, tuple(value + 1 for value in hi))
         self.assertNotEqual(enabled["start"], bake.stage_keys(job, scene, TOOL_KEYS)["start"])
 
     def test_the_fit_is_keyed_on_its_starts_bytes_and_unknown_without_them(self):

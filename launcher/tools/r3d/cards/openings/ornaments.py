@@ -122,6 +122,16 @@ BASIS = np.array([[0., 0.], [1., 0.], [0., 1.]])
 FACE = Polygon(BASIS)
 
 
+def polygon_parts(section):
+    """Keep area-bearing pieces at any depth, dropping edge and point contacts."""
+    if isinstance(section, Polygon):
+        if section.area:
+            yield section
+    elif section.area:
+        for part in section.geoms:
+            yield from polygon_parts(part)
+
+
 def slab_section(face, depth, aperture, far):
     """Pull the aperture prism back to the triangle, including faces edge-on to the wall."""
 
@@ -246,7 +256,8 @@ def cut_wall(src, cards, *, sections=None):
         card.objects = np.unique(src.tri_o[card.touched])
     weights, rows = [], []
     for row, pieces in cuts.items():
-        outside = FACE.difference(union_all(pieces), grid_size=BARYCENTRIC_GRID)
+        areas = [part for section in pieces for part in polygon_parts(section)]
+        outside = FACE.difference(union_all(areas), grid_size=BARYCENTRIC_GRID)
         for piece in constrained_delaunay_triangles(outside).geoms:
             if piece.area <= np.finfo(float).eps:
                 continue
