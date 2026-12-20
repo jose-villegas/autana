@@ -106,6 +106,33 @@ class RectangleTests(unittest.TestCase):
             np.testing.assert_allclose(ratio * light, colours, atol=1.)
 
     @needs_llvm
+    def test_thin_window_bars_share_a_texel_edge_with_the_backing(self):
+        from r3d.cards.openings import capture
+        from r3d.cards.openings.walls import WallPlane
+        from tests.test_r3d_reference import plane_source, square, sun_scene
+
+        def panel(x0, y0, x1, y1, z):
+            return [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]
+
+        # Each bar straddles a texel boundary, covering 1/16 of each neighbour.
+        upright = panel(-.5 - 1 / 16, -1., -.5 + 1 / 16, 0., .1)
+        rail = panel(.5, -1 / 16, 1.5, 1 / 16, .1)
+        source = plane_source(upright, rail, square(-1.2))
+        source.names = ['upright', 'rail', 'back']
+        source.materials = {name: dict(Kd=rgb) for name, rgb in zip(source.names, np.eye(3))}
+        source.textures = [None] * 3
+        source.tri_m = np.arange(3).repeat(2)
+        job, scene = sun_scene([0., 0., 1.])
+        plane = WallPlane(np.array([0., 0., 1.]), 0., *np.eye(3)[:2], np.empty(0, int), UNIT)
+        outline = np.array(panel(-1.5, -1., 1.5, 1., 0.))[:, :2]
+        image = capture.capture_opaque(plane, (outline,), (-1., .5), 1., source, job, scene, np.arange(4),
+                                       resolution=(3, 2), backing=capture.backing_source(source, UNIT))
+        red, green, blue = np.eye(3)
+        vertical = (red + 15 * blue) / 16
+        horizontal = (green + 15 * blue) / 16
+        np.testing.assert_allclose(image, [[vertical, vertical, horizontal], [blue, blue, horizontal]])
+
+    @needs_llvm
     def test_window_keeps_a_rail_shadow_at_both_depths(self):
         from r3d.cards.openings import capture
         from r3d.cards.openings.walls import WallPlane
@@ -186,9 +213,8 @@ class RectangleTests(unittest.TestCase):
                 np.testing.assert_allclose(image[0], [red, green, blue, red])
                 self.assertEqual(source.camera_hidden[4:6].tolist(), [hidden, hidden])
                 self.assertEqual(trace.call_count, 2)
-                origins = trace.call_args.args[3]
-                self.assertEqual(len(origins), 3 * capture.SUPERSAMPLES ** 2)
-                self.assertTrue((origins[:, 0] > 0).all())
+                primary, origins = [call.args[3] for call in trace.call_args_list]
+                np.testing.assert_array_equal(origins[:, :2], primary[primary[:, 0] > 0, :2])
                 np.testing.assert_allclose(origins[:, 2], -BEHIND * unit)
 
         # With no cut faces, the frame and rail shadow the green backing. Only the last texel needs fill.

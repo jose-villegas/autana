@@ -4,17 +4,27 @@ from copy import copy
 
 import numpy as np
 
-from r3d.cards.bake import SUPERSAMPLES
 from r3d.cards.pages import PAGE_CONTENT_SIDE
 from r3d.ray_query import STEP, STEP_RELATIVE
 from r3d.reference_render import shade_rays
 
 
-def texel_grid(width, height, samples=1):
-    """Row-major texel or subsample centres in the unit square."""
-    x = (np.arange(width * samples) + 0.5) / (width * samples)
-    y = (np.arange(height * samples) + 0.5) / (height * samples)
-    return np.stack(np.meshgrid(x, y), axis=-1).reshape(-1, 2)
+# Stagger a rotated grid in each quadrant so thin bars cross 16 distinct rows and columns.
+WINDOW_SITES = np.array([
+    [(7, 1), (15, 5), (3, 9), (11, 13)],
+    [(23, 3), (31, 7), (19, 11), (27, 15)],
+    [(5, 17), (13, 21), (1, 25), (9, 29)],
+    [(21, 19), (29, 23), (17, 27), (25, 31)],
+]) / 32
+
+
+def texel_grid(width, height, sites=None):
+    """Unit-square positions, interleaving each texel's (quadrant, site, xy) offsets or using its centre."""
+    grid = np.stack(np.meshgrid(np.arange(width), np.arange(height)), axis=-1)
+    if sites is None:
+        return (grid.reshape(-1, 2) + .5) / [width, height]
+    points = grid[:, None, :, None, :] + sites[:, None, :, :]
+    return points.reshape(-1, 2) / [width, height]
 
 
 def picture_size(corners, pitch):
@@ -74,14 +84,14 @@ def capture_opaque(plane, polygon, depth_range, texel, source, job, scene, trian
     width, height = resolution or picture_size(corners, texel)
     if max(width, height) > PAGE_CONTENT_SIDE:
         raise ValueError(f"opening capture exceeds one page at pitch {texel}")
-    uv = corners[0] + texel_grid(width, height, SUPERSAMPLES) @ axes
+    uv = corners[0] + texel_grid(width, height, WINDOW_SITES) @ axes
     near, far = depth_range
     points = uv @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
     directions = np.broadcast_to(-plane.n, points.shape)
     masked = _slab_source(source, far - near)
     masked.camera_clip = _foreground(source, plane, triangles)
     linear, covered, *_ = shade_rays(masked, job, scene, points - near * plane.n, directions)
-    layout = (height, SUPERSAMPLES, width, SUPERSAMPLES)
+    layout = (height, WINDOW_SITES.shape[0], width, WINDOW_SITES.shape[1])
     hits = covered.astype(bool)
     samples = linear.copy()
     missed = np.flatnonzero(~hits)

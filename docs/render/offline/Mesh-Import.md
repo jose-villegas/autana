@@ -403,6 +403,10 @@ unchanged. The full source casts shadows and supplies bounce light.
 Only misses take the mean of hits in the cut slab (through 50 cm behind
 the wall), or of deeper hits if the slab was empty. Black shadows count as hits.
 
+Each texel averages 16 lit samples in linear RGB. Staggering their positions
+across 16 rows and columns helps preserve thin bars between texels. This
+costs extra rays at import time and leaves the atlas dimensions unchanged.
+
 Each window's vertices carry its mean display colour. The texture stores
 ratios to that mean per channel. On triangles too dark for a vertex tint
 (`R3D_TEXTURE_TINT_DARK`), it stores ratios to the mean luminance instead.
