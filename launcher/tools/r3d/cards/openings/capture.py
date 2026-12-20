@@ -6,7 +6,7 @@ import numpy as np
 
 from r3d.cards.bake import SUPERSAMPLES
 from r3d.cards.pages import PAGE_CONTENT_SIDE
-from r3d.mesh_source import with_triangles
+from r3d.ray_query import STEP, STEP_RELATIVE
 from r3d.reference_render import shade_rays
 
 
@@ -24,17 +24,10 @@ def picture_size(corners, pitch):
     return np.maximum(1, np.ceil(span / pitch)).astype(int)
 
 
-def _slab_source(source, reach, triangles):
+def _slab_source(source, reach):
     """Restrict the primary rays and leave device lighting rays on the full mesh."""
     masked = copy(source)
-    if triangles is not None:
-        hidden = np.ones(len(source.tri_v), dtype=bool)
-        hidden[triangles] = False
-        hidden |= getattr(source, "camera_hidden", False)
-        twin = source.twin
-        if twin is not None:
-            twin = np.where((twin >= 0) & ~hidden[twin], twin, -1)
-        masked = with_triangles(source, source.tri_v, source.tri_t, source.tri_m, camera_hidden=hidden, twin=twin)
+    masked.camera_hidden = None
     if np.isfinite(reach):
         query = source.intersector
 
@@ -53,7 +46,25 @@ def backing_source(source, unit):
     from .holes import DEPTH
     from .ornaments import BEHIND
 
-    return _slab_source(source, (DEPTH - BEHIND) * unit, np.flatnonzero(~source.camera_hidden))
+    return _slab_source(source, (DEPTH - BEHIND) * unit)
+
+
+def _foreground(source, plane, triangles):
+    """Skip uncut foreground at each hit. A single face can cross the wall."""
+    dr, mi = source.intersector.dr, source.intersector.mi
+    touched = np.zeros(len(source.tri_v), bool)
+    touched[triangles] = True
+    cut = mi.Bool(touched)
+    normal = mi.Vector3f(*map(float, plane.n))
+    offset = float(plane.d0)
+
+    def clip(face, where, active):
+        # A separation smaller than the ray's next step is indistinguishable from contact.
+        step = dr.maximum(STEP, STEP_RELATIVE * dr.max(dr.abs(where)))
+        front = dr.dot(where, normal) > offset + step
+        return front & ~dr.gather(mi.Bool, cut, face, active)
+
+    return clip
 
 
 def capture_opaque(plane, polygon, depth_range, texel, source, job, scene, triangles, *, resolution, backing):
@@ -67,27 +78,21 @@ def capture_opaque(plane, polygon, depth_range, texel, source, job, scene, trian
     near, far = depth_range
     points = uv @ np.array([plane.u, plane.v]) + plane.d0 * plane.n
     directions = np.broadcast_to(-plane.n, points.shape)
-    masked = _slab_source(source, far - near, triangles)
-    linear, covered, *surface = shade_rays(masked, job, scene, points - near * plane.n, directions)
+    masked = _slab_source(source, far - near)
+    masked.camera_clip = _foreground(source, plane, triangles)
+    linear, covered, *_ = shade_rays(masked, job, scene, points - near * plane.n, directions)
     layout = (height, SUPERSAMPLES, width, SUPERSAMPLES)
     hits = covered.astype(bool)
-    if surface:
-        # A proud frame can shadow a whole strip. Preserve authored black materials.
-        unlit = (surface[0] > 0).any(axis=1) & ~(linear > 0).any(axis=1)
-        if (hits & ~unlit).any():
-            hits &= ~unlit
-    samples = np.where(hits[:, None], linear, 0.)
-    if hits.any():
-        samples[~hits] = samples[hits].mean(axis=0)
-    # Keep shallow lighting samples in their original order. A shadowed hit still stops the ray.
-    missed = np.flatnonzero(covered == 0)
+    samples = linear.copy()
+    missed = np.flatnonzero(~hits)
     if len(missed):
         origins = points[missed] - far * plane.n
         colour, found, *_ = shade_rays(backing, job, scene, origins, directions[missed])
         seen = found.astype(bool)
         samples[missed[seen]] = colour[seen]
-        if not hits.any() and seen.any():
-            samples[missed[~seen]] = colour[seen].mean(axis=0)
+        if not seen.all() and (hits.any() or seen.any()):
+            fill = linear[hits] if hits.any() else colour[seen]
+            samples[missed[~seen]] = fill.mean(axis=0)
     return samples.reshape(*layout, -1).mean(axis=(1, 3))
 
 

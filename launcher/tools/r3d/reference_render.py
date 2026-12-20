@@ -76,6 +76,7 @@ def device_drawn_hits(source, double_materials, origin, direction):
                           np.isin(np.arange(len(source.textures)), double_materials))
     keep = camera_filter(source, alpha=False)
     keep = None if keep is None else keep.device(query)
+    clip = getattr(source, "camera_clip", None)
 
     def shown(prim, d, active):
         a, b, c = query.corners(prim, active)
@@ -85,7 +86,10 @@ def device_drawn_hits(source, double_materials, origin, direction):
         return dr.select(drawn, mi.Int32(prim), twin)
 
     def passes(prim, where, d, active):
-        through = shown(prim, d, active) < 0
+        face = shown(prim, d, active)
+        through = face < 0
+        if clip is not None:
+            through |= clip(mi.UInt32(face), where, active & ~through)
         return through if keep is None else through | ~keep(prim, where, active)
 
     ray = query.rays(origin, direction)

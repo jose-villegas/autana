@@ -264,7 +264,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
             shape = final.shapes[-1]
             for record, result in zip(shape[mesh_bundle.OPENINGS], winners, strict=True):
                 record["choice"] = result | record["choice"]
-            capture_cards(kept, shape, job, scene, final.card_matches, source_rows, eyes, focal)
+            capture_cards(kept, shape, job, scene, source_rows, eyes, focal)
             step["triangles_out"] = len(shape["tris"])
     final.mesh_report["openings"] = results
     totals.append(final.mesh_report["scene_total"])
@@ -879,8 +879,9 @@ def shape_products(job, shape, mesh_id, built):
         coloured = SimpleNamespace(**vars(mesh))
         coloured.rgb = mesh.colour_keys[:, :lcol_asset.STRIDES[lcol_asset.RGB888]]
         for page, texture in enumerate(shape['pages']):
-            tint = uv_transfer.drawn_tint(coloured, luvs, page)
-            texture = replace(texture, tint=tuple(int(round(c)) for c in tint))
+            if texture.format == texture_asset.MASK1:
+                tint = uv_transfer.drawn_tint(coloured, luvs, page)
+                texture = replace(texture, tint=tuple(int(round(c)) for c in tint))
             entries.append((uv_transfer.texture_name(mesh_id, page), texture_asset.TYPE,
                             texture_asset.pack_ltex(texture)))
     encoding = lcol_asset.RGB565 if flat else lcol_asset.RGB888

@@ -84,6 +84,64 @@ def append_triangle(source, owner, vertices):
 
 
 class RectangleTests(unittest.TestCase):
+    def test_window_page_applies_the_vertex_colour_once(self):
+        from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES, UV_SCALE
+        from r3d.cards.openings.emit import opening_shape
+        from r3d.texture import texture_asset
+
+        # Bright triangles take a vertex tint. Very dark ones keep the page's neutral tint.
+        colours = np.array([[57, 74, 61], [131, 107, 86], [10, 19, 13], [0, 0, 0]])
+        cards = [SimpleNamespace(plane=SimpleNamespace(n=[0., 0., 1.]))] * len(colours)
+        images = [np.full((4, 4, 3), (rgb / 255.) ** 2.2) for rgb in colours]
+        meshes = [(QUAD_CORNERS, QUAD_CORNERS, QUAD_TRIANGLES)] * len(cards)
+        tris = np.vstack([QUAD_TRIANGLES + 4 * i for i in range(len(cards))])
+        shape, vertices = opening_shape(cards, images, meshes, shape=dict(tris=tris), tonemap_white=0.)
+        np.testing.assert_array_equal(vertices, np.repeat(np.tile(colours, (1, 2)), 4, axis=0))
+        page, = shape['pages']
+        x, y = (shape['vertex_uvs'][::4] // UV_SCALE).T
+        for level, indices in enumerate(page.levels):
+            ratio = np.array(page.palette)[np.asarray(indices)[y >> level, x >> level]] / texture_asset.ONE
+            light = colours.astype(float)
+            light[2:] = texture_asset.display_luma(colours[2:])[:, None]
+            np.testing.assert_allclose(ratio * light, colours, atol=1.)
+
+    @needs_llvm
+    def test_window_keeps_a_rail_shadow_at_both_depths(self):
+        from r3d.cards.openings import capture
+        from r3d.cards.openings.walls import WallPlane
+        from tests.test_r3d_reference import plane_source, square, sun_scene
+
+        plane = WallPlane(np.array([0., 0., 1.]), 0., *np.eye(3)[:2], np.empty(0, int), UNIT)
+        rail = np.array(square(.2))
+        rail[:, 0] = np.minimum(rail[:, 0], 0.)
+        job, scene = sun_scene([0., 0., 1.])
+        for depth in (.3, 1.2):
+            with self.subTest(depth=depth):
+                source = plane_source(rail, square(-depth))
+                image = capture.capture_opaque(plane, (np.array(square())[:, :2],), (-1., .5), 1.,
+                                               source, job, scene, np.empty(0, int), resolution=(2, 1),
+                                               backing=capture.backing_source(source, UNIT))
+                self.assertTrue((image[0, 1] > 0).all())
+                np.testing.assert_array_equal(image[0, 0], 0.)
+
+    @needs_llvm
+    def test_foreground_cut_uses_the_visible_side_of_a_thin_sheet(self):
+        from r3d.cards.openings import capture
+        from r3d.cards.openings.walls import WallPlane
+        from r3d.reference_render import drawn_hit_rows
+        from tests.test_r3d_reference import plane_source, square
+
+        plane = WallPlane(np.array([0., 0., 1.]), 0., *np.eye(3)[:2], np.empty(0, int), UNIT)
+        for front_first in (True, False):
+            source = plane_source(square(.1, front_first), square(.1, not front_first), square())
+            front, back = ([0, 1], [2, 3]) if front_first else ([2, 3], [0, 1])
+            for cut, expected in ((front, front), (back, [4, 5])):
+                with self.subTest(front_first=front_first, cut=cut):
+                    source.camera_clip = capture._foreground(source, plane, cut)
+                    result = drawn_hit_rows(source, [], np.array([[.4, .1, 1.]]), np.array([[0., 0., -1.]]))
+                    face, = result.faces
+                    self.assertIn(face, expected)
+
     @needs_llvm
     def test_only_window_misses_see_the_backing(self):
         from r3d.cards.openings import capture
@@ -102,7 +160,7 @@ class RectangleTests(unittest.TestCase):
             return points * unit
 
         # A red frame, a separate rail in front, a green backing, a blue wall and a distant building.
-        source = plane_source(panel(-1, 0, .1), panel(0, 1, -.2), panel(-1, 1, 1.2),
+        source = plane_source(panel(-1, 0, -.1), panel(0, 1, -.2), panel(-1, 1, 1.2),
                               panel(-1, 2, DEPTH - .1), panel(-1, 3, DEPTH + .1))
         source.names = ['red', 'rail', 'green', 'blue', 'distant']
         colours = [(1, 0, 0), (1, 0, 1), (0, 1, 0), (0, 0, 1), (0, 1, 1)]
@@ -125,7 +183,8 @@ class RectangleTests(unittest.TestCase):
                                                source, job, scene, np.arange(2), resolution=(4, 1),
                                                backing=capture.backing_source(source, unit))
                 red, _, green, blue, _ = colours
-                np.testing.assert_allclose(image[0], [red, blue if hidden else green, blue, red])
+                np.testing.assert_allclose(image[0], [red, green, blue, red])
+                self.assertEqual(source.camera_hidden[4:6].tolist(), [hidden, hidden])
                 self.assertEqual(trace.call_count, 2)
                 origins = trace.call_args.args[3]
                 self.assertEqual(len(origins), 3 * capture.SUPERSAMPLES ** 2)
@@ -140,6 +199,40 @@ class RectangleTests(unittest.TestCase):
         np.testing.assert_allclose(image[0, :2], 0.)
         self.assertGreater(image[0, 2, 2], 0.)
         np.testing.assert_allclose(image[0, 3], image[0, 2] / 3)
+
+    @needs_llvm
+    def test_window_sees_only_the_recessed_part_of_a_separate_card(self):
+        from r3d.cards.openings import capture
+        from r3d.cards.openings.ornaments import BEHIND, FRONT
+        from r3d.cards.openings.walls import WallPlane
+        from r3d.reference_render import camera_hidden
+        from tests.test_r3d_reference import plane_source, square, sun_scene
+
+        # A separate sheet crosses the wall and passes behind a cut panel on the right.
+        sheet = np.array(square())
+        sheet[:, 2] = -.25 * sheet[:, 0]
+        source = plane_source(sheet, square(-.25))
+        source.names = ['sheet', 'panel']
+        source.materials = {'sheet': dict(Kd=(0, 1, 0)), 'panel': dict(Kd=(0, 0, 1))}
+        source.textures = [None, None]
+        source.tri_m = np.array([0, 0, 1, 1])
+        job, scene = sun_scene([0., 0., 1.])
+        plane = WallPlane(np.array([0., 0., 1.]), 0., *np.eye(3)[:2], np.empty(0, int), UNIT)
+        outline = np.array(square())[:, :2]
+        shade = capture.shade_rays
+
+        def surface(*args):
+            _, covered, albedo, normal = shade(*args)
+            return albedo, covered, albedo, normal
+
+        for matches in ([], [dict(material='sheet')]):
+            source.camera_hidden = camera_hidden(source, job.settings, hidden_cards=matches)
+            with self.subTest(matches=matches), patch.object(capture, 'shade_rays', side_effect=surface):
+                image = capture.capture_opaque(plane, (outline,), (-FRONT, BEHIND), UNIT, source, job, scene,
+                                               np.array([2, 3]), resolution=(4, 1),
+                                               backing=capture.backing_source(source, UNIT))
+                blue, green = (0, 0, 1), (0, 1, 0)
+                np.testing.assert_allclose(image[0], [blue, blue, green, blue])
 
     def test_empty_curve_source(self):
         from r3d.curves.thin_parts import thin_parts_at
@@ -887,8 +980,10 @@ class RectangleTests(unittest.TestCase):
         from r3d import mesh_bundle, mesh_import, lit_mesh
         from r3d.import_settings import load_geometry
         from r3d.cards.openings.emit import RIM_TRIANGLES
+        from r3d.texture import texture_asset
 
         source, job, scene = self.panel_fixture()
+        source.materials['surface']['Kd'] = (.2, .4, .3)
         with self.panel_import(source), tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             path = root / (job.asset_name + mesh_bundle.SUFFIX)
@@ -905,6 +1000,8 @@ class RectangleTests(unittest.TestCase):
             geometry = mesh_import.bake_geometry(job, scene, carve=True)
             mesh_import.write_baked(job, scene, root, job.asset_name, geometry)
             entries, copies = mesh_bundle.decode(path.read_bytes())
+            page, = [blob for _, kind, blob in entries if kind == texture_asset.TYPE]
+            self.assertEqual(texture_asset.decode(page).tint, (255, 255, 255))
             record, = mesh_bundle.opening_records(copies[0])
             self.assertIn(SCREEN, record['stand_in_objects'])
             choice = record['choice']
@@ -939,7 +1036,8 @@ class RectangleTests(unittest.TestCase):
             # The CPU levels stage reads the same card and holds from the packed start.
             from r3d.lod.levels_stage import levels
             entries, copies = mesh_bundle.decode(levels(path.read_bytes(), job.asset_name, True,
-                                                        job.settings.meshlet_triangles))
+                                                         job.settings.meshlet_triangles))
+            self.assertEqual([blob for _, kind, blob in entries if kind == texture_asset.TYPE], [page])
             rebaked = lit_mesh.read_bundle_mesh(entries, copies[0]['mesh'])
             np.testing.assert_array_equal(rebaked.pos[rebaked.tris], stitched)
             load_geometry(dict(openings={'metre': UNIT},

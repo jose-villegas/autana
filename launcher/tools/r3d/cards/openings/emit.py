@@ -1,7 +1,10 @@
 """Pack opaque opening pictures and stitch the rectangle to its wall."""
 
+import pathlib
+
 import numpy as np
 
+from build.c_header import read_define
 from r3d import log
 from r3d.cards import CARD_MIP_LEVELS
 from r3d.cards.emit import QUAD_CORNERS, QUAD_TRIANGLES, page_uvs
@@ -19,6 +22,8 @@ TEXTURED_MATERIAL = 0
 RIM_UVS = QUAD_CORNERS[[0, 1, 3, 2]]
 RIM_TRIANGLES = np.array([0, 3, 1, 2])[QUAD_TRIANGLES]
 PAGE_BYTES = texture_asset.entry_size(PAGE_SIDE, CARD_MIP_LEVELS)
+TINT_HEADER = pathlib.Path(__file__).resolve().parents[4] / "main/render/texture/r3d_texture_tint.h"
+TINT_DARK = read_define(TINT_HEADER, "R3D_TEXTURE_TINT_DARK")
 
 
 def budget_scale(cards, pitches, budget):
@@ -96,9 +101,12 @@ def opening_shape(rectangles, captures, meshes, *, shape, tonemap_white):
     rgb = [to_srgb8(image, tonemap_white) for image in captures]
     inside = [np.ones(image.shape[:2], dtype=bool) for image in rgb]
     means = np.rint([image.mean(axis=(0, 1)) for image in rgb]).astype(int)
-    light = np.maximum(texture_asset.display_luma(means), 1)
+    # The span restores the vertex hue except on dark triangles, which keep the page's neutral tint.
+    light = means.astype(float)
+    dark = means.sum(axis=1) < TINT_DARK
+    light[dark] = texture_asset.display_luma(means[dark])[:, None]
     ratios = [np.clip(np.rint(image * texture_asset.ONE / value), 0, texture_asset.BYTE_MAX).astype(np.uint8)
-              for image, value in zip(rgb, light, strict=True)]
+              for image, value in zip(rgb, np.maximum(light, 1), strict=True)]
     # The shelf packer's size ordering keeps the page count fixed when equal-sized cards are grouped by colour.
     mean_lab = lab(np, np.asarray(means) / texture_asset.BYTE_MAX)
     order = sorted(range(len(rgb)), key=lambda i: tuple(mean_lab[i]))
@@ -125,7 +133,8 @@ def opening_shape(rectangles, captures, meshes, *, shape, tonemap_white):
             expected = lab(np, rgb[i] / texture_asset.BYTE_MAX)
             quantized = lab(np, restored / texture_asset.BYTE_MAX)
             errors.extend(np.linalg.norm(expected - quantized, axis=-1).ravel())
-        log(f"openings page {page}: mean dE76 {np.mean(errors) if errors else 0.:.3f} ({len(errors)} texels)")
+        log(f"openings page {page}: mean dE76 {np.mean(errors) if errors else 0.:.3f} "
+            f"({len(errors)} texels before tint grouping)")
     sizes = [len(card) for card, _, _ in meshes]
     uvs = [uv for _, uv, _ in meshes]
     vertex_uvs = np.concatenate([page_uvs(corners, rect) for corners, rect in zip(uvs, rects, strict=True)])
@@ -139,14 +148,14 @@ def opening_shape(rectangles, captures, meshes, *, shape, tonemap_white):
     return shape, both_sides(colours, colours)
 
 
-def capture_cards(cards, shape, job, scene, hidden, source_rows, eyes, focal):
+def capture_cards(cards, shape, job, scene, source_rows, eyes, focal):
     """One bounded picture per card, with a common pitch multiplier for the page budget."""
     from r3d.objects.instances import Instance
     from r3d.reference_render import lit_source, reference_variant
     from .capture import backing_source, capture_opaque
     from .ornaments import FRONT, BEHIND
 
-    source = lit_source(job, scene, hide_cards=True, hidden_cards=hidden, variant=reference_variant())
+    source = lit_source(job, scene, variant=reference_variant())
     backing = backing_source(source, cards[0].plane.unit)
     pitches = [max(np.median(np.linalg.norm(eyes - card.corners.mean(axis=0), axis=1)) / focal,
                    max(card.hi - card.lo) / PAGE_CONTENT_SIDE) for card in cards]

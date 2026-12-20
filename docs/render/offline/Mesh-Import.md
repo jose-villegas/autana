@@ -396,12 +396,19 @@ The importer finds enclosed gaps in vertical walls and checks for backing
 with inward rays. It grows rectangles over supported wall strips, merges
 overlaps and clips the covered faces. Flush grilles can go into the picture.
 Free-standing rows, rails and parts projecting more than 25 cm stay separate.
-Capture rays first see only the faces cut from the window. Rays that miss
-continue from 50 cm behind the wall to the first visible surface within
-6 m of the wall, skipping faces replaced by other cards. This supplies
-colour without cutting the backing. A ray
-that still misses takes the mean colour of the cut faces, or of the backing
-if no ray hit a cut face. The full source casts shadows and supplies bounce light.
+In front of the wall, capture rays see only the cut faces. From the wall
+to 6 m behind it they see the first visible source surface, even if another
+card represents it. Sampling the backing leaves its geometry and ownership
+unchanged. The full source casts shadows and supplies bounce light.
+Only misses take the mean of hits in the cut slab (through 50 cm behind
+the wall), or of deeper hits if the slab was empty. Black shadows count as hits.
+
+Each window's vertices carry its mean display colour. The texture stores
+ratios to that mean per channel. On triangles too dark for a vertex tint
+(`R3D_TEXTURE_TINT_DARK`), it stores ratios to the mean luminance instead.
+Ratios top out at 255/128, so small highlights in a dark window can clip.
+The page tint stays neutral. If the renderer runs out of memory for vertex
+tints, bright windows lose their mean hue.
 
 The comparison first measures the ordinary card and geometry fallback.
 Both sides use its floor share. Each surviving window must save triangles
