@@ -53,9 +53,6 @@ class BakesPushTests(ShellGateTestCase):
         self.git('update-index', '--add', '--cacheinfo', f'160000,{"1" * 40},third_party/library')
         self.base = self.commit({TOOL: STUB, SCENE: 'one\n', LOCK: 'one\n', 'note.txt': 'base\n'})
 
-    def git(self, *args):
-        return subprocess.check_output(['git', *args], cwd=self.root, text=True).strip()
-
     def commit(self, files):
         for path, text in files.items():
             target = self.root / path

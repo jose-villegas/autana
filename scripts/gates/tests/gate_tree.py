@@ -49,3 +49,6 @@ class ShellGateTestCase(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.shell = device.git_bash() if os.name == 'nt' else shutil.which('sh')
+
+    def git(self, *args):
+        return subprocess.check_output(['git', *args], cwd=self.root, text=True).strip()

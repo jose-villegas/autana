@@ -57,9 +57,6 @@ class LocalHookTests(ShellGateTestCase):
     def save_workflow(self):
         (self.root / '.github/workflows/comment-rules.yml').write_text(yaml.safe_dump(self.workflow))
 
-    def git(self, *args):
-        return subprocess.check_output(['git', *args], cwd=self.root, text=True).strip()
-
     def write(self, path, text):
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
