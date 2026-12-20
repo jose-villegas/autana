@@ -5,9 +5,9 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "asset/asset_bytes.h"
 #include "asset/asset_entry.h"
 #include "collections/bits.h"
+#include "collections/bytes.h"
 #include "core/memory.h"
 #include "math/scalar/mathi.h"
 #include "scene/scene_asset.h"
@@ -41,12 +41,12 @@ _Static_assert(sizeof(((scene_asset_t*)0)->names) == sizeof(void*), "mapped view
 
 static uint16_t
 count(asset_view_t entry, int part) {
-    return asset_read_u16(entry.data + SCENE_ASSET_AT_COUNTS + (part * sizeof(uint16_t)));
+    return bytes_read_u16(entry.data + SCENE_ASSET_AT_COUNTS + (part * sizeof(uint16_t)));
 }
 
 static uint32_t
 part_offset(asset_view_t entry, int part) {
-    return asset_read_u32(entry.data + SCENE_ASSET_AT_OFFSETS + (part * sizeof(uint32_t)));
+    return bytes_read_u32(entry.data + SCENE_ASSET_AT_OFFSETS + (part * sizeof(uint32_t)));
 }
 
 static const void*
@@ -406,7 +406,7 @@ indices_unique(const uint8_t* rows, size_t stride, int count, uint16_t limit) {
     memset(seen, 0, bytes);
     asset_status_t status = ASSET_OK;
     for (int i = 0; i < count; i++) {
-        const uint16_t index = asset_read_u16(rows + (i * stride));
+        const uint16_t index = bytes_read_u16(rows + (i * stride));
         if (bits8_get(seen, index)) {
             status = ASSET_ERR_FORMAT;
             break;
@@ -453,12 +453,8 @@ check_rows(const scene_asset_t* scene) {
 
 static asset_status_t
 check_header(asset_view_t entry) {
-    /* Older entries can have shorter headers, so check the version first. */
-    if (entry.size >= sizeof(uint16_t) && asset_read_u16(entry.data) != SCENE_ASSET_VERSION) {
-        return ASSET_ERR_VERSION;
-    }
-    const asset_status_t status =
-        asset_entry_validate(entry, SCENE_ASSET_VERSION, AT_VERSION, SCENE_ASSET_HEADER_SIZE, ENTRY_ALIGNMENT);
+    const asset_status_t status = asset_entry_validate_version_first(entry, SCENE_ASSET_VERSION, AT_VERSION,
+                                                                     SCENE_ASSET_HEADER_SIZE, ENTRY_ALIGNMENT);
     if (status != ASSET_OK) {
         return status;
     }
