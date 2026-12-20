@@ -453,8 +453,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
 
 
 def window_grilles_left(src, settings, units, dropped, bar_views, query):
-    """`units` with the opaque units that sit flush on what is behind them (cards.flush) marked `flush`: a window
-    card draws those with their window, so they stay source geometry here. Marking keeps every unit's ordinal."""
+    """Mark opaque units eligible for a window cut. Only the cut decides which units leave bar selection."""
     opaque = [unit for unit in units if not dropped[unit.triangles].any()]
     # Without a fit there are no probe faces to measure the shift in.
     if not opaque or settings.fit is None:
@@ -462,10 +461,6 @@ def window_grilles_left(src, settings, units, dropped, bar_views, query):
     views, side = bar_views()
     flush = flush_units(src, opaque, [*views.training, *views.held_out], views.face_lens, side, query())
     left = {id(unit) for unit, on in zip(opaque, flush) if on}
-    for unit in opaque:
-        if id(unit) in left:
-            log(f"cards: unit {src.object_names[src.tri_o[unit.triangles[0]]]} sits flush on its window; "
-                "left to the window card")
     return [replace(unit, flush=True) if id(unit) in left else unit for unit in units]
 
 
@@ -488,13 +483,12 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     def bar_views():
         return probe_views(settings, scene, source=src, query=query()), probe_face(settings)
 
-    units = window_grilles_left(src, settings, units, dropped, bar_views, query)
     reserved = None
     if windows:
         from r3d.cards.openings.ornaments import cut_wall
 
         separate = np.zeros(len(src.tri_v), bool)
-        for unit in units:
+        for unit in window_grilles_left(src, settings, units, dropped, bar_views, query):
             if unit.is_row and not unit.flush:
                 separate[unit.triangles] = True
             separate[list(unit.rail)] = True
@@ -504,6 +498,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         windows.rows = np.unique(np.concatenate([windows.source_rows[card.touched] for card in windows.cards]))
         reserved = np.zeros(len(src.tri_v), bool)
         reserved[windows.rows] = True
+        # A card match names the whole unit. Leave any uncut remainder for geometry and curves.
         units = [replace(unit, flush=True) if reserved[unit.triangles].any() else unit for unit in units]
 
     def ownership():

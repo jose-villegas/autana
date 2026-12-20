@@ -696,6 +696,57 @@ class RectangleTests(unittest.TestCase):
             for name in ("positions", "tris", "owners"):
                 np.testing.assert_array_equal(getattr(restored, name), getattr(normal, name))
 
+    def test_only_retained_windows_reserve_flush_units(self):
+        from r3d.cards import decide, emit, fidelity
+        from r3d.cards.openings.holes import wall_holes
+        from r3d.cards.openings.ornaments import rectangles
+        from r3d.cards.openings.walls import wall_planes
+        from r3d.cards.units import ThinUnit
+        from r3d.import_settings import load_geometry
+        from r3d.source import selection
+
+        source, job, scene = self.panel_fixture()
+        offset = len(source.object_names)
+        self.append_panel(source)
+        rows = [np.flatnonzero(source.tri_o == owner) for owner in (SCREEN, SCREEN + offset, EXTRA)]
+        # The two grilles and a third unit outside both cuts share one object's unit numbers.
+        source.tri_o[np.concatenate(rows)] = SCREEN
+        units = [ThinUnit(ids, np.zeros(3), np.eye(3), np.ones(3), 4) for ids in rows]
+        load_geometry(dict(openings=dict(metre=UNIT)), job.settings)
+        job.settings.cards = SimpleNamespace(never=[], always=[])
+        job.settings.fit = SimpleNamespace()
+        cards = [card for plane in wall_planes(source, UNIT)
+                 for card in rectangles(source, plane, wall_holes(source, plane))]
+        left, right = sorted(cards, key=lambda card: card.corners[:, 0].mean())
+        reuse = SimpleNamespace(sections={})
+        views = SimpleNamespace(training=[], held_out=[], face_lens=1.)
+
+        def make(src, group, *args, **kwargs):
+            match, _ = emit.fit_match(src, group, list(group.units))
+            return (dict(rule=dict(match=match), tris=group.triangles[:1]),
+                    dict(covered=1., covered_area=1., seen_area=1., opaque_area=1., spill=0., silhouette=1., epsilon=0.))
+
+        with (patch.object(decide, 'source_units', return_value=units),
+              patch.object(selection, 'probe_views', return_value=views),
+              patch.object(selection, 'probe_face', return_value=192),
+              patch.object(selection, 'flush_units', return_value=[True] * len(units)) as flush,
+              patch.object(emit, 'source_query'), patch.object(emit, 'material_views', return_value=(views, None)),
+              patch.object(emit, 'make_shape', side_effect=make),
+              patch.object(fidelity, 'score_groups', return_value=(1., {}))):
+            for cuts in ([], [left, right], [left], [right], []):
+                with self.subTest(windows=len(cuts), left=left in cuts):
+                    flush.reset_mock()
+                    windows = SimpleNamespace(cards=cuts, source_rows=np.arange(len(source.tri_v))) if cuts else None
+                    plan = selection.select_source(job, scene, source, None, carve=True, unique=(source, []),
+                                                   windows=windows, reuse=reuse)
+                    matches = [shape['rule']['match'] for _, shape, _ in plan.accepted]
+                    masks = decide.matched_triangles(source, matches, units=units)
+                    counts = sum(masks, np.zeros(len(source.tri_v), int))
+                    for ids, card in zip(rows, (left, right, None), strict=True):
+                        self.assertEqual(plan.ownership.windows.intersection(ids), set(ids) if card in cuts else set())
+                        np.testing.assert_array_equal(counts[ids], int(card not in cuts))
+                    self.assertEqual(flush.called, bool(cuts))
+
     def test_repeated_material_returns_only_the_restored_copy(self):
         from r3d.cards import decide, emit
 

@@ -1,5 +1,4 @@
-"""Bar units that sit flush on the surface behind them: flattened onto it, they move under the flat-front limit in
-most probe faces that see them. A window card draws such a grille with its window; bar cards leave it as it is."""
+"""Find bar units a window can capture by measuring their projected shift against the surface behind them."""
 
 import numpy as np
 
