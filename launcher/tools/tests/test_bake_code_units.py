@@ -748,15 +748,21 @@ class StageTests(unittest.TestCase):
             self.assertNotEqual(bake.digest(sorted(bake.units_digests(units))), before)
 
     def test_the_reference_key_leaves_out_code_it_does_not_reach(self):
-        kept = {(unit.path.name, unit.node.name) for unit in bake.stage_units("reference")[0]
-                if isinstance(unit.node, code_units.DEFS) and unit.owner is None}
+        def reached(stage):
+            return {(unit.path.name, unit.node.name) for unit in bake.stage_units(stage)[0]
+                    if isinstance(unit.node, code_units.DEFS) and unit.owner is None}
+
+        kept = reached("reference")
         self.assertIn(("reference_set.py", "prepare_references"), kept)
         self.assertIn(("reference_render.py", "render_sets"), kept)
         self.assertNotIn(("reference_render.py", "main"), kept)
         self.assertNotIn(("reference_set.py", "held_out_rows"), kept)
-        # Selection names card prototypes, but only mesh emission builds far levels and writes a bundle.
+        # References repeat the budget check that can restore windows after counting far levels.
         self.assertIn(("mesh_bundle.py", "prototype_rows"), kept)
-        self.assertNotIn(("mesh_import.py", "bake_far_level"), kept)
+        self.assertIn(("mesh_import.py", "bake_far_level"), kept)
+        self.assertIn(("mesh_import.py", "bake_far_level"), reached("mesh"))
+        self.assertNotIn(("mesh_import.py", "bake_far_level"), reached("reference_pose"))
+        self.assertNotIn(("mesh_import.py", "write_baked"), kept)
         self.assertNotIn(("mesh_bundle.py", "encode"), kept)
 
 

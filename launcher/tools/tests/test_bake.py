@@ -579,12 +579,17 @@ class StageTests(unittest.TestCase):
     def test_window_choice_changes_which_material_cards_hide_in_references(self):
         job, scene = fitted_job()
         job.settings.cards = types.SimpleNamespace()
+        job.settings.openings = None
         before = bake.stage_keys(job, scene, TOOL_KEYS)
         job.settings.openings = types.SimpleNamespace(metre=100)
         after = bake.stage_keys(job, scene, TOOL_KEYS)
+        changed = {**TOOL_KEYS, "mesh": "changed selection"}
+        reselected = bake.stage_keys(job, scene, changed)
         for stage in ("reference", "reference_pose"):
             self.assertNotEqual(before[stage], after[stage])
+            self.assertNotEqual(after[stage], reselected[stage])
         self.assertEqual(before["traced_pose"], after["traced_pose"])
+        self.assertEqual(after["traced_pose"], reselected["traced_pose"])
 
     def test_a_stage_counts_its_entries_and_what_they_import(self):
         self.assertTrue({"r3d/mesh_import.py", "r3d/light.py", "r3d/__init__.py"} <= self.names("mesh"))
@@ -768,12 +773,18 @@ class StageTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             scene = load_scene(write_fitted_tree(pathlib.Path(directory)))
-            inputs = reference_inputs(scene.renderers[0], scene)
+            job = scene.renderers[0]
             fields = {field.name for field in dataclasses.fields(ReferenceInputs)}
-            recipe = bake.reference_recipe(inputs, TOOL_KEYS)
-            self.assertEqual(set(recipe) - {"sources"}, fields)
-            brighter = dataclasses.replace(inputs, tonemap_white=inputs.tonemap_white * 2)
-            self.assertNotEqual(bake.digest(recipe), bake.digest(bake.reference_recipe(brighter, TOOL_KEYS)))
+            for cards, windows in ((False, False), (True, False), (False, True), (True, True)):
+                with self.subTest(cards=cards, windows=windows):
+                    job.settings.cards = types.SimpleNamespace() if cards else None
+                    job.settings.openings = types.SimpleNamespace(metre=100) if windows else None
+                    inputs = reference_inputs(job, scene)
+                    recipe = bake.reference_recipe(inputs, TOOL_KEYS)
+                    expected = fields if cards and windows else fields - {"window_selection"}
+                    self.assertEqual(set(recipe) - {"sources"}, expected)
+                    brighter = dataclasses.replace(inputs, tonemap_white=inputs.tonemap_white * 2)
+                    self.assertNotEqual(bake.digest(recipe), bake.digest(bake.reference_recipe(brighter, TOOL_KEYS)))
 
     def test_a_fit_brings_its_start_as_a_mesh_bake_no_pack_holds(self):
         found = bake.bakes([build_pack.DEFAULT_SEARCH])

@@ -61,7 +61,9 @@ class ObjectBudgetTests(unittest.TestCase):
             self.assertEqual(len(result[0]), np.count_nonzero(result[3]))
             stages.append('alpha')
             return result
-        def visible(v, scene, p, triangles, *args):
+        def visible(v, scene, p, triangles, *args, views=None, card=None):
+            self.assertIsNone(views)
+            self.assertIsNone(card)
             np.testing.assert_array_equal(triangles, t[masked_rows:], "visibility sees the alpha-masked triangles")
             keep = np.ones(len(triangles), dtype=bool)
             keep[::11] = False
