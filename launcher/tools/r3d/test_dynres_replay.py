@@ -34,8 +34,8 @@ def steps_lines(name, extra_us=0, pixel_us=9000, triangles=lambda frame: 2000 + 
     return "\n".join(lines) + "\n"
 
 
-MESHES = steps_lines("bistro") + steps_lines("sponza", triangles=lambda frame: 5000 - 40 * frame)
-WATER = steps_lines("water", extra_us=8000, pixel_us=15000, triangles=lambda frame: 900 + 10 * frame)
+MESHES = steps_lines("rising") + steps_lines("falling", triangles=lambda frame: 5000 - 40 * frame)
+PIXEL_HEAVY = steps_lines("pixel_heavy", extra_us=8000, pixel_us=15000, triangles=lambda frame: 900 + 10 * frame)
 
 
 @unittest.skipUnless(CC, "needs a C compiler")
@@ -47,7 +47,7 @@ class DynresReplayTests(unittest.TestCase):
             (root / "steps.log").write_text(capture, encoding="utf-8")
             out = io.StringIO()
             with patch.object(sys, "argv", ["dynres_replay.py", str(root / "steps.log"), "--cc", CC,
-                                            "--lead", "bistro", "--tables", str(root)]), \
+                                            "--lead", "rising", "--tables", str(root)]), \
                     contextlib.redirect_stdout(out):
                 replay.main()
             return out.getvalue(), *((root / name).read_text(encoding="utf-8")
@@ -60,15 +60,16 @@ class DynresReplayTests(unittest.TestCase):
         cells = [[cell.strip() for cell in row.strip("|").split("|")] for row in rows]
         return {name: (float(shared.rstrip("%")), float(alone.rstrip("%"))) for name, shared, alone in cells}
 
-    def test_a_water_capture_is_refitted_replayed_and_tabled(self):
-        text, steps, flight = self.report(MESHES + WATER)
-        self.assertIn("\nwater: fixed at 184x224", text)
-        self.assertNotIn("water: not captured at every step", text)
+    def test_a_pixel_heavy_capture_is_refitted_replayed_and_tabled(self):
+        text, steps, flight = self.report(MESHES + PIXEL_HEAVY)
+        self.assertIn("\npixel_heavy: fixed at 184x224", text)
+        self.assertNotIn("pixel_heavy: not captured at every step", text)
         for table in (steps, flight):
-            self.assertEqual([row.split("|")[1].strip() for row in table.splitlines()[2:5]], ["bistro", "sponza", "water"])
+            self.assertEqual([row.split("|")[1].strip() for row in table.splitlines()[2:5]],
+                             ["rising", "falling", "pixel_heavy"])
 
     def test_a_scenario_the_shared_model_misses_fits_alone(self):
-        shared, alone = self.misses(self.report(MESHES + WATER)[0])["water"]
+        shared, alone = self.misses(self.report(MESHES + PIXEL_HEAVY)[0])["pixel_heavy"]
         self.assertGreater(shared, 5)
         self.assertLess(alone, 0.5)
 
