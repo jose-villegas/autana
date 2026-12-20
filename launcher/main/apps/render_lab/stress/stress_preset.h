@@ -164,7 +164,8 @@ typedef struct {
     X(CURVE_DEPTH_FIT, "curve-depth-fit", CURVES)                                                                      \
     X(CURVE_OFFSCREEN, "curve-offscreen", CURVES)                                                                      \
     X(CURVE_DISTANT, "curve-distant", CURVES)                                                                          \
-    X(CURVE_DENSE, "curve-dense", CURVES)
+    X(CURVE_DENSE, "curve-dense", CURVES)                                                                              \
+    X(BATCH_COPIES, "batch-copies", STATIC)
 
 #define STRESS_PRESET_ID(id_, ...) STRESS_##id_,
 

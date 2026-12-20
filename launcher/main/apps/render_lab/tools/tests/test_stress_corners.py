@@ -266,6 +266,18 @@ class StressCorners(unittest.TestCase):
             self.assertGreater(c["clusters_kept"], 0, "part of the ring is always in view")
         self.assertGreater(len({c["clusters_kept"] for c in frames}), 1, "the camera turns: the kept set changes")
 
+    def test_batch_copies_translate_in_both_orientations(self):
+        for quarter in (0, 1):
+            with self.subTest(quarter=quarter):
+                hits = self.out / f"translations-{quarter}.csv"
+                run = subprocess.run([self.binary, "--scene", "stress-batch-copies", "--quarter", str(quarter),
+                                      "--no-hud", "--perf-poses", "--dt", "0", "--path-hits", hits,
+                                      "-o", hits.with_suffix(".bmp")], capture_output=True, text=True, timeout=120)
+                self.assertEqual(0, run.returncode, run.stderr[-2000:])
+                with hits.open(newline="") as stream:
+                    counts = {row["path"]: int(row["hits"]) for row in csv.DictReader(stream)}
+                self.assertGreater(counts["batch.translate"], 0)
+
     def assert_all_in_view(self, c):
         """Nothing culled: every cluster tested is kept, and no node is cut."""
         self.assertEqual(0, c["nodes_cut"])
