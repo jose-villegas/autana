@@ -141,6 +141,10 @@ class NightlyTests(unittest.TestCase):
                                  side_effect=AssertionError("test attempted a real process launch"))
             guard.start()
             self.addCleanup(guard.stop)
+        for owner in (chain, layout_measure):
+            fake = patch.object(owner, "autana_command", side_effect=lambda *words, override=None: ["autana", *words])
+            fake.start()
+            self.addCleanup(fake.stop)
         stop = patch.object(chain, "stop_process_tree")
         self.stop_tree = stop.start()
         self.addCleanup(stop.stop)

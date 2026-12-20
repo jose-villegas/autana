@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 
+import autana_guard  # noqa: F401  (before layout_measure: no test looks up the installed autana)
+
 PERF = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PERF))
 
