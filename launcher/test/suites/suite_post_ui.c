@@ -14,6 +14,7 @@
 #include "display/display.h"
 #include "draw/draw_font_roles.h"
 #include "selftest/post_layout.h"
+#include "ui/ui.h"
 
 /* The panel, and the panel turned on its side. The logical canvas the report
  * lays out in is one or the other, never anything between. */
@@ -727,6 +728,9 @@ test_no_placed_line_ends_outside_the_body_in_either_orientation(void) {
         const post_entries_t entries = listed_entries(&list, REPORT_CHECKS);
         const post_layout_t l = chosen_for(canvases[c][0], canvases[c][1], &entries);
         assert_every_placed_line_ends_inside_the_body(&l, &entries);
+        const post_layout_t inset = chosen_for(canvases[c][0], canvases[c][1] - UI_STATUS_BAR_HEIGHT, &entries);
+        TEST_ASSERT_EQUAL_INT(REPORT_CHECKS, walk_report(&inset, &entries).placed_checks);
+        assert_every_placed_line_ends_inside_the_body(&inset, &entries);
     }
 }
 

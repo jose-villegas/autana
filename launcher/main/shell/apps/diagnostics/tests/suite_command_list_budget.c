@@ -19,6 +19,7 @@
 static void
 fixture(void) {
     ui_init();
+    ui_show_status(true);
     ui_set_transform(ui_transform_quarter_turn(FIXTURE_QUARTER, GFX_WIDTH, GFX_HEIGHT));
 }
 

@@ -1,6 +1,6 @@
 # What the settings scene's renders hash to, one per line.
 # Re-pinned deliberately, after looking at the images:
 #     ./launcher/main/shell/apps/system_settings/tools/settings_render_host.sh --update-baseline
-settings 4d537882183e68e90701954df5c5bf13de961e274ba9bb891b1a096fcbedb728
-settings-landscape 1ac5de42f6259a9b5631388184b92936a778e0ddc81fd4cdb02b59e10a72990c
-settings-tap 68cbd5703873ce4af58c5c3bfcf4229896d75d8c4b537bc7f67ad180b21a116b
+settings 5482469ba3203154386e7beb3cab8a9a0545ae6376769eb40f687bd83339f9b6
+settings-landscape 8719c59e77b3f6467f3ed58597d01ea085804ed1c58e37408c9ee18e21dd1201
+settings-tap d6d91bfd65e9f01f35326044437a9745da076efb785897be4b3c56ee89fc7f85

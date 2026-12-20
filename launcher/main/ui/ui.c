@@ -67,9 +67,9 @@ static ui_shown_owner_t ui_shown_owner;
 static gfx_dirty_leaves_t ink_last;
 static bool ink_known;
 
-#if CONFIG_LAUNCHER_DEVELOPMENT
 static const char* TAG = "ui";
 
+#if CONFIG_LAUNCHER_DEVELOPMENT
 static int command_list_high_water;
 
 static void
@@ -270,9 +270,7 @@ command_clip(const mu_Command* cmd) {
  * frame would hold the largest drawer's locals under every other drawer,
  * and a UI paint's stack carries it. */
 static void
-draw_command(const mu_Command* cmd) {
-    const affine2x_t* t = ui_effective_transform_ref();
-
+draw_command_at(const mu_Command* cmd, const affine2x_t* t) {
     switch (cmd->type) {
         case MU_COMMAND_RECT: draw_rect_command(cmd, *t); break;
         case UI_COMMAND_IMAGE: draw_image_command(cmd, *t); break;
@@ -287,6 +285,111 @@ draw_command(const mu_Command* cmd) {
         }
         default: break;
     }
+}
+
+static void
+draw_command(const mu_Command* cmd) {
+    draw_command_at(cmd, ui_effective_transform_ref());
+}
+
+/* The passive strip has no window or input state. Its commands must outlive
+ * the next ui_begin() even when the app draws no UI or fills the command list. */
+#define STATUS_COMMAND_BYTES 1024
+
+static struct {
+    char* commands;
+    int bytes;
+    affine2x_t transform;
+    recti_t box;
+    ui_status_t reading;
+    uint32_t generation;
+    bool changed;
+} strip;
+
+static bool
+status_visible(void) {
+    return ui_top_inset() && strip.bytes;
+}
+
+static bool
+same_reading(const ui_status_t* s) {
+    const ui_status_t* prev = &strip.reading;
+    return prev->minute_of_day == s->minute_of_day && ui_status_battery_band(prev) == ui_status_battery_band(s)
+           && (!s->battery_present || (prev->percent == s->percent && prev->charging == s->charging));
+}
+
+void
+ui_prepare_status(const ui_status_t* status) {
+    if (!strip.commands || (strip.bytes && strip.generation == ui_layout_generation() && same_reading(status))) {
+        return;
+    }
+    const recti_t bar = {0, 0, ui_width(), UI_STATUS_BAR_HEIGHT};
+    /* Between frames the previous commands have retired. Leave the roots
+     * and pointer alone: a press still needs last frame's hit targets. */
+    assert(ui_ctx.clip_stack.idx == 0);
+    const mu_Font font = ui_ctx.style->font;
+    ui_ctx.command_list.idx = 0;
+    ui_ctx.clip_stack.items[ui_ctx.clip_stack.idx++] = ui_mu_from_recti(bar);
+    ui_theme(NULL);
+    ui_status_bar(bar, status);
+    mu_pop_clip_rect(&ui_ctx);
+    ui_ctx.style->font = font;
+    const int bytes = ui_ctx.command_list.idx;
+    ui_ctx.command_list.idx = 0;
+    assert(bytes <= STATUS_COMMAND_BYTES);
+    if (bytes > STATUS_COMMAND_BYTES) {
+        strip.bytes = 0;
+        return;
+    }
+    memcpy(strip.commands, ui_ctx.command_list.items, (size_t)bytes);
+    strip.bytes = bytes;
+    strip.reading = *status;
+    strip.generation = ui_layout_generation();
+    strip.transform = ui_effective_transform();
+    strip.box = ui_transform_rect(strip.transform, bar);
+    strip.changed = true;
+}
+
+void
+ui_replay_status(int row0, int row1) {
+    if (!status_visible()) {
+        return;
+    }
+    const recti_t saved = gfx_clip();
+    const recti_t area = recti_intersect(recti_intersect(saved, strip.box), (recti_t){0, row0, GFX_WIDTH, row1 - row0});
+    if (recti_is_empty(area)) {
+        return;
+    }
+    gfx_set_clip(area);
+    for (int i = 0; i < strip.bytes;) {
+        const mu_Command* cmd = (const mu_Command*)(strip.commands + i);
+        if (cmd->type == MU_COMMAND_CLIP) {
+            gfx_set_clip(recti_intersect(area, ui_transform_rect(strip.transform, ui_recti_from_mu(cmd->clip.rect))));
+        } else {
+            draw_command_at(cmd, &strip.transform);
+        }
+        i += cmd->base.size;
+    }
+    gfx_set_clip(saved);
+}
+
+void
+ui_paint_status(void) {
+    if (!status_visible()) {
+        return;
+    }
+    const recti_t r = strip.box;
+    if (gfx_frame_expanded() || gfx_mode_current()->layout == GFX_LAYOUT_BANDS) {
+        if (strip.changed) {
+            gfx_mark_dirty(r.x, r.y, r.w, r.h);
+        }
+    } else if (gfx_mode_has_framebuffer(gfx_mode_current())
+               && (strip.changed || gfx_region_dirty(r.x, r.y, r.w, r.h))) {
+        FRAME_COST_BEGIN(paint_from);
+        ui_replay_status(0, GFX_HEIGHT);
+        FRAME_COST_END(paint_from, "ui.paint");
+    }
+    strip.changed = false;
 }
 
 /* Nested heads skip their canvas. Stop at this root's tail before its
@@ -721,6 +824,10 @@ ui_end(uint32_t background_rgb) {
     bool repaint[MU_ROOTLIST_SIZE] = {false};
 
     clear_vanished_canvases(background_rgb);
+    if (status_visible() && background_rgb != UI_NO_BACKGROUND && (strip.changed || ui_invalidated)) {
+        const recti_t r = strip.box;
+        draw_rect(r.x, r.y, r.w, r.h, RGB565BE(background_rgb));
+    }
     bool drew;
     if (background_rgb != UI_NO_BACKGROUND && framebuffer_ui_changes(n, background_rgb, &end_changed)) {
         drew = repaint_changed_places(n, background_rgb, &end_changed);
@@ -837,6 +944,11 @@ ui_end_over_places(ui_backdrop_fn paint_backdrop, const recti_t* fresh, int coun
         ui_ink(n, every_leaf(), true, &over_ink);
     }
     const bool whole = changed && (ui_invalidated || !ink_known);
+    /* Restore the pixels behind the old glyphs before replaying any windows.
+     * A backdrop in transition may have to repaint the entire screen. */
+    if (!whole && status_visible() && strip.changed) {
+        paint_backdrop(strip.box);
+    }
     put_back_backdrop(n, paint_backdrop, changed, whole, area);
     for (int i = 0; i < n && i < MU_ROOTLIST_SIZE; i++) {
         repaint[i] = whole || canvas_in_area(ui_ctx.root_list.items[i], area);
@@ -925,8 +1037,13 @@ static int ui_band_shown_side;
 
 void
 ui_band_init(void) {
+    strip.bytes = 0;
     if (!ui_band_bin_initialized) {
         ui_band_bin_initialized = true;
+        strip.commands = memory_alloc(STATUS_COMMAND_BYTES, MEMORY_PSRAM);
+        if (!strip.commands) {
+            ESP_LOGW(TAG, "No memory for status bar");
+        }
         ui_band_bin = memory_alloc(UI_BAND_BIN_MAX * sizeof *ui_band_bin, MEMORY_PSRAM);
         for (int side = 0; side < UI_BAND_SIDES; side++) {
             ui_band_shown[side] = memory_alloc(UI_BAND_BIN_MAX * sizeof *ui_band_shown[side], MEMORY_PSRAM);

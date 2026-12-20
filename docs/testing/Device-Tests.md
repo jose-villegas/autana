@@ -148,6 +148,10 @@ settings, and each test gets its own log. The console suite sends
 `RUNSUITE suite_console` and parses the Unity output with
 `expect_unity_test_output()`. QEMU tests wait for boot.
 
+When QEMU's own process ends, the test or its teardown fails with `QemuDied`: the
+return code, the signal's name and the last lines of QEMU's log, its path included.
+That is the emulator's failure, not the firmware's.
+
 ### On a board
 
 Build the shell image with Unity suites **before** taking the lock, then flash

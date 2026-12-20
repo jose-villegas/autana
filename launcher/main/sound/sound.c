@@ -3,20 +3,20 @@
 
 #include <string.h>
 
-#include "asset/asset_bytes.h"
 #include "asset/asset_entry.h"
 #include "audio/audio_adpcm.h"
+#include "collections/bytes.h"
 
 static asset_status_t
 read_header(asset_view_t entry, sound_t* out, uint32_t* blocks, uint32_t* stride) {
     const uint8_t format = entry.data[SOUND_AT_FORMAT];
-    const uint32_t frames = asset_read_u32(entry.data + SOUND_AT_FRAMES);
-    const uint32_t start = asset_read_u32(entry.data + SOUND_AT_LOOP_START);
-    const uint32_t end = asset_read_u32(entry.data + SOUND_AT_LOOP_END);
-    const uint16_t block_frames = asset_read_u16(entry.data + SOUND_AT_BLOCK_FRAMES);
-    const uint32_t offset = asset_read_u32(entry.data + SOUND_AT_DATA);
+    const uint32_t frames = bytes_read_u32(entry.data + SOUND_AT_FRAMES);
+    const uint32_t start = bytes_read_u32(entry.data + SOUND_AT_LOOP_START);
+    const uint32_t end = bytes_read_u32(entry.data + SOUND_AT_LOOP_END);
+    const uint16_t block_frames = bytes_read_u16(entry.data + SOUND_AT_BLOCK_FRAMES);
+    const uint32_t offset = bytes_read_u32(entry.data + SOUND_AT_DATA);
     if (entry.data[SOUND_AT_CHANNELS] != SOUND_CHANNELS
-        || asset_read_u32(entry.data + SOUND_AT_SAMPLE_RATE) != SOUND_SAMPLE_RATE_HZ
+        || bytes_read_u32(entry.data + SOUND_AT_SAMPLE_RATE) != SOUND_SAMPLE_RATE_HZ
         || (format != SOUND_PCM16 && format != SOUND_IMA_ADPCM) || frames == 0
         || !asset_entry_zero(entry, SOUND_AT_RESERVED16, SOUND_AT_DATA)
         || (end == 0 ? start != 0 : start >= end || end > frames)

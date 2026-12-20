@@ -24,3 +24,8 @@ done || exit 1
 if [ -x "$GATES/check-host-tests-push.sh" ]; then
     printf '%s\n' "$updates" | "$GATES/check-host-tests-push.sh" || exit 1
 fi
+
+# An intended re-key is acknowledged to this check alone (check_bakes_push.py).
+if [ -x "$GATES/check-bakes-push.sh" ]; then
+    printf '%s\n' "$updates" | "$GATES/check-bakes-push.sh" || exit 1
+fi
