@@ -145,17 +145,51 @@ class ImpostorTests(unittest.TestCase):
         view = SwitchView(query, SWEEP_RENDER_SIZE, 1.0, SWEEP_TOLERANCE_PX, 0.0)
         return measured_switch(src, carved, impostor, scene, {0: levels}, view)
 
+    def test_enclosed_slab_never_switches(self):
+        shell = (BOX - .5) * 2 * SIDE + SLAB.mean(axis=0)
+        switch, rows = self.sweep({'slab': (SLAB, BOX_FACES), 'shell': (shell, BOX_FACES)})
+        self.assertIsNone(switch)
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertEqual((row.source_pixels, row.summed_source_pixels), (0, 0))
+            self.assertFalse(row.switches())
+
+    def test_visible_slab_switches_with_summed_source_pixels(self):
+        switch, rows = self.sweep({'slab': (SLAB, BOX_FACES)})
+        self.assertIsNotNone(switch)
+        total = 0
+        for row in reversed(rows):
+            total += row.source_pixels
+            self.assertEqual(row.summed_source_pixels, total)
+        self.assertGreater(total, 0)
+
+    def test_larger_empty_step_uses_smaller_visible_step(self):
+        from r3d.cards.impostor import BACKGROUND_ID, switch_counts, sweep_pixels
+
+        def exact(owner):
+            picture = np.array([owner])
+            counts, _ = switch_counts(picture, picture, 0)
+            return (counts, counts), None
+
+        steps = sweep_pixels(SWEEP_RENDER_SIZE[1])
+        with patch('r3d.cards.impostor.sweep_view') as view:
+            view.side_effect = [exact(BACKGROUND_ID)] * (len(steps) - 1) + [exact(0)]
+            switch, rows = self.sweep({'slab': (SLAB, BOX_FACES)})
+        self.assertEqual(switch, max(steps))
+        self.assertEqual((rows[0].source_pixels, rows[0].summed_source_pixels), (0, 1))
+        self.assertTrue(rows[0].measured())
+
     def test_summed_switch_can_recover_from_a_smallest_step_loss(self):
         from r3d.cards.impostor import sweep_pixels
 
         # Its cards stay within a pixel at every height, so only the counts decide.
         slab = {'slab': (SLAB, BOX_FACES)}
-        # (intersection, union, wrong order) at each height for the impostor and the level.
-        tiny = ((0, 1, 0), (1, 1, 0))
-        tie = ((1, 1, 0), (1, 1, 0))
-        for largest, expected in ((((4, 4, 0), (2, 4, 0)), sweep_pixels(SWEEP_RENDER_SIZE[1])[0]),
-                                  (((2, 4, 0), (4, 4, 0)), None),
-                                  (((4, 4, 1), (2, 4, 0)), None)):
+        # (intersection, union, wrong order, source) for the impostor and the level.
+        tiny = ((0, 1, 0, 1), (1, 1, 0, 1))
+        tie = ((1, 1, 0, 1), (1, 1, 0, 1))
+        for largest, expected in ((((4, 4, 0, 4), (2, 4, 0, 4)), sweep_pixels(SWEEP_RENDER_SIZE[1])[0]),
+                                  (((2, 4, 0, 4), (4, 4, 0, 4)), None),
+                                  (((4, 4, 1, 4), (2, 4, 0, 4)), None)):
             with self.subTest(largest=largest), patch('r3d.cards.impostor.sweep_view') as view:
                 counts = [largest, *([tie] * (len(sweep_pixels(SWEEP_RENDER_SIZE[1])) - 2)), tiny]
                 view.side_effect = [(pair, None) for pair in counts]
@@ -321,7 +355,8 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(tuple(rows[0]), ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'level_iou',
                                           'wrong_order', 'level_wrong_order', 'pass', 'summed_iou', 'summed_level_iou',
                                           'summed_wrong_order', 'summed_level_wrong_order', 'summed_pass',
-                                          'deviation_px', 'switches', 'distance_min', 'distance_max'))
+                                          'deviation_px', 'source_pixels', 'summed_source_pixels', 'switches',
+                                          'distance_min', 'distance_max'))
         self.assertIn('Summed impostor IoU', (out / 'switch.md').read_text())
 
         self.assertEqual(PANELS, ('Source', 'Drawn level', 'Impostor', 'Impostor wrong order'))
@@ -477,7 +512,8 @@ class ImpostorTests(unittest.TestCase):
 
         def every_height(*args, **kwargs):
             _, rows = measured(*args, **kwargs)
-            rows = [impostor_module.SwitchRow(row.pixels, 1., 0., 0, 0, 1., 0., 0, 0, 0.) for row in rows]
+            rows = [impostor_module.SwitchRow(row.pixels, 1., 0., 0, 0, 1., 0., 0, 0, 0., 1, len(rows) - index)
+                    for index, row in enumerate(rows)]
             return rows[0].pixels, rows
 
         # A source name longer than a pack name, as the dropped levels are counted under their stored mesh id.
@@ -543,12 +579,58 @@ class ImpostorTests(unittest.TestCase):
 class SwitchRowTests(unittest.TestCase):
     """The switch rules over measured rows: no renderer needed."""
 
+    def test_empty_union_is_not_evidence(self):
+        from r3d.cards.impostor import SwitchRow
+
+        empty = SwitchRow(4, 1., 1., 0, 0, 1., 1., 0, 0, 0.)
+        self.assertTrue(empty.passes() and empty.summed_passes())
+        self.assertFalse(empty.switches())
+        self.assertFalse(empty.measured())
+
+    def test_always_card_needs_evidence_and_bounds_empty_steps(self):
+        from dataclasses import replace
+        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, SwitchRow, always_card
+
+        empty = SwitchRow(4, 1., 1., 0, 0, 1., 1., 0, 0, 0.)
+        self.assertFalse(always_card([empty]))
+        visible = replace(empty, pixels=8, source_pixels=1, summed_source_pixels=1)
+        self.assertTrue(always_card([visible, empty]))
+        self.assertFalse(always_card([visible, replace(empty, deviation_px=2 * IMPOSTOR_MAX_DEVIATION_PX)]))
+
+    def test_visible_replacement_without_source_loses_overlap_and_order(self):
+        from r3d.cards.impostor import BACKGROUND_ID, switch_counts, switch_metrics
+
+        source = np.array([BACKGROUND_ID, 1])
+        card, wrong = switch_counts(source, np.zeros_like(source), 0)
+        level, _ = switch_counts(source, source, 0)
+        self.assertEqual(switch_metrics(np.array([card, level])), (0., 1., 1, 0))
+        self.assertEqual(wrong.tolist(), [False, True])
+        self.assertEqual(card, (0, 2, 1, 0))
+
+    def test_legacy_sweep_reports_no_evidence(self):
+        from dataclasses import asdict
+        from r3d.cards.impostor import SwitchRow
+        from r3d.cards.impostor_sweep import report_tables
+
+        entry = asdict(SwitchRow(4, 1., 1., 0, 0, 1., 1., 0, 0, 0.))
+        for field in ('source_pixels', 'summed_source_pixels'):
+            entry.pop(field, None)
+        shape = dict(shape='copy', depth=0., switch_px=None, sweep=[entry])
+        with tempfile.TemporaryDirectory() as root:
+            out = pathlib.Path(root)
+            report_tables(out, [shape], {'copy': {entry['pixels']: SimpleNamespace(distances=[SIDE])}})
+            table = (out / 'switch.md').read_text(encoding='utf-8').splitlines()
+            self.assertIn('no evidence', next(line for line in table if line.startswith(f"| {entry['pixels']} |")))
+            with (out / 'switch.csv').open(newline='') as stream:
+                row = next(csv.DictReader(stream))
+            self.assertEqual((row['source_pixels'], row['summed_source_pixels']), ('0', '0'))
+
     def test_cards_only_needs_every_row_to_pass_within_a_pixel(self):
         from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, SwitchRow, always_card
 
-        passing = SwitchRow(8, 1., 0., 0, 0, 1., 0., 0, 0, IMPOSTOR_MAX_DEVIATION_PX)
-        failing = SwitchRow(4, 0., 1., 1, 0, 0., 1., 1, 0, 0.)
-        parallax = SwitchRow(16, 1., 0., 0, 0, 1., 0., 0, 0, 2 * IMPOSTOR_MAX_DEVIATION_PX)
+        passing = SwitchRow(8, 1., 0., 0, 0, 1., 0., 0, 0, IMPOSTOR_MAX_DEVIATION_PX, 1, 1)
+        failing = SwitchRow(4, 0., 1., 1, 0, 0., 1., 1, 0, 0., 1, 1)
+        parallax = SwitchRow(16, 1., 0., 0, 0, 1., 0., 0, 0, 2 * IMPOSTOR_MAX_DEVIATION_PX, 1, 1)
         self.assertTrue(always_card([passing]))
         self.assertFalse(always_card([passing, failing]))
         self.assertTrue(parallax.summed_passes())
@@ -558,7 +640,7 @@ class SwitchRowTests(unittest.TestCase):
     def switch_row(self, deviation_px, *, summed_iou=1., summed_level_iou=0.):
         from r3d.cards.impostor import SwitchRow
 
-        return SwitchRow(8, 1., 0., 0, 0, summed_iou, summed_level_iou, 0, 0, deviation_px)
+        return SwitchRow(8, 1., 0., 0, 0, summed_iou, summed_level_iou, 0, 0, deviation_px, 1, 1)
 
     def test_a_deviation_of_exactly_a_pixel_switches_and_just_over_does_not(self):
         from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
