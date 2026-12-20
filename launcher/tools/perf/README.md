@@ -66,6 +66,11 @@ for example with `--source @PROJECT@/path/to/suite.c`.
 A suite that prints only `PERF TARGET` lines, pegged or not, such as
 `run_stress_perf_suite`, takes
 `'python3 launcher/tools/perf/perf_target_table.py @CAPTURE@ @TABLE@'`.
+`run_boot_anim_perf_suite` takes
+`'python3 launcher/tools/boot_anim/report_boot_anim_perf.py @CAPTURE@ @TABLE@'`:
+a row per checkpoint and layout, `<checkpoint>/<layout>/Total`, in microseconds.
+`--phase NAME`, repeatable, lists those phases instead; one that reads 0 us in a
+layout counts as not measured.
 
 ```sh
 launcher/tools/perf/perf_compare.sh A B -o comparison --rng-seed 42 \
