@@ -37,6 +37,7 @@ from console_protocol import (ERR_SUFFIX, FRAMED_ENDINGS, TUNE_LIST, TUNE_OK, TU
 from device_capture import (BOOTS_FROM_RESET, BOOTS_ON_RUNNING, BUILD_ID_BYTES_RE as BUILD_ID,
                             CAPTURE_COMPLETE, ERROR_LINE_RE, TEST_NAME, capture_ended_line, crash_signs,
                             suite_failure_signs, test_matches)
+from suite_filter import SUITES_HEADER, filter_limits
 
 from process_tree import run_process_tree, install_console_interrupt_handler
 SUITE_RESULT = re.compile(rb":\d+:.*:(PASS|FAIL)(?:\r?$|:)", re.MULTILINE)
@@ -1482,9 +1483,9 @@ def write_image(built, store, board, held_lock):
 
 def test_patterns(values):
     """The patterns of repeated `--test` values, each a comma list. A pattern
-    has a test name's shape (device_capture.TEST_NAME); the device matches it
-    per segment (test_matches) and refuses one past its limits
-    (SUITE_FILTER_MAX and SUITE_FILTER_LEN in launcher/test/suites.h)."""
+    has a test name's shape (device_capture.TEST_NAME), which is ASCII, so its
+    length is its bytes on the wire; the device matches it per segment
+    (test_matches) and refuses one past its limits (require_filter_fits)."""
     patterns = []
     for value in values or []:
         for pattern in value.split(","):
@@ -1495,6 +1496,29 @@ def test_patterns(values):
             if pattern not in patterns:
                 patterns.append(pattern)
     return patterns
+
+
+def require_filter_fits(patterns, project, flash):
+    """Refuse patterns the firmware of `project` would refuse, before a lock
+    or a build is spent on them. A project that names no limits predates
+    --test, so flashing it cannot filter; without a flash the image on the
+    board may be another project's, and the board answers for itself."""
+    if not patterns:
+        return
+    header = (Path(project) / SUITES_HEADER).as_posix()
+    try:
+        width, count = filter_limits(project)
+    except (OSError, ValueError) as error:
+        if flash:
+            raise TestFilterError(f"--test: no pattern limits in {header} ({error}); "
+                                  "this project's image cannot filter") from error
+        return
+    problems = [f"{pattern!r} is {len(pattern)} characters, the limit is {width}"
+                for pattern in patterns if len(pattern) > width]
+    if len(patterns) > count:
+        problems.append(f"{len(patterns)} patterns, the limit is {count}")
+    if problems:
+        raise TestFilterError(f"--test: {'; '.join(problems)} ({header})")
 
 
 def suite_request(suite, patterns):
@@ -2338,6 +2362,7 @@ def batch(args, store, board):
     there is nothing across runs for either to tell apart."""
     extra_flags = (["--perf-scope"] if args.perf_scope else []) + layout_flags(args)
     patterns = test_patterns(getattr(args, "test_filter", None))
+    require_filter_fits(patterns, args.worktree, args.flash)
     if args.out and (len(args.suite) != 1 or args.runs != 1):
         raise RuntimeError("--out only makes sense with exactly one --suite and --runs 1 - "
                            "several captures cannot all land on one path")
