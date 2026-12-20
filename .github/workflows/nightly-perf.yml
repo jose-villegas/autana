@@ -25,11 +25,12 @@ permissions:
 
 env:
   NIGHTLY_SUITES: |
+    suite_job|test_empty_fork_join_cost|-
     run_sand_perf_suite|-|python3 launcher/main/apps/sand/tools/report_performance.py @CAPTURE@ @TABLE@ --source @PROJECT@/launcher/main/apps/sand/tests/suite_sand_perf.c
     run_sponza_perf_suite|-|-
     run_render_lab_frame_profile_suite|-|-
     run_capybara_perf_suite|-|python3 launcher/main/apps/render_lab/tools/report_performance.py @CAPTURE@ @TABLE@ --table
-    run_water_perf_suite|-|-
+    run_water_perf_suite|-|python3 launcher/main/apps/render_lab/tools/water_tables.py --perf-table @CAPTURE@ @TABLE@
     run_stress_perf_suite|-|-
   NIGHT_START: ${{ vars.NIGHT_START }}
   NIGHT_ZONE: ${{ vars.NIGHT_ZONE }}

@@ -437,6 +437,12 @@ python launcher/tools/perf/nightly/scoped_chain.py timeline \
 `--suite NAME TESTS TABLE` is perf_compare's triplet: suite name,
 comma-separated test patterns or `-` for all, and table command or `-` for raw
 timing lines. The workflow's `NIGHTLY_SUITES` supplies these triplets.
+Where the scoped image links `suite_job`, the night runs `test_empty_fork_join_cost`
+first so the core 1 worker gets its stack before Sand allocates its grid.
+Each suite must yield timings or the capture fails for that revision. Water's
+table reports mean frame, update and draw times for each phase of the base tour.
+The Capybara table also fails the capture if the worker missed any two-core
+skinning or animation samples.
 
 `plan.json` records the marker, start, board lanes, estimates and selection.
 Joining boards use the same selection. The workflow also runs docs retrieval
