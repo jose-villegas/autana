@@ -96,11 +96,14 @@ scrolling.
 
 ## Windows
 
-`ui_screen()` is a window the size of the canvas, `ui_window(r)` one at
-`r`, and `ui_scroll_window(r)` one that scrolls; `ui_scroll_window_aligned()`
-is the same window with its short content placed. A window closes at the next
-window call or at `ui_end()`, so a title bar at a fixed rect followed by a
-window below it is the usual screen.
+`ui_screen()` fills `ui_content_rect()`, leaving room for the [status bar](status_bar.md)
+when visible. `ui_window(r)` and `ui_scroll_window(r)` use the supplied canvas
+rectangle. For scrolling content that fits below the bar, use
+`ui_scroll_window(ui_content_rect())`. `ui_scroll_window_aligned()` also
+positions short content.
+
+A window closes at the next window call or at `ui_end()`. A typical screen
+draws a fixed title bar, then opens a scrolling window below it.
 
 The dropdown's open list is its own scrolling window: a list taller than
 its room scrolls the same way, and opens with the current item centred.

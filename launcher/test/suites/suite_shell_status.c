@@ -233,6 +233,7 @@ run_shell_status_suite(void) {
     RUN_TEST(test_status_matches_widget_in_every_orientation_and_layout);
 }
 
-SUITE_REGISTER(run_shell_status_suite);
 SUITE_READS(run_shell_status_suite, ASSET_ENGINE_PACK);
 #endif
+
+SUITE_HOST_ONLY(run_shell_status_suite, "compares status pixels using the host panel simulator");
