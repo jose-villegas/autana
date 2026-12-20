@@ -701,8 +701,56 @@ class NightlyTests(unittest.TestCase):
     def test_night_whose_lanes_ran_reports_boards_ran_even_with_failed_tests(self):
         self.assertEqual(self.boards_ran(failed=True), (1, "boards_ran=true\n"))
 
+    def test_night_whose_lanes_passed_reports_boards_ran(self):
+        self.assertEqual(self.boards_ran(), (0, "boards_ran=true\n"))
+
     def test_night_with_an_unplugged_lane_reports_boards_did_not_run(self):
         self.assertEqual(self.boards_ran(unplugged=True), (0, "boards_ran=false\n"))
+
+    def unlaned_night(self, args, launch=None):
+        """run_night's exit status and the output it hands the workflow, for a night whose plan has no lane."""
+        output = self.root / "github-output"
+        output.unlink(missing_ok=True)
+        launch = launch or Mock(side_effect=AssertionError("no board was free"))
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(output)), patch("builtins.print"):
+            status = chain.run_night(args, clock=self.clock, launch=launch)
+        return status, output.read_text()
+
+    def test_a_night_whose_every_listed_board_stayed_busy_reports_a_skip(self):
+        busy = {"held": self.row("2124", state="held"), "gated": self.row("2124", gated="person at the desk"),
+                "queued": self.row("2124", waiting=[dict(owner="day@job:1")])}
+        for why, board in busy.items():
+            with self.subTest(why=why), self.fleet(([board], [])):
+                self.clock = Clock(22, 30)
+                self.assertEqual(self.unlaned_night(self.empty_night(3)), (0, "boards_ran=skipped\n"))
+
+    def test_a_night_held_past_its_cutoff_reports_a_skip(self):
+        for after in (timedelta(0), timedelta(hours=2)):
+            with self.subTest(after=after):
+                args, planned, _ = self.late_plan(after)
+                self.assertEqual((planned["lanes"], planned["listed"]), ({}, ["2124"]))
+                night = SimpleNamespace(plan=args.out, repo=self.repo, data=self.args.data, out=self.args.out,
+                                        suite=self.args.suite)
+                self.assertEqual(self.unlaned_night(night), (0, "boards_ran=skipped\n"))
+                # Board health counts lane manifests as successes: a skipped night leaves none.
+                self.assertEqual(list(self.args.data.glob("scoped/*/*/night.json")), [])
+
+    def test_a_night_with_no_board_listed_or_a_lane_that_failed_to_start_is_no_skip(self):
+        refused = Mock(side_effect=OSError("launch refused"))
+        for why, listing, launch in (("missing", ([], []), None), ("unreachable", ([], ["legion"]), None),
+                                     ("not started", ([self.row("2124")], []), refused)):
+            with self.subTest(why=why), self.fleet(listing):
+                self.clock = Clock(22, 30)
+                self.assertEqual(self.unlaned_night(self.empty_night(3), launch), (1, "boards_ran=false\n"))
+
+    def test_a_cancelled_night_reports_nothing(self):
+        output = self.root / "github-output"
+        args = self.empty_night(3)
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(output)), patch("builtins.print"), \
+                patch.object(chain, "board_listing", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            chain.run_night(args, clock=self.clock, launch=Mock())
+        self.assertFalse(output.exists())
 
     def test_supervisor_failed_lane_does_not_stop_joiner(self):
         status, commands, _, manifests = self.supervise(failed=True)

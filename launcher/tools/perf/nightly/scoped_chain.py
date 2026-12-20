@@ -80,6 +80,8 @@ LANE_HANG_FACTOR = 2
 REMOTE_LANE_ENV = "REMOTE_LANE_COMMAND"
 # How long a stopped remote lane gets to restore its board and bring its folder back.
 REMOTE_STOP_SECONDS = 20 * 60
+# The night's boards_ran output when it saw boards and started no lane; nightly-perf.yml's alarm job reads it.
+NIGHT_SKIPPED = "skipped"
 
 
 @dataclass
@@ -777,8 +779,9 @@ def run_night(args, clock=None, launch=None):
         down |= not all(night_ran(dict(manifest, stop_reason="deadline", ended=manifest.get("ended") or deadline.isoformat())
                                   if board in late and manifest else manifest)
                         for board, manifest in manifests.items())
-    # For the board outage alarm: a night whose lanes all ran is no outage, whatever their tests reported.
-    output({"boards_ran": not down})
+    # For the board alarms: a night whose lanes all ran is no outage, whatever their tests reported; one that
+    # saw boards and started no lane is evidence of neither an outage nor a recovery.
+    output({"boards_ran": not down if planned["lanes"] or down else NIGHT_SKIPPED})
     return int(failed)
 
 

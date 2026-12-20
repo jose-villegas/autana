@@ -497,11 +497,54 @@ class BoardAlarmTests(unittest.TestCase):
         workflow = Path(__file__).resolve().parents[3] / '.github/workflows/nightly-perf.yml'
         jobs = yaml.safe_load(workflow.read_text())['jobs']
         self.assertEqual(jobs['nightly']['outputs']['boards_ran'], '${{ steps.lanes.outputs.boards_ran }}')
-        conditions = {step['name']: step['if'] for step in jobs['alarm']['steps'] if 'if' in step}
-        self.assertEqual(conditions['Raise the board-ci-down alarm'], "needs.nightly.result == 'cancelled' || "
-                         "(needs.nightly.result != 'skipped' && needs.nightly.outputs.boards_ran != 'true')")
-        self.assertEqual(conditions[alarm.CLEAR_STEP], "(needs.nightly.result == 'success' || "
-                         "needs.nightly.result == 'failure') && needs.nightly.outputs.boards_ran == 'true'")
+        self.assertEqual(jobs['alarm']['if'], 'always()')
+        steps = [step for step in jobs['alarm']['steps'] if 'board_alarm.py' in step.get('run', '')]
+
+        def acts(result, ran, ref='refs/heads/main'):
+            """The alarm commands the workflow runs for a nightly job's result and its boards_ran output."""
+            values = {'needs.nightly.outputs.boards_ran': ran, 'needs.nightly.result': result, 'github.ref': ref,
+                      '&&': ' and ', '||': ' or '}
+            fired = []
+            for step in steps:
+                condition = step['if']
+                for name, value in values.items():
+                    condition = condition.replace(name, value if name in ('&&', '||') else repr(value))
+                if eval(condition, {'__builtins__': {}}):
+                    words = step['run'].split()
+                    fired.append(f"{words[2]} {words[words.index('--kind') + 1]}")
+            return fired
+
+        for result, ran, expected in (
+                ('success', 'true', ['clear down', 'clear red']),
+                ('failure', 'true', ['clear down', 'raise red']),
+                # Every board busy, or the plan held past the last start: both alarms stay as they are.
+                ('success', 'skipped', []),
+                # A skipped night whose publishing failed says nothing about the boards either.
+                ('failure', 'skipped', []),
+                ('success', 'false', ['raise down']),
+                ('failure', 'false', ['raise down']),
+                # The job ended before the night reported.
+                ('failure', '', ['raise down']),
+                ('cancelled', '', ['raise down']),
+                ('cancelled', 'true', ['raise down']),
+                ('cancelled', 'skipped', ['raise down']),
+                # The job never started: an earlier job failed.
+                ('skipped', '', [])):
+            with self.subTest(result=result, ran=ran):
+                self.assertEqual(acts(result, ran), expected)
+        self.assertEqual(acts('failure', 'true', 'refs/heads/feature/x'), ['clear down'])
+        self.assertEqual(acts('success', 'true', 'refs/heads/feature/x'), ['clear down'])
+
+    def test_a_skipped_night_is_no_board_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # It leaves its night record and timeline, and no lane manifest.
+            for name in ('nights/2026-10-23.json', 'timeline/2026-10-23-1900.json'):
+                path = Path(directory) / 'scoped' / name
+                path.parent.mkdir(parents=True)
+                path.write_text('{}')
+            nights = list(alarm.night_ends(directory))
+            self.assertEqual(nights, [])
+            self.assertIsNone(alarm.last_board_success(Repository(), NOW, nights))
 
     def test_board_ci_alarm_follows_whether_the_board_ran_not_the_job_result(self):
         workflow = Path(__file__).resolve().parents[3] / '.github/workflows/board-ci.yml'
