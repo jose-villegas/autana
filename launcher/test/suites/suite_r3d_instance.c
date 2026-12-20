@@ -22,6 +22,7 @@
 #include "math/linear/transformf.h"
 #include "r3d_quad_mesh.h"
 #include "render/lod/r3d_lod.h"
+#include "render/path/r3d_path.h"
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_pipeline.h"
 #include "render/raster.h"
@@ -662,6 +663,46 @@ draw_batch_and_each(batch_rig_t* rig, const r3d_batch_t* batch, int copies, bool
 }
 
 static void
+test_unturned_copies_translate_the_lens_across_chunks(void) {
+    enum { NEXT = R3D_BATCH_CHUNK_COPIES, SCALE = 8 };
+
+    static const r3d_copy_chunk_t chunks[] = {{{1, 2, 3}, CHUNK_REACH}, {{-2, 1, -3}, CHUNK_REACH}};
+    batch_rig_t* rig = batch_rig();
+    rig->q.mesh.position_scale = SCALE;
+    rig->turns[NEXT - 2] = (r3d_copy_turn_t){{0, 0, 0}, 0};
+    rig->turns[NEXT - 1] = turn_about_z(0);
+    rig->turns[NEXT] = turn_about_z(0);
+    rig->places[NEXT - 1] = place_at(-1.5F, 0);
+    rig->places[NEXT] = (r3d_copy_place_t){{127, -331, 715}, 0};
+    const r3d_batch_t batch = batch_of(&rig->q, chunks, rig->places, rig->turns, NEXT + 1);
+    const mat4f_t parent = placed(2, 3, 0.5F);
+    const fixture_camera_t camera = {{1, -2, -10}, {0.3F, 0.4F, 1}, 1, 1};
+    const render_view_t view = render_view_fixture_at(&camera, (viewport_t){SIZE, SIZE, 1});
+#if R3D_PATHS
+    const uint64_t before = r3d_path_hits("batch.translate");
+#endif
+    for (int p = 0; p < 2; p++) {
+        for (int i = NEXT - 2; i <= NEXT; i++) {
+            const r3d_batch_draw_t copy = {{&rig->q.mesh, p ? &parent : NULL, NULL, NULL, false}, &batch, i};
+            mat4f_t model = r3d_batch_copy_model(&batch, i);
+            if (p) {
+                model = mat4f_mul_affine(parent, model);
+            }
+            r3d_lens_t want;
+            r3d_lens_init(&want, &view, SCALE);
+            r3d_lens_t got = want;
+            r3d_lens_place(&want, &model, SCALE);
+            r3d_batch_copy_place(&copy, &got);
+            TEST_ASSERT_EQUAL_MEMORY(&want.m, &got.m, sizeof want.m);
+        }
+    }
+    free(rig);
+#if R3D_PATHS
+    TEST_ASSERT_EQUAL_INT(2, (int)(r3d_path_hits("batch.translate") - before));
+#endif
+}
+
+static void
 test_a_batch_draws_each_copy_as_the_instance_its_rows_place(void) {
     batch_rig_t* rig = batch_rig();
     two_colour_sets(&rig->q, rig->colours);
@@ -1244,6 +1285,7 @@ suite_r3d_instance(void) {
     RUN_TEST(test_a_world_box_through_a_model_holds_a_curve_box_outside_the_root_box);
     RUN_TEST(test_a_bounding_sphere_holds_a_curve_box_outside_the_root_box);
     RUN_TEST(test_a_batch_draws_each_copy_as_the_instance_its_rows_place);
+    RUN_TEST(test_unturned_copies_translate_the_lens_across_chunks);
     RUN_TEST(test_copy_impostor_switch_holds_both_ways_and_draws_the_copy_colour);
     RUN_TEST(test_disabling_far_draws_the_batch_mesh_without_picking_a_rung);
     RUN_TEST(test_each_copy_holds_its_own_rung_bit);
