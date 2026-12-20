@@ -143,10 +143,11 @@ def capture_cards(cards, shape, job, scene, hidden, source_rows, eyes, focal):
     """One bounded picture per card, with a common pitch multiplier for the page budget."""
     from r3d.objects.instances import Instance
     from r3d.reference_render import lit_source, reference_variant
-    from .capture import capture_opaque
+    from .capture import backing_source, capture_opaque
     from .ornaments import FRONT, BEHIND
 
     source = lit_source(job, scene, hide_cards=True, hidden_cards=hidden, variant=reference_variant())
+    backing = backing_source(source, cards[0].plane.unit)
     pitches = [max(np.median(np.linalg.norm(eyes - card.corners.mean(axis=0), axis=1)) / focal,
                    max(card.hi - card.lo) / PAGE_CONTENT_SIDE) for card in cards]
     scale, _ = budget_scale(cards, pitches, getattr(job.settings.openings, "texture_bytes", None))
@@ -156,7 +157,7 @@ def capture_cards(cards, shape, job, scene, hidden, source_rows, eyes, focal):
         limits = (-FRONT * plane.unit, BEHIND * plane.unit)
         resolution = tuple(np.minimum(picture_size(card.outline, pitch * scale), PAGE_CONTENT_SIDE))
         pictures.append(capture_opaque(plane, (card.outline,), limits, pitch * scale, source, job, scene,
-                                       triangles=source_rows[card.touched], resolution=resolution))
+                                       triangles=source_rows[card.touched], resolution=resolution, backing=backing))
     _, rgb = opening_shape(cards, pictures, [card.mesh for card in cards], shape=shape,
                            tonemap_white=scene.tonemap_white)
     shape["name"] += f".{job.asset_name}"

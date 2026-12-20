@@ -396,8 +396,12 @@ The importer finds enclosed gaps in vertical walls and checks for backing
 with inward rays. It grows rectangles over supported wall strips, merges
 overlaps and clips the covered faces. Flush grilles can go into the picture.
 Free-standing rows, rails and parts projecting more than 25 cm stay separate.
-Only replaced faces appear on primary capture rays. The full source still
-casts shadows and supplies bounce light.
+Capture rays first see only the faces cut from the window. Rays that miss
+continue from 50 cm behind the wall to the first visible surface within
+6 m of the wall, skipping faces replaced by other cards. This supplies
+colour without cutting the backing. A ray
+that still misses takes the mean colour of the cut faces, or of the backing
+if no ray hit a cut face. The full source casts shadows and supplies bounce light.
 
 The comparison first measures the ordinary card and geometry fallback.
 Both sides use its floor share. Each surviving window must save triangles

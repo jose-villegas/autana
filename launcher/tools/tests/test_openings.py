@@ -84,6 +84,63 @@ def append_triangle(source, owner, vertices):
 
 
 class RectangleTests(unittest.TestCase):
+    @needs_llvm
+    def test_only_window_misses_see_the_backing(self):
+        from r3d.cards.openings import capture
+        from r3d.cards.openings.holes import DEPTH
+        from r3d.cards.openings.ornaments import BEHIND, FRONT
+        from r3d.cards.openings.walls import WallPlane
+        from tests.test_r3d_reference import plane_source, square, sun_scene
+
+        unit = 100.
+        plane = WallPlane(np.array([0., 0., 1.]), 0., *np.eye(3)[:2], np.empty(0, int), unit)
+        outline = np.array([[-1., -.5], [3., -.5], [3., .5], [-1., .5]]) * unit
+
+        def panel(left, right, depth):
+            points = np.array(square(-depth))
+            points[:, 0] = np.where(points[:, 0] < 0, left, right)
+            return points * unit
+
+        # A red frame, a separate rail in front, a green backing, a blue wall and a distant building.
+        source = plane_source(panel(-1, 0, .1), panel(0, 1, -.2), panel(-1, 1, 1.2),
+                              panel(-1, 2, DEPTH - .1), panel(-1, 3, DEPTH + .1))
+        source.names = ['red', 'rail', 'green', 'blue', 'distant']
+        colours = [(1, 0, 0), (1, 0, 1), (0, 1, 0), (0, 0, 1), (0, 1, 1)]
+        source.materials = {name: dict(Kd=rgb) for name, rgb in zip(source.names, colours)}
+        source.textures = [None] * len(colours)
+        source.tri_m = np.arange(len(colours)).repeat(2)
+        source.camera_hidden = np.zeros(len(source.tri_v), bool)
+        job, scene = sun_scene([0., 0., 1.])
+        shade = capture.shade_rays
+
+        def surface(src, job, scene, origin, direction):
+            # Compare the first surface independently of the shadow the rail casts on it.
+            _, covered, albedo, normal = shade(src, job, scene, origin, direction)
+            return albedo, covered, albedo, normal
+
+        for hidden in (False, True):
+            source.camera_hidden[4:6] = hidden
+            with self.subTest(hidden=hidden), patch.object(capture, 'shade_rays', side_effect=surface) as trace:
+                image = capture.capture_opaque(plane, (outline,), (-FRONT * unit, BEHIND * unit), unit,
+                                               source, job, scene, np.arange(2), resolution=(4, 1),
+                                               backing=capture.backing_source(source, unit))
+                red, _, green, blue, _ = colours
+                np.testing.assert_allclose(image[0], [red, blue if hidden else green, blue, red])
+                self.assertEqual(trace.call_count, 2)
+                origins = trace.call_args.args[3]
+                self.assertEqual(len(origins), 3 * capture.SUPERSAMPLES ** 2)
+                self.assertTrue((origins[:, 0] > 0).all())
+                np.testing.assert_allclose(origins[:, 2], -BEHIND * unit)
+
+        # With no cut faces, the frame and rail shadow the green backing. Only the last texel needs fill.
+        source.camera_hidden[:] = False
+        image = capture.capture_opaque(plane, (outline,), (-FRONT * unit, BEHIND * unit), unit,
+                                       source, job, scene, np.empty(0, int), resolution=(4, 1),
+                                       backing=capture.backing_source(source, unit))
+        np.testing.assert_allclose(image[0, :2], 0.)
+        self.assertGreater(image[0, 2, 2], 0.)
+        np.testing.assert_allclose(image[0, 3], image[0, 2] / 3)
+
     def test_empty_curve_source(self):
         from r3d.curves.thin_parts import thin_parts_at
 

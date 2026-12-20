@@ -1,4 +1,4 @@
-"""Capture reference-lit texels in a plane-aligned slab."""
+"""Capture cut faces and the visible backing of each window."""
 
 from copy import copy
 
@@ -48,8 +48,16 @@ def _slab_source(source, reach, triangles):
     return masked
 
 
-def capture_opaque(plane, polygon, depth_range, texel, source, job, scene, triangles, *, resolution):
-    """Fill missed and unlit samples with the picture's mean hit colour before downsampling."""
+def backing_source(source, unit):
+    """Share one view of the visible source behind the cuts across all windows."""
+    from .holes import DEPTH
+    from .ornaments import BEHIND
+
+    return _slab_source(source, (DEPTH - BEHIND) * unit, np.flatnonzero(~source.camera_hidden))
+
+
+def capture_opaque(plane, polygon, depth_range, texel, source, job, scene, triangles, *, resolution, backing):
+    """Continue missed rays behind the cut without taking ownership of the backing."""
     corners = polygon[0]
     axes = corners[[1, -1]] - corners[0]
     width, height = resolution or picture_size(corners, texel)
@@ -69,10 +77,18 @@ def capture_opaque(plane, polygon, depth_range, texel, source, job, scene, trian
         if (hits & ~unlit).any():
             hits &= ~unlit
     samples = np.where(hits[:, None], linear, 0.)
-    samples, hits = samples.reshape(*layout, -1), hits.reshape(layout)
     if hits.any():
         samples[~hits] = samples[hits].mean(axis=0)
-    return samples.mean(axis=(1, 3))
+    # Keep shallow lighting samples in their original order. A shadowed hit still stops the ray.
+    missed = np.flatnonzero(covered == 0)
+    if len(missed):
+        origins = points[missed] - far * plane.n
+        colour, found, *_ = shade_rays(backing, job, scene, origins, directions[missed])
+        seen = found.astype(bool)
+        samples[missed[seen]] = colour[seen]
+        if not hits.any() and seen.any():
+            samples[missed[~seen]] = colour[seen].mean(axis=0)
+    return samples.reshape(*layout, -1).mean(axis=(1, 3))
 
 
 def measure_misses(cards, query):
