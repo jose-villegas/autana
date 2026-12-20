@@ -29,7 +29,9 @@ other stages count everything their entry scripts import.
 
 A branch that changes what a mesh is made from gets its bake from the
 Bakes workflow when it asks for one. A push runs only the lock check, on a hosted runner: it passes at once when
-nothing is missing, and otherwise fails naming the run to request. When it is the branch's turn to lock, request it:
+nothing is missing, and otherwise fails naming the run to request. The pre-push hook makes the same check first; a
+branch whose bakes are meant to change [acknowledges that](../testing/Host-Tests.md#git-hooks) when it pushes. When it
+is the branch's turn to lock, request the run:
 
 ```sh
 gh workflow run bakes.yml --ref <branch>

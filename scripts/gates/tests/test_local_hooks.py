@@ -241,8 +241,8 @@ class LocalHookTests(ShellGateTestCase):
         result = self.gate('check-host-tests-push.sh', f'refs/heads/feature/test {pin} refs/heads/feature/test {head}\n')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count('SANITIZED'), 1)
-        # So is a build file.
-        for build_file in ('CMakeLists.txt', 'cmake/flags.cmake', 'CMakePresets.json'):
+        # So is a build file, and a source whose name git would quote.
+        for build_file in ('CMakeLists.txt', 'cmake/flags.cmake', 'CMakePresets.json', 'caf\u00e9.c'):
             with self.subTest(build_file=build_file):
                 self.write(build_file, f'# {build_file}\n')
                 self.git('-c', 'core.hooksPath=', 'commit', '-qm', build_file)
