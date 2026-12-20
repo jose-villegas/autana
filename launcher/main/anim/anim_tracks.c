@@ -6,7 +6,8 @@
 #include <string.h>
 
 #include "anim/anim_tracks_format.h"
-#include "asset/asset_bytes.h"
+#include "asset/asset_entry.h"
+#include "collections/bytes.h"
 
 _Static_assert(ANIM_TRACKS_AT_PAD + ANIM_TRACKS_HEADER_PAD_SIZE == ANIM_TRACKS_AT_GROUND
                    && ANIM_TRACKS_AT_GROUND + sizeof(uint16_t) == ANIM_TRACKS_HEADER_SIZE,
@@ -22,48 +23,48 @@ row_at(const anim_tracks_t* tracks, int index) {
 
 static anim_binding_t
 row_binding(const anim_tracks_t* tracks, const uint8_t* row) {
-    const char* strings = (const char*)tracks->base + asset_read_u32(tracks->base + ANIM_TRACKS_AT_STRINGS);
+    const char* strings = (const char*)tracks->base + bytes_read_u32(tracks->base + ANIM_TRACKS_AT_STRINGS);
     return (anim_binding_t){
-        .path = strings + asset_read_u16(row + ANIM_TRACKS_ROW_PATH),
-        .field = strings + asset_read_u16(row + ANIM_TRACKS_ROW_FIELD),
-        .component = asset_read_u32(row + ANIM_TRACKS_ROW_COMPONENT),
-        .path_hash = asset_read_u32(row + ANIM_TRACKS_ROW_PATH_HASH),
-        .field_hash = asset_read_u32(row + ANIM_TRACKS_ROW_FIELD_HASH),
+        .path = strings + bytes_read_u16(row + ANIM_TRACKS_ROW_PATH),
+        .field = strings + bytes_read_u16(row + ANIM_TRACKS_ROW_FIELD),
+        .component = bytes_read_u32(row + ANIM_TRACKS_ROW_COMPONENT),
+        .path_hash = bytes_read_u32(row + ANIM_TRACKS_ROW_PATH_HASH),
+        .field_hash = bytes_read_u32(row + ANIM_TRACKS_ROW_FIELD_HASH),
         .type = (anim_value_t)row[ANIM_TRACKS_ROW_TYPE],
     };
 }
 
 static bool
 floats_fit(const anim_tracks_t* tracks, uint32_t offset, uint32_t count) {
-    const uint64_t strings_end = (uint64_t)asset_read_u32(tracks->base + ANIM_TRACKS_AT_STRINGS)
-                                 + asset_read_u32(tracks->base + ANIM_TRACKS_AT_STRINGS_SIZE);
+    const uint64_t strings_end = (uint64_t)bytes_read_u32(tracks->base + ANIM_TRACKS_AT_STRINGS)
+                                 + bytes_read_u32(tracks->base + ANIM_TRACKS_AT_STRINGS_SIZE);
     return offset % ANIM_TRACKS_ALIGNMENT == 0 && offset >= strings_end
            && (uint64_t)offset + ((uint64_t)count * sizeof(float)) <= tracks->size;
 }
 
 static bool
 string_fits(const anim_tracks_t* tracks, uint16_t offset) {
-    const uint32_t size = asset_read_u32(tracks->base + ANIM_TRACKS_AT_STRINGS_SIZE);
-    const uint8_t* strings = tracks->base + asset_read_u32(tracks->base + ANIM_TRACKS_AT_STRINGS);
+    const uint32_t size = bytes_read_u32(tracks->base + ANIM_TRACKS_AT_STRINGS_SIZE);
+    const uint8_t* strings = tracks->base + bytes_read_u32(tracks->base + ANIM_TRACKS_AT_STRINGS);
     return offset < size && memchr(strings + offset, 0, size - offset) != NULL;
 }
 
 static bool
 row_fields_valid(const anim_tracks_t* tracks, const uint8_t* row) {
-    if (!string_fits(tracks, asset_read_u16(row + ANIM_TRACKS_ROW_PATH))
-        || !string_fits(tracks, asset_read_u16(row + ANIM_TRACKS_ROW_FIELD))) {
+    if (!string_fits(tracks, bytes_read_u16(row + ANIM_TRACKS_ROW_PATH))
+        || !string_fits(tracks, bytes_read_u16(row + ANIM_TRACKS_ROW_FIELD))) {
         return false;
     }
-    if (asset_read_u16(row + ANIM_TRACKS_ROW_KEYS) == 0 || row[ANIM_TRACKS_ROW_TYPE] > ANIM_VALUE_NAME
-        || row[ANIM_TRACKS_ROW_INTERP] > ANIM_CUBIC || asset_read_u32(row + ANIM_TRACKS_ROW_COMPONENT) == 0) {
+    if (bytes_read_u16(row + ANIM_TRACKS_ROW_KEYS) == 0 || row[ANIM_TRACKS_ROW_TYPE] > ANIM_VALUE_NAME
+        || row[ANIM_TRACKS_ROW_INTERP] > ANIM_CUBIC || bytes_read_u32(row + ANIM_TRACKS_ROW_COMPONENT) == 0) {
         return false;
     }
-    const char* strings = (const char*)tracks->base + asset_read_u32(tracks->base + ANIM_TRACKS_AT_STRINGS);
-    const name_hash_t path = asset_read_u32(row + ANIM_TRACKS_ROW_PATH_HASH);
-    const name_hash_t field = asset_read_u32(row + ANIM_TRACKS_ROW_FIELD_HASH);
+    const char* strings = (const char*)tracks->base + bytes_read_u32(tracks->base + ANIM_TRACKS_AT_STRINGS);
+    const name_hash_t path = bytes_read_u32(row + ANIM_TRACKS_ROW_PATH_HASH);
+    const name_hash_t field = bytes_read_u32(row + ANIM_TRACKS_ROW_FIELD_HASH);
     return path != NAME_HASH_NONE && field != NAME_HASH_NONE
-           && path == name_hash(strings + asset_read_u16(row + ANIM_TRACKS_ROW_PATH))
-           && field == name_hash(strings + asset_read_u16(row + ANIM_TRACKS_ROW_FIELD));
+           && path == name_hash(strings + bytes_read_u16(row + ANIM_TRACKS_ROW_PATH))
+           && field == name_hash(strings + bytes_read_u16(row + ANIM_TRACKS_ROW_FIELD));
 }
 
 /* Finite and strictly increasing. */
@@ -92,16 +93,16 @@ check_row(const anim_tracks_t* tracks, const uint8_t* row) {
     if (!row_fields_valid(tracks, row)) {
         return ASSET_ERR_FORMAT;
     }
-    const uint32_t keys = asset_read_u16(row + ANIM_TRACKS_ROW_KEYS);
+    const uint32_t keys = bytes_read_u16(row + ANIM_TRACKS_ROW_KEYS);
     const uint8_t type = row[ANIM_TRACKS_ROW_TYPE];
     const uint8_t interp = row[ANIM_TRACKS_ROW_INTERP];
     const uint32_t values_count = keys * WIDTHS[type] * (interp == ANIM_CUBIC ? ANIM_TRACKS_CUBIC_RUNS : 1U);
-    if (!floats_fit(tracks, asset_read_u32(row + ANIM_TRACKS_ROW_TIMES), keys)
-        || !floats_fit(tracks, asset_read_u32(row + ANIM_TRACKS_ROW_VALUES), values_count)) {
+    if (!floats_fit(tracks, bytes_read_u32(row + ANIM_TRACKS_ROW_TIMES), keys)
+        || !floats_fit(tracks, bytes_read_u32(row + ANIM_TRACKS_ROW_VALUES), values_count)) {
         return ASSET_ERR_BOUNDS;
     }
-    const float* times = (const float*)(const void*)(tracks->base + asset_read_u32(row + ANIM_TRACKS_ROW_TIMES));
-    const float* values = (const float*)(const void*)(tracks->base + asset_read_u32(row + ANIM_TRACKS_ROW_VALUES));
+    const float* times = (const float*)(const void*)(tracks->base + bytes_read_u32(row + ANIM_TRACKS_ROW_TIMES));
+    const float* values = (const float*)(const void*)(tracks->base + bytes_read_u32(row + ANIM_TRACKS_ROW_VALUES));
     if (!times_valid(times, keys) || !values_finite(values, values_count)) {
         return ASSET_ERR_FORMAT;
     }
@@ -125,8 +126,8 @@ check_rows(const anim_tracks_t* tracks, anim_binding_t* rejected) {
         const uint8_t* row = row_at(tracks, i);
         const asset_status_t status = check_row(tracks, row);
         if (status != ASSET_OK) {
-            if (rejected != NULL && string_fits(tracks, asset_read_u16(row + ANIM_TRACKS_ROW_PATH))
-                && string_fits(tracks, asset_read_u16(row + ANIM_TRACKS_ROW_FIELD))) {
+            if (rejected != NULL && string_fits(tracks, bytes_read_u16(row + ANIM_TRACKS_ROW_PATH))
+                && string_fits(tracks, bytes_read_u16(row + ANIM_TRACKS_ROW_FIELD))) {
                 *rejected = row_binding(tracks, row);
             }
             return status;
@@ -138,39 +139,31 @@ check_rows(const anim_tracks_t* tracks, anim_binding_t* rejected) {
 static asset_status_t
 tracks_open(asset_view_t entry, anim_tracks_t* out, anim_binding_t* rejected) {
     *out = (anim_tracks_t){0};
-    if (entry.size < sizeof(uint16_t) || entry.data == NULL) {
-        return ASSET_ERR_BOUNDS;
-    }
-    if (asset_read_u16(entry.data + ANIM_TRACKS_AT_VERSION) != ANIM_TRACKS_VERSION) {
-        return ASSET_ERR_VERSION;
-    }
-    if (entry.size < ANIM_TRACKS_HEADER_SIZE || (uintptr_t)entry.data % ANIM_TRACKS_ALIGNMENT != 0) {
-        return ASSET_ERR_BOUNDS;
+    asset_status_t status = asset_entry_validate_version_first(entry, ANIM_TRACKS_VERSION, ANIM_TRACKS_AT_VERSION,
+                                                               ANIM_TRACKS_HEADER_SIZE, ANIM_TRACKS_ALIGNMENT);
+    if (status != ASSET_OK) {
+        return status;
     }
     const anim_tracks_t tracks = {
         .base = entry.data,
         .size = entry.size,
-        .count = asset_read_u16(entry.data + ANIM_TRACKS_AT_COUNT),
+        .count = bytes_read_u16(entry.data + ANIM_TRACKS_AT_COUNT),
         .root = entry.data[ANIM_TRACKS_AT_ROOT],
-        .clip = {.duration_ms = asset_read_u32(entry.data + ANIM_TRACKS_AT_DURATION),
-                 .ground_mm_s = asset_read_u16(entry.data + ANIM_TRACKS_AT_GROUND)},
+        .clip = {.duration_ms = bytes_read_u32(entry.data + ANIM_TRACKS_AT_DURATION),
+                 .ground_mm_s = bytes_read_u16(entry.data + ANIM_TRACKS_AT_GROUND)},
     };
     const uint32_t table_end = ANIM_TRACKS_HEADER_SIZE + ((uint32_t)tracks.count * ANIM_TRACKS_ROW_SIZE);
-    const uint32_t strings = asset_read_u32(entry.data + ANIM_TRACKS_AT_STRINGS);
-    const uint32_t strings_size = asset_read_u32(entry.data + ANIM_TRACKS_AT_STRINGS_SIZE);
+    const uint32_t strings = bytes_read_u32(entry.data + ANIM_TRACKS_AT_STRINGS);
+    const uint32_t strings_size = bytes_read_u32(entry.data + ANIM_TRACKS_AT_STRINGS_SIZE);
     if (table_end > entry.size || strings < table_end || strings % ANIM_TRACKS_ALIGNMENT != 0
         || (uint64_t)strings + strings_size > entry.size) {
         return ASSET_ERR_BOUNDS;
     }
-    if (tracks.root > ANIM_ROOT_SKELETON) {
+    if (tracks.root > ANIM_ROOT_SKELETON
+        || !asset_entry_zero(entry, ANIM_TRACKS_AT_PAD, ANIM_TRACKS_AT_PAD + ANIM_TRACKS_HEADER_PAD_SIZE)) {
         return ASSET_ERR_FORMAT;
     }
-    for (int i = ANIM_TRACKS_AT_PAD; i < ANIM_TRACKS_AT_PAD + ANIM_TRACKS_HEADER_PAD_SIZE; i++) {
-        if (entry.data[i] != 0) {
-            return ASSET_ERR_FORMAT;
-        }
-    }
-    const asset_status_t status = check_rows(&tracks, rejected);
+    status = check_rows(&tracks, rejected);
     if (status != ASSET_OK) {
         return status;
     }
@@ -206,9 +199,9 @@ anim_tracks_binding_at(const anim_tracks_t* tracks, int index, anim_binding_t* o
     const uint8_t* row = row_at(tracks, index);
     *out = row_binding(tracks, row);
     out->curve = (anim_track_t){
-        .times = (const float*)(const void*)(tracks->base + asset_read_u32(row + ANIM_TRACKS_ROW_TIMES)),
-        .values = (const float*)(const void*)(tracks->base + asset_read_u32(row + ANIM_TRACKS_ROW_VALUES)),
-        .count = asset_read_u16(row + ANIM_TRACKS_ROW_KEYS),
+        .times = (const float*)(const void*)(tracks->base + bytes_read_u32(row + ANIM_TRACKS_ROW_TIMES)),
+        .values = (const float*)(const void*)(tracks->base + bytes_read_u32(row + ANIM_TRACKS_ROW_VALUES)),
+        .count = bytes_read_u16(row + ANIM_TRACKS_ROW_KEYS),
         .width = WIDTHS[out->type],
         .interp = row[ANIM_TRACKS_ROW_INTERP],
         .quaternion = out->type == ANIM_VALUE_QUAT,

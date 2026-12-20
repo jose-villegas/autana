@@ -10,10 +10,10 @@
 #pragma once
 
 #include <stdint.h>
-#include "asset/asset_bytes.h"
 #include "asset/asset_pack.h"
 #include "audio/audio_adpcm.h"
 #include "audio/audio_out.h"
+#include "collections/bytes.h"
 #include "sound/sound_format.h"
 
 /* The stored rate every sound is baked at: the output rate, so playback never resamples. */
@@ -50,7 +50,7 @@ uint32_t sound_read(sound_cursor_t* c, int16_t* out, uint32_t frames);
  * block's predictor hold it. */
 static inline int16_t
 sound_read_sample(const uint8_t* at) {
-    const uint16_t value = asset_read_u16(at);
+    const uint16_t value = bytes_read_u16(at);
     return (int16_t)(value <= INT16_MAX ? (int)value : (int)value - (UINT16_MAX + 1));
 }
 

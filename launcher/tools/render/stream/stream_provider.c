@@ -9,8 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "asset/asset_bytes.h"
 #include "asset/asset_store.h"
+#include "collections/bytes.h"
 #include "core/tune.h"
 #include "gfx/gfx.h"
 #include "gfx/present/gfx_mode.h"
@@ -770,7 +770,7 @@ take_curve_errors(size_t size, size_t align) {
  * recorded set's backs follow the front colours the record points at. */
 static bool
 set_backs(stream_mesh_t* m, const asset_entry_t* colours, const frame_record_mesh_t* row, size_t front) {
-    const uint32_t backs = asset_read_u32(colours->view.data + LCOL_AT_BACK_COUNT);
+    const uint32_t backs = bytes_read_u32(colours->view.data + LCOL_AT_BACK_COUNT);
     const size_t bytes = (size_t)backs * (row->faces != 0 ? LCOL_RGB565_BYTES : LCOL_RGB888_BYTES);
     if (bytes > colours->view.size - row->colours.offset - front) {
         return refuse("back colours past their entry at %u:%u", row->colours.pack, row->colours.entry);
