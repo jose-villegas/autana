@@ -11,7 +11,9 @@
 #include "app/app.h"
 #include "app/app_arena.h"
 #include "asset/asset_store.h"
+#include "clock/clock.h"
 #include "core/memory.h"
+#include "core/timing.h"
 #include "display/display.h"
 #include "display/display_shell.h"
 #include "draw/draw.h"
@@ -20,6 +22,7 @@
 #include "gfx/present/gfx_present.h"
 #include "input/input.h"
 #include "input/touch/gesture.h"
+#include "power/power.h"
 #include "profile/frame_cost.h"
 #include "profile/frame_watch.h"
 #include "shell/shell.h"
@@ -127,12 +130,36 @@ queue_home_hint(gesture_edge_t edge) {
     ui_queue_band_overlay_rect(x, y, w, h, HOME_HINT_RGB);
 }
 
+static void
+prepare_status(const app_t* app) {
+    shell_frame_select(app);
+    if (!ui_top_inset()) {
+        return;
+    }
+    static int64_t next_sample;
+    static ui_status_t status;
+    const int64_t now = timing_now_us();
+    if (now >= next_sample) {
+        struct tm local;
+        const power_battery_t battery = power_read_battery();
+        status = shell_frame_status(clock_snapshot(NULL, &local) ? &local : NULL, &battery);
+        next_sample = now + POWER_BATTERY_PERIOD_US;
+    }
+    ui_prepare_status(&status);
+}
+
+static const app_t*
+home_frame(const input_t* input, uint32_t dt_ms) {
+    prepare_status(NULL);
+    return ui_launcher_frame(input, dt_ms);
+}
+
 /* What the boot animation dissolves into: the home screen as its first frame
  * will draw it, untouched and whole. */
 void
 shell_paint_home_under_boot(void) {
     ui_invalidate();
-    ui_launcher_frame(NULL, 0);
+    home_frame(NULL, 0);
 }
 
 /* True once frame() has drawn a frame for the current app that update()'s
@@ -217,7 +244,7 @@ shell_leave_app(const app_t** current, input_t* input, gesture_edge_t exit_edge,
     shell_apply_full_redraw(NULL);
     /* Draw it immediately, so the frame presented below is the home screen
      * rather than the app's last one. */
-    ui_launcher_frame(input, dt_ms);
+    home_frame(input, dt_ms);
     /* ui_launcher_frame() just repainted its whole rect over the hint
      * strip's band, so this has to run again to put it back; dirty
      * tracking alone will not retry it, since nothing else marks that
@@ -244,6 +271,7 @@ shell_start_app(const app_t** current, const app_t* next) {
     app_arena_enter();
     app_pack = next->pack != NULL ? asset_store_load(next->pack) : HANDLE_NONE;
     shell_systems_app_enter(asset_store_loaded(app_pack));
+    shell_frame_select(next);
     (*current)->enter();
     frame_ready = false;
     frame_watch_restart();
@@ -260,7 +288,7 @@ static void
 step_launcher(const app_t** current, input_t* input, gesture_edge_t exit_edge, uint32_t dt_ms) {
     shell_apply_full_redraw(NULL);
     feed_launcher_gravity();
-    const app_t* chosen = ui_launcher_frame(input, dt_ms);
+    const app_t* chosen = home_frame(input, dt_ms);
     if (chosen == NULL) {
         draw_home_hint(exit_edge);
         return;
@@ -300,8 +328,10 @@ step_running_app(const app_t* current, input_t* input, uint32_t dt_ms) {
         queue_home_hint(shell_exit_edge_for_quarter(display_quarter_now()));
     }
     shell_systems_poll(dt_ms);
+    prepare_status(current);
     current->frame(dt_ms, input);
-    gfx_band_run(current->draw_band, ui_replay_band);
+    ui_paint_status();
+    gfx_band_run(current->draw_band, shell_frame_replay);
     if (overlap) {
         frame_ready = true;
     }

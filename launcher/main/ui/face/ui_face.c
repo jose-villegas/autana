@@ -256,7 +256,7 @@ open_window(recti_t r, bool rows_only) {
 void
 ui_screen(void) {
     UI_FACE_COST_BEGIN(face_from);
-    open_window((recti_t){0, 0, ui_width(), ui_height()}, false);
+    open_window(ui_content_rect(), false);
     UI_FACE_COST_END(face_from, "ui.face");
 }
 

@@ -37,6 +37,7 @@ ui_launcher_frame(const input_t* input, uint32_t dt_ms) {
      * a home screen nobody is touching, its ridge at rest, costs no bus time
      * at all. */
     ui_end_over(ui_ridge_paint, ui_ridge_fresh());
+    ui_paint_status();
 
     return chosen;
 }

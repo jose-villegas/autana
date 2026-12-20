@@ -145,7 +145,7 @@ tile(int i) {
 }
 
 /* The tiles of `count` apps: one size, row-major `cols` across, below the
- * banner and inside the panel's safe inset, centred across the canvas, each
+ * status bar and inside the panel's safe inset, centred across the canvas, each
  * at least the recommended tap size, and each tap choosing its own app. */
 static void
 assert_grid(int count, int cols) {
@@ -166,7 +166,7 @@ assert_grid(int count, int cols) {
             TEST_ASSERT_GREATER_THAN_INT(recti_bottom(tile(i - cols)), r.y);
         }
         TEST_ASSERT_GREATER_OR_EQUAL_INT(DISPLAY_PANEL_SAFE_INSET, r.x);
-        TEST_ASSERT_GREATER_OR_EQUAL_INT(UI_BANNER_HEIGHT, r.y);
+        TEST_ASSERT_GREATER_OR_EQUAL_INT(UI_STATUS_BAR_HEIGHT, r.y);
         TEST_ASSERT_LESS_OR_EQUAL_INT(ui_width() - DISPLAY_PANEL_SAFE_INSET, recti_right(r));
         TEST_ASSERT_LESS_OR_EQUAL_INT(ui_height() - DISPLAY_PANEL_SAFE_INSET, recti_bottom(r));
         right = recti_right(r) > right ? recti_right(r) : right;
@@ -195,11 +195,11 @@ test_six_apps_are_two_across_three_down_held_portrait(void) {
     TEST_ASSERT_GREATER_THAN_INT(tile(COLS_PORTRAIT).y, tile(2 * COLS_PORTRAIT).y);
 }
 
-/* The band the grid's rows share: below the banner and the window's
+/* The band the grid's rows share: below the status bar and the window's
  * padding, above the panel's safe inset and the window's padding. */
 static void
 grid_band(int* top, int* bottom) {
-    *top = UI_BANNER_HEIGHT + UI_PADDING;
+    *top = UI_STATUS_BAR_HEIGHT + UI_PADDING;
     *bottom = ui_height() - DISPLAY_PANEL_SAFE_INSET;
 }
 
@@ -217,6 +217,19 @@ test_fewer_apps_sit_centred_down_the_screen(void) {
         const int below = bottom - recti_bottom(tile(SHORT_GRID_APPS - 1));
         TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, above, "a short grid does not sit at the top");
         TEST_ASSERT_INT_WITHIN_MESSAGE(1, above, below, "a short grid is centred down the screen");
+        ui_probe_widgets_stop();
+    }
+}
+
+static void
+test_status_tap_never_snaps_to_a_tile(void) {
+    for (int q = 0; q < 4; q++) {
+        fixture(ONE_SCREEN_APPS, q);
+        idle_frames(SETTLE_FRAMES);
+        const recti_t first = tile(0);
+        const int x = first.x + first.w / 2;
+        TEST_ASSERT_NULL(tap(x, UI_STATUS_BAR_HEIGHT - 1));
+        TEST_ASSERT_NOT_NULL(tap(x, first.y + first.h / 2));
         ui_probe_widgets_stop();
     }
 }
@@ -285,6 +298,7 @@ run_ui_launcher_suite(void) {
     RUN_TEST(test_six_apps_are_two_across_three_down_held_portrait);
     RUN_TEST(test_fewer_apps_sit_centred_down_the_screen);
     RUN_TEST(test_a_seventh_app_starts_the_grid_at_the_top);
+    RUN_TEST(test_status_tap_never_snaps_to_a_tile);
     RUN_TEST(test_a_held_tile_takes_the_pressed_face_and_its_neighbours_do_not);
     RUN_TEST(test_the_last_app_is_reachable_once_enough_apps_overflow);
 }
