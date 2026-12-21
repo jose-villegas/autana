@@ -18,9 +18,8 @@ def touching(pos, tri_v, tri_o, candidates, position_scale):
             for obj in (edge.a, edge.b) if obj in candidates}
 
 
-def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked=()):
-    """{object: FREE_REPEAT} for shapes with at least MIN_COPIES copies and no touching copies.
-    Objects in `selected` or with a triangle of a `masked` (alpha-tested) material are ineligible."""
+def free_shapes(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked=()):
+    """Whole rigid repeats with no touching copies, excluding selected and masked objects."""
     names = [str(i) for i in range(len(object_names))]
     cut = tri_o[np.isin(tri_m, masked)]
     rest = ~np.isin(tri_o, [*selected, *cut])
@@ -28,9 +27,14 @@ def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scal
               if len(shape.instances) >= MIN_COPIES]
     copies = {int(instance.object_name) for shape in shapes for instance in shape.instances}
     touched = touching(pos, tri_v, tri_o, copies, position_scale)
-    return {int(instance.object_name): FREE_REPEAT for shape in shapes
-            if not any(int(instance.object_name) in touched for instance in shape.instances)
-            for instance in shape.instances}
+    for shape in shapes:
+        if not any(int(instance.object_name) in touched for instance in shape.instances):
+            yield shape
+
+
+def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked=()):
+    shapes = free_shapes(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked)
+    return {int(instance.object_name): FREE_REPEAT for shape in shapes for instance in shape.instances}
 
 
 def rule_groups(selected):

@@ -501,7 +501,7 @@ def source_query(src, settings):
 
 
 def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None,
-           recorder=NULL_RECORDER, price=None, get_query=None):
+           recorder=NULL_RECORDER, price=None, get_query=None, position_scale=None):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
@@ -530,6 +530,8 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
         options['thinning'] = thinning
     if returned is not None:
         options['returned'] = returned
+    if position_scale is not None:
+        options['position_scale'] = position_scale
     return decide.carded(src, settings, rules, make, fidelity=price or fidelity, **options)
 
 

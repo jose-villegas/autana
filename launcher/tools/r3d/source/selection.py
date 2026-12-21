@@ -488,10 +488,13 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         rate, scores, plan.meshes, masked = fidelity.score_groups(pricing, accepted, rows, keep, allocations)
         return rate, scores
 
+    scale = None
+    if carve and settings.simplify and scene is not None:
+        scale = settings.position_scale or POSITION_SCALE
     plan.accepted, plan.reports = card_emit.carded(
         src, settings, scene, selected, get_query=query, budget=job.renderer.variant.triangles, units=units,
         thinning=thinning if settings.simplify else None, returned=plan.returned, recorder=recorder,
-        price=price if settings.simplify else None)
+        price=price if settings.simplify else None, position_scale=scale)
     for group, _, _ in masked:
         for member in group.units.values():
             plan.returned[member.unit.triangles] = False
