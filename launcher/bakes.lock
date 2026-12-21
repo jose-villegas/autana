@@ -10,6 +10,16 @@ run = 50722309274
 host = "Linux x86_64"
 
 [[bake]]
+output = "bistro.street_fitted_full.fit.bundle"
+source = "launcher/demo/bistro/bistro.scene.toml"
+key = "268cda14e9bb17814feada0b242e85eb07beb915913ece61a91d62bcddc61522"
+sha256 = "7973aec5242d907851de6b1f5dd2fc48482f7c2111769d094689e6f5a26f3182"
+size = 2459455
+run = 50820367143
+host = "Linux x86_64"
+gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
+
+[[bake]]
 output = "bistro.street_fitted_full.reference.tar.xz"
 source = "launcher/demo/bistro/bistro.scene.toml"
 key = "1be047190c0abef6e6ad4b3ed428e712fd1cde78f77a8fa753e4ccdcc8159810"
@@ -90,6 +100,16 @@ sha256 = "7511db9babfc2f8a5ce778108b3f8e2972dc2d417ae50f219a0da2bb8997e667"
 size = 280
 run = 50722309274
 host = "Linux x86_64"
+
+[[bake]]
+output = "sponza.atrium_fitted_full.fit.bundle"
+source = "launcher/demo/sponza/sponza.scene.toml"
+key = "655c421cb22fcdc71af4adea9f650cbdb1e38078fb9dcf352b10c66c6bd1019c"
+sha256 = "9603f3c3062de017096cb8aa38a0ca10dbee5eeb056a70329c14163ed5962119"
+size = 645540
+run = 50820367143
+host = "Linux x86_64"
+gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
 
 [[bake]]
 output = "sponza.atrium_fitted_full.reference.tar.xz"
