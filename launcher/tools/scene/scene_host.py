@@ -37,7 +37,7 @@ SOURCES = [pathlib.Path(__file__).with_name("scene_draw_stand_ins.c"), *[MAIN / 
 # What those sources need past the firmware's include roots: the host stand-ins for the IDF headers (esp_log.h among
 # them), the allocator app_heap.c builds on, and the board's PSRAM, which app_arena.c sizes the app region from.
 FLAGS = [*(flag for root in (MAIN.parent / "test/stubs", TLSF, TLSF / "include") for flag in ("-I", str(root))),
-         f"-DAPP_ARENA_HOST_PSRAM_BYTES={require(load(), 'DP_PSRAM_BYTES', int)}"]
+         "-DR3D_PATHS=0", f"-DAPP_ARENA_HOST_PSRAM_BYTES={require(load(), 'DP_PSRAM_BYTES', int)}"]
 SCENE_ID = "scene"
 ENTITY_NAME = "subject"
 

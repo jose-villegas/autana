@@ -1,9 +1,13 @@
 /* r3d_batch: decoding a batch's packed copies (docs/assets/formats/SCNE.md#batches). */
 #include "render/batch/r3d_batch.h"
 
+#include "math/linear/mat3f.h"
 #include "math/linear/quatf.h"
 #include "math/scalar/mathf.h"
+#include "render/path/r3d_path.h"
 #include "render/r3d_pipeline.h"
+
+R3D_PATH(translate, "batch.translate");
 
 int
 r3d_batch_chunks(int copies) {
@@ -58,6 +62,19 @@ r3d_batch_copy_mesh(const r3d_batch_t* batch, const r3d_lit_mesh_t* mesh, int co
 
 void
 r3d_batch_copy_place(const r3d_batch_draw_t* draw, r3d_lens_t* lens) {
+    const r3d_copy_turn_t* turn = &draw->batch->turns[draw->copy];
+    if (draw->instance.model == NULL && turn->largest == 3 && turn->rotation.x == 0 && turn->rotation.y == 0
+        && turn->rotation.z == 0) {
+        R3D_PATH_HIT(translate);
+        const vec3f_t position = r3d_batch_copy_position(draw->batch, draw->copy);
+        const vec3f_t ticks = vec3f_scale(position, (float)draw->instance.mesh->position_scale);
+        /* Match mat4f_post_mul_affine: add the translation after the dot product. */
+        for (int r = 0; r < MAT3F_AXES; r++) {
+            float* row = lens->m.m[r];
+            row[MAT3F_AXES] += vec3f_dot((vec3f_t){row[0], row[1], row[2]}, ticks);
+        }
+        return;
+    }
     mat4f_t model = r3d_batch_copy_model(draw->batch, draw->copy);
     if (draw->instance.model != NULL) {
         mat4f_pre_mul_affine(draw->instance.model, &model);

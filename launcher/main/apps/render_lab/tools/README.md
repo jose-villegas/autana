@@ -275,6 +275,7 @@ the presets vary the copies' geometry, layout and colour modes.
 | `stress-curve-depth-fit` | ![Stress curve depth fit: a plane hiding the curves behind it](../../../../../docs/images/overview/render-lab-stress-curve-depth-fit.png) | curves behind a plane that covers them | ribbons that fail the depth test: nothing of them shows |
 | `stress-curve-offscreen` | ![Stress curve offscreen: a plane wider than the view, a few cables in it](../../../../../docs/images/overview/render-lab-stress-curve-offscreen.png) | a plane wider than the view, most of its cables outside it | curve boxes rejected by the view |
 | `stress-curve-dense` | ![Stress curve dense: cables with more knots over a plane wider than the view](../../../../../docs/images/overview/render-lab-stress-curve-dense.png) | twice the cables with more knots, the first segment very short | segment setup past `R3D_CURVE_SEGMENT_CAP`: the segments over it are dropped, the break in the pattern |
+| `stress-batch-copies` | ![Sponza atrium at the start of the flythrough](../../../../../docs/images/overview/render-lab-stress-batch-copies.png) | the Sponza pack’s batched copies at six poses along the flythrough | lens translation for unrotated copies without a parent transform (`batch.translate`) |
 
 ![Butterfly wing motion](../../../../../docs/images/overview/render-lab-butterflies.gif)
 
