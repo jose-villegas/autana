@@ -1122,6 +1122,53 @@ class CardTests(unittest.TestCase):
         src.p[4:] += src.p[1] - src.p[4]
         self.assertEqual(self.rejected_pair(settings, src), ({}, {}, [((0,), list(range(8)))]))
 
+    def partly_touching_copies(self):
+        settings, src = self.free_pair()
+        settings.position_scale = 4
+        src.tri_m[::4] = src.names.index('solid')
+        points = np.vstack([src.p, src.p + [0, 0, 5 * SIDE]])
+        points[4:8] += points[1] - points[6]
+        return settings, with_triangles(src, np.vstack([src.tri_v, src.tri_v + len(src.p)]),
+                                        np.tile(src.tri_t, (2, 1)), np.tile(src.tri_m, 2), p=points,
+                                        tri_o=np.r_[src.tri_o, src.tri_o + 2],
+                                        object_names=[f'copy_{i}' for i in range(4)])
+
+    def test_only_untouched_peers_keep_the_free_rule_on_rejection(self):
+        from r3d.objects.carve import FREE_REPEAT
+
+        settings, src = self.partly_touching_copies()
+        selected, allocated, _ = self.rejected_pair(settings, src)
+        self.assertEqual(selected, {2: FREE_REPEAT, 3: FREE_REPEAT})
+        self.assertEqual(allocated, selected)
+
+    def test_late_carving_vetoes_the_whole_partly_touching_shape(self):
+        from r3d.objects.carve import free_repeats
+
+        settings, src = self.partly_touching_copies()
+        solid = src.tri_m == src.names.index('solid')
+        self.assertEqual(free_repeats(src.p, src.tri_v[solid], src.tri_m[solid], src.tri_o[solid],
+                                      src.object_names, {}, settings.position_scale), {})
+
+    def test_one_untouched_peer_does_not_make_a_repeat(self):
+        settings, src = self.partly_touching_copies()
+        src.tri_m[-1] = src.names.index('solid')
+        selected, allocated, _ = self.rejected_pair(settings, src)
+        self.assertEqual((selected, allocated), ({}, {}))
+
+    @profitable_cards
+    def test_touching_peers_share_a_card_in_the_uncarved_partition(self):
+        from r3d.cards import CARD_COVERED_MIN
+        from r3d.objects.carve import FREE_REPEAT
+
+        settings, src = self.partly_touching_copies()
+        with patch.object(mesh_import, 'simplify', side_effect=unsimplified) as simplify, \
+                patch.object(mesh_import, 'densify', side_effect=lambda p, t, labels, _edge: (p, t, labels)):
+            geometry, _ = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN, scene=SimpleNamespace())
+        self.assertEqual([[int(copy.object_name) for copy, _ in shape['copies']] for shape in geometry.shapes],
+                         [[2, 3], [0, 1]])
+        self.assertEqual(simplify.call_args.kwargs['allocation'].selection, {2: FREE_REPEAT, 3: FREE_REPEAT})
+        np.testing.assert_array_equal(geometry.src.tri_o, [0, 1, 2, 3])
+
     def test_asymmetric_materials_keep_the_world_group(self):
         settings, src = self.free_pair()
         src.tri_m[-1] = src.names.index('solid')

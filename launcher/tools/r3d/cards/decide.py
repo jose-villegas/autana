@@ -19,7 +19,7 @@ from r3d.obj import alpha_tested
 from r3d.worker_pool import NULL_RECORDER
 from r3d.objects.allocate import FLOOR_SHARE
 from r3d.objects.budget import prototype_groups
-from r3d.objects.carve import FREE_REPEAT, free_shapes
+from r3d.objects.carve import FREE_REPEAT, MIN_COPIES, repeat_contacts
 from r3d.objects.instances import Instance, match_instances, source_objects
 
 
@@ -192,9 +192,9 @@ def candidate_materials(src, settings, reserved=()):
 
 
 def promote_repeats(src, rules, materials, position_scale):
-    """Add FREE_REPEAT to `rules` in place for every copy of a non-touching whole-object repeat
-    with a candidate cutout. Cards then group by prototype. The rule stays even if the material
-    returns to geometry."""
+    """Add FREE_REPEAT to `rules` in place when at least MIN_COPIES untouched copies of a whole
+    object share a candidate cutout. The rule stays if the material returns to geometry. Touching
+    copies stay uncarved; their cutouts can still share cards within the uncarved partition."""
     tested = alpha_tested(src.textures)
     candidates = {}
     for material, _, ids, _ in materials:
@@ -204,8 +204,11 @@ def promote_repeats(src, rules, materials, position_scale):
                     candidates.setdefault(owner, set()).add(material)
     if not candidates:
         return
-    for shape in free_shapes(src.p, src.tri_v, src.tri_m, src.tri_o, src.object_names, rules, position_scale):
-        owners = [int(copy.object_name) for copy in shape.instances]
+    groups, touched = repeat_contacts(src.p, src.tri_v, src.tri_m, src.tri_o, src.object_names, rules, position_scale)
+    for group in groups:
+        owners = [obj for obj in group if obj not in touched]
+        if len(owners) < MIN_COPIES:
+            continue
         eligible = set().union(*(candidates[obj] for obj in owners if obj in candidates))
         if not eligible:
             continue
