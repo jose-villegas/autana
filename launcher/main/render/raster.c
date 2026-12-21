@@ -1102,8 +1102,50 @@ instance_order_compare(const void* first, const void* second) {
     return a->entry - b->entry;
 }
 
-/* From this many kept boxes an instance keys on its second nearest: one near box cannot pull its far bulk forward. */
+/* From this many kept boxes an instance keys on their upper median depth, otherwise on the nearest. */
 #define INSTANCE_ORDER_OUTLIER_BOXES 3
+
+/* Splits depths[first..last] around `pivot`: returns the end of the low part, the high part starts at *high. */
+static int
+partition_depths(float* depths, int first, int last, float pivot, int* high) {
+    int left = first;
+    int right = last;
+    while (left <= right) {
+        while (depths[left] < pivot) {
+            left++;
+        }
+        while (depths[right] > pivot) {
+            right--;
+        }
+        if (left <= right) {
+            const float swap = depths[left];
+            depths[left++] = depths[right];
+            depths[right--] = swap;
+        }
+    }
+    *high = left;
+    return right;
+}
+
+static float
+upper_median(float* depths, int count) {
+    const int middle = count / 2;
+    int first = 0;
+    int last = count - 1;
+    while (first < last) {
+        const float pivot = depths[(first + last) / 2];
+        int left;
+        const int right = partition_depths(depths, first, last, pivot, &left);
+        if (middle <= right) {
+            last = right;
+        } else if (middle >= left) {
+            first = left;
+        } else {
+            return pivot;
+        }
+    }
+    return depths[middle];
+}
 
 /* The instance's sort depth over its kept cluster boxes `culled[1..culled[0]]`. */
 static float
@@ -1111,17 +1153,18 @@ instance_order_depth(draw_work_t* work, const r3d_instance_t* instance, const ui
     r3d_lens_t lens;
     instance_lens(&work->picture, instance, NULL, &lens);
     const planef_t plane = r3d_lens_depth_plane(&lens);
-    float nearest = INFINITY;
-    float second = INFINITY;
-    for (int c = 1; c <= culled[0]; c++) {
-        const box3f_t bounds = box3f_from_box3s(instance->mesh->clusters[culled[c]].bounds, 1.0F);
-        const float near = box3f_plane_distance_min(bounds, plane);
-        if (near < second) {
-            second = mathf_max(nearest, near);
-            nearest = mathf_min(nearest, near);
-        }
+    /* Rows are unused until transform and follow the float-aligned vertex array. */
+    _Static_assert(sizeof(r3d_pipeline_rows_t) >= sizeof(float), "one depth per cluster");
+    float* depths = (float*)(void*)work->buffers.rows;
+    const int count = culled[0];
+    for (int c = 0; c < count; c++) {
+        const box3f_t bounds = box3f_from_box3s(instance->mesh->clusters[culled[c + 1]].bounds, 1.0F);
+        depths[c] = box3f_plane_distance_min(bounds, plane);
     }
-    return culled[0] >= INSTANCE_ORDER_OUTLIER_BOXES ? second : nearest;
+    if (count < INSTANCE_ORDER_OUTLIER_BOXES) {
+        return count == 1 ? depths[0] : mathf_min(depths[0], depths[1]);
+    }
+    return upper_median(depths, count);
 }
 
 static __attribute__((noinline)) void
