@@ -717,7 +717,13 @@ revision: `reference_render.py` draws the poses, `FILE` sampled at the renderer'
 `--dt` by `tools/anim/track_host.py --every`, once per scene, poses and
 `--samples`, and the render's frames are scored against them. The traced
 set keeps its poses in `poses.txt`, and a scored frame whose `.poses.csv` row
-is missing or stands anywhere else is refused (`reference_poses.py`). It writes
+is missing or stands anywhere else is refused (`reference_poses.py`).
+
+Scoring rejects video frames that scale the reference width and height
+unequally and material ID captures whose viewport aspect differs from the
+reference by more than one pixel of rounding.
+
+`render_compare.sh` writes
 `<label>.mp4` (reference, render, error heatmap) at `--fps`
 30, 40, 60 or 80, and one reference line per frame in `summary.txt`. The
 header of `render_compare.sh` has the details. For a direct

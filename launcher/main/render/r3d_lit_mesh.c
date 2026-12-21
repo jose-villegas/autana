@@ -5,8 +5,8 @@
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
-#include "asset/asset_bytes.h"
 #include "asset/asset_entry.h"
+#include "collections/bytes.h"
 #include "math/scalar/mathi.h"
 #include "render/lcol_format.h"
 #include "render/llod_format.h"
@@ -47,7 +47,7 @@ _Static_assert(HEADER_WORDS * sizeof(uint32_t) == R3D_LIT_MESH_HEADER_BYTES, "th
 
 static uint32_t
 word(const uint8_t* data, int index) {
-    return asset_read_u32(data + ((size_t)index * sizeof(uint32_t)));
+    return bytes_read_u32(data + ((size_t)index * sizeof(uint32_t)));
 }
 
 /* A pointer to `count` items of `bytes` each at `offset`, or NULL when they
@@ -248,8 +248,8 @@ r3d_lit_mesh_levels_from_asset(const asset_view_t* levels, r3d_lit_mesh_t* mesh)
     if (status != ASSET_OK) {
         return status;
     }
-    const uint16_t groups = asset_read_u16(levels->data + LLOD_AT_GROUP_COUNT);
-    const uint32_t clusters = asset_read_u32(levels->data + LLOD_AT_CLUSTER_COUNT);
+    const uint16_t groups = bytes_read_u16(levels->data + LLOD_AT_GROUP_COUNT);
+    const uint32_t clusters = bytes_read_u32(levels->data + LLOD_AT_CLUSTER_COUNT);
     if (clusters != (uint32_t)mesh->cluster_count || groups == 0) {
         return ASSET_ERR_FORMAT;
     }
@@ -286,9 +286,9 @@ r3d_lit_mesh_morph_from_asset(const asset_view_t* morph, r3d_lit_mesh_t* mesh) {
     if (status != ASSET_OK) {
         return status;
     }
-    const uint16_t flags = asset_read_u16(morph->data + LMOR_AT_FLAGS);
-    const uint32_t clusters = asset_read_u32(morph->data + LMOR_AT_CLUSTER_COUNT);
-    const uint32_t vertices = asset_read_u32(morph->data + LMOR_AT_VERTEX_COUNT);
+    const uint16_t flags = bytes_read_u16(morph->data + LMOR_AT_FLAGS);
+    const uint32_t clusters = bytes_read_u32(morph->data + LMOR_AT_CLUSTER_COUNT);
+    const uint32_t vertices = bytes_read_u32(morph->data + LMOR_AT_VERTEX_COUNT);
     if (mesh->cluster_lod == NULL || clusters != (uint32_t)mesh->cluster_count
         || vertices != (uint32_t)mesh->vertex_count || (flags & ~LMOR_LANDING) != 0
         || ((flags & LMOR_LANDING) != 0 && mesh->face_colors != NULL)) {
@@ -508,14 +508,14 @@ typedef struct {
 
 static asset_status_t
 lcol_layout(const asset_view_t* asset, uint16_t set, const r3d_lit_mesh_t* mesh, lcol_layout_t* layout) {
-    const uint16_t encoding = asset_read_u16(asset->data + LCOL_AT_ENCODING);
-    const uint32_t sets = asset_read_u32(asset->data + LCOL_AT_SET_COUNT);
+    const uint16_t encoding = bytes_read_u16(asset->data + LCOL_AT_ENCODING);
+    const uint32_t sets = bytes_read_u32(asset->data + LCOL_AT_SET_COUNT);
     if (encoding != LCOL_ENCODING_RGB888 && encoding != LCOL_ENCODING_RGB565) {
         return ASSET_ERR_FORMAT;
     }
     layout->vertex = encoding == LCOL_ENCODING_RGB888;
-    layout->count = asset_read_u32(asset->data + LCOL_AT_COUNT);
-    layout->back_count = asset_read_u32(asset->data + LCOL_AT_BACK_COUNT);
+    layout->count = bytes_read_u32(asset->data + LCOL_AT_COUNT);
+    layout->back_count = bytes_read_u32(asset->data + LCOL_AT_BACK_COUNT);
     layout->stride = layout->vertex ? LCOL_RGB888_BYTES : LCOL_RGB565_BYTES;
     const uint32_t expected = (uint32_t)(layout->vertex ? mesh->vertex_count : mesh->triangle_count);
     if (sets == 0 || set >= sets || layout->count != expected

@@ -38,7 +38,7 @@ flat_map_key(const flat_map_t* map, size_t index) {
 static inline flat_map_status_t
 flat_map_open(flat_map_t* map, const void* rows, size_t count, size_t stride, size_t key_offset, size_t* clash) {
     assert(key_offset + sizeof(uint32_t) <= stride);
-    *map = (flat_map_t){rows, count, stride, key_offset};
+    *map = (flat_map_t){(const uint8_t*)rows, count, stride, key_offset};
     for (size_t i = 1; i < count; i++) {
         const uint32_t before = flat_map_key(map, i - 1);
         const uint32_t key = flat_map_key(map, i);

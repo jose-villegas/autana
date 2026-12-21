@@ -55,6 +55,8 @@ project directories (two git worktrees, say), each built with `autana build`.
 `--test` takes a case-sensitive pattern; the board filters, so the capture is
 much shorter than a full suite. A pattern that matches nothing fails and lists
 the suite's tests. It needs a diagnostics build (`autana flash diag`).
+Patterns over the length or count limit in the project's `launcher/test/suites.h`
+are refused before the lock, the build and the flash.
 
 A test name is its function name, then any case segments its table loop gave it
 (`RUN_TEST_CASE`, [Writing a test](../testing/Writing-a-Test.md#conventions)):

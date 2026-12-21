@@ -50,6 +50,7 @@ static const settings_section_t SECTIONS[] = {
 static void
 fixture(int quarter, bool on) {
     ui_init();
+    ui_show_status(true);
     ui_set_transform(ui_transform_quarter_turn(quarter, GFX_WIDTH, GFX_HEIGHT));
     for (int i = 0; i < ROW_COUNT; i++) {
         values[i] = on;
@@ -133,6 +134,9 @@ test_a_tap_on_a_row_calls_only_that_rows_owner(void) {
         for (int y = 0; y < ui_height(); y += TAP_STEP_PX) {
             const vec2i_t panel = affine2x_map_pixel(&t, (vec2i_t){ui_width() / 2, y});
             const int row = tap(panel);
+            if (y < UI_STATUS_BAR_HEIGHT) {
+                TEST_ASSERT_EQUAL_INT(-1, row);
+            }
             if (row >= 0) {
                 TEST_ASSERT_TRUE_MESSAGE(row >= last, "a lower tap reached a higher row");
                 last = row;
@@ -161,6 +165,7 @@ test_every_fixed_string_fits_its_row_at_both_canvases(void) {
         recti_t row;
         recti_t label;
         TEST_ASSERT_TRUE(ui_probe_widget(settings_panel_clock_label, &row));
+        TEST_ASSERT_EQUAL_INT(UI_STATUS_BAR_HEIGHT + UI_PADDING + UI_TITLE_HEIGHT + UI_ROW_GAP, row.y);
         TEST_ASSERT_TRUE(ui_probe_text(settings_panel_clock_label, &label));
         const int label_room = row.x + row.w - label.x;
         for (int i = 0; i < ROW_COUNT; i++) {

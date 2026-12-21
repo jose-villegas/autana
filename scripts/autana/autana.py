@@ -1185,10 +1185,8 @@ def suite(args):
     reject_unknown("suite", rest)
     if rest:
         sys.exit(SUITE_USAGE)
-    # Only --flash reads the project; it is what gets built. Without it,
-    # `suite` is board-only: the capture still names a project (device.py's
-    # own --worktree is metadata, not something it builds), but any
-    # directory does, unvalidated.
+    # Without --flash, any directory can name the capture. If it has a
+    # suites.h, device.py also checks the filter against its limits.
     project = resolve_project() if flash else autana_config.project_dir().as_posix()
     runs = runs or "1"
     filtered = f" --test {','.join(tests)}" if tests else ""

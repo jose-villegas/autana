@@ -4,6 +4,22 @@
 at the left and the battery readout at the right. The panel corner radius
 sets the inset on each side.
 
+## Shell layout
+
+Home, system apps and apps with `.status_bar = true` reserve the top 32
+logical pixels. `ui_screen()` starts below the strip. For scrolling content
+use `ui_scroll_window(ui_content_rect())`. For custom drawing, `ui_top_inset()`
+gives the first available row, zero on a full-screen app. `ui_width()` and
+`ui_height()` still measure the entire canvas.
+
+The shell samples local time and the cached battery once a second. The low
+threshold comes from the PMU, with a 10% fallback. Charging follows current
+flow. The clock and battery have no background. When a reading changes,
+`ui_end()` restores the page colour behind the old glyphs and `ui_end_over()`
+asks the backdrop to repaint there. Apps drawing directly to the framebuffer
+must paint beneath the readout each frame. Band and expanded frames replay
+the readout over the app's pixels.
+
 ## Example
 
 <!-- generated: ui-status-bar-example check: python launcher/tools/gen/examples_doc.py --check -->

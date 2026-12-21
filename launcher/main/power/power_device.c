@@ -11,6 +11,7 @@
 static const char* TAG = "power";
 static bool pmu_open;
 static bool pmu_ready;
+static uint8_t warning_percent;
 static int64_t last_battery_us;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -54,6 +55,7 @@ power_start(void) {
         return;
     }
     pmu_ready = true;
+    warning_percent = warning.valid ? warning.warning_percent : 0;
     ESP_LOGI(TAG, "PWR button via %s, BOOT button on GPIO %d", BOARD_PMU_CHIP.name, BOARD_BOOT_GPIO);
 
     power_battery_t first;
@@ -75,6 +77,7 @@ power_read_battery_now(power_battery_t* out, power_raw_t* raw) {
         *out = (power_battery_t){0};
     }
     out->read_us = read_us;
+    out->warning_percent = warning_percent;
     power_cache_store(&cache, out);
     return ok;
 }

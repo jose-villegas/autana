@@ -234,7 +234,8 @@ shows its label alone, and an icon its short text: the no-pack rows.
 | `UI_ROW_HEIGHT` | 64 | a list row |
 | `UI_ROW_GAP` | 8 | between rows |
 | `UI_MARGIN` | 16 | from the canvas edge |
-| `UI_TITLE_HEIGHT`, `UI_BANNER_HEIGHT` | 56 | a title strip; the empty status strip on the home screen |
+| `UI_TITLE_HEIGHT` | 56 | a title strip |
+| `UI_STATUS_BAR_HEIGHT` | 32 | the shell clock and battery strip |
 
 The panel is about 326 pixels per inch, from `screen.width_mm` in
 [`board.toml`](../../launcher/main/board/waveshare/esp32_s3_touch_amoled_1_8/board.toml).
@@ -280,7 +281,7 @@ it, keep it, and compare later.
 | `ui_end(background)` | the usual case. `UI_NO_BACKGROUND` draws over an app's own output instead of clearing |
 | `ui_end_over(paint_backdrop, fresh)` | the backdrop is a picture rather than a colour; `fresh` says where it painted this frame, or is `NULL` |
 | `ui_end_over_places(paint_backdrop, rects, count)` | the same, with the fresh places as `count` disjoint rects the caller holds, `NULL` for none given |
-| `ui_end_for_bands()`, `ui_replay_band()` | band mode, where the screen is drawn a strip at a time with no whole framebuffer kept. The shell passes `ui_replay_band()` to `gfx_band_run()` as the per-band overlay (see [`gfx/README.md`](../gfx/README.md)) |
+| `ui_end_for_bands()`, `ui_replay_band()` | In band mode `shell_frame_replay()` draws the app UI and then the status bar over each dirty band (see [`gfx/README.md`](../gfx/README.md)). |
 | `ui_invalidate()` | something replaced the screen behind the UI's back, so the next `ui_end()` must repaint |
 
 How a panel over a paused app and a drawn backdrop use these is in

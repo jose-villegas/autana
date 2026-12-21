@@ -30,6 +30,7 @@ import device  # noqa: E402
 import build_lock  # noqa: E402  (on the path device sets up)
 import device_lock  # noqa: E402
 from fake_serial import FakeConnection, Replies, VanishingConnection
+from suite_filter import SUITES_HEADER  # noqa: E402
 import fake_esp_idf  # noqa: E402
 import fake_flash  # noqa: E402
 from autana_config import BOARD_ENV  # noqa: E402
@@ -2057,6 +2058,12 @@ class BatchLockTests(Store):
     """`suite --runs N --flash` as the board and a second command see it:
     one lock from the flash to the last capture, and no request sent before
     the flashed image has booted to its console."""
+
+    def setUp(self):
+        super().setUp()
+        header = self.root / SUITES_HEADER
+        header.parent.mkdir(parents=True)
+        shutil.copy(ENGINE / SUITES_HEADER, header)
 
     def run_batch(self, runs=3, test_filter=None):
         board = PostFlashBoard(self.store, "someone-else")
