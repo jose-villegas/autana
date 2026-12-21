@@ -33,6 +33,7 @@ def free_shapes(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale
 
 
 def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked=()):
+    """{object: FREE_REPEAT} for every copy of the shapes free_shapes yields."""
     shapes = free_shapes(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked)
     return {int(instance.object_name): FREE_REPEAT for shape in shapes for instance in shape.instances}
 

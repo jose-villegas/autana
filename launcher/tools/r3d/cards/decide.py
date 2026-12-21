@@ -192,7 +192,9 @@ def candidate_materials(src, settings, reserved=()):
 
 
 def promote_repeats(src, rules, materials, position_scale):
-    """Retain the carve rule even if the material returns to geometry."""
+    """Add FREE_REPEAT to `rules` in place for every copy of a non-touching whole-object repeat
+    with a candidate cutout. Cards then group by prototype. The rule stays even if the material
+    returns to geometry."""
     tested = alpha_tested(src.textures)
     candidates = {}
     for material, _, ids, _ in materials:
