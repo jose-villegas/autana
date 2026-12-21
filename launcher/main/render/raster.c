@@ -1105,6 +1105,28 @@ instance_order_compare(const void* first, const void* second) {
 /* From this many kept boxes an instance keys on their upper median depth, otherwise on the nearest. */
 #define INSTANCE_ORDER_OUTLIER_BOXES 3
 
+/* Splits depths[first..last] around `pivot`: returns the end of the low part, the high part starts at *high. */
+static int
+partition_depths(float* depths, int first, int last, float pivot, int* high) {
+    int left = first;
+    int right = last;
+    while (left <= right) {
+        while (depths[left] < pivot) {
+            left++;
+        }
+        while (depths[right] > pivot) {
+            right--;
+        }
+        if (left <= right) {
+            const float swap = depths[left];
+            depths[left++] = depths[right];
+            depths[right--] = swap;
+        }
+    }
+    *high = left;
+    return right;
+}
+
 static float
 upper_median(float* depths, int count) {
     const int middle = count / 2;
@@ -1112,21 +1134,8 @@ upper_median(float* depths, int count) {
     int last = count - 1;
     while (first < last) {
         const float pivot = depths[(first + last) / 2];
-        int left = first;
-        int right = last;
-        while (left <= right) {
-            while (depths[left] < pivot) {
-                left++;
-            }
-            while (depths[right] > pivot) {
-                right--;
-            }
-            if (left <= right) {
-                const float swap = depths[left];
-                depths[left++] = depths[right];
-                depths[right--] = swap;
-            }
-        }
+        int left;
+        const int right = partition_depths(depths, first, last, pivot, &left);
         if (middle <= right) {
             last = right;
         } else if (middle >= left) {
