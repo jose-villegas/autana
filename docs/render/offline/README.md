@@ -28,6 +28,7 @@ flowchart LR
 | Page | Covers |
 |---|---|
 | [Mesh-Import.md](Mesh-Import.md) | The import file and its options, the geometry steps, objects and instances, the offline tools |
+| [Cards.md](Cards.md) | How masked quads replace railings and foliage and keep thin bars visible at a distance |
 | [Bake-Method.md](Bake-Method.md) | How a bake's light is computed: local occlusion, bounced light, the fidelity scores |
 | [Appearance-Fit.md](Appearance-Fit.md) | Fitting a baked mesh to reference renders: what each `fit` key does, the stages, the loss |
 | [Bake-Quality.md](Bake-Quality.md) | What each bake option buys, measured against the source, with every comparison image |

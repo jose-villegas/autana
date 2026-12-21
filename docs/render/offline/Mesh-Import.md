@@ -216,143 +216,20 @@ The image compares triangle removal with it disabled.
 
 #### cards
 
-Cards are what the literature calls a billboard cloud: textured quads with an
-alpha cutout that stand in for geometry, chosen greedily after Décoret et
-al.<sup>[[133]](../../Citations.md#decoret-2003)</sup>
+<a id="card-price"></a>
 
-`geometry.alpha_mask` enables automatic billboard clouds. Each accepted
-group becomes a double-sided shape with vertex colours,
-[LUVS](../../assets/formats/LUVS.md) and [MASK1 LTEX](../../assets/formats/LTEX.md) pages.
-
-| Decision | Rule |
-|---|---|
-| Material candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
-| Group | An uncarved material fits as one group. When a mesh rule carves part of the material, split by source object and match rigid copies within the carved and uncarved sets. |
-| Acceptance | Each group must meet the coverage (`CARD_COVERED_MIN`), spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. Material cards also require coverage per object. |
-| Floor saving | Per owning object, its geometry floor with the group minus its floor once the group is cards, both at the allocation's floor share; summed over owners, less the triangles every card copy draws. |
-| Fidelity | Score every fitted group. A card that costs extra triangles must reduce held-out error by more than their measured price. |
-| Lattices | An opaque welded part must meet the depth and fill limits and show regular gaps between slender parallel members on the median scanline across either principal axis. An opening claim on any face excludes the whole part. |
-| Rows | Fit parallel bars and thin pickets with nearby rails first. If a group fails planarity, split it by picket plane normal and offset. Each run needs at least `UNIT_BARS_MIN` members. |
-| Curved rows | Similar solids at a regular pitch along a bend form one unit with the rail that spans them. One mask is unrolled along the row and drawn on quads that share edges. The fit also tries the rail as a [curve](#curves) beside an ornament strip. The cost picks the segment count and the form. |
-| Flush units | An opaque unit that sits flush on the surface behind it stays source geometry for a window card to draw. It is flush when, in more than half of the probe faces that see it, flattening it onto that surface moves the 95th percentile of its visible triangle centres by at most `FLAT_FRONT_SHIFT_PX` face pixels. Grilles a few centimetres from their window pass; railings standing clear of a wall do not. |
-| Fit order | Only accepted rows reserve triangles. Material cards can claim the rest, including rejected rows. A connected, fully masked part with visible texture gets a fallback unit fit if no material card claims any of its triangles. |
-| Fallback budget | Passing fallback groups rank by training views' source pixels per drawn triangle across all copies. Each group that fits takes its cost from `CARD_FALLBACK_SHARE` of the variant's triangle budget. Rows and material cards spend none of this share. |
-| Unit copies | All matched copies contribute probe weights to one fit. An accepted unit places its shared shape and pages on every copy, including copies outside the training views. |
-| Unit cost | The proportional budget is capped at the source triangle count for fully masked parts. Lattices use one quad. Other units allow the grid of quads needed to fit both axes within `CARD_MAX_SIDE`. |
-| Required claims | Each visible fully masked object needs at least one source triangle claimed by a stand-in. The camera region's free-space probes determine visibility. Fully transparent materials draw nothing. |
-| Mixed objects | The importer logs visible parts with unclaimed alpha-dropped triangles by material, including rejected rows. It counts parts and lost triangles. Opaque triangles without a card stay in the rest geometry. |
-| Overrides | For material candidates, `never` excludes and `always` skips the cut-out candidacy test. The acceptance gates still apply. |
-
-##### Card price
-
-Each group is kept as cards or as geometry by `D + lambda * N`<sup>[[174]](../../Citations.md#shoham-1988)</sup><sup>[[175]](../../Citations.md#sullivan-1998)</sup>,
-where `N` is drawn triangles and `D` is held-out error; a tie keeps geometry.
-
-```mermaid
-flowchart LR
-    Group["Accepted group"] --> Score["Score both forms<br/>D held-out error · N drawn triangles"]
-    Sweep["Sweep both limits around the budget<br/>all cards, one floor share"] --> Price["lambda = hull slope<br/>at the base drawn count"]
-    Score --> Pick{"card D + lambda·N<br/>below geometry's?"}
-    Price --> Pick
-    Pick -- yes --> Card["Cards"]
-    Pick -- no --> Geo["Geometry, own floor per member"]
-    Card --> Fit{"Choice fits<br/>the budget?"}
-    Geo --> Fit
-    Fit -- no --> Raise["Raise lambda past the lower-median<br/>break-even price, once"]
-    Raise --> Again{"Fits?"}
-    Again -- no --> All["All cards, as the sweep allocated"]
-```
-
-| Step | Rule |
-|---|---|
-| Error `D` | Blurred CIE76 summed over every pixel of the held-out probe faces that see the group, under the bake lighting and `render_compare`'s blur. Cards fit both sides to light sampled over opaque texels; the source and newly exposed background take light at ray hits. |
-| Price `lambda` | The negative slope of the lower convex hull of (drawn triangles, held-out error) at the base drawn count. At a hull vertex it averages the adjacent rates; a flat count or no gain gives zero. The log lists the points, the hull and the RMS distance above it. |
-| Geometry floor | Each connected member of a scored group has its own floor; a welded lattice keeps its bar count and separate openings. A masked quad that wins as geometry keeps its faces with a MASK1 page at their source UVs. |
-| Held bars | An unclaimed row with at least `UNIT_BARS_MIN` slender bars whose width varies by at most `UNIT_REPEAT_CV_MAX` reserves a floor per bar; other members stay in the shared collapse. A bar at least `KEEP_ANY_COVERAGE` pixels wide, measured at its centre depth in the nearest probe face, holds a two-sided rectangle, or its source faces if they cost no more. |
-| Lattice mask | Projects the full depth onto the principal plane; the middle scanlines avoid the end rails. `units.py` sets the scan range, minimum member count and aspect, gap variation, depth and fill. |
-| Over budget | The raised lambda is tried once. The all-card fallback is the allocation the sweep already ran, so it fits. Every group then uses the same price and floor share. |
-
-Material cards are fitted as follows.
-
-1. Select and bake planes by probe-weighted area. Resume selection by the
-   combined shortfall in individual object coverage or if the silhouettes
-   still fail.
-2. Leave objects below the coverage gate in the rest geometry and refit the
-   remaining objects. Rigid copies share a card shape and get separate lighting.
-3. Spill measures visible opaque texels whose probe rays see through the
-   alpha-tested source. Double slab half-depth and radius until the gates
-   pass or the limit `CARD_SLAB_DOUBLINGS` is reached.
-4. If the best slab fails a silhouette gate, test the crossed cards against
-   the same gates.
-
-Training probe faces weight samples by visible projected size, with depth
-floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
-cannot outweigh the rest. The grid
-covers the scene camera's region, else the source bounds. Its default
-spacing is `PROBE_SPACING_NEAR_PLANES` near planes (`views/probes.py`).
-
-The near plane comes from the scene camera, else `PROBE_NEAR_SHARE` of the
-source diagonal. `geometry.probes.spacing` overrides spacing. Selection
-uses the seed in `reference_set.py` and does not read a camera path.
-
-Seen weights average one per copy and are summed across copies. Unseen samples weigh zero. Rays use
-[per-hit alpha testing](Bake-Method.md#fidelity-against-a-reference).
-
-Silhouette IoU counts views equally wherever the source or cards show the
-group. The comparison places all copies and preserves occlusion from the
-rest of the source. Held-out IoU is recorded separately.
-
-Unit silhouettes count a panel pixel when any supersample hits, on both
-the source and the placed cards. Training coverage is the share of source
-pixels matched, and spill is the share of card pixels without a source hit.
-
-A scene camera region also sets the floor for a ring of
-`CARD_RING_VIEWS` azimuths about the group's first copy. The ring rises
-to the group's lower edge if needed and uses the median training
-distance to the nearest copy as its radius. Its visible-view IoU must
-reach `CARD_RING_SILHOUETTE_MIN`.
-
-Crossed cards share the opaque samples' area centroid. Their vertical planes
-are spaced evenly around world up, starting with the horizontal principal
-axis as a normal. A horizontal card completes the set.
-
-Each crossed mask projects the group's full depth onto the plane. An opaque
-sample counts toward coverage when its projection lands on a kept texel.
-The same seen-area weights and coverage threshold apply to slab and crossed cards.
+`geometry.alpha_mask` enables automatic card selection. Use `geometry.cards`
+to tune it. [Masked cards](Cards.md) shows how the importer replaces bars
+and foliage, keeps gaps open and [prices each group](Cards.md#card-price).
 
 | Key | Meaning | Default |
 |---|---|---|
-| `never` | Material names kept as geometry. | `[]` |
-| `always` | Material names eligible even without enough see-through samples. | `[]` |
+| `never` | Exclude these materials from material card selection. | `[]` |
+| `always` | Skip the see-through test for these materials. Coverage and silhouette checks still apply. | `[]` |
 | `epsilon` | Starting slab half-depth in source units. | `CARD_EPSILON` in `cards/__init__.py` |
 | `area_cost` | Penalty per unit of card area. | `CARD_AREA_COST` in `cards/__init__.py` |
 
-| Sampling | Rule |
-|---|---|
-| Texel size | The first batch's median parent long side divided by `CARD_MASK_TEXELS`, shared by the set. Splitting at `CARD_MAX_SIDE` and trimming preserve it. |
-| Slab hits | Fit cards use their final slab half-depth (`epsilon`). Crossed cards use the group's full extent along the plane normal. |
-| Corner albedo | Mask quadrants supply corner albedos, which receive bake light. |
-| Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |
-| Mip coverage | Card pages preserve the level-zero covered fraction by sharing texels among connected parts and ranking blocks by coverage, then direction and Bayer order ([LTEX](../../assets/formats/LTEX.md)). |
-| Unit sampling | The nearest training eye sets the slab and texel sizes in panel pixels. Unit depth caps the slab. Bar width and page size bound the texel size. Any supersample hit keeps the texel. |
-
-On a unit mask, a square of equally covered partial blocks can turn bars into a checkerboard.
-The importer counts source transitions along each axis and breaks ties across the bars first: the source
-mask, then its half size by plain Bayer order (a checkerboard) and with ties across the bars (bars kept).
-
-![A striped mask and its half-size mips with two different tie orders](../images/unit-mask-ties.png)
-
-Copies share a mesh and pages per handedness. Each prototype has its own
-`<shape_id>.uvs` and `<shape_id>.t<k>` bundle entries.
-Each cluster uses one page on chart zero; every triangle draws with that
-chart. No `textures.toml` entry is needed.
-
-| Budget | Rule |
-|---|---|
-| Triangle limits | Each copy draws its card and each prototype stores it; both totals are charged before allocating the remaining geometry. |
-| Fit | A card copy match names the material and, for partial coverage, lists accepted source object names in `objects`. The importer and camera references both use this match. The full source still casts and bounces light. |
-| Unit match | `unit` lists pairs of source object name and zero-based unit index within that object. A material match lists accepted rows in `exclude_units` using the same pairs. Each source triangle belongs to at most one stand-in. |
-| Levels | Cards bypass simplification and carry no coarser levels. |
+##### Card reports
 
 The CSV reports coverage, spill, IoU, accepted and rest object counts, and
 stored and drawn triangle costs per group. Generate it with
