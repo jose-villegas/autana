@@ -17,7 +17,7 @@ import contextlib
 from collections import deque
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts/lib"))
-from process_tree import end_with_parent, progressed  # noqa: E402,F401  (progressed: the stage guard's contract)
+from process_tree import end_with_parent  # noqa: E402
 
 GIB = 1024 ** 3
 WSL_MEMORY_REQUIRED_BYTES = 6 * GIB

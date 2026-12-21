@@ -23,7 +23,7 @@ from r3d.objects import stand_ins
 from r3d.objects.allocate import FLOOR_REFINE_STEPS, FLOOR_SHARE, BudgetError, Piece, cap, sample_error
 from r3d.objects.detail import MAX_ERROR_SHRINK, level
 from r3d.objects.view_raster import polygon_mask
-from r3d.process_budget import progressed
+from r3d.stage_progress import progressed
 from r3d.ray_query import RayQuery
 from r3d.shade import albedo_at, lit_colour, shade_cards, shade_placed, vertex_spacing
 from r3d.reference_set import probe_face, probe_views
