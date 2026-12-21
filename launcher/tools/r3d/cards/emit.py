@@ -13,7 +13,7 @@ from r3d.geometry import compact, face_normals
 from r3d.import_settings import active_mesh_rules, seal_camera
 from r3d.mesh_source import alpha_kept_source, with_triangles
 from r3d.objects.instances import place
-from r3d.process_budget import progressed
+from r3d.stage_progress import progressed
 from r3d.worker_pool import NULL_RECORDER
 from r3d.poses import focal_px
 from r3d.reference_set import probe_views
