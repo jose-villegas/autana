@@ -13,7 +13,7 @@ draw_toggle(const settings_toggle_t* row) {
 
 void
 settings_screen_draw(const settings_section_t* sections, int section_count) {
-    ui_scroll_window((recti_t){0, 0, ui_width(), ui_height()});
+    ui_scroll_window(ui_content_rect());
     for (int s = 0; s < section_count; s++) {
         ui_row(UI_TITLE_HEIGHT);
         ui_header(ui_next(), sections[s].heading);

@@ -50,7 +50,7 @@ typedef int (*sort_compare_t)(const void* a, const void* b);
 static inline void
 sort_insertion(void* base, size_t count, size_t size, sort_compare_t compare) {
     assert(size <= SORT_ELEMENT_MAX);
-    uint8_t* const bytes = base;
+    uint8_t* const bytes = (uint8_t*)base;
     uint8_t moving[SORT_ELEMENT_MAX];
     for (size_t i = 1; i < count; i++) {
         memcpy(moving, bytes + (i * size), size);

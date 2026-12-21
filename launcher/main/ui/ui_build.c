@@ -91,11 +91,8 @@ static bool transform_valid;
 static affine2x_t inverse;
 static mu_Rect logical_canvas;
 
-/* See ui.h's own comment above ui_layout_generation() for what this counts
- * and, more importantly, what it is not. Bumped in the same branch of
- * ui_set_transform() below that already calls ui_invalidate(); a genuine
- * transform change is the one and only thing that increments it. */
 static uint32_t layout_generation;
+static int top_inset;
 
 /* Every (font, scale) pair anyone has asked for, so the same pair always
  * yields the same address; see intern_font_scaled() below for why that
@@ -217,9 +214,6 @@ ui_set_transform(affine2x_t t) {
         return;
     }
     use_transform(t);
-    /* Past affine2x_equal()'s early return, so this IS a genuine change;
-     * see ui_layout_generation()'s comment in ui.h for what counts as one
-     * and why this is the only place that gets to bump it. */
     layout_generation++;
     if (!transform_valid) {
 #ifdef DEVICE_BUILD
@@ -264,6 +258,7 @@ ui_invalidate(void) {
 
 void
 ui_init(void) {
+    top_inset = 0;
     ui_band_init();
     ui_face_init();
     mu_init(&ui_ctx);
@@ -325,14 +320,14 @@ static void
 feed_input(const input_t* input) {
     input_t logical = *input;
     logical.point = ui_to_logical(input->point);
-    if (logical.pressed) {
+    if (logical.pressed && (!top_inset || logical.point.y >= top_inset)) {
         const mu_Vec2 aim =
             ui_snap_point(snap_rects, snap_rect_count, mu_vec2(logical.point.x, logical.point.y), reach);
         ui_pointer_aim(&ui_pointer_state, (vec2i_t){aim.x, aim.y});
     }
     /* The lift snaps like the press, so a control pressed by a snap fires on
      * its release. */
-    if (logical.released) {
+    if (logical.released && (!top_inset || logical.point.y >= top_inset)) {
         const mu_Vec2 lift =
             ui_snap_point(snap_rects, snap_rect_count, mu_vec2(logical.point.x, logical.point.y), reach);
         logical.point = (vec2i_t){lift.x, lift.y};
@@ -374,6 +369,26 @@ ui_width(void) {
 int
 ui_height(void) {
     return logical_canvas.h;
+}
+
+int
+ui_top_inset(void) {
+    return top_inset;
+}
+
+void
+ui_show_status(bool visible) {
+    const int next = visible ? UI_STATUS_BAR_HEIGHT : 0;
+    if (top_inset != next) {
+        top_inset = next;
+        layout_generation++;
+        ui_invalidate();
+    }
+}
+
+recti_t
+ui_content_rect(void) {
+    return (recti_t){0, top_inset, ui_width(), ui_height() - top_inset};
 }
 
 int
@@ -473,7 +488,7 @@ ui_slider_int_id(mu_Context* c, mu_Id id, int* value, int lo, int hi, int step, 
  * with it, not next frame. */
 int
 ui_begin_screen(mu_Context* ctx_, const char* title, int opt) {
-    const mu_Rect r = mu_rect(0, 0, ui_width(), ui_height());
+    const mu_Rect r = ui_mu_from_recti(ui_content_rect());
     const int open = mu_begin_window_ex(ctx_, title, r, opt);
 
     if (open) {

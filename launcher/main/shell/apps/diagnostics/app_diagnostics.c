@@ -81,7 +81,8 @@ diagnostics_draw(const input_t* input) {
     /* Redrawn every frame rather than cached: the shell owns the framebuffer
      * and the previous app may have left anything in it. */
     if (page == 0) {
-        const post_ui_report_t report = {.title = POST_LAYOUT_TITLE, .quarter = display_quarter_now()};
+        const post_ui_report_t report = {
+            .title = POST_LAYOUT_TITLE, .quarter = display_quarter_now(), .top_inset = ui_top_inset()};
         post_ui_draw_report(&report);
     }
 #if CONFIG_LAUNCHER_SELFTEST
@@ -106,6 +107,7 @@ diagnostics_frame(uint32_t dt_ms, const input_t* input) {
     if (selftest_pending) {
         selftest_pending = false;
         selftest_failures = selftest_run();
+        ui_show_status(true);
         /* selftest_run()'s own tests set ui_set_transform() to a fixed
          * sequence of quarter-turns ending wherever the LAST test left
          * it, not the board's real orientation, restored here

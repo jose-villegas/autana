@@ -109,6 +109,38 @@ fixture(app_t* apps, size_t count) {
 }
 
 static void
+test_a_minute_change_leaves_the_settled_grid_clean(void) {
+    app_t apps[] = {{.name = "Alpha"}, {.name = "Beta"}};
+    fixture(apps, sizeof apps / sizeof *apps);
+    ui_ridge_set_ambient(false);
+    ui_ridge_set_gravity(vec3f_unit_y(), 0);
+    ui_ridge_settle();
+    ui_status_t reading = {.minute_of_day = 0};
+    ui_prepare_status(&reading);
+    frame(false, false);
+    TEST_ASSERT_FALSE(frame(false, false));
+    reference = snapshot();
+    TEST_ASSERT_NOT_NULL(reference);
+    ui_ridge_paint_reference_for_test(gfx_framebuffer());
+    TEST_ASSERT_EQUAL_HEX16(gfx_framebuffer()[GFX_WIDTH / 2], reference[GFX_WIDTH / 2]);
+    memcpy(gfx_framebuffer(), reference, GFX_FRAMEBUFFER_BYTES);
+    reading.minute_of_day++;
+    ui_prepare_status(&reading);
+    ui_launcher_frame(&(input_t){0}, FRAME_MS);
+    const size_t strip_pixels = GFX_WIDTH * UI_STATUS_BAR_HEIGHT;
+    TEST_ASSERT_NOT_EQUAL(0, memcmp(reference, gfx_framebuffer(), strip_pixels * sizeof *reference));
+    TEST_ASSERT_EQUAL_MEMORY(reference + strip_pixels, gfx_framebuffer() + strip_pixels,
+                             (PIXELS - strip_pixels) * sizeof *reference);
+    TEST_ASSERT_FALSE(gfx_region_dirty(0, GFX_HEIGHT / 2, GFX_WIDTH, 1));
+    gfx_present();
+    TEST_ASSERT_FALSE(frame(false, false));
+    memcpy(reference, gfx_framebuffer(), GFX_FRAMEBUFFER_BYTES);
+    ui_invalidate();
+    frame(false, false);
+    TEST_ASSERT_EQUAL_MEMORY(reference, gfx_framebuffer(), GFX_FRAMEBUFFER_BYTES);
+}
+
+static void
 test_launcher_backdrop_motion_and_rest(void) {
     app_t apps[] = {
         {.name = "Alpha", .summary = "First screen"},
@@ -404,6 +436,7 @@ void
 suite_ridge_backdrop(void) {
     RUN_TEST(test_boot_flat_without_initial_sample_keeps_landscape);
     RUN_TEST(test_launcher_backdrop_motion_and_rest);
+    RUN_TEST(test_a_minute_change_leaves_the_settled_grid_clean);
     RUN_TEST(test_the_ridge_moving_under_the_tiles_equals_a_whole_repaint);
     RUN_TEST(test_ambient_off_ignores_deliberate_shake);
     RUN_TEST(test_weak_shake_scales_spring_offset);

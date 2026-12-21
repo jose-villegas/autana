@@ -141,6 +141,10 @@ class NightlyTests(unittest.TestCase):
                                  side_effect=AssertionError("test attempted a real process launch"))
             guard.start()
             self.addCleanup(guard.stop)
+        for owner in (chain, layout_measure):
+            fake = patch.object(owner, "autana_command", side_effect=lambda *words, override=None: ["autana", *words])
+            fake.start()
+            self.addCleanup(fake.stop)
         stop = patch.object(chain, "stop_process_tree")
         self.stop_tree = stop.start()
         self.addCleanup(stop.stop)
@@ -263,6 +267,26 @@ class NightlyTests(unittest.TestCase):
 
     def test_a_step_that_registers_none_of_the_suites_fails_its_capture(self):
         self.assertEqual(self.night_suites(("missing",), self.steps((1, 5))), ([], ["capture_failed", "capture_failed"]))
+
+    def test_an_anchor_can_register_the_job_suite_before_its_scoped_image_links_it(self):
+        (self.repo / "launcher/test/suite_job.c").write_text("SUITE_REGISTER(suite_job)")
+        chain.git(self.repo, "add", "launcher/test/suite_job.c")
+        scope = self.repo / "launcher/test/scope_perf.cmake"
+        scope.write_text("list(APPEND perf_scope_srcs suites/suite_fixture.c)")
+        probe = ("suite_job", "test_empty_fork_join_cost", "-")
+        requested = [probe, *self.args.suite]
+        self.assertEqual(chain.step_suites(self.repo, requested), self.args.suite)
+        scope.write_text("list(APPEND perf_scope_srcs suites/suite_fixture.c suites/suite_job.c)")
+        self.assertEqual(chain.step_suites(self.repo, requested), requested)
+
+    def test_one_silent_suite_invalidates_a_capture_with_other_timings(self):
+        for name, tests in (("suite_job", "test_empty_fork_join_cost"), ("run_water_perf_suite", "-")):
+            suites = {name: dict(tests=tests, runs=[dict(rows={})]),
+                      "suite": dict(tests="-", runs=[dict(rows={"step": 42})])}
+            with self.subTest(suite=name), self.capture_with(suites=suites):
+                results, _, _ = self.run_chain(self.steps((1,)))
+                self.assertEqual(results[0].outcome, "capture_failed")
+                self.assertFalse(results[0].report)
 
     def test_lane_timestamps_and_timeline(self):
         marker = self.clock.now().isoformat()
@@ -701,8 +725,56 @@ class NightlyTests(unittest.TestCase):
     def test_night_whose_lanes_ran_reports_boards_ran_even_with_failed_tests(self):
         self.assertEqual(self.boards_ran(failed=True), (1, "boards_ran=true\n"))
 
+    def test_night_whose_lanes_passed_reports_boards_ran(self):
+        self.assertEqual(self.boards_ran(), (0, "boards_ran=true\n"))
+
     def test_night_with_an_unplugged_lane_reports_boards_did_not_run(self):
         self.assertEqual(self.boards_ran(unplugged=True), (0, "boards_ran=false\n"))
+
+    def unlaned_night(self, args, launch=None):
+        """run_night's exit status and the output it hands the workflow, for a night whose plan has no lane."""
+        output = self.root / "github-output"
+        output.unlink(missing_ok=True)
+        launch = launch or Mock(side_effect=AssertionError("no board was free"))
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(output)), patch("builtins.print"):
+            status = chain.run_night(args, clock=self.clock, launch=launch)
+        return status, output.read_text()
+
+    def test_a_night_whose_every_listed_board_stayed_busy_reports_a_skip(self):
+        busy = {"held": self.row("2124", state="held"), "gated": self.row("2124", gated="person at the desk"),
+                "queued": self.row("2124", waiting=[dict(owner="day@job:1")])}
+        for why, board in busy.items():
+            with self.subTest(why=why), self.fleet(([board], [])):
+                self.clock = Clock(22, 30)
+                self.assertEqual(self.unlaned_night(self.empty_night(3)), (0, "boards_ran=skipped\n"))
+
+    def test_a_night_held_past_its_cutoff_reports_a_skip(self):
+        for after in (timedelta(0), timedelta(hours=2)):
+            with self.subTest(after=after):
+                args, planned, _ = self.late_plan(after)
+                self.assertEqual((planned["lanes"], planned["listed"]), ({}, ["2124"]))
+                night = SimpleNamespace(plan=args.out, repo=self.repo, data=self.args.data, out=self.args.out,
+                                        suite=self.args.suite)
+                self.assertEqual(self.unlaned_night(night), (0, "boards_ran=skipped\n"))
+                # Board health counts lane manifests as successes: a skipped night leaves none.
+                self.assertEqual(list(self.args.data.glob("scoped/*/*/night.json")), [])
+
+    def test_a_night_with_no_board_listed_or_a_lane_that_failed_to_start_is_no_skip(self):
+        refused = Mock(side_effect=OSError("launch refused"))
+        for why, listing, launch in (("missing", ([], []), None), ("unreachable", ([], ["legion"]), None),
+                                     ("not started", ([self.row("2124")], []), refused)):
+            with self.subTest(why=why), self.fleet(listing):
+                self.clock = Clock(22, 30)
+                self.assertEqual(self.unlaned_night(self.empty_night(3), launch), (1, "boards_ran=false\n"))
+
+    def test_a_cancelled_night_reports_nothing(self):
+        output = self.root / "github-output"
+        args = self.empty_night(3)
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(output)), patch("builtins.print"), \
+                patch.object(chain, "board_listing", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            chain.run_night(args, clock=self.clock, launch=Mock())
+        self.assertFalse(output.exists())
 
     def test_supervisor_failed_lane_does_not_stop_joiner(self):
         status, commands, _, manifests = self.supervise(failed=True)
@@ -2114,6 +2186,24 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(chain.history_steps(self.repo, "HEAD")[-1].pr, 999)
 
 class LaneSettingsTests(unittest.TestCase):
+    def nightly_suites(self):
+        workflow = yaml.safe_load((chain.REPO / ".github/workflows/nightly-perf.yml").read_text())
+        return [row.split("|") for row in workflow["env"]["NIGHTLY_SUITES"].splitlines() if row]
+
+    def test_scoped_flash_starts_the_worker_before_allocating_the_sand_grid(self):
+        first = layout_measure.split_filters(self.nightly_suites(), layout_measure.filter_limits(chain.REPO))[0]
+        self.assertEqual(first, ("suite_job", "test_empty_fork_join_cost", "-"))
+        self.assertIn("suites/suite_job.c", (chain.REPO / "launcher/test/scope_perf.cmake").read_text())
+
+    def test_nightly_water_command_reads_the_recorded_tour(self):
+        template = next(cmd for name, _, cmd in self.nightly_suites() if name == "run_water_perf_suite")
+        capture = chain.REPO / "docs/render/data/water-stages-board.log"
+        with tempfile.TemporaryDirectory() as folder:
+            table = make_table(template, capture, Path(folder) / "water.md")
+            rows = parse_report(table)
+        for part in ("frame", "update", "draw"):
+            self.assertGreater(rows[f"water rest {part}"], 0)
+
     def test_workflow_lanes_run_after_prepare_failure_and_publish_after_failure(self):
         workflow = yaml.safe_load((PERF.parents[2] / ".github/workflows/nightly-perf.yml").read_text())
         steps = {step.get("name"): step for step in workflow["jobs"]["nightly"]["steps"]}

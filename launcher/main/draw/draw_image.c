@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "asset/asset_bytes.h"
+#include "collections/bytes.h"
 #include "draw/draw_image_format.h"
 #include "image/pixel/rgb565.h"
 
@@ -15,14 +15,14 @@ draw_image_open_alpha(asset_view_t entry, image_t* color, image_t* alpha) {
         return ASSET_ERR_BOUNDS;
     }
     const uint8_t* at = entry.data;
-    if (asset_read_u16(at) != DRAW_IMAGE_VERSION) {
+    if (bytes_read_u16(at) != DRAW_IMAGE_VERSION) {
         return ASSET_ERR_VERSION;
     }
-    const uint16_t width = asset_read_u16(at + DRAW_IMAGE_AT_WIDTH);
-    const uint16_t height = asset_read_u16(at + DRAW_IMAGE_AT_HEIGHT);
-    const uint32_t stride = asset_read_u32(at + DRAW_IMAGE_AT_STRIDE);
-    const uint32_t pixels = asset_read_u32(at + DRAW_IMAGE_AT_PIXELS);
-    const uint16_t format = asset_read_u16(at + DRAW_IMAGE_AT_FORMAT);
+    const uint16_t width = bytes_read_u16(at + DRAW_IMAGE_AT_WIDTH);
+    const uint16_t height = bytes_read_u16(at + DRAW_IMAGE_AT_HEIGHT);
+    const uint32_t stride = bytes_read_u32(at + DRAW_IMAGE_AT_STRIDE);
+    const uint32_t pixels = bytes_read_u32(at + DRAW_IMAGE_AT_PIXELS);
+    const uint16_t format = bytes_read_u16(at + DRAW_IMAGE_AT_FORMAT);
     const bool mono = format == DRAW_IMAGE_FORMAT_MONO1;
     const bool covered = format == DRAW_IMAGE_FORMAT_RGB565A8;
     if ((format != DRAW_IMAGE_FORMAT_RGB565 && !mono && !covered) || width == 0 || height == 0 || stride < width
