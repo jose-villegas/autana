@@ -5,8 +5,8 @@
 #include <string.h>
 #include "anim/anim_skeleton.h"
 #include "anim/anim_skeleton_format.h"
-#include "asset/asset_bytes.h"
 #include "asset/asset_entry.h"
+#include "collections/bytes.h"
 #include "render/r3d_skin_format.h"
 
 static asset_status_t
@@ -22,9 +22,9 @@ read_header(asset_view_t entry, r3d_skin_t* out) {
         || (influences != R3D_SKIN_INFLUENCES_MIN && influences != R3D_SKIN_INFLUENCES_MAX)) {
         return ASSET_ERR_FORMAT;
     }
-    const uint32_t vertices = asset_read_u32(entry.data + R3D_SKIN_AT_VERTICES);
-    const uint32_t inverse = asset_read_u32(entry.data + R3D_SKIN_AT_INVERSE);
-    const uint32_t records = asset_read_u32(entry.data + R3D_SKIN_AT_RECORDS);
+    const uint32_t vertices = bytes_read_u32(entry.data + R3D_SKIN_AT_VERTICES);
+    const uint32_t inverse = bytes_read_u32(entry.data + R3D_SKIN_AT_INVERSE);
+    const uint32_t records = bytes_read_u32(entry.data + R3D_SKIN_AT_RECORDS);
     const uint8_t stride = (influences * 2) + R3D_SKIN_RECORD_TAIL;
     const uint64_t inverse_end = (uint64_t)inverse + (joints * R3D_SKIN_MATRIX_WIDTH * sizeof(float));
     if (inverse % R3D_SKIN_ALIGNMENT != 0 || records % R3D_SKIN_ALIGNMENT != 0 || inverse < R3D_SKIN_HEADER_SIZE

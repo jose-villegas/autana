@@ -78,6 +78,9 @@ typedef struct app {
      * drag near an edge leaves it off and offers its own way home. */
     bool home_gesture;
 
+    /* Reserve the shell clock and battery strip. System apps always get it. */
+    bool status_bar;
+
     /* Opt-in, like home_gesture above: NULL unless an app sets it. If
      * set, called only from console_screenshot_dump()
      * (CONFIG_LAUNCHER_DEVELOPMENT builds only) to let the running app

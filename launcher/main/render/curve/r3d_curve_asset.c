@@ -1,8 +1,8 @@
 /* Validates and views a packed LCRV entry. */
 #include "render/curve/r3d_curve.h"
 
-#include "asset/asset_bytes.h"
 #include "asset/asset_entry.h"
+#include "collections/bytes.h"
 
 _Static_assert(sizeof(r3d_curve_t) == 16, "LCRV curve row layout");
 _Static_assert(sizeof(r3d_curve_knot_t) == 10, "LCRV knot row layout");
@@ -39,11 +39,11 @@ r3d_curve_set_from_asset(asset_view_t asset, r3d_curve_set_t* out) {
     if (status != ASSET_OK) {
         return status;
     }
-    if (asset_read_u16(asset.data + R3D_CURVE_AT_RESERVED) != 0) {
+    if (bytes_read_u16(asset.data + R3D_CURVE_AT_RESERVED) != 0) {
         return ASSET_ERR_FORMAT;
     }
-    const unsigned count = asset_read_u16(asset.data + R3D_CURVE_AT_COUNT);
-    const unsigned knots = asset_read_u16(asset.data + R3D_CURVE_AT_KNOT_COUNT);
+    const unsigned count = bytes_read_u16(asset.data + R3D_CURVE_AT_COUNT);
+    const unsigned knots = bytes_read_u16(asset.data + R3D_CURVE_AT_KNOT_COUNT);
     const size_t at = R3D_CURVE_HEADER_SIZE + (count * sizeof(r3d_curve_t));
     if (at + (knots * sizeof(r3d_curve_knot_t)) != asset.size) {
         return ASSET_ERR_BOUNDS;

@@ -10,7 +10,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import mesh_import  # noqa: E402
+from r3d import shade  # noqa: E402
 from r3d.geometry import face_normals  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
 from soup import box  # noqa: E402
@@ -36,10 +36,10 @@ class CopyColours(unittest.TestCase):
         job = SimpleNamespace(settings=SimpleNamespace(position_scale=None),
                               bake=SimpleNamespace(ray_offset=0.01, ao=None, colour_merge_step=6))
         scene = SimpleNamespace(lights=[], indirect=SimpleNamespace(intensity=1.0), tonemap_white=0.0)
-        with patch.object(mesh_import, 'light',
+        with patch.object(shade, 'light',
                           side_effect=lambda points, normals, *rest, **options: np.repeat(
                               np.asarray(light(points, normals), float)[:, None], 3, axis=1)):
-            _, colours, _, _ = mesh_import.shade_lit(src, job, scene, 0, *drawn, two_sided, RayQuery(p, tris), None,
+            _, colours, _, _ = shade.shade_lit(src, job, scene, 0, *drawn, two_sided, RayQuery(p, tris), None,
                                                      labels=np.zeros(len(drawn[1]), dtype=int), preserve_corners=True)
         return colours
 

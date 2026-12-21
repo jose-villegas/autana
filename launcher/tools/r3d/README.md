@@ -197,7 +197,8 @@ It prints a table sorted by mean ΔE.
 ### Material ID differences
 
 Compare a triangle ID capture against the full source from `launcher/`.
-`POSES` must match the capture's camera positions, directions and lens.
+The comparison refuses a capture whose camera positions, directions, lens or
+viewport aspect differ from `POSES`, allowing one pixel of aspect rounding.
 
 ```sh
 render_host --scene ID --object OBJECT --view triangles --ids IDS_DIR -o frame.bmp
@@ -367,6 +368,10 @@ Each traced pose is kept in the bake cache's `reference-poses` folder (`produce.
 `produce.trace_machine`: the variant, the GPU and its driver, which a set's cache folder names too. A set traces
 only the poses the store lacks, puts each in as it finishes and links the rest, so moving one camera pose re-traces
 that pose alone. The lock still records the packed set only.
+
+A new card choice moves the `reference_pose` key, yet changes a picture only where its camera rays pass a hidden face.
+So a pose the store lacks is looked up again by the `traced_pose` key, which leaves the card choice out, and the
+hidden faces its own rays cross (`crossed_faces`). Only the poses that see another choice are traced.
 
 Since a set differs between GPU models, the bake locks it: the Bakes reference job chooses its poses, renders
 them and packs what the fit reads

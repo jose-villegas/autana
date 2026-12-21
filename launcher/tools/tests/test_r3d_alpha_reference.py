@@ -81,16 +81,10 @@ class AlphaReferenceTests(unittest.TestCase):
         from types import SimpleNamespace as NS
         origins, directions = checker_rays()
         card = self.source.names[self.source.tri_m[0]]
-        job = NS(settings=NS(alpha_keep=KEEP_ALPHA, seed=0, thin=None, meshes=[],
-                             cards=NS(never=[], always=[card],
-                                      epsilon=CARD_Z, area_cost=0.0)))
-        shape = dict(tris=self.source.tri_v[:2], labels=self.source.tri_m[:2], rule=dict(match=dict(material=card)))
-        report = dict(covered=1., covered_area=1., silhouette=1., ring_iou=None, spill=0., objects_kept=[0])
+        job = NS(settings=NS(alpha_keep=KEEP_ALPHA, cards=None))
         with patch.object(reference_render, 'load_source', return_value=self.source), \
-                patch.object(reference_render, 'path_light_for', return_value=None), \
-                patch('r3d.cards.emit.material_views', return_value=(None, None)), \
-                patch('r3d.cards.emit.make_shape', return_value=(shape, report)):
-            source = reference_render.lit_source(job, NS(), hide_cards=True)
+                patch.object(reference_render, 'path_light_for', return_value=None):
+            source = reference_render.lit_source(job, NS(), hide_cards=True, hidden_cards=[dict(material=card)])
         where, rays, _ = reference_render.drawn_hits(source, [], origins, directions)
         np.testing.assert_array_equal(rays, np.arange(len(origins)))
         np.testing.assert_allclose(where[:, 2], PLANE_Z, atol=1e-6)

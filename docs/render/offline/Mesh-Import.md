@@ -198,6 +198,8 @@ The scene camera's path supplies only a held-out score when present.
 
 A probe fit keeps the triangles set by the import's [shared shape error](#shared-shape-error).
 Border positions within the seam tolerance stay at their start where the hold rule pins them.
+Held bars and members kept at their floor also stay at their start. Their colours train only on the pixels they own.
+A check on the stored bundle compares each held part's area with its start.
 
 A hole pixel shows no fitted surface where the reference differs from the clear
 colour by more than `HOLE_DE`. The closure gate rejects held-out hole growth of
@@ -214,93 +216,20 @@ The image compares triangle removal with it disabled.
 
 #### cards
 
-Cards are what the literature calls a billboard cloud: textured quads with an
-alpha cutout that stand in for geometry, chosen greedily after Décoret et
-al.<sup>[[133]](../../Citations.md#decoret-2003)</sup>
+<a id="card-price"></a>
 
-`geometry.alpha_mask` enables automatic billboard clouds. Each accepted
-group becomes a double-sided shape with vertex colours,
-[LUVS](../../assets/formats/LUVS.md) and [MASK1 LTEX](../../assets/formats/LTEX.md) pages.
-
-| Decision | Rule |
-|---|---|
-| Candidate | A cut-out texture whose alpha test cuts at least `CARD_SEE_THROUGH_MIN` of its surface samples. The `alpha_mask` rule separately drops triangles by mean alpha. |
-| Group | An uncarved material fits as one group. When a mesh rule carves part of the material, split by source object and match rigid copies within the carved and uncarved sets. |
-| Acceptance | Each object must meet `CARD_COVERED_MIN`. Each group must also meet the coverage, spill (`CARD_SPILL_MAX`), training IoU (`CARD_SILHOUETTE_MIN`) and available ring IoU (`CARD_RING_SILHOUETTE_MIN`) gates. |
-| Ordinary geometry | Excluded or rejected objects keep their geometry and follow the applicable mesh and [thin](#thin) rules. |
-| Overrides | `never` excludes a material. `always` skips the cut-out candidacy test. The acceptance gates still apply. |
-
-1. Select and bake planes by probe-weighted area. Resume selection by the
-   combined shortfall in individual object coverage or if the silhouettes
-   still fail.
-2. Leave objects below the coverage gate in the rest geometry and refit the
-   remaining objects. Rigid copies share a card shape and get separate lighting.
-3. Spill measures visible opaque texels whose probe rays see through the
-   alpha-tested source. Double slab half-depth and radius until the gates
-   pass or the limit `CARD_SLAB_DOUBLINGS` is reached.
-4. If the best slab fails a silhouette gate, test the crossed cards against
-   the same gates.
-
-Training probe faces weight samples by visible projected size, with depth
-floored at `PROBE_WEIGHT_FLOOR` probe spacings so samples beside a probe
-cannot outweigh the rest. The grid
-covers the scene camera's region, else the source bounds. Its default
-spacing is `PROBE_SPACING_NEAR_PLANES` near planes (`views/probes.py`).
-
-The near plane comes from the scene camera, else `PROBE_NEAR_SHARE` of the
-source diagonal. `geometry.probes.spacing` overrides spacing. Selection
-uses the seed in `reference_set.py` and does not read a camera path.
-
-Seen weights average one per copy and are summed across copies. Unseen samples weigh zero. Rays use
-[per-hit alpha testing](Bake-Method.md#fidelity-against-a-reference).
-
-Silhouette IoU counts views equally wherever the source or cards show the
-group. The comparison places all copies and preserves occlusion from the
-rest of the source. Held-out IoU is recorded separately.
-
-A scene camera region also sets the floor for a ring of
-`CARD_RING_VIEWS` azimuths about the group's first copy. The ring rises
-to the group's lower edge if needed and uses the median training
-distance to the nearest copy as its radius. Its visible-view IoU must
-reach `CARD_RING_SILHOUETTE_MIN`.
-
-Crossed cards share the opaque samples' area centroid. Their vertical planes
-are spaced evenly around world up, starting with the horizontal principal
-axis as a normal. A horizontal card completes the set.
-
-Each crossed mask projects the group's full depth onto the plane. An opaque
-sample counts toward coverage when its projection lands on a kept texel.
-The seen-area weights and coverage threshold apply to both card kinds.
+`geometry.alpha_mask` enables automatic card selection. Use `geometry.cards`
+to tune it. [Masked cards](Cards.md) shows how the importer replaces bars
+and foliage, keeps gaps open and [prices each group](Cards.md#card-price).
 
 | Key | Meaning | Default |
 |---|---|---|
-| `never` | Material names kept as geometry. | `[]` |
-| `always` | Material names eligible even without enough see-through samples. | `[]` |
+| `never` | Exclude these materials from material card selection. | `[]` |
+| `always` | Skip the see-through test for these materials. Coverage and silhouette checks still apply. | `[]` |
 | `epsilon` | Starting slab half-depth in source units. | `CARD_EPSILON` in `cards/__init__.py` |
 | `area_cost` | Penalty per unit of card area. | `CARD_AREA_COST` in `cards/__init__.py` |
 
-| Sampling | Rule |
-|---|---|
-| Texel size | The first batch's median parent long side divided by `CARD_MASK_TEXELS`, shared by the set. Splitting at `CARD_MAX_SIDE` and trimming preserve it. |
-| Slab hits | Fit cards use their final slab half-depth (`epsilon`). Crossed cards use the group's full extent along the plane normal. |
-| Corner albedo | Mask quadrants supply corner albedos, which receive bake light. |
-| Padding | Trimmed masks pack with one coarsest-mip texel of empty padding per side, on that mip's grid. |
-| Mip coverage | A parent texel is kept when at least `R3D_TEXTURE_MASK1_MIP_KEPT` of its four children are kept. |
-
-Copies share a mesh and pages per handedness. Each prototype has its own
-`<shape_id>.uvs` and `<shape_id>.t<k>` bundle entries.
-Each cluster uses one page on chart zero; every triangle draws with that
-chart. No `textures.toml` entry is needed.
-
-| Budget | Rule |
-|---|---|
-| Triangle limits | Each copy draws its card and each prototype stores it; both totals are charged before allocating the remaining geometry. |
-| Fit | A card copy match names the material and, for partial coverage, lists accepted source object names in `objects`. The importer and camera references both use this match. The full source still casts and bounces light. |
-| Levels | Cards bypass simplification and carry no coarser levels. |
-
-For floor savings, `settle_cards` starts at `FLOOR_SHARE`, reprices cards at each new share
-and reallocates only if the choice changes. If shares cycle, it returns the allocation
-that settled at the finest share and the card choice that produced it.
+##### Card reports
 
 The CSV reports coverage, spill, IoU, accepted and rest object counts, and
 stored and drawn triangle costs per group. Generate it with
@@ -441,6 +370,7 @@ prototype mesh once, including mirrored and sidedness variants.
 | `REFINE_STEPS` | At most eight rounds of extra measurements. |
 
 The importer chooses the smallest grid share whose floors fit both floor budgets.
+When none does, the coarsest share stands as long as the floors fit the budgets themselves.
 It adds geometric midpoints only for pieces whose count changes across the
 bisection bracket, then bisects again.
 
@@ -456,6 +386,10 @@ A seen object under its floor uses its own mesh at the floor count. A mesh
 with locked vertices can retain its source triangles. With no visibility step,
 every object is treated as seen.
 
+A material part left without a triangle gets its own floor shape beside the
+collapsed surface. No triangle is removed for it, since a neighbouring part
+may have spread over its area.
+
 Both windings of a lone flap with a free edge lock their corners at
 meshoptimizer's position precision.
 
@@ -468,7 +402,7 @@ meshoptimizer's position precision.
 | Visibility floor | A missing object may emit its oriented box only when every row is unseen by the visibility views. It keeps its source when the box would cost more. | — |
 | Source reduction | Each source part collapses to its error limit. | Lone flaps with a free edge |
 | Cluster levels | Cluster groups simplify to coarser levels. | Group borders and lone flaps with a free edge |
-| Fully masked object | The alpha mask rejects every source triangle. The object has no floor and emits zero triangles. | — |
+| Fully masked object | The alpha mask rejects every source triangle. The object has no rest geometry floor and needs a card if visible. | — |
 
 With flap locks, `simplify_sloppy` keeps the flap triangles even at a target
 of zero.

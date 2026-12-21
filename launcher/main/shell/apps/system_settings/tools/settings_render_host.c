@@ -17,7 +17,7 @@
 /* Inside the panel-clock row, the first under the DISPLAY heading, in
  * portrait panel space. */
 #define TAP_X     (UI_ROW_HEIGHT / 2)
-#define TAP_Y     (UI_TITLE_HEIGHT + (UI_ROW_HEIGHT / 2))
+#define TAP_Y     (UI_STATUS_BAR_HEIGHT + UI_PADDING + UI_TITLE_HEIGHT + UI_ROW_GAP + (UI_ROW_HEIGHT / 2))
 
 static bool tap;
 static int shell_quarter;
@@ -85,19 +85,22 @@ setup(int quarter) {
     shell_quarter = quarter;
     ui_init();
     ui_set_transform(ui_transform_quarter_turn(quarter, GFX_WIDTH, GFX_HEIGHT));
+    ui_show_status(true);
+    ui_prepare_status(&(ui_status_t){.minute_of_day = 847, .battery_present = true, .percent = 62, .charging = true});
     app_list()->enter();
     return true;
 }
 
 static const render_input_step_t touch[] = {
-    {TAP_FRAME, true, TAP_X, TAP_Y},
-    {TAP_FRAME + 1, false, TAP_X, TAP_Y},
+    {TAP_FRAME, true, {TAP_X, TAP_Y}},
+    {TAP_FRAME + 1, false, {TAP_X, TAP_Y}},
 };
 
 static void
 draw(const provider_frame_t* frame) {
     input_t in = tap ? frame->input : (input_t){0};
     app_list()->frame(frame->dt_ms, &in);
+    ui_paint_status();
 }
 
 const frame_provider_t settings_provider = {

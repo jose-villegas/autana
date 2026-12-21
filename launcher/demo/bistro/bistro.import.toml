@@ -22,7 +22,7 @@ probes = {}
 
 [[variants]]
 name = "bistro_fitted_full"
-# The floors fit the 0.75 reserve with a 1% margin.
+# Room so the floors fit the 0.75 reserve and the seam splits fit theirs.
 # Thinned cut-out triangles scale with the budget and count as fixed.
-triangles = 80517
-ceiling = 74800
+triangles = 82373
+ceiling = 76656

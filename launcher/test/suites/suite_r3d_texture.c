@@ -3,9 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "asset/asset_bytes.h"
 #include "asset/asset_pack.h"
 #include "collections/bits.h"
+#include "collections/bytes.h"
 #include "collections/bytes_write.h"
 #include "core/memory.h"
 #include "image/pixel/bayer.h"
@@ -1441,7 +1441,7 @@ test_luvs_cluster_material_past_the_count_is_refused(void) {
     scene_t* s = scene_fixture();
     const r3d_lit_mesh_t mesh = read_mesh();
     const uint32_t size = write_read_entry(s);
-    const uint32_t clusters_off = asset_read_u32(s->luvs + R3D_TEXTURE_UVS_AT_CLUSTERS_OFF);
+    const uint32_t clusters_off = bytes_read_u32(s->luvs + R3D_TEXTURE_UVS_AT_CLUSTERS_OFF);
     s->luvs[clusters_off + 1] = 1; /* one material: index 1 is past it, NONE is not */
     expect_refused(s, size, &mesh, ASSET_ERR_FORMAT, "material index");
 }
@@ -1449,7 +1449,7 @@ test_luvs_cluster_material_past_the_count_is_refused(void) {
 /* Where each section of the read entry starts, and the bytes a test edits. */
 static uint32_t
 header_word(const scene_t* s, uint32_t at) {
-    return asset_read_u32(s->luvs + at);
+    return bytes_read_u32(s->luvs + at);
 }
 
 static void

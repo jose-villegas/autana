@@ -10,9 +10,9 @@ OWNER = pathlib.Path(__file__).resolve().parents[3] / "main/render/texture/r3d_t
 TYPE = b"LTEX"
 UVS_TYPE = b"LUVS"  # a mesh's texturing, written by uv_transfer.py
 VERSION = read_version(OWNER, "R3D_TEXTURE_VERSION")
-INDEX4, MASK1, MASK1_PER_BYTE, MASK1_SIZE_LOG2_MIN, MASK1_MIP_KEPT, MASK1_COLOURS, INDEX4_PER_BYTE, \
+INDEX4, MASK1, MASK1_PER_BYTE, MASK1_SIZE_LOG2_MIN, MASK1_COLOURS, INDEX4_PER_BYTE, \
     COLOURS, PALETTE_STRIDE, ONE, SIZE_LOG2_MIN, SIZE_LOG2_MAX, TINT_RGB = read_defines(OWNER, "R3D_TEXTURE_",
-        ("INDEX4", "MASK1", "MASK1_PER_BYTE", "MASK1_SIZE_LOG2_MIN", "MASK1_MIP_KEPT", "MASK1_COLOURS",
+        ("INDEX4", "MASK1", "MASK1_PER_BYTE", "MASK1_SIZE_LOG2_MIN", "MASK1_COLOURS",
          "INDEX4_PER_BYTE", "COLOURS", "PALETTE_STRIDE", "ONE", "SIZE_LOG2_MIN", "SIZE_LOG2_MAX", "TINT_RGB"))
 TINT_PADDING = read_define(OWNER, "R3D_TEXTURE_TINT_BYTES") - TINT_RGB
 HEADER_FIELDS = (("VERSION", "H"), ("FORMAT", "H"), ("SIZE_LOG2", "B"), ("LEVELS", "B"),
@@ -74,20 +74,66 @@ def material_texture(linear_rgb, size, tint=None):
                    [level.astype(int).tolist() for level in levels])
 
 
-def mask_texture(pages_bits, levels, *, keep_any=False):
-    """A MASK1 page and its coverage mips; palette colour 1 preserves vertex light."""
+def bayer(side):
+    """The ordered-dither threshold matrix, side x side, values 0 .. side^2 - 1."""
     import numpy as np
+
+    matrix = np.zeros((1, 1), dtype=np.int64)
+    while len(matrix) < side:
+        matrix = np.block([[4 * matrix, 4 * matrix + 2], [4 * matrix + 3, 4 * matrix + 1]])
+    return matrix
+
+
+def mask_ranks(blocks, parts, coverage, screen):
+    """Rank equal blocks across the dominant bars. One-block-wide parts need the full screen along them."""
+    import numpy as np
+
+    def changes(axis):
+        edges = np.diff(blocks, axis=axis).sum(axis=(1, 3))
+        return np.bincount(parts.ravel(), weights=edges.ravel())
+
+    across_rows, across_columns = changes(1), changes(3)
+    corner = coverage[:-1, :-1]
+    square = ((corner > 0) & (corner < 1) & (corner == coverage[1:, :-1])
+              & (corner == coverage[:-1, 1:]) & (corner == coverage[1:, 1:]))
+    wide = np.isin(parts, parts[:-1, :-1][square])
+    ranks = np.where(wide & (across_rows > across_columns)[parts], screen[:, :1], screen)
+    ranks = np.where(wide & (across_columns > across_rows)[parts], screen[:1, :], ranks)
+    return ranks
+
+
+def mask_texture(pages_bits, levels, *, directional=False):
+    """Apportion the rounded page coverage among eight-connected parts by largest remainder."""
+    import numpy as np
+    from scipy.ndimage import generate_binary_structure, label
 
     bits = np.asarray(pages_bits, dtype=bool)
     log2 = size_log2_of(len(bits), MASK1_SIZE_LOG2_MIN)
     if bits.shape != (len(bits), len(bits)) or not 1 <= levels <= log2 - MASK1_SIZE_LOG2_MIN + 1:
         raise ValueError("MASK1 page shape or mip count is invalid")
     chain = [bits.astype(int).tolist()]
-    for _ in range(1, levels):
-        side = len(bits) // 2
-        children = bits.reshape(side, 2, side, 2)
-        bits = children.any(axis=(1, 3)) if keep_any else children.sum(axis=(1, 3)) >= MASK1_MIP_KEPT
-        chain.append(bits.astype(int).tolist())
+    neighbours = generate_binary_structure(bits.ndim, bits.ndim)
+    for level in range(1, levels):
+        block = 1 << level
+        side = len(bits) // block
+        blocks = bits.reshape(side, block, side, block)
+        coverage = blocks.mean(axis=(1, 3))
+        parts, count = label(coverage, neighbours)
+        sums = np.bincount(parts.ravel(), weights=coverage.ravel(), minlength=count + 1)[1:]
+        quotas = sums.astype(int)
+        extra = round(sums.sum()) - quotas.sum()
+        quotas[np.argsort(quotas - sums, kind="stable")[:extra]] += 1
+
+        candidates = np.flatnonzero(parts)
+        screen = bayer(side)
+        ranks = mask_ranks(blocks, parts, coverage, screen) if directional else screen
+        order = np.lexsort((screen.flat[candidates], ranks.flat[candidates],
+                            -coverage.flat[candidates], parts.flat[candidates]))
+        sizes = np.bincount(parts.ravel())[1:]
+        starts = np.cumsum(sizes) - sizes
+        mip = np.zeros_like(coverage, dtype=int)
+        mip.flat[candidates[order]] = np.arange(len(order)) < np.repeat(starts + quotas, sizes)
+        chain.append(mip.tolist())
     palette = [(0,) * TINT_RGB, (ONE,) * TINT_RGB]
     return Indexed((BYTE_MAX,) * TINT_RGB, palette, chain, MASK1)
 

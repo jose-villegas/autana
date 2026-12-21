@@ -56,14 +56,6 @@
  * finer than that until Phase 5 puts a screenshot next to the design. */
 #define UI_SLIDER_KNOB_W   40
 
-/* The strip across the top of the home screen, reserved and deliberately
- * empty. It is where status belongs (battery, connection, the clock),
- * and holding the space open now means adding any of that later moves
- * nothing below it. A row of the menu was there before; a status bar and
- * a heading that only ever said "APPS" cannot both have the top of a
- * 448px screen. */
-#define UI_BANNER_HEIGHT   56
-
 /* The page background: what a screen passes to ui_end(), what the shell look
  * paints its windows with, and what an app matches when it draws beside the
  * UI. The one spelling of this colour. */
@@ -149,6 +141,9 @@ uint32_t ui_layout_generation(void);
  * canvas or leave a gap at it. */
 int ui_width(void);
 int ui_height(void);
+/* ui_screen() reserves this much at the top. Explicit windows use canvas coordinates. */
+int ui_top_inset(void);
+recti_t ui_content_rect(void);
 
 /* Close the frame and paint it, only if it would look different from the
  * screen; returns whether it drew. It repaints when the UI changed,
@@ -364,6 +359,12 @@ typedef enum { UI_BATTERY_NONE, UI_BATTERY_NEUTRAL, UI_BATTERY_FULL, UI_BATTERY_
 ui_battery_band_t ui_status_battery_band(const ui_status_t* s);
 /* An inset clock and battery readout. It takes no tap. */
 void ui_status_bar(recti_t r, const ui_status_t* s);
+
+/* The shell selects the inset before entry, samples between frames and paints after the app. */
+void ui_show_status(bool visible);
+void ui_prepare_status(const ui_status_t* status);
+void ui_paint_status(void);
+void ui_replay_status(int row0, int row1);
 
 void ui_panel(recti_t r);
 void ui_fill(recti_t r, uint32_t rgb);

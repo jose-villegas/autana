@@ -30,6 +30,7 @@ typedef struct {
     power_flow_t flow;
     uint16_t battery_mv;
     uint8_t percent;
+    uint8_t warning_percent; /* Zero when the PMU did not supply a threshold. */
     int64_t read_us;
 } power_battery_t;
 

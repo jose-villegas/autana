@@ -33,6 +33,15 @@ def triangle_alpha(uv, tri_t, texture):
     return alpha / len(ALPHA_POINTS)
 
 
+def alpha_visible_materials(textures, keep_alpha):
+    """Materials with any level-zero texel that can survive the per-hit alpha test."""
+    tested = alpha_tested(textures)
+    if keep_alpha is None:
+        return np.ones(len(textures), dtype=bool)
+    return np.array([not cut or texture.levels[0][..., 3].max() >= keep_alpha
+                     for cut, texture in zip(tested, textures)], dtype=bool)
+
+
 def triangle_mask(p, uv, tri_v, tri_t, tri_m, textures, keep_alpha):
     """Return the geometry keep mask and the alpha-only decision for each row."""
     opaque = np.ones(len(tri_v), dtype=bool)
@@ -164,6 +173,22 @@ def surface_table(source, mi):
             or any(old is not new for old, new in zip(table.inputs, table_inputs(source)))):
         table = vars(source)["_surface_table"] = SurfaceTable(source, mi)
     return table
+
+
+def hit_albedo(source, hits, bary, *, query=None):
+    """Each NumPy hit's source albedo at its barycentric weights (SurfaceTable.albedo), on the source's ray query's
+    variant, in launches of at most LAUNCH hits."""
+    from .ray_query import LAUNCH, chunks
+
+    mi = (source.intersector if query is None else query).mi
+    table = surface_table(source, mi)
+    hits, bary = np.asarray(hits, np.uint32), np.asarray(bary, np.float32)
+    albedo = np.zeros((len(hits), 3))
+    for start, size in chunks(len(hits), LAUNCH):
+        part = slice(start, start + size)
+        albedo[part] = rows(table.albedo(mi.UInt32(hits[part]), [mi.Float(bary[part, corner]) for corner in range(3)],
+                                         mi.Bool(True)), size)
+    return albedo
 
 
 class AlphaTest:

@@ -120,6 +120,9 @@ def _edge_points(mesh, tree, referenced, distance, rows):
     found = {}
     for a, b in candidates:
         faces = edges[a, b]
+        # A nearby point may be off the edge by a fraction of a tick. Held outlines must stay exact.
+        if mesh.held is not None and any(mesh.held[row, 0] >= 0 for row, _, _ in faces):
+            continue
         if any(row in found for row, _, _ in faces):
             continue
         edge = p[b] - p[a]
@@ -179,6 +182,8 @@ def _split(mesh, found):
         half_double += [mesh.double[row]] * 2
     tris = np.concatenate([mesh.tris[keep], np.array(halves, dtype=mesh.tris.dtype)])
     double = np.concatenate([np.asarray(mesh.double)[keep], np.array(half_double, dtype=np.asarray(mesh.double).dtype)])
+    if mesh.held is not None:
+        mesh = mesh._replace(held=np.vstack([mesh.held[keep], np.repeat(mesh.held[list(found)], 2, axis=0)]))
     if mesh.flat:
         return mesh._replace(tris=tris, double=double, rgb=np.concatenate([mesh.rgb[keep], np.array(half_rgb)]))
     return mesh._replace(tris=tris, double=double, rgb=np.concatenate(rgb), vertex_point=np.concatenate(vertex_point))

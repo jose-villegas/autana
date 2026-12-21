@@ -36,6 +36,7 @@ def distance(render, points, matrix, raster=None):
 class ReferenceBuffers(NamedTuple):
     depth: list  # per view, [height, width] source distance along the view axis, inf where nothing is drawn
     copy: list  # per view, [height, width] bool: the source shows a carved triangle
+    parts: list | None = None
 
 
 def traced_buffer(query, matrix, size):
@@ -58,7 +59,7 @@ def traced_buffer(query, matrix, size):
     return depth.reshape(height, width), shown.reshape(height, width)
 
 
-def reference_buffers(source, carved, matrices, sizes, device="cuda"):
+def reference_buffers(source, carved, matrices, sizes, device="cuda", *, parts=None):
     """The source's buffers at each view: `carved` flags each source triangle drawn as a copy, `matrices` are the
     views' clip matrices and `sizes` their (width, height)."""
     import torch
@@ -70,6 +71,10 @@ def reference_buffers(source, carved, matrices, sizes, device="cuda"):
     points = torch.as_tensor(source.p, dtype=torch.float32, device=device)
     carved = torch.as_tensor(carved, device=device)
     renders, depth, copy = {}, [], []
+    owners = None
+    if parts is not None:
+        parts = torch.as_tensor(parts, device=device)
+        owners = []
     with torch.no_grad():
         for matrix, size in zip(matrices, sizes):
             if query is not None:
@@ -83,7 +88,9 @@ def reference_buffers(source, carved, matrices, sizes, device="cuda"):
                 reference, shown = distance(renders[size], points, matrix)
             depth.append(reference)
             copy.append((shown >= 0) & carved[shown.clamp_min(0)])
-    return ReferenceBuffers(depth, copy)
+            if owners is not None:
+                owners.append(torch.where(shown >= 0, parts[shown.clamp_min(0)], -1))
+    return ReferenceBuffers(depth, copy, owners)
 
 
 def front_loss(fitted, rest_shown, reference, copy):

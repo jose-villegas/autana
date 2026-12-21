@@ -36,6 +36,14 @@ the total. The work folder's `measurements.json` reports, for each still, the
 mean linear luminance over the eroded reference skin masks, the bounce share
 and the pixel differences.
 
+## Generated files
+
+<!-- generated: generated-files-render-lab check: python scripts/gates/check_generated_files.py --check-table -->
+| Output | Generator | Run in | Command |
+|---|---|---|---|
+| [stress_mask_generated.h](../stress/stress_mask_generated.h) | [gen_stress_mask.py](gen_stress_mask.py) | `launcher/main/apps/render_lab/` | `python tools/gen_stress_mask.py > stress/stress_mask_generated.h` |
+<!-- /generated: generated-files-render-lab -->
+
 ## Host renders
 
 ```sh
@@ -241,6 +249,10 @@ the presets vary the copies' geometry, layout and colour modes.
 | `stress-foliage-near-opaque` | ![Stress foliage near opaque: the same cards under the brick](../../../../../docs/images/overview/render-lab-stress-foliage-near-opaque.png) | `stress-foliage-near`'s cards under the INDEX4 brick, whole | the twin: against it, the near cards' mask costs alone |
 | `stress-foliage-far` | ![Stress foliage far: a wall of small bushes of masked cards](../../../../../docs/images/overview/render-lab-stress-foliage-far.png) | 36 small bushes side by side, their cards a few pixels across | the masked textured fill on small triangles, as distant foliage draws |
 | `stress-foliage-far-opaque` | ![Stress foliage far opaque: the same cards under the brick](../../../../../docs/images/overview/render-lab-stress-foliage-far-opaque.png) | `stress-foliage-far`'s cards under the INDEX4 brick, whole | the twin: against it, the far cards' mask costs alone |
+| `stress-railing-near` | ![Stress railing near: four railing panels over the view](../../../../../docs/images/overview/render-lab-stress-railing-near.png) | four railing cards side by side, each two rails and eight bars cut by a generated MASK1 texture | the masked fill drawing a railing whose bars are pixels wide |
+| `stress-railing-near-bars` | ![Stress railing near bars: the same panels as geometry](../../../../../docs/images/overview/render-lab-stress-railing-near-bars.png) | `stress-railing-near`'s rails and bars as a thin quad each | the twin: the same railing as geometry, which the card's drawn pixels match |
+| `stress-railing-far` | ![Stress railing far: a wall of small railing panels](../../../../../docs/images/overview/render-lab-stress-railing-far.png) | 64 railing cards whose bars are under half a pixel wide | the card's coverage mips on bars thinner than a pixel |
+| `stress-railing-far-bars` | ![Stress railing far bars: the same panels as geometry](../../../../../docs/images/overview/render-lab-stress-railing-far-bars.png) | `stress-railing-far`'s rails and bars as a thin quad each | the twin: what sub-pixel bars draw as geometry, which the card's drawn pixels match ([test_railing_cards.py](tests/test_railing_cards.py)) |
 | `stress-butterflies` | ![Butterfly wall](../../../../../docs/images/overview/render-lab-stress-butterflies.png) | a wall of butterfly bodies with two hinged wings each | static mesh batches, hierarchy propagation and flap transforms |
 | `stress-few-butterflies` | ![Four butterflies](../../../../../docs/images/overview/render-lab-stress-few-butterflies.png) | a smaller wall with the same coverage | larger wing triangles with fewer transform batches |
 | `stress-record` | ![Stress record: four planes with a wave running over them](../../../../../docs/images/overview/render-lab-stress-record.png) | four planes made again every frame, a wave running over them, while the frame recorder runs | the recorder: each frame's four built meshes written whole, a keyframe's meshes every 30 frames |
@@ -401,8 +413,9 @@ python launcher/main/apps/render_lab/tools/stress_predict.py \
 `R3D_SIZES_FIELDS`: face, uniform and shaded modes, each split by covered
 pixel centres. Their sum is `triangles_set_up`; clipped triangles stay separate.
 
-`--perf-poses` draws a stress scene at the poses the stress perf suite
-replays, one frame each. `--path-hits FILE` writes each r3d fill path's hits
+`--perf-poses` seeks stress suite pose `i` before composing frame `i`,
+starting at zero; extra frame-watch frames hold the last pose.
+`--path-hits FILE` writes each r3d fill path's hits
 after the last frame. `--stress-runs` prints every stress preset and quarter,
 one `key quarter` line each. `stress_path_hits.sh --check` uses all three and
 fails naming any path no preset reaches; Host Tests runs it.

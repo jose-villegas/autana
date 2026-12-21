@@ -11,7 +11,7 @@ import numpy as np
 from r3d import lcol_asset, mesh_bundle, mesh_asset
 from r3d.cards import CARD_MATCH_OBJECTS
 from r3d.lcol_asset import STORED_CHANNEL_MAX
-from r3d.texture import texture_asset, uv_transfer
+from r3d.mesh_bundle import masked_copies
 from r3d.fit.gbuffer import IN_FRONT, distance, reference_buffers
 from r3d.lit_mesh import RGB_CHANNELS, back_rows, both_sides, filled_back, finest, object_cuts, read_bundle_mesh
 
@@ -30,20 +30,6 @@ def drawn_copies(entries, rows):
     replaces (reference_render.lit_source), so the fit sees the surfaces it is later drawn over."""
     masked = masked_copies(entries, rows)
     return [row for row in rows if row not in masked]
-
-
-def masked_copies(entries, rows):
-    """Copy rows whose shape draws MASK1 pages."""
-    data = {name: (kind, blob) for name, kind, blob in entries}
-
-    def masked(mesh):
-        row = data.get(uv_transfer.name_for_mesh(mesh))
-        if row is None or row[0] != uv_transfer.TYPE:
-            return False
-        luvs = uv_transfer.decode(row[1])
-        return any(texture_asset.decode(data[uv_transfer.texture_name(mesh, int(page))][1]).format == texture_asset.MASK1
-                   for page in range(luvs.material_count))
-    return [row for row in rows if masked(row["mesh"])]
 
 
 def hidden_cards(entries, rows):
@@ -280,7 +266,7 @@ def hidden_copy_pixels(source, carved, meshes, poses_path, device="cuda"):
                for m in meshes]
     hidden = np.zeros((len(meshes), len(poses)))
     with torch.no_grad():
-        for i, (matrix, reference, copy) in enumerate(zip(matrices, *buffers)):
+        for i, (matrix, reference, copy) in enumerate(zip(matrices, buffers.depth, buffers.copy)):
             for k, (render, points) in enumerate(renders):
                 fitted, _shown = distance(render, points, matrix)
                 hidden[k, i] = float((copy & (fitted < reference * (1 - IN_FRONT))).float().mean())
@@ -302,32 +288,12 @@ def check_hidden_copies(start, fitted):
 def placed_curves(curves, flat):
     """Frozen six-sided tubes in model units, with displayed colour at each knot."""
     from r3d.appearance_simplify import FitMesh
-    from r3d.light import encode_srgb8, tangent_frame
-    from r3d.curves.curve_fit import TUBE_SIDES
+    from r3d.curves.curve_fit import tube_mesh
 
     if not curves:
         return None
-    points, colors, triangles = [], [], []
-    for curve in curves:
-        base = len(points)
-        for index, (knot, radius, color) in enumerate(zip(curve.knots, curve.radius, curve.color)):
-            tangent = curve.knots[min(index + 1, len(curve.knots) - 1)] - curve.knots[max(0, index - 1)]
-            tangent /= np.linalg.norm(tangent)
-            u, v = tangent_frame(tangent[None])
-            u, v = u[0], v[0]
-            for side in range(TUBE_SIDES):
-                angle = side * 2 * np.pi / TUBE_SIDES
-                points.append(knot + radius * (np.cos(angle) * u + np.sin(angle) * v))
-                colors.append(encode_srgb8(color) / STORED_CHANNEL_MAX)
-        for knot in range(len(curve.knots) - 1):
-            for side in range(TUBE_SIDES):
-                a = base + knot * TUBE_SIDES + side
-                b = base + knot * TUBE_SIDES + (side + 1) % TUBE_SIDES
-                triangles.extend(((a, b, a + TUBE_SIDES), (b, b + TUBE_SIDES, a + TUBE_SIDES)))
-        last = base + (len(curve.knots) - 1) * TUBE_SIDES
-        for side in range(1, TUBE_SIDES - 1):
-            triangles.extend(((base, base + side + 1, base + side), (last, last + side, last + side + 1)))
-    points, colors, triangles = np.asarray(points), np.asarray(colors), np.asarray(triangles)
+    points, colors, triangles = tube_mesh(curves)
+    colors = colors / STORED_CHANNEL_MAX
     if flat:
         colors = colors[triangles].mean(axis=1)
     return FitMesh(points, colors, triangles, np.ones(len(triangles), dtype=int), 1, np.arange(len(points)), flat)

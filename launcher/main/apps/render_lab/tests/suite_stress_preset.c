@@ -32,6 +32,7 @@
 #include "lab/lab_view.h"
 #include "lab/test/lab_perf_quarters.h"
 #include "math/scalar/math_const.h"
+#include "math/scalar/mathi.h"
 #include "render/curve/r3d_curve.h"
 #include "render/dynamic/r3d_dynamic_mesh.h"
 #include "render/r3d_pipeline.h"
@@ -601,10 +602,6 @@ test_near_plane_sweeps_behind_and_clipped_triangles(void) {
 /* The mask keeps about 0.7 of a card: between these shares. */
 #define FOLIAGE_KEPT_LEAST 0.6F
 #define FOLIAGE_KEPT_MOST  0.8F
-/* A mip texel covers MIP_COVERS texels of the level above and is kept when
- * MIP_KEPT_SHARE of them are: the rule stated here, not read from the code. */
-#define MIP_COVERS         4
-#define MIP_KEPT_SHARE     0.5F
 
 /* Whether (x, y) is inside triangle t of `src`, seen down z, either winding. */
 static bool
@@ -727,42 +724,100 @@ kept_texels(const r3d_texture_t* t, int level, int side) {
     return kept;
 }
 
-/* The masked presets' entry opens as a MASK1 texture with every level
- * down to MASK1's smallest; its level 0 keeps about 0.7 of a card, and
- * each mip keeps a texel where half or more of the four it covers are. */
+/* `surface`'s generated mask, written into `ltex` and opened into `t`: a
+ * MASK1 texture with every mip down to the format's smallest. */
+static void
+open_mask(stress_surface_t surface, uint8_t** ltex, r3d_texture_t** t) {
+    const size_t bytes = stress_texture_bytes(surface);
+    *ltex = memory_alloc(bytes, MEMORY_PSRAM);
+    *t = memory_alloc(sizeof **t, MEMORY_PSRAM);
+    TEST_ASSERT_NOT_NULL(*ltex);
+    TEST_ASSERT_NOT_NULL(*t);
+    stress_texture_write(surface, *ltex);
+    const asset_view_t view = {*ltex, (uint32_t)bytes};
+    TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, *t));
+    TEST_ASSERT_EQUAL_UINT8(R3D_TEXTURE_MASK1, (*t)->format);
+    TEST_ASSERT_EQUAL_INT(STRESS_MASK_SIZE_LOG2 - R3D_TEXTURE_MASK1_SIZE_LOG2_MIN + 1, (*t)->levels);
+}
+
 static void
 test_foliage_mask_opens_as_mask1_and_keeps_about_0_7_of_a_card(void) {
-    const size_t bytes = stress_texture_bytes(STRESS_SURFACE_MASKED);
-    uint8_t* ltex = memory_alloc(bytes, MEMORY_PSRAM);
-    r3d_texture_t* t = memory_alloc(sizeof *t, MEMORY_PSRAM);
-    TEST_ASSERT_NOT_NULL(ltex);
-    TEST_ASSERT_NOT_NULL(t);
-    stress_texture_write(STRESS_SURFACE_MASKED, ltex);
-    const asset_view_t view = {ltex, (uint32_t)bytes};
-    TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, t));
-    TEST_ASSERT_EQUAL_UINT8(R3D_TEXTURE_MASK1, t->format);
-    TEST_ASSERT_EQUAL_INT(STRESS_MASK_SIZE_LOG2 - R3D_TEXTURE_MASK1_SIZE_LOG2_MIN + 1, t->levels);
+    uint8_t* ltex = NULL;
+    r3d_texture_t* t = NULL;
+    open_mask(STRESS_SURFACE_MASKED, &ltex, &t);
     const int side = 1 << STRESS_MASK_SIZE_LOG2;
     const float share = (float)kept_texels(t, 0, side) / (float)(side * side);
     TEST_ASSERT_GREATER_THAN_FLOAT(FOLIAGE_KEPT_LEAST, share);
     TEST_ASSERT_LESS_THAN_FLOAT(FOLIAGE_KEPT_MOST, share);
     for (int l = 1; l < t->levels; l++) {
         const int s = side >> l;
-        for (int y = 0; y < s; y++) {
-            for (int x = 0; x < s; x++) {
-                int under = 0;
-                for (int k = 0; k < 4; k++) {
-                    const int o = (((2 * y) + (k / 2)) * (2 * s)) + (2 * x) + (k % 2);
-                    under += bits8_get(t->texels[l - 1], (size_t)o) ? 1 : 0;
-                }
-                const int o = (y * s) + x;
-                const bool half_or_more = (float)under / (float)MIP_COVERS >= MIP_KEPT_SHARE;
-                TEST_ASSERT_EQUAL_INT(half_or_more ? 1 : 0, bits8_get(t->texels[l], (size_t)o) ? 1 : 0);
-            }
-        }
+        TEST_ASSERT_FLOAT_WITHIN(0.5F, share * (float)(s * s), (float)kept_texels(t, l, s));
     }
     memory_free(t);
     memory_free(ltex);
+}
+
+/* Float rounding of the twin's quad corners, in texels of area. */
+#define TEST_RAILING_AREA_TEXELS 0.01F
+
+/* The railing card spans its mask once, and its bars twin's quads cover
+ * exactly the texels the mask keeps: the twin is the card as geometry. */
+static void
+test_railing_card_spans_its_mask_and_its_bars_cover_the_kept_texels(void) {
+    uint8_t* ltex = NULL;
+    r3d_texture_t* t = NULL;
+    open_mask(STRESS_SURFACE_RAILING, &ltex, &t);
+    const int side = 1 << STRESS_MASK_SIZE_LOG2;
+    const int kept = kept_texels(t, 0, side);
+    memory_free(t);
+    memory_free(ltex);
+
+    const stress_preset_t pairs[][2] = {{STRESS_RAILING_NEAR, STRESS_RAILING_NEAR_BARS},
+                                        {STRESS_RAILING_FAR, STRESS_RAILING_FAR_BARS}};
+    for (size_t pair = 0; pair < sizeof pairs / sizeof pairs[0]; pair++) {
+        const stress_params_t* plane = &stress_presets[pairs[pair][0]];
+        const stress_params_t* twin = &stress_presets[pairs[pair][1]];
+        TEST_ASSERT_EQUAL_INT(STRESS_SURFACE_RAILING, plane->surface);
+        TEST_ASSERT_TRUE(plane->hold_camera && twin->hold_camera);
+        TEST_ASSERT_EQUAL_STRING(plane->camera, twin->camera);
+        TEST_ASSERT_EQUAL_INT(plane->perf_poses, twin->perf_poses);
+        TEST_ASSERT_EQUAL_INT(plane->copies, twin->copies);
+        for (int copy = 0; copy < plane->copies; copy++) {
+            const transformf_t a = stress_copy_place(plane, copy, framing);
+            const transformf_t b = stress_copy_place(twin, copy, framing);
+            const mat4f_t card_model = transformf_compute_matrix(&a);
+            const mat4f_t bars_model = transformf_compute_matrix(&b);
+            TEST_ASSERT_EQUAL_MEMORY(card_model.m, bars_model.m, sizeof card_model.m);
+        }
+
+        r3d_mesh_source_t card;
+        TEST_ASSERT_TRUE(fixture_begin(plane, 1));
+        TEST_ASSERT_TRUE(stress_source(plane, 0, &f.at[0], &card));
+        int low = INT32_MAX;
+        int high = INT32_MIN;
+        for (int v = 0; v < card.vertex_count; v++) {
+            for (int axis = 0; axis < 2; axis++) {
+                low = mathi_min(low, f.at[0].uvs[v][axis]);
+                high = mathi_max(high, f.at[0].uvs[v][axis]);
+            }
+        }
+        TEST_ASSERT_EQUAL_INT(0, low);
+        TEST_ASSERT_EQUAL_INT(side << R3D_TEXTURE_UV_SHIFT, high);
+        release();
+
+        r3d_mesh_source_t bars;
+        TEST_ASSERT_TRUE(fixture_begin(twin, 1));
+        TEST_ASSERT_TRUE(stress_source(twin, 0, &f.at[0], &bars));
+        float area = 0.0F;
+        for (int i = 0; i < bars.triangle_count; i++) {
+            const vec3f_t a = bars.positions[bars.triangles[i][0]];
+            const vec3f_t b = bars.positions[bars.triangles[i][1]];
+            const vec3f_t c = bars.positions[bars.triangles[i][2]];
+            area += 0.5F * fabsf(((b.x - a.x) * (c.y - a.y)) - ((c.x - a.x) * (b.y - a.y)));
+        }
+        TEST_ASSERT_FLOAT_WITHIN(TEST_RAILING_AREA_TEXELS, (float)kept, area * (float)(side * side));
+        release();
+    }
 }
 
 #define TEST_BUTTERFLY_PARTS 3
@@ -1156,6 +1211,14 @@ test_curve_presets_build_their_target_workloads(void) {
 }
 
 static void
+run_stress_mask_suite(void) {
+    RUN_TEST(test_foliage_mask_opens_as_mask1_and_keeps_about_0_7_of_a_card);
+    RUN_TEST(test_railing_card_spans_its_mask_and_its_bars_cover_the_kept_texels);
+}
+
+SUITE_REGISTER(run_stress_mask_suite);
+
+static void
 run_stress_curve_suite(void) {
     RUN_TEST(test_curve_presets_build_their_target_workloads);
 }
@@ -1192,7 +1255,6 @@ run_stress_preset_suite(void) {
     RUN_TEST(test_foliage_presets_differ_from_their_twins_by_the_mask_alone);
     RUN_TEST(test_the_textured_far_twin_differs_by_its_copies_and_size_alone);
     RUN_TEST(test_foliage_cards_overlap_and_span_their_texture_corner_to_corner);
-    RUN_TEST(test_foliage_mask_opens_as_mask1_and_keeps_about_0_7_of_a_card);
     RUN_TEST(test_curves_are_a_whole_set_near_and_far_faded_and_opaque);
 }
 

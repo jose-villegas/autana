@@ -15,7 +15,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [input](#input) | 15 | 0 | 0 |
 | [kinematics](#kinematics) | 8 | 4 | 0 |
 | [math](#math) | 25 | 25 | 0 |
-| [overview](#overview) | 61 | 0 | 0 |
+| [overview](#overview) | 65 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
 | [render](#render) | 156 | 36 | 0 |
@@ -181,6 +181,10 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/overview/render-lab-stress-occlusion-order.png"><img src="../images/overview/render-lab-stress-occlusion-order.png" width="160" alt=""></a> | Cull view from above, with the wall green and skipped clusters purple | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-open.png"><img src="../images/overview/render-lab-stress-open.png" width="160" alt=""></a> | Stress open: a wall of planes side by side | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-per-frame.png"><img src="../images/overview/render-lab-stress-per-frame.png" width="160" alt=""></a> | Stress per frame: one plane with a wave running over it | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
+| <a href="../images/overview/render-lab-stress-railing-far-bars.png"><img src="../images/overview/render-lab-stress-railing-far-bars.png" width="160" alt=""></a> | Stress railing far bars: the same panels as geometry | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
+| <a href="../images/overview/render-lab-stress-railing-far.png"><img src="../images/overview/render-lab-stress-railing-far.png" width="160" alt=""></a> | Stress railing far: a wall of small railing panels | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
+| <a href="../images/overview/render-lab-stress-railing-near-bars.png"><img src="../images/overview/render-lab-stress-railing-near-bars.png" width="160" alt=""></a> | Stress railing near bars: the same panels as geometry | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
+| <a href="../images/overview/render-lab-stress-railing-near.png"><img src="../images/overview/render-lab-stress-railing-near.png" width="160" alt=""></a> | Stress railing near: four railing panels over the view | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-record.png"><img src="../images/overview/render-lab-stress-record.png" width="160" alt=""></a> | Stress record: four planes with a wave running over them | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-settle.png"><img src="../images/overview/render-lab-stress-settle.png" width="160" alt=""></a> | Stress settle: a wall of textured planes | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-skinned-blob-warped.png"><img src="../images/overview/render-lab-stress-skinned-blob-warped.png" width="160" alt=""></a> | Warped radial ellipse | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |

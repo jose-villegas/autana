@@ -554,12 +554,27 @@ class StageTests(unittest.TestCase):
     def names(self, stage):
         return {tool_path(path) for path in bake.stage_files(stage)}
 
-    def test_reference_closure_traces_source_only(self):
-        files = self.names("reference")
-        self.assertTrue({"r3d/reference_render.py", "r3d/mesh_source.py"} <= files)
-        # meshopt.py arrives through lit_mesh (vertex normals) and objects/ lends instances and budget; the reference
-        # neither simplifies nor allocates.
-        self.assertFalse({"r3d/simplify.py", "r3d/objects/allocate.py"} & files)
+    def test_reference_closure_measures_card_allocations(self):
+        self.assertTrue({"r3d/reference_render.py", "r3d/mesh_source.py"} <= self.names("reference"))
+        for stage in ('mesh', 'reference', 'reference_pose'):
+            units, _ = bake.stage_units(stage)
+            reached = {name for unit in units for name in unit.names}
+            self.assertTrue({'allocated_geometry', 'score_groups', 'marginal_rate', 'probe_views', 'hit_albedo'}
+                            <= reached, stage)
+
+    def test_reference_reproduces_the_card_allocation_limits(self):
+        from r3d.reference_set import reference_inputs
+
+        job, scene = fitted_job()
+        job.settings.cards = types.SimpleNamespace()
+        inputs = reference_inputs(job, scene)
+        self.assertIsNotNone(inputs.job().renderer.fit)
+        self.assertEqual(inputs.job().renderer.variant.ceiling, job.renderer.variant.ceiling)
+        before = bake.stage_keys(job, scene, TOOL_KEYS)
+        job.renderer.variant.ceiling = (job.renderer.variant.ceiling or job.renderer.variant.triangles) + 1
+        after = bake.stage_keys(job, scene, TOOL_KEYS)
+        for stage in ('reference', 'reference_pose'):
+            self.assertNotEqual(before[stage], after[stage])
 
     def test_a_stage_counts_its_entries_and_what_they_import(self):
         self.assertTrue({"r3d/mesh_import.py", "r3d/light.py", "r3d/__init__.py"} <= self.names("mesh"))
@@ -570,8 +585,8 @@ class StageTests(unittest.TestCase):
     def test_cards_code_keys_mesh_and_reference_stages(self):
         expected = {"r3d/cards/choose.py": "probe_weights", "r3d/cards/bake.py": "bake_pixels",
                     "r3d/cards/emit.py": "make_shape", "r3d/cards/decide.py": "carded",
-                    "r3d/cards/pages.py": "pack_pages"}
-        for stage in ("mesh", "reference"):
+                    "r3d/cards/pages.py": "pack_pages", "r3d/thin.py": "dense_aggregates"}
+        for stage in ("mesh", "reference", "reference_pose"):
             self.assertTrue(set(expected) <= self.names(stage), stage)
             units, _ = bake.stage_units(stage)
             reached = {(tool_path(unit.path), name) for unit in units for name in unit.names}
@@ -585,6 +600,30 @@ class StageTests(unittest.TestCase):
         reached = {name for unit in units if unit.path.name == "reference_render.py" for name in unit.names}
         self.assertTrue({"reference_source", "lit_source", "reference_variant", "REFERENCE_NORMALS", "write_pose"}
                         <= reached, reached)
+
+    def test_a_card_price_keeps_the_traced_poses_and_a_source_change_does_not(self):
+        units, _ = bake.stage_units("traced_pose")
+        reached = {name for unit in units for name in unit.names}
+        self.assertTrue({"load_source", "unique_source", "traceable", "crossed_faces", "write_pose"} <= reached)
+        choice = {"select_source", "price_cards", "card_wins", "sweep_rate", "compare_group", "score_groups",
+                  "price_strips", "find_units"}
+        self.assertFalse(choice & reached, "the choice of cards keys no traced pose")
+        chosen, _ = bake.stage_units("reference_pose")
+        self.assertLessEqual(choice, {name for unit in chosen for name in unit.names})
+
+        job, scene = fitted_job()
+        before = bake.stage_keys(job, scene, TOOL_KEYS)
+        cheaper = copy.deepcopy(job)
+        cheaper.renderer.variant.triangles += 1
+        cheaper.settings.cards = types.SimpleNamespace(never=("leaf",))
+        after = bake.stage_keys(cheaper, scene, TOOL_KEYS)
+        self.assertNotEqual(after["reference_pose"], before["reference_pose"])
+        self.assertEqual(after["traced_pose"], before["traced_pose"])
+        resampled = copy.deepcopy(job)
+        resampled.renderer.fit.samples += 1
+        self.assertNotEqual(bake.stage_keys(resampled, scene, TOOL_KEYS)["traced_pose"], before["traced_pose"])
+        with mock.patch.object(bake, "source_digest", return_value="another source"):
+            self.assertNotEqual(bake.stage_keys(job, scene, TOOL_KEYS)["traced_pose"], before["traced_pose"])
 
     def test_modules_reached_through_sys_path_are_in_the_stages_that_import_them(self):
         for stage in ("mesh", "reference", "fit"):
@@ -618,8 +657,9 @@ class StageTests(unittest.TestCase):
         self.assertNotEqual(keys["fit"], retool["fit"])
 
     def test_the_references_do_not_read_the_start(self):
-        """Fits that differ only in their start, its budget or its shading, share one reference set."""
+        """References share across start budgets when card selection is off."""
         job, scene = fitted_job()
+        job.settings.cards = None
         keys = bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())
         other = copy.deepcopy(job)
         other.renderer.variant.triangles += 1
@@ -630,6 +670,9 @@ class StageTests(unittest.TestCase):
         rebaked = bake.stage_keys(job, scene, {**TOOL_KEYS, "mesh": "changed"}, AnyStart())
         self.assertNotEqual(keys["start"], rebaked["start"])
         self.assertEqual((keys["reference"], keys["fit"]), (rebaked["reference"], rebaked["fit"]))
+        job.settings.cards = other.settings.cards = types.SimpleNamespace()
+        self.assertNotEqual(bake.stage_keys(job, scene, TOOL_KEYS)["reference"],
+                            bake.stage_keys(other, scene, TOOL_KEYS)["reference"])
 
     def test_the_fit_is_keyed_on_its_starts_bytes_and_unknown_without_them(self):
         job, scene = fitted_job()

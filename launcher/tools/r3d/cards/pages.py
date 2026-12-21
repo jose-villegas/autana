@@ -7,6 +7,8 @@ from r3d.cards import CARD_MIP_LEVELS
 from r3d.texture.texture_asset import MASK1_SIZE_LOG2_MIN, SIZE_LOG2_MAX
 
 PAGE_SIDE = 1 << SIZE_LOG2_MAX
+# The default page reserves one coarsest-mip texel on either side of the mask.
+PAGE_MASK_SIDE = PAGE_SIDE - 2 * (1 << (CARD_MIP_LEVELS - 1))
 
 
 def pack_pages(masks, levels=CARD_MIP_LEVELS, *, side=PAGE_SIDE):

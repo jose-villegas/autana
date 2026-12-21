@@ -385,10 +385,10 @@ def make_kept(folder, function, *args):
     return read_kept(keyed_folder(folder, make))
 
 
-def kept_references(key, job, scene, cache, pose_key):
+def kept_references(key, job, scene, cache, pose_key, trace_key):
     """Read the shared fit references in a worker."""
     from bake.produce import reference_set
-    return read_kept(reference_set(key, job, scene, cache, pose_key=pose_key))
+    return read_kept(reference_set(key, job, scene, cache, pose_key=pose_key, trace_key=trace_key))
 
 
 def write_start(directory, job, scene, recorder=None):
@@ -478,6 +478,7 @@ class Keeper:
         folder = reference_folder(self.cache, key)
         read_references(folder)  # keep's done shortcut reads it too
         return self.keep(folder, kept_references, key, job, scene, self.cache, stages["reference_pose"],
+                         stages["traced_pose"],
                          estimates=PREPARE_BYTES, priority=True)
 
     def held_out(self, job, scene):

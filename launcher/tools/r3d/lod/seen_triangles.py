@@ -9,55 +9,8 @@ from r3d.cluster_tree import node_bounds
 from r3d.fit.copies import _cluster_rows, drawn_copies
 from r3d.geometry import face_normals
 from r3d.objects.instances import place
-from r3d.poses import camera_rays
-from r3d.ray_query import LAUNCH, STEP, STEP_RELATIVE, RayQuery, chunks
 from r3d.texture import uv_transfer
-from r3d.views import probes
-
-# Fewer jittered probe sets can miss visible triangles.
-PROBE_SETS = 10
-FACE_PIXELS = 160
-# Separate opposite faces by more than a ray step so advancing a ray cannot skip the facing side.
-# The unshifted copy closes cracks between the shifted faces at convex edges.
-FACE_SHIFT_STEPS = 4
-
-
-def seen_triangles(positions, tris, double, camera):
-    """Mask in triangle row order, using only the fitted rest to occlude rays."""
-    if not len(tris):
-        return np.zeros(0, dtype=bool)
-    normals, _ = face_normals(positions, tris)
-    region, near = camera
-    region = region if region is not None else (positions.min(axis=0), positions.max(axis=0))
-    lo, hi = region
-    spacing = probes.spacing_for(lo, hi, None, near)
-    shift = FACE_SHIFT_STEPS * max(STEP, STEP_RELATIVE * float(np.abs(positions).max()))
-    corners = positions[tris]
-    solid = np.concatenate((corners + shift * normals[:, None], corners)).reshape(-1, 3)
-    query = RayQuery(solid, np.arange(len(solid)).reshape(-1, 3))
-    normals = np.tile(normals, (2, 1))
-    double = np.tile(np.asarray(double, dtype=bool), 2)
-    seen = np.zeros(len(double), dtype=bool)
-    poses = []
-    for seed in range(PROBE_SETS):
-        faces, _ = probes.region_poses(query, normals, lo, hi, spacing, near, seed)
-        poses.extend(faces)
-    if not poses:
-        raise ValueError(f"no free-space probes in camera region {region}")
-
-    rays_per_face = FACE_PIXELS ** 2
-    face_rays = np.array([camera_rays(FACE_PIXELS, FACE_PIXELS, probes.FACE_LENS, (0, 0, 0), face, 1)[1]
-                          for face in probes.FACES])
-    for first, count in chunks(len(poses), LAUNCH // rays_per_face):
-        origins = np.repeat(np.asarray(poses[first:first + count])[:, :3], rays_per_face, axis=0)
-        directions = face_rays[np.arange(first, first + count) % len(face_rays)].reshape(-1, 3)
-        active = np.ones(len(origins), dtype=bool)
-        for hit, rays, _ in query.hit_rounds(origins, directions, active):
-            front = double[hit] | (np.einsum("ij,ij->i", normals[hit], directions[rays]) < 0)
-            active[rays[front]] = False
-            seen[hit[front]] = True
-
-    return seen.reshape(2, -1).any(axis=0)
+from r3d.views.probes import seen_triangles
 
 
 def kept_rows(mesh, keep):
@@ -162,6 +115,11 @@ def plan_cut(meshes, entries, copies, camera):
 
     keep = np.ones(len(joined.tris), dtype=bool)
     keep[rest_rows] = seen[:len(rest_rows)]
+    from r3d.fit.held_parts import labels
+
+    held = labels(entries, joined.pos, joined.tris[rest_rows])
+    if held is not None:
+        keep[rest_rows[held[:, 0] >= 0]] = True
     keep = kept_rows(joined, keep)
     final[:len(rest_rows)] = keep[rest_rows]
     ends = np.cumsum([len(mesh.tris) for mesh in meshes[:-1]], dtype=np.intp)

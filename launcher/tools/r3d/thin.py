@@ -32,10 +32,9 @@ def _piece_centres(corners, area, local, count):
     return centres / np.maximum(weight, 1e-30)[:, None]
 
 
-def thin_keep(tri_m, tri_o, piece, rule, cut, ratio, names, *, positions, triangles, skip=()):
-    """Per triangle, the share of its pieces thinning keeps (1 where nothing is thinned): `rule`'s material at its
-    keep, and `ratio` for dense aggregates of a `cut` material."""
-    keep = np.ones(len(tri_m))
+def dense_aggregates(tri_m, tri_o, piece, cut, ratio, *, positions, triangles):
+    """Mark triangles in cut-out object/material groups dense enough to thin at this ratio."""
+    dense = np.zeros(len(tri_m), dtype=bool)
     assert ratio > 0, "thinning requires a positive budget ratio"
     if ratio < 1:
         growth = 1 / np.sqrt(ratio)
@@ -52,10 +51,21 @@ def thin_keep(tri_m, tri_o, piece, rule, cut, ratio, names, *, positions, triang
                 np.maximum.at(radii, local, np.linalg.norm(corners - centres[local, None], axis=2).max(axis=1))
                 nearby = cKDTree(centres).query_ball_point(centres, radii * growth, return_length=True)
                 if np.median(nearby) * ratio >= 1:
-                    keep[own] = ratio
+                    dense[own] = True
+    return dense
+
+
+def thin_keep(tri_m, tri_o, piece, rule, cut, ratio, names, *, positions, triangles, skip=(), aggregates=None):
+    """Per triangle, the share of its pieces thinning keeps (1 where nothing is thinned): `rule`'s material at its
+    keep, and `ratio` for dense aggregates of a `cut` material."""
+    dense = dense_aggregates(tri_m, tri_o, piece, cut, ratio, positions=positions, triangles=triangles)
+    keep = np.where(dense, ratio, 1.)
     if rule is not None:
         keep[np.isin(tri_m, [i for i, name in enumerate(names) if name == rule.material])] = rule.keep
     keep[np.isin(tri_o, list(skip))] = 1
+    if aggregates is not None:
+        owned = dense & (keep < 1)
+        aggregates.update(zip(tri_o[owned], tri_m[owned]))
     return keep
 
 

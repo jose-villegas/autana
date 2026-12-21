@@ -40,7 +40,7 @@ from r3d.lcol_asset import STORED_CHANNEL_MAX  # noqa: E402
 from r3d.geometry import closest_point_on_triangles, corner_edges, open_edges, triangle_areas  # noqa: E402
 from r3d.fit.copies import (NO_BACK_ROW, check_hidden_copies, hidden_cards,  # noqa: E402
                             hidden_copy_pixels, joined, matched, placed_copy_cuts, same_sides, write_colours)
-from r3d.fit import gbuffer, seal  # noqa: E402
+from r3d.fit import gbuffer, held_parts, seal  # noqa: E402
 from r3d.import_settings import load_scene, match_meshes, seal_camera, thinned_triangles  # noqa: E402
 from r3d.lit_mesh import RGB_CHANNELS, finest_triangles, read_rest_mesh, turned  # noqa: E402
 from r3d.cost_model import load as load_cost  # noqa: E402
@@ -144,6 +144,7 @@ class FitMesh(NamedTuple):
     vertex_point: np.ndarray
     flat: bool = False
     hidden_cards: tuple[dict, ...] = ()
+    held: np.ndarray | None = None
 
 
 def start_mesh(path):
@@ -155,7 +156,7 @@ def start_mesh(path):
     flat = rgb is None
     points, vertex_point = np.unique(q, axis=0, return_inverse=True)
     return FitMesh(points / float(mesh.position_scale), (face if flat else rgb) / STORED_CHANNEL_MAX, tris, double, mesh.position_scale,
-                   vertex_point.reshape(-1), flat, hidden_cards(entries, rows))
+                   vertex_point.reshape(-1), flat, hidden_cards(entries, rows), held_parts.labels(entries, q, tris))
 
 
 def point_edges(tris, vertex_point):
@@ -722,7 +723,7 @@ class Renderer:
             shown = self.pixel_triangles(rast, keep)
             return (self.winding(clip)[shown.clamp_min(0)] > 0) | (shown < 0)
 
-    def __call__(self, points, colours, clip_matrix, clip=None, raster=None, values=None):
+    def __call__(self, points, colours, clip_matrix, clip=None, raster=None, values=None, *, antialias=True):
         import torch
 
         clip, rast, keep = self.raster(points, clip_matrix, clip) if raster is None else raster
@@ -734,7 +735,9 @@ class Renderer:
             colour = torch.where(self.front_pixels(clip, rast, keep)[..., None], colour[..., :RGB_CHANNELS],
                                  colour[..., RGB_CHANNELS:])
         colour = torch.where(rast[0, ..., 3:] > 0, colour, self.clear.expand_as(colour))
-        return self.antialias(colour, clip, rast, keep).flip(0)
+        if antialias:
+            colour = self.antialias(colour, clip, rast, keep)
+        return colour.flip(0)
 
 
 def uniform_laplacian(points, edges):
@@ -910,7 +913,7 @@ def refine(mesh, error, budget):
     mesh's halves keep their triangle's colour."""
     from r3d.tessellate import split_marked_edges
 
-    points, rgb, tris, double, _scale, vertex_point, flat, _hidden = mesh
+    points, rgb, tris, double, _scale, vertex_point, flat, _hidden, held = mesh
     positions = points[vertex_point]
     while len(tris) < budget:
         corners = vertex_point[tris]
@@ -934,10 +937,12 @@ def refine(mesh, error, budget):
             colours = np.concatenate([rgb, np.zeros((len(positions) - len(rgb), rgb.shape[1]))])
             for (a, b), m in midpoint.items():
                 colours[m] = (rgb[a] + rgb[b]) / 2
+        if held is not None:
+            held = held[parent]
         rgb, double, error = colours, np.asarray(double)[parent], error[parent] / 2
         points, vertex_point = np.unique(positions, axis=0, return_inverse=True)
         vertex_point = vertex_point.reshape(-1)
-    return mesh._replace(points=points, rgb=rgb, tris=tris, double=double, vertex_point=vertex_point)
+    return mesh._replace(points=points, rgb=rgb, tris=tris, double=double, vertex_point=vertex_point, held=held)
 
 
 def surface_loss(samples, centres, normals, scale, margin):
@@ -974,7 +979,7 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     if cuts:
         widest = max((cut.mesh for cut in cuts), key=lambda cut: cut.rgb.shape[1])
         mesh, _ = matched(mesh, widest)
-    points0, rgb0, tris, double, _scale, vertex_point, flat, _hidden = mesh
+    points0, rgb0, tris, double, _scale, vertex_point, flat, _hidden, held = mesh
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     diagonal = float(np.linalg.norm(points0.max(axis=0) - points0.min(axis=0)))
@@ -1000,6 +1005,20 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         local_scale = point_scale.detach().cpu().numpy()[:, 0]
         holds = seam_holds(mesh, seam_margin * local_scale, source, point_scale=local_scale)
         log(holds.line())
+    reference_parts = None
+    if held is not None:
+        locked = held[:, 0] >= 0
+        pinned = np.unique(vertex_point[tris[locked]])
+        if holds is None:
+            holds = SeamHolds(pinned[:0], tris[:0], points0[:0], pinned)
+        else:
+            free = ~np.isin(holds.points, pinned)
+            holds = holds._replace(points=holds.points[free], corners=holds.corners[free],
+                                   barycentric=holds.barycentric[free], pinned=np.union1d(holds.pinned, pinned))
+        faces, reference_parts = held_parts.pixel_parts(mesh, source)
+        parts = torch.as_tensor(faces, device=device)
+        rows = np.flatnonzero(locked) if flat else np.unique(tris[locked])
+        locked_rgb = torch.as_tensor(rows, device=device)
     step_scale = point_scale / point_scale.max()
     reach = MOVE_REACH * shortest_edge(start, edges) / step_scale
 
@@ -1046,7 +1065,11 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     if front_weight or depth_weight:
         if source is None or carved is None:
             raise ValueError("front and depth terms need the source and its carved triangles")
-        buffers = gbuffer.reference_buffers(source, carved, matrices, sizes, device)
+    if front_weight or depth_weight or held is not None:
+        if carved is None:
+            carved = np.zeros(len(source.tri_v), bool)
+        options = {} if held is None else dict(parts=reference_parts)
+        buffers = gbuffer.reference_buffers(source, carved, matrices, sizes, device, **options)
     geometry_rng = None
     if geometry_views is not None and geometry_views.matrices and (front_weight or depth_weight):
         from r3d.fit.geometry_views import BATCH_SEED_OFFSET
@@ -1094,7 +1117,8 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         adam.zero_grad()
         points = held_positions()
         cut = step % len(drawn)
-        draw, draw_colours = with_copies(points, colours, cut)
+        train = colours if held is None else colours.index_put((locked_rgb,), colours[locked_rgb].detach())
+        draw, draw_colours = with_copies(points, train, cut)
         error, predicted, colour_error, surface, front, depth = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
         channels = draw_colours.shape[1]
         if normal_weight:
@@ -1110,8 +1134,17 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
                 raster = render.raster(draw, matrices[i], clip)
                 values = render.interpolate(attributes, *raster)
                 samples = dict(raster=raster, values=values[..., :channels])
-            if buffers is not None:
-                samples.setdefault("raster", render.raster(draw, matrices[i], clip))
+            if buffers is not None and "raster" not in samples:
+                samples["raster"] = render.raster(draw, matrices[i], clip)
+            if held is not None:
+                raster = samples["raster"]
+                shown = render.pixel_triangles(*raster[1:])
+                owner = parts[shown.clamp(0, len(parts) - 1)]
+                own = (shown >= 0) & (shown < len(parts)) & (owner >= 0) & (owner == buffers.parts[i])
+                raw = torch.cat([colours, draw_colours[len(colours):].detach()])
+                unblended = render(draw, raw, matrices[i], raster=raster, antialias=False)
+                error = error + (delta_e76(unblended, targets[i]) * own.flip(0)).mean() / len(chosen)
+            if front_weight or depth_weight:
                 fitted, shown = gbuffer.distance(render, draw, matrices[i], samples["raster"])
                 rest_shown = (shown >= 0) & (shown < len(tris))
                 front = front + gbuffer.front_loss(fitted, rest_shown, buffers.depth[i], buffers.copy[i]) / len(chosen)
@@ -1133,9 +1166,9 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
             for i in geometry_chosen:
                 fitted, shown = gbuffer.distance(render, draw, geometry_views.matrices[i])
                 rest_shown = (shown >= 0) & (shown < len(tris))
-                held = geometry_views.buffers
-                front = front + gbuffer.front_loss(fitted, rest_shown, held.depth[i], held.copy[i]) / len(geometry_chosen)
-                depth = depth + gbuffer.depth_loss(fitted, rest_shown, held.depth[i], held.copy[i]) / len(geometry_chosen)
+                geometry_buffers = geometry_views.buffers
+                front = front + gbuffer.front_loss(fitted, rest_shown, geometry_buffers.depth[i], geometry_buffers.copy[i]) / len(geometry_chosen)
+                depth = depth + gbuffer.depth_loss(fitted, rest_shown, geometry_buffers.depth[i], geometry_buffers.copy[i]) / len(geometry_chosen)
         drift = ((uniform_laplacian(points, edges) - rest) / point_scale).pow(2).sum(dim=1).mean()
         if surface_weight:
             samples = (gather(points, corners)[:, None, :, :] * barycentric[..., None]).sum(-2).reshape(-1, 3)
@@ -1336,13 +1369,15 @@ def main(argv=None):
         split, splits = seal.seal_fit(fit_start, fitted, copies, probes)
         with ExitStack() as staging:
             bundle_dir = out
-            if held_out or copies is not None:
+            if held_out or copies is not None or fit_start.held is not None:
                 # A failed gate must leave any previously accepted output in place.
                 out.mkdir(parents=True, exist_ok=True)
                 bundle_dir = pathlib.Path(staging.enter_context(tempfile.TemporaryDirectory(dir=out)))
             count = write_mesh(bundle_dir, name, split)
             if bundle_dir != out:
                 stored = start_mesh(bundle_dir / start.name)
+                if fit_start.held is not None:
+                    held_parts.check(fit_start, stored)
                 if held_out:
                     scored = joined(stored, fitted_copies)
                     if args.closure:

@@ -210,21 +210,19 @@ class ViewHoleTests(unittest.TestCase):
         source_row, rim_row = 0, 1
         source_seen = np.full(sky.size, source_row)
         fitted_seen = np.full(sky.size, rim_row)
-        rays = np.zeros((sky.size, 3))
         probes = leaks.LeakProbes.__new__(leaks.LeakProbes)
         probes.source_sky = [source_sky.ravel()]
         reference_depth = np.arange(sky.size)
         probes.reference_depth = [reference_depth]
         probes.query = mock.Mock()
 
-        views = [(width, height, 1.0, np.arange(1.0, 7.0))]
+        probes.views = [(width, height, 1.0, np.arange(1.0, 7.0))]
         source_hit = ~source_sky.ravel()
         probes.query.first_hits.side_effect = [
             (source_hit[found], None, source_seen[found])
             for found in ([(height - 1) * width + 1], slice(None))
         ]
-        with mock.patch.object(probes, "_batches", return_value=[(views, [None], rays, rays)]), \
-                mock.patch.object(leaks, "RayQuery") as ray_query:
+        with mock.patch.object(leaks, "RayQuery") as ray_query:
             result = ray_query.return_value
             result.blocked.return_value = ~sky.ravel()
             result.first_hits.return_value = (~sky.ravel(), None, fitted_seen)
@@ -233,7 +231,7 @@ class ViewHoleTests(unittest.TestCase):
             self.assertEqual([rows.tolist() for rows in found], [[source_row]])
             self.assertEqual(list(probes.restore_views(result, 1, leaks.REACH)), [])
             (eye, _, _, depth, [(rim, seen)]), = probes.restore_views(result, 1, narrow_reach)
-            np.testing.assert_array_equal(eye, views[0][3][:3])
+            np.testing.assert_array_equal(eye, probes.views[0][3][:3])
             np.testing.assert_array_equal(depth, reference_depth.reshape(height, width))
             np.testing.assert_array_equal(rim, [rim_row])
             np.testing.assert_array_equal(seen, [source_row])

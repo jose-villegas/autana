@@ -174,6 +174,18 @@ class MeshBundleTests(unittest.TestCase):
         self.assertEqual(mesh_bundle.HEADER.unpack_from(raw)[3], mesh_bundle.HEADER.size + len(copies) * stride)
         self.assertEqual(mesh_bundle.decode_manifest(mesh_bundle.encode_manifest(copies)), copies)
 
+    def test_manifest_errors_identify_copy_and_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, copies = mesh_bundle.decode(bundle_fixture(directory)[0])
+        first, second, *_ = copies
+        for reason, changes in [('duplicate', dict(name=first['name'])),
+                                ('non-finite transform', dict(position=[0., float('inf'), 0.]))]:
+            bad = dict(second | changes, source='second_object')
+            with self.subTest(reason=reason), self.assertRaises(PackError) as error:
+                mesh_bundle.encode_manifest([first, bad])
+            for detail in (reason, bad['name'], bad['source']):
+                self.assertIn(detail, str(error.exception))
+
     def test_manifest_v2_round_trips_with_and_without_far_and_refuses_v1(self):
         with tempfile.TemporaryDirectory() as directory:
             _, copies = mesh_bundle.decode(bundle_fixture(directory)[0])
@@ -398,6 +410,21 @@ class MeshBundleTests(unittest.TestCase):
                 result, _ = mesh_bundle.decode(levels(data, name, True, MESHLET_TRIANGLES, start=origin))
                 self.assertEqual([row for row in result if row[1] == curve_asset.TYPE],
                                  [(name + curve_format.NAME_SUFFIX, curve_asset.TYPE, curves)])
+
+    def test_levels_refuse_a_lost_or_duplicated_curve_after_the_camera_cut(self):
+        from r3d.lod.levels_stage import levels
+
+        name = "rest"
+        rest = bundle_entries(name, lit_mesh.bake_lit_mesh(*rest_geometry()))
+        fitted = mesh_bundle.encode(rest, [])
+        curve = (name + curve_format.NAME_SUFFIX, curve_asset.TYPE, curve_blob())
+        origin = mesh_bundle.encode([*rest, curve], [])
+        extra = ("unexpected", curve_asset.TYPE, curve_blob())
+        for changed in ([], [curve, extra]):
+            with self.subTest(count=len(changed)), mock.patch("r3d.lod.levels_stage.cull_scene",
+                                                             return_value=(rest, changed)):
+                with self.assertRaisesRegex(SettingsError, "curve"):
+                    levels(fitted, name, True, MESHLET_TRIANGLES, start=origin, camera=object())
 
     def test_rest_parts_exclude_copy_prototypes(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from asset.asset_pack import PackError
+from asset.asset_pack import PackError, padded
 from r3d import lcol_asset, mesh_asset, mesh_bundle, mesh_source, ray_query, reference_render
 from r3d.cards import (CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOOR_EPS2, CARD_MAX_SIDE, CARD_MASK_TEXELS, CARD_MIP_LEVELS,
                        CARD_RADIUS, CARD_SEE_THROUGH_MIN, CARD_SILHOUETTE_MIN, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR,
@@ -28,16 +28,21 @@ from r3d.obj import Texture
 from r3d.ray_query import RayQuery
 from r3d.reference_render import camera_hidden, main
 from r3d.texture import texture_asset as ltex, uv_transfer as luvs
-from r3d.texture.texture_asset import mask_texture, MASK1_MIP_KEPT, MASK1_SIZE_LOG2_MIN, SIZE_LOG2_MAX
+from r3d.texture.texture_asset import mask_texture, MASK1_SIZE_LOG2_MIN, SIZE_LOG2_MAX
 from r3d.views.probes import ProbeViews
 from tests import r3d_env  # noqa: F401  (keeps Windows LLVM loaded until exit)
 from tests.r3d_env import needs_llvm  # noqa: E402
-from tests.test_cards import SEEDS
+from tests.test_cards import SEEDS, profitable_cards
 
 
 # A probe 10 above the origin looking down -z, and a ray query in which nothing blocks.
 PROBE_FACE = np.array([0., 0., 10., 0., 0., -1.])
 CLEAR = NS(first_hits=lambda o, d: (np.zeros(len(o), bool), np.zeros(len(o)), np.zeros(len(o), int)))
+
+
+def setUpModule():
+    unittest.enterModuleContext(np.errstate(invalid='raise'))
+
 
 def single_group(src):
     return decide.CardGroup(0, None, (Instance('0', np.eye(3), np.zeros(3), False, 0.),),
@@ -63,7 +68,7 @@ class SharedOwnerTests(unittest.TestCase):
         source = self.source
         settings = NS(cards=NS(), alpha_keep=0.5, seed=0)
         views = NS(training=[], held_out=[], record={})
-        def decide(src, options, rules, make):
+        def decide(src, options, rules, make, *, fidelity):
             return [make(single_group(src)), make(single_group(src))], {}
         with patch.object(emit, 'RayQuery') as query, patch.object(emit, 'material_views', return_value=(views, None)), \
                 patch.object(emit, 'make_shape', return_value=(None, {})), \
@@ -137,7 +142,7 @@ class SharedOwnerTests(unittest.TestCase):
     @needs_llvm
     def test_reference_sets_accept_materials_once(self):
         source = self.source
-        job = NS(settings=NS(meshes=[], cards=NS(), alpha_keep=.5))
+        job = NS(settings=NS(meshes=[], cards=NS(), alpha_keep=.5, simplify=None))
         inputs = NS(job=lambda: job, scene=lambda: NS(), samples=1, denoise=False)
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(reference_render, 'load_source', return_value=source), \
@@ -158,15 +163,15 @@ class CardContractTests(unittest.TestCase):
         padding = 1 << (CARD_MIP_LEVELS - 1)
         masks = [np.ones((padding + k, 2 * padding + k), bool) for k in (1, 2, 3)]
         pages, rects = pack_pages(masks)
-        for mask, (page, x, y, width, height) in zip(masks, rects):
+        for page, x, y, width, height in rects:
             self.assertEqual((x % padding, y % padding), (0, 0))
-            local = np.pad(mask, ((0, -height % padding), (0, -width % padding)))
-            for _ in range(CARD_MIP_LEVELS - 1):
-                h, w = local.shape
-                local = local.reshape(h // 2, 2, w // 2, 2).sum(axis=(1, 3)) >= MASK1_MIP_KEPT
             mip = np.asarray(mask_texture(pages[page], CARD_MIP_LEVELS).levels[-1])
-            np.testing.assert_array_equal(mip[y//padding:y//padding+len(local),
-                                               x//padding:x//padding+local.shape[1]], local)
+            row, col = y // padding, x // padding
+            self.assertTrue(mip[row:row+height//padding, col:col+width//padding].all())
+            bottom = row + padded(height, padding) // padding
+            right = col + padded(width, padding) // padding
+            self.assertFalse(mip[[row-1, bottom], col-1:right+1].any())
+            self.assertFalse(mip[row:bottom, [col-1, right]].any())
 
     def test_page_refusals(self):
         for mask in (np.ones((0, 1), bool), np.ones((1, 0), bool), np.ones((PAGE_SIDE, 1), bool)):
@@ -176,17 +181,15 @@ class CardContractTests(unittest.TestCase):
             with self.subTest(levels=levels), self.assertRaisesRegex(ValueError, 'mip count'):
                 pack_pages([], levels)
 
-    def test_second_mip_uses_children_coverage(self):
-        bits = np.zeros((16, 16), bool)
-        for count in range(5):
-            y, x = divmod(count, 4)
-            block = bits[y*4:y*4+4, x*4:x*4+4]
-            children = block.reshape(2, 2, 2, 2).transpose(0, 2, 1, 3)
-            for index in range(count):
-                children[index//2, index%2] = True
-        mip = np.asarray(mask_texture(bits, 3).levels[2])
-        for count in range(5):
-            self.assertEqual(bool(mip[divmod(count, 4)]), count >= MASK1_MIP_KEPT)
+    def test_second_mip_ranks_original_blocks_before_quantisation(self):
+        block = 1 << (CARD_MIP_LEVELS - 1)
+        side = block << MASK1_SIZE_LOG2_MIN
+        bits = np.zeros((side, side), bool)
+        # Both blocks win two places at level one. Only the second has more than half its area set.
+        bits[:block//2, :block] = True
+        bits[:block-1, block:2*block-1] = True
+        last = np.asarray(mask_texture(bits, CARD_MIP_LEVELS).levels[-1])
+        np.testing.assert_array_equal(np.argwhere(last), [[0, 1]])
 
     @needs_llvm
     def test_probe_weights_visibility_distance_lens_and_accumulation(self):
@@ -199,7 +202,9 @@ class CardContractTests(unittest.TestCase):
         self.assertAlmostEqual(weights[0] / weights[1], (15/10)**2)
         self.assertGreater(probe_weights(points, [PROBE_FACE], CLEAR, 2.0, near_floor=0.)[2], 0)
         second = np.array([0., 0., -10., 0., 0., 1.])
-        combined = probe_weights(points[:2], [PROBE_FACE, second], CLEAR, 1.0, near_floor=0.)
+        with patch.object(CLEAR, 'first_hits', wraps=CLEAR.first_hits) as trace:
+            combined = probe_weights(points[:2], [PROBE_FACE, second], CLEAR, 1.0, near_floor=0.)
+        trace.assert_called_once()
         self.assertLess(combined[0], combined[1])
         self.assertAlmostEqual(combined[0] / combined[1], (1/100 + 1/100) / (1/225 + 1/25))
         for z, visible in ((0.5, True), (2., False)):
@@ -334,6 +339,36 @@ class CardContractTests(unittest.TestCase):
 
         self.assertEqual(decide.covered_objects(report['object_coverage']), [common, rare])
 
+    @needs_llvm
+    def test_unit_card_bakes_an_edge_on_projection(self):
+        x, y, z = np.eye(3)
+        corners = (emit.QUAD_CORNERS - .5) * CARD_EPSILON
+        edge_on = corners[:, :1] * x + corners[:, 1:] * y
+        facing = corners[:, :1] * x + corners[:, 1:] * z
+        positions = np.concatenate((edge_on, facing))
+        faces = np.concatenate((emit.QUAD_TRIANGLES, emit.QUAD_TRIANGLES + len(edge_on)))
+        owners = np.zeros(len(faces), int)
+        source = NS(p=positions, tri_v=faces, tri_t=faces, tri_m=owners, tri_o=owners,
+                    names=['slat'], textures=[None], materials={}, uv=np.zeros_like(positions[:, :2]))
+        query = RayQuery(positions, faces, hit_filter=AlphaTest(source, .5))
+        weights = np.ones(len(edge_on))
+        texel_size = CARD_EPSILON / CARD_MASK_TEXELS
+        for projection, points, span in (('line', edge_on, CARD_EPSILON), ('point', edge_on * y, texel_size)):
+            with self.subTest(projection=projection):
+                card = card_from(np.zeros(3), y, points, CARD_EPSILON)
+                sampled = points, np.tile(z, (len(points), 1)), weights
+                batches = (batch for batch in ([card],))
+
+                shape, report = emit.bake_shape(source, 0, np.arange(len(faces)), sampled, weights, batches,
+                                                query, CARD_EPSILON, owners=np.zeros(len(points), int),
+                                                measure_spill=lambda *_: 0.,
+                                                measure_silhouettes=lambda _: (CARD_SILHOUETTE_MIN, None),
+                                                sampling=emit.CardSampling(texel_size, np.ones((len(faces), 3))))
+
+                self.assertAlmostEqual(report['covered'], 1.)
+                self.assertAlmostEqual(np.ptp(shape['positions'] @ x), span)
+                self.assertAlmostEqual(np.ptp(shape['positions'] @ z), texel_size)
+
     def test_card_batches_stop_at_empty_weight_or_plane_limit(self):
         sampled, planes = self.separated_planes()
         with patch.object(choose, 'candidates', return_value=planes), patch.object(choose, 'CARD_LIMIT', 1):
@@ -385,9 +420,12 @@ class CardContractTests(unittest.TestCase):
                     if candidate:
                         self.assertAlmostEqual(found[0].share, cut, delta=.1)
 
+    @profitable_cards
     def test_candidate_exclusions_and_inclusive_thresholds(self):
-        source = NS(names=['leaf'], tri_m=np.array([0]), tri_o=np.array([0]), object_names=['leaf_object'],
-                    textures=[Texture.from_levels([np.zeros((1, 1, 4))])])
+        faces = np.array([[0, 1, 2]])
+        source = NS(names=['leaf'], p=np.eye(3), uv=np.full((3, 2), 0.75), tri_v=faces, tri_t=faces,
+                    tri_m=np.array([0]), tri_o=np.array([0]), object_names=['leaf_object'],
+                    textures=[Texture.from_levels([np.array([[[1., 1., 1., 0.], [1., 1., 1., 1.]]])])])
         settings = NS(cards=NS(never=[], always=[]), meshes=[], thin=None, alpha_keep=.5, seed=1)
         with patch.object(decide, 'see_through_share', return_value=CARD_SEE_THROUGH_MIN):
             group, = decide.candidates(source, settings, {})

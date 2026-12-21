@@ -372,6 +372,27 @@ class SweepTests(unittest.TestCase):
             self.assertEqual(parse_poses(path.read_text())[:2], (2, 3))
 
     @unittest.skipIf(reference_render is None, "needs the r3d renderer")
+    def test_prepare_passes_the_start_selection_to_reference_rays_even_when_empty(self):
+        job = SimpleNamespace(asset_name="scene.tiny", settings=SimpleNamespace(cards=True, simplify=True),
+                              renderer=SimpleNamespace(variant=SimpleNamespace(name="tiny")))
+        from r3d.reference_set import fit_sets
+        inputs = SimpleNamespace(job=lambda: job, scene=lambda: None, samples=1, denoise=False, sets=fit_sets)
+        for matches in ((), (dict(material="sheet"),)):
+            with self.subTest(matches=matches), tempfile.TemporaryDirectory() as folder, \
+                    unittest.mock.patch.object(fitted_variant, "reference_inputs", return_value=inputs), \
+                    unittest.mock.patch.object(mesh_import, "bake_geometry",
+                                               return_value=SimpleNamespace(card_matches=matches)) as bake, \
+                    unittest.mock.patch.object(mesh_import, "write_baked", return_value=SimpleNamespace(tris=[])), \
+                    unittest.mock.patch("r3d.reference_set.probe_poses", return_value=1), \
+                    unittest.mock.patch.object(reference_render, "read_poses", return_value=(1, 1, 1., .01, [[]])), \
+                    unittest.mock.patch.object(reference_render, "reference_variant"), \
+                    unittest.mock.patch.object(reference_render, "lit_source") as light, \
+                    unittest.mock.patch.object(reference_render, "render_poses", return_value=0):
+                fitted_variant.prepare(None, None, job, pathlib.Path(folder))
+                self.assertEqual(light.call_args.kwargs.get("hidden_cards"), matches)
+                bake.assert_called_once()
+
+    @unittest.skipIf(reference_render is None, "needs the r3d renderer")
     def test_a_sweep_reuses_one_prepared_reference_set(self):
         renderer = SimpleNamespace(variant=SimpleNamespace(name="tiny_fitted"),
                                    fit=SimpleNamespace(samples=1, denoise=False))

@@ -8,6 +8,7 @@ from pathlib import Path
 from asset.asset_pack import NAME_BYTES, PackError, build_pack, parse_pack
 from build.name_hash import name_hash
 from r3d import lcol_asset, lod_asset, mesh_asset, morph_asset
+from r3d.cards import CARD_MATCH_UNIT
 from r3d.lcol_asset import NAME_SUFFIX
 from r3d.curves import curve_format
 from r3d.texture import luvs_layout, texture_asset
@@ -15,6 +16,8 @@ from r3d.texture import luvs_layout, texture_asset
 SUFFIX = ".bundle"
 MANIFEST = "copies"
 MANIFEST_TYPE = b"MCOP"
+HOLD_TYPE = b"MHLD"
+HOLD_SUFFIX = "~h"
 VERSION = 2
 HEADER = struct.Struct("<HHIII")
 U16_MAX = (1 << 16) - 1
@@ -35,9 +38,13 @@ def start_file(job, work):
     return Path(work) / (job.asset_name + SUFFIX)
 
 
-def shape_id(mesh, rule, first, *, sibling=""):
+def shape_id(mesh, rule, first, *, mirrored=False, sibling=""):
     """A bounded shape id, stable under output ordering and copy count."""
-    key = name_hash(json.dumps([mesh, rule, first], sort_keys=True))
+    identity = [mesh, rule, first]
+    # Units of one object can lead both handedness groups of the same match.
+    if mirrored and CARD_MATCH_UNIT in rule.get("match", {}):
+        identity.append(mirrored)
+    key = name_hash(json.dumps(identity, sort_keys=True))
     suffix = f".{key:0{HASH_HEX_DIGITS}x}"
     longest = max(len(NAME_SUFFIX), len(luvs_layout.NAME_SUFFIX),
                   len(f"{luvs_layout.TEXTURE_SUFFIX}{luvs_layout.MATERIALS_MAX - 1}"))
@@ -49,6 +56,43 @@ def shape_id(mesh, rule, first, *, sibling=""):
 def copy_name(owner, mesh, index):
     name = f"{owner}.{mesh.rsplit('.', 1)[-1]}.{index}"
     return name if len(name.encode("ascii")) < NAME_BYTES else f"{mesh}.{index}"
+
+
+def prototype_rows(job, src, shape, copies, *, asset_name=None, copy_names=None):
+    """The prototype id, local reflection and placements shared by selection and writing."""
+    import numpy as np
+
+    first = copies[0][0]
+    first_name = src.object_names[int(first.object_name)]
+    owner = job.object.name if job.object else asset_name or job.asset_name
+    impostor = shape.get('impostor')
+    suffix = FAR_SUFFIX if impostor is not None else ""
+    mesh = shape_id(shape.get('name', job.asset_name), shape['rule'], first_name, mirrored=first.mirrored,
+                    sibling=suffix)
+    reflect = np.diag([-1 if first.mirrored else 1, 1, 1])
+    cards_only = shape.get('cards_only', False)
+    rows = []
+    for index, (instance, _) in enumerate(copies):
+        row = dict(name=copy_name(owner, mesh, index), mesh=mesh + suffix if cards_only else mesh,
+                   matrix=(instance.linear @ reflect).tolist(), position=instance.position.tolist(),
+                   colour_set=index, owner=owner, match=shape['rule']['match'], first=first_name,
+                   source=src.object_names[int(instance.object_name)])
+        if impostor is not None and not cards_only:
+            row.update(far=mesh + suffix, far_error=impostor.error)
+        if copy_names is not None:
+            check_copy(row, copy_names)
+        rows.append(row)
+    return mesh, reflect, rows
+
+
+def check_copy(row, names):
+    """Check one placement against all previous copies in the bundle."""
+    name = row["name"]
+    if name in names:
+        raise PackError(f"duplicate mesh bundle copy name {name!r} from {row['source']!r}")
+    if not all(math.isfinite(v) for axis in (*row["matrix"], row["position"]) for v in axis):
+        raise PackError(f"non-finite transform for mesh bundle copy {name!r} from {row['source']!r}")
+    names.add(name)
 
 
 def part_name(name, index):
@@ -126,12 +170,9 @@ def decode_manifest(data):
         offset += RENDERER.size
         far, far_error = FAR.unpack_from(data, offset)
         offset += FAR.size
-        if name in names or not all(map(math.isfinite, transform)):
-            raise PackError("mesh bundle copy row is invalid")
         far = text_at(far, "far mesh") if any(far) else ""
         if not math.isfinite(far_error) or far_error < 0 or (not far and far_error):
             raise PackError("mesh bundle far error is invalid")
-        names.add(name)
         row = dict(name=name, mesh=text_at(mesh, "mesh"), colour_set=colour_set,
                    far=far, far_error=far_error,
                    matrix=[list(transform[i:i + TRANSFORM_AXES])
@@ -143,6 +184,7 @@ def decode_manifest(data):
                 raise PackError("mesh bundle metadata string is invalid")
             text = strings[start:end].decode("utf-8")
             row[key] = json.loads(text) if key == "match" else text
+        check_copy(row, names)
         copies.append(row)
     return copies
 
@@ -235,13 +277,29 @@ def rest_parts(entries, copies, *, allow_empty=False):
     raise PackError("mesh bundle rest parts do not form one sequence")
 
 
+def masked_copies(entries, rows):
+    """Copy rows whose shape draws MASK1 pages."""
+    from r3d.texture import uv_transfer
+
+    data = {name: (kind, blob) for name, kind, blob in entries}
+
+    def masked(mesh):
+        row = data.get(uv_transfer.name_for_mesh(mesh))
+        if row is None or row[0] != uv_transfer.TYPE:
+            return False
+        luvs = uv_transfer.decode(row[1])
+        return any(texture_asset.decode(data[uv_transfer.texture_name(mesh, int(page))][1]).format == texture_asset.MASK1
+                   for page in range(luvs.material_count))
+    return [row for row in rows if masked(row["mesh"])]
+
+
 def rest_asset_names(entries, parts):
     """Map each rest entry to its part id and sibling suffix."""
     parts = set(parts)
     names = {}
     suffixes = {lcol_asset.TYPE: lcol_asset.NAME_SUFFIX, lod_asset.TYPE: lod_asset.NAME_SUFFIX,
                 morph_asset.TYPE: morph_asset.NAME_SUFFIX, curve_format.TYPE: curve_format.NAME_SUFFIX,
-                mesh_asset.TYPE: ""}
+                mesh_asset.TYPE: "", HOLD_TYPE: HOLD_SUFFIX}
     if any(kind in (texture_asset.UVS_TYPE, texture_asset.TYPE) for _, kind, _ in entries):
         from r3d.texture import uv_transfer
         suffixes[texture_asset.UVS_TYPE] = uv_transfer.NAME_SUFFIX
