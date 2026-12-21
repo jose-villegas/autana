@@ -414,8 +414,9 @@ python launcher/main/apps/render_lab/tools/stress_predict.py \
 `R3D_SIZES_FIELDS`: face, uniform and shaded modes, each split by covered
 pixel centres. Their sum is `triangles_set_up`; clipped triangles stay separate.
 
-`--perf-poses` draws a stress scene at the poses the stress perf suite
-replays, one frame each. `--path-hits FILE` writes each r3d fill path's hits
+`--perf-poses` seeks stress suite pose `i` before composing frame `i`,
+starting at zero; extra frame-watch frames hold the last pose.
+`--path-hits FILE` writes each r3d fill path's hits
 after the last frame. `--stress-runs` prints every stress preset and quarter,
 one `key quarter` line each. `stress_path_hits.sh --check` uses all three and
 fails naming any path no preset reaches; Host Tests runs it.

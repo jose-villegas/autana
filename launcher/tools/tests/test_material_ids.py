@@ -378,6 +378,16 @@ class MaterialIdsTests(unittest.TestCase):
         np.testing.assert_array_equal(ref[0], [[names.index('front')]])
         np.testing.assert_array_equal(ref[0], drawn[0])
 
+    def test_material_comparison_checks_the_viewport_even_when_rasters_match(self):
+        scene, poses, root = self.comparison_files()
+        entries = root / 'entries.json'
+        metadata = json.loads(entries.read_text())
+        metadata['viewport_height'] = 3
+        entries.write_text(json.dumps(metadata))
+        with (mock.patch('r3d.ray_query.RayQuery'), mock.patch.object(material_ids, 'source_ids', return_value=([], [])),
+              self.assertRaisesRegex(ValueError, 'projection.*1x3.*1x1')):
+            render_compare.material_id_inputs(scene, 'painted', poses, root)
+
     def test_material_comparison_rejects_reference_lens_mismatch(self):
         scene, poses, root = self.comparison_files()
         poses.write_text(poses.read_text().replace('lens 0.5', 'lens 1.0'))

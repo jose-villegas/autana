@@ -15,6 +15,7 @@ its camera turn; cull-setup draws one small cube.
 """
 import csv
 import collections
+import json
 import math
 import os
 import pathlib
@@ -121,6 +122,42 @@ class StressCorners(unittest.TestCase):
 
     def setUp(self):
         self.assertTrue(self.binary.exists())
+
+    def replay(self, key, *options):
+        poses = self.out / "poses.json"
+        hits = self.out / "hits.csv"
+        run = subprocess.run([str(self.binary), "--scene", "stress-" + key, "--no-hud", "--dt", "0",
+                              "--pose-json", str(poses), "--path-hits", str(hits), *options,
+                              "-o", str(self.out / "last.bmp")], capture_output=True, text=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        duration = int(re.search(r"RENDER path_ms=(\d+)", run.stderr)[1])
+        with hits.open(newline="") as stream:
+            paths = {row["path"]: int(row["hits"]) for row in csv.DictReader(stream)}
+        return json.loads(poses.read_text()), paths, duration
+
+    def sweep_reference(self, duration):
+        """The clip starts at zero; a console seek takes effect in the following frame."""
+        commands = [arg for i in range(1, SWEEP_FRAMES)
+                    for arg in ("--console", f"{i-1}:pose {duration * i // SWEEP_FRAMES}")]
+        return self.replay("baked-tree", "--frames", str(SWEEP_FRAMES), *commands)
+
+    def test_perf_poses_match_each_sweep_sample(self):
+        poses, _, duration = self.replay("baked-tree", "--perf-poses")
+        expected, _, _ = self.sweep_reference(duration)
+        self.assertEqual([row["frame"] for row in poses], list(range(SWEEP_FRAMES)))
+        for actual, sample in zip(poses, expected, strict=True):
+            self.assertEqual(actual["camera"], sample["camera"], actual["frame"])
+
+    def test_perf_poses_only_held_camera_repeats(self):
+        held, _, _ = self.replay("railing-near", "--perf-poses", "--frames", str(SWEEP_FRAMES))
+        moving, _, _ = self.replay("baked-tree", "--perf-poses")
+        self.assertEqual([row["camera"] for row in held], [held[0]["camera"]] * SWEEP_FRAMES)
+        self.assertEqual(len({json.dumps(row["camera"]) for row in moving}), SWEEP_FRAMES)
+
+    def test_perf_poses_path_hits_include_last_sample(self):
+        _, hits, duration = self.replay("baked-tree", "--perf-poses")
+        _, expected, _ = self.sweep_reference(duration)
+        self.assertEqual(hits, expected)
 
     def frames(self, key, tag=None, dt=None, frames=FRAMES + 1, transforms=False, console=()):
         """Raster frames before a still camera, optionally with each update's local transforms."""

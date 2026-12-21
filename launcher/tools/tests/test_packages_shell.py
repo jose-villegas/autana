@@ -1,6 +1,6 @@
 """packages.sh lists a launcher's packages as packages.py does, and engine_sources.cmake the
 renderer's sources; check_packages_alone.sh fails a package that needs more than its own include
-root and those of the packages it declares."""
+root and those of the packages it declares, or has a header C++ refuses."""
 import os
 from pathlib import Path
 import shutil
@@ -268,6 +268,8 @@ class EngineSources(FixtureLauncher):
 
 @unittest.skipUnless(shutil.which("cc") or shutil.which("gcc") or shutil.which("clang") or os.environ.get("CC"),
                      "no C compiler")
+@unittest.skipUnless(shutil.which("c++") or shutil.which("g++") or shutil.which("clang++") or os.environ.get("CXX"),
+                     "no C++ compiler")
 class PackagesAlone(FixtureLauncher):
     def check(self):
         return run_shell(ALONE.as_posix(), self.launcher.as_posix())
@@ -310,6 +312,36 @@ class PackagesAlone(FixtureLauncher):
         self.fails_naming("FAIL p: p/uses.h", "FAIL r: r/r.h")
         self.write("packages/p/CMakeLists.txt", "set(p_requires r)\n")
         self.write("packages/r/CMakeLists.txt", "set(r_requires q)\n")
+        result = self.check()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_a_new_header_that_only_c_accepts_fails_as_cpp_naming_only_it(self):
+        self.self_contained()
+        self.write("packages/p/include/p/deep/new.h",
+                   "#pragma once\nstatic inline const char* p_text(const void* data) {\n"
+                   "    const char* text = data;\n    return text;\n}\n")
+        output = self.fails_naming("FAIL p: p/deep/new.h does not compile as C++")
+        self.assertEqual(1, output.count("FAIL"), output)
+
+    def test_a_new_header_c_refuses_fails_as_c(self):
+        self.self_contained()
+        self.write("packages/p/include/p/deep/new.h", "#pragma once\nstatic inline bool p_is(void) { return true; }\n")
+        output = self.fails_naming("FAIL p: p/deep/new.h needs more")
+        self.assertEqual(1, output.count("FAIL"), output)
+
+    def test_a_header_with_static_asserts_and_casts_passes_as_both_languages(self):
+        self.self_contained()
+        self.write("packages/p/include/p/both.h",
+                   '#pragma once\n_Static_assert(sizeof(char) == 1, "a char is a byte");\n'
+                   "static inline const char* p_text(const void* data) { return (const char*)data; }\n")
+        result = self.check()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_only_public_headers_are_held_to_cpp(self):
+        self.self_contained()
+        self.write("packages/p/src/text.h", "#pragma once\nstatic inline const char* p_text(const void* data) {\n"
+                   "    const char* text = data;\n    return text;\n}\n")
+        self.write("packages/p/src/text.c", '#include "text.h"\nconst char* p_get(const void* d) { return p_text(d); }\n')
         result = self.check()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 

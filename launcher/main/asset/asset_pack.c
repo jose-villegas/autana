@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "asset/asset_bytes.h"
+#include "collections/bytes.h"
 #include "hash/crc32.h"
 
 /* The header's byte offsets within a pack, and an entry's within its row. */
@@ -26,7 +26,7 @@ asset_pack_total_size(const void* head, size_t available) {
     if (bytes == NULL || available < ASSET_PACK_HEADER_SIZE || memcmp(bytes, ASSET_PACK_MAGIC, 4) != 0) {
         return 0;
     }
-    return asset_read_u32(bytes + HEADER_TOTAL);
+    return bytes_read_u32(bytes + HEADER_TOTAL);
 }
 
 asset_status_t
@@ -36,9 +36,9 @@ asset_pack_entry(const asset_pack_t* pack, uint32_t index, asset_entry_t* entry)
         return ASSET_ERR_NOT_FOUND;
     }
     const uint8_t* row = pack->base + ASSET_PACK_HEADER_SIZE + ((size_t)index * ASSET_PACK_ENTRY_SIZE);
-    const uint32_t offset = asset_read_u32(row + ENTRY_OFFSET);
-    const uint32_t size = asset_read_u32(row + ENTRY_SIZE);
-    const uint32_t align = asset_read_u32(row + ENTRY_ALIGN);
+    const uint32_t offset = bytes_read_u32(row + ENTRY_OFFSET);
+    const uint32_t size = bytes_read_u32(row + ENTRY_SIZE);
+    const uint32_t align = bytes_read_u32(row + ENTRY_ALIGN);
     const uint32_t table_end = ASSET_PACK_HEADER_SIZE + (pack->count * ASSET_PACK_ENTRY_SIZE);
     if (align == 0 || (align & (align - 1U)) != 0 || offset % align != 0 || offset < table_end) {
         return ASSET_ERR_BOUNDS;
@@ -48,7 +48,7 @@ asset_pack_entry(const asset_pack_t* pack, uint32_t index, asset_entry_t* entry)
         return ASSET_ERR_BOUNDS;
     }
     *entry = (asset_entry_t){.name = (const char*)row + ENTRY_NAME,
-                             .type = asset_read_u32(row + ENTRY_TYPE),
+                             .type = bytes_read_u32(row + ENTRY_TYPE),
                              .view = {.data = pack->base + offset, .size = size}};
     return ASSET_OK;
 }
@@ -79,11 +79,11 @@ asset_pack_open_begin(asset_pack_opener_t* opener, const void* base, size_t size
     if (memcmp(bytes, ASSET_PACK_MAGIC, 4) != 0) {
         return ASSET_ERR_MAGIC;
     }
-    if (asset_read_u32(bytes + HEADER_VERSION) != ASSET_PACK_VERSION) {
+    if (bytes_read_u32(bytes + HEADER_VERSION) != ASSET_PACK_VERSION) {
         return ASSET_ERR_VERSION;
     }
-    const uint32_t count = asset_read_u32(bytes + HEADER_COUNT);
-    const uint32_t total = asset_read_u32(bytes + HEADER_TOTAL);
+    const uint32_t count = bytes_read_u32(bytes + HEADER_COUNT);
+    const uint32_t total = bytes_read_u32(bytes + HEADER_TOTAL);
     if (total > size) {
         return ASSET_ERR_TRUNCATED; /* a partition may be larger than the pack it holds, never smaller */
     }
@@ -116,7 +116,7 @@ asset_pack_open_step(asset_pack_opener_t* opener, size_t budget) {
             return false;
         }
     }
-    if (opener->crc != asset_read_u32(pack->base + HEADER_CRC)) {
+    if (opener->crc != bytes_read_u32(pack->base + HEADER_CRC)) {
         opener->status = ASSET_ERR_CRC;
         opener->complete = true;
         return true;
@@ -191,5 +191,5 @@ asset_status_text(asset_status_t status) {
 
 uint32_t
 asset_pack_checksum(const asset_pack_t* pack) {
-    return asset_read_u32(pack->base + HEADER_CRC);
+    return bytes_read_u32(pack->base + HEADER_CRC);
 }
