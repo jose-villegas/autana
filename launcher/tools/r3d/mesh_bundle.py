@@ -19,6 +19,10 @@ MANIFEST_TYPE = b"MCOP"
 HOLD_TYPE = b"MHLD"
 HOLD_SUFFIX = "~h"
 VERSION = 2
+OPENINGS = "openings"
+OPENING_RIM = "opening_rim"
+SOURCE_ID_FIELDS = ("source_triangles", "stand_in_objects")
+OPENING_FIELDS = (*SOURCE_ID_FIELDS, OPENING_RIM)
 HEADER = struct.Struct("<HHIII")
 U16_MAX = (1 << 16) - 1
 NAME = struct.Struct(f"<{NAME_BYTES}s")
@@ -79,6 +83,8 @@ def prototype_rows(job, src, shape, copies, *, asset_name=None, copy_names=None)
                    source=src.object_names[int(instance.object_name)])
         if impostor is not None and not cards_only:
             row.update(far=mesh + suffix, far_error=impostor.error)
+        if OPENINGS in shape:
+            row[OPENINGS] = shape[OPENINGS]
         if copy_names is not None:
             check_copy(row, copy_names)
         rows.append(row)
@@ -120,6 +126,58 @@ def text_at(raw, what):
     return value.decode("ascii")
 
 
+def valid_points(points, dimensions, minimum=TRANSFORM_AXES):
+    """An opening rim loop or its supporting source vertices."""
+    return (isinstance(points, list) and len(points) >= minimum and
+            all(isinstance(point, list) and len(point) == dimensions and
+                all(type(value) in (int, float) and math.isfinite(value) for value in point) for point in points))
+
+
+def opening_records(row):
+    """The openings carried by one draw."""
+    return row.get(OPENINGS, ())
+
+
+def validate_source_metadata(row):
+    """Validate an opening rim and references to its replaced source geometry."""
+    if OPENING_RIM in row:
+        rim = row[OPENING_RIM]
+        if (not isinstance(rim, dict) or set(rim) != {"points", "polygons"} or
+                not valid_points(rim["points"], TRANSFORM_AXES) or
+                not isinstance(rim["polygons"], list) or not rim["polygons"] or
+                any(not valid_points(loop, TRANSFORM_AXES - 1) for loop in rim["polygons"])):
+            raise PackError("mesh bundle opening rim is invalid")
+    if "corners" in row:
+        corners = row["corners"]
+        if not valid_points(corners, TRANSFORM_AXES) or len(corners) != 4:
+            raise PackError("mesh bundle opening corners are invalid")
+    for key in SOURCE_ID_FIELDS:
+        ids = row.get(key, [])
+        if not isinstance(ids, list) or any(type(index) is not int or index < 0 for index in ids):
+            raise PackError("mesh bundle source ids must be nonnegative integers")
+
+
+def validate_openings(records):
+    """Check the geometry and cost of each accepted quad."""
+    if not isinstance(records, list) or not records:
+        raise PackError("mesh bundle opening records are invalid")
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise PackError("mesh bundle opening record is invalid")
+        if set(record) != {*OPENING_FIELDS, "choice", "corners"}:
+            raise PackError("mesh bundle opening fields are invalid")
+        choice = record["choice"]
+        if (not isinstance(choice, dict) or choice.get("card") is not True
+                or any(type(choice.get(key)) is not int for key in ("triangles", "stitches", "net", "uncut", "cut"))
+                or choice["stitches"] < 0 or choice["triangles"] != 2 + choice["stitches"]
+                or not 0 < choice["net"] == choice["uncut"] - choice["cut"] - choice["triangles"]):
+            raise PackError("mesh bundle opening choice is invalid")
+        try:
+            validate_source_metadata(record)
+        except PackError as error:
+            raise PackError(f"opening {index}: {error}") from error
+
+
 def encode_manifest(copies):
     if len(copies) > U16_MAX:
         raise PackError("too many copies in a mesh bundle")
@@ -129,6 +187,8 @@ def encode_manifest(copies):
         for key in METADATA_FIELDS:
             value = row[key]
             if key == "match":
+                if OPENINGS in row:
+                    value = {OPENINGS: row[OPENINGS], "match": value}
                 value = json.dumps(value, sort_keys=True)
             if "\0" in value:
                 raise PackError("mesh bundle metadata contains NUL")
@@ -184,6 +244,9 @@ def decode_manifest(data):
                 raise PackError("mesh bundle metadata string is invalid")
             text = strings[start:end].decode("utf-8")
             row[key] = json.loads(text) if key == "match" else text
+        if isinstance(row["match"], dict) and set(row["match"]) == {OPENINGS, "match"}:
+            row.update(row["match"])
+            validate_openings(row[OPENINGS])
         check_copy(row, names)
         copies.append(row)
     return copies

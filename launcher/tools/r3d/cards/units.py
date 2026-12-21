@@ -56,7 +56,7 @@ class ThinUnit:
     outline: np.ndarray | None = None
     rail: tuple = ()
     repeats: int = 0
-    # Flush on the surface behind it (cards.flush): kept in the list so unit ordinals stay, but never carded.
+    # Leave a window's unit in the list so later card matches keep their ordinals.
     flush: bool = False
 
     @property

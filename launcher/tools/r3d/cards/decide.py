@@ -166,18 +166,24 @@ def unit_candidates(src, indexed) -> list[CardGroup]:
     return groups
 
 
-def candidates(src, settings, rules, *, reserved=()) -> list[CardGroup]:
+def candidates(src, settings, rules, *, reserved=(), window_rows=None) -> list[CardGroup]:
     """Eligible materials after accepted rows, with carved and uncarved objects matched separately."""
     cards = settings.cards
     unknown = sorted((set(cards.never) | set(cards.always)) - set(src.names))
     if unknown:
         raise SettingsError(f"geometry.cards names materials the source lacks: {', '.join(unknown)}")
-    owned = barred_triangles(src, (copy.unit for copy in reserved))
+    owned = np.zeros(len(src.tri_m), bool)
+    for copy in reserved:
+        owned[copy.unit.triangles] = True
     tested = alpha_tested(src.textures)
     out = []
     for material, name in enumerate(src.names):
         faces = src.tri_m == material
         ids = np.flatnonzero(faces & ~owned)
+        if window_rows is not None:
+            # A material match names whole objects minus named units. Filter before grouping copies.
+            blocked = src.tri_o[ids[window_rows[ids]]]
+            ids = ids[~np.isin(src.tri_o[ids], blocked)]
         if name in cards.never or not len(ids):
             continue
         share = None
@@ -339,7 +345,7 @@ def price_cards(src, accepted, units, returned, fidelity=None):
 
 
 def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None, returned=None,
-           fidelity=None, recorder=NULL_RECORDER):
+           fidelity=None, recorder=NULL_RECORDER, window_rows=None):
     """Accepted rows and material reports. Mark floor rejections in the optional full-source mask `returned`."""
     accepted, by_material, pending = [], {}, []
     if budget is None:
@@ -396,7 +402,9 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
         for group in unit_candidates(src, barred):
             consider(group)
         reserved = [copy for group, _, _ in accepted for copy in group.units.values()]
-        for group in candidates(src, settings, rules, reserved=reserved):
+        if window_rows is not None:
+            reserved.extend(copy for copy in copies if window_rows[copy.unit.triangles].any())
+        for group in candidates(src, settings, rules, reserved=reserved, window_rows=window_rows):
             consider(group)
         if any(not unit.is_row for unit in units):
             matches = (shape['rule']['match'] for group, shape, _ in accepted if group.unit is None)

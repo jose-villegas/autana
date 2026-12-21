@@ -76,10 +76,39 @@ def far_skins(p, tris, piece, towards):
     return far, near
 
 
-def visible_triangles(visibility, scene, p, tri_v, double, intersector, seed, unit):
+def visible_triangles(visibility, scene, p, tri_v, double, intersector, seed, unit, *, views=None, card=None):
     """Which source triangles the camera can see from its region; `unit` is the loaded source's mean triangle area,
     so dropping faces (cards, masks) changes no other face's tries."""
-    return visible_from_region(p, tri_v, double, intersector, visibility.rounds, seed, *scene.region, unit=unit)
+    if views is None:
+        return visible_from_region(p, tri_v, double, intersector, visibility.rounds, seed, *scene.region, unit=unit)
+    from r3d.light import VISIBILITY_OFFSET, triangle_keys
+
+    keys = triangle_keys(p, tri_v, seed)
+    faces = p[tri_v]
+    if card is not None:
+        faces = np.vstack((faces, card["positions"][card["tris"]]))
+    seen = np.zeros(len(tri_v), dtype=bool)
+    retry = np.ones(len(tri_v), dtype=bool)
+    if views:
+        _, old, new = np.intersect1d(views["keys"], keys, return_indices=True)
+        same = (views["double"][old] == double[new]) & (views["faces"][old] == faces[new]).all(axis=(1, 2))
+        old, new = old[same], new[same]
+        seen[new] = views["seen"][old]
+        retry[new] = False
+        # A camera ray stays inside the bounds of its triangle and eye box, expanded by its origin offset.
+        # Recheck any face whose rays might meet an added or removed occluder, including the card itself.
+        lo, hi = scene.region
+        ray_low = np.minimum(faces[:len(keys)].min(axis=1), lo) - VISIBILITY_OFFSET
+        ray_high = np.maximum(faces[:len(keys)].max(axis=1), hi) + VISIBILITY_OFFSET
+        for mesh, common in ((views["faces"], old), (faces, new)):
+            changed = np.delete(mesh, common, axis=0)
+            if len(changed):
+                retry |= ((ray_high >= changed.min(axis=(0, 1))) & (ray_low <= changed.max(axis=(0, 1)))).all(axis=1)
+    if retry.any():
+        seen[retry] = visible_from_region(p, tri_v[retry], double[retry], intersector, visibility.rounds,
+                                          seed, *scene.region, unit=unit)
+    views.update(keys=keys, faces=faces, double=double, seen=seen.copy())
+    return seen
 
 
 def thin_meshes(src, selected, thin, seed):
@@ -127,6 +156,7 @@ class StandInOwnership:
         self.cards = Counter()
         self.curves = 0
         self.curve_assets = []
+        self.windows = set()
 
     @property
     def claimed(self):
@@ -151,6 +181,10 @@ class StandInOwnership:
                         for row in mesh_bundle.masked_copies(entries, copies) if not row["mesh"].endswith(mesh_bundle.FAR_SUFFIX))
         assets = [blob for _, kind, blob in entries if kind == curve_format.TYPE]
         curves = sum(curve_format.HEADER.unpack_from(blob)[0] for blob in assets)
+        windows = {i for row in copies for record in mesh_bundle.opening_records(row)
+                   for i in record["source_triangles"]}
+        if windows != self.windows:
+            raise SettingsError("opening source claims differ from bundle")
         if cards != self.cards or curves != self.curves or assets != self.curve_assets:
             raise SettingsError(f"source claims differ from bundle: missing cards {self.cards - cards}, "
                                 f"extra cards {cards - self.cards}, curves {curves} expected {self.curves}")
@@ -225,9 +259,27 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
     tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
     rest_rows = plan.rows
     carded = ownership.claimed
-    selected_cards = carded[keep]
+    original = kept_src
+    windows = getattr(plan, "windows", None)
+    reuse = getattr(plan, "reuse", None)
+    if windows:
+        kept_src = windows.mesh
+        rest_rows = windows.source_rows[kept_src.original_rows]
+        returned = np.flatnonzero(plan.returned & ~windows.kept)
+        if len(returned):
+            rest_rows = np.r_[rest_rows, returned]
+            kept_src = with_triangles(kept_src, np.vstack((kept_src.tri_v, src.tri_v[returned])),
+                                      np.vstack((kept_src.tri_t, src.tri_t[returned])),
+                                      src.tri_m[rest_rows], tri_o=src.tri_o[rest_rows])
+        tri_v, tri_t, tri_m = kept_src.tri_v, kept_src.tri_t, kept_src.tri_m
+        carded[windows.rows] = False
+    selected_cards = carded[rest_rows]
     drawn_elsewhere = np.setdiff1d(src.tri_o[carded], kept_src.tri_o[~selected_cards])
     light_only = None
+    if windows:
+        drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(original.tri_o, kept_src.tri_o))
+        for card in windows.cards:
+            card.swallowed = np.intersect1d(card.objects, drawn_elsewhere).tolist()
     if selected_cards.any():
         light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
         rest_rows = rest_rows[~selected_cards]
@@ -285,38 +337,74 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
     curve_parts = []
     if settings.curves:
         skip_curves = thinned_triangles(settings.thin, tri_m, src.names)
+        if windows:
+            skip_curves |= np.isin(rest_rows, windows.rows)
         skip_curves |= plan.returned[rest_rows]
         if rest_bars is not None:
             # Opaque bars left in the rest geometry stay together instead of becoming individual curves.
             skip_curves |= rest_bars[rest_rows]
-        curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, owned=skip_curves)
+        curve_parts = thin_parts_at(src.p, tri_v, renderer.variant.triangles, owned=skip_curves,
+                                    uncut=original if windows else None, frames=reuse.frames if reuse else None)
     excluded = np.zeros(len(tri_v), dtype=bool)
     for part in curve_parts:
         ownership.claim(rest_rows[part.triangles], 'curve', curve=True)
         excluded[part.triangles] = True
     drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(src.tri_o[excluded], src.tri_o[~excluded]))
+    repeat = slice(None)
+    card = None
+    if windows:
+        from r3d.cards.openings.emit import edge_runs, opening_mesh, stitched_mesh
+        from r3d.cards.openings.rims import rim_parts
+
+        rim = np.zeros(len(src.p), bool)
+        for rectangle in windows.cards:
+            for _, run in edge_runs(rectangle, src.p, 1 / position_scale):
+                rim[run] = True
+        rim_faces = rim[tri_v].any(axis=1)
+        repeat = ~rim_parts(src.p, tri_v, src.tri_o, rim_faces)
+        card = opening_mesh([stitched_mesh(rectangle, src.p[:0]) for rectangle in windows.cards])
     if selected:
-        remaining = set(src.tri_o.tolist())
+        remaining = set(src.tri_o[repeat].tolist())
         selected = {obj: rule for obj, rule in selected.items() if obj in remaining}
     if carve and settings.simplify and scene is not None:
         masked = np.flatnonzero(cut)
-        selected = selected | free_repeats(src.p, tri_v, tri_m, src.tri_o, src.object_names, selected, position_scale, masked)
+        selected = selected | free_repeats(src.p, tri_v[repeat], tri_m[repeat], src.tri_o[repeat],
+                                            src.object_names, selected, position_scale, masked)
     carved_keep = thin_meshes(src, selected, settings.thin, settings.seed) if selected else None
     with recorder.step("visibility", len(tri_v)) as step:
         intersector = None
         visibility = renderer.visibility
-        if visibility or job.bake:
-            intersector = RayQuery(src.p, tri_v) if len(tri_v) else None
         # Visibility is the drawn geometry's own; light also meets the replaced material.
         light_src = src if light_only is None else with_triangles(src, *(np.concatenate([a, b]) for a, b in
                                                                          zip((tri_v, tri_t, tri_m), light_only)))
-        occluder = intersector if light_only is None or not job.bake else RayQuery(src.p, light_src.tri_v)
+        if windows:
+            light_src = original
+        light_key = None
+        if reuse and job.bake:
+            from r3d.geometry import trial_key
+
+            light_key = trial_key(light_src.p[light_src.tri_v])
+            if light_key not in reuse.queries:
+                reuse.queries[light_key] = RayQuery(light_src.p, light_src.tri_v) if len(light_src.tri_v) else None
+            occluder = reuse.queries[light_key]
+            if light_src is src:
+                intersector = occluder
+        else:
+            if visibility or job.bake:
+                intersector = RayQuery(src.p, tri_v) if len(tri_v) else None
+            occluder = intersector if light_src is src or not job.bake else RayQuery(light_src.p, light_src.tri_v)
         double_names = settings.double_sided
         seen = np.ones(len(tri_v), dtype=bool)
         if visibility and len(tri_v):
             double = np.array([src.names[material] in double_names for material in tri_m])
+            if card:
+                intersector = RayQuery(np.vstack((src.p, card["positions"])), np.vstack((tri_v, card["tris"] + len(src.p))))
+            elif intersector is None:
+                intersector = RayQuery(src.p, tri_v)
             seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, settings.seed,
-                                     visibility_unit)
+                                     visibility_unit, views=reuse.views if reuse else None, card=card)
+            if windows:
+                seen |= rim_faces
         visible_rows = rest_rows[seen & ~excluded]
         visibility_culled = set(np.setdiff1d(src.tri_o, src.tri_o[seen]).tolist()) if visibility else set()
         step["triangles_out"] = int(seen.sum())
@@ -361,12 +449,11 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
     return SimpleNamespace(src=src, light_src=light_src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
                            points=points, shown=shown, visible_rows=visible_rows, bars=bars,
-                           aggregates=aggregates)
+                           aggregates=aggregates, light_key=light_key)
 
 
 def window_grilles_left(src, settings, units, dropped, bar_views, query):
-    """`units` with the opaque units that sit flush on what is behind them (cards.flush) marked `flush`: a window
-    card draws those with their window, so they stay source geometry here. Marking keeps every unit's ordinal."""
+    """Mark opaque units eligible for a window cut. Only the cut decides which units leave bar selection."""
     opaque = [unit for unit in units if not dropped[unit.triangles].any()]
     # Without a fit there are no probe faces to measure the shift in.
     if not opaque or settings.fit is None:
@@ -374,17 +461,14 @@ def window_grilles_left(src, settings, units, dropped, bar_views, query):
     views, side = bar_views()
     flush = flush_units(src, opaque, [*views.training, *views.held_out], views.face_lens, side, query())
     left = {id(unit) for unit, on in zip(opaque, flush) if on}
-    for unit in opaque:
-        if id(unit) in left:
-            log(f"cards: unit {src.object_names[src.tri_o[unit.triangles[0]]]} sits flush on its window; "
-                "left to the window card")
     return [replace(unit, flush=True) if id(unit) in left else unit for unit in units]
 
 
-def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_names=None):
+def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_names=None, windows=None,
+                  unique=None, reuse=None):
     """Select replacements against the full source, retaining any geometry prepared for fallback decisions."""
     settings = job.settings
-    src, copy_objects = unique_source(src, settings, recorder)
+    src, copy_objects = unique if unique is not None else unique_source(src, settings, recorder)
     kept, keep, selected = card_emit.card_rules(src, settings, carve=carve, recorder=recorder)
     dropped = card_decide.alpha_dropped(src, settings.alpha_keep)
     units = []
@@ -399,11 +483,34 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     def bar_views():
         return probe_views(settings, scene, source=src, query=query()), probe_face(settings)
 
-    units = window_grilles_left(src, settings, units, dropped, bar_views, query)
+    reserved = None
+    if windows:
+        from r3d.cards.openings.ornaments import cut_wall
+
+        separate = np.zeros(len(src.tri_v), bool)
+        for unit in window_grilles_left(src, settings, units, dropped, bar_views, query):
+            if unit.is_row and not unit.flush:
+                separate[unit.triangles] = True
+            separate[list(unit.rail)] = True
+        windows.mesh = cut_wall(kept, windows.cards, sections=reuse.sections, separate=separate[keep])
+        windows.kept = np.zeros(len(src.tri_v), bool)
+        windows.kept[windows.source_rows] = True
+        windows.rows = np.unique(np.concatenate([windows.source_rows[card.touched] for card in windows.cards]))
+        reserved = np.zeros(len(src.tri_v), bool)
+        reserved[windows.rows] = True
+        # A card match names the whole unit. Leave any uncut remainder for geometry and curves.
+        units = [replace(unit, flush=True) if reserved[unit.triangles].any() else unit for unit in units]
+
+    def ownership():
+        result = StandInOwnership(len(src.tri_v))
+        if windows:
+            result.claim(windows.rows, "opening")
+            result.windows.update(windows.rows.tolist())
+        return result
 
     plan = SimpleNamespace(source=src, copy_objects=copy_objects, kept=kept, keep=keep,
                            rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
-                           dropped=dropped, units=units, ownership=StandInOwnership(len(src.tri_v)),
+                           dropped=dropped, units=units, ownership=ownership(), windows=windows, reuse=reuse,
                            returned=np.zeros(len(src.tri_v), bool), meshes=[], bar_views=bar_views,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
     if settings.cards is None:
@@ -436,7 +543,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     def restore(target):
         # A returned card can invalidate both provisional curve claims and the visibility of the rest.
         target.rest = None
-        target.ownership = StandInOwnership(len(src.tri_v))
+        target.ownership = ownership()
         if np.any(target.returned & dropped):
             target.dropped = dropped & ~target.returned
             target.keep = keep | (target.returned & dropped)
@@ -491,7 +598,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     plan.accepted, plan.reports = card_emit.carded(
         src, settings, scene, selected, get_query=query, budget=job.renderer.variant.triangles, units=units,
         thinning=thinning if settings.simplify else None, returned=plan.returned, recorder=recorder,
-        price=price if settings.simplify else None)
+        price=price if settings.simplify else None, window_rows=reserved)
     for group, _, _ in masked:
         for member in group.units.values():
             plan.returned[member.unit.triangles] = False

@@ -76,6 +76,7 @@ def device_drawn_hits(source, double_materials, origin, direction):
                           np.isin(np.arange(len(source.textures)), double_materials))
     keep = camera_filter(source, alpha=False)
     keep = None if keep is None else keep.device(query)
+    clip = getattr(source, "camera_clip", None)
 
     def shown(prim, d, active):
         a, b, c = query.corners(prim, active)
@@ -85,7 +86,10 @@ def device_drawn_hits(source, double_materials, origin, direction):
         return dr.select(drawn, mi.Int32(prim), twin)
 
     def passes(prim, where, d, active):
-        through = shown(prim, d, active) < 0
+        face = shown(prim, d, active)
+        through = face < 0
+        if clip is not None:
+            through |= clip(mi.UInt32(face), where, active & ~through)
         return through if keep is None else through | ~keep(prim, where, active)
 
     ray = query.rays(origin, direction)
@@ -131,18 +135,16 @@ def drawn_hits(source, double_materials, origin, direction):
 def primary_hit_rows(source, job, pose, width, height, lens, samples):
     """The camera rays of a pose and their NumPy DrawnHits."""
     origin, direction = camera_rays(width, height, lens, pose[:3], pose[3:], samples)
-    double_materials = [source.names.index(name) for name in job.settings.double_sided]
+    double_materials = [i for i, name in enumerate(source.names) if name in job.settings.double_sided]
     return origin, direction, drawn_hit_rows(source, double_materials, origin, direction)
 
 
-def device_primary_hits(source, job, pose, width, height, lens, samples):
-    """The camera rays of a pose (NumPy), their drawn hits and each hit's albedo, on the device: found and shaded in
-    launches of at most LAUNCH rays and joined, each hit's ray counted over the whole pose. None and None where no
-    ray hits."""
+def device_ray_hits(source, job, origin, direction):
+    """The drawn hits of NumPy rays and each hit's albedo, on the device: found and shaded in launches of at most
+    LAUNCH rays and joined, each hit's ray counted over all of them. None and None where no ray hits."""
     import drjit as dr
 
-    origin, direction = camera_rays(width, height, lens, pose[:3], pose[3:], samples)
-    double_materials = [source.names.index(name) for name in job.settings.double_sided]
+    double_materials = [i for i, name in enumerate(source.names) if name in job.settings.double_sided]
     mi = source.intersector.mi
     table = surface_table(source, mi)
     hits, albedo = [], []
@@ -152,10 +154,10 @@ def device_primary_hits(source, job, pose, width, height, lens, samples):
             hits.append(found._replace(rays=found.rays + start))
             albedo.append(table.albedo(found.faces, found.bary, mi.Bool(True)))
     if not hits:
-        return origin, direction, None, None
+        return None, None
     found = DrawnHits(*(None if field[0] is None else tuple(map(joined, zip(*field))) if isinstance(field[0], tuple)
                         else joined(field) for field in zip(*hits)))
-    return origin, direction, found, joined(albedo)
+    return found, joined(albedo)
 
 
 def primary_hits(source, job, pose, width, height, lens, samples):
@@ -189,14 +191,13 @@ def crossed_faces(source, job, pose, width, height, lens, samples):
     return np.flatnonzero(crossed)
 
 
-def trace(source, job, scene, pose, width, height, lens, samples, denoise=False):
-    """(linear RGB, share of each pixel's subpixels that hit the mesh, the
-    world-space shading normal per pixel turned toward the eye, averaged over
-    the pixel's rays and zero where they all miss). The pose stays on the device from its camera rays to each hit's
-    colour (device_primary_hits, device_light); the light is gathered over every hit of the pose at once, so a hit's
-    bounce samples depend on its place among them and not on how the camera rays were split. Every hemisphere term
-    turns its directions per point (light.turned_frame); with `denoise` the colour passes through `denoised`."""
-    origin, direction, found, albedo = device_primary_hits(source, job, pose, width, height, lens, samples)
+def shade_rays(source, job, scene, origin, direction):
+    """Per NumPy ray: (linear RGB, 1 where it hits the mesh else 0, the hit's albedo, its shading normal turned toward
+    the ray's origin), zero where it misses. The rays stay on the device from their hits to each hit's colour
+    (device_ray_hits, device_light); the light is gathered over every hit at once, so a hit's bounce samples depend on
+    its place among them and not on how the rays were split. Every hemisphere term turns its directions per point
+    (light.turned_frame)."""
+    found, albedo = device_ray_hits(source, job, origin, direction)
     linear = np.zeros((len(origin), 3), dtype=float)
     covered = np.zeros(len(origin))
     shading = np.zeros((len(origin), 3), dtype=float)
@@ -212,6 +213,16 @@ def trace(source, job, scene, pose, width, height, lens, samples, denoise=False)
         linear[rays] = rows(albedo * radiance, len(rays))
         surface[rays] = rows(albedo, len(rays))
         shading[rays] = normal * np.where((normal * direction[rays]).sum(axis=1) > 0, -1.0, 1.0)[:, None]
+    return linear, covered, surface, shading
+
+
+def trace(source, job, scene, pose, width, height, lens, samples, denoise=False):
+    """(linear RGB, share of each pixel's subpixels that hit the mesh, the
+    world-space shading normal per pixel turned toward the eye, averaged over
+    the pixel's rays and zero where they all miss): shade_rays over the pose's camera rays, with `denoise` the colour
+    passed through `denoised`."""
+    origin, direction = camera_rays(width, height, lens, pose[:3], pose[3:], samples)
+    linear, covered, surface, shading = shade_rays(source, job, scene, origin, direction)
     shape = (height, width, samples * samples, 3)
     shading = shading.reshape(shape).sum(axis=2)
     shading = shading / np.maximum(np.linalg.norm(shading, axis=2, keepdims=True), 1e-12)
@@ -457,6 +468,10 @@ def trace_here(inputs, plans, traced, *, hidden_cards=None, share=None):
             if not poses:
                 continue
             if source is None:
+                if hidden_cards is None and getattr(inputs, "window_selection", None):
+                    from r3d.mesh_import import bake_geometry
+
+                    hidden_cards = bake_geometry(*inputs.window_selection, carve=True, capture=False).card_matches
                 source = reference_source(job, scene, hidden_cards=hidden_cards)
             if share is not None:
                 plan = out, target, folders, _missing, poses, _size = share(source, job, plan)

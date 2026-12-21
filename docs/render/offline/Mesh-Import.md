@@ -144,6 +144,7 @@ card selection, with `geometry.cards` tuning its decisions.
 |---|---|---|---|---|---|
 | `geometry.cards` | `never`, `always`, `epsilon`, `area_cost` | Selects cut-out materials for billboard clouds. | Automatic with `alpha_mask`. | Probe selection and mask tracing / cut-out quads. | [cards](#cards) |
 | `geometry.alpha_mask` | `keep_alpha` | Drops alpha-tested triangles that are mostly transparent. | Off. | Seconds / fewer triangles. | [alpha_mask](#alpha_mask) |
+| `geometry.openings` | `metre`, `texture_bytes` | Replaces shallow windows and flush details with lit quads. | Off. | Extra allocations and capture / textured quads and stitches. | [openings](#openings) |
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
 | `geometry.curves` | Boolean | Extracts long thin connected parts as lit curves before simplifying the start; requires a start triangle budget. | `false` | Surface sampling and lighting / ribbons. | [curves](#curves) |
 | `geometry.simplify` | `dense_edge`, `seal_seams`, `colour_deviation` | Splits long edges and simplifies each variant to its budget, colour steering the collapses; can seal seams. | Off. | Seconds / set by the budget. | [simplify](#simplify) |
@@ -234,7 +235,7 @@ group becomes a double-sided shape with vertex colours,
 | Lattices | An opaque welded part must meet the depth and fill limits and show regular gaps between slender parallel members on the median scanline across either principal axis. An opening claim on any face excludes the whole part. |
 | Rows | Fit parallel bars and thin pickets with nearby rails first. If a group fails planarity, split it by picket plane normal and offset. Each run needs at least `UNIT_BARS_MIN` members. |
 | Curved rows | Similar solids at a regular pitch along a bend form one unit with the rail that spans them. One mask is unrolled along the row and drawn on quads that share edges. The fit also tries the rail as a [curve](#curves) beside an ornament strip. The cost picks the segment count and the form. |
-| Flush units | An opaque unit that sits flush on the surface behind it stays source geometry for a window card to draw. It is flush when, in more than half of the probe faces that see it, flattening it onto that surface moves the 95th percentile of its visible triangle centres by at most `FLAT_FRONT_SHIFT_PX` face pixels. Grilles a few centimetres from their window pass; railings standing clear of a wall do not. |
+| Flush units | A window can take an opaque grille if flattening it against the surface behind it moves the 95th percentile of visible triangle centres by at most `FLAT_FRONT_SHIFT_PX` pixels in a majority of probe faces that see it. Only units touched by a retained cut leave ordinary card selection. Any uncut remainder goes through geometry and curve selection. |
 | Fit order | Only accepted rows reserve triangles. Material cards can claim the rest, including rejected rows. A connected, fully masked part with visible texture gets a fallback unit fit if no material card claims any of its triangles. |
 | Fallback budget | Passing fallback groups rank by training views' source pixels per drawn triangle across all copies. Each group that fits takes its cost from `CARD_FALLBACK_SHARE` of the variant's triangle budget. Rows and material cards spend none of this share. |
 | Unit copies | All matched copies contribute probe weights to one fit. An accepted unit places its shared shape and pages on every copy, including copies outside the training views. |
@@ -383,6 +384,55 @@ requested 37988, ceiling 35500, rest budget 23550, emitted by the unlit import 3
 
 requested 80517, ceiling 74800, rest budget 65041, emitted by the unlit import 73216
 <!-- /generated: bistro-street-fitted-full-cards -->
+
+#### openings
+
+In `[geometry]`, set `openings = { metre = 1.0 }` for a source in metres.
+`metre` is the number of source units per metre. The renderer needs baked
+lighting and a camera region. Optional `texture_bytes` limits the combined
+LTEX pages, including mip levels.
+
+The importer finds enclosed gaps in vertical walls and checks for backing
+with inward rays. It grows rectangles over supported wall strips, merges
+overlaps and clips the covered faces. Flush grilles can go into the picture.
+Free-standing rows, rails and parts projecting more than 25 cm stay separate.
+In front of the wall, capture rays see only the cut faces. From the wall
+to 6 m behind it they see the first visible source surface, even if another
+card represents it. Sampling the backing leaves its geometry and ownership
+unchanged. The full source casts shadows and supplies bounce light.
+Only misses take the mean of hits in the cut slab (through 50 cm behind
+the wall), or of deeper hits if the slab was empty. Black shadows count as hits.
+
+Each texel averages 16 lit samples in linear RGB. Staggering their positions
+across 16 rows and columns helps preserve thin bars between texels. This
+costs extra rays at import time and leaves the atlas dimensions unchanged.
+
+Each window's vertices carry its mean display colour. The texture stores
+ratios to that mean per channel. On triangles too dark for a vertex tint
+(`R3D_TEXTURE_TINT_DARK`), it stores ratios to the mean luminance instead.
+Ratios top out at 255/128, so small highlights in a dark window can clip.
+The page tint stays neutral. If the renderer runs out of memory for vertex
+tints, bright windows lose their mean hue.
+
+The comparison first measures the ordinary card and geometry fallback.
+Both sides use its floor share. Each surviving window must save triangles
+after paying for two faces and every stitch to the final wall. Restoring a
+neighbour triggers a new comparison of the remaining windows. Local savings
+can differ from scene totals because the shared error and copy groups can
+change. Compare drawn and stored totals separately.
+
+Clipping uses Shapely from `launcher/tools/r3d/requirements.txt`. The start
+stores the accepted rectangles, their source rows and support points in
+the offline copy manifest. The fit keeps the window atlas and its colours
+fixed. When cut-out cards compete with windows, a separate reference bake
+repeats selection without capturing the atlas so it hides the same source
+rows as the start's cut-out cards.
+
+`launcher/tools/r3d/cards/cards_report.py` accepts a scene, `--object NAME`
+and `--choice` for the initial comparison or `--levels DIR` for a CPU start
+and levels. `--audit BUNDLE` checks packed coverage and writes
+`.openings.json` beside the bundle. The synthetic scene is
+`launcher/demo/stress_openings/stress_openings.scene.toml`, object `wall`.
 
 #### thin
 

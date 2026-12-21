@@ -64,7 +64,8 @@ class SharedOwnerTests(unittest.TestCase):
         np.testing.assert_allclose(alpha.rgba(np.array([0]), np.array([[1/3] * 3])), [[0.2, 0.3, 0.4, 1]])
         np.testing.assert_array_equal(alpha(np.array([0]), np.array([[1/3] * 3])), [True])
 
-    def test_card_decision_builds_one_source_query(self):
+    def two_groups_made(self):
+        """Card two groups of the source; returns the source query mock and the progress the stage guard saw."""
         source = self.source
         settings = NS(cards=NS(), alpha_keep=0.5, seed=0)
         views = NS(training=[], held_out=[], record={})
@@ -72,9 +73,19 @@ class SharedOwnerTests(unittest.TestCase):
             return [make(single_group(src)), make(single_group(src))], {}
         with patch.object(emit, 'RayQuery') as query, patch.object(emit, 'material_views', return_value=(views, None)), \
                 patch.object(emit, 'make_shape', return_value=(None, {})), \
+                patch.object(emit, 'progressed') as progressed, \
                 patch('r3d.cards.decide.carded', side_effect=decide):
             emit.carded(source, settings, None, {})
+        return query, progressed
+
+    def test_card_decision_builds_one_source_query(self):
+        query, _ = self.two_groups_made()
         self.assertEqual(query.call_count, 1)
+
+    def test_each_made_group_is_stage_progress(self):
+        # A fitted scene makes card groups for hours; a bake stage's guard stops a stage that reports nothing.
+        _, progressed = self.two_groups_made()
+        self.assertEqual(progressed.call_count, 2)
 
     def test_material_views_use_the_scene_camera_region_and_near_plane(self):
         lens = NS(near_z=0.25)

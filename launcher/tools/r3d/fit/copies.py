@@ -74,6 +74,22 @@ def placed_copies(bundle, flat):
     return None if fine is None else fine.mesh
 
 
+def placed_opening(entries, row, flat):
+    """Keep the opaque atlas and its brightness fixed through colour training."""
+    from r3d.appearance_simplify import FitMesh
+    from r3d.objects.instances import place
+
+    name = row["mesh"]
+    mesh = read_bundle_mesh(entries, name)
+    blob = next(data for key, _, data in entries if key == lcol_asset.name_for_mesh(name))
+    encoding, count, _, sets = lcol_asset.decode(blob)
+    rgb = lcol_asset.unpack_rows(encoding, sets[row["colour_set"]])[:count] / STORED_CHANNEL_MAX
+    points = place(mesh.pos / mesh.position_scale, row["matrix"], row["position"])
+    if flat:
+        rgb = rgb[mesh.tris].mean(axis=1)
+    return FitMesh(points, rgb, mesh.tris, np.ones(len(mesh.tris), int), 1, np.arange(len(points)), flat)
+
+
 def placed_copy_cuts(bundle, flat):
     """Prepare fixed geometry and trainable copy colours from a bundle."""
     entries, rows = mesh_bundle.decode(pathlib.Path(bundle).read_bytes())
@@ -88,6 +104,11 @@ def placed_copy_cuts(bundle, flat):
             tube = placed_curves(curve_asset.read_curves(blob, scale), flat)
             curves = tube if curves is None else joined(curves, tube)
     rows = drawn_copies(entries, rows)
+    for row in rows:
+        if mesh_bundle.opening_records(row):
+            window = placed_opening(entries, row, flat)
+            curves = window if curves is None else joined(curves, window)
+    rows = [row for row in rows if not mesh_bundle.opening_records(row)]
     if not rows:
         fine = None if curves is None else CopyCut(curves)
         return PlacedCopies(fine, () if fine is None else (fine,))

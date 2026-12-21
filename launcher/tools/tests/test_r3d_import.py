@@ -339,6 +339,12 @@ class SceneTests(unittest.TestCase):
     def plain_import(self, directory):
         write_import(directory)
 
+    def test_openings_need_bake_and_region(self):
+        body = '[geometry]\nopenings = { metre = 1.0 }\n'
+        message = r"geometry\.openings needs a baked mesh renderer and a scene camera region"
+        self.rejects(message, lambda directory: write_import(directory, body=body), renderer() + camera())
+        self.lit_rejects(message, body=body, objects=camera(region=False))
+
     def lit(self, extra="", head=HEAD, body="", output=OUTPUT, objects=""):
         """Rejects/loads one baked renderer of a mesh import with `body`, lit by one sun."""
         directory = tempfile.TemporaryDirectory()
@@ -968,7 +974,8 @@ class BakeStepTests(unittest.TestCase):
         seen = []
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(mesh_import.selection, "RayQuery"), \
-                mock.patch.object(mesh_import.selection, "visible_triangles", side_effect=lambda v, *rest: seen.append(v) or np.array([True])), \
+                mock.patch.object(mesh_import.selection, "visible_triangles",
+                                  side_effect=lambda v, *rest, **kwargs: seen.append(v) or np.array([True])), \
                 mock.patch.object(shade, "shade_unlit",
                                   return_value=(np.zeros((3, 3)), np.zeros((3, 3)), np.array([[0, 1, 2]]))):
             for visibility in (own, None):

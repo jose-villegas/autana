@@ -78,7 +78,8 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     if target is None:
         target = pathlib.Path(work) / f"{job.asset_name}.bundle"
     fitted_entries, _ = mesh_bundle.decode((out / start.name).read_bytes())
-    replaced_colours = {lcol_asset.name_for_mesh(row["mesh"]) for row in drawn_rows}
+    replaced_colours = {lcol_asset.name_for_mesh(row["mesh"]) for row in drawn_rows
+                        if not mesh_bundle.opening_records(row)}
     fitted_colours = {name for name, kind, _ in fitted_entries if kind == lcol_asset.TYPE}
     if fitted_colours != replaced_colours:
         missing = sorted(replaced_colours - fitted_colours)
@@ -104,6 +105,10 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
         raise SettingsError(f"{error}. {variant.name}: start rest {start_count}, split added {added}, over its "
                             f"reserve {reserve} at SPLIT_RATE {allocate.SPLIT_RATE:g}; raise SPLIT_RATE") from error
     target.write_bytes(mesh_bundle.encode(entries, copies))
+    if any(mesh_bundle.opening_records(row) for row in copies):
+        from r3d.cards.openings.report import report_opening_leaks
+
+        report_opening_leaks(job, scene, target)
     log(f"wrote {target}")
     return target
 

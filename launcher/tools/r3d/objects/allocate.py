@@ -2,8 +2,8 @@
 
 import math
 from bisect import bisect_right
-from contextlib import ExitStack
-from dataclasses import dataclass
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
 from functools import cache, cached_property
 from multiprocessing import get_all_start_methods, get_context, set_forkserver_preload
 from pathlib import Path
@@ -83,6 +83,14 @@ REFINE_STEPS = 8
 _worker_pieces = ()
 
 
+@dataclass
+class Measurements:
+    """Local observations shared by trials. Each allocation refines its own error grid."""
+
+    outline: tuple | None = None
+    samples: dict = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class Piece:
     """A rest group, prototype or stand-in with positions in source units."""
@@ -94,6 +102,7 @@ class Piece:
     measure: Callable | None = None
     fixed: int = 0
     constant: bool = False
+    measurements: Measurements | None = None
 
     def _candidate(self, error):
         if self.constant:
@@ -317,6 +326,30 @@ def _outline_piece(index):
     return _worker_pieces[index]._outline_floor
 
 
+@contextmanager
+def _measurement_pool(pieces):
+    with ExitStack() as stack:
+        @cache
+        def pool():
+            load_library()
+            method = "forkserver" if "forkserver" in get_all_start_methods() else "spawn"
+            if method == "forkserver":
+                set_forkserver_preload([__name__, "r3d.simplify"])
+            directory = stack.enter_context(TemporaryDirectory(prefix="r3d-allocation-"))
+            path = Path(directory) / "pieces"
+            return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(path, write_mapped(path, pieces)),
+                                                   context=get_context(method)))
+
+        need_outlines = sorted((i for i, piece in enumerate(pieces)
+                                if "_outline_floor" not in piece.__dict__ and not piece.constant),
+                               key=lambda i: -len(pieces[i].triangles))
+        if len(need_outlines) > 1:
+            for index, floor in zip(need_outlines, pool().map(_outline_piece, need_outlines)):
+                pieces[index].__dict__["_outline_floor"] = floor
+
+        yield pool
+
+
 def _measure(pieces, limits, pool=None):
     tasks, pending, floors = [], [], {}
     for index, (piece, limit) in enumerate(zip(pieces, limits)):
@@ -330,7 +363,9 @@ def _measure(pieces, limits, pool=None):
         end = bisect_right(errors, limit) or len(errors)
         for error in errors[len(counts):end]:
             tasks.append((index, error))
-            if error == floor:
+            if piece.measurements is not None and error in piece.measurements.samples:
+                floors[index, error] = piece.measurements.samples[error]
+            elif error == floor:
                 floors[index, error] = floor_count, True
             else:
                 pending.append((index, error))
@@ -343,8 +378,10 @@ def _measure(pieces, limits, pool=None):
     samples = dict(zip(pending, measured))
     samples.update(floors)
     for task in tasks:
-        index, _ = task
+        index, error = task
         count, matches = samples[task]
+        if pieces[index].measurements is not None:
+            pieces[index].measurements.samples[error] = count, matches
         counts = pieces[index]._measured_curve[1]
         if counts:
             count = min(count, counts[-1]) if matches else counts[-1]
@@ -419,7 +456,8 @@ def _refine(pieces, below, best):
     return calls
 
 
-def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), floor_share=None) -> SharedError:
+def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), floor_share=None,
+             comparison=()) -> SharedError:
     """Solve the floor and shared error, allowing estimated costs to overrun. `fixed` holds the (drawn, stored)
     triangles outside the pieces; each trial also charges both totals the split reserve of its rest."""
     pieces = tuple(pieces)
@@ -441,34 +479,22 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
     def fits(result):
         return within(result[1], result[2], drawn, stored)
 
-    shares = FLOOR_SHARES if floor_share is None else (floor_share,)
+    shares = comparison or (FLOOR_SHARES if floor_share is None else (floor_share,))
     full = trial(0.0, shares[0], full=True)
-    if fits(full):
+    if not comparison and fits(full):
         return full[0]
 
     floor_drawn = None if drawn is None else FLOOR_BUDGET_SHARE * (drawn - fixed[0])
     floor_stored = None if stored is None else FLOOR_BUDGET_SHARE * (stored - fixed[1])
-    with ExitStack() as stack:
-        @cache
-        def pool():
-            load_library()
-            method = "forkserver" if "forkserver" in get_all_start_methods() else "spawn"
-            if method == "forkserver":
-                set_forkserver_preload([__name__, "r3d.simplify"])
-            directory = stack.enter_context(TemporaryDirectory(prefix="r3d-allocation-"))
-            path = Path(directory) / "pieces"
-            return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(path, write_mapped(path, pieces)),
-                                                   context=get_context(method)))
-
-        need_outlines = sorted((i for i, piece in enumerate(pieces)
-                                if "_outline_floor" not in piece.__dict__ and not piece.constant),
-                               key=lambda i: -len(pieces[i].triangles))
-        if len(need_outlines) > 1:
-            for index, floor in zip(need_outlines, pool().map(_outline_piece, need_outlines)):
-                pieces[index].__dict__["_outline_floor"] = floor
-
+    for piece in pieces:
+        if piece.measurements is not None and piece.measurements.outline is not None:
+            piece.__dict__["_outline_floor"] = piece.measurements.outline
+    with _measurement_pool(pieces) as pool:
         for share in shares:
             caps = [cap(piece, share) for piece in pieces]
+            for piece in pieces:
+                if piece.measurements is not None:
+                    piece.measurements.outline = piece._outline_floor
             high = max(caps, default=0.0)
             _measure(pieces, caps, pool)
             floors = trial(high, share)
@@ -476,13 +502,15 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
                 break
         else:
             # The reserve only selects a share: without one, the coarsest stands wherever the limits hold it.
-            if not fits(floors):
+            if not comparison and not fits(floors):
                 if estimated:
                     return floors[0]
                 raise BudgetError(f"floors need {floors[1]} drawn triangles and {floors[2]} stored triangles "
                                   f"including {fixed[0]} drawn and {fixed[1]} stored fixed triangles at share {share:g}, "
                                   f"over budget {drawn} and ceiling {stored}")
 
+    if comparison:
+        return floors[0]
     minimum = ERROR_RESOLUTION * min((piece.diagonal for piece in pieces if piece.diagonal > 0), default=0.0)
 
     def bisect(best):

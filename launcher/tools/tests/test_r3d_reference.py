@@ -15,7 +15,7 @@ try:
     from r3d.import_settings import LIGHT_MODE_BAKED
     from r3d.geometry import corner_normals
     from r3d.light import coincident_faces
-    from r3d.reference_render import covered_picture, device_picture, primary_hits, render_linear, trace
+    from r3d.reference_render import covered_picture, device_picture, primary_hits, render_linear, shade_rays, trace
     from render_compare import expand_565
 except ImportError:
     np = None
@@ -196,6 +196,28 @@ class ReferenceRenderTest(unittest.TestCase):
         job.settings.double_sided = {"plane"}
         locations = primary_hits(source, job, LOOK_DOWN, 1, 1, 0.1, 1)[2]
         np.testing.assert_allclose(locations[:, 2], [0.5], atol=1e-6)
+
+    @needs_llvm
+    def test_partial_source_only_uses_present_double_sided_materials(self):
+        source = plane_source(square(up=False))
+        job, scene = sun_scene([0., 0., 1.])
+        job.settings.double_sided = {"plane", "outside crop"}
+        origin, direction, _, rays, *_ = primary_hits(source, job, LOOK_DOWN, 1, 1, .1, 1)
+        np.testing.assert_array_equal(rays, [0])
+        np.testing.assert_array_equal(shade_rays(source, job, scene, origin, direction)[1], [1])
+
+    @needs_llvm
+    def test_parallel_rays_shade_each_hit_as_a_pose_would_and_leave_misses_zero(self):
+        # Rays need no camera: three parallel rays straight down from z = 1, two over the quad (-2..2), one past it.
+        source = plane_source(square())
+        job, scene = sun_scene([0.8, 0.0, 0.6])
+        origin = np.array([[0.0, 0.0, 1.0], [1.5, -1.5, 1.0], [3.0, 0.0, 1.0]])
+        direction = np.tile([0.0, 0.0, -1.0], (3, 1))
+        linear, covered, albedo, normal = shade_rays(source, job, scene, origin, direction)
+        np.testing.assert_array_equal(covered, [1.0, 1.0, 0.0])
+        np.testing.assert_allclose(linear, [[0.6] * 3, [0.6] * 3, [0.0] * 3], rtol=1e-6)  # float32 on the device
+        np.testing.assert_allclose(albedo, [[1.0] * 3, [1.0] * 3, [0.0] * 3], atol=1e-6)
+        np.testing.assert_allclose(normal, [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0] * 3], atol=1e-12)
 
     @needs_llvm
     def test_a_back_face_over_its_twin_draws_the_twin(self):
@@ -482,6 +504,25 @@ def render_one_set(job, samples=1, denoise=False, **patches):
 @unittest.skipIf(np is None, "needs NumPy")
 class PoseStoreTests(unittest.TestCase):
     """A set traces only the poses its pose store lacks; a pose whose text changes is traced again, alone."""
+
+    def test_reference_hides_only_the_material_matches_left_after_windows(self):
+        from unittest.mock import patch
+        from r3d import reference_render
+
+        selection = object(), object()
+        inputs = SimpleNamespace(job=lambda: None, scene=lambda: None, samples=1, denoise=False,
+                                 window_selection=selection)
+        plan = (None, None, [None], [0], [LOOK_DOWN], (2, 2, 1.))
+        matches = ({"material": "rail"},)
+        with (patch("r3d.mesh_import.bake_geometry", return_value=SimpleNamespace(card_matches=matches)) as bake,
+              patch.object(reference_render, "reference_source") as source,
+              patch.object(reference_render, "render_poses", return_value=0)):
+            reference_render.trace_here(inputs, [plan], None)
+            bake.assert_called_once_with(*selection, carve=True, capture=False)
+            source.assert_called_once_with(None, None, hidden_cards=matches)
+            reference_render.trace_here(inputs, [plan], None, hidden_cards=())
+            bake.assert_called_once()
+            self.assertEqual(source.call_args.kwargs["hidden_cards"], ())
 
     def render(self, poses_text, cache, out, key="render", store=True, trace_key=None, crossed=()):
         """render_sets of one poses file holding `poses_text` with a PoseStore under `key` (none unless `store`);

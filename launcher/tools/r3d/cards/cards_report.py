@@ -12,7 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from r3d.cards import CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_UNIT, decide  # noqa: E402
-from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
+from r3d.import_settings import SettingsError, load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.mesh_import import bake_geometry, load_source  # noqa: E402
 from r3d.mesh_source import alpha_kept_source  # noqa: E402
 from r3d.scene_name import scene_id  # noqa: E402
@@ -98,19 +98,65 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('scene', type=Path)
     parser.add_argument('--object')
-    parser.add_argument('--docs', action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--choice', action='store_true', help='measure fitted opening savings without capture')
+    parser.add_argument('--metre', type=float, help='enable openings with this many source units per metre')
+    modes.add_argument('--levels', type=Path, metavar='DIR', help='write simplified start and CPU levels without fitting')
+    modes.add_argument('--docs', action='store_true')
+    modes.add_argument('--audit', type=Path, metavar='BUNDLE',
+                       help='audit an existing start or fit and write opening counts beside it')
     parser.add_argument('--table', nargs='?', const='-', metavar='OUTPUT')
     args = parser.parse_args(argv)
-    if not args.docs and args.table is None:
-        parser.error('specify --docs or --table')
+    if args.metre is not None and not (args.choice or args.levels or args.audit):
+        parser.error('opening options require --choice, --levels or --audit')
+    if (args.choice or args.levels or args.audit) and args.table is not None:
+        parser.error('--choice, --levels and --audit cannot produce a CSV table')
+    if not args.choice and not args.levels and not args.docs and not args.audit and args.table is None:
+        parser.error('specify --choice, --levels, --docs, --audit or --table')
     path = args.scene
-    if args.docs:
+    if args.choice or args.levels or args.docs or args.audit:
         if not args.object:
-            parser.error('--docs requires --object')
+            parser.error('--choice, --levels, --docs and --audit require --object')
         scene = load_scene(args.scene)
         job = scene_mesh_renderer(scene, args.object)
         if job is None:
             parser.error('--object must name a mesh renderer')
+        if args.metre is not None:
+            from r3d.import_settings import load_geometry
+
+            settings = copy(job.settings)
+            load_geometry({"openings": {"metre": args.metre}}, settings)
+            job.settings.openings = settings.openings
+        if args.levels:
+            from r3d import mesh_bundle, mesh_import
+            from r3d.lod.levels_stage import levels
+
+            args.levels.mkdir(parents=True, exist_ok=True)
+            try:
+                mesh_import.write_baked(job, scene, args.levels, job.asset_name)
+            except SettingsError as error:
+                raise SystemExit(str(error)) from None
+            start = mesh_bundle.start_file(job, args.levels)
+            output = start.with_suffix('.levels' + start.suffix)
+            output.write_bytes(levels(start.read_bytes(), job.asset_name, True, job.settings.meshlet_triangles))
+            if job.settings.openings:
+                from r3d.cards.openings.report import report_opening_leaks
+
+                report_opening_leaks(job, scene, output)
+            print(start, output)
+            return 0
+        if args.choice:
+            bake_geometry(job, scene, carve=True, choice_only=True)
+            return 0
+        if args.audit:
+            from r3d.cards.openings.report import report_opening_leaks
+
+            try:
+                report_opening_leaks(job, scene, args.audit)
+            except ValueError as error:
+                print(error, file=sys.stderr)
+                return 1
+            return 0
         name = f'{scene_id(args.scene)}-{job.object.name}'.replace('_', '-')
         path = REPO / 'docs/render/offline/data' / f'{name}-cards.csv'
         path.parent.mkdir(parents=True, exist_ok=True)
