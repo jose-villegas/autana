@@ -278,8 +278,6 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
     light_only = None
     if windows:
         drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(original.tri_o, kept_src.tri_o))
-        for card in windows.cards:
-            card.swallowed = np.intersect1d(card.objects, drawn_elsewhere).tolist()
     if selected_cards.any():
         light_only = tri_v[selected_cards], tri_t[selected_cards], tri_m[selected_cards]
         rest_rows = rest_rows[~selected_cards]
@@ -349,7 +347,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
     for part in curve_parts:
         ownership.claim(rest_rows[part.triangles], 'curve', curve=True)
         excluded[part.triangles] = True
-    drawn_elsewhere = np.union1d(drawn_elsewhere, np.setdiff1d(src.tri_o[excluded], src.tri_o[~excluded]))
+    curve_owners = np.setdiff1d(src.tri_o[excluded], src.tri_o[~excluded])
     repeat = slice(None)
     card = None
     if windows:
@@ -406,6 +404,9 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
             if windows:
                 seen |= rim_faces
         visible_rows = rest_rows[seen & ~excluded]
+        if windows:
+            # The part floor cannot use a source face already claimed by a cut.
+            visible_clips = seen & np.isin(src.tri_o, windows.fully_claimed)
         visibility_culled = set(np.setdiff1d(src.tri_o, src.tri_o[seen]).tolist()) if visibility else set()
         step["triangles_out"] = int(seen.sum())
     aggregates = set() if units and settings.simplify else None
@@ -425,15 +426,17 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                 seen_for_thinning += len(card_faces)
         floor = renderer.variant.triangles if settings.simplify else None
         keep, piece = thin_choice(src, tri_v, tri_m, settings, floor, seen_for_thinning, selected, aggregates, cut)
-        returned = plan.returned[rest_rows]
-        keep[returned] = 1
+        retained = plan.returned[rest_rows]
+        if windows:
+            retained |= visible_clips
+        keep[retained] = 1
         if np.any(keep < 1):
             kept, points, tri_v = thin(src.p, tri_v, piece, keep, np.random.default_rng(settings.seed))
             seen &= kept
             held = np.where(keep < 1, EXACT, FREE)
         if selected:
             carved = np.isin(src.tri_o, list(selected))
-            seen[carved] = (carved_keep | returned)[carved]
+            seen[carved] = (carved_keep | retained)[carved]
         seen &= ~excluded
         if curve_parts and not seen.any():
             raise ValueError(f"{job.asset_name}: every shown triangle is thin; its curves need a mesh to belong to")
@@ -446,6 +449,19 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
             ownership.claim(rows, 'geometry floor')
         points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects)
         step["triangles_out"] = len(shown[0])
+    if windows:
+        # Shared meshes can draw even a culled copy. Credit only the absent ones to the cuts.
+        absent = np.setdiff1d(windows.fully_claimed, shown[2])
+        hidden = absent[np.isin(absent, list(visibility_culled))]
+        drawn_elsewhere = np.union1d(drawn_elsewhere, hidden)
+        for rectangle in windows.cards:
+            rectangle.swallowed = np.intersect1d(rectangle.objects, drawn_elsewhere).tolist()
+        if settings.simplify:
+            lost = np.setdiff1d(absent, np.union1d(drawn_elsewhere, copy_objects))
+            if len(lost):
+                names = ', '.join(src.object_names[obj] for obj in lost)
+                raise SettingsError(f"source parts emitted zero triangles: {names}")
+    drawn_elsewhere = np.union1d(drawn_elsewhere, curve_owners)
     return SimpleNamespace(src=src, light_src=light_src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
                            points=points, shown=shown, visible_rows=visible_rows, bars=bars,
@@ -498,6 +514,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         windows.rows = np.unique(np.concatenate([windows.source_rows[card.touched] for card in windows.cards]))
         reserved = np.zeros(len(src.tri_v), bool)
         reserved[windows.rows] = True
+        windows.fully_claimed = np.setdiff1d(src.tri_o[reserved], src.tri_o[~reserved])
         # A card match names the whole unit. Leave any uncut remainder for geometry and curves.
         units = [replace(unit, flush=True) if reserved[unit.triangles].any() else unit for unit in units]
 
@@ -589,10 +606,18 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
 
     def price(accepted, rows, keep):
         nonlocal masked
+        if windows and plan.rest is None:
+            thinning(accepted)
         bounce = path_light_for(src, job, scene) if job.bake else None
         pricing = fidelity.CardPricing(src, settings, scene, query(), job, bounce, bar_views()[0],
                                        job.renderer.variant.triangles)
+        # A rejected pricing trial can overwrite the cards shared with the provisional rest.
+        if windows:
+            swallowed = [card.swallowed for card in windows.cards]
         rate, scores, plan.meshes, masked = fidelity.score_groups(pricing, accepted, rows, keep, allocations)
+        if windows:
+            for card, owners in zip(windows.cards, swallowed, strict=True):
+                card.swallowed = owners
         return rate, scores
 
     plan.accepted, plan.reports = card_emit.carded(

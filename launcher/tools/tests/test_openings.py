@@ -610,6 +610,96 @@ class RectangleTests(unittest.TestCase):
         self.assertEqual(results[0]['card_floor'], [WALL, SCREEN])
         self.assertEqual(trial.mesh_report['scene_total'], results[0]['triangles'])
 
+    def clipped_panel(self, *, visible=False, pair=False, partial=False):
+        from r3d.cards.openings.holes import wall_holes
+        from r3d.cards.openings.ornaments import rectangles
+        from r3d.cards.openings.walls import wall_planes
+        from r3d.import_settings import load_geometry
+        from r3d.source import selection
+
+        source, job, scene = self.panel_fixture(window='paired')
+        if pair:
+            self.append_panel(source)
+        cards = [card for plane in wall_planes(source, UNIT)
+                 for card in rectangles(source, plane, wall_holes(source, plane))]
+        flap = np.array([[.7, -.2, -.15], [1.8, -.2, -.15], [.7, .2, -.15]])
+        append_triangle(source, EXTRA, flap)
+        if pair:
+            append_triangle(source, EXTRA, flap + [6., 0., 0.])
+        if partial:
+            append_triangle(source, SCREEN, flap + [0., .5, 0.])
+            append_triangle(source, SCREEN, flap + [0., 2., 0.])
+        job.renderer.variant.triangles = PANEL_BUDGET
+        job.renderer.visibility = SimpleNamespace(rounds=1)
+        simplify = dict(dense_edge=np.ptp(source.p[:, 0]), seal_seams=False, colour_deviation=1.)
+        load_geometry(dict(simplify=simplify, openings=dict(metre=UNIT)), job.settings)
+        windows = SimpleNamespace(cards=cards, source_rows=np.arange(len(source.tri_v)))
+        plan = selection.select_source(job, scene, source, None, carve=False, unique=(source, []),
+                                       windows=windows, reuse=SimpleNamespace(sections={}, views={}, queries={}))
+        self.assertTrue(np.all(plan.ownership.claimed[source.tri_o == EXTRA]))
+        self.assertTrue(np.any(windows.mesh.tri_o == EXTRA))
+        seen = (windows.mesh.tri_o == WALL) | visible
+        with patch.object(selection, 'visible_triangles', return_value=seen):
+            plan.rest = selection.rest_geometry(job, scene, source, plan, carve=False, recorder=selection.NULL_RECORDER)
+        return job, scene, source, plan
+
+    @needs_llvm
+    def test_clipped_hidden(self):
+        from r3d import mesh_bundle, mesh_import
+
+        job, scene, source, plan = self.clipped_panel()
+        trial = mesh_import.allocated_geometry(job, scene, source, plan, False)
+        card, = [c for c in plan.windows.cards if EXTRA in c.objects]
+        self.assertIn(EXTRA, card.swallowed)
+        record, = trial.opening_shape[mesh_bundle.OPENINGS]
+        self.assertIn(EXTRA, record['stand_in_objects'])
+        counts = trial.mesh_report['object_triangles']
+        self.assertEqual(next(row['triangles'] for row in counts if row['name'] == str(EXTRA)), len(card.mesh[2]))
+
+    @needs_llvm
+    def test_clipped_visible_survives_thinning(self):
+        from r3d.source import selection
+
+        def drop_flaps(src, *args):
+            return np.where(src.tri_o == EXTRA, .01, 1.), np.arange(len(src.tri_o))
+
+        with patch.object(selection, 'thin_choice', side_effect=drop_flaps):
+            _, _, _, plan = self.clipped_panel(visible=True)
+        self.assertNotIn(EXTRA, plan.rest.drawn_elsewhere)
+        self.assertIn(EXTRA, plan.rest.shown[2])
+
+    @needs_llvm
+    def test_clipped_joint_claim(self):
+        _, _, source, plan = self.clipped_panel(pair=True)
+        self.assertEqual(len(plan.windows.cards), 2)
+        for card in plan.windows.cards:
+            self.assertEqual(np.count_nonzero(source.tri_o[card.touched] == EXTRA), 1)
+            self.assertIn(EXTRA, card.swallowed)
+
+    @needs_llvm
+    def test_clipped_partial_keeps_floor(self):
+        from r3d import mesh_import
+
+        job, scene, source, plan = self.clipped_panel(partial=True)
+        self.assertNotIn(SCREEN, plan.rest.drawn_elsewhere)
+        trial = mesh_import.allocated_geometry(job, scene, source, plan, False)
+        self.assertGreater(trial.mesh_report['visibility_floors'][str(SCREEN)], 0)
+
+    @needs_llvm
+    def test_clipped_unrelated_loss_fails_before_allocation(self):
+        from r3d.import_settings import SettingsError
+        from r3d.source import selection
+
+        show = selection.shown_at_floors
+
+        def lose_visible(*args):
+            points, shown = show(*args)
+            return points, tuple(values[shown[2] != EXTRA] for values in shown)
+
+        with (patch.object(selection, 'shown_at_floors', side_effect=lose_visible),
+              self.assertRaisesRegex(SettingsError, f'^source parts emitted zero triangles: {EXTRA}$')):
+            self.clipped_panel(visible=True)
+
     def test_unchanged_material_passes(self):
         from r3d import mesh_import
         from r3d.cards.openings import emit, ornaments
