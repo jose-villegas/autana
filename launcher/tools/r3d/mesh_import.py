@@ -187,21 +187,35 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
     ray intersector and the simplified geometry with the colours a smooth bake
     keeps. `scene` is None for a bare import."""
     recorder = NULL_RECORDER if recorder is None else recorder
-    prepare, candidates, source_rows = _geometry_inputs(job, scene, recorder, carve, sweep_details)
+    prepare_pass, candidates, source_rows = _geometry_inputs(job, scene, recorder, carve, sweep_details)
     if candidates is None:
-        return [] if choice_only else prepare()
+        return [] if choice_only else prepare_pass()
 
     from r3d.cards.openings.choice import charge, decide
     from r3d.cards.openings.emit import capture_cards
 
     cards, eyes, focal = candidates
-    reuse = SimpleNamespace(frames={}, views={}, floors={}, sections={}, queries={}, shading={})
+    reuse = SimpleNamespace(frames={}, views={}, floors={}, sections={}, queries={}, shading={},
+                            pricing={} if cards else None)
     passes = None
     if hasattr(job.settings, "source") and sweep_details is None:
         from r3d.cards.openings.passes import OpeningPasses
 
-        passes = OpeningPasses(job, scene, carve, cards, reuse.floors)
-    prepare = partial(prepare, reuse=reuse)
+        passes = OpeningPasses(job, scene, carve, cards, reuse)
+
+    def prepare(*args, **kwargs):
+        if reuse.pricing is not None:
+            reuse.pricing.pop('applied', None)
+        try:
+            return prepare_pass(*args, **kwargs, reuse=reuse)
+        except allocate.BudgetError as error:
+            # Final stitching and far levels can cost more than the pricing allocation measured.
+            if not reuse.pricing or not reuse.pricing.get('applied'):
+                raise
+            log(f"cards: window allocation exceeded the budget ({error}); repeating the full sweep")
+            fresh = SimpleNamespace(**vars(reuse))
+            fresh.pricing = None
+            return prepare_pass(*args, **kwargs, reuse=fresh)
 
     def floors(cuts, shares):
         started = perf_counter()

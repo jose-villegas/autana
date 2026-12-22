@@ -168,12 +168,12 @@ class CardPriceTest(unittest.TestCase):
                 patch.object(selection, 'rest_geometry'), patch.object(mesh_import, 'allocated_geometry', solve):
             selection.select_source(job, None, src, None, carve=False)
 
-    def priced_choice(self, costs, seen, *, minimum=1, rates=None, strip=False):
+    def priced_choice(self, costs, seen, *, minimum=1, rates=None, strip=False, reuse=None, priced=None, omit=()):
         from r3d.cards import fidelity
 
         views = SimpleNamespace(held_out=[None], face_lens=None)
         p, t = plate(1)
-        src = SimpleNamespace(p=p, tri_v=t)
+        src = SimpleNamespace(p=p, tri_v=t, tri_o=np.zeros(len(t), int))
         scores = np.array([[saving] for saving, _, _ in costs])
 
         def allocations(selected, returned, offsets, held):
@@ -186,6 +186,8 @@ class CardPriceTest(unittest.TestCase):
                 yield SimpleNamespace(mesh_report=dict(floor_share=share, scene_total=CROSSED_TRIANGLES + extra))
 
         def compare(src, group, shape, *args, variants=None):
+            if priced is not None:
+                priced.append(group.material)
             if variants is not None:
                 return variants(None)
             return costs[group.material][1:]
@@ -201,7 +203,7 @@ class CardPriceTest(unittest.TestCase):
         def price(accepted, rows, keep):
             if strip:
                 accepted[-1][1]['strips'] = []
-            pricing = fidelity.CardPricing(src, None, None, None, budget=CROSSED_TRIANGLES)
+            pricing = fidelity.CardPricing(src, None, None, None, budget=CROSSED_TRIANGLES, reuse=reuse)
             return fidelity.score_groups(pricing, accepted, rows, keep, allocations)[:2]
 
         with patch.object(fidelity, 'probe_views', return_value=views), patch.object(fidelity, 'probe_face'), \
@@ -212,7 +214,39 @@ class CardPriceTest(unittest.TestCase):
                 patch.object(fidelity, 'card_arm', return_value=(SimpleNamespace(tris=t), None)), \
                 patch.object(fidelity, 'distortion', side_effect=lambda refs, arms: [errors.pop(0)]):
             errors = []
-            return self.select(p, t, np.arange(len(t)) if len(costs) > 1 else None, fidelity=price)
+            return self.select(p, t, np.arange(len(t)) if len(costs) > 1 else None, fidelity=price, omit=omit)
+
+    def test_window_reuses_scores_until_another_claim_on_the_owner_changes(self):
+        saving = CROSSED_TRIANGLES + 1
+        costs = [(saving, 0., 1.), (saving, 2., 0.)]
+        reuse, priced, seen = {}, [], []
+
+        def run(omit=()):
+            return self.priced_choice(costs, seen, minimum=0, reuse=reuse, priced=priced, omit=omit)[0]
+
+        self.assertEqual(run(), ['centre'])
+        self.assertEqual(run(('rim',)), ['centre'])
+        self.assertEqual(run(), ['centre'])
+        self.assertEqual(priced, [0, 1, 0])
+        self.assertEqual(seen, [2, 1, 1, 1])
+
+    def test_window_rechecks_even_an_all_card_choice_without_a_sweep(self):
+        reuse, seen, priced = {}, [], []
+        for _ in range(2):
+            kept, _, _ = self.priced_choice([(CROSSED_TRIANGLES + 1, 0., 1.)], seen, reuse=reuse, priced=priced)
+            self.assertEqual(kept, ['sheet'])
+        self.assertEqual(seen, [1, 1])
+        self.assertEqual(priced, [0])
+
+    def test_window_infeasible_reuse_restarts_the_sweep(self):
+        saving = CROSSED_TRIANGLES + 1
+        costs = [(saving, 2., 0.), (saving, 4., 0.)]
+        reuse, seen = {}, []
+        self.assertEqual(self.priced_choice(costs, seen, minimum=0, reuse=reuse, strip=True)[0], [])
+        kept, _, log = self.priced_choice(costs, seen, minimum=1, reuse=reuse, strip=True)
+        self.assertEqual(kept, ['centre'])
+        self.assertIn('sweep', log)
+        self.assertEqual(seen, [2, 0, 0, 2, 0, 1])
 
     def test_infeasible_geometry_raises_price_and_keeps_a_feasible_choice(self):
         seen = []
@@ -344,6 +378,23 @@ class CardPriceTest(unittest.TestCase):
 
 
 class FloorSavingTest(unittest.TestCase):
+    def test_cached_neighbour_stays_reserved_without_measuring_its_floor(self):
+        from r3d.cards import floor_saving as floors
+
+        p, t = plate()
+        x, _, z = p[t].mean(axis=1).T
+        centre = (abs(x - .5) < .25) & (abs(z - .5) < .25)
+        src = SimpleNamespace(p=p, tri_v=t, tri_o=np.zeros(len(t), int), object_names=['plate'])
+        rows = [np.flatnonzero(centre), np.flatnonzero(~centre)]
+        shares = (MAX_FLOOR_SHARE,)
+        full, _ = floors.group_savings(src, rows, shares=shares)
+        returned, _ = floors.group_savings(src, rows[1:], shares=shares)
+        self.assertNotEqual(full[1, 0], returned[0, 0])
+        with patch.object(floors, 'floor_saving', wraps=floor_saving) as measure:
+            partial, _ = floors.group_savings(src, rows, shares=shares, targets={1})
+        self.assertEqual(partial[1, 0], full[1, 0])
+        self.assertEqual(measure.call_count, 1)
+
     def test_a_card_over_flat_dense_geometry_frees_fewer_drawn_triangles_than_source_ones(self):
         positions, triangles = plate()
         carded = positions[triangles].mean(axis=1)[:, 0] < 0.5

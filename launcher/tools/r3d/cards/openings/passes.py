@@ -21,9 +21,10 @@ DECISION_ROOTS = ("r3d/cards/openings/choice.py:decide",)
 
 
 class OpeningPasses:
-    def __init__(self, job, scene, carve, cards, floors):
+    def __init__(self, job, scene, carve, cards, reuse):
         self.cache = bake.default_cache()
-        self.measurements = floors
+        self.measurements = reuse.floors
+        self.pricing = reuse.pricing
         self.source = job.settings.source["path"]
         tools = {"blend": bake.tool_digest("blend")} if bake.is_blend(job.settings) else {}
         recipe = bake.mesh_recipe(job, scene, tools)
@@ -38,12 +39,16 @@ class OpeningPasses:
         if not row:
             return None
         with np.load(bake.cached(row, SUFFIX, self.cache), allow_pickle=False) as data:
+            if self.pricing is not None and "terms" in data:
+                self.pricing['terms'] = json.loads(str(data['terms']))
             for name, outline, samples in json.loads(str(data["measurements"])):
                 self.measurements[bytes.fromhex(name)] = Measurements(
                     tuple(outline) if outline else None, {error: tuple(pair) for error, pair in samples})
-            return {name: data[name] for name in data.files if name != "measurements"}
+            return {name: data[name] for name in data.files if name not in ("measurements", "terms")}
 
     def store(self, key, **arrays):
+        if self.pricing and 'terms' in self.pricing:
+            arrays['terms'] = json.dumps(self.pricing['terms'])
         samples = [(name.hex(), value.outline, list(value.samples.items()))
                    for name, value in self.measurements.items() if isinstance(value, Measurements)]
         with tempfile.TemporaryDirectory() as directory:

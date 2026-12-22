@@ -1,6 +1,6 @@
 """Compare a placed card group with its geometry floor on visible held-out probe pixels."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import inf, nextafter
 
 import numpy as np
@@ -14,7 +14,7 @@ from r3d.cards.floor_saving import group_savings
 from r3d.cards.pages import PAGE_MASK_SIDE
 from r3d.cards.units import lattice_members
 from r3d.cards.volume import replace_with_cards
-from r3d.geometry import compact, corner_normals, grouped_indices, hit_barycentrics, object_groups, weld_keeping
+from r3d.geometry import compact, corner_normals, grouped_indices, hit_barycentrics, object_groups, trial_key, weld_keeping
 from r3d.leaks import view_batches
 from r3d.light import AlphaTest, encode_srgb8, hit_albedo
 from r3d.lit_mesh import RGB_CHANNELS
@@ -46,6 +46,18 @@ class CardPricing:
     bounce: object = None
     probes: object = None
     budget: int | None = None
+    reuse: dict | None = None
+
+
+def group_keys(src, accepted, rows):
+    """Within one source bake the backdrop is fixed. Floor savings also depend on each owner's free faces."""
+    free = np.ones(len(src.tri_v), bool)
+    for ids in rows:
+        free[ids] = False
+    owners = grouped_indices(src.tri_o)
+    rest = {obj: trial_key(ids[free[ids]]) for obj, ids in owners.items()}
+    return [trial_key(group, shape, report, ids, [rest[obj] for obj in np.unique(src.tri_o[ids])]).hex()
+            for (group, shape, report), ids in zip(accepted, rows, strict=True)]
 
 
 def member_floor(p, rgb, t, material, lattice, share):
@@ -263,7 +275,14 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
             front[back] = colours[back, RGB_CHANNELS:]
         return front
 
-    references = list(probe_source(src, query, views, side, shade))
+    reuse = pricing.reuse
+    terms = reuse.get('terms') if reuse is not None else None
+    keys = group_keys(src, accepted, rows) if reuse is not None else []
+    references = reuse.get('references') if reuse is not None else None
+    if references is None:
+        references = list(probe_source(src, query, views, side, shade))
+        if reuse is not None:
+            reuse['references'] = references
     costs = [report.get('drawn', len(shape['tris']) * len(group.copies)) for group, shape, report in accepted]
     masks = {}
     if job is not None:
@@ -277,7 +296,13 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
             shade_cards(src, job, scene, group.placed(), shape, query, bounce)
 
     share, rate = FLOOR_SHARE, 0.
-    if allocations is not None and budget and references:
+    forced = set()
+    if terms is not None:
+        share, rate, bounded = terms
+        forced = {i for i, key in enumerate(keys) if key in bounded}
+        # Strip selection replaces the candidate and changes its report. A retry needs both originals.
+        originals = [(shape.copy(), report.copy()) for _, shape, report in accepted]
+    elif allocations is not None and budget and references:
         step = int(np.ceil(budget * RATE_STEP_SHARE))
         offsets = [0] + [sign * k * step for k in range(1, RATE_STEPS + 1) for sign in (1, -1)
                          if budget + sign * k * step > 0]
@@ -296,9 +321,22 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
     baseline = costs.copy()
 
     def prices():
-        savings, _ = group_savings(src, rows, shares=(share,))
+        cached = reuse.get('groups', {}) if terms is not None else {}
+        missing = {i for i, key in enumerate(keys) if key not in cached} if cached else None
+        if missing is None or missing:
+            savings, _ = group_savings(src, rows, shares=(share,), targets=missing)
         scores, meshes = {}, {}
-        for i, (group, shape, _) in enumerate(accepted):
+        for i, (group, shape, report) in enumerate(accepted):
+            if cached and keys[i] in cached:
+                scores[i], mesh, strip = cached[keys[i]]
+                if mesh is not None:
+                    meshes[i] = mesh
+                if strip is not None:
+                    shape.clear()
+                    shape.update(strip[0])
+                    report.update(strip[1])
+                    costs[i] = report['drawn']
+                continue
             geometry = None
             if i not in masks:
                 geometry, owners = geometry_arm(src, group, rows[i], share)
@@ -311,7 +349,6 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
             if 'strips' in shape:
                 from r3d.cards.strip import price_strips
 
-                report = accepted[i][2]
                 strips[i] = []
                 errors = compare_group(*args, variants=lambda score: price_strips(
                     pricing, group, shape, report, rows[i], geometry, score, strips[i]))
@@ -327,12 +364,12 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
         from r3d.cards.strip import select_strip
 
         for i, options in strips.items():
-            if bounded:
+            if bounded or i in forced:
                 options = [s for s in options if s[0] <= baseline[i]]
             costs[i], error = select_strip(*accepted[i], options, rate)
             saving, _, geometry = scores[i]
             scores[i] = saving, error, geometry
-        return tuple(card_wins(cost, scores[i], rate) for i, cost in enumerate(costs))
+        return tuple(i in forced or card_wins(cost, scores[i], rate) for i, cost in enumerate(costs))
 
     def selection(choice):
         held = [mesh for i, mesh in meshes.items() if not choice[i]]
@@ -342,7 +379,7 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
     def feasible(choice):
         if allocations is None or not budget or not references:
             return True
-        if all(choice) and all(costs[i] <= baseline[i] for i in strips):
+        if terms is None and all(choice) and all(costs[i] <= baseline[i] for i in strips):
             return True
         held, textured = selection(choice)
         selected = [accepted[i] for i in np.flatnonzero(choice)] + textured
@@ -358,6 +395,14 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
 
     choice = choose()
     fallback = not feasible(choice)
+    if fallback and terms is not None:
+        log("cards: window selection infeasible at the uncut rate; repeating the full sweep")
+        for (_, shape, report), (candidate, initial) in zip(accepted, originals, strict=True):
+            shape.clear()
+            shape.update(candidate)
+            report.clear()
+            report.update(initial)
+        return score_groups(replace(pricing, reuse=None), accepted, rows, keep, allocations)
     if fallback:
         switches = sorted((card - geometry) / (saving - costs[i])
                           for i, (saving, card, geometry) in scores.items()
@@ -373,7 +418,14 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
             choice = tuple(keep)
     for i, (_, _, report) in enumerate(accepted):
         report['floor_share'] = share
-        if fallback:
+        if fallback or i in forced:
             report['budget_fallback'] = True
         report['held_triangles'] = masks[i][2]['drawn'] if i in masks else len(meshes[i][1].tris)
+    if reuse is not None and terms is None:
+        reuse['terms'] = share, rate, keys if fallback else []
+        reuse['groups'] = {
+            key: (scores[i], meshes.get(i), (shape.copy(), report.copy()) if i in strips else None)
+            for i, (key, (_, shape, report)) in enumerate(zip(keys, accepted, strict=True))}
+    elif terms is not None:
+        reuse['applied'] = True
     return rate, scores, *selection(choice)

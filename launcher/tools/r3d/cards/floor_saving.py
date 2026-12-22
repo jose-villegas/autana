@@ -12,6 +12,7 @@ from r3d.worker_pool import worker_pool
 # Starting workers costs more than measuring a few small objects locally.
 SERIAL_OBJECTS = 4
 GEOMETRY = -1
+RESERVED = -2
 
 
 def floor_saving(whole: Piece, rest: Piece | None, share: float) -> int:
@@ -28,14 +29,14 @@ def object_savings(task):
     free = labels == GEOMETRY
     rest = Piece(name, *compact(positions, triangles[free]), 1) if free.any() else None
     savings = {}
-    for group in np.unique(labels[~free]):
+    for group in np.unique(labels[labels >= 0]):
         whole = Piece(name, *compact(positions, triangles[free | (labels == group)]), 1)
         savings[group] = [floor_saving(whole, rest, share) for share in shares]
     return savings
 
 
-def group_savings(src, rows, costs=None, *, shares=(MAX_FLOOR_SHARE, FLOOR_SHARE)):
-    """Measure every group. Only the cost-only caller returns geometry without a distortion score."""
+def group_savings(src, rows, costs=None, *, shares=(MAX_FLOOR_SHARE, FLOOR_SHARE), targets=None):
+    """Measure target groups against all claims. Cost-only selection needs every group for its rejection loop."""
     savings = np.zeros((len(rows), len(shares)), dtype=int)
     active = np.ones(len(rows), dtype=bool)
     if not rows:
@@ -43,6 +44,9 @@ def group_savings(src, rows, costs=None, *, shares=(MAX_FLOOR_SHARE, FLOOR_SHARE
     labels = np.full(len(src.tri_v), GEOMETRY)
     dirty = set()
     for group, ids in enumerate(rows):
+        if targets is not None and group not in targets:
+            labels[ids] = RESERVED
+            continue
         labels[ids] = group
         dirty.update(np.unique(src.tri_o[ids]))
     objects = grouped_indices(src.tri_o)

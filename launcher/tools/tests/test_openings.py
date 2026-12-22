@@ -962,6 +962,92 @@ class RectangleTests(unittest.TestCase):
             for name in ("positions", "tris", "owners"):
                 np.testing.assert_array_equal(getattr(restored, name), getattr(normal, name))
 
+    @needs_llvm
+    def test_card_pricing_across_window_passes(self):
+        from r3d import mesh_import
+        from r3d.cards import emit, fidelity
+        from r3d.cards.openings import choice
+        from r3d.import_settings import load_geometry
+        from r3d.source import selection
+
+        source, job, scene = self.panel_fixture()
+        self.add_slats(source)
+        points = np.column_stack((emit.QUAD_CORNERS + [1., 0.], np.ones(4)))
+        for face in emit.QUAD_TRIANGLES:
+            append_triangle(source, EXTRA, points[face])
+        source.tri_m[-2:] = 1
+        source.names.append('sign')
+        source.textures.append(None)
+        source.materials['sign'] = source.materials['surface']
+        job.renderer.variant.triangles = PANEL_BUDGET
+        simplify = dict(dense_edge=np.ptp(source.p[:, 0]), seal_seams=False, colour_deviation=1.)
+        load_geometry(dict(simplify=simplify, openings=dict(metre=UNIT)), job.settings)
+        job.settings.cards = SimpleNamespace(never=[], always=['sign'])
+        job.settings.fit = None
+        probes = SimpleNamespace(held_out=[np.array([0., 0., 3., 0., 0., -1.])], face_lens=1.)
+
+        def sign(*args, **kwargs):
+            shape = emit.masked_shape('sign', 1, [points], [np.ones_like(points)], [np.ones((2, 2), bool)],
+                                      [dict(n=np.array([0., 0., 1.]))])
+            return shape, dict(group='sign', covered=1., covered_area=1., seen_area=1., opaque_area=1.,
+                               spill=0., silhouette=1., objects_kept=[EXTRA], triangles=len(shape['tris']))
+
+        price = fidelity.score_groups
+
+        def run(cold=False):
+            def score(pricing, *args):
+                if cold and getattr(pricing, 'reuse', None) is not None:
+                    pricing.reuse.clear()
+                return price(pricing, *args)
+
+            with (self.panel_import(source), patch.object(emit, 'make_shape', side_effect=sign),
+                  patch.object(emit, 'material_views', return_value=(probes, None)),
+                  patch.object(selection, 'probe_views', return_value=probes),
+                  patch.object(selection, 'probe_face', return_value=16),
+                  patch.object(fidelity, 'probe_face', return_value=16),
+                  patch.object(fidelity, 'score_groups', side_effect=score),
+                  patch.object(fidelity, 'compare_group', wraps=fidelity.compare_group) as compare,
+                  patch.object(fidelity, 'sweep_rate', wraps=fidelity.sweep_rate) as sweep):
+                result = mesh_import.bake_geometry(job, scene, carve=True, capture=False)
+            return result, (sweep.call_count, compare.call_count)
+
+        cold, full = run(cold=True)
+        warm, shared = run()
+        self.assertEqual(full, (3, 3))
+        self.assertEqual(shared, (1, 1))
+        self.assertEqual(cold.mesh_report['openings'], warm.mesh_report['openings'])
+        self.assertEqual(cold.card_matches, warm.card_matches)
+        for field in ('scene_total', 'stored_total'):
+            self.assertEqual(cold.mesh_report[field], warm.mesh_report[field])
+        allocate = mesh_import.allocated_geometry
+        failures = []
+
+        def late_limit(job, scene, src, plan, *args, **kwargs):
+            if plan.windows and not kwargs.get('measure') and not kwargs.get('comparison') and not failures:
+                failures.append(True)
+                raise mesh_import.allocate.BudgetError('final stitches exceed the stored ceiling')
+            return allocate(job, scene, src, plan, *args, **kwargs)
+
+        with patch.object(mesh_import, 'allocated_geometry', side_effect=late_limit):
+            retried, calls = run()
+        self.assertEqual(calls, (2, 2))
+        self.assertEqual(retried.mesh_report['openings'], cold.mesh_report['openings'])
+        decide = choice.decide
+
+        def reject(*args):
+            row, = decide(*args)
+            return [dict(row, uncut=row['cut'] + row['triangles'])]
+
+        with patch.object(choice, 'decide', side_effect=reject):
+            restored, calls = run()
+        self.assertEqual(calls, (1, 1))
+        job.settings.openings = None
+        baseline, calls = run()
+        self.assertEqual(calls, (1, 1))
+        self.assertEqual(restored.card_matches, baseline.card_matches)
+        for field in ('positions', 'tris', 'rgb', 'owners'):
+            np.testing.assert_array_equal(getattr(restored, field), getattr(baseline, field))
+
     def test_only_retained_windows_reserve_flush_units(self):
         from r3d.cards import decide, emit, fidelity
         from r3d.cards.openings.holes import wall_holes

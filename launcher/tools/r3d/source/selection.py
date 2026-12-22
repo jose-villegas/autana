@@ -609,8 +609,12 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         if windows and plan.rest is None:
             thinning(accepted)
         bounce = path_light_for(src, job, scene) if job.bake else None
+        shared = getattr(reuse, 'pricing', None)
+        # A cut can expose the first eligible group. Only the uncut pass can set a common rate.
+        if windows and not shared:
+            shared = None
         pricing = fidelity.CardPricing(src, settings, scene, query(), job, bounce, bar_views()[0],
-                                       job.renderer.variant.triangles)
+                                       job.renderer.variant.triangles, shared)
         # A rejected pricing trial can overwrite the cards shared with the provisional rest.
         if windows:
             swallowed = [card.swallowed for card in windows.cards]

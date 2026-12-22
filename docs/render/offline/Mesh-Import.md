@@ -414,8 +414,12 @@ Ratios top out at 255/128, so small highlights in a dark window can clip.
 The page tint stays neutral. If the renderer runs out of memory for vertex
 tints, bright windows lose their mean hue.
 
-The comparison first measures the ordinary card and geometry fallback.
-Both sides use its floor share. Each surviving window must save triangles
+The uncut pass sets the card price and floor share. Later passes reuse a
+group's score when its candidate, source faces and the free faces on each
+of its objects match. The full source supplies the probe backgrounds.
+
+Each pass checks the drawn and stored limits. If the reused choice fails,
+that pass repeats the budget sweep. Each surviving window must save triangles
 after paying for two faces and every stitch to the final wall. Restoring a
 neighbour triggers a new comparison of the remaining windows. Local savings
 can differ from scene totals because the shared error and copy groups can
