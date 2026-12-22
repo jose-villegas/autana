@@ -15,10 +15,10 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [input](#input) | 15 | 0 | 0 |
 | [kinematics](#kinematics) | 8 | 4 | 0 |
 | [math](#math) | 25 | 25 | 0 |
-| [overview](#overview) | 65 | 0 | 0 |
+| [overview](#overview) | 66 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
-| [render](#render) | 152 | 36 | 0 |
+| [render](#render) | 156 | 36 | 0 |
 | [ui](#ui) | 65 | 0 | 0 |
 
 ## anim
@@ -151,6 +151,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/overview/render-lab-herd.gif"><img src="figure-thumbnails/overview/render-lab-herd.gif" width="160" alt=""></a> | Eight skinned capybaras walking, running and standing still on a meadow as the camera turns slowly round the herd | [README](../../README.md), [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-sponza.gif"><img src="figure-thumbnails/overview/render-lab-sponza.gif" width="160" alt=""></a> | A camera moving through the textured Crytek Sponza atrium, its stone and fabric lit by baked light that keeps the coloured bounce | [README](../../README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-baked-tree.png"><img src="../images/overview/render-lab-stress-baked-tree.png" width="160" alt=""></a> | Stress baked tree: the inside of a ring | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
+| <a href="../images/overview/render-lab-stress-batch-copies.png"><img src="../images/overview/render-lab-stress-batch-copies.png" width="160" alt=""></a> | Sponza atrium at the start of the flythrough | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-big-tris.png"><img src="../images/overview/render-lab-stress-big-tris.png" width="160" alt=""></a> | Stress big tris: a few triangles over most of the picture | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-butterflies.png"><img src="../images/overview/render-lab-stress-butterflies.png" width="160" alt=""></a> | Butterfly wall | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-card.png"><img src="../images/overview/render-lab-stress-card.png" width="160" alt=""></a> | Card copies with ragged edges and sampled colours | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
@@ -295,6 +296,10 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/render/framegen-bistro.gif"><img src="figure-thumbnails/render/framegen-bistro.gif" width="160" alt=""></a> | Bistro: the generated frames around the one with the most holes | [render/frame/Frame-Generation](../render/frame/Frame-Generation.md) | not declared yet |
 | <a href="../images/render/framegen-sponza-holes.png"><img src="../images/render/framegen-sponza-holes.png" width="160" alt=""></a> | Sponza: true frame, generated frame and its holes | [render/frame/Frame-Generation](../render/frame/Frame-Generation.md) | not declared yet |
 | <a href="../images/render/gfx-layout-costs.png"><img src="../images/render/gfx-layout-costs.png" width="160" alt=""></a> | Frame cost by framebuffer layout | [gfx/Targets-and-Modes](../gfx/Targets-and-Modes.md) | not declared yet |
+| <a href="../images/render/gpu/appearance-indirect.crops.png"><img src="../images/render/gpu/appearance-indirect.crops.png" width="160" alt=""></a> | appearance-indirect.crops | [render/offline/Bake-Quality](../render/offline/Bake-Quality.md) | not declared yet |
+| <a href="../images/render/gpu/appearance-indirect.png"><img src="../images/render/gpu/appearance-indirect.png" width="160" alt=""></a> | appearance-indirect | [render/offline/Bake-Quality](../render/offline/Bake-Quality.md) | not declared yet |
+| <a href="../images/render/gpu/appearance-normal-heat.png"><img src="../images/render/gpu/appearance-normal-heat.png" width="160" alt=""></a> | Normal angle heatmaps | [render/offline/Bake-Quality](../render/offline/Bake-Quality.md) | not declared yet |
+| <a href="../images/render/gpu/appearance-pareto.png"><img src="../images/render/gpu/appearance-pareto.png" width="160" alt=""></a> | Cost weight sweep | [render/offline/Bake-Quality](../render/offline/Bake-Quality.md) | not declared yet |
 | <a href="../images/render/gpu/bake-ao-compare.crops.png"><img src="../images/render/gpu/bake-ao-compare.crops.png" width="160" alt=""></a> | Where occlusion changes the picture | [render/offline/Bake-Quality](../render/offline/Bake-Quality.md) | not declared yet |
 | <a href="../images/render/gpu/bake-ao-compare.png"><img src="../images/render/gpu/bake-ao-compare.png" width="160" alt=""></a> | Reference, bake without occlusion and bake with it, with error heatmaps | [render/offline/Bake-Quality](../render/offline/Bake-Quality.md) | not declared yet |
 | <a href="../images/render/gpu/bake-ao-map.png"><img src="../images/render/gpu/bake-ao-map.png" width="160" alt=""></a> | The occlusion factor beside the reference | [render/offline/Bake-Method](../render/offline/Bake-Method.md) | not declared yet |

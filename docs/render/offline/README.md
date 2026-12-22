@@ -28,6 +28,7 @@ flowchart LR
 | Page | Covers |
 |---|---|
 | [Mesh-Import.md](Mesh-Import.md) | The import file and its options, the geometry steps, objects and instances, the offline tools |
+| [Cards.md](Cards.md) | How masked quads replace railings and foliage and keep thin bars visible at a distance |
 | [Bake-Method.md](Bake-Method.md) | How a bake's light is computed: local occlusion, bounced light, the fidelity scores |
 | [Appearance-Fit.md](Appearance-Fit.md) | Fitting a baked mesh to reference renders: what each `fit` key does, the stages, the loss |
 | [Bake-Quality.md](Bake-Quality.md) | What each bake option buys, measured against the source, with every comparison image |
@@ -47,68 +48,27 @@ own with:
 python launcher/tools/render/bake_steps.py SCENE.scene.toml [--mesh NAME]
 ```
 
-<!-- generated: bake-steps sha256=418c525e915e378838991b7589306bb396a177d6dee4ba9d0b4355aa0ecb4711 -->
+<!-- generated: bake-steps sha256=54ba29618e5615662085f37c330a82bac6fbdd8ea5728cf23dbfaada07855eda -->
 ![Bake steps](../../images/render/gpu/bake-steps.png)
 
-Peak memory: 3.4 GiB of RAM (in simplify) and 1.2 GiB of VRAM (in fit).
+Peak memory: 9.6 GiB of RAM (in meshlets) and 4.6 GiB of VRAM (in fit).
 
 <details><summary>Bake steps</summary>
 
 | Variant | Step | Share of variant | Triangles in | Triangles out | Peak RAM MiB | Peak VRAM MiB |
 |---|---|---|---|---|---|---|
-| lite-GI-bake | source load | 7% | 0 | 262267 | 1608.7 | not available |
-| lite-GI-bake | alpha mask | 0% | 262267 | 245465 | 1566.5 | not available |
-| lite-GI-bake | visibility | 11% | 245465 | 211859 | 2009.4 | not available |
-| lite-GI-bake | thin | 0% | 211859 | 202188 | 1840.6 | not available |
-| lite-GI-bake | light | 66% | 202188 | 681348 | 3375.5 | not available |
-| lite-GI-bake | simplify | 15% | 681348 | 8669 | 3532.3 | not available |
-| lite-GI-bake | meshlets | 0% | 8669 | 8669 | 3433.5 | not available |
-| lite-GI-bake | write | 0% | 8669 | 8669 | 3433.5 | not available |
-| lite-fit-start | source load | 8% | 0 | 262267 | 1600.5 | not available |
-| lite-fit-start | alpha mask | 1% | 262267 | 245465 | 1581.0 | not available |
-| lite-fit-start | visibility | 13% | 245465 | 211859 | 1984.4 | not available |
-| lite-fit-start | thin | 0% | 211859 | 202188 | 1922.2 | not available |
-| lite-fit-start | light | 57% | 202188 | 681348 | 3378.6 | not available |
-| lite-fit-start | simplify | 22% | 681348 | 13494 | 3515.2 | not available |
-| lite-fit-start | meshlets | 0% | 13494 | 13494 | 3417.3 | not available |
-| lite-fit-start | write | 0% | 13494 | 13494 | 3417.3 | not available |
-| lite-GI-fit | fit | 100% | 13494 | 8447 | 2761.5 | 1138.0 |
-| full-GI-bake | source load | 7% | 0 | 262267 | 1624.4 | not available |
-| full-GI-bake | alpha mask | 1% | 262267 | 245465 | 1567.0 | not available |
-| full-GI-bake | visibility | 12% | 245465 | 211859 | 1965.6 | not available |
-| full-GI-bake | thin | 0% | 211859 | 202188 | 1887.5 | not available |
-| full-GI-bake | light | 68% | 202188 | 681348 | 3373.0 | not available |
-| full-GI-bake | simplify | 12% | 681348 | 17367 | 3519.4 | not available |
-| full-GI-bake | meshlets | 0% | 17367 | 17367 | 3368.3 | not available |
-| full-GI-bake | write | 0% | 17367 | 17367 | 3368.3 | not available |
-| full-fit-start | source load | 7% | 0 | 262267 | 1624.2 | not available |
-| full-fit-start | alpha mask | 0% | 262267 | 245465 | 1569.1 | not available |
-| full-fit-start | visibility | 11% | 245465 | 211859 | 1974.0 | not available |
-| full-fit-start | thin | 0% | 211859 | 202188 | 1897.8 | not available |
-| full-fit-start | light | 67% | 202188 | 681348 | 3368.1 | not available |
-| full-fit-start | simplify | 15% | 681348 | 29995 | 3514.4 | not available |
-| full-fit-start | meshlets | 0% | 29995 | 29995 | 3416.8 | not available |
-| full-fit-start | write | 0% | 29995 | 29995 | 3416.8 | not available |
-| full-GI-fit | fit | 100% | 29995 | 17023 | 2791.8 | 1164.0 |
-| flat-GI-bake | source load | 7% | 0 | 262267 | 1613.3 | not available |
-| flat-GI-bake | alpha mask | 0% | 262267 | 245465 | 1570.4 | not available |
-| flat-GI-bake | visibility | 13% | 245465 | 211859 | 1986.1 | not available |
-| flat-GI-bake | thin | 0% | 211859 | 202188 | 1936.3 | not available |
-| flat-GI-bake | light | 56% | 202188 | 681348 | 3371.9 | not available |
-| flat-GI-bake | simplify | 12% | 681348 | 17367 | 3509.2 | not available |
-| flat-GI-bake | face colours | 12% | 17367 | 17367 | 3327.0 | not available |
-| flat-GI-bake | meshlets | 0% | 17367 | 17367 | 3326.8 | not available |
-| flat-GI-bake | write | 0% | 17367 | 17367 | 3326.8 | not available |
-| flat-fit-start | source load | 9% | 0 | 262267 | 1627.3 | not available |
-| flat-fit-start | alpha mask | 0% | 262267 | 245465 | 1569.8 | not available |
-| flat-fit-start | visibility | 11% | 245465 | 211859 | 1983.0 | not available |
-| flat-fit-start | thin | 0% | 211859 | 202188 | 1887.4 | not available |
-| flat-fit-start | light | 53% | 202188 | 681348 | 3373.7 | not available |
-| flat-fit-start | simplify | 10% | 681348 | 29995 | 3514.0 | not available |
-| flat-fit-start | face colours | 17% | 29995 | 29995 | 3426.3 | not available |
-| flat-fit-start | meshlets | 0% | 29995 | 29995 | 3424.4 | not available |
-| flat-fit-start | write | 0% | 29995 | 29995 | 3424.4 | not available |
-| flat-GI-fit | fit | 100% | 29995 | 16960 | 2772.2 | 1200.0 |
+| fit-start | source load | 1% | 0 | 262267 | 1627.7 | not available |
+| fit-start | alpha mask | 0% | 262267 | 245465 | 1588.3 | not available |
+| fit-start | cards | 11% | 262267 | 300 | 3994.3 | not available |
+| fit-start | midsurface | 0% | 227342 | 181580 | 3839.7 | not available |
+| fit-start | stacked copies | 5% | 181580 | 181580 | 3839.8 | not available |
+| fit-start | visibility | 1% | 181580 | 168041 | 3457.7 | not available |
+| fit-start | thin | 0% | 168041 | 169870 | 3457.7 | not available |
+| fit-start | light | 6% | 169870 | 651231 | 4813.0 | not available |
+| fit-start | simplify | 76% | 651231 | 23836 | 5377.5 | not available |
+| fit-start | meshlets | 1% | 27021 | 29466 | 9850.3 | not available |
+| fit-start | write | 0% | 23836 | 23836 | 8830.2 | not available |
+| fit | fit | 100% | 23836 | 24494 | 7796.6 | 4682.0 |
 
 </details>
 <!-- /generated: bake-steps -->

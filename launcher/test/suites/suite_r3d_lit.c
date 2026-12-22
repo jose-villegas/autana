@@ -2708,6 +2708,44 @@ test_backdrop_surrounding_eye_sorts_after_foreground(void) {
 }
 
 static void
+expect_bulk_after_small_part(int bulk_count, int small_count) {
+    parts_t* const bulk = parts_buffer(&shared_parts);
+    parts_begin(bulk);
+    parts_add_rect(bulk, -50, -50, 50, 50, 200, 200);
+    parts_add_rect(bulk, -50, -50, 50, 50, 0, 200);
+    parts_add_rect(bulk, -50, -50, 50, 50, 200, 200);
+    parts_add_rect(bulk, -50, -50, 50, 50, 50, 200);
+    if (bulk_count == 5) {
+        parts_add_rect(bulk, -50, -50, 50, 50, 200, 200);
+    }
+    parts_t* const small = parts_buffer(&other_parts);
+    parts_begin(small);
+    if (small_count == 2) {
+        parts_add_rect(small, -50, -50, 50, 50, 400, 100);
+    }
+    parts_add_rect(small, -50, -50, 50, 50, 150, 100);
+    const r3d_instance_t instances[] = {{.mesh = &bulk->mesh}, {.mesh = &small->mesh}};
+    raster_t raster = census_raster(instances, sizeof instances / sizeof instances[0]);
+    const fixture_camera_t camera = camera_down_plus_z(0, -400, 1.0f);
+    render_view_t view = render_view_fixture(&camera, &raster, 0);
+    view.skip_hidden = true;
+    const raster_stats_t stats = raster_census(&raster, &view);
+    TEST_ASSERT_EQUAL_INT(bulk_count + small_count, stats.clusters);
+    const raster_instance_order_t* order = raster_census_head(&raster)->order;
+    TEST_ASSERT_EQUAL_INT(1, order[0].entry);
+}
+
+static void
+test_two_near_boxes_do_not_pull_far_bulk_before_one_box(void) {
+    expect_bulk_after_small_part(5, 1);
+}
+
+static void
+test_nearest_of_two_boxes_precedes_upper_median_of_four(void) {
+    expect_bulk_after_small_part(4, 2);
+}
+
+static void
 expect_equal_depths_keep_census_order(int count) {
     parts_t* const part = parts_buffer(&shared_parts);
     parts_begin(part);
@@ -3637,6 +3675,8 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_a_near_part_hides_a_far_part_listed_first);
     RUN_TEST(test_overlapping_roots_behind_the_eye_still_sort_near_first);
     RUN_TEST(test_backdrop_surrounding_eye_sorts_after_foreground);
+    RUN_TEST(test_two_near_boxes_do_not_pull_far_bulk_before_one_box);
+    RUN_TEST(test_nearest_of_two_boxes_precedes_upper_median_of_four);
     RUN_TEST(test_equal_depths_keep_census_order_at_the_sort_boundary);
     RUN_TEST(test_census_without_hidden_skip_has_no_instance_order);
     RUN_TEST(test_a_census_list_draws_what_raster_draw_draws_at_any_size);
