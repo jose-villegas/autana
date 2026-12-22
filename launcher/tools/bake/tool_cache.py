@@ -7,8 +7,8 @@ import functools
 import hashlib
 import json
 import os
-import sys
 import subprocess
+import sys
 
 
 ROOTS = ("launcher/tools", "launcher/main", "launcher/packages", "launcher/components",
@@ -24,7 +24,8 @@ def fail(error):
 def fingerprint(root, index):
     from bake.bake import digest
 
-    files = {".gitmodules": hashlib.sha256((root / ".gitmodules").read_bytes()).hexdigest()}
+    modules = root / ".gitmodules"
+    files = {str(modules): hashlib.sha256(modules.read_bytes()).hexdigest()}
     for folder in ROOTS:
         base = root / folder
         if not base.exists():
@@ -43,7 +44,7 @@ def fingerprint(root, index):
                     with open(path, "rb") as source:
                         files[path] = hashlib.file_digest(source, "sha256").hexdigest()
     tracked = [line if line.startswith("160000 ") else line.partition("\t")[2] for line in index]
-    return digest([sys.version, sys.platform, str(root), tracked, files])
+    return digest([sys.version, sys.platform, str(root), tracked, files]), files.keys()
 
 
 def read_record(path):
@@ -70,12 +71,12 @@ def write_record(path, row):
 class ToolCache:
     def __init__(self, root, cache, index):
         self.folder = cache
-        self.key = fingerprint(root, index)
+        self.key, self.files = fingerprint(root, index)
 
     def lookup(self, stage, compute):
         path = self.folder / (stage + ".json")
         row = read_record(path)
-        if row.get("key") == self.key and row.get("stage") == stage:
+        if row.get("key") == self.key and row.get("stage") == stage and isinstance(row.get("value"), str):
             return row["value"]
         value = compute(stage)
         write_record(path, dict(key=self.key, stage=stage, value=value))

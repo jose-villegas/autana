@@ -35,6 +35,8 @@ has no 3D frame. Ids are unique within a pack, whatever their type. A skinned me
 its <mesh id>.skin, its rig's skeleton and each clip in its source.clips
 (docs/render/animation/Skeleton-and-Skin.md). Each pack is written to DIR/<name>.apak;
 --image also writes the partition image, the pack directory and every pack.
+A single .scene.toml can reuse the pack after checking its bytes and inputs
+against DIR/.pack-inputs.json. Images and --skip-unlocked always rebuild.
 Every mesh and sound come from the bake cache by launcher/bakes.lock (bake/bake.py):
 the user cache, or --bake-cache DIR, or AUTANA_BAKE_CACHE when a process sets
 it. What the cache lacks is downloaded, so a cold cache needs the network once;
@@ -64,6 +66,7 @@ products, never committed.
 """
 
 import argparse
+import contextlib
 import functools
 import hashlib
 import json
@@ -290,7 +293,7 @@ def locked_jobs(jobs):
 
 
 def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
-               max_influences=skin_asset.DEFAULT_INFLUENCES, development=True, host_provenance=False):
+               max_influences=skin_asset.DEFAULT_INFLUENCES, development=True, host_provenance=False, record=None):
     """{pack name: its bytes}. Every mesh and sound come from the bake cache by its locked key (bake/bake.py),
     `cache` or the user cache, downloading what it lacks unless `offline`; each --replace NAME=FILE takes
     mesh NAME from FILE instead and is never fetched. The lock is this repository's, for its own scenes
@@ -299,7 +302,8 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
     pack whose bakes only lack their lock rows (bake.BakeUnlocked) is left out and its name appended.
     The uncached skin step adds rig entries with `max_influences` weights per vertex.
     `development=False` omits development-only folder packs. `host_provenance` records the
-    source bundle and texture pack digests of each mesh for host id captures."""
+    source bundle and texture pack digests of each mesh for host id captures.
+    Returns None if `record` verifies the complete output already on disk."""
     packs, jobs = pack_jobs(paths) if development else pack_jobs(paths, development=False)
     replaced = {}
     for item in replace:
@@ -309,6 +313,8 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
             raise ArgumentError(f"--replace {mesh}: no such mesh")
         replaced[mesh] = pathlib.Path(file)
     locked = locked_jobs(jobs)
+    if record and record.matches(packs, jobs, locked, PACK_SUFFIX):
+        return None
     owner = {source.resolve(): name for name, entries in packs.items() for source in entries.values()}
     wanted = {}
     for found in bake.bakes_in(packs, locked):
@@ -638,14 +644,29 @@ def main(argv=None):
             parser.error("-o DIR is required")
         cache = pathlib.Path(args.bake_cache) if args.bake_cache else None
         unlocked = [] if args.skip_unlocked else None
-        packs = pack_bytes(paths, args.replace, cache, args.offline, unlocked, args.max_influences,
-                           development=args.development or not args.image, host_provenance=args.host_provenance)
+        record = None
+        if (bake.tool_cache.enabled and len(args.paths) == 1 and args.paths[0].endswith(SCENE)
+                and not (args.image or args.skip_unlocked or os.environ.get(DEPENDS_FOLDER))):
+            from r3d.pack_record import SceneRecord
+
+            tools = bake.tool_cache.current()
+            if tools:
+                key = [written_formats(), vars(args), os.getcwd(), str(cache or bake.default_cache())]
+                record = SceneRecord(pathlib.Path(args.out), pathlib.Path(paths[0]).resolve(), tools, key)
+        with record.recording() if record else contextlib.nullcontext():
+            packs = pack_bytes(paths, args.replace, cache, args.offline, unlocked, args.max_influences,
+                               development=args.development or not args.image, host_provenance=args.host_provenance,
+                               record=record)
+        if packs is None:
+            return 0
         if os.environ.get(DEPENDS_FOLDER):
             list_reads(paths, os.environ[DEPENDS_FOLDER])
         if args.skip_unlocked:
             pathlib.Path(args.skip_unlocked).write_text("".join(f"{name}\n" for name in unlocked), newline="\n")
         for name in write_packs(pathlib.Path(args.out), packs, pathlib.Path(args.image) if args.image else None):
             print(f"wrote {name}{PACK_SUFFIX} ({len(packs[name])} bytes): " + ", ".join(sorted(parse_pack(packs[name]))))
+        if record:
+            record.finish(packs, PACK_SUFFIX)
     except ArgumentError as error:
         parser.error(str(error))
     except REFUSED as error:

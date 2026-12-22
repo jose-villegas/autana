@@ -3,6 +3,7 @@ scene file says, what it refuses to read, and the pack build_pack makes of a
 scene. The firmware's reader of the same bytes is suite_scene.c."""
 
 import importlib.util
+import os
 import pathlib
 import math
 import re
@@ -65,6 +66,113 @@ class SceneFiles(unittest.TestCase):
 
     def entry(self, objects, head=""):
         return scene_asset.bake(self.scene(objects, head))
+
+
+class SceneReuseTests(SceneFiles):
+    def setUp(self):
+        super().setUp()
+        self.path = self.scene(renderer("a.import.toml") + lens("clips/fly.anim.toml"))
+        self.out = self.root / "out"
+        self.tools = mock.Mock(key="tools", files=set(), folder=self.root / "tools")
+        for patch in (mock.patch.object(build_pack.bake.tool_cache, "enabled", True),
+                      mock.patch.object(build_pack.bake.tool_cache, "current", return_value=self.tools)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def build(self, *args, reuse=False):
+        with mock.patch.object(build_pack, "write_packs", wraps=build_pack.write_packs) as write:
+            status = build_pack.main([str(self.path), "-o", str(self.out), *args])
+            self.assertEqual(status, 0)
+            self.assertEqual(write.call_count, int(not reuse))
+
+    def test_reads_and_outputs_are_checked_by_content(self):
+        self.build()
+        self.build(reuse=True)
+        for path in (self.path, self.root / "a.import.toml", self.root / "clips/fly.anim.toml"):
+            with self.subTest(path=path):
+                path.write_bytes(path.read_bytes() + b"\n")
+                self.build()
+                self.build(reuse=True)
+        bundle = self.root / "a.bundle"
+        old = bundle.stat()
+        write_mesh(bundle, (9, 3, -7))
+        os.utime(bundle, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.build()
+        pack = self.out / "hall.apak"
+        data = pack.read_bytes()
+        pack.write_bytes(bytes(len(data)))
+        self.build()
+        self.assertEqual(pack.read_bytes(), data)
+        pack.unlink()
+        self.build()
+        self.tools.key = "edited"
+        self.build()
+        self.build("--host-provenance")
+        self.build("--host-provenance", reuse=True)
+
+    def test_missing_corrupt_or_unexpected_output_rebuilds(self):
+        self.build()
+        record, = self.out.glob("*.json")
+        record.unlink()
+        self.build()
+        record.write_bytes(b"{")
+        self.build()
+        extra = self.out / "extra.apak"
+        extra.touch()
+        self.build()
+        self.assertFalse(extra.exists())
+        self.build(reuse=True)
+
+    def test_new_checkout_lock_and_changed_locked_inputs(self):
+        bake = build_pack.bake
+        read = bake.read_lock
+        lock = self.root / "launcher/bakes.lock"
+        lock.parent.mkdir()
+        flags = ("--offline", "--bake-cache", str(self.root))
+        with mock.patch.object(bake, "tool_digest", return_value="tool"), \
+                mock.patch.object(bake, "read_lock", side_effect=lambda: read(lock)):
+            self.build(*flags)
+            lock.touch()
+            mesh, = bake.bakes([self.path])
+            data = self.root / "a.bundle"
+            row = dict(output=mesh.output, key=mesh.key, sha256=bake.file_sha256(data))
+            bake.write_lock([row], lock)
+            cached = bake.cached(row, mesh.suffix, self.root)
+            cached.write_bytes(data.read_bytes())
+            self.build(*flags)
+            self.build(*flags, reuse=True)
+            for path in (cached, lock, self.root / "m.obj"):
+                with self.subTest(path=path):
+                    original = path.read_bytes()
+                    path.write_bytes(b"")
+                    self.assertEqual(build_pack.main([str(self.path), "-o", str(self.out), *flags]), 2)
+                    path.write_bytes(original)
+                    self.build(*flags)
+            (self.root / "hall.probes.toml").write_text("bad = true\n")
+            self.assertEqual(build_pack.main([str(self.path), "-o", str(self.out), *flags]), build_pack.REFUSED_STATUS)
+
+    def test_new_folder_pack_and_render_settings(self):
+        self.build()
+        settings = self.root / "app.render.toml"
+        settings.write_text("cull = false\n")
+        (self.root / "app.pack.toml").write_text('render = "app.render.toml"\n')
+        build_pack.folder_packs.cache_clear()
+        self.build()
+        self.assertTrue((self.out / "app.apak").is_file())
+        settings.write_text("cull = true\n")
+        self.build()
+        self.build(reuse=True)
+
+    def test_cancelled_rebuild_cannot_reuse_old_record(self):
+        self.build()
+        original = self.path.read_bytes()
+        self.path.write_bytes(original + b"\n")
+        with mock.patch.object(build_pack, "write_packs", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.build()
+        self.path.write_bytes(original)
+        self.build()
+        self.build(reuse=True)
 
 
 class SceneDirectorTests(SceneFiles):
