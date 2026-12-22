@@ -918,7 +918,7 @@ class RectangleTests(unittest.TestCase):
     @needs_llvm
     def test_window_owns_only_flush_grille_and_restores_it_on_retry(self):
         from r3d import mesh_import
-        from r3d.cards.openings import capture, choice
+        from r3d.cards.openings import capture
         from r3d.cards.units import ThinUnit
         from r3d.import_settings import load_geometry
 
@@ -947,13 +947,7 @@ class RectangleTests(unittest.TestCase):
             self.assertEqual(sum(result.owners == SCREEN), 2)
             self.assertEqual(result.mesh_report["openings"][0]["net"],
                              len(source.tri_v) - result.mesh_report["scene_total"])
-            decide = choice.decide
-
-            def marginal(*args):
-                row, = decide(*args)
-                return [dict(row, uncut=row["cut"] + row["triangles"])]
-
-            with patch.object(choice, "decide", side_effect=marginal):
+            with self.marginal_window():
                 restored = mesh_import.bake_geometry(job, scene, carve=True)
             job.settings.openings = None
             normal = mesh_import.bake_geometry(job, scene, carve=True)
@@ -962,11 +956,24 @@ class RectangleTests(unittest.TestCase):
             for name in ("positions", "tris", "owners"):
                 np.testing.assert_array_equal(getattr(restored, name), getattr(normal, name))
 
+    @staticmethod
+    @contextmanager
+    def marginal_window():
+        from r3d.cards.openings import choice
+
+        decide = choice.decide
+
+        def marginal(*args):
+            row, = decide(*args)
+            return [dict(row, uncut=row['cut'] + row['triangles'])]
+
+        with patch.object(choice, 'decide', side_effect=marginal):
+            yield
+
     @needs_llvm
     def test_card_pricing_across_window_passes(self):
         from r3d import mesh_import
         from r3d.cards import emit, fidelity
-        from r3d.cards.openings import choice
         from r3d.import_settings import load_geometry
         from r3d.source import selection
 
@@ -1032,13 +1039,7 @@ class RectangleTests(unittest.TestCase):
             retried, calls = run()
         self.assertEqual(calls, (2, 2))
         self.assertEqual(retried.mesh_report['openings'], cold.mesh_report['openings'])
-        decide = choice.decide
-
-        def reject(*args):
-            row, = decide(*args)
-            return [dict(row, uncut=row['cut'] + row['triangles'])]
-
-        with patch.object(choice, 'decide', side_effect=reject):
+        with self.marginal_window():
             restored, calls = run()
         self.assertEqual(calls, (1, 1))
         job.settings.openings = None
