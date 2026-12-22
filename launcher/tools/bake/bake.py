@@ -617,6 +617,13 @@ def tool_digests():
     return {stage: tool_digest(stage) for stage in STAGES}
 
 
+class ToolDigests:
+    """Look up only the stages a bake key needs. A standalone mesh needs none."""
+
+    def __getitem__(self, stage):
+        return tool_digest(stage)
+
+
 @functools.cache
 def tool_digest(stage):
     """The code of a stage by content alone: its files' tokens and the C they compile as a sorted list of
@@ -876,7 +883,7 @@ def bakes_in(packs, jobs, starts=None):
 
     if starts is None:
         starts = locked_starts(read_lock())
-    tools = tool_digests()
+    tools = ToolDigests()
     found, exports, fit_starts, references, probes = [], {}, {}, {}, {}
     for name, entries in sorted(packs.items()):
         for entry, source in sorted(entries.items()):
