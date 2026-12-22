@@ -658,4 +658,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    bake.tool_cache.enabled = True
     sys.exit(main())

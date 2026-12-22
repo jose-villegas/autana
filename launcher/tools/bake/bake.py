@@ -92,7 +92,7 @@ from http_get import get, transient
 from build import packages  # noqa: E402
 from build.c_enum import read_enum  # noqa: E402
 from build.c_header import read_define  # noqa: E402
-from bake import code_units  # noqa: E402
+from bake import code_units, tool_cache  # noqa: E402
 from c_lexer import c_code  # noqa: E402
 from r3d.mesh_bundle import SUFFIX as BUNDLE_SUFFIX
 from r3d.worker_pool import worker_pool  # noqa: E402
@@ -308,6 +308,12 @@ def module_facts(path):
 def module_file(name, package, level, roots):
     """The file `import name` loads from `package` at relative `level`, searched in `roots` for an
     absolute import, or None when no root holds it."""
+    if tool_cache.enabled:
+        return cached_module(name, package if level else "", level, tuple(roots))
+    return find_module(name, package, level, roots)
+
+
+def find_module(name, package, level, roots):
     parts = name.split(".") if name else []
     if level:
         bases = [TOOLS.joinpath(*package.split(".")[:len(package.split(".")) - level + 1])]
@@ -320,13 +326,22 @@ def module_file(name, package, level, roots):
     return None
 
 
+cached_module = functools.cache(find_module)
+
+
+@functools.cache
 def imports_bake(tree):
     return any(isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").split(".")[0] == "bake"
                for node in ast.walk(tree))
 
 
+@functools.cache
 def imported_names(tree):
     """(name, level) of every import in a module, the module itself and each name taken from it."""
+    return tuple(_imported_names(tree))
+
+
+def _imported_names(tree):
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             yield from ((alias.name, 0) for alias in node.names)
@@ -398,7 +413,11 @@ def string_statement_spans(tree):
 def line_tokens(path):
     """(line, kind, text) of a file's tokens that carry code: no comments, docstrings, blank lines or import
     plumbing."""
-    tree = module_facts(path)[0]
+    return _line_tokens(path, module_facts(path)[0])
+
+
+@functools.cache
+def _line_tokens(path, tree):
     skipped = plumbing_lines(tree)
     strings = string_statement_spans(tree)
     kept = []
@@ -454,7 +473,7 @@ def stage_units(stage):
         package = ".".join(path.relative_to(TOOLS).parts[:-1]) if path.is_relative_to(TOOLS) else ""
         return module_file(name, package, level, roots)
 
-    walk = code_units.Walk(paths, find)
+    walk = code_units.Walk(paths, find, lambda path: module_facts(path)[0])
     entries = [(entry_file(entry), entry.partition(":")[2]) for entry in STAGES[stage]]
     return walk.units(entries), walk.unresolved
 
@@ -626,6 +645,11 @@ class ToolDigests:
 
 @functools.cache
 def tool_digest(stage):
+    cache = tool_cache.current() if tool_cache.enabled else None
+    return cache.lookup(stage, compute_tool_digest) if cache else compute_tool_digest(stage)
+
+
+def compute_tool_digest(stage):
     """The code of a stage by content alone: its files' tokens and the C they compile as a sorted list of
     digests, no paths, so a move or rename keys the same; plus the submodules it builds and the
     requirements it counts."""
@@ -1629,4 +1653,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    tool_cache.enabled = True
     sys.exit(main())
