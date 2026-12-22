@@ -551,6 +551,16 @@ class ClosureTests(unittest.TestCase):
 
 
 class StageTests(unittest.TestCase):
+    def test_only_requested_stages_are_hashed(self):
+        entries = {"mesh": pathlib.Path("cut.mesh")}
+        with mock.patch.object(bake, "tool_digest", side_effect=TOOL_KEYS.__getitem__) as hashed:
+            self.assertEqual(bake.bakes_in({"cut": entries}, {}, starts={}), [])
+            hashed.assert_not_called()
+            entries["tap"] = TOOLS.parent / "main/engine/sounds/tap.sound.toml"
+            sound, = bake.bakes_in({"cut": entries}, {}, starts={})
+            self.assertEqual(sound.kind, "sound")
+            hashed.assert_called_once_with("sound")
+
     def names(self, stage):
         return {tool_path(path) for path in bake.stage_files(stage)}
 
