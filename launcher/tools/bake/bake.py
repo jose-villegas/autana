@@ -59,6 +59,7 @@ clone. Standard library only; Python 3.12 or later.
 import argparse
 import ast
 import concurrent.futures
+import contextvars
 import dataclasses
 import fnmatch
 import functools
@@ -279,11 +280,15 @@ def tracked_modules():
     return names
 
 
-@functools.cache
 def module_facts(path):
     """A module's tree, the module-level constants that can be read without running it, and the
     directories it puts on sys.path."""
-    tree = ast.parse(path.read_bytes(), str(path))
+    return _module_facts(path, path.read_bytes())
+
+
+@functools.cache
+def _module_facts(path, source):
+    tree = ast.parse(source, str(path))
     constants = {**CONSTANT_NAMES, "__file__": str(path)}
     added = []
     for node in tree.body:
@@ -305,14 +310,50 @@ def module_facts(path):
     return tree, constants, tuple(added)
 
 
+module_facts.cache_clear = _module_facts.cache_clear
+
+
 def module_file(name, package, level, roots):
     """The file `import name` loads from `package` at relative `level`, searched in `roots` for an
     absolute import, or None when no root holds it."""
-    if tool_cache.enabled:
-        return cached_module(name, package if level else "", level, tuple(roots))
-    return find_module(name, package, level, roots)
+    return find_module(name, package if level else "", level, tuple(roots))
 
 
+_request = contextvars.ContextVar("bake_request", default=None)
+
+
+def batch(function):
+    """Keep path and stage lookups local to a single outer library call."""
+    @functools.wraps(function)
+    def run(*args, **kwargs):
+        if _request.get() is not None or tool_cache.enabled:
+            return function(*args, **kwargs)
+        token = _request.set({})
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _request.reset(token)
+    return run
+
+
+def command_cache(function):
+    cached = functools.cache(function)
+
+    @batch
+    @functools.wraps(function)
+    def lookup(*args, **kwargs):
+        if tool_cache.enabled:
+            return cached(*args, **kwargs)
+        request = _request.get()
+        if function not in request:
+            request[function] = functools.cache(function)
+        return request[function](*args, **kwargs)
+
+    lookup.cache_clear = cached.cache_clear
+    return lookup
+
+
+@command_cache
 def find_module(name, package, level, roots):
     parts = name.split(".") if name else []
     if level:
@@ -324,9 +365,6 @@ def find_module(name, package, level, roots):
             if path is not None and path.is_file():
                 return path.resolve()
     return None
-
-
-cached_module = functools.cache(find_module)
 
 
 @functools.cache
@@ -350,6 +388,7 @@ def _imported_names(tree):
             yield from (((node.module + "." if node.module else "") + alias.name, node.level) for alias in node.names)
 
 
+@batch
 def closure(entries, stop=(), consumers=False, roots=()):
     """The entries' import closure, including packages, under TOOLS, `roots` (the folders of entries run as
     scripts) or sys.path roots the code adds. A file in `stop`, any file under bake/, and, unless `consumers`,
@@ -413,15 +452,16 @@ def string_statement_spans(tree):
 def line_tokens(path):
     """(line, kind, text) of a file's tokens that carry code: no comments, docstrings, blank lines or import
     plumbing."""
-    return _line_tokens(path, module_facts(path)[0])
+    source = path.read_bytes()
+    return _line_tokens(source, _module_facts(path, source)[0])
 
 
 @functools.cache
-def _line_tokens(path, tree):
+def _line_tokens(data, tree):
     skipped = plumbing_lines(tree)
     strings = string_statement_spans(tree)
     kept = []
-    with path.open("rb") as source:
+    with io.BytesIO(data) as source:
         for token in tokenize.tokenize(source.readline):
             kind = tokenize.tok_name[token.type]
             if kind in SKIPPED_TOKENS or token.start[0] in skipped:
@@ -454,7 +494,7 @@ def c_content(path):
     return hashlib.sha256(content.encode("utf-8", errors="surrogateescape")).hexdigest()
 
 
-@functools.cache
+@command_cache
 def stage_files(stage):
     """The files whose code makes `stage`'s output: its entries' closure, stopping at another stage's
     entry script, whose key or output the stage already names."""
@@ -462,19 +502,24 @@ def stage_files(stage):
     return closure(sorted({str(path.relative_to(TOOLS)) for path in own}), ENTRIES - own)
 
 
-@functools.cache
+@command_cache
 def stage_units(stage):
     """The units (code_units.Unit) of `stage`'s files its entry functions reach, and the names the walk could
     not place (each counts its whole module)."""
-    paths = stage_files(stage)
+    return _stage_units(STAGES[stage], tuple((path, module_facts(path)[0]) for path in stage_files(stage)))
+
+
+@functools.lru_cache(maxsize=len(STAGES))
+def _stage_units(stage_entries, modules):
+    paths = dict(modules)
     roots = [TOOLS, *dict.fromkeys(directory for path in paths for directory in module_facts(path)[2])]
 
     def find(path, name, level):
         package = ".".join(path.relative_to(TOOLS).parts[:-1]) if path.is_relative_to(TOOLS) else ""
         return module_file(name, package, level, roots)
 
-    walk = code_units.Walk(paths, find, lambda path: module_facts(path)[0])
-    entries = [(entry_file(entry), entry.partition(":")[2]) for entry in STAGES[stage]]
+    walk = code_units.Walk(paths, find, paths.__getitem__)
+    entries = [(entry_file(entry), entry.partition(":")[2]) for entry in stage_entries]
     return walk.units(entries), walk.unresolved
 
 
@@ -593,7 +638,7 @@ def package_name(text):
     return re.split(r"[=<>!~\[@; ]", text, maxsplit=1)[0].lower().replace("-", "_").replace(".", "_")
 
 
-@functools.cache
+@command_cache
 def requirement_pins(stage):
     """(file, line) of every requirement a stage's key counts (see pinned_requirements)."""
     return pinned_requirements(stage_files(stage))
@@ -631,6 +676,7 @@ def units_digests(units):
     return [digest(tokens) for tokens in files.values() if tokens]
 
 
+@batch
 def tool_digests():
     """tool_digest of every stage, by stage name."""
     return {stage: tool_digest(stage) for stage in STAGES}
@@ -643,7 +689,7 @@ class ToolDigests:
         return tool_digest(stage)
 
 
-@functools.cache
+@command_cache
 def tool_digest(stage):
     cache = tool_cache.current() if tool_cache.enabled else None
     return cache.lookup(stage, compute_tool_digest) if cache else compute_tool_digest(stage)
@@ -898,6 +944,7 @@ def drawn_kind(job):
     return "colours" if job.renderer.fit else "mesh"
 
 
+@batch
 def bakes_in(packs, jobs, starts=None):
     """The bakes of build_pack.pack_jobs()'s packs. A fit's start is a mesh bake of its own and its reference set
     a reference bake, which no pack holds; the fit's key reads their bytes from `starts` ({key: sha256}, the
