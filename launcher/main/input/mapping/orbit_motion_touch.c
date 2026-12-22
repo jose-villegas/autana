@@ -24,6 +24,9 @@ steer(orbit_motion_touch_t* touch, const input_t* input, viewport_t viewport, or
                      || mathi_abs(input->point.y - input->press.y) > ORBIT_MOTION_TOUCH_TAP_SLOP_PX;
     if (touch->strayed && touch->zooming) {
         out->zoom_turn = -(float)(end.y - start.y) * ORBIT_MOTION_TOUCH_ZOOM_PER_SHORT_SIDE / (float)shorter;
+    } else if (touch->strayed && touch->pan_per_short_side > 0.0F) {
+        const float scale = touch->pan_per_short_side / (float)shorter;
+        out->pan = (vec2f_t){(float)(start.x - end.x) * scale, (float)(end.y - start.y) * scale};
     } else if (touch->strayed) {
         out->yaw_turn = -(float)(end.x - start.x) * per_px;
         out->pitch_turn = (float)(end.y - start.y) * per_px;
