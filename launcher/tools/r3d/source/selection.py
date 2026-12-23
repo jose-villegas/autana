@@ -19,7 +19,7 @@ from r3d.cards.units import UNIT_SLENDERNESS
 from r3d.curves.thin_parts import thin_parts_at
 from r3d.fit.held_parts import EXACT, FREE, PINNED
 from r3d.geometry import closed_shells, edge_uses, face_normals, grouped_indices, weld_keeping
-from r3d.import_settings import SettingsError, far_skin_region, thinned_triangles
+from r3d.import_settings import CAMERA_HALF_FOV_SHORT_TAN, SettingsError, far_skin_region, thinned_triangles
 from r3d.light import mean_area, visible_from_region
 from r3d.lit_mesh import POSITION_SCALE
 from r3d.mesh_source import path_light_for, with_triangles
@@ -32,6 +32,7 @@ from r3d.ray_query import RayQuery
 from r3d.reference_set import probe_face, probe_views
 from r3d.repair import seal_tolerance
 from r3d.source import midsurface
+from r3d.source.pictures import find_pictures, nearest_seen
 from r3d.thin import pieces, thin, thin_keep
 from r3d.worker_pool import NULL_RECORDER
 
@@ -360,8 +361,38 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         step["triangles_out"] = len(shown[0])
     return SimpleNamespace(src=src, light_src=light_src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
-                           points=points, shown=shown, visible_rows=visible_rows, bars=bars,
+                           points=points, shown=shown, visible_rows=visible_rows, bars=bars, pictures=plan.pictures,
                            aggregates=aggregates)
+
+
+def source_pictures(job, scene, src, units, bar_views, query):
+    """(the source's Pictures, a report row per face looked at): the faces of `src` that leave the mesh as textured
+    outlines (source/pictures.py). A card or bar unit keeps its triangles."""
+    from r3d.cards.switch_inputs import bake_inputs as switch_inputs
+
+    views, _ = bar_views()
+    score = getattr(getattr(job.renderer, "fit", None), "score", None)
+    size = switch_inputs()[0] if score is None else score.size
+    camera = getattr(scene, "camera", None)
+    lens = CAMERA_HALF_FOV_SHORT_TAN if camera is None else camera.components["camera"].half_fov_short_tan
+    found, report = find_pictures(src, nearest_seen(query(), views.training, views.face_lens), focal_px(*size, lens))
+    in_unit = np.zeros(len(src.tri_v), dtype=bool)
+    for unit in units:
+        in_unit[unit.triangles] = True
+    kept = []
+    for picture, row in zip(found, (row for row in report if row["status"] == "picture"), strict=True):
+        if in_unit[picture.rows].any():
+            row.update(status="kept", reason="in a unit")
+        else:
+            kept.append(picture)
+    for row in report:
+        if row["status"] == "picture":
+            log(f"picture: {row['object']} / {row['material']}: {row['triangles']} -> {row['outline']} triangles, "
+                f"{row['texels']} texels, contrast {row['contrast']}")
+    log(f"pictures: {len(kept)} of {len(report)} faces; kept in the mesh: "
+        + ", ".join(f"{reason} {count}" for reason, count in
+                    sorted(Counter(row["reason"] for row in report if row["status"] == "kept").items())))
+    return kept, report
 
 
 def window_grilles_left(src, settings, units, dropped, bar_views, query):
@@ -400,10 +431,22 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         return probe_views(settings, scene, source=src, query=query()), probe_face(settings)
 
     units = window_grilles_left(src, settings, units, dropped, bar_views, query)
+    pictures, picture_report = [], None
+    if getattr(settings, "pictures", False):
+        with recorder.step("pictures", len(src.tri_v)) as step:
+            pictures, picture_report = source_pictures(job, scene, src, units, bar_views, query)
+            step["triangles_out"] = sum(len(picture.faces) for picture in pictures)
+
+    def fresh_ownership():
+        ownership = StandInOwnership(len(src.tri_v))
+        for picture in pictures:
+            ownership.claim(picture.rows, f"picture of {src.object_names[picture.owner]}")
+        return ownership
 
     plan = SimpleNamespace(source=src, copy_objects=copy_objects, kept=kept, keep=keep,
                            rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
-                           dropped=dropped, units=units, ownership=StandInOwnership(len(src.tri_v)),
+                           dropped=dropped, units=units, ownership=fresh_ownership(), pictures=pictures,
+                           picture_report=picture_report,
                            returned=np.zeros(len(src.tri_v), bool), meshes=[], bar_views=bar_views,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
     if settings.cards is None:
@@ -436,7 +479,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     def restore(target):
         # A returned card can invalidate both provisional curve claims and the visibility of the rest.
         target.rest = None
-        target.ownership = StandInOwnership(len(src.tri_v))
+        target.ownership = fresh_ownership()
         if np.any(target.returned & dropped):
             target.dropped = dropped & ~target.returned
             target.keep = keep | (target.returned & dropped)
