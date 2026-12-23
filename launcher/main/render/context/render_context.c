@@ -1069,6 +1069,7 @@ void
 render_context_checkpoint_capture(checkpoint_t* saved, render_context_t* context) {
     checkpoint_capture(saved, context, CARRIED_BYTES);
     checkpoint_capture(saved, context->scratch, context->scratch_bytes);
+    render_settle_checkpoint_capture(saved, &context->settle);
     const render_debug_view_t* row = render_context_debug_view(context->debug_view);
     if (row != NULL) {
         checkpoint_capture_at(saved, &context->debug_view_state, row->state_bytes);
@@ -1096,6 +1097,13 @@ render_context_checkpoint_prepare(checkpoint_t* saved, render_context_t* context
     if (take != context->take) {
         return false;
     }
+    /* Before the scratch block moves: its new address may be the one the captured tiles had. */
+    render_settle_t settle;
+    CHECKPOINT_FIELD_GET(block, render_context_t, settle, settle);
+    if (!render_settle_checkpoint_prepare(saved, &settle, &context->settle)) {
+        return false;
+    }
+    CHECKPOINT_FIELD_SET(block, render_context_t, settle, settle);
     if (scratch_bytes != 0 && (context->scratch == NULL || context->scratch_bytes < scratch_bytes)) {
         if (context->take != NULL) {
             return false;
