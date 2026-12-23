@@ -93,7 +93,7 @@ class CurveTests(unittest.TestCase):
         rest = owner.Piece("rest", collapse.points, collapse.triangles, 1, partial(collapse.run, held=None))
         sources = [p[t] - p[0], collapse.points[collapse.triangles]]
         builds = [0, 0]
-        search = detail.triangle_search
+        search = detail.SurfaceDistance
 
         def record(corners):
             for index, source in enumerate(sources):
@@ -102,7 +102,7 @@ class CurveTests(unittest.TestCase):
             return search(corners)
 
         pieces = (prototype, rest)
-        with patch.object(detail, "triangle_search", side_effect=record):
+        with patch.object(detail, "SurfaceDistance", side_effect=record):
             owner._measure(pieces, [owner.cap(piece, owner.MAX_FLOOR_SHARE) for piece in pieces])
             budget = owner.allocate(pieces, 180, 110, costs={})
         for piece in pieces:

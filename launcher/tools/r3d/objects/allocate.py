@@ -19,6 +19,7 @@ from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.mapped_file import read_mapped, write_mapped
 from r3d.meshopt import load_library
+from r3d.objects import surface_distance
 from r3d.objects.detail import SourceSurface, level
 from r3d.objects.view_raster import coverage_width, mask_iou, outline_fill, outline_spill, outline_thickness, polygon_depth
 from r3d.worker_pool import worker_pool
@@ -452,6 +453,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
         @cache
         def pool():
             load_library()
+            surface_distance.load_library()
             method = "forkserver" if "forkserver" in get_all_start_methods() else "spawn"
             if method == "forkserver":
                 set_forkserver_preload([__name__, "r3d.simplify"])

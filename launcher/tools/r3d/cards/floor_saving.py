@@ -6,6 +6,7 @@ import numpy as np
 
 from r3d.geometry import compact, grouped_indices
 from r3d.meshopt import load_library
+from r3d.objects import surface_distance
 from r3d.objects.allocate import FLOOR_SHARE, MAX_FLOOR_SHARE, Piece, drawn_floor
 from r3d.worker_pool import worker_pool
 
@@ -49,8 +50,9 @@ def group_savings(src, rows, costs=None, *, shares=(MAX_FLOOR_SHARE, FLOOR_SHARE
     prices = {}
     workers = nullcontext()
     if len(dirty) > SERIAL_OBJECTS:
-        # Build the shared simplifier once before its workers load it.
+        # Build the shared libraries once before the workers load them.
         load_library()
+        surface_distance.load_library()
         workers = worker_pool()
     with workers as pool:
         while dirty:
