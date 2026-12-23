@@ -147,6 +147,29 @@ draw_corner(int which, float grey, const vec2f_t uv[3]) {
     draw_corner_far(which, grey, uv, 0);
 }
 
+#if R3D_PATHS
+static void
+test_a_hidden_texture_skips_the_row_walk(void) {
+    fixture();
+    clear();
+    r3d_span_target_t target = target_at(0);
+    target.skip_hidden = true;
+    const r3d_span_vertex_t a = vertex(0, 0, 0.5F, 128), b = vertex(SIDE, 0, 0.5F, 128), c = vertex(0, SIDE, 0.5F, 128);
+    const vec2f_t uv[3] = {0};
+    uint16_t* depth = buffers + PIXELS;
+    for (int i = 0; i < PIXELS; i++) {
+        depth[i] = R3D_DEPTH_NEAREST;
+    }
+    const uint64_t before = r3d_path_hits("texture.affine");
+    r3d_span_textured_triangle(&target, &a, &b, &c, uv, texture);
+    TEST_ASSERT_EQUAL_UINT(0, r3d_path_hits("texture.affine") - before);
+    depth[0] = R3D_DEPTH_EMPTY;
+    r3d_span_textured_triangle(&target, &a, &b, &c, uv, texture);
+    TEST_ASSERT_EQUAL_UINT(1, r3d_path_hits("texture.affine") - before);
+    TEST_ASSERT_GREATER_THAN_UINT16(R3D_DEPTH_EMPTY, depth[0]);
+}
+#endif
+
 static void
 random_triangle(rng_t* random, r3d_span_vertex_t v[3], vec2f_t uv[3]) {
     for (int k = 0; k < 3; k++) {
@@ -3060,6 +3083,9 @@ test_a_mesh_without_an_index4_palette_takes_no_scratch(void) {
 
 void
 run_r3d_texture_suite(void) {
+#if R3D_PATHS
+    RUN_TEST(test_a_hidden_texture_skips_the_row_walk);
+#endif
     RUN_TEST(test_textured_covers_what_plain_covers);
     RUN_TEST(test_shared_edge_neither_cracks_nor_overlaps);
     RUN_TEST(test_affine_samples_the_texel_under_each_centre);
