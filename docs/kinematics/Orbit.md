@@ -50,11 +50,23 @@ each angle stepped by `follow_coast` ([Follow](Follow.md#coast)). A speed below
 Zoom stores $`\ell=\ln d`$. A zoom turn $`z`$ adds to $`\ell`$, so
 $`d_{\mathrm{new}}/d_{\mathrm{old}}=e^z`$ at any starting distance.
 
+### Pan
+
+`orbit_motion_input_t.pan` moves the target and eye together along the camera's
+right and up axes, in multiples of the orbit distance. A turn or zoom then
+uses the new target.
+
+For an upright drag $`(x,y)`$ in pixels (right and down), a lens half-angle
+$`\theta`$ and a short side of $`s`$ pixels, pass
+$`(-x,y)\,2\tan(\theta)/s`$. A point at target depth follows the finger at
+any zoom. Pan speed uses the same smoothing, coast and rest rule as a turn.
+
 ### Reset
 
-A reset springs each angle and the log distance home with `follow_spring`
+A reset springs the target, angles and log distance home with `follow_spring`
 ([Follow](Follow.md#spring)), time constant `ORBIT_MOTION_RESET_TIME_S`. For yaw,
-the offset is the shortest signed angle from home. It snaps home once every
+the offset is the shortest signed angle from home. Target offsets are measured
+in home distances. The orbit snaps home once every
 offset and its speed is below `ORBIT_MOTION_RESET_SETTLED`.
 
 ### Fitting a sphere

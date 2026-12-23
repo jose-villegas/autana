@@ -22,9 +22,13 @@ typedef struct {
     /* How far a zoom reaches, as multiples of the starting distance: zoom_in
      * below 1 brings it closer, zoom_out above 1 farther. */
     float zoom_in, zoom_out;
-    /* Never closer than this many near planes outside the subject, so the
-     * near plane cannot cut into it. */
+    /* Eye clearance in near-plane distances. Cover the farthest near-plane
+     * corner. A fitted orbit protects only the subject, even when the pan
+     * box extends to other walls. */
     float near_clearance;
+    /* Borrowed while steering. Contains the home target. A room takes
+     * precedence. NULL uses the subject sphere or a path's starting distance. */
+    const box3f_t* pan_bounds;
 } lab_orbit_reach_t;
 
 /* Where a fitted orbit starts, relative to the subject, and how far it may go
@@ -42,6 +46,9 @@ typedef struct {
      * while it steers. */
     const box3f_t* room;
     float room_margin;
+    const box3f_t* pan_bounds;
+    float pan_radius;
+    float eye_radius; /* fitted subject plus near clearance */
 } lab_orbit_t;
 
 /* Fits the orbit to `subject` as `camera`'s lens sees it and places the
