@@ -551,6 +551,31 @@ class ClosureTests(unittest.TestCase):
 
 
 class StageTests(unittest.TestCase):
+    def test_digest_follows_same_process_edits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory).resolve()
+            entry, helper, native = (root / name for name in ("entry.py", "helper.py", "native.c"))
+            entry.write_text('import pathlib\nfrom helper import value\n'
+                             'SOURCE = pathlib.Path(__file__).parent / "native.c"\n'
+                             'def main():\n    return value() + 1\n')
+            helper.write_text("def value():\n    return 1\n")
+            native.write_text("int value = 1;\n")
+            with mock.patch.object(bake, "TOOLS", root), \
+                    mock.patch.object(bake, "tracked_requirements", return_value=[]), \
+                    mock.patch.dict(bake.STAGES, {"scratch": ("entry.py:main",)}):
+                original = bake.tool_digest("scratch")
+                for path in (entry, helper, native):
+                    with self.subTest(path=path):
+                        before = path.read_bytes()
+                        stamp = path.stat()
+                        path.write_bytes(before.replace(b"1", b"2"))
+                        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                        try:
+                            self.assertNotEqual(bake.tool_digest("scratch"), original)
+                        finally:
+                            path.write_bytes(before)
+                        self.assertEqual(bake.tool_digest("scratch"), original)
+
     def test_only_requested_stages_are_hashed(self):
         entries = {"mesh": pathlib.Path("cut.mesh")}
         with mock.patch.object(bake, "tool_digest", side_effect=TOOL_KEYS.__getitem__) as hashed:
