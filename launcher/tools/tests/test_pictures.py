@@ -164,6 +164,7 @@ class SharedTileTests(unittest.TestCase):
     def test_a_far_copy_shows_the_near_ones_tile(self):
         near, far = self.tiles(lambda scene, at: scene.sign(**at))
         np.testing.assert_array_equal(near, far)
+        np.testing.assert_array_equal(near, Scene().sign().found()[0][0].tile)
 
     def test_other_pictures_keep_their_own(self):
         others = {"another part": dict(uv=((0, 0), (0.9, 0), (0.9, 1), (0, 1))),

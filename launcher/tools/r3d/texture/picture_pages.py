@@ -10,7 +10,8 @@ import numpy as np
 
 from build.c_header import read_defines
 from r3d.texture import texture_asset
-from r3d.texture.texture_asset import BYTE_MAX, COLOURS, GAMMA, INDEX4_PER_BYTE, ONE, SCALE_MAX, TINT_RGB
+from r3d.texture.scaled_texture import SCALE_MAX, Scaled
+from r3d.texture.texture_asset import BYTE_MAX, COLOURS, GAMMA, INDEX4_PER_BYTE, ONE, TINT_RGB
 
 PAGE_SIDE = 128
 LEVELS = 4
@@ -33,7 +34,7 @@ class Place(NamedTuple):
 
 
 class Packed(NamedTuple):
-    pages: list        # texture_asset.Indexed, tint white
+    pages: list        # scaled_texture.Scaled, tint white
     places: list       # a Place per picture
     means: np.ndarray  # (pictures, 3) each picture's display mean, 0..255: the colour its vertices take under white
 
@@ -175,6 +176,7 @@ def picture_pages(pictures, loss=LOSS):
             for level, texels in enumerate(levels):
                 texels[y >> level:(y + height) >> level, x >> level:(x + width) >> level] = _quantized(
                     patterns[i][level] * (ONE >> scale), palette)
-        pages.append(texture_asset.Indexed((BYTE_MAX,) * TINT_RGB, [tuple(int(c) for c in row) for row in palette],
-                                           [texels.tolist() for texels in levels], scale=scale))
+        pages.append(Scaled(texture_asset.Indexed(
+            (BYTE_MAX,) * TINT_RGB, [tuple(int(c) for c in row) for row in palette],
+            [texels.tolist() for texels in levels]), scale))
     return Packed(pages, [places[k] for k in own], means[own])

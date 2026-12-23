@@ -20,6 +20,7 @@
 #include "render/r3d_span_internal.h"
 #include "render/texture/r3d_span_textured_internal.h"
 #include "render/texture/r3d_texture.h"
+#include "render/texture/r3d_texture_scale.h"
 #include "render/texture/r3d_texture_tint.h"
 #include "suites.h"
 #include "test_alloc.h"

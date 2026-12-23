@@ -44,7 +44,7 @@ class Pixels(NamedTuple):
     """The pixels of every view that show a counted triangle of one cut."""
     corner: np.ndarray     # triangle, plus the triangle count when seen from behind
     bary: np.ndarray       # (pixels, 2) float32, the first two corners'
-    pattern: np.ndarray    # (pixels, 3) uint16, ONE where plain
+    pattern: np.ndarray    # (pixels, 3) uint8, ONE where plain
     shown: np.ndarray      # (pixels, 3) uint8, the reference
     facing: np.ndarray     # (pixels,) float32 cosine between the triangle and the reference's surface, 0 at its sky
 
@@ -72,9 +72,9 @@ def scene_cuts(stored, texture_entries):
 
 
 def _levels(entry):
-    """Each level's texels as (side, side, 3) uint16 factors over ONE, the palette's scale undone."""
+    """Each level's texels as (side, side, 3) uint8 factors over ONE."""
     indexed = texture_asset.decode(entry)
-    palette = np.asarray(indexed.palette, dtype=np.uint16) << indexed.scale
+    palette = np.asarray(indexed.palette, dtype=np.uint8)
     return [palette[np.asarray(level)] for level in indexed.levels]
 
 
@@ -129,7 +129,7 @@ def cut_pixels(cut, textures, views):
             tri, ray, front = tri[counts], ray[counts], front[counts]
             bary = _barycentrics(cut, tri, origin[ray], direction[ray])
             facing = np.einsum("ij,ij->i", cut.normal[tri], normal.reshape(-1, 3)[ray]) * np.where(front, 1, -1)
-            pattern = np.full((len(tri), 3), texture_asset.ONE, dtype=np.uint16)
+            pattern = np.full((len(tri), 3), texture_asset.ONE, dtype=np.uint8)
             on = np.flatnonzero(cut.texture[tri] >= 0)
             if len(on):
                 steps = [_neighbour(width, height, lens, pose, ray[on], axis) for axis in (0, 1)]
@@ -161,7 +161,7 @@ def _texels(cut, textures, tri, bary, origin, steps):
     moved = [np.einsum("ij,ijk->ik", _barycentrics(cut, tri, origin, direction), cut.uv[tri]) - uv for direction in steps]
     longest = np.maximum(*((step ** 2).sum(axis=1) for step in moved)) / BOARD_SCALE ** 2
     wanted = np.floor(0.5 * np.log2(np.maximum(longest, 1.0))).astype(np.int64)
-    out = np.empty((len(tri), 3), dtype=np.uint16)
+    out = np.empty((len(tri), 3), dtype=np.uint8)
     for index in np.unique(cut.texture[tri]):
         levels = textures[index]
         own = cut.texture[tri] == index

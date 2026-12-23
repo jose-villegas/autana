@@ -7,7 +7,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d.texture import picture_pages as pages, texture_asset as ltex  # noqa: E402
+from r3d.texture import picture_pages as pages, scaled_texture, texture_asset as ltex  # noqa: E402
 
 RED, BLUE = (0.5, 0.04, 0.04), (0.04, 0.05, 0.5)
 CREAM, NAVY = (0.8, 0.7, 0.5), (0.02, 0.03, 0.12)
@@ -23,9 +23,9 @@ def striped(height, width, ground, stroke):
 
 def drawn(page, place, mean, level=0):
     """What the board shows of a tile under white light: its palette over ONE, lit at its mean's luminance."""
-    indexed = np.asarray(page.levels[level])
+    indexed = np.asarray(page.indexed.levels[level])
     x, y, w, h = (value >> level for value in (place.x, place.y, place.width, place.height))
-    palette = np.asarray(page.palette, dtype=float) * (1 << page.scale) / ltex.ONE
+    palette = np.asarray(page.indexed.palette, dtype=float) * (1 << page.scale) / ltex.ONE
     return palette[indexed[y:y + h, x:x + w]] * (mean @ pages.LUMA)
 
 
@@ -43,7 +43,7 @@ class PicturePagesTests(unittest.TestCase):
     def test_tiles_do_not_overlap_and_keep_whole_texels_at_the_last_level(self):
         pictures = [striped(*size, RED, CREAM) for size in ((128, 24), (64, 64), (32, 40), (8, 16), (64, 24))]
         packed = pages.picture_pages(pictures)
-        used = [np.zeros((len(page.levels[0]),) * 2, int) for page in packed.pages]
+        used = [np.zeros((len(page.indexed.levels[0]),) * 2, int) for page in packed.pages]
         for place, picture in zip(packed.places, pictures):
             self.assertEqual((place.height, place.width), picture.shape[:2])
             self.assertFalse(np.any(np.array(place[1:]) % pages.ALIGN))
@@ -53,19 +53,19 @@ class PicturePagesTests(unittest.TestCase):
 
     def test_a_page_is_the_smallest_that_holds_its_tiles(self):
         packed = pages.picture_pages([striped(32, 24, RED, CREAM)])
-        self.assertEqual(len(packed.pages[0].levels[0]), 32)
+        self.assertEqual(len(packed.pages[0].indexed.levels[0]), 32)
 
     def test_small_tiles_fill_the_page_beside_a_full_height_one(self):
         rng = np.random.default_rng(5)
         pictures = [striped(128, 24, RED, CREAM)] + [striped(40, 48, RED * np.array(k), CREAM)
                                                      for k in rng.uniform(0.98, 1.0, 5)]
         packed = pages.picture_pages(pictures, loss=255)
-        self.assertEqual([len(page.levels[0]) for page in packed.pages], [128])
+        self.assertEqual([len(page.indexed.levels[0]) for page in packed.pages], [128])
 
     def test_pictures_stay_apart_where_one_page_costs_more(self):
         # 64 + 64 across needs a 128 page: four times one 64 page, where two hold the pair.
         packed = pages.picture_pages([striped(64, 64, RED, CREAM), striped(64, 64, CREAM, RED)], loss=255)
-        self.assertEqual([len(page.levels[0]) for page in packed.pages], [64, 64])
+        self.assertEqual([len(page.indexed.levels[0]) for page in packed.pages], [64, 64])
 
     def test_a_dark_picture_with_bright_strokes_takes_a_scale(self):
         picture = np.empty((64, 64, 3))
@@ -93,7 +93,7 @@ class PicturePagesTests(unittest.TestCase):
 
     def test_the_bytes_repeat(self):
         pictures = [striped(64, 32, RED, CREAM), striped(32, 32, BLUE, CREAM)]
-        first, second = ([ltex.pack_ltex(page) for page in pages.picture_pages(pictures).pages] for _ in range(2))
+        first, second = ([scaled_texture.pack(page) for page in pages.picture_pages(pictures).pages] for _ in range(2))
         self.assertEqual(first, second)
 
     def test_a_tile_side_is_whole_steps_up_to_a_page(self):

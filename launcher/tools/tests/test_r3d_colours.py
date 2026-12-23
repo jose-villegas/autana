@@ -139,20 +139,6 @@ def solved(textured):
 
 
 
-class PaletteScaleTests(unittest.TestCase):
-    def test_a_scaled_palette_gives_the_solve_the_factors_the_board_draws(self):
-        def levels(palette, scale):
-            row = [0, 1, 0, 1]
-            indexed = ltex.Indexed((ltex.ONE,) * 3, [*palette, *[palette[0]] * (ltex.COLOURS - len(palette))],
-                                   [[row] * len(row)], scale=scale)
-            return colour_solve._levels(ltex.pack_ltex(indexed))[0]
-
-        halved = [tuple(channel // 2 for channel in colour) for colour in PALETTE]
-        np.testing.assert_array_equal(levels(halved, 1), levels(PALETTE, 0))
-        # Past twice the mean, where the plain palette clips.
-        np.testing.assert_array_equal(levels([(200, 150, 100), PALETTE[1]], 2)[0, 0], (800, 600, 400))
-
-
 @needs_llvm
 class MipTests(unittest.TestCase):
     def test_a_pixel_reads_the_level_the_board_picks(self):

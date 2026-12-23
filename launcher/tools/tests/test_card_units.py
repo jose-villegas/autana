@@ -521,17 +521,16 @@ class CardFormatTests(unittest.TestCase):
     def test_mask1_decode_refusals(self):
         entry = self.ltex.pack_ltex(self.texture)
         fields = list(self.ltex.HEADER.unpack_from(entry))
-        at = {name: index for index, (name, _) in enumerate(self.ltex.HEADER_FIELDS)}
         cases = []
-        for field, value in (("VERSION", self.ltex.VERSION+1), ("FORMAT", -1 & 0xffff),
-                             ("SIZE_LOG2", self.ltex.MASK1_SIZE_LOG2_MIN-1), ("LEVELS", 0), ("LEVELS", 2),
-                             ("PALETTE_OFF", self.ltex.HEADER.size+1), ("TEXELS_OFF", self.ltex.HEADER.size)):
+        for field, value in ((0, self.ltex.VERSION+1), (1, -1 & 0xffff),
+                             (2, self.ltex.MASK1_SIZE_LOG2_MIN-1), (3, 0), (3, 2),
+                             (5, self.ltex.HEADER.size+1), (6, self.ltex.HEADER.size)):
             changed = fields.copy()
-            changed[at[field]] = value
+            changed[field] = value
             cases.append(self.ltex.HEADER.pack(*changed) + entry[self.ltex.HEADER.size:])
         zero = fields.copy()
-        zero[at["LEVELS"]] = 0
-        cases.append(self.ltex.HEADER.pack(*zero) + entry[self.ltex.HEADER.size:fields[at["TEXELS_OFF"]]])
+        zero[3] = 0
+        cases.append(self.ltex.HEADER.pack(*zero) + entry[self.ltex.HEADER.size:fields[6]])
         cases.extend([entry[:-1], entry+b'\0'])
         for value in cases:
             with self.subTest(value=value), self.assertRaises(ValueError):

@@ -7,6 +7,7 @@
 #include "collections/bytes.h"
 #include "math/scalar/mathi.h"
 #include "render/r3d_span_internal.h"
+#include "render/texture/r3d_texture_scale.h"
 
 /* Level l lights colour i as a vertex colour of the tint's hue and
  * luminance l * 255 / (LEVELS - 1) would: the tint, scaled to that
