@@ -96,6 +96,8 @@ class PictureRuleTests(unittest.TestCase):
         np.testing.assert_allclose(picture.tile[2:height // 2 - 1, 2:width // 2 - 1], 0.8, atol=1e-6)
         np.testing.assert_allclose(picture.tile[height // 2 + 1:-2], 0.05, atol=1e-6)
         np.testing.assert_allclose(picture.corner, [0, 40, 0], atol=1e-9)
+        across = {tuple(np.rint(p)): tuple(np.round(a, 9)) for p, a in zip(picture.points, picture.across())}
+        self.assertEqual(across, {(0, 0, 0): (0, 1), (60, 0, 0): (1, 1), (60, 40, 0): (1, 0), (0, 40, 0): (0, 0)})
 
     def test_an_object_under_a_pixel_deep_goes_onto_its_picture_whole(self):
         scene = Scene().sign(depth=0.8)
@@ -136,7 +138,7 @@ class PictureRuleTests(unittest.TestCase):
             "unseen": Scene().sign().found(depth=np.inf),
             "small": Scene().sign().found(depth=20 * DEPTH),
             "not flat": bent.found(),
-            "no board": Scene().sign(depth=40.0).found(),
+            "no board": Scene().sign(20.0, 90.0, depth=14.0).found(),
             "a part": window.found(),
         }
         for reason, (found, report) in cases.items():

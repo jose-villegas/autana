@@ -2,9 +2,9 @@
 
 A face is one flat connected piece of an object, at least SHARE of its surface. It is the object's picture when the
 object is a board around it (BOARD_DEPTH, OUTLINE) and it is flat to a drawn pixel at the nearest view, is opaque, does
-not repeat its texture and has CONTRAST. It leaves the mesh as its own outline, a few triangles, and an upright tile of what it shows
-(texture/picture_pages.py). An object no deeper than a drawn pixel goes onto the picture whole. Every face of that
-size is reported with what kept it out."""
+not repeat its texture and has CONTRAST. It leaves the mesh as its own outline, a few triangles, and an upright tile of
+what it shows (texture/picture_pages.py). An object no deeper than a drawn pixel goes onto the picture whole. Every face
+of that size is reported with what kept it out."""
 from typing import NamedTuple
 
 import numpy as np
@@ -16,7 +16,7 @@ from r3d.texture.picture_pages import ALIGN, LUMA, tile_sides
 # Of its object's surface: one side of a box is 1/6, less when the box is rounded or trimmed. Smaller faces are not
 # looked at.
 SHARE = 1 / 8
-# A picture hangs on a board: an object no deeper than this share of the face's long side.
+# A picture hangs on a board: an object no deeper than this share of the face's short side.
 BOARD_DEPTH = 1 / 2
 # The least share of its object's outline, the convex one seen head-on: a pane is part of a window, not its picture.
 OUTLINE = 1 / 8
@@ -51,6 +51,10 @@ class Picture(NamedTuple):
     faces: np.ndarray    # (t, 3) into points, counter-clockwise from the front
     uv: np.ndarray       # (3, 2) the texture at the tile's top left, top right and bottom left; NaN where it bends
 
+    def across(self):
+        """Each outline point as its share of the tile's width and height, from the top left."""
+        return (self.points - self.corner) @ self.axes[:2].T * [1, -1] / self.size
+
 
 class _Rejected(Exception):
     pass
@@ -84,7 +88,7 @@ def _check_board(whole, face, normal, area, record):
 
     axes = upright_axes(normal)
     seen = whole.reshape(-1, 3) @ axes.T
-    depth = np.ptp(seen[:, 2]) / np.ptp(face.reshape(-1, 3) @ axes[:2].T, axis=0).max()
+    depth = np.ptp(seen[:, 2]) / np.ptp(face.reshape(-1, 3) @ axes[:2].T, axis=0).min()
     outline = area / ConvexHull(seen[:, :2]).volume
     record.update(depth=round(float(depth), 3), of_outline=round(float(outline), 3))
     if depth > BOARD_DEPTH:
