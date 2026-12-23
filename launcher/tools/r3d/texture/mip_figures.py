@@ -46,7 +46,7 @@ ALIASED = SLOTS[7]
 def chain_image(indexed):
     """Every level of `indexed` as display RGB, side by side and bottom-aligned, on a transparent strip."""
     tint = np.array(indexed.tint, dtype=np.float64) / texture_asset.BYTE_MAX
-    palette = np.array(indexed.palette, dtype=np.float64) / texture_asset.ONE * tint
+    palette = np.array(indexed.palette, dtype=np.float64) * (1 << indexed.scale) / texture_asset.ONE * tint
     sides = [len(level) for level in indexed.levels]
     width = sum(sides) + CHAIN_GAP * (len(sides) - 1)
     strip = np.zeros((sides[0], width, 4))

@@ -145,6 +145,14 @@ class MaterialTextureTests(unittest.TestCase):
         bright = level_palette_values(scaled, 0).max() * (1 << scaled.scale) / ltex.ONE
         self.assertAlmostEqual(bright, want, delta=0.05 * want)
 
+    def test_a_figure_shows_a_scaled_palette_as_the_plain_one(self):
+        from r3d.texture.mip_figures import chain_image
+
+        plain = simple_indexed()
+        even = dataclasses.replace(plain, palette=[tuple(c // 2 * 2 for c in colour) for colour in plain.palette])
+        halved = dataclasses.replace(even, palette=[tuple(c // 2 for c in colour) for colour in even.palette], scale=1)
+        np.testing.assert_array_equal(chain_image(halved)[0], chain_image(even)[0])
+
     def test_levels_halve(self):
         indexed = ltex.material_texture(checker_source(0.2, 0.8), SIZE)
         count = SIZE.bit_length() - 1 - ltex.SIZE_LOG2_MIN + 1
