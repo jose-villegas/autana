@@ -17,6 +17,7 @@
 #include <stdbool.h>
 
 #include "math/linear/transformf.h"
+#include "math/linear/vec2f.h"
 #include "math/linear/vec3f.h"
 #include "math/scalar/math_const.h"
 
@@ -62,7 +63,8 @@ typedef struct {
 } orbit_motion_limits_t;
 
 typedef struct {
-    vec3f_t target;
+    vec3f_t target, home_target;
+    vec3f_t pan_velocity; /* world axes, in orbit distances per second */
     orbit_motion_state_t at, home;
     orbit_motion_state_t velocity; /* each per second */
     orbit_motion_limits_t limits;
@@ -76,6 +78,7 @@ typedef struct {
     bool held;                  /* steering is held: the angles follow it and nothing flings */
     bool reset;                 /* start springing back to home */
     float zoom_turn;            /* change in log distance this frame; below 0 is closer */
+    vec2f_t pan;                /* camera right and up, in multiples of the distance */
 } orbit_motion_input_t;
 
 /* At home, still, with the default half-lives; `home` is clamped to `limits`. */

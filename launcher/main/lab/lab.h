@@ -55,11 +55,12 @@ typedef struct {
 
 /* The lab's running state: its own, never set by the app. */
 typedef struct {
-    int scene;           /* index into scenes */
-    int requested;       /* a scene asked for, switched to at the next frame; -1 for none */
-    bool menu_open;      /* the BOOT menu shows in place of the scene */
-    size_t scene_mark;   /* the app arena's use before the scene was entered */
-    uint32_t title_ms;   /* how long the scene title still shows */
+    int scene;         /* index into scenes */
+    int requested;     /* a scene asked for, switched to at the next frame; -1 for none */
+    bool menu_open;    /* the BOOT menu shows in place of the scene */
+    size_t scene_mark; /* the app arena's use before the scene was entered */
+    uint32_t title_ms; /* how long the scene title still shows */
+    const char* title;
     uint32_t layout_gen; /* ui_layout_generation() at the last frame */
     uint32_t fps_frames; /* frames in the fps window so far */
     uint32_t fps_window_ms;
@@ -132,12 +133,10 @@ bool lab_menu_open(const lab_t* lab);
  * scenes' ("MY"). */
 const char* lab_reply_tag(const lab_t* lab);
 
-/* "scenes" lists each scene's key and name and which one shows; "scene <key>"
- * switches to that exact key at the next frame. "pose <ms>" holds the showing
- * scene's path there (lab_seek_path()), so a view can be compared at one
- * pose; "pose play" lets it move again (lab_play_path()). Replies are
- * "<TAG> ..." lines then "<TAG>_END", or "<TAG>_ERR <why>". Other words go to
- * hooks.console, then to the showing scene's console. */
+/* "scenes" lists keys; "scene <key>" switches next frame. "pose <ms>" holds
+ * the path there; "pose play" resumes it. "drag" reports Turn or Pan;
+ * "drag toggle" switches modes. Other words go to hooks.console, then to
+ * the showing scene's console. */
 bool lab_console(lab_t* lab, const char* args);
 
 /* The showing scene's path length in ms: its own duration_ms when the path
