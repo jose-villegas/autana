@@ -15,6 +15,7 @@
 #include "r3d_pixel_lens.h"
 #include "raster_rig.h"
 #include "render/lod/r3d_lod.h"
+#include "render/path/r3d_path.h"
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span.h"
 #include "render/r3d_span_internal.h"
@@ -1308,7 +1309,7 @@ static void
 draw_scene_into(scene_t* s, const r3d_span_target_t* target, bool textured) {
     const r3d_lens_t lens = r3d_pixel_lens(SIDE, SIDE);
     const uint16_t visible[1] = {0};
-    r3d_pipeline_transform(&s->mesh, &lens, visible, 1, s->cs, s->rows, false);
+    r3d_pipeline_transform(&s->mesh, &lens, visible, 1, s->cs, s->rows, target->skip_hidden);
     s->mesh.texturing = textured ? &s->texturing : NULL;
     r3d_pipeline_draw(&s->mesh, &lens, visible, 1, s->cs, s->rows, target, s->work);
 }
@@ -1755,6 +1756,27 @@ expect_drawn_textured(bool marked, int differing_pixels, const char* which) {
         TEST_ASSERT_EQUAL_MESSAGE(0, differing_pixels, which);
     }
 }
+
+#if R3D_PATHS
+static void
+test_a_cluster_without_charts_uses_the_plain_loop(void) {
+    scene_t* s = scene_fixture();
+    place_two_triangles(s, 1);
+    const uint8_t none[R3D_TEXTURE_CHARTS] = {R3D_TEXTURE_NONE, R3D_TEXTURE_NONE};
+    scene_mesh_with(s, SCENE_TRIANGLES, 0, none, 1);
+    for (int skip = 0; skip <= 1; skip++) {
+        clear();
+        draw_scene(s, 0, false);
+        r3d_span_target_t target = target_at(1);
+        target.skip_hidden = skip != 0;
+        const uint64_t before = r3d_path_hits("draw.plain_clusters");
+        draw_scene_into(s, &target, true);
+        TEST_ASSERT_EQUAL_UINT(1, r3d_path_hits("draw.plain_clusters") - before);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY(colours_of(0), colours_of(1), PIXELS);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY(depths_of(0), depths_of(1), PIXELS);
+    }
+}
+#endif
 
 static void
 test_only_triangles_on_a_chart_draw_textured(void) {
@@ -3099,6 +3121,9 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_luvs_cluster_materials_running_past_the_entry_are_refused);
     RUN_TEST(test_luvs_triangle_codes_running_past_the_entry_are_refused);
     RUN_TEST(test_luvs_names_a_material_the_pack_lacks);
+#if R3D_PATHS
+    RUN_TEST(test_a_cluster_without_charts_uses_the_plain_loop);
+#endif
     RUN_TEST(test_only_triangles_on_a_chart_draw_textured);
     RUN_TEST(test_a_triangle_on_chart_1_draws_with_chart_1s_uvs);
     RUN_TEST(test_near_clipped_textured_triangle_keeps_its_coverage_and_its_pattern);

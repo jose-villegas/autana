@@ -33,6 +33,7 @@
 #include "render/r3d_triangle_tests.h"
 
 R3D_PATH(curve_boxes, "curve.boxes");
+R3D_PATH(plain_clusters, "draw.plain_clusters");
 
 RENDER_IRAM_ATTR __attribute__((noinline)) void
 r3d_lens_init(r3d_lens_t* lens, const render_view_t* view, int position_scale) {
@@ -1479,14 +1480,14 @@ draw_reading_of(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16
         }
         const r3d_lit_cluster_t* c = &mesh->clusters[clusters[i]];
         const draw_mode_t bounded = rows != NULL && !rows[clusters[i]].unbounded ? DRAW_BOUNDED : 0U;
-        const draw_mode_t plain = untextured(mesh, clusters[i], mode);
         if (blend != BLEND_NONE) {
+            const draw_mode_t plain = untextured(mesh, clusters[i], mode);
             draw_blended(mesh, lens, clusters[i], cs, &rows[clusters[i]], target, (mode | bounded) & ~plain, work,
                          c->triangle_first, c->triangle_first + c->triangle_count, blend == BLEND_DITHER);
             continue;
         }
         draw_triangles(mesh, lens, c, c->triangle_first, c->triangle_first + c->triangle_count, cs, target,
-                       (mode | bounded) & ~plain, work, false);
+                       mode | bounded, work, false);
     }
 }
 
@@ -1495,6 +1496,7 @@ draw_reading(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t*
              const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
              r3d_pipeline_work_t* work) {
     draw_reading_of(mesh, lens, clusters, count, cs, rows, target, 0U, work, BLEND_NONE);
+    R3D_PATH_ADD(plain_clusters, count);
 }
 
 /* The read-only draw of a view that skips hidden clusters. */
@@ -1503,16 +1505,32 @@ draw_reading_skipping(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const 
                       const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
                       r3d_pipeline_work_t* work) {
     draw_reading_of(mesh, lens, clusters, count, cs, rows, target, DRAW_SKIPPING, work, BLEND_NONE);
+    R3D_PATH_ADD(plain_clusters, count);
 }
 
-/* The read-only draw of a textured mesh, out of the plain draws' code;
- * `skipping` is DRAW_SKIPPING or 0. */
+/* Keep runs without charts in the plain IRAM loops. Runs stay in draw
+ * order because equal depths keep the first colour. */
 static __attribute__((noinline, cold)) void
 draw_reading_textured(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                       const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
                       r3d_pipeline_work_t* work) {
     const draw_mode_t skipping = target->skip_hidden ? DRAW_SKIPPING : 0U;
-    draw_reading_of(mesh, lens, clusters, count, cs, rows, target, DRAW_TEXTURED | skipping, work, BLEND_NONE);
+    for (int first = 0; first < count;) {
+        const draw_mode_t plain = untextured(mesh, clusters[first], DRAW_TEXTURED);
+        int end = first + 1;
+        while (end < count && untextured(mesh, clusters[end], DRAW_TEXTURED) == plain) {
+            end++;
+        }
+        if (plain == 0) {
+            draw_reading_of(mesh, lens, clusters + first, end - first, cs, rows, target, DRAW_TEXTURED | skipping, work,
+                            BLEND_NONE);
+        } else if (skipping != 0) {
+            draw_reading_skipping(mesh, lens, clusters + first, end - first, cs, rows, target, work);
+        } else {
+            draw_reading(mesh, lens, clusters + first, end - first, cs, rows, target, work);
+        }
+        first = end;
+    }
 }
 
 /* Chooses once per draw whether the target's writers follow each fill,
