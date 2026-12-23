@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "core/checkpoint.h"
 #include "core/memory.h"
 #include "math/scalar/mathi.h"
 #include "math/signal/smooth.h"
@@ -24,22 +25,31 @@ render_settle_release(render_settle_t* s) {
     s->capacity = 0;
 }
 
+/* An allocation for `tiles` tiles, their state lost when it grows. */
+static bool
+reserve(render_settle_t* s, int tiles) {
+    if (tiles <= s->capacity) {
+        return true;
+    }
+    render_settle_release(s);
+    uint8_t* block = memory_alloc((size_t)tiles * (sizeof(*s->live_at) + sizeof(*s->refined)), MEMORY_PSRAM);
+    if (block == NULL) {
+        return false;
+    }
+    s->live_at = (uint16_t*)block;
+    s->refined = (bool*)(block + ((size_t)tiles * sizeof(*s->live_at)));
+    s->capacity = tiles;
+    return true;
+}
+
 /* Holds a grid of `columns` x `rows` tiles, blank when the grid changes. */
 static bool
 fit_grid(render_settle_t* s, int columns, int rows) {
     if (columns == s->columns && rows == s->rows) {
         return s->live_at != NULL;
     }
-    const int tiles = columns * rows;
-    if (tiles > s->capacity) {
-        render_settle_release(s);
-        uint8_t* block = memory_alloc((size_t)tiles * (sizeof(*s->live_at) + sizeof(*s->refined)), MEMORY_PSRAM);
-        if (block == NULL) {
-            return false;
-        }
-        s->live_at = (uint16_t*)block;
-        s->refined = (bool*)(block + ((size_t)tiles * sizeof(*s->live_at)));
-        s->capacity = tiles;
+    if (!reserve(s, columns * rows)) {
+        return false;
     }
     s->columns = columns;
     s->rows = rows;
@@ -252,3 +262,33 @@ render_settle_refines(const render_settings_t* live) {
     const render_settings_t quality = render_settle_quality(live);
     return false SETTLE_QUALITY_FIELDS(SETTLE_DIFFERS);
 }
+
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+void
+render_settle_checkpoint_capture(checkpoint_t* saved, const render_settle_t* s) {
+    const size_t tiles = (size_t)s->columns * (size_t)s->rows;
+    checkpoint_capture(saved, s->live_at, tiles * sizeof(*s->live_at));
+    checkpoint_capture(saved, s->refined, tiles * sizeof(*s->refined));
+}
+
+bool
+render_settle_checkpoint_prepare(checkpoint_t* saved, render_settle_t* restored, render_settle_t* s) {
+    if (restored->live_at == NULL) {
+        restored->columns = s->columns;
+        restored->rows = s->rows;
+        restored->blank = restored->blank || s->live_at != NULL;
+    } else {
+        checkpoint_block_t* live_at = checkpoint_find(saved, restored->live_at);
+        checkpoint_block_t* refined = checkpoint_find(saved, restored->refined);
+        if (live_at == NULL || refined == NULL || !reserve(s, restored->columns * restored->rows)) {
+            return false;
+        }
+        live_at->destination = s->live_at;
+        refined->destination = s->refined;
+    }
+    restored->live_at = s->live_at;
+    restored->refined = s->refined;
+    restored->capacity = s->capacity;
+    return true;
+}
+#endif

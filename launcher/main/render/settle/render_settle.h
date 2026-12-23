@@ -6,8 +6,11 @@
  */
 #pragma once
 
+#include "build/build_variant.h"
 #include "math/geometry/recti.h"
 #include "render/partial/render_partial.h"
+
+typedef struct checkpoint checkpoint_t;
 
 /* A refined rect spans at least this share of the picture's tile rows, so a
  * held picture whose tiles all fall due at once refines in at most this many frames. */
@@ -49,3 +52,11 @@ void render_settle_done(render_settle_t* settle, int width, int height, recti_t 
 int render_settle_refined(const render_settle_t* settle);
 render_settings_t render_settle_quality(const render_settings_t* live);
 bool render_settle_refines(const render_settings_t* live);
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+/* Copies the tiles' state. The struct itself is in its owner's block. */
+void render_settle_checkpoint_capture(checkpoint_t* saved, const render_settle_t* settle);
+/* Readies the captured tiles and `restored`, the captured struct, to go into `settle`'s allocation,
+ * grown when it is too small. Captured before any tiles were held, the restored grid is blank.
+ * False without memory: the live grid then starts over at its next age. */
+bool render_settle_checkpoint_prepare(checkpoint_t* saved, render_settle_t* restored, render_settle_t* settle);
+#endif

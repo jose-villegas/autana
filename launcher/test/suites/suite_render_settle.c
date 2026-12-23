@@ -13,6 +13,7 @@
 #include "unity.h"
 #ifndef ESP_PLATFORM
 #include "clock_fake.h"
+#include "core/checkpoint.h"
 #endif
 
 #define W                     96
@@ -240,6 +241,10 @@ typedef struct {
     uint32_t lod[CONTEXTS][R3D_LOD_STATE_WORDS(CARD_GROUPS)];
 
     r3d_curve_t* curve;
+#ifndef ESP_PLATFORM
+    checkpoint_t saved;
+    uint16_t replay[W * H];
+#endif
 } fixture_t;
 
 static fixture_t* f;
@@ -261,6 +266,9 @@ cleanup(void) {
 #endif
     render_settle_release(&grid);
     if (f != NULL) {
+#ifndef ESP_PLATFORM
+        checkpoint_clear(&f->saved);
+#endif
         for (int k = 0; k < CONTEXTS; k++) {
             render_context_release(&f->c[k]);
         }
@@ -865,6 +873,71 @@ test_disabled_and_already_refined_settings_never_settle(void) {
 
 #ifndef ESP_PLATFORM
 static void
+restore_picture(void) {
+    TEST_ASSERT_TRUE(checkpoint_validate(&f->saved));
+    TEST_ASSERT_TRUE(render_context_checkpoint_prepare(&f->saved, &f->c[0]));
+    TEST_ASSERT_TRUE(checkpoint_restore(&f->saved));
+}
+
+static void
+test_checkpoint_before_settle_keeps_the_allocation_blank(void) {
+    raster_rig_t* r = fixture(1, false, false);
+    render_context_t* c = &f->c[0];
+    (void)frame(r, NULL, -1);
+    TEST_ASSERT_NULL(c->settle.live_at);
+    render_context_checkpoint_capture(&f->saved, c);
+    (void)frame(r, NULL, 0);
+    uint16_t* allocation = c->settle.live_at;
+    TEST_ASSERT_NOT_NULL(allocation);
+    restore_picture();
+    TEST_ASSERT_EQUAL_PTR(allocation, c->settle.live_at);
+    TEST_ASSERT_TRUE(c->settle.blank);
+    TEST_ASSERT_EQUAL_INT(0, frame(r, NULL, 0).settled_rows);
+}
+
+static void
+test_checkpoint_replays_the_next_refined_tiles_and_picture(void) {
+    raster_rig_t* r = fixture(1, false, false);
+    render_context_t* c = &f->c[0];
+    (void)frame(r, NULL, -1);
+    for (int i = 0; i < HOLD; i++) {
+        (void)frame(r, NULL, 0);
+    }
+    TEST_ASSERT_EQUAL_INT(TILE_COLUMNS, render_settle_refined(&c->settle));
+    render_context_checkpoint_capture(&f->saved, c);
+    CHECKPOINT_CAPTURE(&f->saved, f->picture[0]);
+    TEST_ASSERT_EQUAL_INT(RASTER_TILE, frame(r, NULL, 0).settled_rows);
+    const recti_t next = c->settle_rect;
+    memcpy(f->replay, f->picture[0], sizeof f->replay);
+    (void)frame(r, &change_at_eye, 1);
+    restore_picture();
+    TEST_ASSERT_EQUAL_INT(TILE_COLUMNS, render_settle_refined(&c->settle));
+    TEST_ASSERT_EQUAL_INT(RASTER_TILE, frame(r, NULL, 0).settled_rows);
+    assert_rect(next, c->settle_rect);
+    TEST_ASSERT_EQUAL_MEMORY(f->replay, f->picture[0], sizeof f->replay);
+}
+
+static void
+test_checkpoint_after_grid_growth_uses_the_larger_allocation(void) {
+    raster_rig_t* r = fixture(1, false, false);
+    render_context_t* c = &f->c[0];
+    render_context_set_scale(c, RENDER_CONTEXT_DEFAULT_SCALE_PERCENT);
+    (void)frame(r, NULL, -1);
+    (void)frame(r, NULL, 0);
+    TEST_ASSERT_NOT_NULL(c->settle.live_at);
+    render_context_checkpoint_capture(&f->saved, c);
+    render_context_set_scale(c, 100);
+    (void)frame(r, NULL, -1);
+    (void)frame(r, NULL, 0);
+    TEST_ASSERT_EQUAL_INT(TILE_COLUMNS * TILE_ROWS, c->settle.capacity);
+    uint16_t* allocation = c->settle.live_at;
+    restore_picture();
+    TEST_ASSERT_EQUAL_INT(1, render_settle_quiet(&c->settle, 0));
+    TEST_ASSERT_EQUAL_PTR(allocation, c->settle.live_at);
+    TEST_ASSERT_EQUAL_INT(TILE_COLUMNS * TILE_ROWS, c->settle.capacity);
+}
+
+static void
 test_dynamic_resolution_settles_at_the_top_without_pricing_refinement(void) {
     static const resolution_step_t steps[] = {{W, H}, {W / 2, H / 2}};
     raster_rig_t* r = fixture(RENDER_SETTLE_FRAME_US_MAX, false, false);
@@ -1029,6 +1102,9 @@ run_render_settle_suite(void) {
     RUN_TEST(test_disabled_and_already_refined_settings_never_settle);
     RUN_TEST(test_curves_settle_once_through_a_run_its_end_and_a_wrap);
 #ifndef ESP_PLATFORM
+    RUN_TEST(test_checkpoint_before_settle_keeps_the_allocation_blank);
+    RUN_TEST(test_checkpoint_replays_the_next_refined_tiles_and_picture);
+    RUN_TEST(test_checkpoint_after_grid_growth_uses_the_larger_allocation);
     RUN_TEST(test_dynamic_resolution_settles_at_the_top_without_pricing_refinement);
     RUN_TEST(test_a_held_view_handed_back_keeps_partial_redraw_and_settle);
     RUN_TEST(test_a_handed_back_view_teaches_the_predictor_nothing);
