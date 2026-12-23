@@ -7,9 +7,10 @@
 #pragma once
 
 #include "build/build_variant.h"
-#include "core/checkpoint.h"
 #include "math/geometry/recti.h"
 #include "render/partial/render_partial.h"
+
+typedef struct checkpoint checkpoint_t;
 
 /* A refined rect spans at least this share of the picture's tile rows, so a
  * held picture whose tiles all fall due at once refines in at most this many frames. */

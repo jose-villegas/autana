@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "core/checkpoint.h"
 #include "core/memory.h"
 #include "math/scalar/mathi.h"
 #include "math/signal/smooth.h"
