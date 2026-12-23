@@ -1,0 +1,180 @@
+"""Small pictures (a sign's face) packed onto shared INDEX4 pages.
+
+A tile's sides are whole ALIGN texels and it starts on one, so each of the LEVELS stored levels holds whole texels of
+one picture and needs no border. A page has one palette: a picture's colours over its own mean's luminance, so each
+draws with the mean light at its vertices whatever page it is on. Pictures join a page while that costs no bytes and
+no picture's palette error grows by more than LOSS."""
+from typing import NamedTuple
+
+import numpy as np
+
+from build.c_header import read_defines
+from r3d.texture import texture_asset
+from r3d.texture.texture_asset import BYTE_MAX, COLOURS, GAMMA, INDEX4_PER_BYTE, ONE, SCALE_MAX, TINT_RGB
+
+PAGE_SIDE = 128
+LEVELS = 4
+ALIGN = 1 << (LEVELS - 1)
+# Display steps of 255, root mean square over a picture.
+LOSS = 2.0
+LUMA_R, LUMA_G, LUMA_B, LUMA_SHIFT, LIGHT_LEVELS = read_defines(
+    texture_asset.OWNER, "R3D_TEXTURE_", ("LUMA_R", "LUMA_G", "LUMA_B", "LUMA_SHIFT", "LIGHT_LEVELS"))
+COLORMAP_BYTES = 2 * LIGHT_LEVELS * COLOURS  # RGB565
+LUMA = np.array([LUMA_R, LUMA_G, LUMA_B]) / (1 << LUMA_SHIFT)
+KMEANS_ROUNDS = 8
+
+
+class Place(NamedTuple):
+    page: int
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+class Packed(NamedTuple):
+    pages: list        # texture_asset.Indexed, tint white
+    places: list       # a Place per picture
+    means: np.ndarray  # (pictures, 3) each picture's display mean, 0..255: the colour its vertices take under white
+
+
+class _Fit(NamedTuple):
+    palette: np.ndarray  # (COLOURS, 3) uint8
+    scale: int
+    errors: np.ndarray   # each member's palette error
+
+
+def tile_sides(size, texel):
+    """(width, height) of the tile for a picture `size` (width, height) long at `texel` length a texel; one longer than
+    a page is scaled to fit, both sides alike."""
+    texel = max(texel, max(size) / PAGE_SIDE)
+    return tuple(int(np.clip(np.rint(side / texel / ALIGN), 1, PAGE_SIDE // ALIGN)) * ALIGN for side in size)
+
+
+def _levels(picture):
+    """`picture`'s LEVELS display images, 0..255, each box-filtered from the last in linear light."""
+    levels = [np.asarray(picture, dtype=np.float64)]
+    while len(levels) < LEVELS:
+        h, w = levels[-1].shape[:2]
+        levels.append(levels[-1].reshape(h // 2, 2, w // 2, 2, TINT_RGB).mean(axis=(1, 3)))
+    return [BYTE_MAX * np.maximum(level, 0.0) ** (1.0 / GAMMA) for level in levels]
+
+
+def _quantized(pattern, palette):
+    """Each texel's nearest palette entry."""
+    apart = np.linalg.norm(pattern.reshape(-1, 1, TINT_RGB) - palette.astype(np.float64), axis=2)
+    return apart.argmin(axis=1).reshape(pattern.shape[:-1])
+
+
+def _fit(patterns, brightness):
+    """The _Fit of tiles whose levels over their own mean luminance are `patterns`, that luminance `brightness`."""
+    from PIL import Image
+
+    peak = max(level.max() for levels in patterns for level in levels)
+    scale = 0
+    while scale < SCALE_MAX and peak * (ONE >> scale) > BYTE_MAX:
+        scale += 1
+    unit = ONE >> scale
+    # Each picture counts the same whatever its size, and its error counts as bright as it is drawn.
+    share = max(len(levels[0].reshape(-1, TINT_RGB)) for levels in patterns)
+    texels = np.concatenate([np.resize(levels[0].reshape(-1, TINT_RGB), (share, TINT_RGB)) for levels in patterns])
+    strip = Image.fromarray(np.clip(np.rint(texels * unit), 0, BYTE_MAX).astype(np.uint8)[None])
+    found = strip.quantize(COLOURS, method=Image.Quantize.MEDIANCUT, kmeans=KMEANS_ROUNDS,
+                           dither=Image.Dither.NONE).getpalette()[:COLOURS * TINT_RGB]
+    palette = np.array(found + [0] * (COLOURS * TINT_RGB - len(found)), dtype=np.uint8).reshape(COLOURS, TINT_RGB)
+    errors = [np.sqrt(((palette[_quantized(levels[0] * unit, palette)] / unit - levels[0]) ** 2).mean()) * luminance
+              for levels, luminance in zip(patterns, brightness)]
+    return _Fit(palette, scale, np.array(errors))
+
+
+def _corners(sizes, side):
+    """Each (width, height)'s corner on a `side` page, the longest first at the first free place down then across, or
+    None when they do not fit."""
+    taken = np.zeros((side // ALIGN,) * 2, dtype=bool)
+    corners = [None] * len(sizes)
+    for i in sorted(range(len(sizes)), key=lambda i: (-max(sizes[i]), -min(sizes[i]), i)):
+        width, height = (length // ALIGN for length in sizes[i])
+        if max(width, height) > len(taken):
+            return None
+        free = ~np.lib.stride_tricks.sliding_window_view(taken, (height, width)).any(axis=(2, 3))
+        if not free.any():
+            return None
+        x, y = np.argwhere(free.T)[0]
+        taken[y:y + height, x:x + width] = True
+        corners[i] = int(x) * ALIGN, int(y) * ALIGN
+    return corners
+
+
+def _smallest(sizes):
+    """(side, corners) of the smallest page holding `sizes`, or None past PAGE_SIDE."""
+    side = 2 * ALIGN
+    while side <= PAGE_SIDE:
+        corners = _corners(sizes, side)
+        if corners is not None:
+            return side, corners
+        side *= 2
+    return None
+
+
+def _page_cost(sizes):
+    """Bytes of the smallest page holding `sizes` and of the colormap it needs in RAM, or None past PAGE_SIDE."""
+    found = _smallest(sizes)
+    return None if found is None else (sum((found[0] >> level) ** 2 for level in range(LEVELS)) // INDEX4_PER_BYTE
+                                       + COLORMAP_BYTES)
+
+
+def picture_pages(pictures, loss=LOSS):
+    """The Packed of `pictures`, each (height, width, 3) linear with sides tile_sides() gives."""
+    for picture in pictures:
+        if any(side % ALIGN or not 0 < side <= PAGE_SIDE for side in np.shape(picture)[:2]):
+            raise ValueError(f"a {np.shape(picture)[1]} x {np.shape(picture)[0]} picture is no page tile")
+    known, own = {}, []
+    for picture in pictures:
+        picture = np.asarray(picture, dtype=np.float64)
+        own.append(known.setdefault((picture.shape, picture.tobytes()), len(known)))
+    first = [own.index(k) for k in range(len(known))]
+    shown = [_levels(pictures[i]) for i in first]
+    means = np.array([levels[0].mean(axis=(0, 1)) for levels in shown]).reshape(-1, TINT_RGB)
+    brightness = np.maximum(means @ LUMA, 1.0)
+    patterns = [[level / luminance for level in levels] for levels, luminance in zip(shown, brightness)]
+    sizes = [levels[0].shape[1::-1] for levels in shown]
+
+    fits = {}
+
+    def fit(group):
+        if group not in fits:
+            fits[group] = _fit([patterns[i] for i in group], brightness[list(group)])
+        return fits[group]
+
+    groups = [(i,) for i in range(len(shown))]
+    alone = np.array([fit(group).errors[0] for group in groups])
+    while True:
+        joins = []
+        for a in range(len(groups)):
+            for b in range(a + 1, len(groups)):
+                both = tuple(sorted(groups[a] + groups[b]))
+                cost = _page_cost([sizes[i] for i in both])
+                if cost is not None and cost <= sum(_page_cost([sizes[i] for i in groups[k]]) for k in (a, b)):
+                    worst = (fit(both).errors - alone[list(both)]).max()
+                    if worst <= loss:
+                        joins.append((worst, both, a, b))
+        if not joins:
+            break
+        _, both, a, b = min(joins)
+        groups = [group for k, group in enumerate(groups) if k not in (a, b)] + [both]
+    groups.sort()
+
+    pages, places = [], [None] * len(shown)
+    for number, group in enumerate(groups):
+        side, corners = _smallest([sizes[i] for i in group])
+        palette, scale, _ = fit(group)
+        levels = [np.zeros((side >> level,) * 2, dtype=int) for level in range(LEVELS)]
+        for i, (x, y) in zip(group, corners):
+            width, height = sizes[i]
+            places[i] = Place(number, x, y, width, height)
+            for level, texels in enumerate(levels):
+                texels[y >> level:(y + height) >> level, x >> level:(x + width) >> level] = _quantized(
+                    patterns[i][level] * (ONE >> scale), palette)
+        pages.append(texture_asset.Indexed((BYTE_MAX,) * TINT_RGB, [tuple(int(c) for c in row) for row in palette],
+                                           [texels.tolist() for texels in levels], scale=scale))
+    return Packed(pages, [places[k] for k in own], means[own])
