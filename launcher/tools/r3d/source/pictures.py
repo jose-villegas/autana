@@ -1,0 +1,419 @@
+"""Flat faces that are their object's picture, a sign's or a poster's, found by shape and look alone.
+
+A face is one flat connected piece of an object. It is the object's picture when it covers at least SHARE of the
+object's surface, is flat to a drawn pixel at the nearest view, is opaque, does not repeat its texture and has
+CONTRAST. It leaves the mesh as its own outline, a few triangles, and an upright tile of what it shows
+(texture/picture_pages.py). An object no deeper than a drawn pixel goes onto the picture whole. Every face of that
+size is reported with what kept it out."""
+from typing import NamedTuple
+
+import numpy as np
+
+from r3d.geometry import corner_edges, face_normals, weld_map
+from r3d.light import LIGHT_GAMMA
+from r3d.texture.picture_pages import ALIGN, LUMA, tile_sides
+
+# A little under one side of a box, 1/6: a rounded or trimmed one has more sides to it.
+SHARE = 0.15
+# Display steps of 255, the spread of a picture's luminance away from its edge.
+CONTRAST = 20.0
+# Neighbours whose normals turn less than this lie in one piece.
+FLAT_COS = np.cos(np.radians(10.0))
+# A texture drawn across more than one of itself is a pattern, not a picture; past one by half a texel's rounding.
+REPEAT = 1.05
+# Two pictures are one where their texture coordinates, and their sides' ratios, agree to this.
+SAME_UV = 0.02
+# The share of a picture its texture may cut out before its outline shows it.
+CUT_OUT = 0.02
+# Grid cells a tile texel is sampled at, per side.
+CELLS = 8
+# The least outline tolerance in cells: a slanted edge steps by one.
+STEP_CELLS = 1.5
+LOOP_POINTS = 128
+# Triangles sharing an edge are paired this far along its list: a back or a side may lie between two of one piece.
+EDGE_REACH = 3
+
+
+class Picture(NamedTuple):
+    owner: int
+    rows: np.ndarray     # source triangles it replaces
+    material: int
+    axes: np.ndarray     # (3, 3) rows: right, up, normal
+    corner: np.ndarray   # (3,) the tile's top left, on the plane
+    size: tuple          # (width, height), source units
+    tile: np.ndarray     # (height, width, 3) linear
+    points: np.ndarray   # (n, 3) the outline's corners
+    faces: np.ndarray    # (t, 3) into points, counter-clockwise from the front
+    uv: np.ndarray       # (3, 2) the texture at the tile's top left, top right and bottom left; NaN where it bends
+
+
+class _Rejected(Exception):
+    pass
+
+
+def flat_pieces(p, tri_v, tri_o):
+    """(piece per triangle, normals, areas): triangles of one object joined over shared edges with like normals."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    normals, area = face_normals(p, tri_v)
+    edges = np.sort(corner_edges(weld_map(p)[1][tri_v]), axis=1)
+    owner = np.tile(np.arange(len(tri_v)), 3)
+    keys = np.column_stack([edges, np.asarray(tri_o)[owner]])
+    order = np.lexsort(keys.T)
+    keys, owner = keys[order], owner[order]
+    pairs = []
+    for reach in range(1, EDGE_REACH + 1):
+        same = np.flatnonzero((keys[reach:] == keys[:-reach]).all(axis=1))
+        a, b = owner[same], owner[same + reach]
+        like = np.einsum("ij,ij->i", normals[a], normals[b]) >= FLAT_COS
+        pairs.append((a[like], b[like]))
+    a, b = (np.concatenate(side) for side in zip(*pairs))
+    graph = coo_matrix((np.ones(len(a), dtype=bool), (a, b)), shape=(len(tri_v),) * 2)
+    return connected_components(graph, directed=False)[1], normals, area
+
+
+def upright_axes(normal):
+    """Rows right, up, normal: up as near the world's as the plane allows, and north on a level one."""
+    normal = normal / np.linalg.norm(normal)
+    world = np.array([0.0, 1.0, 0.0]) if abs(normal[1]) < np.cos(np.radians(1.0)) else np.array([0.0, 0.0, -1.0])
+    right = np.cross(world, normal)
+    right /= np.linalg.norm(right)
+    return np.array([right, np.cross(normal, right), normal])
+
+
+def _rasterised(cells, shape):
+    """(triangle, barycentrics) of the frontmost of `cells`, (triangles, 3, 3) as column, row and depth towards the
+    eye, at each cell centre of a (rows, columns) grid; -1 where none is."""
+    owner, depth = np.full(shape, -1), np.full(shape, -np.inf)
+    weights = np.zeros((*shape, 3))
+    for number, corners in enumerate(cells):
+        across = np.column_stack([corners[:, :2], np.ones(3)])
+        if abs(np.linalg.det(across)) < 1e-9:
+            continue
+        low = np.maximum(np.floor(corners[:, 1::-1].min(axis=0)), 0).astype(int)
+        high = np.minimum(np.ceil(corners[:, 1::-1].max(axis=0)), shape).astype(int)
+        if (low >= high).any():
+            continue
+        y, x = np.mgrid[low[0]:high[0], low[1]:high[1]]
+        weight = np.stack([x + 0.5, y + 0.5, np.ones(x.shape)], axis=-1) @ np.linalg.inv(across)
+        near = weight @ corners[:, 2]
+        inside = (weight >= -1e-9).all(axis=2) & (near > depth[y, x])
+        at = y[inside], x[inside]
+        owner[at], depth[at], weights[at] = number, near[inside], weight[inside]
+    return owner, weights
+
+
+def _seen(src, rows, owner, weights, cell_area):
+    """(linear RGB, alpha) of each covered cell, sampled at the level its size asks for."""
+    on = owner >= 0
+    number, bary = owner[on], weights[on]
+    rgb, alpha = np.zeros((len(number), 3)), np.ones(len(number))
+    corners = src.p[src.tri_v[rows]]
+    world = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1)
+    for material in np.unique(src.tri_m[rows][number]):
+        mine = src.tri_m[rows][number] == material
+        kd = np.array(src.materials.get(src.names[material], {}).get("Kd", (1.0, 1.0, 1.0)))
+        texture = src.textures[material]
+        if texture is None:
+            rgb[mine] = kd ** LIGHT_GAMMA
+            continue
+        uv = np.asarray(src.uv)[src.tri_t[rows[number[mine]]]]
+        spans = _crossed(*uv.transpose(1, 2, 0)) * np.prod(texture.size)
+        texels = np.abs(spans) / np.maximum(world[number[mine]], 1e-12) * cell_area
+        shown = texture.sample(np.einsum("ij,ijk->ik", bary[mine], uv), 0.5 * np.log2(np.maximum(texels, 1.0)))
+        rgb[mine], alpha[mine] = shown[:, :3] * kd, shown[:, 3]
+    if src.colors is not None:
+        rgb *= np.einsum("ij,ijk->ik", bary, src.colors[src.tri_v[rows[number]]])
+    return rgb, alpha
+
+
+def _boundary(mask):
+    """The corners (column, row) around the one part of `mask`, with it on the left as rows run up the page."""
+    padded = np.pad(mask, 1)
+    inner = padded[1:-1, 1:-1]
+    starts = {}
+    # Rows run down, so a cell's four sides are walked to be counter-clockwise once they are turned up.
+    for (dy, dx), first, last in (((1, 0), (0, 1), (1, 1)), ((0, 1), (1, 1), (1, 0)),
+                                  ((-1, 0), (1, 0), (0, 0)), ((0, -1), (0, 0), (0, 1))):
+        beside = padded[1 + dy:padded.shape[0] - 1 + dy, 1 + dx:padded.shape[1] - 1 + dx]
+        for y, x in np.argwhere(inner & ~beside):
+            starts.setdefault((x + first[0], y + first[1]), []).append((x + last[0], y + last[1]))
+    at = begin = min(starts)
+    loop, heading = [], None
+    while True:
+        ways = starts[at]
+        if heading is not None and len(ways) > 1:
+            # Two cells touch at this corner: turning towards the part keeps the walk on one of them.
+            ways.sort(key=lambda way: -((way[1] - at[1]) * heading[0] - (way[0] - at[0]) * heading[1]))
+        way = ways.pop()
+        loop.append(at)
+        heading = way[0] - at[0], way[1] - at[1]
+        at = way
+        if at == begin:
+            return np.array(loop, dtype=float)
+
+
+def _simplified(loop, tolerance):
+    """The fewest corners of the closed `loop` with each side within `tolerance` of it, chosen among LOOP_POINTS even
+    points and the corners Douglas and Peucker keep at a cell's step."""
+    def off(first, last):
+        a, b = loop[first], loop[last % len(loop)]
+        between = loop[first + 1:last]
+        along = b - a
+        length = np.linalg.norm(along)
+        if not len(between):
+            return 0.0, first
+        away = (np.abs((between[:, 0] - a[0]) * along[1] - (between[:, 1] - a[1]) * along[0]) / length if length
+                else np.linalg.norm(between - a, axis=1))
+        return away.max(), first + 1 + int(away.argmax())
+
+    def kept(first, last):
+        distance, middle = off(first, last)
+        return [first] if distance <= STEP_CELLS else kept(first, middle) + kept(middle, last)
+
+    # Both ends of the loop's longest chord from its corner are corners.
+    begin = int(np.linalg.norm(loop - loop.mean(axis=0), axis=1).argmax())
+    loop = np.roll(loop, -begin, axis=0)
+    far = int(np.linalg.norm(loop - loop[0], axis=1).argmax())
+    even = np.linspace(0, len(loop), LOOP_POINTS, endpoint=False).astype(int).tolist()
+    corners = sorted({*kept(0, far), *kept(far, len(loop)), *even, len(loop)})
+    # (sides, summed error, the corner before) of the best way to each corner.
+    best = [(0, 0.0, None)]
+    for k in range(1, len(corners)):
+        ways = []
+        for before in range(k - 1, -1, -1):
+            distance = off(corners[before], corners[k])[0]
+            if k - before == 1 or distance <= tolerance:
+                ways.append((best[before][0] + 1, best[before][1] + distance, before))
+            elif distance > 2 * tolerance:
+                break
+        best.append(min(ways))
+    chosen, at = [], best[-1][2]
+    while at is not None:
+        chosen.append(corners[at])
+        at = best[at][2]
+    return loop[chosen[::-1]]
+
+
+def _crossed(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def ear_clipped(points):
+    """Triangles over the simple counter-clockwise polygon `points`, its fattest ear first."""
+    left, faces = list(range(len(points))), []
+    while len(left) > 3:
+        best = None
+        for k, tip in enumerate(left):
+            before, after = left[k - 1], left[(k + 1) % len(left)]
+            a, b, c = points[before], points[tip], points[after]
+            area = _crossed(a, b, c)
+            if area <= 0 or any(_crossed(a, b, q) >= 0 and _crossed(b, c, q) >= 0 and _crossed(c, a, q) >= 0
+                                for q in (points[i] for i in left if i not in (before, tip, after))):
+                continue
+            longest = max(np.linalg.norm(b - a), np.linalg.norm(c - b), np.linalg.norm(a - c))
+            if best is None or area / longest ** 2 > best[0]:
+                best = area / longest ** 2, k, (before, tip, after)
+        if best is None:
+            raise _Rejected("outline crosses itself")
+        faces.append(best[2])
+        del left[best[1]]
+    return np.array([*faces, tuple(left)])
+
+
+def _outline(covered, corners, tolerance):
+    """The outline of the cells `covered` as (column, row) points with rows up, and its triangles. `corners` are the
+    source's own, taken where a traced one lies on it."""
+    from scipy import ndimage
+
+    height, width = covered.shape
+    parts, count = ndimage.label(covered)
+    sizes = np.bincount(parts.ravel())[1:]
+    if (sizes > CELLS ** 2).sum() > 1:
+        raise _Rejected("more than one part")
+    covered = parts == 1 + int(sizes.argmax())
+    outside, count = ndimage.label(np.pad(~covered, 1, constant_values=True))
+    holes = np.bincount(outside.ravel())[1:]
+    holes[outside[0, 0] - 1] = 0
+    if (holes > CELLS ** 2).any():
+        raise _Rejected("has a hole")
+    covered = (outside != outside[0, 0])[1:-1, 1:-1]
+    if ndimage.distance_transform_edt(~covered).max() <= tolerance:
+        points = np.array([[0, 0], [width, 0], [width, height], [0, height]], dtype=float)
+        return points, np.array([[0, 1, 2], [0, 2, 3]])
+    loop = _boundary(covered)
+    loop[:, 1] = height - loop[:, 1]
+    points = _simplified(loop, tolerance)
+    apart = np.linalg.norm(points[:, None] - corners[None], axis=2)
+    points = np.where(apart.min(axis=1, keepdims=True) <= 2 * STEP_CELLS, corners[apart.argmin(axis=1)], points)
+    points = points[(points != np.roll(points, 1, axis=0)).any(axis=1)]
+    if len(points) < 3:
+        raise _Rejected("no area")
+    return points, ear_clipped(points)
+
+
+def _contrast(tile, covered):
+    """The luminance spread, in display steps, of the texels away from the edge."""
+    from scipy import ndimage
+
+    luma = 255 * np.maximum(tile, 0.0) ** (1 / LIGHT_GAMMA) @ LUMA
+    inside = ndimage.binary_erosion(covered, iterations=max(1, min(covered.shape) // 10), border_value=0)
+    return float(luma[inside].std()) if inside.any() else 0.0
+
+
+def _tile_uv(src, piece, low, size, flat, material):
+    """The texture coordinates `material` has at the tile's top left, top right and bottom left, NaN unless one
+    affine map gives every corner of the flat `piece` its own."""
+    own = src.tri_m[piece] == material
+    if src.textures[material] is None:
+        return np.full((3, 2), np.nan)
+    at = (flat[own][..., :2].reshape(-1, 2) - low) / size
+    at = np.column_stack([at[:, 0], 1 - at[:, 1], np.ones(len(at))])
+    uv = np.asarray(src.uv)[src.tri_t[piece[own]]].reshape(-1, 2)
+    turn = np.linalg.lstsq(at, uv, rcond=None)[0]
+    if np.abs(at @ turn - uv).max() > SAME_UV:
+        return np.full((3, 2), np.nan)
+    return np.array([[0, 0, 1], [1, 0, 1], [0, 1, 1]]) @ turn
+
+
+def _shared_tiles(pictures):
+    """Each picture with the largest tile among those showing the same part of a texture at the same shape."""
+    out, kept = list(pictures), []
+    for i in sorted(range(len(pictures)), key=lambda i: (-pictures[i].tile.size, i)):
+        own = pictures[i]
+        same = next((big for big in kept if big.material == own.material
+                     and np.allclose(np.divide(big.size, own.size), 1, atol=SAME_UV)
+                     and np.allclose(big.uv, own.uv, rtol=0, atol=SAME_UV)), None)
+        if same is None:
+            kept.append(own)
+        else:
+            out[i] = own._replace(tile=same.tile)
+    return out
+
+
+def _picture(src, rows, piece, normal, pixel, record):
+    """The Picture the object's triangles `rows` show from the front of their flat `piece`."""
+    from scipy import ndimage
+
+    axes = upright_axes(normal)
+    corners = src.p[src.tri_v[rows]] @ axes.T
+    flat = src.p[src.tri_v[piece]] @ axes.T
+    if np.ptp(flat[..., 2]) > pixel:
+        raise _Rejected("not flat")
+    low, high = corners[..., :2].min(axis=(0, 1)), corners[..., :2].max(axis=(0, 1))
+    size = high - low
+    if max(size) < ALIGN * pixel:
+        raise _Rejected("small")
+    width, height = tile_sides(size, pixel)
+    record.update(texels=f"{width}x{height}")
+    cell = size / (np.array([width, height]) * CELLS)
+    grid = np.empty_like(corners)
+    grid[..., 0] = (corners[..., 0] - low[0]) / cell[0]
+    grid[..., 1] = (high[1] - corners[..., 1]) / cell[1]
+    grid[..., 2] = corners[..., 2]
+    owner, weights = _rasterised(grid, (height * CELLS, width * CELLS))
+    covered = owner >= 0
+    rgb, alpha = _seen(src, rows, owner, weights, cell.prod())
+    if (alpha < 0.5).mean() > CUT_OUT:
+        raise _Rejected("cut out")
+    image = np.zeros((*covered.shape, 3))
+    image[covered] = rgb
+    # What the outline takes in beyond the source shows the nearest of it.
+    image = image[tuple(ndimage.distance_transform_edt(~covered, return_distances=False, return_indices=True))]
+    tile = image.reshape(height, CELLS, width, CELLS, 3).mean(axis=(1, 3))
+    texels = covered.reshape(height, CELLS, width, CELLS).all(axis=(1, 3))
+    contrast = _contrast(tile, texels)
+    record.update(contrast=round(contrast, 1))
+    if contrast < CONTRAST:
+        raise _Rejected("contrast")
+    own = np.column_stack([grid[..., 0].ravel(), height * CELLS - grid[..., 1].ravel()])
+    tolerance = max(STEP_CELLS, 0.5 * pixel / cell.max())
+    points, faces = _outline(covered, own, tolerance)
+    plane = float(np.average(flat[..., 2]))
+    placed = np.column_stack([points * cell + low, np.full(len(points), plane)]) @ axes
+    materials, counts = np.unique(src.tri_m[piece], return_counts=True)
+    material = int(materials[counts.argmax()])
+    return Picture(int(src.tri_o[rows[0]]), rows, material, axes, np.array([low[0], high[1], plane]) @ axes,
+                   tuple(size), tile, placed, faces, _tile_uv(src, piece, low, size, flat, material))
+
+
+def nearest_seen(query, views, face_lens):
+    """find_pictures()'s `nearest` over the (eye, forward) `views`: a point counts where `query` sees it unhidden."""
+    from r3d.cards.choose import traced_probes
+
+    def nearest(points, normals):
+        depth = np.full(len(points), np.inf)
+        for ids, z, _, directions, _, _, _, _, seen in traced_probes(points, views, face_lens, query):
+            shown = seen & (np.einsum("ij,ij->i", directions, normals[ids]) < 0)
+            np.minimum.at(depth, ids[shown], z[shown])
+        return depth
+    return nearest
+
+
+def find_pictures(src, nearest, focal):
+    """(pictures, report): the Pictures of `src` (mesh_source.load_source's), and a row for every textured face of
+    at least SHARE of its object. `nearest(points, normals)` is the least depth a view sees each point's front at,
+    infinite where none does, and `focal` the drawn pixels a unit of slope covers."""
+    if not len(src.tri_v):
+        return [], []
+    tri_o, tri_m = np.asarray(src.tri_o), np.asarray(src.tri_m)
+    piece, normals, area = flat_pieces(src.p, src.tri_v, tri_o)
+    of_object = np.bincount(tri_o, weights=area)
+    piece_area = np.bincount(piece, weights=area)
+    order = np.argsort(piece, kind="stable")
+    first = np.searchsorted(piece[order], np.arange(len(piece_area)))
+    holder = tri_o[order[first]]
+    textured = np.array([texture is not None for texture in src.textures], dtype=bool)
+    pictured = np.bincount(piece, weights=textured[tri_m]) > 0
+    large = np.flatnonzero(pictured & (piece_area >= SHARE * of_object[holder]) & (piece_area > 0))
+    by_object = np.argsort(tri_o, kind="stable")
+    ends = np.searchsorted(tri_o[by_object], np.arange(len(of_object) + 1))
+
+    members = [order[first[k]:first[k + 1] if k + 1 < len(first) else len(order)] for k in large]
+    normal = np.array([area[rows] @ normals[rows] for rows in members]).reshape(-1, 3)
+    normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-30)
+    samples = [src.p[src.tri_v[rows]].mean(axis=1) for rows in members]
+    count = [len(points) for points in samples]
+    depth = (np.minimum.reduceat(nearest(np.concatenate(samples), np.repeat(normal, count, axis=0)),
+                                 np.r_[0, np.cumsum(count)[:-1]]) if members else np.zeros(0))
+    pictures, report = [], []
+    pieces_of = {}
+    for index, k in enumerate(large):
+        pieces_of.setdefault(int(holder[k]), []).append(index)
+    for owner, own in sorted(pieces_of.items()):
+        whole = by_object[ends[owner]:ends[owner + 1]]
+        left = np.setdiff1d(whole, np.concatenate([members[i] for i in own]))
+        # The nearest first: it takes what is left of an object flat enough to go onto it.
+        for i in sorted(own, key=lambda i: (depth[i], -piece_area[large[i]], i)):
+            rows, pixel = members[i], depth[i] / focal
+            record = dict(object=src.object_names[owner], material=src.names[tri_m[rows[area[rows].argmax()]]],
+                          triangles=len(rows), share=round(float(piece_area[large[i]] / of_object[owner]), 3),
+                          nearest=round(float(depth[i]), 1), texels="", contrast="", outline="", status="kept", reason="")
+            report.append(record)
+            try:
+                if not np.isfinite(depth[i]):
+                    raise _Rejected("unseen")
+                for material in np.unique(tri_m[rows]):
+                    if textured[material]:
+                        uv = np.asarray(src.uv)[src.tri_t[rows[tri_m[rows] == material]]]
+                        if (np.ptp(uv, axis=(0, 1)) > REPEAT).any():
+                            raise _Rejected("repeats")
+                taken = rows
+                if len(left) and np.ptp(src.p[src.tri_v[whole]] @ normal[i]) <= pixel:
+                    taken = np.union1d(rows, left)
+                try:
+                    picture = _picture(src, taken, rows, normal[i], pixel, record)
+                except _Rejected:
+                    if taken is rows:
+                        raise
+                    taken = rows
+                    picture = _picture(src, taken, rows, normal[i], pixel, record)
+            except _Rejected as why:
+                record["reason"] = str(why)
+                continue
+            left = np.setdiff1d(left, taken)
+            record.update(status="picture", reason="whole object" if len(taken) > len(rows) else "", triangles=len(taken),
+                          outline=len(picture.faces))
+            pictures.append(picture)
+    return _shared_tiles(pictures), report
