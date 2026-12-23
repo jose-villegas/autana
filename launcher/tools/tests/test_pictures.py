@@ -126,6 +126,9 @@ class PictureRuleTests(unittest.TestCase):
         wall.o = [0] * len(wall.o)
         bent = Scene().fan([(0, 0, 0), (30, 0, 2), (30, 40, 2), (0, 40, 0)], FULL, 0, 1)
         bent.fan([(30, 0, 2), (60, 0, 0), (60, 40, 0), (30, 40, 2)], FULL, 0, 1)
+        window = Scene().sign(30.0, 60.0)
+        window.fan([(170, 0, 0), (170, 60, 0), (170, 60, -6), (170, 0, -6)], FULL, 0, 0)
+        window.fan([(0, 200, 0), (6, 200, 0), (6, 200, -6), (0, 200, -6)], FULL, 0, 0)
         cases = {
             "repeats": Scene().sign(uv=((0, 0), (3, 0), (3, 1), (0, 1))).found(),
             "cut out": Scene(picture_texture(alpha=0.0)).sign().found(),
@@ -133,6 +136,8 @@ class PictureRuleTests(unittest.TestCase):
             "unseen": Scene().sign().found(depth=np.inf),
             "small": Scene().sign().found(depth=20 * DEPTH),
             "not flat": bent.found(),
+            "no board": Scene().sign(depth=40.0).found(),
+            "a part": window.found(),
         }
         for reason, (found, report) in cases.items():
             with self.subTest(reason=reason):

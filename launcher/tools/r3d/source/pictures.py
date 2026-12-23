@@ -1,8 +1,8 @@
 """Flat faces that are their object's picture, a sign's or a poster's, found by shape and look alone.
 
-A face is one flat connected piece of an object. It is the object's picture when it covers at least SHARE of the
-object's surface, is flat to a drawn pixel at the nearest view, is opaque, does not repeat its texture and has
-CONTRAST. It leaves the mesh as its own outline, a few triangles, and an upright tile of what it shows
+A face is one flat connected piece of an object, at least SHARE of its surface. It is the object's picture when the
+object is a board around it (BOARD_DEPTH, OUTLINE) and it is flat to a drawn pixel at the nearest view, is opaque, does
+not repeat its texture and has CONTRAST. It leaves the mesh as its own outline, a few triangles, and an upright tile of what it shows
 (texture/picture_pages.py). An object no deeper than a drawn pixel goes onto the picture whole. Every face of that
 size is reported with what kept it out."""
 from typing import NamedTuple
@@ -13,8 +13,13 @@ from r3d.geometry import corner_edges, face_normals, weld_map
 from r3d.light import LIGHT_GAMMA
 from r3d.texture.picture_pages import ALIGN, LUMA, tile_sides
 
-# A little under one side of a box, 1/6: a rounded or trimmed one has more sides to it.
-SHARE = 0.15
+# Of its object's surface: one side of a box is 1/6, less when the box is rounded or trimmed. Smaller faces are not
+# looked at.
+SHARE = 1 / 8
+# A picture hangs on a board: an object no deeper than this share of the face's long side.
+BOARD_DEPTH = 1 / 2
+# The least share of its object's outline, the convex one seen head-on: a pane is part of a window, not its picture.
+OUTLINE = 1 / 8
 # Display steps of 255, the spread of a picture's luminance away from its edge.
 CONTRAST = 20.0
 # Neighbours whose normals turn less than this lie in one piece.
@@ -71,6 +76,21 @@ def flat_pieces(p, tri_v, tri_o):
     a, b = (np.concatenate(side) for side in zip(*pairs))
     graph = coo_matrix((np.ones(len(a), dtype=bool), (a, b)), shape=(len(tri_v),) * 2)
     return connected_components(graph, directed=False)[1], normals, area
+
+
+def _check_board(whole, face, normal, area, record):
+    """Refuses a flat `face` of `area` (corners, (t, 3, 3)) whose object `whole` is no board around it."""
+    from scipy.spatial import ConvexHull
+
+    axes = upright_axes(normal)
+    seen = whole.reshape(-1, 3) @ axes.T
+    depth = np.ptp(seen[:, 2]) / np.ptp(face.reshape(-1, 3) @ axes[:2].T, axis=0).max()
+    outline = area / ConvexHull(seen[:, :2]).volume
+    record.update(depth=round(float(depth), 3), of_outline=round(float(outline), 3))
+    if depth > BOARD_DEPTH:
+        raise _Rejected("no board")
+    if outline < OUTLINE:
+        raise _Rejected("a part")
 
 
 def upright_axes(normal):
@@ -388,12 +408,13 @@ def find_pictures(src, nearest, focal):
         for i in sorted(own, key=lambda i: (depth[i], -piece_area[large[i]], i)):
             rows, pixel = members[i], depth[i] / focal
             record = dict(object=src.object_names[owner], material=src.names[tri_m[rows[area[rows].argmax()]]],
-                          triangles=len(rows), share=round(float(piece_area[large[i]] / of_object[owner]), 3),
+                          triangles=len(rows), share=round(float(piece_area[large[i]] / of_object[owner]), 3), depth="", of_outline="",
                           nearest=round(float(depth[i]), 1), texels="", contrast="", outline="", status="kept", reason="")
             report.append(record)
             try:
                 if not np.isfinite(depth[i]):
                     raise _Rejected("unseen")
+                _check_board(src.p[src.tri_v[whole]], src.p[src.tri_v[rows]], normal[i], piece_area[large[i]], record)
                 for material in np.unique(tri_m[rows]):
                     if textured[material]:
                         uv = np.asarray(src.uv)[src.tri_t[rows[tri_m[rows] == material]]]
