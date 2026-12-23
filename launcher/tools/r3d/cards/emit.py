@@ -13,6 +13,7 @@ from r3d.geometry import compact, face_normals
 from r3d.import_settings import active_mesh_rules, seal_camera
 from r3d.mesh_source import alpha_kept_source, with_triangles
 from r3d.objects.instances import place
+from r3d.stage_progress import progressed
 from r3d.worker_pool import NULL_RECORDER
 from r3d.poses import focal_px
 from r3d.reference_set import probe_views
@@ -512,10 +513,13 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
     material_probes = {}
 
     def make(group):
+        # Each made group is progress for a bake stage's guard: a fitted scene makes groups for hours.
         if group.material not in material_probes:
             material_probes[group.material], _ = material_views(src, group.material, settings, scene, query=query)
-        return make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
+        made = make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
                           views=material_probes[group.material], query=query, budget=budget)
+        progressed()
+        return made
 
     def fidelity(accepted, rows, keep):
         from r3d.cards.fidelity import CardPricing, score_groups

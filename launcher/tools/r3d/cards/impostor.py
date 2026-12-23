@@ -70,6 +70,12 @@ class SwitchRow:
     summed_level_wrong_order: int
     # The largest card deviation as on-screen parallax in panel pixels at this height.
     deviation_px: float
+    source_pixels: int = 0
+    summed_source_pixels: int = 0
+
+    def measured(self):
+        """Some summed view saw the source; an empty union is no evidence of agreement."""
+        return self.summed_source_pixels > 0
 
     def passes(self):
         return self.iou >= self.level_iou and self.wrong_order <= self.level_wrong_order
@@ -78,9 +84,9 @@ class SwitchRow:
         return self.summed_iou >= self.summed_level_iou and self.summed_wrong_order <= self.summed_level_wrong_order
 
     def switches(self):
-        """The impostor may stand in at this height: its cards stay within a pixel of the geometry and the summed
-        picture is no worse than the level's."""
-        return self.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX and self.summed_passes()
+        """The impostor may stand in at this height: the summed picture saw the source, its cards stay within a pixel
+        of the geometry, and the summed picture is no worse than the level's."""
+        return self.measured() and self.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX and self.summed_passes()
 
 
 @dataclass
@@ -103,7 +109,8 @@ def sweep_pixels(height):
 def always_card(rows):
     """A copy whose impostor may stand in at every measured height needs no level, so its impostor stands in for
     its geometry everywhere."""
-    return bool(rows) and all(row.switches() for row in rows)
+    return any(row.measured() for row in rows) and all(
+        row.switches() if row.measured() else row.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX for row in rows)
 
 
 def shape_sphere(carved):
@@ -218,12 +225,12 @@ def drawn_levels(mesh, reflect):
 def switch_counts(source, actual, object_id):
     before, after = source == object_id, actual == object_id
     wrong = (before ^ after) & (source != BACKGROUND_ID) & (actual != BACKGROUND_ID)
-    counts = tuple(int(np.count_nonzero(mask)) for mask in (before & after, before | after, wrong))
+    counts = tuple(int(np.count_nonzero(mask)) for mask in (before & after, before | after, wrong, before))
     return counts, wrong
 
 
 def switch_metrics(counts):
-    (common, union, wrong), (level_common, level_union, level_wrong) = counts.tolist()
+    (common, union, wrong, _), (level_common, level_union, level_wrong, _) = counts.tolist()
     return common / union if union else 1.0, level_common / level_union if level_union else 1.0, wrong, level_wrong
 
 
@@ -371,7 +378,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                 total = counts.setdefault(pixels, np.zeros_like(values))
                 total += values
                 if details is not None:
-                    common, union, wrong = values[0]
+                    common, union, wrong, _ = values[0]
                     rank = wrong, union - common - wrong
                     detail = details.setdefault(pixels, SwitchDetail([], crop, rank))
                     where = eye if to_source is None else place(eye[None], *to_source)[0]
@@ -386,7 +393,9 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
         if pixels in counts:
             summed += counts[pixels]
             deviation_px = impostor.deviation * pixels * view.panel_scale / (2 * radius)
-            row = SwitchRow(pixels, *switch_metrics(counts[pixels]), *switch_metrics(summed), deviation_px)
+            # Both comparisons use the same source picture.
+            row = SwitchRow(pixels, *switch_metrics(counts[pixels]), *switch_metrics(summed), deviation_px,
+                            source_pixels=int(counts[pixels][0, -1]), summed_source_pixels=int(summed[0, -1]))
             rows.append(row)
             if row.switches():
                 switch = pixels
