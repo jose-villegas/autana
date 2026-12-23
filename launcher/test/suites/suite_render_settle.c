@@ -889,10 +889,12 @@ test_checkpoint_before_settle_keeps_the_allocation_blank(void) {
     (void)frame(r, NULL, 0);
     uint16_t* allocation = c->settle.live_at;
     TEST_ASSERT_NOT_NULL(allocation);
-    restore_picture();
-    TEST_ASSERT_EQUAL_PTR(allocation, c->settle.live_at);
-    TEST_ASSERT_TRUE(c->settle.blank);
-    TEST_ASSERT_EQUAL_INT(0, frame(r, NULL, 0).settled_rows);
+    for (int restores = 0; restores < 2; restores++) {
+        restore_picture();
+        TEST_ASSERT_EQUAL_PTR(allocation, c->settle.live_at);
+        TEST_ASSERT_TRUE(c->settle.blank);
+        TEST_ASSERT_EQUAL_INT(0, frame(r, NULL, 0).settled_rows);
+    }
 }
 
 static void
@@ -931,10 +933,13 @@ test_checkpoint_after_grid_growth_uses_the_larger_allocation(void) {
     (void)frame(r, NULL, 0);
     TEST_ASSERT_EQUAL_INT(TILE_COLUMNS * TILE_ROWS, c->settle.capacity);
     uint16_t* allocation = c->settle.live_at;
-    restore_picture();
-    TEST_ASSERT_EQUAL_INT(1, render_settle_quiet(&c->settle, 0));
-    TEST_ASSERT_EQUAL_PTR(allocation, c->settle.live_at);
-    TEST_ASSERT_EQUAL_INT(TILE_COLUMNS * TILE_ROWS, c->settle.capacity);
+    for (int restores = 0; restores < 2; restores++) {
+        restore_picture();
+        TEST_ASSERT_EQUAL_INT(1, render_settle_quiet(&c->settle, 0));
+        TEST_ASSERT_EQUAL_PTR(allocation, c->settle.live_at);
+        TEST_ASSERT_EQUAL_INT(TILE_COLUMNS * TILE_ROWS, c->settle.capacity);
+        (void)frame(r, NULL, 0);
+    }
 }
 
 static void

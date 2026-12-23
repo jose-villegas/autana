@@ -273,14 +273,15 @@ render_settle_checkpoint_capture(checkpoint_t* saved, const render_settle_t* s) 
 
 bool
 render_settle_checkpoint_prepare(checkpoint_t* saved, render_settle_t* restored, render_settle_t* s) {
-    if (restored->live_at == NULL) {
+    /* The blocks tell whether tiles were captured: an earlier restore left its own allocation in `restored`. */
+    checkpoint_block_t* live_at = checkpoint_find(saved, restored->live_at);
+    checkpoint_block_t* refined = checkpoint_find(saved, restored->refined);
+    if (live_at == NULL || refined == NULL) {
         restored->columns = s->columns;
         restored->rows = s->rows;
         restored->blank = restored->blank || s->live_at != NULL;
     } else {
-        checkpoint_block_t* live_at = checkpoint_find(saved, restored->live_at);
-        checkpoint_block_t* refined = checkpoint_find(saved, restored->refined);
-        if (live_at == NULL || refined == NULL || !reserve(s, restored->columns * restored->rows)) {
+        if (!reserve(s, restored->columns * restored->rows)) {
             return false;
         }
         live_at->destination = s->live_at;
