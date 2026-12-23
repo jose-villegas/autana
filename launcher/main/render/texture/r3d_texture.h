@@ -31,15 +31,18 @@
 #define R3D_TEXTURE_AT_FORMAT           2U
 #define R3D_TEXTURE_AT_SIZE_LOG2        4U
 #define R3D_TEXTURE_AT_LEVELS           5U
-#define R3D_TEXTURE_AT_TINT             6U /* r, g, b: the hue the colormap lights the pattern with; then 3 zero bytes */
+#define R3D_TEXTURE_AT_TINT             6U /* r, g, b: the hue the colormap lights the pattern with */
 #define R3D_TEXTURE_TINT_RGB            3U /* the tint's r, g, b */
-#define R3D_TEXTURE_TINT_BYTES          6U /* the tint and its zero padding */
+#define R3D_TEXTURE_AT_SCALE            9U /* u8: the palette holds the pattern shifted down by this many bits */
+#define R3D_TEXTURE_AT_RESERVED         10U
+#define R3D_TEXTURE_RESERVED_BYTES      2U /* zero */
 #define R3D_TEXTURE_AT_PALETTE_OFF      12U
 #define R3D_TEXTURE_AT_TEXELS_OFF       16U
 #define R3D_TEXTURE_COLOURS             16  /* INDEX4's palette, and every texture's colormap row */
 #define R3D_TEXTURE_MASK1_COLOURS       2   /* colour 0 is never drawn, colour 1 every kept texel */
 #define R3D_TEXTURE_PALETTE_STRIDE      4   /* r, g, b, 0 */
-#define R3D_TEXTURE_ONE                 128 /* a palette channel of 1.0: the pattern may brighten its mean up to twice */
+#define R3D_TEXTURE_ONE                 128 /* a palette channel of 1.0 at scale 0: up to twice the mean */
+#define R3D_TEXTURE_SCALE_MAX           7   /* where a palette channel of 1 is 1.0 */
 #define R3D_TEXTURE_SIZE_LOG2_MIN       1   /* INDEX4's smallest level's side, 2: one byte holds a row */
 #define R3D_TEXTURE_MASK1_SIZE_LOG2_MIN 2   /* MASK1's smallest level's side, 4: a level is whole bytes */
 #define R3D_TEXTURE_INDEX4_PER_BYTE     2U  /* INDEX4 texels a byte */
@@ -61,6 +64,7 @@ typedef struct {
     uint8_t format;                                /* R3D_TEXTURE_INDEX4 or R3D_TEXTURE_MASK1 */
     uint8_t size_log2;                             /* level 0's side */
     uint8_t levels;                                /* level 0 and its mips, each half the last */
+    uint8_t scale;                                 /* the bits its palette is shifted down by */
     const uint8_t* palette;                        /* the asset's, while it stays open; NULL when not known */
     /* Panel RGB565 of each colour's albedo at each light level: a span
      * reads one a pixel. A streamer may point `texels` elsewhere: the span

@@ -3036,6 +3036,73 @@ test_a_mesh_without_an_index4_palette_takes_no_scratch(void) {
     TEST_ASSERT_EQUAL_size_t(0, r3d_texture_tints_scratch_bytes(c.texturing, &c.mesh));
 }
 
+/* Opens the fixture's entry again with `scale` in its header. */
+static asset_status_t
+open_scaled(int scale, r3d_texture_t* out) {
+    ltex[R3D_TEXTURE_AT_SCALE] = (uint8_t)scale;
+    const asset_view_t view = {ltex, TEX_BYTES};
+    return r3d_texture_from_asset(&view, out);
+}
+
+/* Each palette channel shifted down by the scale lights as the unscaled one. */
+static void
+test_a_scaled_palette_lights_as_the_unscaled_one(void) {
+    fixture();
+    r3d_texture_t* scaled = suite_test_calloc(1, sizeof *scaled);
+    uint8_t* palette = suite_test_calloc(TEXELS_OFF - PALETTE_OFF, 1);
+    memcpy(palette, ltex + PALETTE_OFF, TEXELS_OFF - PALETTE_OFF);
+    for (int scale = 0; scale <= 4; scale++) {
+        for (size_t i = 0; i < TEXELS_OFF - PALETTE_OFF; i++) {
+            ltex[PALETTE_OFF + i] = (uint8_t)(palette[i] >> scale);
+        }
+        TEST_ASSERT_EQUAL(ASSET_OK, open_scaled(scale, scaled));
+        TEST_ASSERT_EQUAL_MEMORY(texture->colormap, scaled->colormap, sizeof scaled->colormap);
+    }
+}
+
+/* A scale carries a colour past twice the mean, and white clamps. */
+static void
+test_a_scale_carries_a_colour_past_twice_the_mean(void) {
+    fixture();
+    const int level = R3D_TEXTURE_LIGHT_LEVELS / 8;
+    memset(ltex + PALETTE_OFF + R3D_TEXTURE_PALETTE_STRIDE, UINT8_MAX, R3D_TEXTURE_TINT_RGB);
+    r3d_texture_t* scaled = suite_test_calloc(1, sizeof *scaled);
+    for (int scale = 0; scale <= R3D_TEXTURE_SCALE_MAX; scale++) {
+        TEST_ASSERT_EQUAL(ASSET_OK, open_scaled(scale, scaled));
+        const int lit = ((UINT8_MAX << scale) * level * UINT8_MAX) / (R3D_TEXTURE_ONE * (R3D_TEXTURE_LIGHT_LEVELS - 1));
+        const uint16_t native = rgb565_swap(scaled->colormap[level][1]);
+        TEST_ASSERT_INT_WITHIN(1, mathi_min(lit, UINT8_MAX) >> 2, (int)rgb565_g6(native));
+    }
+}
+
+/* Lighting a scaled texture again, or a copy of it, keeps its scale. */
+static void
+test_a_scaled_texture_keeps_its_scale_when_lit_again(void) {
+    fixture();
+    r3d_texture_t* scaled = suite_test_calloc(1, sizeof *scaled);
+    TEST_ASSERT_EQUAL(ASSET_OK, open_scaled(1, scaled));
+    r3d_texture_t* copy = suite_test_calloc(1, sizeof *copy);
+    *copy = *scaled;
+    r3d_texture_light(copy, ltex + R3D_TEXTURE_AT_TINT);
+    TEST_ASSERT_TRUE(memcmp(texture->colormap, copy->colormap, sizeof copy->colormap) != 0);
+    TEST_ASSERT_EQUAL_MEMORY(scaled->colormap, copy->colormap, sizeof copy->colormap);
+}
+
+/* A scale past the last, or a byte set after it, is refused. */
+static void
+test_a_scale_past_the_last_and_the_reserved_bytes_are_refused(void) {
+    fixture();
+    TEST_ASSERT_EQUAL(ASSET_OK, open_scaled(R3D_TEXTURE_SCALE_MAX, texture));
+    TEST_ASSERT_EQUAL(ASSET_ERR_FORMAT, open_scaled(R3D_TEXTURE_SCALE_MAX + 1, texture));
+    TEST_ASSERT_EQUAL(ASSET_ERR_FORMAT, open_scaled(UINT8_MAX, texture));
+    for (int i = 0; i < (int)R3D_TEXTURE_RESERVED_BYTES; i++) {
+        ltex[R3D_TEXTURE_AT_RESERVED + i] = 1;
+        TEST_ASSERT_EQUAL(ASSET_ERR_FORMAT, open_scaled(0, texture));
+        ltex[R3D_TEXTURE_AT_RESERVED + i] = 0;
+    }
+    TEST_ASSERT_EQUAL(ASSET_OK, open_scaled(0, texture));
+}
+
 void
 run_r3d_texture_suite(void) {
     RUN_TEST(test_textured_covers_what_plain_covers);
@@ -3054,6 +3121,10 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_moved_texels_draw_without_the_entry);
     RUN_TEST(test_texel_at_the_mean_draws_the_vertex_colour);
     RUN_TEST(test_entry_rejects_bad_headers);
+    RUN_TEST(test_a_scaled_palette_lights_as_the_unscaled_one);
+    RUN_TEST(test_a_scale_carries_a_colour_past_twice_the_mean);
+    RUN_TEST(test_a_scaled_texture_keeps_its_scale_when_lit_again);
+    RUN_TEST(test_a_scale_past_the_last_and_the_reserved_bytes_are_refused);
     RUN_TEST(test_mask1_entry_opens_with_its_format_levels_and_texels);
     RUN_TEST(test_mask1_level_0_side_below_4_is_refused);
     RUN_TEST(test_mask1_last_level_below_4_is_refused);

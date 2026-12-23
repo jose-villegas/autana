@@ -1,4 +1,5 @@
 """LTEX and LUVS writers: layouts round trip, the pattern averages one on screen."""
+import dataclasses
 import pathlib
 import sys
 import types
@@ -80,6 +81,28 @@ class LtexTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ltex.decode(broken)
 
+    def test_scale_round_trips_in_its_own_byte(self):
+        plain = simple_indexed()
+        entry = ltex.pack_ltex(plain)
+        self.assertEqual(plain.scale, 0)
+        self.assertEqual(entry[ltex.SCALE_AT:ltex.SCALE_AT + 3], bytes(3))
+        for scale in range(ltex.SCALE_MAX + 1):
+            scaled = ltex.pack_ltex(dataclasses.replace(plain, scale=scale))
+            self.assertEqual(ltex.decode(scaled).scale, scale)
+            self.assertEqual(scaled[:ltex.SCALE_AT] + scaled[ltex.SCALE_AT + 1:],
+                             entry[:ltex.SCALE_AT] + entry[ltex.SCALE_AT + 1:])
+
+    def test_bad_scale_and_reserved_bytes_are_refused(self):
+        plain = simple_indexed()
+        for scale in (-1, ltex.SCALE_MAX + 1):
+            with self.subTest(scale=scale), self.assertRaises(ValueError):
+                ltex.pack_ltex(dataclasses.replace(plain, scale=scale))
+        for at, value in ((0, ltex.SCALE_MAX + 1), (1, 1), (2, 1)):
+            entry = bytearray(ltex.pack_ltex(plain))
+            entry[ltex.SCALE_AT + at] = value
+            with self.subTest(at=at), self.assertRaises(ValueError):
+                ltex.check(bytes(entry))
+
     def test_decode_rejects_wrong_length(self):
         entry = ltex.pack_ltex(simple_indexed())
         for broken in (entry[:-1], entry + b"\0"):
@@ -110,6 +133,17 @@ class MaterialTextureTests(unittest.TestCase):
         # The pattern is not flat: dark and light squares differ.
         values = level_palette_values(indexed, 0)
         self.assertGreater(values.max() - values.min(), ltex.ONE * 0.5)
+
+    def test_scale_keeps_a_stroke_past_twice_the_mean(self):
+        source = flat_source(0.1)
+        source[:2] = display_to_linear(0.9)
+        want = 0.9 / 0.2  # the display mean: an eighth of the rows at 0.9
+        clipped = level_palette_values(ltex.material_texture(source, 16), 0)
+        self.assertEqual(clipped.max(), ltex.BYTE_MAX)
+        scaled = ltex.material_texture(source, 16, scale=2)
+        self.assertEqual(scaled.scale, 2)
+        bright = level_palette_values(scaled, 0).max() * (1 << scaled.scale) / ltex.ONE
+        self.assertAlmostEqual(bright, want, delta=0.05 * want)
 
     def test_levels_halve(self):
         indexed = ltex.material_texture(checker_source(0.2, 0.8), SIZE)

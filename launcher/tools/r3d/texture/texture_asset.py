@@ -3,7 +3,7 @@ The layout constants belong to render/texture/r3d_texture.h."""
 import dataclasses
 import pathlib
 
-from build.c_header import read_define, read_defines, read_version
+from build.c_header import read_defines, read_version
 from r3d.mesh_asset import checked_struct
 
 OWNER = pathlib.Path(__file__).resolve().parents[3] / "main/render/texture/r3d_texture.h"
@@ -11,12 +11,14 @@ TYPE = b"LTEX"
 UVS_TYPE = b"LUVS"  # a mesh's texturing, written by uv_transfer.py
 VERSION = read_version(OWNER, "R3D_TEXTURE_VERSION")
 INDEX4, MASK1, MASK1_PER_BYTE, MASK1_SIZE_LOG2_MIN, MASK1_COLOURS, INDEX4_PER_BYTE, \
-    COLOURS, PALETTE_STRIDE, ONE, SIZE_LOG2_MIN, SIZE_LOG2_MAX, TINT_RGB = read_defines(OWNER, "R3D_TEXTURE_",
+    COLOURS, PALETTE_STRIDE, ONE, SIZE_LOG2_MIN, SIZE_LOG2_MAX, TINT_RGB, \
+    SCALE_MAX, SCALE_AT, RESERVED_BYTES = read_defines(OWNER, "R3D_TEXTURE_",
         ("INDEX4", "MASK1", "MASK1_PER_BYTE", "MASK1_SIZE_LOG2_MIN", "MASK1_COLOURS",
-         "INDEX4_PER_BYTE", "COLOURS", "PALETTE_STRIDE", "ONE", "SIZE_LOG2_MIN", "SIZE_LOG2_MAX", "TINT_RGB"))
-TINT_PADDING = read_define(OWNER, "R3D_TEXTURE_TINT_BYTES") - TINT_RGB
+         "INDEX4_PER_BYTE", "COLOURS", "PALETTE_STRIDE", "ONE", "SIZE_LOG2_MIN", "SIZE_LOG2_MAX", "TINT_RGB",
+         "SCALE_MAX", "AT_SCALE", "RESERVED_BYTES"))
 HEADER_FIELDS = (("VERSION", "H"), ("FORMAT", "H"), ("SIZE_LOG2", "B"), ("LEVELS", "B"),
-                 ("TINT", f"{TINT_RGB}s{TINT_PADDING}x"), ("PALETTE_OFF", "I"), ("TEXELS_OFF", "I"))
+                 ("TINT", f"{TINT_RGB}s"), ("SCALE", "B"), ("RESERVED", f"{RESERVED_BYTES}s"),
+                 ("PALETTE_OFF", "I"), ("TEXELS_OFF", "I"))
 HEADER = checked_struct(OWNER, "R3D_TEXTURE", HEADER_FIELDS)
 BYTE_MAX = 255
 NIBBLE_BITS = 4
@@ -28,9 +30,10 @@ GAMMA = 2.2
 @dataclasses.dataclass
 class Indexed:
     tint: tuple            # r, g, b the colormap lights the pattern with, 0..255 display
-    palette: list          # COLOURS (r, g, b), ONE = the pattern's display mean
+    palette: list          # COLOURS (r, g, b), ONE >> scale = the pattern's display mean
     levels: list           # each level's rows of palette indices, level 0 first, each half the last
     format: int = INDEX4
+    scale: int = 0         # the bits the palette is shifted down by, so the pattern may pass twice its mean
 
 
 def size_log2_of(size, minimum=SIZE_LOG2_MIN):
@@ -40,12 +43,13 @@ def size_log2_of(size, minimum=SIZE_LOG2_MIN):
     return log2
 
 
-def material_texture(linear_rgb, size, tint=None):
+def material_texture(linear_rgb, size, tint=None, scale=0):
     """`linear_rgb` (h, w, 3) linear albedo, as obj.Texture's level 0, as an Indexed `size` texels a side: each
     level box-filtered from the source in linear light, then in display space divided by the source's mean there
     (the span multiplies display values, so the pattern averages 1.0 on screen) and quantized with Floyd-Steinberg
     to level 0's palette. `tint` (r, g, b, 0..255) is the hue the colormap lights it with, the display mean of the
-    texture when None."""
+    texture when None. `scale` shifts the palette down so a pattern past 2 << scale times its mean clips, not one
+    past twice it."""
     import numpy as np
     from PIL import Image
 
@@ -57,7 +61,7 @@ def material_texture(linear_rgb, size, tint=None):
         channels = [Image.fromarray(rgb[..., k].astype(np.float32), mode="F").resize((side, side), Image.BOX)
                     for k in range(TINT_RGB)]
         linear = np.stack([np.asarray(channel, dtype=np.float64) for channel in channels], axis=2)
-        pattern = np.maximum(linear, 0.0) ** (1.0 / GAMMA) / mean * ONE
+        pattern = np.maximum(linear, 0.0) ** (1.0 / GAMMA) / mean * (ONE / (1 << scale))
         return Image.fromarray(np.clip(np.rint(pattern), 0, BYTE_MAX).astype(np.uint8), mode="RGB")
 
     first = level_image(size).quantize(COLOURS, dither=Image.Dither.FLOYDSTEINBERG)
@@ -71,7 +75,7 @@ def material_texture(linear_rgb, size, tint=None):
         tint = np.minimum(mean, 1.0) * BYTE_MAX
     return Indexed(tuple(int(round(float(c))) for c in tint),
                    [tuple(palette[i * TINT_RGB:(i + 1) * TINT_RGB]) for i in range(COLOURS)],
-                   [level.astype(int).tolist() for level in levels])
+                   [level.astype(int).tolist() for level in levels], scale=scale)
 
 
 def bayer(side):
@@ -148,6 +152,8 @@ def pack_ltex(indexed):
     masked = indexed.format == MASK1
     if indexed.format not in (INDEX4, MASK1):
         raise ValueError("LTEX format is invalid")
+    if not 0 <= indexed.scale <= SCALE_MAX:
+        raise ValueError(f"LTEX scale {indexed.scale} is not from 0 to {SCALE_MAX}")
     minimum = MASK1_SIZE_LOG2_MIN if masked else SIZE_LOG2_MIN
     log2 = size_log2_of(side, minimum)
     count = MASK1_COLOURS if masked else COLOURS
@@ -166,33 +172,35 @@ def pack_ltex(indexed):
             for row in rows:
                 texels.extend(row[x] | (row[x + 1] << NIBBLE_BITS) for x in range(0, len(row), INDEX4_PER_BYTE))
     header = HEADER.pack(VERSION, indexed.format, log2, len(indexed.levels), bytes(indexed.tint),
-                         HEADER.size, HEADER.size + len(palette))
+                         indexed.scale, bytes(RESERVED_BYTES), HEADER.size, HEADER.size + len(palette))
     return header + palette + bytes(texels)
 
 
 def check(entry):
-    """An LTEX entry's (format, size log2, levels, tint, palette offset, texels offset), after checking its header
-    and that its levels fill the entry exactly; struct only, so a build without numpy can check a texture."""
-    version, fmt, log2, count, tint, palette_off, texels_off = HEADER.unpack_from(entry)
+    """An LTEX entry's (format, size log2, levels, tint, scale, palette offset, texels offset), after checking its
+    header and that its levels fill the entry exactly; struct only, so a build without numpy can check a texture."""
+    version, fmt, log2, count, tint, scale, reserved, palette_off, texels_off = HEADER.unpack_from(entry)
     masked = fmt == MASK1
     minimum = MASK1_SIZE_LOG2_MIN if masked else SIZE_LOG2_MIN
     if (version != VERSION or fmt not in (INDEX4, MASK1) or count < 1 or
             not minimum <= log2 <= SIZE_LOG2_MAX or log2 - (count - 1) < minimum):
         raise ValueError("LTEX version, format or levels are invalid")
+    if scale > SCALE_MAX or any(reserved):
+        raise ValueError("LTEX scale or reserved bytes are invalid")
     colours = MASK1_COLOURS if masked else COLOURS
     if palette_off != HEADER.size or texels_off != palette_off + colours * PALETTE_STRIDE:
         raise ValueError("LTEX palette offsets are invalid")
     per_byte = MASK1_PER_BYTE if masked else INDEX4_PER_BYTE
     if texels_off + sum((1 << (log2 - level)) ** 2 // per_byte for level in range(count)) != len(entry):
         raise ValueError("LTEX levels do not match the entry size")
-    return fmt, log2, count, tint, palette_off, texels_off
+    return fmt, log2, count, tint, scale, palette_off, texels_off
 
 
 def decode(entry):
     """The Indexed an LTEX entry holds."""
     import numpy as np
 
-    fmt, log2, count, tint, palette_off, texels_off = check(entry)
+    fmt, log2, count, tint, scale, palette_off, texels_off = check(entry)
     masked = fmt == MASK1
     colours = MASK1_COLOURS if masked else COLOURS
     palette = [tuple(entry[palette_off + i * PALETTE_STRIDE:palette_off + i * PALETTE_STRIDE + TINT_RGB])
@@ -209,4 +217,4 @@ def decode(entry):
             indices = np.column_stack([packed & ((1 << NIBBLE_BITS) - 1), packed >> NIBBLE_BITS]).ravel()
         levels.append(indices.reshape(side, side).astype(int).tolist())
         at += size
-    return Indexed(tuple(tint), palette, levels, fmt)
+    return Indexed(tuple(tint), palette, levels, fmt, scale)
