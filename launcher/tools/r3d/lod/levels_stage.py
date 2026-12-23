@@ -8,6 +8,7 @@ from r3d.lit_mesh import finest_triangles, read_rest_mesh, rest_bundle_entries
 from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.morph import morph_blob
 from r3d.lod.seen_triangles import cull_scene
+from r3d.texture import held_pages
 
 
 def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **options):
@@ -37,9 +38,12 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     morph = any(kind == morph_asset.TYPE and key in replaced for key, kind, _ in entries)
     q, rgb, tris, double, face = finest_triangles(mesh)
     build_morph = morph_blob if morph else None
+    pages = held_pages.read(entries)
     rest, _ = rest_bundle_entries(name, q / mesh.position_scale, rgb, tris, double, position_scale=mesh.position_scale,
                                   meshlet_triangles=meshlet_triangles, face_rgb=face, lod=lod, mesh_builder=bake_lit_mesh,
-                                  morph=build_morph if camera is None else None, **options)
+                                  morph=build_morph if camera is None else None,
+                                  page_of=None if pages is None else lambda part: held_pages.match(pages, part.pos, part.tris)[0],
+                                  **options)
     entries = [row for row in entries if row[0] not in replaced]
     if camera is not None:
         rest, entries = cull_scene(rest, entries, copies, camera, build_morph)

@@ -2,13 +2,15 @@
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import mesh_bundle  # noqa: E402
+from r3d import lit_mesh, mesh_bundle  # noqa: E402
 from r3d.lit_mesh import bundle_entries, build_lit_mesh, read_bundle_mesh  # noqa: E402
+from r3d.lod.levels_stage import levels  # noqa: E402
 from r3d.texture import held_pages, scaled_texture, source_charts, texture_asset as ltex, uv_transfer  # noqa: E402
 
 SCALE = 4
@@ -81,6 +83,27 @@ class HeldPageTests(unittest.TestCase):
                                                      first_page=2)
         self.assertEqual([material for material, _ in charts], [2, 0])
         self.assertEqual(codes.tolist(), [2, uv_transfer.PLAIN, 1])
+
+    def test_a_page_stays_in_one_part_when_the_rest_splits(self):
+        count = 40
+        points = np.concatenate([QUAD + [12 * i, 0, 0] for i in range(count)])
+        tris = np.concatenate([FACES + 4 * i for i in range(count)])
+        signs = (1, 22, 38)
+        rows = np.concatenate([[2 * i, 2 * i + 1] for i in signs])
+        hold = held_pages.hold(points, tris[rows], np.tile(TEXELS[FACES], (3, 1, 1)), np.zeros(6, int), [page(1)], SCALE)
+        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
+                              position_scale=SCALE, meshlet_triangles=4)
+        entries = bundle_entries("m", mesh)
+
+        def pictures(entries):
+            with mock.patch.object(lit_mesh, "MAX_VERTICES", len(mesh.pos) * 3 // 5):
+                done, copies = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", False, 4))
+            parts = [read_bundle_mesh(done, part) for part in mesh_bundle.rest_parts(done, copies)]
+            self.assertEqual(sum(len(part.tris) for part in parts), len(tris))
+            return [int((held_pages.match(hold, part.pos, part.tris)[0] >= 0).sum()) for part in parts]
+
+        self.assertNotIn(0, pictures(entries), "without its page the split parts them")
+        self.assertEqual(sorted(pictures([*entries, held_pages.entry("m", hold)])), [0, 6])
 
     def test_a_part_that_draws_no_page_is_left_plain(self):
         points, tris = wall()
