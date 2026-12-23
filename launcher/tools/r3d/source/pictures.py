@@ -412,8 +412,9 @@ def find_pictures(src, nearest, focal):
         for i in sorted(own, key=lambda i: (depth[i], -piece_area[large[i]], i)):
             rows, pixel = members[i], depth[i] / focal
             record = dict(object=src.object_names[owner], material=src.names[tri_m[rows[area[rows].argmax()]]],
-                          triangles=len(rows), share=round(float(piece_area[large[i]] / of_object[owner]), 3), depth="", of_outline="",
-                          nearest=round(float(depth[i]), 1), texels="", contrast="", outline="", status="kept", reason="")
+                          triangles=len(rows), share=round(float(piece_area[large[i]] / of_object[owner]), 3),
+                          depth="", of_outline="", nearest=round(float(depth[i]), 1), texels="", contrast="", outline="",
+                          status="kept", reason="")
             report.append(record)
             try:
                 if not np.isfinite(depth[i]):

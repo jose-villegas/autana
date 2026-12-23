@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from build.c_header import read_defines
+from build.c_header import read_define, read_defines
 from r3d.texture import texture_asset
 from r3d.texture.scaled_texture import SCALE_MAX, Scaled
 from r3d.texture.texture_asset import BYTE_MAX, COLOURS, GAMMA, INDEX4_PER_BYTE, ONE, TINT_RGB
@@ -20,6 +20,7 @@ ALIGN = 1 << (LEVELS - 1)
 LOSS = 2.0
 LUMA_R, LUMA_G, LUMA_B, LUMA_SHIFT, LIGHT_LEVELS = read_defines(
     texture_asset.OWNER, "R3D_TEXTURE_", ("LUMA_R", "LUMA_G", "LUMA_B", "LUMA_SHIFT", "LIGHT_LEVELS"))
+UV_STEP = 1 / (1 << read_define(texture_asset.OWNER, "R3D_TEXTURE_UV_SHIFT"))
 COLORMAP_BYTES = 2 * LIGHT_LEVELS * COLOURS  # RGB565
 LUMA = np.array([LUMA_R, LUMA_G, LUMA_B]) / (1 << LUMA_SHIFT)
 KMEANS_ROUNDS = 8
@@ -50,6 +51,13 @@ def tile_sides(size, texel):
     a page is scaled to fit, both sides alike."""
     texel = max(texel, max(size) / PAGE_SIDE)
     return tuple(int(np.clip(np.rint(side / texel / ALIGN), 1, PAGE_SIDE // ALIGN)) * ALIGN for side in size)
+
+
+def place_texels(place, across):
+    """The page texels of the points `across` a picture, (n, 2) shares of its width and height from its top left. They
+    stay in the tile: its right and bottom edges are the next one's first texel."""
+    size = np.array([place.width, place.height])
+    return np.array([place.x, place.y]) + np.clip(across, 0.0, 1.0 - UV_STEP / size) * size
 
 
 def _levels(picture):

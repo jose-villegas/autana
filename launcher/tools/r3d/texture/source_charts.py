@@ -12,7 +12,7 @@ import numpy as np
 
 from r3d.geometry import (TriangleSearch, barycentric, corner_edges, face_normals, nearest_triangles, triangle_search,
                           weld_map)
-from r3d.texture import texture_asset
+from r3d.texture import held_pages, texture_asset
 from r3d.texture.uv_transfer import (CHARTS, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs, drawn_tint,
                                      matched, name_for_mesh, pack_luvs, texel_uvs, texture_name)
 
@@ -26,6 +26,8 @@ SAMPLES = np.array([[0.61, 0.23, 0.16], [0.16, 0.61, 0.23], [0.23, 0.16, 0.61], 
 UNMAPPED = -1
 # Stored units (1/16 texel) two pieces' UVs at one vertex may differ by and still share a chart: one texel.
 JOIN = 1 << UV_SHIFT
+# A picture page's repeat in stored units, past any of its UVs: none is moved by one.
+PAGE_REPEAT = 1 << 15
 # The least sine between two edges of a source triangle that spans an area, in float64.
 SLIVER = 1e-6
 
@@ -144,17 +146,20 @@ class _Chart:
         return np.where(self.held[:, None], self.uv - np.rint(middle / self.side).astype(np.int64) * self.side, 0)
 
 
-def cluster_charts(tris, uv, material, area, vertices, side):
+def cluster_charts(tris, uv, material, area, vertices, side, first_page=NONE):
     """(code per triangle, [(material, stored UVs)]) of one cluster: `tris` index its `vertices` vertices, `uv` are
     stored units and `side` a texture side in them. Each chart takes the material with the most area left, its largest
-    triangles first, and grows over the vertices it holds before it starts elsewhere."""
+    triangles first, and grows over the vertices it holds before it starts elsewhere. Materials from `first_page` on are
+    picture pages (held_pages.py), which do not repeat and take their charts first."""
     codes, charts = np.full(len(tris), PLAIN, dtype=np.uint8), []
     while len(charts) < CHARTS:
         left = (codes == PLAIN) & (material != NONE) & (area > 0)
         if not left.any():
             break
+        paged = left & (material >= first_page)
+        left = paged if paged.any() else left
         chosen = int(np.bincount(material[left], area[left]).argmax())
-        chart = _Chart(vertices, side)
+        chart = _Chart(vertices, side if chosen < first_page else PAGE_REPEAT)
         waiting = sorted(np.flatnonzero(left & (material == chosen)), key=lambda t: -area[t])
         while waiting:
             t = waiting.pop(next((i for i, t in enumerate(waiting) if chart.held[tris[t]].any()), 0))
@@ -167,17 +172,26 @@ def cluster_charts(tris, uv, material, area, vertices, side):
     return codes, charts
 
 
-def source_luvs(mesh, layout, material_ids):
+def source_luvs(mesh, layout, material_ids, pages=None):
     """The Luvs of `mesh` (lit_mesh.read_lit_mesh's) over its source's `layout`, in the bake's frame, for source
-    materials `material_ids`."""
-    if len(material_ids) > MATERIALS_MAX:
-        raise ValueError(f"{len(material_ids)} textured materials; LUVS holds {MATERIALS_MAX}")
+    materials `material_ids`. `pages` is held_pages.match()'s (page, UVs) per triangle, its pages numbered as the
+    materials after those."""
+    material_count = len(material_ids) + (0 if pages is None else pages[0].max(initial=-1) + 1)
+    if material_count > MATERIALS_MAX:
+        raise ValueError(f"{material_count} textured materials; LUVS holds {MATERIALS_MAX}")
     points, tris = np.asarray(mesh.pos, dtype=np.float64) / float(mesh.position_scale), np.asarray(mesh.tris)
-    corners = corner_uvs(points, tris, layout)
-    slot = np.full(max(0, layout.material.max(), *material_ids) + 1, NONE)
-    slot[list(material_ids)] = np.arange(len(material_ids))
-    material = np.where(corners.material == UNMAPPED, NONE, slot[corners.material])
-    uv = np.rint(np.where((material != NONE)[:, None, None], corners.uv, 0.0) * (1 << UV_SHIFT)).astype(np.int64)
+    material, uv = np.full(len(tris), NONE), np.zeros((len(tris), 3, 2), dtype=np.int64)
+    if material_ids:
+        corners = corner_uvs(points, tris, layout)
+        slot = np.full(max(0, layout.material.max(), *material_ids) + 1, NONE)
+        slot[list(material_ids)] = np.arange(len(material_ids))
+        material = np.where(corners.material == UNMAPPED, NONE, slot[corners.material])
+        uv = np.rint(np.where((material != NONE)[:, None, None], corners.uv, 0.0) * (1 << UV_SHIFT)).astype(np.int64)
+    if pages is not None:
+        paged = pages[0] >= 0
+        material = np.where(paged, len(material_ids) + pages[0], material)
+        uv = np.where(paged[:, None, None], pages[1], uv)
+    side = 0 if layout is None else layout.size << UV_SHIFT
     area = face_normals(points, tris)[1]
     uvs, uv_count = [np.zeros((len(points), 2), dtype=np.int16)], len(points)
     shifts = np.zeros(len(mesh.clusters), dtype=np.int32)
@@ -185,8 +199,8 @@ def source_luvs(mesh, layout, material_ids):
     codes = np.full(len(tris), PLAIN, dtype=np.uint8)
     for c, (vb, vc, tb, tc, *_box) in enumerate(mesh.clusters):
         own = slice(tb, tb + tc)
-        codes[own], charts = cluster_charts(tris[own] - vb, uv[own], material[own], area[own], vc,
-                                            layout.size << UV_SHIFT)
+        codes[own], charts = cluster_charts(tris[own] - vb, uv[own], material[own], area[own], vc, side,
+                                            len(material_ids) if pages is not None else NONE)
         for number, (chosen, stored) in enumerate(charts):
             materials[c, number] = chosen
             if number == 0:
@@ -195,21 +209,35 @@ def source_luvs(mesh, layout, material_ids):
                 shifts[c] = uv_count - vb
                 uvs.append(stored.astype(np.int16))
                 uv_count += vc
-    return Luvs(np.concatenate(uvs), shifts, materials, codes, len(points), len(material_ids))
+    return Luvs(np.concatenate(uvs), shifts, materials, codes, len(points), int(material_count))
 
 
-def source_entries(mesh, mesh_id, source, layout, patterns):
+def _used_pages(mesh, held):
+    """(the LTEX entries of `held` (held_pages.Hold) that `mesh` draws, held_pages.match()'s numbered over them)."""
+    page, uv = held_pages.match(held, mesh.pos, mesh.tris)
+    used = np.unique(page[page >= 0])
+    number = np.full(len(held.pages) + 1, -1)
+    number[used] = np.arange(len(used))
+    return [held.pages[k] for k in used], (number[page], uv)
+
+
+def source_entries(mesh, mesh_id, source, layout, patterns, pages=None):
     """The pack rows (name, type, bytes) texturing `mesh_id` over `source` and its `layout`: one LTEX per source
-    material matching `patterns` that has a texture, and the mesh's LUVS."""
-    textured = [i for i, texture in enumerate(source.textures) if texture is not None]
+    material matching `patterns` that has a texture, those of the picture `pages` (held_pages.Hold) it draws, and the
+    mesh's LUVS."""
+    entries, matches = ([], None) if pages is None else _used_pages(mesh, pages)
+    textured = [i for i, texture in enumerate(source.textures) if texture is not None] if patterns else []
     names = [source.names[i] for i in textured]
     for pattern in patterns:
         if not matched(names, [pattern]):
             raise ValueError(f"no textured source material matches {pattern!r}")
     chosen = [textured[k] for k in matched(names, patterns)]
-    luvs = source_luvs(mesh, layout, chosen)
+    if not chosen and not entries:
+        return []
+    luvs = source_luvs(mesh, layout, chosen, matches)
     rows = [(texture_name(mesh_id, k), texture_asset.TYPE,
              texture_asset.pack_ltex(texture_asset.material_texture(source.textures[i].levels[0], layout.size,
                                                                     drawn_tint(mesh, luvs, k))))
             for k, i in enumerate(chosen)]
+    rows += [(texture_name(mesh_id, len(chosen) + k), texture_asset.TYPE, entry) for k, entry in enumerate(entries)]
     return rows + [(name_for_mesh(mesh_id), TYPE, pack_luvs(luvs))]

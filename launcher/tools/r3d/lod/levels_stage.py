@@ -30,7 +30,7 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     entries = mesh_bundle.rename_rest(entries, copies, name)
     rest_assets = mesh_bundle.rest_asset_names(entries, mesh_bundle.rest_parts(entries, copies))
     expected = {kind for _, kind, _ in entries}
-    retained = (curve_format.TYPE, mesh_bundle.HOLD_TYPE)
+    retained = (curve_format.TYPE, *mesh_bundle.CARRIED_TYPES)
     claims = {key: (kind, blob) for key, kind, blob in entries if kind in retained}
     manifest = mesh_bundle.encode_manifest(copies)
     replaced = {key for key, kind, _ in entries if key in rest_assets and kind not in retained}

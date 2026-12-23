@@ -91,6 +91,12 @@ class PicturePagesTests(unittest.TestCase):
         packed = pages.picture_pages([picture, picture.copy()])
         self.assertEqual(packed.places[0], packed.places[1])
 
+    def test_texels_run_over_the_tile_and_no_further(self):
+        place = pages.Place(0, 32, 64, 24, 128)
+        texels = pages.place_texels(place, np.array([[0, 0], [0.5, 0.25], [1, 1]]))
+        np.testing.assert_allclose(texels[:2], [[32, 64], [44, 96]])
+        np.testing.assert_allclose(texels[2], [56 - 1 / 16, 192 - 1 / 16])
+
     def test_the_bytes_repeat(self):
         pictures = [striped(64, 32, RED, CREAM), striped(32, 32, BLUE, CREAM)]
         first, second = ([scaled_texture.pack(page) for page in pages.picture_pages(pictures).pages] for _ in range(2))
