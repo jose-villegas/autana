@@ -73,6 +73,11 @@ remove them.
 
 ## Far levels
 
+On a mesh with textures, whole clusters without a chart use the plain
+draw loop. With hidden-cluster culling on, a textured triangle also
+skips setup when every depth in its window box reaches its depth cap.
+Draws with writers keep the triangle because a writer can tag equal depths.
+
 A level from `texture.far_level` on reads no texel: the triangle goes to
 the solid fill, `r3d_span_triangle_mean()`, in one colour, its corners'
 mean, which is the surface's mean lit colour. It steps no u, v or light,
@@ -88,6 +93,17 @@ The crops are where the two differ most: a far triangle meeting a nearer one
 at a hard edge.
 
 ![The places the far levels change most, the source above every level's texels and the far levels untextured](../../images/render/bistro-street-far-levels.crops.png)
+
+### Earlier cutoffs
+
+At 184×224 over 1,321 frames of Bistro's path, 100 ms apart, each earlier
+cutoff shows most in the frame with the largest mean absolute RGB
+difference from level 4:
+
+| Cutoff | Worst frame | What it loses |
+|---|---|---|
+| 3 | 76.6 s | a strip of texture beside the curb, which leaves a seam |
+| 2 | 125.6 s | a band of cobbles across the street, drawn flat |
 
 ## Perspective
 
