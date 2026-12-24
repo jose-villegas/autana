@@ -15,6 +15,7 @@
 #include "r3d_pixel_lens.h"
 #include "raster_rig.h"
 #include "render/lod/r3d_lod.h"
+#include "render/path/r3d_path.h"
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span.h"
 #include "render/r3d_span_internal.h"
@@ -145,6 +146,29 @@ static void
 draw_corner(int which, float grey, const vec2f_t uv[3]) {
     draw_corner_far(which, grey, uv, 0);
 }
+
+#if R3D_PATHS
+static void
+test_a_hidden_texture_skips_the_row_walk(void) {
+    fixture();
+    clear();
+    r3d_span_target_t target = target_at(0);
+    target.skip_hidden = true;
+    const r3d_span_vertex_t a = vertex(0, 0, 0.5F, 128), b = vertex(SIDE, 0, 0.5F, 128), c = vertex(0, SIDE, 0.5F, 128);
+    const vec2f_t uv[3] = {0};
+    uint16_t* depth = buffers + PIXELS;
+    for (int i = 0; i < PIXELS; i++) {
+        depth[i] = R3D_DEPTH_NEAREST;
+    }
+    const uint64_t before = r3d_path_hits("texture.affine");
+    r3d_span_textured_triangle(&target, &a, &b, &c, uv, texture);
+    TEST_ASSERT_EQUAL_UINT(0, r3d_path_hits("texture.affine") - before);
+    depth[0] = R3D_DEPTH_EMPTY;
+    r3d_span_textured_triangle(&target, &a, &b, &c, uv, texture);
+    TEST_ASSERT_EQUAL_UINT(1, r3d_path_hits("texture.affine") - before);
+    TEST_ASSERT_GREATER_THAN_UINT16(R3D_DEPTH_EMPTY, depth[0]);
+}
+#endif
 
 static void
 random_triangle(rng_t* random, r3d_span_vertex_t v[3], vec2f_t uv[3]) {
@@ -1308,7 +1332,7 @@ static void
 draw_scene_into(scene_t* s, const r3d_span_target_t* target, bool textured) {
     const r3d_lens_t lens = r3d_pixel_lens(SIDE, SIDE);
     const uint16_t visible[1] = {0};
-    r3d_pipeline_transform(&s->mesh, &lens, visible, 1, s->cs, s->rows, false);
+    r3d_pipeline_transform(&s->mesh, &lens, visible, 1, s->cs, s->rows, target->skip_hidden);
     s->mesh.texturing = textured ? &s->texturing : NULL;
     r3d_pipeline_draw(&s->mesh, &lens, visible, 1, s->cs, s->rows, target, s->work);
 }
@@ -1754,6 +1778,61 @@ expect_drawn_textured(bool marked, int differing_pixels, const char* which) {
     } else {
         TEST_ASSERT_EQUAL_MESSAGE(0, differing_pixels, which);
     }
+}
+
+#if R3D_PATHS
+static void
+test_a_cluster_without_charts_uses_the_plain_loop(void) {
+    scene_t* s = scene_fixture();
+    place_two_triangles(s, 1);
+    const uint8_t none[R3D_TEXTURE_CHARTS] = {R3D_TEXTURE_NONE, R3D_TEXTURE_NONE};
+    scene_mesh_with(s, SCENE_TRIANGLES, 0, none, 1);
+    for (int skip = 0; skip <= 1; skip++) {
+        clear();
+        draw_scene(s, 0, false);
+        r3d_span_target_t target = target_at(1);
+        target.skip_hidden = skip != 0;
+        const uint64_t before = r3d_path_hits("draw.plain_clusters");
+        draw_scene_into(s, &target, true);
+        TEST_ASSERT_EQUAL_UINT(1, r3d_path_hits("draw.plain_clusters") - before);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY(colours_of(0), colours_of(1), PIXELS);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY(depths_of(0), depths_of(1), PIXELS);
+    }
+}
+#endif
+
+/* An unmarked cluster, one without charts and a marked one draw together as
+ * each does alone: a draw's place in one never carries into the next. */
+static void
+test_a_draw_goes_from_plain_clusters_back_to_a_textured_one(void) {
+    scene_t* s = scene_fixture();
+    two_triangles(s, code_at(0, R3D_TEXTURE_PLAIN) | code_at(1, 1), 1);
+    const uint8_t materials[][R3D_TEXTURE_CHARTS] = {
+        {0, R3D_TEXTURE_NONE}, {R3D_TEXTURE_NONE, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}};
+    const uint16_t triangle[] = {0, 0, 1};
+    const uint16_t order[] = {0, 1, 2};
+    const int32_t shifts[] = {0, 0, 0};
+    r3d_lit_cluster_t clusters[] = {s->cluster, s->cluster, s->cluster};
+    const int count = (int)(sizeof clusters / sizeof clusters[0]);
+    const r3d_lens_t lens = r3d_pixel_lens(SIDE, SIDE);
+    r3d_pipeline_transform(&s->mesh, &lens, order, 1, s->cs, s->rows, false);
+    for (int i = 0; i < count; i++) {
+        clusters[i].triangle_first = triangle[i];
+        clusters[i].triangle_count = 1;
+    }
+    s->mesh.clusters = clusters;
+    s->texturing.cluster_material = materials;
+    s->texturing.cluster_shift = shifts;
+    clear();
+    const r3d_span_target_t apart = target_at(0);
+    for (int i = 0; i < count; i++) {
+        r3d_pipeline_draw(&s->mesh, &lens, &order[i], 1, s->cs, NULL, &apart, s->work);
+    }
+    const r3d_span_target_t together = target_at(1);
+    r3d_pipeline_draw(&s->mesh, &lens, order, count, s->cs, NULL, &together, s->work);
+    TEST_ASSERT_GREATER_THAN(1, distinct_colours(0));
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(colours_of(0), colours_of(1), PIXELS);
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(depths_of(0), depths_of(1), PIXELS);
 }
 
 static void
@@ -3038,6 +3117,9 @@ test_a_mesh_without_an_index4_palette_takes_no_scratch(void) {
 
 void
 run_r3d_texture_suite(void) {
+#if R3D_PATHS
+    RUN_TEST(test_a_hidden_texture_skips_the_row_walk);
+#endif
     RUN_TEST(test_textured_covers_what_plain_covers);
     RUN_TEST(test_shared_edge_neither_cracks_nor_overlaps);
     RUN_TEST(test_affine_samples_the_texel_under_each_centre);
@@ -3099,6 +3181,10 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_luvs_cluster_materials_running_past_the_entry_are_refused);
     RUN_TEST(test_luvs_triangle_codes_running_past_the_entry_are_refused);
     RUN_TEST(test_luvs_names_a_material_the_pack_lacks);
+#if R3D_PATHS
+    RUN_TEST(test_a_cluster_without_charts_uses_the_plain_loop);
+#endif
+    RUN_TEST(test_a_draw_goes_from_plain_clusters_back_to_a_textured_one);
     RUN_TEST(test_only_triangles_on_a_chart_draw_textured);
     RUN_TEST(test_a_triangle_on_chart_1_draws_with_chart_1s_uvs);
     RUN_TEST(test_near_clipped_textured_triangle_keeps_its_coverage_and_its_pattern);
