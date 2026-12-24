@@ -20,6 +20,7 @@ from r3d.objects.stand_ins import StandIn
 from r3d.ray_query import RayQuery
 from r3d.reference_set import PROBE_SEED, probe_face
 from r3d.shade import shade_cards, shade_placed
+from r3d.stage_progress import progressed
 from r3d.views import probes
 from render.colour_maths import BLUR_SIGMA
 
@@ -264,6 +265,7 @@ def recover(pricing, plan, parents, claim):
     for parent in parents:
         groups = list(components(src, plan, parent))
         for group, shape, report in fits(pricing, parent, training(pricing, parent, groups)):
+            progressed()
             if (shape is None or not decide.fit_passes(report)
                     or not all(map(decide.coverage_passes, report['object_coverage'].values()))):
                 continue

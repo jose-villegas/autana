@@ -222,8 +222,10 @@ class ResidualTest(unittest.TestCase):
         def run(row, score):
             with patch.object(foliage, 'training', return_value=[]), \
                     patch.object(foliage, 'fits', return_value=[(group, shape, row)]), \
+                    patch.object(foliage, 'progressed') as progressed, \
                     patch.object(foliage, 'evaluate', return_value=score):
                 foliage.recover(self.pricing, self.plan, [self.parent], claim)
+            progressed.assert_called_once()
 
         for row, score in [(report.copy(), None), (report.copy(), (4., 0.)),
                            (dict(report, spill=CARD_SPILL_MAX + .01), (0., 1.)),
@@ -245,6 +247,53 @@ class ResidualTest(unittest.TestCase):
         np.testing.assert_array_equal(self.plan.ownership.claimed, np.arange(24) < 18)
         np.testing.assert_array_equal(self.plan.returned, returned)
         self.assertEqual(self.plan.meshes, ['existing floor'])
+
+    @needs_llvm
+    def test_retry_price_lights_the_card_the_leaves_and_the_source(self):
+        from r3d.import_settings import albedo_jobs, load_bake
+        from r3d.mesh_source import load_source, with_triangles
+        from r3d.ray_query import RayQuery
+        from tests import soup
+        from tests.test_cards import SIDE, SUBDIVISIONS, card_settings, leaf_import, quads
+
+        p, t = quads()
+        with tempfile.TemporaryDirectory() as directory:
+            settings = card_settings(leaf_import(pathlib.Path(directory), p, t))
+            src = load_source(settings)
+        rows = np.arange(len(t))
+        src = with_triangles(src, t, src.tri_t[rows], src.tri_m[rows], p=p, tri_o=src.tri_o[rows])
+        material = src.tri_m[0]
+        src.textures[material] = None
+        group = replace(self.parent[0], material=material, triangles=rows)
+        eye = SIDE
+        offset = SIDE / SUBDIVISIONS
+        pose = np.array([0., 0., eye, 0., 0., -1.])
+        job = albedo_jobs(settings)[0]
+        scene = NS(lights=[soup.sun(direction=(0., 0., 1.))], tonemap_white=1., indirect=NS(intensity=1.))
+
+        def score(z):
+            # At any depth the card covers the same pixels as the leaves.
+            xy = (emit.QUAD_CORNERS - .5) * SIDE * (eye - z) / eye
+            points = np.column_stack([xy, np.full(len(xy), z)])
+            shape = emit.masked_shape('leaf', material, [points], [np.ones_like(points)],
+                                      [np.ones((2, 2), bool)], [dict(n=np.array([0., 0., 1.]))])
+            pricing = fidelity.CardPricing(src, settings, scene, RayQuery(p, t), job,
+                                           probes=ProbeViews([], [pose], {}))
+            # The silhouette gate has its own tests. Here it always favours the card.
+            with patch.object(foliage, 'close_views', return_value=[pose]), \
+                    patch.object(foliage, 'compare', return_value=[foliage.Error(2, 2.), foliage.Error(1, 1.)]):
+                return len(t), *foliage.evaluate(pricing, group, shape, dict(probes={}), p, t)
+
+        # The saved triangles pay for a few pixels along the card's edge, but not for a shadow.
+        rate = 100.
+        behind, front = -offset, offset
+        self.assertTrue(decide.card_wins(2, score(behind), rate))
+        job.bake = load_bake(dict(ray_offset=offset / SUBDIVISIONS, colour_merge_step=1))
+        shadowed, sunlit = score(behind), score(front)
+        self.assertFalse(decide.card_wins(2, shadowed, rate))
+        # An unlit card would miss the lit source by its whole face, and so would unlit leaves.
+        self.assertTrue(decide.card_wins(2, sunlit, rate))
+        self.assertLess(shadowed[2], sunlit[1])
 
     @needs_llvm
     def test_two_separate_checker_leaves_share_the_remaining_planes(self):
