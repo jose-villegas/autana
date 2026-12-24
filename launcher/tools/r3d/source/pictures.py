@@ -46,6 +46,9 @@ END_GAP = 0.25
 # no more than PLAIN_LOSS display steps. Two street signs' backs lose 8 and 10; at four times, 14, and it shows.
 PLAIN_TEXELS = 2
 PLAIN_LOSS = 12.0
+# A part that ends on a board is held whole up to this many triangles: thinned, an arm stops short of its wall. The
+# street's bracket arms have 4 to 27.
+ARM_TRIANGLES = 32
 LOOP_POINTS = 128
 # Triangles sharing an edge are paired this far along its list: a back or a side may lie between two of one piece.
 EDGE_REACH = 3
@@ -53,7 +56,7 @@ EDGE_REACH = 3
 
 class End(NamedTuple):
     """Where a part that stays geometry met a board that left the mesh."""
-    rows: np.ndarray      # the source triangles held for it: those with a corner there and those they run into
+    rows: np.ndarray      # the source triangles held for it: its whole part, or those with a corner there
     vertices: np.ndarray  # those corners, into the source's points
     shift: np.ndarray     # (3,) what carries them onto the board
 
@@ -404,7 +407,8 @@ def _ends(src, rest, rows, pictures, axes, low, high, gap):
     # Corners of one end share a triangle.
     weld = weld_map(corners.reshape(-1, 3))[1].reshape(-1, 3)
     group = _joined(weld, over)
-    part, least, most = _welded_parts(corners), corners.min(axis=1), corners.max(axis=1)
+    part = _welded_parts(corners)
+    small = np.bincount(part)[part] <= ARM_TRIANGLES
     out = []
     for k in np.unique(group[over & level]):
         across = corners[over & (group == k)][:, 2]
@@ -418,8 +422,7 @@ def _ends(src, rest, rows, pictures, axes, low, high, gap):
         elif across.min() > plane:
             shift[2] = plane + gap - points[:, 2].min()
         arm = mine.any(axis=1)
-        met = (least <= most[arm].max(axis=0)).all(axis=1) & (most >= least[arm].min(axis=0)).all(axis=1)
-        arm |= met & ~np.isin(part, part[arm])
+        arm |= small & np.isin(part, part[arm])
         out.append(End(rest[arm], np.unique(src.tri_v[rest][mine]), shift @ axes))
     return tuple(out)
 
