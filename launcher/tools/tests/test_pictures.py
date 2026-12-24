@@ -60,13 +60,15 @@ class Scene:
             self.fan([corner[i] for i in side], FULL, owner, 0)
         return self
 
-    def frame(self, inner, outer, *, front=1.0, back=-6.0, sides=4):
+    def frame(self, inner, outer, *, front=1.0, back=-6.0, sides=4, flare=0.0):
         """A frame around a face: its front between the rectangles `inner` and `outer` (left, bottom, right, top) at
-        height `front`, `sides` of the four, then the walls inside and outside it down to the face and to `back`."""
+        height `front`, `sides` of the four, then the walls inside and outside it, down almost to the face and to
+        `back`, there `flare` wider."""
         def ring(box, z):
             left, bottom, right, top = box
             return [(left, bottom, z), (right, bottom, z), (right, top, z), (left, top, z)]
-        near, far, face, rear = ring(inner, front), ring(outer, front), ring(inner, 0.0), ring(outer, back)
+        near, far, face, rear = ring(inner, front), ring(outer, front), ring(inner, 0.2), ring(
+            np.add(outer, (-flare, -flare, flare, flare)), back)
         turns = [(k, (k + 1) % 4) for k in range(sides)]
         for a, b in turns:
             self.fan([far[a], far[b], near[b], near[a]], FULL, 0, 0)
@@ -251,13 +253,19 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(reasons(report), [("picture", "flat board")])
         np.testing.assert_allclose(picture.size, [60, 40])
 
-    def test_a_moulding_does_not_roughen_the_outline(self):
-        scene = Scene().sign()
-        scene.fan([(20, 39, 1), (30, 39, 1), (30, 40.7, 1), (20, 40.7, 1)], FULL, 0, 0)
+    def test_a_flared_rim_leaves_whole(self):
+        (picture,), _ = self.framed(flare=3.0).found()
+        self.assertEqual(sorted(picture.rows.tolist()), list(range(36)))
+        np.testing.assert_allclose(picture.size, [74, 54])
+
+    def test_an_arm_over_the_edge_stays_whole(self):
+        scene = self.framed()
+        for x in (40, 62):  # one part of two rectangles, the first within the outline
+            scene.fan([(x, 10, -2), (x + 22, 10, -2), (x + 22, 14, -2), (x, 14, -2)], FULL, 0, 0)
+        scene.fan([(20, 10, -2), (30, 10, -2), (30, 14, -2), (20, 14, -2)], FULL, 0, 0)
         (picture,), _ = scene.found()
-        self.assertEqual(sorted(picture.rows.tolist()), list(range(14)))
-        self.assertEqual(len(picture.faces), 2)
-        np.testing.assert_allclose(picture.size, [60, 40])
+        self.assertEqual(sorted(picture.rows.tolist()), [*range(36), 40, 41])
+        np.testing.assert_allclose(picture.size, [68, 48])
 
     def test_a_board_a_unit_holds_keeps_its_form(self):
         (picture,), report = self.framed().found(held=np.arange(36) == 12)

@@ -6,8 +6,8 @@ not repeat its texture and has CONTRAST. It leaves the mesh as its own outline, 
 what it shows (texture/picture_pages.py). An object no deeper than a drawn pixel goes onto the picture whole. Every face
 of that size is reported with what kept it out.
 
-A picture takes its whole board with it: everything within the front outline of the face and of what closes around it
-goes onto one plane, sides and body too. What stands off that outline, a bracket, stays geometry."""
+A picture takes its whole board with it: the part the face is on, those that close around it and those within their
+outline go onto one plane, sides and body too. A part that stands off that outline, a bracket, stays geometry."""
 from typing import NamedTuple
 
 import numpy as np
@@ -322,10 +322,10 @@ def _shared_tiles(pictures):
     return out
 
 
-def _board(src, whole, faces, piece, normals, axes, pixel):
-    """(rows, edges) of the board the object `whole` is around its flat `faces` (one, or two back to back; rows each,
-    the first towards `axes`' normal): a face's edge is it and any parallel piece that closes around it, seen
-    head-on, and `rows` all that lies within their outlines."""
+def _board(src, whole, faces, axes):
+    """(rows, edges) of the board the object `whole` is around its flat `faces` (one, or two back to back; rows each),
+    in whole welded parts, so an arm is never cut. A face's edge is the part it is on and every part that closes
+    around it, seen head-on along `axes`; `rows` adds the parts within that outline."""
     from scipy import ndimage
 
     corners = src.p[src.tri_v[whole]] @ axes.T
@@ -338,34 +338,40 @@ def _board(src, whole, faces, piece, normals, axes, pixel):
     def filled(on):
         return ndimage.binary_fill_holes(_rasterised(grid[on], shape)[0] >= 0)
 
-    turn = normals[whole] @ axes[2]
+    part = _welded_parts(corners)
+    parts = [part == k for k in np.unique(part)]
+    outlines = [filled(on) for on in parts]
     at = tuple(np.clip(grid[..., axis].astype(int), 0, shape[1 - axis] - 1) for axis in (1, 0))
     within, edges = np.zeros(len(whole), dtype=bool), []
-    for face, sign in zip(faces, (1, -1)):
+    for face in faces:
         own = np.isin(whole, face)
-        edge, outline = own, filled(own)
-        shown = outline
-        ahead = ~own & (sign * turn >= FLAT_COS)
-        for k in np.unique(piece[whole[ahead]]):
-            border = ahead & (piece[whole] == k)
-            around = filled(border)
-            if (shown & ~around).sum() <= CUT_OUT * shown.sum():
-                outline = outline | around
-                edge = edge | border
-        # A corner may round past the outline by a drawn pixel.
-        near = ndimage.distance_transform_edt(~outline) * cell <= pixel
-        within |= near[at].all(axis=1) | edge
+        shown = filled(own)
+        edge = own | np.any([on for on, outline in zip(parts, outlines)
+                             if (on & own).any() or (shown & ~outline).sum() <= CUT_OUT * shown.sum()], axis=0)
+        inside = (ndimage.distance_transform_edt(~filled(edge)) <= STEP_CELLS)[at].all(axis=1)
+        within |= edge | np.isin(part, np.setdiff1d(part, part[~inside]))
         edges.append(whole[edge])
-    return np.sort(whole[within]), edges
+    return whole[within], edges
 
 
-def _flattened(src, whole, sides, piece, normals, nearest, focal, held):
+def _welded_parts(corners):
+    """The number of the part each triangle of `corners` (t, 3, 3) is on: those that share a corner share a part."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    weld = weld_map(corners.reshape(-1, 3))[1].reshape(-1, 3)
+    graph = coo_matrix((np.ones(2 * len(weld), dtype=bool), (weld[:, :2].T.ravel(), weld[:, 1:].T.ravel())),
+                       shape=(weld.max() + 1,) * 2)
+    return connected_components(graph, directed=False)[1][weld[:, 0]]
+
+
+def _flattened(src, whole, sides, normals, nearest, focal, held):
     """`sides`, one or two back to back as (Picture, pixel, record), as the Pictures of their whole board: half way
     through it, or on the front when no view sees a lone side's back. A back that is seen is printed as it looks, a
     side of its own. Raises _Rejected to leave them as they are."""
     axes = upright_axes(sides[0][0].axes[2])
     faces = [picture.rows for picture, _, _ in sides]
-    rows, edges = _board(src, whole, faces, piece, normals, axes, min(pixel for _, pixel, _ in sides))
+    rows, edges = _board(src, whole, faces, axes)
     if held is not None and held[rows].any():
         raise _Rejected("in a unit")
     depth = src.p[src.tri_v[rows]] @ axes[2]
@@ -390,7 +396,7 @@ def _flattened(src, whole, sides, piece, normals, nearest, focal, held):
     return list(zip(out, (record for _, _, _, record in shown)))
 
 
-def _flat_boards(src, whole, sides, piece, normals, nearest, focal, held):
+def _flat_boards(src, whole, sides, normals, nearest, focal, held):
     """The (Picture, record) of each of one object's `sides`, its boards flat, then of the backs they show."""
     done, out, backs = set(), {}, []
     for i, (picture, _, record) in enumerate(sides):
@@ -405,7 +411,7 @@ def _flat_boards(src, whole, sides, piece, normals, nearest, focal, held):
             record["thickness"] = round(float(np.ptp(src.p[src.tri_v[whole]] @ picture.axes[2])), 1)
         else:
             try:
-                flat = _flattened(src, whole, [sides[k] for k in pair], piece, normals, nearest, focal, held)
+                flat = _flattened(src, whole, [sides[k] for k in pair], normals, nearest, focal, held)
             except _Rejected as why:
                 record["reason"] = f"no flat board: {why}"
         out.update(zip(pair, flat))
@@ -549,7 +555,7 @@ def find_pictures(src, nearest, focal, held=None):
             record.update(status="picture", reason="whole object" if len(taken) > len(rows) else "", triangles=len(taken),
                           outline=len(picture.faces))
             sides.append((picture, pixel, record))
-        flat = _flat_boards(src, whole, sides, piece, normals, nearest, focal, held)
+        flat = _flat_boards(src, whole, sides, normals, nearest, focal, held)
         for (_, _, record), (_, new) in zip(sides, flat):
             record.update(new)
         report += [record for _, record in flat[len(sides):]]
