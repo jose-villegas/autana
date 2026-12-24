@@ -7,7 +7,10 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from build.c_header import read_define  # noqa: E402
 from r3d.texture import picture_pages as pages, scaled_texture, texture_asset as ltex  # noqa: E402
+
+TINT_DARK = read_define(ltex.OWNER.with_name("r3d_texture_tint.h"), "R3D_TEXTURE_TINT_DARK")
 
 RED, BLUE = (0.5, 0.04, 0.04), (0.04, 0.05, 0.5)
 CREAM, NAVY = (0.8, 0.7, 0.5), (0.02, 0.03, 0.12)
@@ -22,11 +25,13 @@ def striped(height, width, ground, stroke):
 
 
 def drawn(page, place, mean, level=0):
-    """What the board shows of a tile under white light: its palette over ONE, lit at its mean's luminance."""
+    """What the board shows of a tile under white light: its palette over ONE, lit at its vertices' luminance in their
+    hue, or in the page's tint where they are too dark for one (r3d_texture_tint.c)."""
     indexed = np.asarray(page.indexed.levels[level])
     x, y, w, h = (value >> level for value in (place.x, place.y, place.width, place.height))
     palette = np.asarray(page.indexed.palette, dtype=float) * (1 << page.scale) / ltex.ONE
-    return palette[indexed[y:y + h, x:x + w]] * (mean @ pages.LUMA)
+    hue = np.array(page.indexed.tint, dtype=float) if mean.sum() < TINT_DARK else mean
+    return palette[indexed[y:y + h, x:x + w]] * hue * (mean @ pages.LUMA) / (hue @ pages.LUMA)
 
 
 class PicturePagesTests(unittest.TestCase):
@@ -39,6 +44,18 @@ class PicturePagesTests(unittest.TestCase):
             shown = 255 * want ** (1 / ltex.GAMMA)
             np.testing.assert_allclose(drawn(page, place, packed.means[0], level), shown, atol=8)
             want = want.reshape(want.shape[0] // 2, 2, want.shape[1] // 2, 2, 3).mean(axis=(1, 3))
+
+    def test_a_coloured_picture_keeps_its_white(self):
+        WHITE = (0.8, 0.8, 0.8)
+        for name, ground in (("red sign", (0.6, 0.01, 0.01)), ("blue plate", (0.01, 0.015, 0.09)),
+                             ("no blue", (0.5, 0.3, 0.0)), ("dark", (0.002, 0.0005, 0.0005))):
+            with self.subTest(name):
+                picture = np.empty((64, 64, 3))
+                picture[:] = ground
+                picture[:4] = WHITE if name != "dark" else (0.02, 0.02, 0.02)
+                packed = pages.picture_pages([picture])
+                np.testing.assert_allclose(drawn(packed.pages[0], packed.places[0], packed.means[0]),
+                                           255 * picture ** (1 / ltex.GAMMA), atol=8)
 
     def test_tiles_do_not_overlap_and_keep_whole_texels_at_the_last_level(self):
         pictures = [striped(*size, RED, CREAM) for size in ((128, 24), (64, 64), (32, 40), (8, 16), (64, 24))]

@@ -312,7 +312,7 @@ are all thin is refused: its curves need a mesh to belong to.
 the simplifier. Each becomes its own outline, single-sided and counted in the
 budget, over an upright tile on a shared INDEX4 page. The rest of the object
 stays a mesh. A vertex holds the picture's mean colour under the scene's light;
-the page holds the pattern over that mean.
+the page holds the pattern over that mean in each channel.
 
 ```toml
 [geometry]

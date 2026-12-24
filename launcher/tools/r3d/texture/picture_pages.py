@@ -1,9 +1,10 @@
 """Small pictures (a sign's face) packed onto shared INDEX4 pages.
 
 A tile's sides are whole ALIGN texels and it starts on one, so each of the LEVELS stored levels holds whole texels of
-one picture and needs no border. A page has one palette: a picture's colours over its own mean's luminance, so each
-draws with the mean light at its vertices whatever page it is on. Pictures join a page while that costs no bytes and
-no picture's palette error grows by more than LOSS."""
+one picture and needs no border. A page has one palette: a picture's colours over its own mean, channel by channel. The
+renderer lights a page in its vertices' hue (render/texture/r3d_texture_tint.h), so a picture's vertices give back the
+mean whatever page it is on. Pictures join a page while that costs no bytes and no picture's palette error grows by
+more than LOSS."""
 from typing import NamedTuple
 
 import numpy as np
@@ -18,6 +19,9 @@ LEVELS = 4
 ALIGN = 1 << (LEVELS - 1)
 # Display steps of 255, root mean square over a picture.
 LOSS = 2.0
+# A channel's brightest texel over its vertex colour, at most: past it the palette's steps are too coarse.
+PEAK_SHIFT = 2
+PEAK = BYTE_MAX / (ONE >> PEAK_SHIFT)
 LUMA_R, LUMA_G, LUMA_B, LUMA_SHIFT, LIGHT_LEVELS = read_defines(
     texture_asset.OWNER, "R3D_TEXTURE_", ("LUMA_R", "LUMA_G", "LUMA_B", "LUMA_SHIFT", "LIGHT_LEVELS"))
 UV_STEP = 1 / (1 << read_define(texture_asset.OWNER, "R3D_TEXTURE_UV_SHIFT"))
@@ -35,9 +39,10 @@ class Place(NamedTuple):
 
 
 class Packed(NamedTuple):
-    pages: list        # scaled_texture.Scaled, tint white
+    pages: list        # scaled_texture.Scaled, its tint the pictures' mean hue: what a dark triangle draws in
     places: list       # a Place per picture
-    means: np.ndarray  # (pictures, 3) each picture's display mean, 0..255: the colour its vertices take under white
+    means: np.ndarray  # (pictures, 3) the display colour, 0..255, its vertices take under white: its mean, a channel
+                       # raised to its peak over PEAK
 
 
 class _Fit(NamedTuple):
@@ -69,14 +74,14 @@ def _levels(picture):
     return [BYTE_MAX * np.maximum(level, 0.0) ** (1.0 / GAMMA) for level in levels]
 
 
-def _quantized(pattern, palette):
-    """Each texel's nearest palette entry."""
-    apart = np.linalg.norm(pattern.reshape(-1, 1, TINT_RGB) - palette.astype(np.float64), axis=2)
+def _quantized(pattern, palette, mean):
+    """Each texel's nearest palette entry as drawn over the vertex colour `mean`."""
+    apart = np.linalg.norm((pattern.reshape(-1, 1, TINT_RGB) - palette.astype(np.float64)) * mean, axis=2)
     return apart.argmin(axis=1).reshape(pattern.shape[:-1])
 
 
-def _fit(patterns, brightness):
-    """The _Fit of tiles whose levels over their own mean luminance are `patterns`, that luminance `brightness`."""
+def _fit(patterns, means):
+    """The _Fit of tiles whose levels over their own vertex colours `means` are `patterns`."""
     from PIL import Image
 
     peak = max(level.max() for levels in patterns for level in levels)
@@ -84,15 +89,18 @@ def _fit(patterns, brightness):
     while scale < SCALE_MAX and peak * (ONE >> scale) > BYTE_MAX:
         scale += 1
     unit = ONE >> scale
-    # Each picture counts the same whatever its size, and its error counts as bright as it is drawn.
+    # Each picture counts the same whatever its size, and a channel as bright as the pictures draw it.
     share = max(len(levels[0].reshape(-1, TINT_RGB)) for levels in patterns)
     texels = np.concatenate([np.resize(levels[0].reshape(-1, TINT_RGB), (share, TINT_RGB)) for levels in patterns])
-    strip = Image.fromarray(np.clip(np.rint(texels * unit), 0, BYTE_MAX).astype(np.uint8)[None])
+    weight = means.mean(axis=0)
+    weight = weight * BYTE_MAX / (texels * weight).max()
+    strip = Image.fromarray(np.rint(texels * weight).astype(np.uint8)[None])
     found = strip.quantize(COLOURS, method=Image.Quantize.MEDIANCUT, kmeans=KMEANS_ROUNDS,
                            dither=Image.Dither.NONE).getpalette()[:COLOURS * TINT_RGB]
-    palette = np.array(found + [0] * (COLOURS * TINT_RGB - len(found)), dtype=np.uint8).reshape(COLOURS, TINT_RGB)
-    errors = [np.sqrt(((palette[_quantized(levels[0] * unit, palette)] / unit - levels[0]) ** 2).mean()) * luminance
-              for levels, luminance in zip(patterns, brightness)]
+    drawn = np.array(found + [0] * (COLOURS * TINT_RGB - len(found))).reshape(COLOURS, TINT_RGB)
+    palette = np.clip(np.rint(drawn / weight * unit), 0, BYTE_MAX).astype(np.uint8)
+    errors = [np.sqrt((((palette[_quantized(levels[0] * unit, palette, mean)] / unit - levels[0]) * mean) ** 2).mean())
+              for levels, mean in zip(patterns, means)]
     return _Fit(palette, scale, np.array(errors))
 
 
@@ -143,16 +151,16 @@ def picture_pages(pictures, loss=LOSS):
         own.append(known.setdefault((picture.shape, picture.tobytes()), len(known)))
     first = [own.index(k) for k in range(len(known))]
     shown = [_levels(pictures[i]) for i in first]
-    means = np.array([levels[0].mean(axis=(0, 1)) for levels in shown]).reshape(-1, TINT_RGB)
-    brightness = np.maximum(means @ LUMA, 1.0)
-    patterns = [[level / luminance for level in levels] for levels, luminance in zip(shown, brightness)]
+    means = np.array([np.maximum(levels[0].mean(axis=(0, 1)), levels[0].max(axis=(0, 1)) / PEAK) for levels in shown])
+    means = np.maximum(means.reshape(-1, TINT_RGB), 1.0)
+    patterns = [[level / mean for level in levels] for levels, mean in zip(shown, means)]
     sizes = [levels[0].shape[1::-1] for levels in shown]
 
     fits = {}
 
     def fit(group):
         if group not in fits:
-            fits[group] = _fit([patterns[i] for i in group], brightness[list(group)])
+            fits[group] = _fit([patterns[i] for i in group], means[list(group)])
         return fits[group]
 
     groups = [(i,) for i in range(len(shown))]
@@ -183,8 +191,9 @@ def picture_pages(pictures, loss=LOSS):
             places[i] = Place(number, x, y, width, height)
             for level, texels in enumerate(levels):
                 texels[y >> level:(y + height) >> level, x >> level:(x + width) >> level] = _quantized(
-                    patterns[i][level] * (ONE >> scale), palette)
+                    patterns[i][level] * (ONE >> scale), palette, means[i])
+        hue = (means[list(group)] / (means[list(group)] @ LUMA)[:, None]).mean(axis=0)
         pages.append(Scaled(texture_asset.Indexed(
-            (BYTE_MAX,) * TINT_RGB, [tuple(int(c) for c in row) for row in palette],
+            tuple(int(c) for c in np.rint(BYTE_MAX * hue / hue.max())), [tuple(int(c) for c in row) for row in palette],
             [texels.tolist() for texels in levels]), scale))
     return Packed(pages, [places[k] for k in own], means[own])
