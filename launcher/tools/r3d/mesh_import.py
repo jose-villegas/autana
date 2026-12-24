@@ -325,6 +325,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
             mesh_report['bar_triangles'] = bar_count
             log(f"held bars: {len(rest.bars)} rectangles, {bar_count} triangles")
         picture_count = 0
+        covered = {}
         if rest.pictures:
             if not hasattr(rest, 'lit_pictures'):
                 rest.lit_pictures = shade_pictures(rest.pictures, job, scene, occluder, bounce)
@@ -332,6 +333,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
             picture_count = len(picture_owners)
             represented.update(part_rows(picture_owners, outlines[3]))
             mesh_report['picture_triangles'] = picture_count
+            covered = {int(obj): outlines[0][outlines[2][rows]] for obj, rows in grouped_indices(picture_owners).items()}
         missing = required_parts - represented
         missing_objects = np.setdiff1d(required_owners, [obj for obj, _ in represented])
         stand_ins = {}
@@ -371,7 +373,8 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                                                                    preserve_corners=True, **kw))
                              if job.bake and carve else None,
                 report=mesh_report, shapes=shapes, held=holds != FREE,
-                bar_count=bar_count + picture_count, stand_ins=stand_ins, defer_skirts=not measure and bool(getattr(renderer, "face_samples", None)),
+                bar_count=bar_count + picture_count, covered=covered, stand_ins=stand_ins,
+                defer_skirts=not measure and bool(getattr(renderer, "face_samples", None)),
                 camera=seal_camera(scene) if steps.seal_seams else None)
             track = not measure and getattr(renderer, "fit", None) is not None
             pinned = holds == PINNED

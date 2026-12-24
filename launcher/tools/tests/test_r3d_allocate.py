@@ -264,6 +264,35 @@ class SharedErrorTests(unittest.TestCase):
         self.assertTrue(piece.matches_shape(*arch_ring(16)))
         self.assertFalse(piece.matches_shape(*arch_ring(4)))
 
+    def test_a_ring_may_close_over_what_a_picture_covers(self):
+        points, faces = arch_ring(64)
+        # The half disc inside the ring, on its mid plane, and one beside the ring.
+        fan = arch_ring(64, inner=0., depth=0.)
+        filling = fan[0][fan[1]]
+        for name, covered, closes in (("open", None, False), ("filled", filling, True),
+                                      ("picture elsewhere", filling + [0., 300., 0.], False)):
+            with self.subTest(name):
+                piece = owner.Piece("arch", points, faces, 1, covered=covered)
+                self.assertEqual(piece.matches_shape(*arch_ring(4)), closes)
+                self.assertFalse(piece.matches_shape(*arch_ring(64, outer=130.)))
+
+    def test_the_pictures_of_an_object_reach_its_piece(self):
+        points, faces = arch_ring(16)
+        seen = []
+        allocate = owner.allocate
+
+        def spy(pieces, *args, **kwargs):
+            seen.extend(pieces)
+            return allocate(pieces, *args, **kwargs)
+
+        covered = points[faces[:2]]
+        allocation = simplify.Allocation(tri_o=np.zeros(len(faces), int), object_names=("ring",), material_names=("m",),
+                                         covered={0: covered}, report={})
+        with patch.object(owner, "allocate", spy):
+            simplify.simplify(points, np.full((len(points), 3), 128.), faces, np.zeros(len(faces), int), len(faces),
+                              allocation=allocation, colour_deviation=8)
+        np.testing.assert_array_equal(next(piece for piece in seen if piece.name == "0").covered, covered)
+
     def test_thin_walls_planks_and_sheets_keep_the_base_outline_resolution(self):
         wall, plank = (box(size) for size in ((200, 200, 5), (200, 20, 5)))
         tilt_degrees = 30
