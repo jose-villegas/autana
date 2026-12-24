@@ -115,8 +115,6 @@ class Allocation:
     floor_share: float | None = None
     output_owners: object = None
     bar_count: int = 0
-    # Each object's picture triangles, corners (n, 3, 3) by object id: what they cover needs no outline of its own.
-    covered: dict = field(default_factory=dict)
     skirts: SkirtEdges | None = field(init=False, default=None)
 
 
@@ -781,10 +779,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                                        named_parts)
         prepared[group] = used, collapse
         measure = partial(collapse.run, held=rest_locks[used])
-        covered = [allocation.covered[obj] for obj in np.unique(tri_o[rows]) if obj in allocation.covered]
         rest_pieces[group] = allocate.Piece(str(group), collapse.points, collapse.triangles, 1,
-                                            measure, int(held[rows].sum()),
-                                            covered=np.concatenate(covered) if covered else None)
+                                            measure, int(held[rows].sum()))
     stand_ins = allocation.stand_ins or {}
 
     def floor_name(obj):

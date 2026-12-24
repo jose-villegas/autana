@@ -94,8 +94,6 @@ class Piece:
     measure: Callable | None = None
     fixed: int = 0
     constant: bool = False
-    # Corners of the triangles its pictures draw, (n, 3, 3), or None: it may close over what they cover.
-    covered: np.ndarray | None = None
 
     def _candidate(self, error):
         if self.constant:
@@ -146,22 +144,12 @@ class Piece:
             outlines.append((side, distance_transform_edt(~mask), limit))
         return tuple(outlines)
 
-    @cached_property
-    def _bare_pixels(self):
-        """Per spill view, the pixels its pictures leave bare."""
-        if self.covered is None:
-            return (True,) * len(self._source_outlines)
-        corners = self.covered.reshape(-1, 3)
-        faces = np.arange(len(corners)).reshape(-1, 3)
-        return tuple(~np.isfinite(next(self._depth_views(corners, faces, side, axes=(axis,))))
-                     for axis, (side, _, _) in enumerate(self._source_outlines))
-
     def _outlines_stay(self, positions, triangles, views):
         for axis, (side, away, limit) in enumerate(self._source_outlines):
             drawn = (views[2 * axis] if side == OUTLINE_SIDE
                      else next(self._depth_views(positions, triangles, side, axes=(axis,))))
             mask = np.isfinite(drawn)
-            if (outline_spill(away, mask & self._bare_pixels[axis]) > limit
+            if (outline_spill(away, mask) > limit
                     or (side != OUTLINE_SIDE and mask_iou(away == 0, mask) < REFINED_OUTLINE_IOU)):
                 return False
         return True

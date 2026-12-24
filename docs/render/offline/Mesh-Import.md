@@ -311,9 +311,8 @@ are all thin is refused: its curves need a mesh to belong to.
 `geometry.pictures` takes flat faces that are their object's picture out of
 the simplifier. Each becomes its own outline, single-sided and counted in the
 budget, over an upright tile on a shared INDEX4 page. The rest of the object
-stays a mesh, and may close over what its pictures cover. A vertex holds the
-picture's mean colour under the scene's light; the page holds the pattern over
-that mean in each channel.
+stays a mesh. A vertex holds the picture's mean colour under the scene's light;
+the page holds the pattern over that mean in each channel.
 
 ```toml
 [geometry]
