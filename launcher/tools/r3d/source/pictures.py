@@ -43,9 +43,9 @@ STEP_CELLS = 1.5
 # Drawn pixels an end carried to a board's plane stops short of it, so the two never share a depth.
 END_GAP = 0.25
 # A seen back is no picture: its tile takes texels this many times as long where that moves it, in the mean square, by
-# no more than PLAIN_LOSS display steps.
-PLAIN_TEXELS = 4, 2
-PLAIN_LOSS = 6.0
+# no more than PLAIN_LOSS display steps. Two street signs' backs lose 8 and 10; at four times, 14, and it shows.
+PLAIN_TEXELS = 2
+PLAIN_LOSS = 12.0
 LOOP_POINTS = 128
 # Triangles sharing an edge are paired this far along its list: a back or a side may lie between two of one piece.
 EDGE_REACH = 3
@@ -462,19 +462,17 @@ def carried(p, pictures):
 
 
 def _back(src, rows, face, normal, pixel, record, **board):
-    """_picture() of a board's plain back, in the longest texels that show the same."""
+    """_picture() of a board's plain back, in longer texels where they show the same."""
     fine = _picture(src, rows, face, normal, pixel, record, **board)
-    height, width = fine.tile.shape[:2]
-    for longer in PLAIN_TEXELS:
-        coarse_record = dict(record)
-        coarse = _picture(src, rows, face, normal, pixel, coarse_record, texel=longer * pixel, **board)
-        h, w = coarse.tile.shape[:2]
-        shown = coarse.tile[np.arange(height) * h // height][:, np.arange(width) * w // width]
-        apart = 255 * (np.clip(shown, 0, 1) ** (1 / LIGHT_GAMMA) - np.clip(fine.tile, 0, 1) ** (1 / LIGHT_GAMMA))
-        if np.sqrt((apart ** 2).mean()) <= PLAIN_LOSS:
-            record.update(coarse_record)
-            return coarse
-    return fine
+    coarse_record = dict(record)
+    coarse = _picture(src, rows, face, normal, pixel, coarse_record, texel=PLAIN_TEXELS * pixel, **board)
+    (height, width), (h, w) = fine.tile.shape[:2], coarse.tile.shape[:2]
+    shown = coarse.tile[np.arange(height) * h // height][:, np.arange(width) * w // width]
+    apart = 255 * (np.clip(shown, 0, 1) ** (1 / LIGHT_GAMMA) - np.clip(fine.tile, 0, 1) ** (1 / LIGHT_GAMMA))
+    if np.sqrt((apart ** 2).mean()) > PLAIN_LOSS:
+        return fine
+    record.update(coarse_record)
+    return coarse
 
 
 def _flattened(src, whole, sides, normals, nearest, focal, held):

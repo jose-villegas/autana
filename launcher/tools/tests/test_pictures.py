@@ -303,7 +303,7 @@ class BoardTests(unittest.TestCase):
 
     def test_a_plain_back_takes_a_coarser_tile(self):
         front, back = self.framed().found(behind=True)[0]
-        self.assertLess(back.tile.size, front.tile.size / 4)
+        self.assertLess(back.tile.size, front.tile.size / 2)
 
     def test_a_board_a_unit_holds_keeps_its_form(self):
         (picture,), report = self.framed().found(held=np.arange(36) == 12)
