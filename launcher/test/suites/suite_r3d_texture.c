@@ -1801,6 +1801,40 @@ test_a_cluster_without_charts_uses_the_plain_loop(void) {
 }
 #endif
 
+/* An unmarked cluster, one without charts and a marked one draw together as
+ * each does alone: a draw's place in one never carries into the next. */
+static void
+test_a_draw_goes_from_plain_clusters_back_to_a_textured_one(void) {
+    scene_t* s = scene_fixture();
+    two_triangles(s, code_at(0, R3D_TEXTURE_PLAIN) | code_at(1, 1), 1);
+    const uint8_t materials[][R3D_TEXTURE_CHARTS] = {
+        {0, R3D_TEXTURE_NONE}, {R3D_TEXTURE_NONE, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}};
+    const uint16_t triangle[] = {0, 0, 1};
+    const uint16_t order[] = {0, 1, 2};
+    const int32_t shifts[] = {0, 0, 0};
+    r3d_lit_cluster_t clusters[] = {s->cluster, s->cluster, s->cluster};
+    const int count = (int)(sizeof clusters / sizeof clusters[0]);
+    const r3d_lens_t lens = r3d_pixel_lens(SIDE, SIDE);
+    r3d_pipeline_transform(&s->mesh, &lens, order, 1, s->cs, s->rows, false);
+    for (int i = 0; i < count; i++) {
+        clusters[i].triangle_first = triangle[i];
+        clusters[i].triangle_count = 1;
+    }
+    s->mesh.clusters = clusters;
+    s->texturing.cluster_material = materials;
+    s->texturing.cluster_shift = shifts;
+    clear();
+    const r3d_span_target_t apart = target_at(0);
+    for (int i = 0; i < count; i++) {
+        r3d_pipeline_draw(&s->mesh, &lens, &order[i], 1, s->cs, NULL, &apart, s->work);
+    }
+    const r3d_span_target_t together = target_at(1);
+    r3d_pipeline_draw(&s->mesh, &lens, order, count, s->cs, NULL, &together, s->work);
+    TEST_ASSERT_GREATER_THAN(1, distinct_colours(0));
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(colours_of(0), colours_of(1), PIXELS);
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(depths_of(0), depths_of(1), PIXELS);
+}
+
 static void
 test_only_triangles_on_a_chart_draw_textured(void) {
     const unsigned codes[][SCENE_TRIANGLES] = {
@@ -3150,6 +3184,7 @@ run_r3d_texture_suite(void) {
 #if R3D_PATHS
     RUN_TEST(test_a_cluster_without_charts_uses_the_plain_loop);
 #endif
+    RUN_TEST(test_a_draw_goes_from_plain_clusters_back_to_a_textured_one);
     RUN_TEST(test_only_triangles_on_a_chart_draw_textured);
     RUN_TEST(test_a_triangle_on_chart_1_draws_with_chart_1s_uvs);
     RUN_TEST(test_near_clipped_textured_triangle_keeps_its_coverage_and_its_pattern);

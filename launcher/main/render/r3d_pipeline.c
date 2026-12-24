@@ -829,10 +829,11 @@ clip_to_guard(r3d_pipeline_work_t* work, int n) {
 /* How one cluster's triangles draw. A bit a copy never sets, or always
  * sets, folds away in that copy; DRAW_BOUNDED is chosen per cluster. */
 enum {
-    DRAW_BOUNDED = 1U << 0,  /* every vertex passed the near and range tests: no iz tests */
-    DRAW_WRITES = 1U << 1,   /* the target's writers follow each fill */
-    DRAW_SKIPPING = 1U << 2, /* clusters behind drawn depth are skipped; fills cap depth */
-    DRAW_TEXTURED = 1U << 3, /* the mesh's marked triangles of a cluster with a material draw textured */
+    DRAW_BOUNDED = 1U << 0,    /* every vertex passed the near and range tests: no iz tests */
+    DRAW_WRITES = 1U << 1,     /* the target's writers follow each fill */
+    DRAW_SKIPPING = 1U << 2,   /* clusters behind drawn depth are skipped; fills cap depth */
+    DRAW_TEXTURED = 1U << 3,   /* the mesh's marked triangles of a cluster with a material draw textured */
+    DRAW_CALLS_FILL = 1U << 4, /* a read-only plain fill is called, so its frame never adds to a textured one */
 };
 
 typedef unsigned draw_mode_t;
@@ -1174,19 +1175,18 @@ fill_back(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* const v[3], i
     fill_side(mesh, v, t, face, c, target, mode, weight, screen);
 }
 
-/* fill_back() for the read-only plain draws, in six arguments: their
- * fill's mode is fixed, so the call from the draws' IRAM passes all in
- * registers. */
+/* fill_side() called by the read-only draws, in six arguments: their fill's
+ * mode is fixed, so the call from the draws' IRAM passes all in registers. */
 static __attribute__((noinline)) void
-fill_back_reading(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* const v[3], int t, uint32_t face,
-                  const r3d_lit_cluster_t* c, const r3d_span_target_t* target) {
-    fill_side(mesh, v, t, face, c, target, 0U, 0, 0U);
+fill_side_reading(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* const v[3], int t, uint32_t face,
+                  const r3d_lit_cluster_t* back, const r3d_span_target_t* target) {
+    fill_side(mesh, v, t, face, back, target, 0U, 0, 0U);
 }
 
 static __attribute__((noinline)) void
-fill_back_skipping(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* const v[3], int t, uint32_t face,
-                   const r3d_lit_cluster_t* c, const r3d_span_target_t* target) {
-    fill_side(mesh, v, t, face, c, target, DRAW_SKIPPING, 0, 0U);
+fill_side_skipping(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* const v[3], int t, uint32_t face,
+                   const r3d_lit_cluster_t* back, const r3d_span_target_t* target) {
+    fill_side(mesh, v, t, face, back, target, DRAW_SKIPPING, 0, 0U);
 }
 
 /* Triangle `t` of cluster `c`, wholly in front of the near plane: seen from
@@ -1218,9 +1218,17 @@ draw_in_front(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* const v[3
         if (weight != 0 || screen != 0 || (mode & DRAW_WRITES) != 0) {
             fill_back(mesh, v, t, face, c, target, mode, weight, screen);
         } else if ((mode & DRAW_SKIPPING) != 0) {
-            fill_back_skipping(mesh, v, t, face, c, target);
+            fill_side_skipping(mesh, v, t, face, c, target);
         } else {
-            fill_back_reading(mesh, v, t, face, c, target);
+            fill_side_reading(mesh, v, t, face, c, target);
+        }
+        return;
+    }
+    if ((mode & DRAW_CALLS_FILL) != 0) {
+        if ((mode & DRAW_SKIPPING) != 0) {
+            fill_side_skipping(mesh, v, t, face, NULL, target);
+        } else {
+            fill_side_reading(mesh, v, t, face, NULL, target);
         }
         return;
     }
@@ -1508,13 +1516,22 @@ draw_reading_skipping(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const 
     R3D_PATH_ADD(plain_clusters, count);
 }
 
+/* A run of clusters with charts. Its frame adds to its caller's. */
+static __attribute__((noinline, cold)) void
+draw_textured_run(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
+                  const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
+                  r3d_pipeline_work_t* work) {
+    draw_reading_of(mesh, lens, clusters, count, cs, rows, target,
+                    DRAW_TEXTURED | DRAW_CALLS_FILL | (target->skip_hidden ? DRAW_SKIPPING : 0U), work, BLEND_NONE);
+}
+
 /* Keep runs without charts in the plain IRAM loops. Runs stay in draw
- * order because equal depths keep the first colour. */
+ * order because equal depths keep the first colour. This frame is live under
+ * every run's, so it holds the loop alone. */
 static __attribute__((noinline, cold)) void
 draw_reading_textured(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                       const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
                       r3d_pipeline_work_t* work) {
-    const draw_mode_t skipping = target->skip_hidden ? DRAW_SKIPPING : 0U;
     for (int first = 0; first < count;) {
         const draw_mode_t plain = untextured(mesh, clusters[first], DRAW_TEXTURED);
         int end = first + 1;
@@ -1522,9 +1539,8 @@ draw_reading_textured(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const 
             end++;
         }
         if (plain == 0) {
-            draw_reading_of(mesh, lens, clusters + first, end - first, cs, rows, target, DRAW_TEXTURED | skipping, work,
-                            BLEND_NONE);
-        } else if (skipping != 0) {
+            draw_textured_run(mesh, lens, clusters + first, end - first, cs, rows, target, work);
+        } else if (target->skip_hidden) {
             draw_reading_skipping(mesh, lens, clusters + first, end - first, cs, rows, target, work);
         } else {
             draw_reading(mesh, lens, clusters + first, end - first, cs, rows, target, work);
