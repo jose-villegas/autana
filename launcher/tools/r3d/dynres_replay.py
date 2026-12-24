@@ -15,7 +15,9 @@ that step's measured cost; the whole frame is the measured whole frame at
 that step. dynres_replay_probe.c runs the engine's own fit and predictor.
 
 It prints the refit model and its miss per scenario and step (the up margin
-is set at the 90th percentile of |miss|), then for each
+is set at the 90th percentile of |miss|), then each scenario's miss beside that
+of a model fitted to it alone, which tells a scenario one model cannot price
+from one that is only noisy, then for each
 target, margin and step-up delay each scenario's whole-frame mean, p95 and
 spread against the fixed scale at the top step. --tables writes the docs
 generator's blocks: dynres-steps.md, each scenario's mean whole frame and
@@ -51,6 +53,8 @@ US_PER_MS = 1000
 PERCENT = 100
 P95 = 0.95
 MARGIN_SHARE = 0.90  # the up margin covers this share of the prediction's misses
+OWN_FIT_HEAD = (f"| Scenario | p{MARGIN_SHARE * PERCENT:.0f} miss, every scenario's model | its own model |\n"
+                "|---|---|---|\n")
 
 LINE = re.compile(r"dynres_steps: (\S+) step=(\d+) (\d+)x(\d+) dt=(\d+)ms first=(\d+) n=(\d+)((?: -?\d+:-?\d+:-?\d+:-?\d+)*)")
 
@@ -107,6 +111,18 @@ def refit(binary, scenarios, ladder, recovery):
     for (name, step, f), price in zip(samples, fitted["predicted"]):
         errors.setdefault(name, {}).setdefault(step, []).append((f[1] + f[2] - price) / price)
     return fitted, errors
+
+
+def own_fit_table(binary, scenarios, ladder, recovery, errors):
+    """Each scenario's miss under the shared model, whose misses are `errors`, and under one fitted to it alone."""
+    def miss(steps):
+        return f"{percentile([abs(v) for e in steps.values() for v in e], MARGIN_SHARE) * PERCENT:.1f}%"
+
+    rows = []
+    for name, steps in scenarios.items():
+        _, own = refit(binary, {name: steps}, ladder, recovery)
+        rows.append(f"| {name} | {miss(errors[name])} | {miss(own[name])} |\n")
+    return OWN_FIT_HEAD + "".join(rows)
 
 
 def replay(binary, frames_by_step, ladder, recovery, fitted, target_ms, margin, hold_ms, top, first):
@@ -212,6 +228,7 @@ def main():
             print(f"| {name} | " + " | ".join(cells) + " |")
         every = [abs(v) for steps in errors.values() for e in steps.values() for v in e]
         print(f"p{MARGIN_SHARE * PERCENT:.0f} |miss| over every frame: {percentile(every, MARGIN_SHARE) * PERCENT:.1f}%")
+        print("\n" + own_fit_table(binary, scenarios, ladder, recovery, errors), end="")
         results = []
         for name, steps in scenarios.items():
             if len(steps) < len(ladder):

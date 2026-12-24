@@ -1,7 +1,7 @@
 /*
  * The frame-time profile of each fitted Sponza, Bistro and capybara scenario, on the
  * board only: every screen quarter against its pegged budget, and on request
- * every scenario at every dynamic-resolution ladder step.
+ * every scenario, and Water's tour, at every dynamic-resolution ladder step.
  */
 
 #include "suites.h"
@@ -14,6 +14,7 @@
 #include "apps/render_lab/render_lab_dynres.h"
 #include "apps/render_lab/render_lab_view.h"
 #include "apps/render_lab/scene_baked.h"
+#include "apps/render_lab/scene_water.h"
 #include "apps/render_lab/sponza_content.h"
 #include "apps/render_lab/tests/render_lab_test.h"
 #include "collections/strbuf.h"
@@ -76,6 +77,10 @@ static const profile_scenario_t profile_scenarios[] = {
     {&scene_bistro, BISTRO_SCENE, BISTRO_CAMERA, NULL, false, {{36375, 57719}, {38062, 56503}}},
     {&scene_bistro, BISTRO_SCENE, BISTRO_CAMERA, NULL, true, {{39282, 61236}, {41835, 60529}}},
 };
+
+/* Water's scripted tour, for the steps capture alone: its simulation cannot
+ * seek, so it has no poses for the frame profile to replay. */
+static const profile_scenario_t water_scenario = {.scene = &scene_water};
 
 static const char* TAG = "render_lab_profile";
 
@@ -196,11 +201,24 @@ report_path(const profile_run_t* state) {
     release_report();
 }
 
+/* Restarts the tour; its next frame refills the tank, so a capture's untimed
+ * warm-up takes the refill. */
+static scenario_path_t
+start_water_tour(void) {
+    const entity_t scene = lab_test_loaded_scene(scene_water.key);
+    TEST_ASSERT_FALSE(handle_is_none(scene));
+    send("water tour");
+    return (scenario_path_t){scene, ENTITY_NONE, scene_water_tour_length_ms()};
+}
+
 static scenario_path_t
 enter_scenario(void) {
     lab_test_enter(&saved, &render_lab, scenario->scene->key);
     suite_set_test_cleanup(release_fixture);
     test_hold_quarter(lab_perf_quarters[quarter_index].quarter);
+    if (scenario == &water_scenario) {
+        return start_water_tour();
+    }
     entity_t scene = lab_test_loaded_scene(scenario->pack == NULL ? SPONZA_SCENE : scenario->pack);
     TEST_ASSERT_FALSE(handle_is_none(scene));
     const entity_t entity =
@@ -342,13 +360,14 @@ run_render_lab_frame_profile_suite(void) {
 
 SUITE_DEVICE_ONLY(run_render_lab_frame_profile_suite, "profiles device frame cost and dynamic resolution");
 
-/* On request: every scenario at every ladder step, portrait only. */
+/* On request: every scenario and Water's tour at every ladder step, portrait only. */
 #ifdef DEVICE_BUILD
 void
 run_render_lab_dynres_steps_suite(void) {
+    const size_t profiled = sizeof profile_scenarios / sizeof profile_scenarios[0];
     quarter_index = 0;
-    for (size_t i = 0; i < sizeof profile_scenarios / sizeof profile_scenarios[0]; i++) {
-        scenario = &profile_scenarios[i];
+    for (size_t i = 0; i <= profiled; i++) {
+        scenario = i < profiled ? &profile_scenarios[i] : &water_scenario;
         for (ladder_step = 0; ladder_step < RENDER_LAB_LADDER_STEPS; ladder_step++) {
             RUN_TEST_CASE(test_dynres_steps, scenario->scene->key, scenario_take(),
                           render_lab_test_step_name(ladder_step));
