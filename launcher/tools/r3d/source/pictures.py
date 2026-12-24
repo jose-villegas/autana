@@ -53,7 +53,7 @@ EDGE_REACH = 3
 
 class End(NamedTuple):
     """Where a part that stays geometry met a board that left the mesh."""
-    rows: np.ndarray      # its source triangles with a corner there: they are held, so it stays on the board
+    rows: np.ndarray      # the source triangles held for it: those with a corner there and those they run into
     vertices: np.ndarray  # those corners, into the source's points
     shift: np.ndarray     # (3,) what carries them onto the board
 
@@ -404,6 +404,7 @@ def _ends(src, rest, rows, pictures, axes, low, high, gap):
     # Corners of one end share a triangle.
     weld = weld_map(corners.reshape(-1, 3))[1].reshape(-1, 3)
     group = _joined(weld, over)
+    part, least, most = _welded_parts(corners), corners.min(axis=1), corners.max(axis=1)
     out = []
     for k in np.unique(group[over & level]):
         across = corners[over & (group == k)][:, 2]
@@ -416,7 +417,10 @@ def _ends(src, rest, rows, pictures, axes, low, high, gap):
             shift[2] = plane - gap - points[:, 2].max()
         elif across.min() > plane:
             shift[2] = plane + gap - points[:, 2].min()
-        out.append(End(rest[mine.any(axis=1)], np.unique(src.tri_v[rest][mine]), shift @ axes))
+        arm = mine.any(axis=1)
+        met = (least <= most[arm].max(axis=0)).all(axis=1) & (most >= least[arm].min(axis=0)).all(axis=1)
+        arm |= met & ~np.isin(part, part[arm])
+        out.append(End(rest[arm], np.unique(src.tri_v[rest][mine]), shift @ axes))
     return tuple(out)
 
 

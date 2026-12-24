@@ -288,6 +288,15 @@ class BoardTests(unittest.TestCase):
         (picture,), _ = scene.found()
         np.testing.assert_allclose([end.shift for end in picture.ends], [(0, 0, 0)], atol=1e-9)
 
+    def test_what_an_arm_runs_into_is_held_with_it(self):
+        scene = self.arm(62)
+        for left in (88, 120):  # a wall bar across the arm's far end, and one further off
+            scene.fan([(left, -20, -2), (left + 4, -20, -2), (left + 4, 60, -2), (left, 60, -2)], FULL, 0, 0)
+        (picture,), _ = scene.found()
+        (end,) = picture.ends
+        self.assertEqual(end.rows.tolist(), [36, 37, 38, 39])
+        self.assertEqual({scene.p[v][0] for v in end.vertices}, {62})
+
     def test_what_does_not_touch_the_board_is_free(self):
         (picture,), _ = self.arm(70).found()
         self.assertEqual(picture.ends, ())
