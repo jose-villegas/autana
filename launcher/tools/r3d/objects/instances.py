@@ -187,14 +187,23 @@ def match_object(shape, obj, tolerance):
     _, axes_local = np.linalg.eigh(local.T @ local)
     _, axes_target = np.linalg.eigh(target.T @ target)
     tree = cKDTree(target)
+    slots = None
     for signs in product((-1, 1), repeat=3):
         placed = local @ axes_local @ np.diag(signs) @ axes_target.T
         _, mapping = tree.query(placed)
-        if len(np.unique(mapping)) == len(target):
-            mappings.append(mapping)
-            instance = fitted(mapping, False)
-            if instance is not None:
-                return instance
+        if len(np.unique(mapping)) != len(target):
+            # A seam can have several vertex slots at one point. Pair equal runs in first-use order.
+            if slots is None:
+                _, slots, counts = np.unique(obj.positions, axis=0, return_inverse=True, return_counts=True)
+                distinct = len(np.unique(shape.positions, axis=0))
+            hits = slots[mapping]
+            if distinct != len(counts) or not np.array_equal(np.bincount(hits), counts):
+                continue
+            mapping[np.argsort(hits, kind='stable')] = np.argsort(slots, kind='stable')
+        mappings.append(mapping)
+        instance = fitted(mapping, False)
+        if instance is not None:
+            return instance
     for mapping in mappings:
         instance = fitted(mapping, True)
         if instance is not None:
