@@ -78,7 +78,7 @@ class PictureImportTests(unittest.TestCase):
         geometry, data = self.baked(job)
         self.assertEqual(geometry.mesh_report["picture_triangles"], 2)
         self.assertEqual([(row["status"], row["reason"]) for row in geometry.mesh_report["pictures"]],
-                         [("picture", "")])
+                         [("picture", "flat board")])
         self.assertLessEqual(geometry.mesh_report["scene_total"], 300)
         self.assertEqual(geometry.mesh_report["scene_total"], len(geometry.tris))
         self.assertFalse(geometry.tri_double[-2:].any())

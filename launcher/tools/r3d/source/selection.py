@@ -375,10 +375,11 @@ def source_pictures(job, scene, src, units, bar_views, query):
     size = switch_inputs()[0] if score is None else score.size
     camera = getattr(scene, "camera", None)
     lens = CAMERA_HALF_FOV_SHORT_TAN if camera is None else camera.components["camera"].half_fov_short_tan
-    found, report = find_pictures(src, nearest_seen(query(), views.training, views.face_lens), focal_px(*size, lens))
     in_unit = np.zeros(len(src.tri_v), dtype=bool)
     for unit in units:
         in_unit[unit.triangles] = True
+    found, report = find_pictures(src, nearest_seen(query(), views.training, views.face_lens), focal_px(*size, lens),
+                                  in_unit)
     kept = []
     for picture, row in zip(found, (row for row in report if row["status"] == "picture"), strict=True):
         if in_unit[picture.rows].any():
@@ -388,7 +389,7 @@ def source_pictures(job, scene, src, units, bar_views, query):
     for row in report:
         if row["status"] == "picture":
             log(f"picture: {row['object']} / {row['material']}: {row['triangles']} -> {row['outline']} triangles, "
-                f"{row['texels']} texels, contrast {row['contrast']}")
+                f"{row['texels']} texels, contrast {row['contrast']}, {row['reason'] or 'the face alone'}")
     log(f"pictures: {len(kept)} of {len(report)} faces; kept in the mesh: "
         + ", ".join(f"{reason} {count}" for reason, count in
                     sorted(Counter(row["reason"] for row in report if row["status"] == "kept").items())))

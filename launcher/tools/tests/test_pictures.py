@@ -60,6 +60,22 @@ class Scene:
             self.fan([corner[i] for i in side], FULL, owner, 0)
         return self
 
+    def frame(self, inner, outer, *, front=1.0, back=-6.0, sides=4):
+        """A frame around a face: its front between the rectangles `inner` and `outer` (left, bottom, right, top) at
+        height `front`, `sides` of the four, then the walls inside and outside it down to the face and to `back`."""
+        def ring(box, z):
+            left, bottom, right, top = box
+            return [(left, bottom, z), (right, bottom, z), (right, top, z), (left, top, z)]
+        near, far, face, rear = ring(inner, front), ring(outer, front), ring(inner, 0.0), ring(outer, back)
+        turns = [(k, (k + 1) % 4) for k in range(sides)]
+        for a, b in turns:
+            self.fan([far[a], far[b], near[b], near[a]], FULL, 0, 0)
+        for a, b in turns:
+            self.fan([near[a], near[b], face[b], face[a]], FULL, 0, 0)
+        for a, b in turns:
+            self.fan([rear[a], rear[b], far[b], far[a]], FULL, 0, 0)
+        return self
+
     def source(self):
         v = np.array(self.v)
         return SimpleNamespace(p=np.array(self.p), uv=np.array(self.uv), tri_v=v, tri_t=v, tri_m=np.array(self.m),
@@ -67,8 +83,10 @@ class Scene:
                                textures=[None, self.texture], colors=None,
                                object_names=[f"object_{i}" for i in range(max(self.o) + 1)])
 
-    def found(self, depth=DEPTH):
-        return pictures.find_pictures(self.source(), lambda points, normals: np.full(len(points), depth), FOCAL)
+    def found(self, depth=DEPTH, *, behind=False, held=None):
+        """The finder's answer to views in front of the signs, and `behind` them too."""
+        return pictures.find_pictures(self.source(), lambda points, normals: np.where(
+            behind | (normals[:, 2] > -0.5), depth, np.inf), FOCAL, held)
 
 
 def reasons(report):
@@ -76,11 +94,11 @@ def reasons(report):
 
 
 class PictureRuleTests(unittest.TestCase):
-    def test_a_sign_face_becomes_its_rectangle_and_the_box_stays(self):
+    def test_a_sign_becomes_its_front_rectangle_box_and_all(self):
         scene = Scene().sign()
         (picture,), report = scene.found()
-        self.assertEqual(reasons(report), [("picture", "")])
-        self.assertEqual(picture.rows.tolist(), [0, 1])
+        self.assertEqual(reasons(report), [("picture", "flat board")])
+        self.assertEqual((picture.rows.tolist(), report[0]["thickness"]), (list(range(12)), 6.0))
         self.assertEqual(len(picture.faces), 2)
         np.testing.assert_allclose(sorted(picture.points.tolist()), [[0, 0, 0], [0, 40, 0], [60, 0, 0], [60, 40, 0]],
                                    atol=1e-9)
@@ -106,12 +124,12 @@ class PictureRuleTests(unittest.TestCase):
         self.assertEqual(len(picture.rows), len(scene.v))
         self.assertEqual(len(picture.faces), 2)
 
-    def test_a_flat_object_in_two_parts_gives_only_the_face(self):
+    def test_a_flat_object_in_two_parts_gives_only_the_board(self):
         scene = Scene().sign(depth=0.8)
         scene.fan([(100, 0, 0), (110, 0, 0), (110, 10, 0), (100, 10, 0)], FULL, 0, 0)
         (picture,), report = scene.found()
-        self.assertEqual(reasons(report), [("picture", "")])
-        self.assertEqual(picture.rows.tolist(), [0, 1])
+        self.assertEqual(reasons(report), [("picture", "flat board")])
+        self.assertEqual(picture.rows.tolist(), list(range(12)))
 
     @needs_llvm
     def test_the_nearest_view_is_the_nearest_that_sees_the_front(self):
@@ -150,8 +168,8 @@ class PictureRuleTests(unittest.TestCase):
     def test_both_sides_of_a_sign_are_pictures_of_their_own_triangles(self):
         scene = Scene().sign(depth=0.8)
         scene.m[2:4] = [1, 1]
-        found, report = scene.found()
-        self.assertEqual(sorted(reasons(report)), [("picture", ""), ("picture", "whole object")])
+        found, report = scene.found(behind=True)
+        self.assertEqual(reasons(report), [("picture", "flat board")] * 2)
         rows = np.concatenate([picture.rows for picture in found])
         self.assertEqual(len(rows), len(np.unique(rows)))
         self.assertEqual(len(rows), len(scene.v))
@@ -159,12 +177,107 @@ class PictureRuleTests(unittest.TestCase):
         np.testing.assert_allclose(front, -back, atol=1e-9)
 
 
+class BoardTests(unittest.TestCase):
+    """The signs here are 60 x 40 x 6 with 12 triangles; a frame adds 8 for its front, its inner and its outer walls."""
+    INNER, OUTER = (0, 0, 60, 40), (-4, -4, 64, 44)
+
+    def framed(self, back=False, **frame):
+        """A sign whose back, when `back`, is a picture in a frame too."""
+        scene = Scene().sign().frame(self.INNER, self.OUTER, **frame)
+        if back:
+            scene.m[2:4] = [1, 1]
+            mirror = Scene().frame(self.INNER, self.OUTER, **frame)
+            half = len(mirror.p) // 3
+            base = len(scene.p)
+            scene.p += [(x, y, -6.0 - z) for x, y, z in mirror.p[:2 * half]]
+            scene.uv += mirror.uv[:2 * half]
+            scene.v += [tuple(base + k for k in row[::-1]) for row in mirror.v[:len(mirror.v) * 2 // 3]]
+            scene.m += [0] * (len(mirror.v) * 2 // 3)
+            scene.o += [0] * (len(mirror.v) * 2 // 3)
+        return scene
+
+    def test_a_framed_plate_leaves_whole_on_its_front(self):
+        scene = self.framed()
+        # An arm off its side stays.
+        scene.fan([(64, 10, -2), (90, 10, -2), (90, 14, -2), (64, 14, -2)], FULL, 0, 0)
+        (picture,), report = scene.found()
+        self.assertEqual(reasons(report), [("picture", "flat board")])
+        self.assertEqual(report[0]["thickness"], 7.0)
+        self.assertEqual(sorted(picture.rows.tolist()), list(range(12 + 24)))
+        np.testing.assert_allclose(sorted(picture.points.tolist()),
+                                   [[-4, -4, 1], [-4, 44, 1], [64, -4, 1], [64, 44, 1]], atol=1e-9)
+        np.testing.assert_allclose(picture.corner, [-4, 44, 1], atol=1e-9)
+        self.assertEqual(picture.lift, 0)
+        # The frame is plain white, the face dark below its bright quarter.
+        np.testing.assert_allclose(picture.tile[:, 0], 1.0, atol=1e-6)
+        height, width = picture.tile.shape[:2]
+        np.testing.assert_allclose(picture.tile[height * 3 // 4, width // 2], 0.05, atol=1e-6)
+
+    def test_a_board_with_two_faces_is_one_plane_half_way_through(self):
+        scene = self.framed(back=True)
+        found, report = scene.found(behind=True)
+        self.assertEqual(reasons(report), [("picture", "flat board")] * 2)
+        rows = np.concatenate([picture.rows for picture in found])
+        self.assertEqual(sorted(rows.tolist()), list(range(len(scene.v))))
+        for picture in found:
+            np.testing.assert_allclose(picture.points[:, 2], -3, atol=1e-9)
+            self.assertAlmostEqual(picture.lift, 4)
+            normal, area = face_normals(picture.points, picture.faces)
+            np.testing.assert_allclose(normal, np.tile(picture.axes[2], (len(normal), 1)), atol=1e-9)
+            self.assertAlmostEqual(area.sum(), 68 * 48)
+            np.testing.assert_allclose(sorted({*np.round(picture.across().ravel(), 9)}), [0, 1], atol=1e-9)
+        np.testing.assert_allclose(found[0].axes[2], -found[1].axes[2], atol=1e-9)
+
+    def test_a_lone_sides_seen_back_is_printed_as_it_looks(self):
+        scene = self.framed()
+        found, report = scene.found(behind=True)
+        self.assertEqual(reasons(report), [("picture", "flat board"), ("picture", "back of a flat board")])
+        front, back = found
+        np.testing.assert_allclose(front.points[:, 2], -2.5, atol=1e-9)
+        np.testing.assert_allclose(back.points[:, 2], -2.5, atol=1e-9)
+        self.assertEqual((front.lift, back.lift), (3.5, 3.5))
+        np.testing.assert_allclose(back.tile, 1.0, atol=1e-6, err_msg="the plain back")
+        rows = np.concatenate([front.rows, back.rows])
+        self.assertEqual(sorted(rows.tolist()), list(range(len(scene.v))))
+
+    def test_a_slit_around_the_face_is_closed(self):
+        (picture,), report = Scene().sign().frame((-3, -3, 63, 43), (-10, -10, 70, 50)).found()
+        self.assertEqual(reasons(report), [("picture", "flat board")])
+        self.assertEqual(len(picture.faces), 2)
+        self.assertTrue((picture.tile.min(axis=2) > 0.04).all(), "no black slit")
+
+    def test_what_does_not_close_around_the_face_stays(self):
+        (picture,), report = self.framed(sides=3).found()
+        self.assertEqual(reasons(report), [("picture", "flat board")])
+        np.testing.assert_allclose(picture.size, [60, 40])
+
+    def test_a_moulding_does_not_roughen_the_outline(self):
+        scene = Scene().sign()
+        scene.fan([(20, 39, 1), (30, 39, 1), (30, 40.7, 1), (20, 40.7, 1)], FULL, 0, 0)
+        (picture,), _ = scene.found()
+        self.assertEqual(sorted(picture.rows.tolist()), list(range(14)))
+        self.assertEqual(len(picture.faces), 2)
+        np.testing.assert_allclose(picture.size, [60, 40])
+
+    def test_a_board_a_unit_holds_keeps_its_form(self):
+        (picture,), report = self.framed().found(held=np.arange(36) == 12)
+        self.assertEqual(reasons(report), [("picture", "no flat board: in a unit")])
+        self.assertEqual(picture.rows.tolist(), [0, 1])
+        np.testing.assert_allclose(picture.size, [60, 40])
+
+    def test_a_border_does_not_make_a_picture_of_a_plain_face(self):
+        scene = Scene(picture_texture(low=0.05, high=0.06)).sign().frame(self.INNER, self.OUTER)
+        found, report = scene.found()
+        self.assertEqual((found, reasons(report)), ([], [("kept", "contrast")]))
+
+
 class SharedTileTests(unittest.TestCase):
     def tiles(self, second):
         """The tiles of a sign seen near and one seen from three times as far, the second made by `second`."""
         scene = second(Scene().sign(), dict(owner=1, at=(500.0, 0.0, 0.0)))
         found, _ = pictures.find_pictures(
-            scene.source(), lambda points, normals: np.where(points[:, 0] < 400, DEPTH, 3 * DEPTH), FOCAL)
+            scene.source(), lambda points, normals: np.where(
+                normals[:, 2] < -0.5, np.inf, np.where(points[:, 0] < 400, DEPTH, 3 * DEPTH)), FOCAL)
         self.assertEqual(len(found), 2)
         return [picture.tile for picture in found]
 

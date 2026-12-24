@@ -204,7 +204,8 @@ def shade_pictures(found, job, scene, occluder, bounce):
     for picture, place, mean in zip(found, packed.places, packed.means, strict=True):
         points, faces = picture.points, picture.faces
         normals = np.broadcast_to(picture.axes[2], points.shape)
-        face, weights, area, samples, turned, _ = face_fit.face_points(points, normals, faces)
+        front = points + picture.lift * picture.axes[2]
+        face, weights, area, samples, turned, _ = face_fit.face_points(front, normals, faces)
         albedo = np.broadcast_to((mean / texture_asset.BYTE_MAX) ** texture_asset.GAMMA, samples.shape)
         lit = (sided_light(samples, turned, np.zeros(len(samples), bool), albedo, albedo, occluder, scene, job,
                            bounce=bounce)[:, :RGB_CHANNELS] if job.bake else encode_srgb8(albedo))
