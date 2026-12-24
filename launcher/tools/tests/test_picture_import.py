@@ -37,12 +37,14 @@ triangles = {budget}
 
 
 class PictureImportTests(unittest.TestCase):
-    def job(self, *, on=True, budget=400):
+    def job(self, *, on=True, budget=400, arm=()):
         """A sign before a bumpy wall that the budget makes the simplifier thin."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = pathlib.Path(folder.name)
         scene = Scene().sign()
+        for quad in arm:
+            scene.fan(quad, ((0, 0),) * 4, 0, 0)
         rng = np.random.default_rng(2)
         grid = np.stack(np.meshgrid(np.linspace(-60, 120, 16), np.linspace(-60, 120, 16)), axis=-1)
         bumps = np.dstack([grid, -20 + rng.uniform(-0.3, 0.3, grid.shape[:2])])
@@ -86,6 +88,19 @@ class PictureImportTests(unittest.TestCase):
         self.assertEqual(int(front.all(axis=1).sum()), 2, "the source face itself is gone")
         pages = held_pages.read(mesh_bundle.decode(data)[0])
         self.assertEqual((len(pages.pages), len(pages.rows)), (1, 2))
+
+    @needs_llvm
+    def test_an_arm_reaches_the_flat_board_whole(self):
+        ring = [(10, -4), (14, -4), (14, -1), (10, -1)]
+        arm = [[(58, *ring[k]), (90, *ring[k]), (90, *ring[(k + 1) % 4]), (58, *ring[(k + 1) % 4])] for k in range(4)]
+        geometry, _ = self.baked(self.job(budget=60, arm=arm))
+        corners = geometry.positions[geometry.tris]
+        own = corners[(corners[..., 1].min(axis=1) >= 10) & (corners[..., 1].max(axis=1) <= 14)
+                      & (corners[..., 0].min(axis=1) >= 57)]
+        self.assertEqual(len(own), 8)
+        near = own[own[..., 0] < 60]
+        self.assertAlmostEqual(near[:, 2].max(), 0, delta=0.5)
+        self.assertEqual(sorted({*np.round(own[own[..., 0] > 60][:, 2], 3)}), [-4, -1])
 
     @needs_llvm
     def test_levels_and_texture_draw_the_picture(self):

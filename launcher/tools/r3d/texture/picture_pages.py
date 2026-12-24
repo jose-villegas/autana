@@ -15,6 +15,8 @@ from r3d.texture.scaled_texture import SCALE_MAX, Scaled
 from r3d.texture.texture_asset import BYTE_MAX, COLOURS, GAMMA, INDEX4_PER_BYTE, ONE, TINT_RGB
 
 PAGE_SIDE = 128
+# Of a tile step: a side that is whole steps long but for rounding error takes no step more.
+SIDE_SPARE = 1e-6
 LEVELS = 4
 ALIGN = 1 << (LEVELS - 1)
 # Display steps of 255, root mean square over a picture.
@@ -52,10 +54,10 @@ class _Fit(NamedTuple):
 
 
 def tile_sides(size, texel):
-    """(width, height) of the tile for a picture `size` (width, height) long at `texel` length a texel; one longer than
-    a page is scaled to fit, both sides alike."""
+    """(width, height) of the tile for a picture `size` (width, height) long, its texels no longer than `texel`; one
+    longer than a page is scaled to fit, both sides alike."""
     texel = max(texel, max(size) / PAGE_SIDE)
-    return tuple(int(np.clip(np.rint(side / texel / ALIGN), 1, PAGE_SIDE // ALIGN)) * ALIGN for side in size)
+    return tuple(int(np.clip(np.ceil(side / texel / ALIGN - SIDE_SPARE), 1, PAGE_SIDE // ALIGN)) * ALIGN for side in size)
 
 
 def place_texels(place, across):

@@ -267,6 +267,35 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(sorted(picture.rows.tolist()), [*range(36), 40, 41])
         np.testing.assert_allclose(picture.size, [68, 48])
 
+    def arm(self, left, *, depth=(-2, -2)):
+        """The board with a strip from x = `left` to 90, at `depth` there and at its far end."""
+        near, far = depth
+        return self.framed().fan([(left, 10, near), (90, 10, far), (90, 14, far), (left, 14, near)], FULL, 0, 0)
+
+    def test_an_arm_is_carried_to_the_board(self):
+        for label, left, shift in (("behind the plane", 62, (0, 0, 2.75)), ("short of the outline", 64.2, (-0.2, 0, 2.75))):
+            with self.subTest(label):
+                scene = self.arm(left)
+                (picture,), _ = scene.found()
+                (end,) = picture.ends
+                self.assertEqual(end.rows.tolist(), [36, 37])
+                self.assertEqual({scene.p[v][0] for v in end.vertices}, {left})
+                np.testing.assert_allclose(end.shift, shift, atol=0.05)
+
+    def test_an_arm_through_the_plane_stays_where_it_is(self):
+        scene = self.arm(62)
+        scene.fan([(62, 10, -2), (62, 14, -2), (62, 14, 3), (62, 10, 3)], FULL, 0, 0)
+        (picture,), _ = scene.found()
+        np.testing.assert_allclose([end.shift for end in picture.ends], [(0, 0, 0)], atol=1e-9)
+
+    def test_what_does_not_touch_the_board_is_free(self):
+        (picture,), _ = self.arm(70).found()
+        self.assertEqual(picture.ends, ())
+
+    def test_a_plain_back_takes_a_coarser_tile(self):
+        front, back = self.framed().found(behind=True)[0]
+        self.assertLess(back.tile.size, front.tile.size / 4)
+
     def test_a_board_a_unit_holds_keeps_its_form(self):
         (picture,), report = self.framed().found(held=np.arange(36) == 12)
         self.assertEqual(reasons(report), [("picture", "no flat board: in a unit")])

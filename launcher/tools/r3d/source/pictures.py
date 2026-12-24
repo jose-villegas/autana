@@ -7,7 +7,8 @@ what it shows (texture/picture_pages.py). An object no deeper than a drawn pixel
 of that size is reported with what kept it out.
 
 A picture takes its whole board with it: the part the face is on, those that close around it and those within their
-outline go onto one plane, sides and body too. A part that stands off that outline, a bracket, stays geometry."""
+outline go onto one plane, sides and body too. A part that stands off that outline, a bracket, stays geometry; its end
+on the board is carried to the plane and held there (End)."""
 from typing import NamedTuple
 
 import numpy as np
@@ -39,9 +40,22 @@ BOARD_CELLS = 256
 CELLS = 8
 # The least outline tolerance in cells: a slanted edge steps by one.
 STEP_CELLS = 1.5
+# Drawn pixels an end carried to a board's plane stops short of it, so the two never share a depth.
+END_GAP = 0.25
+# A seen back is no picture: its tile takes texels this many times as long where that moves it, in the mean square, by
+# no more than PLAIN_LOSS display steps.
+PLAIN_TEXELS = 4, 2
+PLAIN_LOSS = 6.0
 LOOP_POINTS = 128
 # Triangles sharing an edge are paired this far along its list: a back or a side may lie between two of one piece.
 EDGE_REACH = 3
+
+
+class End(NamedTuple):
+    """Where a part that stays geometry met a board that left the mesh."""
+    rows: np.ndarray      # its source triangles with a corner there: they are held, so it stays on the board
+    vertices: np.ndarray  # those corners, into the source's points
+    shift: np.ndarray     # (3,) what carries them onto the board
 
 
 class Picture(NamedTuple):
@@ -56,6 +70,7 @@ class Picture(NamedTuple):
     faces: np.ndarray    # (t, 3) into points, counter-clockwise from the front
     uv: np.ndarray       # (3, 2) the texture at the tile's top left, top right and bottom left; NaN where it bends
     lift: float = 0.0    # from the plane out to the front it shows, where its light falls
+    ends: tuple = ()     # the Ends on its board, listed with one of a board's pictures
 
     def across(self):
         """Each outline point as its share of the tile's width and height, from the top left."""
@@ -365,6 +380,99 @@ def _welded_parts(corners):
     return connected_components(graph, directed=False)[1][weld[:, 0]]
 
 
+def _ends(src, rest, rows, pictures, axes, low, high, gap):
+    """The Ends of an object's triangles `rest` on its board, the triangles `rows` from `low` to `high` along `axes`
+    now drawn as `pictures`. One moves as a whole: into every outline, and to `gap` short of the plane unless it
+    already crosses it."""
+    from scipy.spatial import cKDTree
+
+    if not len(rest):
+        return ()
+    corners = src.p[src.tri_v[rest]] @ axes.T
+    board = src.p[src.tri_v[rows]] @ axes.T
+    start = board[..., :2].min(axis=(0, 1))
+    cell = np.ptp(board[..., :2], axis=(0, 1)).max() / BOARD_CELLS
+    shape = tuple(np.ceil((board[..., 1::-1].max(axis=(0, 1)) - start[::-1]) / cell).astype(int) + 3)
+    grid = board.copy()
+    grid[..., :2] = (board[..., :2] - start) / cell + 1
+    ys, xs = np.nonzero(_rasterised(grid, shape)[0] >= 0)
+    reach = STEP_CELLS * cell
+    away, _ = cKDTree((np.column_stack([xs, ys]) - 0.5) * cell + start).query(corners[..., :2].reshape(-1, 2))
+    over = away.reshape(-1, 3) <= reach
+    level = (corners[..., 2] >= low - reach) & (corners[..., 2] <= high + reach)
+    plane = float(pictures[0].points[0] @ axes[2])
+    # Corners of one end share a triangle.
+    weld = weld_map(corners.reshape(-1, 3))[1].reshape(-1, 3)
+    group = _joined(weld, over)
+    out = []
+    for k in np.unique(group[over & level]):
+        across = corners[over & (group == k)][:, 2]
+        mine = over & level & (group == k)
+        points = corners[mine]
+        shift = np.zeros(3)
+        for picture in pictures:
+            shift[:2] += _into_outline(points[:, :2] + shift[:2], picture.points[picture.faces] @ axes[:2].T)
+        if across.max() < plane:
+            shift[2] = plane - gap - points[:, 2].max()
+        elif across.min() > plane:
+            shift[2] = plane + gap - points[:, 2].min()
+        out.append(End(rest[mine.any(axis=1)], np.unique(src.tri_v[rest][mine]), shift @ axes))
+    return tuple(out)
+
+
+def _joined(weld, on):
+    """The number of the group each marked corner of the triangles `weld` (t, 3) is in: two marked corners of one
+    triangle share a group."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    a, b = np.concatenate([weld[on[:, i] & on[:, j]][:, [i, j]] for i, j in ((0, 1), (1, 2), (2, 0))]).T
+    graph = coo_matrix((np.ones(len(a), dtype=bool), (a, b)), shape=(weld.max() + 1,) * 2)
+    return connected_components(graph, directed=False)[1][weld]
+
+
+def _into_outline(points, outline):
+    """The least move of the (n, 2) `points` as a whole that takes the farthest of them into the (t, 3, 2) triangles
+    `outline`."""
+    start, along = outline, np.roll(outline, -1, axis=1) - outline
+    to = points[:, None, None] - start
+    side = along[..., 0] * to[..., 1] - along[..., 1] * to[..., 0]
+    within = ((side >= 0).all(axis=2) | (side <= 0).all(axis=2)).any(axis=1)
+    if within.all():
+        return np.zeros(2)
+    share = np.clip((to * along).sum(axis=3) / np.maximum((along ** 2).sum(axis=2), 1e-30), 0.0, 1.0)
+    move = (share[..., None] * along - to).reshape(len(points), -1, 2)
+    length = np.linalg.norm(move, axis=2)
+    nearest = length.argmin(axis=1)
+    far = np.where(within, 0.0, length[np.arange(len(points)), nearest]).argmax()
+    return move[far, nearest[far]]
+
+
+def carried(p, pictures):
+    """The source's points `p` with every End on the boards of `pictures` moved onto them."""
+    ends = [end for picture in pictures for end in picture.ends]
+    p = np.array(p, dtype=np.float64) if ends else p
+    for end in ends:
+        p[end.vertices] += end.shift
+    return p
+
+
+def _back(src, rows, face, normal, pixel, record, **board):
+    """_picture() of a board's plain back, in the longest texels that show the same."""
+    fine = _picture(src, rows, face, normal, pixel, record, **board)
+    height, width = fine.tile.shape[:2]
+    for longer in PLAIN_TEXELS:
+        coarse_record = dict(record)
+        coarse = _picture(src, rows, face, normal, pixel, coarse_record, texel=longer * pixel, **board)
+        h, w = coarse.tile.shape[:2]
+        shown = coarse.tile[np.arange(height) * h // height][:, np.arange(width) * w // width]
+        apart = 255 * (np.clip(shown, 0, 1) ** (1 / LIGHT_GAMMA) - np.clip(fine.tile, 0, 1) ** (1 / LIGHT_GAMMA))
+        if np.sqrt((apart ** 2).mean()) <= PLAIN_LOSS:
+            record.update(coarse_record)
+            return coarse
+    return fine
+
+
 def _flattened(src, whole, sides, normals, nearest, focal, held):
     """`sides`, one or two back to back as (Picture, pixel, record), as the Pictures of their whole board: half way
     through it, or on the front when no view sees a lone side's back. A back that is seen is printed as it looks, a
@@ -384,12 +492,17 @@ def _flattened(src, whole, sides, normals, nearest, focal, held):
             shown.append((back, edges[0], least / focal, dict(sides[0][2], nearest=round(float(least), 1))))
     plane = (low + high) / 2 if len(shown) == 2 else high
     out = []
-    for (face, edge, pixel, record), normal, at, front in zip(shown, (axes[2], -axes[2]), (plane, -plane), (high, -low)):
-        picture = _picture(src, rows, face, normal, pixel, record, plane=at, edge=edge)
+    for k, ((face, edge, pixel, record), normal, at, front) in enumerate(
+            zip(shown, (axes[2], -axes[2]), (plane, -plane), (high, -low))):
+        drawn = _picture if k < len(sides) else _back
+        picture = drawn(src, rows, face, normal, pixel, record, plane=at, edge=edge)
         out.append(picture._replace(lift=front - at))
     if len(out) == 2:
         # Each source triangle leaves with one of them.
         out = [out[0]._replace(rows=np.setdiff1d(rows, shown[1][0])), out[1]._replace(rows=shown[1][0])]
+    ends = _ends(src, np.setdiff1d(whole, rows), rows, out, axes, low, high,
+                 END_GAP * min(pixel for _, _, pixel, _ in shown))
+    out[0] = out[0]._replace(ends=ends)
     for k, ((_, _, _, record), flat) in enumerate(zip(shown, out)):
         record.update(triangles=len(flat.rows), outline=len(flat.faces), thickness=round(high - low, 1),
                       reason="flat board" if k < len(sides) else "back of a flat board")
@@ -419,9 +532,10 @@ def _flat_boards(src, whole, sides, normals, nearest, focal, held):
     return [out[k] for k in sorted(out)] + backs
 
 
-def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None):
+def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None, texel=None):
     """The Picture the object's triangles `rows` show from the front of their flat `piece`, on its plane or, for a
-    board, on the one at `plane` along `normal`, as far as its triangles `edge` reach."""
+    board, on the one at `plane` along `normal`, as far as its triangles `edge` reach. A texel is a drawn `pixel` long
+    unless `texel` says."""
     from scipy import ndimage
 
     axes = upright_axes(normal)
@@ -434,7 +548,7 @@ def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None):
     size = high - low
     if max(size) < ALIGN * pixel:
         raise _Rejected("small")
-    width, height = tile_sides(size, pixel)
+    width, height = tile_sides(size, texel or pixel)
     record.update(texels=f"{width}x{height}")
     cell = size / (np.array([width, height]) * CELLS)
 

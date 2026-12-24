@@ -312,7 +312,8 @@ are all thin is refused: its curves need a mesh to belong to.
 the simplifier, and their whole board with them: the welded part the face is on,
 those that close around it and those within their outline go onto one plane. A
 board seen from both sides has a picture on each, half way through it. A part
-that stands off, a bracket, stays a mesh. Each picture is its own outline, single-sided and counted in the budget,
+that stands off, a bracket, stays a mesh; its end on the board is carried to that
+plane, and the triangles that reach it are held. Each picture is its own outline, single-sided and counted in the budget,
 over an upright tile on a shared INDEX4 page. A vertex holds the picture's mean colour under the scene's light;
 the page holds the pattern over that mean in each channel.
 

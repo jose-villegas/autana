@@ -119,8 +119,8 @@ class PicturePagesTests(unittest.TestCase):
         first, second = ([scaled_texture.pack(page) for page in pages.picture_pages(pictures).pages] for _ in range(2))
         self.assertEqual(first, second)
 
-    def test_a_tile_side_is_whole_steps_up_to_a_page(self):
-        self.assertEqual(pages.tile_sides((3.0, 50.0), 1.0), (8, 48))
+    def test_a_tile_side_is_whole_steps_no_coarser_than_asked(self):
+        self.assertEqual(pages.tile_sides((3.0, 50.0), 1.0), (8, 56))
         self.assertEqual(pages.tile_sides((50.0, 1000.0), 1.0), (8, pages.PAGE_SIDE))
         self.assertEqual(pages.tile_sides((38.0, 207.0), 0.1), (24, 128))
 

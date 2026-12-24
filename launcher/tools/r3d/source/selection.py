@@ -32,7 +32,7 @@ from r3d.ray_query import RayQuery
 from r3d.reference_set import probe_face, probe_views
 from r3d.repair import seal_tolerance
 from r3d.source import midsurface
-from r3d.source.pictures import find_pictures, nearest_seen
+from r3d.source.pictures import carried, find_pictures, nearest_seen
 from r3d.thin import pieces, thin, thin_keep
 from r3d.worker_pool import NULL_RECORDER
 
@@ -238,6 +238,9 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
     if settings.curves and settings.cards is not None and units:
         rest_bars = card_decide.barred_triangles(src, units)
     src = with_triangles(kept_src, tri_v, tri_t, tri_m)
+    ends = [end.rows for picture in plan.pictures for end in picture.ends]
+    if ends:
+        src = with_triangles(src, tri_v, tri_t, tri_m, p=carried(src.p, plan.pictures))
     # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn
     # from both sides: the skin the camera region faces moves onto it, the far skin and the rim where the two meet
     # leave the geometry, and the far skin stays what the sheet shows from behind.
@@ -344,6 +347,8 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
             kept, points, tri_v = thin(src.p, tri_v, piece, keep, np.random.default_rng(settings.seed))
             seen &= kept
             held = np.where(keep < 1, EXACT, FREE)
+        if ends:
+            held[np.isin(rest_rows, np.concatenate(ends))] = PINNED
         if selected:
             carved = np.isin(src.tri_o, list(selected))
             seen[carved] = (carved_keep | returned)[carved]
