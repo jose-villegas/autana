@@ -62,6 +62,25 @@ class WallTests(unittest.TestCase):
         self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())
 
     @needs_llvm
+    def test_a_part_that_touches_what_sticks_out_at_a_corner_goes(self):
+        scene = grid(house(), (300, 100, 340, 140), 1.0, 1, 2)
+        scene.fan([(340, 140, 1), (340, 180, 1), (340, 180, 60), (340, 140, 60)], ((0, 0),) * 4, 2, 0)
+        src, (wall,) = found(scene)
+        own = np.flatnonzero(src.tri_o == 2)
+        self.assertEqual(np.isin(own, wall.rows).tolist(), [True, True, False, False])
+
+    @needs_llvm
+    def test_views_inside_a_hollow_building_do_not_count(self):
+        box = Scene()
+        for turn in range(4):
+            c, s = [(1, 0), (0, 1), (-1, 0), (0, -1)][turn]
+            corners = [(-50, -50, 50), (50, -50, 50), (50, 50, 50), (-50, 50, 50)]
+            box.fan([(c * x + s * z, y, c * z - s * x) for x, y, z in corners], ((0, 0),) * 4, 0, 0)
+        inside, outside = (0.0, 0.0, 0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 200.0, 0.0, 0.0, -1.0)
+        self.assertEqual(walls.open_views(box.source(), [inside, outside]), [outside])
+        self.assertEqual(walls.open_views(box.source(), [inside, outside], ("plain", "print")), [inside, outside])
+
+    @needs_llvm
     def test_a_passage_stays_open(self):
         _, (wall,) = found(house(pane=None, steps=6))
         self.assertEqual(wall.gaps, [])

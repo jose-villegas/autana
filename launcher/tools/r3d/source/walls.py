@@ -8,11 +8,11 @@ from typing import NamedTuple
 
 import numpy as np
 
-from r3d.geometry import face_normals
+from r3d.geometry import face_normals, weld_map
 from r3d.light import LIGHT_GAMMA, encode_srgb8, light, to_srgb8
 from r3d.obj import alpha_tested
 from r3d.ray_query import RayQuery
-from r3d.source.pictures import Picture, _seen, _welded_parts, upright_axes
+from r3d.source.pictures import Picture, _seen, upright_axes
 from r3d.texture.picture_pages import PAGE_SIDE, tile_sides
 from r3d.texture.texture_asset import BYTE_MAX
 
@@ -36,6 +36,9 @@ CLOSED = 0.95
 BACK = 0.25
 FRONT = 0.02
 PROBES = 200
+# A viewpoint that sees more backs than this stands inside a hollow building.
+HOLLOW = 0.05
+WAYS = 64
 SAMPLES = 4  # rays a texel, per side
 
 
@@ -48,6 +51,33 @@ class Wall(NamedTuple):
 
     def placed(self, points, off=0.0):
         return np.column_stack([points, np.full(len(points), self.plane + off)]) @ self.axes
+
+
+def open_views(src, views, double_sided=()):
+    """The poses `views` that do not stand inside a hollow building, where walls show their backs."""
+    eyes, of = np.unique(np.array([view[:3] for view in views], dtype=float), axis=0, return_inverse=True)
+    ways = np.random.default_rng(0).normal(size=(WAYS, 3))
+    ways = np.tile(ways / np.linalg.norm(ways, axis=1, keepdims=True), (len(eyes), 1))
+    hit, _, face = RayQuery(src.p, src.tri_v).first_hits(np.repeat(eyes, WAYS, axis=0), ways)
+    face = np.where(hit, face, 0)
+    one_sided = ~alpha_tested(src.textures) & [name not in double_sided for name in src.names]
+    back = hit & one_sided[src.tri_m[face]] & (np.einsum("ij,ij->i", face_normals(src.p, src.tri_v)[0][face], ways) > 0)
+    share = back.reshape(-1, WAYS).sum(axis=1) / np.maximum(hit.reshape(-1, WAYS).sum(axis=1), 1)
+    return [view for view, eye in zip(views, of.ravel()) if share[eye] <= HOLLOW]
+
+
+def _edge_parts(corners):
+    """The number of the part each triangle of `corners` (t, 3, 3) is on. Only a shared edge joins two: a cut leaves
+    blocks that touch their wall at a corner."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    weld = weld_map(corners.reshape(-1, 3))[1].reshape(-1, 3)
+    ends = np.sort(np.stack([weld, np.roll(weld, -1, axis=1)], axis=2).reshape(-1, 2), axis=1)
+    edge = np.unique(ends, axis=0, return_inverse=True)[1].ravel() + len(weld)
+    graph = coo_matrix((np.ones(len(edge), dtype=bool), (np.repeat(np.arange(len(weld)), 3), edge)),
+                       shape=(edge.max() + 1,) * 2)
+    return connected_components(graph, directed=False)[1][:len(weld)]
 
 
 def polygons(shape):
@@ -133,7 +163,9 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
             continue
         wall = Wall(rows, axes, plane, shape, [])
         points, off = _inside(shape, PROBES, rng), layer + texel
-        if seen(wall.placed(points, off), axes[2]) < FRONT or seen(wall.placed(points, -off), -axes[2]) > BACK:
+        front, back = seen(wall.placed(points, off), axes[2]), seen(wall.placed(points, -off), -axes[2])
+        if front < FRONT or back > BACK:
+            log(f"wall kept as mesh: {shape.area / texel ** 2:.0f} texels, seen front {front:.2f} back {back:.2f}")
             continue
         for gap in (shapely.Polygon(ring) for part in whole for ring in part.interiors):
             points = wall.placed(_inside(gap, PROBES, rng), off)
@@ -157,7 +189,7 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
             at = corners[near] @ axes.T
             fits = shapely.contains_xy(shape.buffer(layer), at[..., 0], at[..., 1]).all(axis=1)
             fits &= (at[..., 2] <= plane + layer).all(axis=1) & (at[..., 2] >= plane - BEHIND * texel).all(axis=1)
-            part = _welded_parts(corners[near])
+            part = _edge_parts(corners[near])
             part = np.unique(np.column_stack([src.tri_o[near], part]), axis=0, return_inverse=True)[1].ravel()
             near = near[~(np.bincount(part, ~fits) > 0)[part]]
         rows = np.union1d(rows, near[~used[near]])

@@ -131,10 +131,10 @@ class PictureImportTests(unittest.TestCase):
     @needs_llvm
     def test_a_wall_leaves_with_its_light_in_its_page(self):
         job = self.job(on=False, budget=300)
-        job.settings.walls = SimpleNamespace(texel=2.0)
+        job.settings.walls = SimpleNamespace(texel=1.0)
         geometry, data = self.baked(job)
         wall = geometry.positions[geometry.tris][:, :, 2]
-        self.assertLess(geometry.mesh_report["scene_total"], 60, "450 triangles of wall are a few")
+        self.assertLess(geometry.mesh_report["scene_total"], 100, "the wall had 450")
         self.assertLess(np.ptp(wall[wall.max(axis=1) < -10]), 0.5)
         pages = held_pages.read(mesh_bundle.decode(data)[0])
         self.assertEqual(len(pages.rows), geometry.mesh_report["picture_triangles"])
