@@ -99,6 +99,41 @@ class ObjectsTests(unittest.TestCase):
         self.assertEqual(len(shapes), 1)
         self.assertTrue(shapes[0].instances[1].mirrored)
 
+    def seam_pair(self, source, target):
+        rotation = Rotation.from_rotvec([.2, .4, .7]).as_matrix()
+        points = np.vstack([source, target @ rotation.T + [7, 4, 9]])
+        faces = TRIANGLES.copy()
+        faces[2, 0] = 4
+        if len(source) == 6:
+            faces[3, 0] = 5
+        order = [1, 0, 2, 3]
+        objects = source_objects(points, np.vstack([faces, faces[order] + len(source)]),
+                                 np.r_[MATERIALS, MATERIALS[order]], np.repeat([0, 1], len(faces)), ['a', 'b'])
+        return match_instances(objects)
+
+    def test_rotated_seam_keeps_both_vertex_slots(self):
+        seam = np.vstack([POINTS, POINTS[0]])
+        shapes = self.seam_pair(seam, seam)
+        self.assertEqual(len(shapes), 1)
+        shape, = shapes
+        self.assertEqual(len(shape.positions), len(seam))
+        self.assertEqual(shape.instances[1].triangle_order, (1, 0, 2, 3))
+        self.assertLess(shape.instances[1].residual, 1e-5)
+
+    def test_seam_multiplicity_must_match_at_each_position(self):
+        near = POINTS[0] + [MATCH_TOLERANCE / 10, 0, 0]
+        seam = np.vstack([POINTS, POINTS[0], near])
+        other = np.vstack([POINTS, near, near])
+        self.assertEqual(len(self.seam_pair(seam, other)), 2)
+
+    def test_seam_collision_cannot_pair_nearby_positions(self):
+        seam = np.vstack([POINTS, POINTS[0]])
+        near = seam.copy()
+        near[-1, 0] += MATCH_TOLERANCE / 10
+        for source, target in ((near, seam), (seam, near)):
+            with self.subTest(source=source[-1]):
+                self.assertEqual(len(self.seam_pair(source, target)), 2)
+
     def test_symmetric_reflection_matches_as_rotation(self):
         points = np.array([[-2., 0., 0.], [2., 0., 0.], [0., 3., 0.], [0., 0., 1.]])
         for seed in range(4):

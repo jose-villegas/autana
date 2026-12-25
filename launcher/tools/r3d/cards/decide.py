@@ -19,6 +19,7 @@ from r3d.obj import alpha_tested
 from r3d.worker_pool import NULL_RECORDER
 from r3d.objects.allocate import FLOOR_SHARE
 from r3d.objects.budget import prototype_groups
+from r3d.objects.carve import FREE_REPEAT, MIN_COPIES, repeat_contacts
 from r3d.objects.instances import Instance, match_instances, source_objects
 
 
@@ -166,15 +167,14 @@ def unit_candidates(src, indexed) -> list[CardGroup]:
     return groups
 
 
-def candidates(src, settings, rules, *, reserved=()) -> list[CardGroup]:
-    """Eligible materials after accepted rows, with carved and uncarved objects matched separately."""
+def candidate_materials(src, settings, reserved=()):
+    """Material rows eligible for cards after accepted bars have claimed their triangles."""
     cards = settings.cards
     unknown = sorted((set(cards.never) | set(cards.always)) - set(src.names))
     if unknown:
         raise SettingsError(f"geometry.cards names materials the source lacks: {', '.join(unknown)}")
     owned = barred_triangles(src, (copy.unit for copy in reserved))
     tested = alpha_tested(src.textures)
-    out = []
     for material, name in enumerate(src.names):
         faces = src.tri_m == material
         ids = np.flatnonzero(faces & ~owned)
@@ -188,6 +188,43 @@ def candidates(src, settings, rules, *, reserved=()) -> list[CardGroup]:
             if share < CARD_SEE_THROUGH_MIN:
                 continue
         excluded = tuple(copy for copy in reserved if faces[copy.unit.triangles].any())
+        yield material, share, ids, excluded
+
+
+def promote_repeats(src, rules, materials, position_scale):
+    """Add FREE_REPEAT to `rules` in place when at least MIN_COPIES untouched copies of a whole
+    object share a candidate cutout. The rule stays if the material returns to geometry. Touching
+    copies stay uncarved; their cutouts can still share cards within the uncarved partition."""
+    tested = alpha_tested(src.textures)
+    candidates = {}
+    for material, _, ids, _ in materials:
+        if tested[material]:
+            for owner in np.unique(src.tri_o[ids]):
+                if owner not in rules:
+                    candidates.setdefault(owner, set()).add(material)
+    if not candidates:
+        return
+    groups, touched = repeat_contacts(src.p, src.tri_v, src.tri_m, src.tri_o, src.object_names, rules, position_scale)
+    for group in groups:
+        owners = [obj for obj in group if obj not in touched]
+        if len(owners) < MIN_COPIES:
+            continue
+        eligible = set().union(*(candidates[obj] for obj in owners if obj in candidates))
+        if not eligible:
+            continue
+        rules.update(dict.fromkeys(owners, FREE_REPEAT))
+        names = ', '.join(src.object_names[obj] for obj in owners)
+        labels = ', '.join(src.names[m] for m in sorted(eligible))
+        log(f"cards: free repeat copies={len(owners)} owners={names} materials={labels}")
+
+
+def candidates(src, settings, rules, *, reserved=(), position_scale=None) -> list[CardGroup]:
+    """Match carved and uncarved objects separately."""
+    materials = list(candidate_materials(src, settings, reserved))
+    if position_scale is not None:
+        promote_repeats(src, rules, materials, position_scale)
+    out = []
+    for material, share, ids, excluded in materials:
         owners = src.tri_o[ids]
         carved = np.isin(owners, list(rules))
         if carved.any():
@@ -339,7 +376,7 @@ def price_cards(src, accepted, units, returned, fidelity=None):
 
 
 def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None, returned=None,
-           fidelity=None, recorder=NULL_RECORDER):
+           fidelity=None, recorder=NULL_RECORDER, position_scale=None):
     """Accepted rows and material reports. Mark floor rejections in the optional full-source mask `returned`."""
     accepted, by_material, pending = [], {}, []
     if budget is None:
@@ -396,7 +433,7 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
         for group in unit_candidates(src, barred):
             consider(group)
         reserved = [copy for group, _, _ in accepted for copy in group.units.values()]
-        for group in candidates(src, settings, rules, reserved=reserved):
+        for group in candidates(src, settings, rules, reserved=reserved, position_scale=position_scale):
             consider(group)
         if any(not unit.is_row for unit in units):
             matches = (shape['rule']['match'] for group, shape, _ in accepted if group.unit is None)
