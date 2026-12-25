@@ -77,6 +77,7 @@ import tempfile
 import time
 import tokenize
 import tomllib
+from types import SimpleNamespace
 import urllib.error
 import urllib.request
 import zipfile
@@ -786,7 +787,10 @@ def mesh_recipe(job, scene, tools):
     if job.settings.cards is not None:
         recipe["card_probes"] = canonical(job.settings.fit.probes)
         recipe["card_fit_reserve"] = job.renderer.fit is not None
-    if visibility or ((job.settings.cards is not None or (simplify and simplify.seal_seams))
+    if job.settings.pictures:
+        recipe["picture_probes"] = canonical(job.settings.fit.probes)
+        recipe["picture_size"] = canonical(getattr(getattr(job.renderer.fit, "score", None), "size", None))
+    if visibility or ((job.settings.cards is not None or job.settings.pictures or (simplify and simplify.seal_seams))
                       and scene is not None and scene.camera is not None):
         recipe["camera"] = camera_inputs(scene)
         recipe["region"] = canonical(scene.region)
@@ -1020,6 +1024,8 @@ def bakes_in(packs, jobs, starts=None):
                         packed=not fitted)
             found.append(mesh)
             textures = renderer_textures(asker, holder) if job.object is not None else None
+            if textures is None and job.object is not None and job.settings.pictures:
+                textures = SimpleNamespace(materials=[], size=0)
             texture = None if textures is None else texture_bake(mesh, entry, textures, starts, tools)
             if texture is not None:
                 found.append(texture)

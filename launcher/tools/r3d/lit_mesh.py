@@ -419,14 +419,39 @@ def build_lit_mesh(positions, rgb, tris, double, recorder=None, colourless=False
     return mesh
 
 
-def rest_bundle_entries(name, positions, rgb, tris, double, recorder=None, morph=None, **options):
-    """Build the rest bundle entries and return the joined mesh for offline use."""
+def with_pages_apart(source, page_of):
+    """`source`'s finest clusters as a mesh with those of one picture page side by side at one end, in the half that
+    holds most of them, so a split leaves each page in one part. `page_of(mesh)` is a page per triangle, -1 for none."""
+    clusters = [cluster for cluster, keep in zip(source.clusters, finest(source)) if keep]
+    page = page_of(source)
+    own = [page[c[2]:c[2] + c[3]].max() for c in clusters]
+    second = {number: np.flatnonzero(np.equal(own, number)).mean() >= len(clusters) / 2 for number in set(own) - {-1}}
+    order = sorted(range(len(clusters)), key=lambda k: 0 if own[k] < 0 else 1 if second[own[k]] else -1)
+    moved, vertices, faces, tris, vb, tb = [], [], [], [], 0, 0
+    for k in order:
+        first_v, vc, first_t, tc, *rest = clusters[k]
+        moved.append((vb, vc, tb, tc, *rest))
+        vertices.append(np.arange(first_v, first_v + vc))
+        faces.append(np.arange(first_t, first_t + tc))
+        tris.append(np.asarray(source.tris[first_t:first_t + tc]) - first_v + vb)
+        vb, tb = vb + vc, tb + tc
+    vertices, faces = np.concatenate(vertices), np.concatenate(faces)
+    result = SimpleNamespace(position_scale=source.position_scale, clusters=moved, lod=None, tris=np.concatenate(tris))
+    for names, rows in ((("pos", "rgb", "back_rgb"), vertices), (("face_colors", "back_face_colors"), faces)):
+        for field in names:
+            value = getattr(source, field, None)
+            setattr(result, field, None if value is None else value[rows])
+    return result
+
+
+def rest_bundle_entries(name, positions, rgb, tris, double, recorder=None, morph=None, page_of=None, **options):
+    """Build the rest bundle entries and return the joined mesh for offline use. `page_of` is with_pages_apart()'s."""
     recorder = NULL_RECORDER if recorder is None else recorder
     with recorder.step("meshlets", len(tris), summed=True) as step:
         try:
             meshes = [build_lit_mesh(positions, rgb, tris, double, **options)]
         except MeshIndexLimit as error:
-            source = error.mesh
+            source = error.mesh if page_of is None else with_pages_apart(error.mesh, page_of)
             clusters = [cluster for cluster, keep in zip(source.clusters, finest(source)) if keep]
 
             def build_range(first, end):

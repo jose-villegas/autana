@@ -1,0 +1,139 @@
+"""A sign through the importer: its face leaves the simplifier as a textured outline that every later stage keeps."""
+import pathlib
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+from r3d import mesh_bundle, mesh_import  # noqa: E402
+from r3d.import_settings import SettingsError, albedo_jobs, load_import_settings  # noqa: E402
+from r3d.lod.levels_stage import levels  # noqa: E402
+from r3d.lit_mesh import read_bundle_mesh  # noqa: E402
+from r3d.texture import held_pages, texture_stage, uv_transfer  # noqa: E402
+from r3d.views.probes import ProbeViews  # noqa: E402
+from tests.r3d_env import needs_llvm  # noqa: E402
+from tests.test_pictures import picture_texture, Scene  # noqa: E402
+
+VIEW = ProbeViews([np.array([30.0, 20.0, 120.0, 0.0, 0.0, -1.0])], [], {"spacing": 100.0})
+IMPORT = """[source]
+path = "source.obj"
+credit = "synthetic"
+[output]
+position_scale = 8
+[geometry]
+{pictures}
+simplify = {{ dense_edge = 1000.0, seal_seams = false, colour_deviation = 1.0 }}
+probes = {{}}
+[[variants]]
+name = "sign"
+triangles = {budget}
+"""
+
+
+class PictureImportTests(unittest.TestCase):
+    def job(self, *, on=True, budget=400, arm=()):
+        """A sign before a bumpy wall that the budget makes the simplifier thin."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = pathlib.Path(folder.name)
+        scene = Scene().sign()
+        for quad in arm:
+            scene.fan(quad, ((0, 0),) * 4, 0, 0)
+        rng = np.random.default_rng(2)
+        grid = np.stack(np.meshgrid(np.linspace(-60, 120, 16), np.linspace(-60, 120, 16)), axis=-1)
+        bumps = np.dstack([grid, -20 + rng.uniform(-0.3, 0.3, grid.shape[:2])])
+        for y in range(15):
+            for x in range(15):
+                scene.fan([bumps[y, x], bumps[y, x + 1], bumps[y + 1, x + 1], bumps[y + 1, x]], ((0, 0),) * 4, 1, 0)
+        shown = 255 * picture_texture().levels[0][..., :3] ** (1 / 2.2)
+        Image.fromarray(np.rint(shown).astype(np.uint8)).save(root / "print.png")
+        (root / "source.mtl").write_text("newmtl plain\nKd 0.5 0.5 0.5\nnewmtl print\nKd 1 1 1\nmap_Kd print.png\n")
+        lines = ["mtllib source.mtl", *("v %r %r %r" % tuple(map(float, p)) for p in scene.p),
+                 *("vt %r %r" % tuple(map(float, uv)) for uv in scene.uv)]
+        for number, (owner, material) in enumerate(zip(scene.o, scene.m)):
+            lines += [f"o object_{owner}"] if number == 0 or owner != scene.o[number - 1] else []
+            lines += [f"usemtl {('plain', 'print')[material]}",
+                      "f " + " ".join(f"{i + 1}/{i + 1}" for i in scene.v[number])]
+        (root / "source.obj").write_text("\n".join(lines))
+        path = root / "sign.import.toml"
+        path.write_text(IMPORT.format(pictures="pictures = true" if on else "", budget=budget))
+        job, = albedo_jobs(load_import_settings(path))
+        job.renderer.fit = SimpleNamespace()
+        return job
+
+    def baked(self, job):
+        with patch.object(mesh_import.selection, "probe_views", return_value=VIEW), \
+                tempfile.TemporaryDirectory() as folder:
+            geometry = mesh_import.bake_geometry(job, None)
+            mesh_import.write_baked(job, None, folder, job.asset_name, geometry)
+            return geometry, (pathlib.Path(folder) / f"{job.asset_name}{mesh_bundle.SUFFIX}").read_bytes()
+
+    @needs_llvm
+    def test_the_face_is_two_held_triangles_inside_the_budget(self):
+        job = self.job(budget=300)
+        geometry, data = self.baked(job)
+        self.assertEqual(geometry.mesh_report["picture_triangles"], 2)
+        self.assertEqual([(row["status"], row["reason"]) for row in geometry.mesh_report["pictures"]],
+                         [("picture", "flat board")])
+        self.assertLessEqual(geometry.mesh_report["scene_total"], 300)
+        self.assertEqual(geometry.mesh_report["scene_total"], len(geometry.tris))
+        self.assertFalse(geometry.tri_double[-2:].any())
+        front = geometry.positions[geometry.tris][:, :, 2] == 0
+        self.assertEqual(int(front.all(axis=1).sum()), 2, "the source face itself is gone")
+        pages = held_pages.read(mesh_bundle.decode(data)[0])
+        self.assertEqual((len(pages.pages), len(pages.rows)), (1, 2))
+
+    @needs_llvm
+    def test_an_arm_reaches_the_flat_board_whole(self):
+        ring = [(10, -4), (14, -4), (14, -1), (10, -1)]
+        arm = [[(58, *ring[k]), (90, *ring[k]), (90, *ring[(k + 1) % 4]), (58, *ring[(k + 1) % 4])] for k in range(4)]
+        geometry, _ = self.baked(self.job(budget=60, arm=arm))
+        corners = geometry.positions[geometry.tris]
+        own = corners[(corners[..., 1].min(axis=1) >= 10) & (corners[..., 1].max(axis=1) <= 14)
+                      & (corners[..., 0].min(axis=1) >= 57)]
+        self.assertEqual(len(own), 8)
+        near = own[own[..., 0] < 60]
+        self.assertAlmostEqual(near[:, 2].max(), 0, delta=0.5)
+        self.assertEqual(sorted({*np.round(own[own[..., 0] > 60][:, 2], 3)}), [-4, -1])
+
+    @needs_llvm
+    def test_levels_and_texture_draw_the_picture(self):
+        job = self.job()
+        _, start = self.baked(job)
+        bundle = levels(start, job.asset_name, True, job.settings.meshlet_triangles)
+        rows = dict((name, (kind, blob)) for name, kind, blob in mesh_bundle.decode(bundle)[0])
+        from asset.asset_pack import parse_pack
+
+        pack = parse_pack(texture_stage.texture(bundle, job, SimpleNamespace(materials=[], size=64)))
+        mesh = read_bundle_mesh([(name, *row) for name, row in rows.items()], job.asset_name)
+        luvs = uv_transfer.decode(pack[uv_transfer.name_for_mesh(job.asset_name)][1])
+        drawn = np.asarray(mesh.tris)[luvs.codes != uv_transfer.PLAIN]
+        self.assertGreaterEqual(len(drawn), 2)
+        self.assertEqual(luvs.material_count, 1)
+        at = np.asarray(mesh.pos)[drawn] / mesh.position_scale
+        np.testing.assert_array_equal(at[..., 2], 0)
+        uv = luvs.uvs[drawn] / 16
+        np.testing.assert_allclose(uv[..., 0] / uv[..., 0].max(), at[..., 0] / 60, atol=0.02)
+        np.testing.assert_allclose(uv[..., 1] / uv[..., 1].max(), 1 - at[..., 1] / 40, atol=0.02)
+
+    @needs_llvm
+    def test_off_by_default(self):
+        geometry, data = self.baked(self.job(on=False))
+        self.assertNotIn("pictures", geometry.mesh_report)
+        self.assertIsNone(held_pages.read(mesh_bundle.decode(data)[0]))
+
+    def test_the_setting_needs_probes(self):
+        path = self.job().settings.path
+        path.write_text(path.read_text().replace("probes = {}\n", ""))
+        with self.assertRaisesRegex(SettingsError, "probes"):
+            load_import_settings(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

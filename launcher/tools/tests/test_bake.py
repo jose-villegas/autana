@@ -679,6 +679,23 @@ class StageTests(unittest.TestCase):
             self.assertFalse(any(name.startswith("bake/") for name in self.names(stage)), stage)
             self.assertNotIn("r3d/build_pack.py", self.names(stage), stage)
 
+    def test_pictures_key_the_start_on_what_judges_them(self):
+        job, scene = fitted_job()
+        job.settings.simplify.seal_seams, job.settings.cards, job.renderer.visibility = False, None, None
+
+        def start(job, scene):
+            return bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())["start"]
+
+        nearer = copy.deepcopy(scene)
+        nearer.camera.components["camera"].half_fov_short_tan *= 2
+        probes = copy.deepcopy(job)
+        probes.settings.fit.probes.face = 7
+        plain = start(job, scene)
+        self.assertEqual({plain}, {start(job, nearer), start(probes, scene)})
+        for item in (job, probes):
+            item.settings.pictures = True
+        self.assertEqual(len({plain, start(job, scene), start(job, nearer), start(probes, scene)}), 4)
+
     def test_a_fit_edit_rekeys_the_fit_alone(self):
         job, scene = fitted_job()
         keys = bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())
@@ -1038,6 +1055,14 @@ class FittedBakeTests(FittedBakeCase):
             self.assertEqual(waiting.texture.stages["start_sha256"], FIT_SHA256, "the texture is keyed on the levels")
             textured = [colours({**known, waiting.texture.key: sha256}).key for sha256 in (MADE_SHA256, LOCKED_SHA256)]
         self.assertEqual(len({*textured, colour.key}), 3)
+
+    def test_an_import_with_pictures_bakes_their_pages_without_a_textures_file(self):
+        self.assertNotIn("texture", [item.kind for item in self.bakes({})])
+        path = next(self.root.rglob("*.import.toml"))
+        path.write_text(path.read_text().replace("[geometry]\n", "[geometry]\npictures = true\n", 1))
+        items = {item.kind: item for item in self.bakes({})}
+        self.assertEqual(items["texture"].stages["textures"].materials, [])
+        self.assertIs(items["colours"].texture, items["texture"])
 
     def test_a_lock_row_whose_output_was_renamed_takes_the_new_name_and_keeps_its_bytes(self):
         level = self.level(LOCKED_SHA256)

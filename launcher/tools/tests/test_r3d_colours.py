@@ -23,7 +23,7 @@ from r3d.lod.bake_levels import bake_lit_mesh  # noqa: E402
 from r3d.poses import camera_rays  # noqa: E402
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.reference_set import fit_sets, poses_text  # noqa: E402
-from r3d.texture import texture_asset as ltex, uv_transfer as luvs  # noqa: E402
+from r3d.texture import scaled_texture, texture_asset as ltex, uv_transfer as luvs  # noqa: E402
 from r3d_env import needs_llvm  # noqa: E402
 
 REST, COPY = "rest", "panel"
@@ -137,6 +137,20 @@ def solved(textured):
         write_references(pathlib.Path(work), textured)
         return bundle, colours_stage.colours(bundle, work, checker_pack(bundle) if textured else None)
 
+
+
+class PaletteScaleTests(unittest.TestCase):
+    def test_a_scaled_palette_gives_the_solve_the_factors_the_board_draws(self):
+        def levels(palette, scale):
+            row = [0, 1, 0, 1]
+            indexed = ltex.Indexed((ltex.ONE,) * 3, [*palette, *[palette[0]] * (ltex.COLOURS - len(palette))],
+                                   [[row] * len(row)])
+            return colour_solve._levels(scaled_texture.pack(scaled_texture.Scaled(indexed, scale)))[0]
+
+        halved = [tuple(channel // 2 for channel in colour) for colour in PALETTE]
+        np.testing.assert_array_equal(levels(halved, 1), levels(PALETTE, 0))
+        # Past twice the mean, where the plain palette clips.
+        np.testing.assert_array_equal(levels([(200, 150, 100), PALETTE[1]], 2)[0, 0], (800, 600, 400))
 
 
 @needs_llvm

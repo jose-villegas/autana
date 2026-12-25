@@ -1,0 +1,126 @@
+"""Picture pages held in a mesh bundle: they follow their triangles through a rebuild and texture them."""
+import pathlib
+import sys
+import unittest
+from unittest import mock
+
+import numpy as np
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+from r3d import lit_mesh, mesh_bundle  # noqa: E402
+from r3d.lit_mesh import bundle_entries, build_lit_mesh, read_bundle_mesh  # noqa: E402
+from r3d.lod.levels_stage import levels  # noqa: E402
+from r3d.texture import held_pages, scaled_texture, source_charts, texture_asset as ltex, uv_transfer  # noqa: E402
+
+SCALE = 4
+SIDE = 32
+QUAD = np.array([[0, 0, 0], [10, 0, 0], [10, 20, 0], [0, 20, 0]], dtype=float)
+FACES = np.array([[0, 1, 2], [0, 2, 3]])
+TEXELS = np.array([[8, 24], [16, 24], [16, 8], [8, 8]], dtype=float)
+
+
+def page(colour):
+    levels = [np.full((SIDE >> k,) * 2, colour).tolist() for k in range(4)]
+    return scaled_texture.pack(scaled_texture.Scaled(ltex.Indexed((255,) * 3, [(i, i, i) for i in range(16)], levels), 1))
+
+
+def held(pages=(0, 0)):
+    return held_pages.hold(QUAD, FACES, TEXELS[FACES], np.array(pages), [page(1), page(2)], SCALE)
+
+
+def wall():
+    """The quad beside plain triangles that share its lower corners."""
+    points = np.vstack([QUAD, [[0, -9, 0], [10, -9, 0]]])
+    return points, np.vstack([FACES, [[4, 5, 1], [4, 1, 0]]])
+
+
+def textured(hold, points, tris):
+    mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int), position_scale=SCALE)
+    entries = bundle_entries("m", mesh)
+    stored = read_bundle_mesh(entries, "m")
+    rows = source_charts.source_entries(stored, "m", None, None, [], pages=hold)
+    return stored, {name: (kind, blob) for name, kind, blob in rows}
+
+
+class HeldPageTests(unittest.TestCase):
+    def test_an_entry_reads_back(self):
+        hold = held((0, 1))
+        name, kind, blob = held_pages.entry("m", hold)
+        self.assertEqual(kind, mesh_bundle.PAGES_TYPE)
+        read = held_pages.read([("other", b"NONE", b""), (name, kind, blob)])
+        self.assertEqual(read.pages, hold.pages)
+        np.testing.assert_array_equal(read.rows, hold.rows)
+        self.assertIsNone(held_pages.read([("other", b"NONE", b"")]))
+
+    def test_triangles_match_whatever_their_order_and_first_corner(self):
+        ticks = np.rint(QUAD * SCALE).astype(int)
+        tris = np.array([[3, 0, 2], [1, 2, 0], [1, 2, 3]])
+        pages, uv = held_pages.match(held(), ticks, tris)
+        self.assertEqual(pages.tolist(), [0, 0, -1])
+        np.testing.assert_array_equal(uv[:2], TEXELS[tris[:2]] * 16)
+
+    def test_a_turned_over_triangle_is_no_match(self):
+        pages, _ = held_pages.match(held(), np.rint(QUAD * SCALE).astype(int), FACES[:, ::-1])
+        self.assertEqual(pages.tolist(), [-1, -1])
+
+    def test_the_mesh_draws_its_page_and_the_rest_plain(self):
+        stored, rows = textured(held((1, 1)), *wall())
+        luvs = uv_transfer.decode(rows[uv_transfer.name_for_mesh("m")][1])
+        self.assertEqual(luvs.material_count, 1, "a page no triangle of the part draws is left out")
+        self.assertEqual(rows[uv_transfer.texture_name("m", 0)][1], page(2))
+        picture = (stored.pos[stored.tris][:, :, 1] >= 0).all(axis=1)
+        self.assertEqual((luvs.codes != uv_transfer.PLAIN).tolist(), picture.tolist())
+        shown = np.asarray(stored.tris)[picture]
+        at = {tuple(p): tuple(t) for p, t in zip(np.rint(QUAD * SCALE).astype(int), TEXELS * 16)}
+        for corner in shown.ravel():
+            self.assertEqual(tuple(luvs.uvs[corner]), at[tuple(stored.pos[corner])])
+
+    def test_a_page_takes_its_chart_before_larger_materials(self):
+        tris = np.arange(9).reshape(3, 3)
+        uv = np.tile(np.array([[0, 0], [16, 0], [0, 16]]), (3, 1, 1))
+        codes, charts = source_charts.cluster_charts(tris, uv, np.array([0, 1, 2]), np.array([9.0, 8.0, 1.0]), 9, 512,
+                                                     first_page=2)
+        self.assertEqual([material for material, _ in charts], [2, 0])
+        self.assertEqual(codes.tolist(), [2, uv_transfer.PLAIN, 1])
+
+    def test_a_page_stays_in_one_part_when_the_rest_splits(self):
+        count = 40
+        points = np.concatenate([QUAD + [12 * i, 0, 0] for i in range(count)])
+        tris = np.concatenate([FACES + 4 * i for i in range(count)])
+        signs = (1, 22, 38)
+        rows = np.concatenate([[2 * i, 2 * i + 1] for i in signs])
+        hold = held_pages.hold(points, tris[rows], np.tile(TEXELS[FACES], (3, 1, 1)), np.zeros(6, int), [page(1)], SCALE)
+        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
+                              position_scale=SCALE, meshlet_triangles=4)
+        entries = bundle_entries("m", mesh)
+
+        def pictures(entries):
+            with mock.patch.object(lit_mesh, "MAX_VERTICES", len(mesh.pos) * 3 // 5):
+                done, copies = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", False, 4))
+            parts = [read_bundle_mesh(done, part) for part in mesh_bundle.rest_parts(done, copies)]
+            self.assertEqual(sum(len(part.tris) for part in parts), len(tris))
+            return [int((held_pages.match(hold, part.pos, part.tris)[0] >= 0).sum()) for part in parts]
+
+        self.assertNotIn(0, pictures(entries), "without its page the split parts them")
+        self.assertEqual(sorted(pictures([*entries, held_pages.entry("m", hold)])), [0, 6])
+
+    def test_a_part_that_draws_no_page_is_left_plain(self):
+        points, tris = wall()
+        _, rows = textured(held(), points + 50, tris)
+        self.assertEqual(rows, {})
+
+    def test_two_pages_in_one_cluster_take_a_chart_each(self):
+        apart = np.vstack([QUAD, QUAD + [12, 0, 0]])
+        tris = np.vstack([FACES, FACES + 4])
+        hold = held_pages.hold(apart, tris, np.tile(TEXELS[FACES], (2, 1, 1)), np.array([0, 0, 1, 1]),
+                               [page(1), page(2)], SCALE)
+        stored, rows = textured(hold, apart, tris)
+        luvs = uv_transfer.decode(rows[uv_transfer.name_for_mesh("m")][1])
+        self.assertEqual(luvs.material_count, 2)
+        self.assertTrue((luvs.codes != uv_transfer.PLAIN).all())
+        self.assertEqual(sorted(luvs.materials[0]), [0, 1])
+
+
+if __name__ == "__main__":
+    unittest.main()

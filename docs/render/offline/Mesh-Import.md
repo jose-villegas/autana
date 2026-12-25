@@ -146,6 +146,7 @@ card selection, with `geometry.cards` tuning its decisions.
 | `geometry.alpha_mask` | `keep_alpha` | Drops alpha-tested triangles that are mostly transparent. | Off. | Seconds / fewer triangles. | [alpha_mask](#alpha_mask) |
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
 | `geometry.curves` | Boolean | Extracts long thin connected parts as lit curves before simplifying the start; requires a start triangle budget. | `false` | Surface sampling and lighting / ribbons. | [curves](#curves) |
+| `geometry.pictures` | Boolean | Draws an object's flat picture, such as a sign's face, as a textured outline of a few triangles; requires `geometry.probes`. | `false` | A ray query per face / textured triangles. | [pictures](#pictures) |
 | `geometry.simplify` | `dense_edge`, `seal_seams`, `colour_deviation` | Splits long edges and simplifies each variant to its budget, colour steering the collapses; can seal seams. | Off. | Seconds / set by the budget. | [simplify](#simplify) |
 | `geometry.probes` | `spacing`, `face` | Uses probe faces for training and held-out gates. | Off. | Minutes / more triangles kept. | [probes](#probes) |
 
@@ -304,6 +305,43 @@ Detection measures parts against the start's triangle budget, so every
 variant needs `triangles`. The material that [`thin`](#thin) thins out is
 never searched, so its parts stay triangles. An object whose shown triangles
 are all thin is refused: its curves need a mesh to belong to.
+
+#### pictures
+
+`geometry.pictures` takes flat faces that are their object's picture out of
+the simplifier, and their whole board with them: the welded part the face is on,
+those that close around it and those within their outline go onto one plane. A
+board seen from both sides has a picture on each, half way through it. A part
+that stands off, a bracket, stays a mesh; its end on the board is carried to that
+plane, and the triangles that reach it are held. Each picture is its own outline, single-sided and counted in the budget,
+over an upright tile on a shared INDEX4 page. A vertex holds the picture's mean colour under the scene's light;
+the page holds the pattern over that mean in each channel.
+
+```toml
+[geometry]
+pictures = true
+```
+
+A face is one connected flat piece covering at least `SHARE` of its object.
+[`source/pictures.py`](../../../launcher/tools/r3d/source/pictures.py) holds the
+limits and the mesh report lists every face with the first reason that kept it:
+
+| Reason | What it means |
+|---|---|
+| `unseen` | No probe sees it. |
+| `no board` | Its object is deeper than `BOARD_DEPTH` of the face's short side: a column, a curtain, a room. |
+| `a part` | It covers less than `OUTLINE` of its object seen head-on: one pane of a window. |
+| `not flat` | It bends by more than a drawn pixel at the nearest view. |
+| `has a hole`, `more than one part`, `outline crosses itself`, `no area` | Its outline is not one plain loop. |
+| `repeats` | It shows more than one of its texture. |
+| `cut out` | Its texture cuts holes into it. |
+| `small` | It is too small at the nearest view to hold a tile. |
+| `contrast` | Its luminance spreads less than `CONTRAST`; vertex colours show it. |
+| `in a unit` | A card or a bar already replaces its triangles. |
+
+An object no deeper than a drawn pixel goes onto its picture whole. The tile is
+sized by the nearest view. The pages travel in the mesh bundle and the texture
+stage writes them, with or without a `<scene>.textures.toml` row.
 
 #### simplify
 
