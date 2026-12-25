@@ -116,7 +116,8 @@ class ResidualTest(unittest.TestCase):
 
     def test_returned_groups_settle_before_any_retry(self):
         src, plan = self.src, self.plan
-        job = NS(settings=NS(cards=True, simplify=True, fit=True, alpha_keep=.5, thin=None), bake=None,
+        job = NS(settings=NS(cards=True, simplify=True, fit=True, alpha_keep=.5, thin=None,
+                             position_scale=None), bake=None,
                  renderer=NS(variant=NS(triangles=100)))
         self.parent[1]['rule'] = dict(match=dict(material='fern', objects=['A']))
         kept = np.ones(len(src.tri_v), bool)
