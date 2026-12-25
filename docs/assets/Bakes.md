@@ -74,6 +74,8 @@ locked like the start, and its row names the GPU that traced it.
 The Bakes reference job traces every missing set in one job: it selects its poses on the CPU, renders them on the
 GPU and packs the set on the CPU. A runner where Mitsuba cannot trace on CUDA fails the job before it traces.
 The set's folder holds more pose files as it traces, and each one tells the stage guard the set still progresses.
+A set hides the source triangles its fit's start replaced with cards. It reads them from the start's bundle, so the
+job runs after the CPU job; a set whose start is neither locked nor in the cache imports the scene again to choose them.
 
 A fit reads only locked bytes, so it repeats exactly on any GPU model. Its row
 names the `gpu` that made it. The Bakes GPU run's `runner` input picks the

@@ -216,7 +216,7 @@ class Bake:
     scene: object = dataclasses.field(default=None, compare=False, repr=False)
     stages: dict = dataclasses.field(default=None, compare=False, repr=False)
     packed: bool = dataclasses.field(default=True, compare=False)  # a pack holds it: not an export, a fit's start or its levels
-    start: object = dataclasses.field(default=None, compare=False, repr=False)  # a fit's start Bake
+    start: object = dataclasses.field(default=None, compare=False, repr=False)  # a fit's or its reference set's start Bake
     reference: object = dataclasses.field(default=None, compare=False, repr=False)  # a fit's reference set Bake
     texture: object = dataclasses.field(default=None, compare=False, repr=False)  # the texture Bake colours draw with
 
@@ -1006,7 +1006,7 @@ def bakes_in(packs, jobs, starts=None):
                     tree=source.with_name(f"{entry}{REFERENCE_MARKER}{REFERENCE_SUFFIX}"), job=job, scene=scene,
                     stages={"reference": keys["reference"], "reference_pose": keys["reference_pose"],
                             "traced_pose": keys["traced_pose"]},
-                    packed=False))
+                    start=start, packed=False))
                 fitted = Bake(output=f"{entry}{FIT_MARKER}{suffix}", source=asker, holder=holder, kind="fit",
                               key=keys["fit"], suffix=suffix, tree=source.with_name(f"{entry}{FIT_MARKER}{suffix}"),
                               job=job, scene=scene, stages=keys, start=start, reference=reference, packed=False)

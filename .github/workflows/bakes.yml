@@ -189,8 +189,11 @@ jobs:
 
   # Every missing reference set in one job: it selects each set's probe faces on the CPU, traces all its poses on
   # Mitsuba's CUDA variant, in worker processes side by side, and packs it on the CPU.
+  # A set hides the cards its fit's start chose and reads them from that start, so it runs after the CPU job; after a
+  # failed one too, since a set whose start the cache lacks chooses its cards itself.
   reference:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    needs: cpu
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') }}
     name: Trace and pack the missing reference sets
     runs-on: [self-hosted, linux, gpu-legion]
     timeout-minutes: 1440

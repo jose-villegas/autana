@@ -1482,11 +1482,29 @@ class GpuRowTests(FittedBakeCase):
                     mock.patch.object(produce, "reference_set", return_value=self.root), \
                     mock.patch.object(produce, "input_file", return_value=start):
                 if baked:
-                    self.assertEqual(produce.produce_reference(item, self.cache, None)["gpu"], self.GPU)
+                    self.assertEqual(produce.produce_reference(item, self.cache, {}, None)["gpu"], self.GPU)
                 else:
                     with self.assertRaisesRegex(bake.SettingsError, "cuda_ad_rgb only.*optix_env"):
-                        produce.produce_reference(item, self.cache, None)
+                        produce.produce_reference(item, self.cache, {}, None)
                 self.assertEqual(produce.produce_fit(fit, self.cache, {})["gpu"], self.GPU)
+
+    def test_a_reference_set_hides_the_cards_its_start_chose(self):
+        from r3d import mesh_bundle
+
+        tree = self.root / "start.bundle"
+        tree.write_bytes(b"start")
+        start = bake_of("s" * 64, tree)
+        item = dataclasses.replace(bake_of("r" * 64, self.root / "set.tar.xz", kind="reference"), start=start)
+        copies = [{"mesh": "leaf", "match": {"material": "leaf"}},
+                  {"mesh": "tree" + mesh_bundle.FAR_SUFFIX, "match": {"objects": ["tree"]}}]
+        self.assertIsNone(produce.start_cards(item, self.cache, {}), "no start yet")
+        self.assertIsNone(produce.start_cards(dataclasses.replace(item, start=None), self.cache, {}))
+        row = {"key": start.key, "seeded": True}
+        self.assertIsNone(produce.start_cards(item, self.cache, {start.key: row}), "older code may have made its bytes")
+        produce.record(start, tree, self.cache)
+        with mock.patch.object(mesh_bundle, "decode", side_effect=lambda data: (data, copies)), \
+                mock.patch.object(mesh_bundle, "masked_copies", side_effect=lambda entries, rows: rows):
+            self.assertEqual(produce.start_cards(item, self.cache, {start.key: row}), ({"material": "leaf"},))
 
     def test_a_rerun_adopts_a_gpu_row_only_on_the_same_gpu_and_a_cpu_row_on_any(self):
         here = {"host": f"{platform.system()} {platform.machine()}", "cpu_vendor": "AuthenticAMD"}
@@ -2249,7 +2267,7 @@ class ProduceTests(unittest.TestCase):
     def test_a_run_made_again_renders_each_reference_set_once_and_logs_which(self):
         renders, told = [], []
 
-        def prepare(inputs, partial, store=None, progress=None):
+        def prepare(inputs, partial, store=None, progress=None, *, hidden_cards=None):
             renders.append(inputs)
             progress()  # one traced pose, with or without a pose store
             (partial / "frame.png").write_bytes(b"frame")

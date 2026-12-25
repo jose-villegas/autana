@@ -265,12 +265,31 @@ class PoseStore:
         return self.root / keys.digest(["reference pose", self.key, poses_text(width, height, lens, near, [pose])])
 
 
-def reference_set(key, job, scene, cache, fresh=None, pose_key=None, trace_key=None):
+def start_cards(bake, cache, lock):
+    """The source triangles a reference `bake` hides from its camera rays, as the card matches of its fit's start, or
+    None when neither this cache nor the lock has that start: choosing them takes the start's whole import.
+    A seeded row's bytes may come from older code, so it is not read."""
+    from r3d import mesh_bundle
+
+    start = bake.start
+    if start is None:
+        return None
+    row = made(start.key, cache) or lock.get(start.key)
+    if row is None or row.get("seeded"):
+        return None
+    entries, copies = mesh_bundle.decode(keys.fetch_all([start], {start.key: row}, cache)[start].read_bytes())
+    # A far impostor stands for its object only at a distance, so the references keep that object.
+    return tuple(copy["match"] for copy in mesh_bundle.masked_copies(entries, copies)
+                 if not copy["mesh"].endswith(mesh_bundle.FAR_SUFFIX))
+
+
+def reference_set(key, job, scene, cache, fresh=None, pose_key=None, trace_key=None, *, hidden_cards=None):
     """The reference set of `job`'s fit under its reference `key` in this cache, prepared there when it has none; or,
     given `fresh`, a run's own folder, in that one, so a run made again never replaces a set another may be
     reading. Given `pose_key` and no `fresh`, its poses come from this cache's PoseStore; without one (a doc stage's
-    or objects report's set, keyed apart from a bake's) every pose is traced. The log says whether it was rendered
-    or reused. Each pose traced is progress for the stage's guard: a set traces for hours, and one still tracing is
+    or objects report's set, keyed apart from a bake's) every pose is traced. `hidden_cards` are the card matches
+    to hide (start_cards); without them the set chooses the cards itself. The log says whether it was rendered or
+    reused. Each pose traced is progress for the stage's guard: a set traces for hours, and one still tracing is
     never taken for hung."""
     from process_tree import progressed
     from r3d.reference_set import prepare_references, reference_inputs
@@ -279,7 +298,8 @@ def reference_set(key, job, scene, cache, fresh=None, pose_key=None, trace_key=N
     reused = (folder / DONE).is_file()
     store = PoseStore(cache, pose_key, trace_key) if pose_key and not fresh else None
 
-    keyed_folder(folder, lambda partial: prepare_references(reference_inputs(job, scene), partial, store, progressed))
+    keyed_folder(folder, lambda partial: prepare_references(reference_inputs(job, scene), partial, store, progressed,
+                                                            hidden_cards=hidden_cards))
     read_references(folder)
     print(f"reference {key}: {'reused' if reused else 'rendered'}", flush=True)
     return folder
@@ -328,12 +348,15 @@ def input_file(bake, cache, lock, dependency=None):
     return keys.fetch_all([given], {given.key: row}, cache)[given]
 
 
-def produce_reference(bake, cache, fresh_references):
+def produce_reference(bake, cache, lock, fresh_references):
     from r3d.reference_set import pack_references, reference_inputs
 
     require_reference_variant(bake.output)
+    cards = start_cards(bake, cache, lock)
+    print(f"reference {bake.key}: " + ("no start to take cards from; choosing them again" if cards is None
+                                       else f"hides the {len(cards)} cards of its start"), flush=True)
     folder = reference_set(bake.key, bake.job, bake.scene, cache, fresh_references, bake.stages.get("reference_pose"),
-                           bake.stages.get("traced_pose"))
+                           bake.stages.get("traced_pose"), hidden_cards=cards)
     with tempfile.TemporaryDirectory() as work:
         target = pathlib.Path(work) / bake.output
         target.write_bytes(pack_references(folder, reference_inputs(bake.job, bake.scene).sets()))
@@ -422,7 +445,7 @@ def produce(bake, cache, lock=None, blender=None, fresh_references=None):
         return produce_colours(bake, cache, lock or {})
     if bake.kind == "reference":
         check_environment(("mesh", "reference"))
-        return produce_reference(bake, cache, fresh_references)
+        return produce_reference(bake, cache, lock or {}, fresh_references)
     check_environment(("mesh", "fit") if bake.kind == "fit" else ("mesh",))
     if bake.kind == "fit":
         return produce_fit(bake, cache, lock or {})
