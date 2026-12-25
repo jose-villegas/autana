@@ -179,7 +179,7 @@ def planar_rows(part_rows, points):
         bars = len(parts) - len(planar)
         narrow = members[slender[members]]
         stock = ()
-        if bars >= UNIT_BARS_MIN and widths[narrow].std() <= UNIT_REPEAT_CV_MAX * widths[narrow].mean():
+        if bars and widths[narrow].std() <= UNIT_REPEAT_CV_MAX * widths[narrow].mean():
             stock = tuple(part_rows[candidates[i]] for i in narrow)
         core = box_unit(np.concatenate([part_rows[i] for i in parts]), vertices, axes, bars, width, len(planar),
                         members=stock)

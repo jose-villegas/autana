@@ -449,6 +449,9 @@ class ThinUnitTests(unittest.TestCase):
             parts.append(part)
         unit, = find_parts(soup.concatenate(parts))
         self.assertEqual((unit.bars, unit.planar), (1, UNIT_BARS_MIN - 1))
+        # The pickets make it a row, so its one bar gets a floor.
+        bar, = unit.members
+        np.testing.assert_array_equal(np.sort(bar), np.arange(len(parts[0].faces)))
 
     def test_round_bars_keep_their_count(self):
         vertices, faces = cylinder()
