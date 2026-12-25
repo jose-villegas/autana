@@ -5,6 +5,9 @@
 CARD_EPSILON = 5.0
 # Maximum slab doublings for groups whose baked masks miss the acceptance gates.
 CARD_SLAB_DOUBLINGS = 3
+# Slab depths a barred unit retries when its own misses a gate or the triangle cap, as multiples of that depth.
+# Thinner slabs take far longer to fit and seldom help, so they are tried only when no thicker one passes.
+UNIT_SLAB_RETRIES = ((2.0, 4.0), (0.5, 0.25))
 # Score penalty per square source unit of card area.
 CARD_AREA_COST = 0.03
 # Maximum long side in source units, bounding affine UV error at close range.

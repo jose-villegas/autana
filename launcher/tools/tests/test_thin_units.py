@@ -15,7 +15,8 @@ from PIL import Image
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from asset.asset_pack import PackError
 from r3d import mesh_bundle, mesh_import, reference_render
-from r3d.cards import CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MAX_SIDE, CARD_SPILL_MAX, decide, emit
+from r3d.cards import (CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MAX_SIDE, CARD_SPILL_MAX,
+                       decide, emit)
 from r3d.cards.units import UNIT_BARS_MIN, find_units
 from r3d.fit.held_parts import PINNED
 from r3d.import_settings import SettingsError, albedo_jobs, lfs_pointer_oid
@@ -448,6 +449,9 @@ class ThinUnitTests(unittest.TestCase):
             parts.append(part)
         unit, = find_parts(soup.concatenate(parts))
         self.assertEqual((unit.bars, unit.planar), (1, UNIT_BARS_MIN - 1))
+        # The pickets make it a row, so its one bar gets a floor.
+        bar, = unit.members
+        np.testing.assert_array_equal(np.sort(bar), np.arange(len(parts[0].faces)))
 
     def test_round_bars_keep_their_count(self):
         vertices, faces = cylinder()
@@ -1065,6 +1069,104 @@ class ThinUnitTests(unittest.TestCase):
         self.assertEqual(drawn, count)
         self.assertLess(card, geometry)
         self.assertEqual(sum(len(call.args[0]) for call in trace.call_args_list), side ** 2)
+
+    def slab_fits(self, outcome, *, pixel_share=.25):
+        """Fit the railing with `outcome(scale)` -> (passes, triangles) standing in for the masks at each slab depth.
+        Returns the shape, the report, the first fit's report and the scales tried."""
+        settings, count = self.source_fixture()
+        src = load_source(settings)
+        units = decide.source_units(src, settings.alpha_keep)
+        group, = decide.unit_candidates(src, dict(enumerate(decide.unit_copies(src, units))))
+        views = ProbeViews(np.array([[0., 0., PROBE_DISTANCE, 0., 0., -1.]]), [], {'spacing': PROBE_DISTANCE})
+        pixel = pixel_share * group.unit.extents[2]
+        own = emit.unit_epsilon(group.unit, pixel)
+        tried, reports = [], []
+
+        def bake(*args, **_options):
+            epsilon = args[7]
+            scale = min((1., .25, .5, 2., 4.), key=lambda s: abs(emit.unit_epsilon(group.unit, pixel * s) - epsilon))
+            tried.append(scale)
+            passes, triangles = outcome(scale)
+            shape = dict(tris=np.zeros((triangles, 3), int), positions=np.zeros((4, 3)), normals=np.eye(3)[[2] * 4])
+            reports.append(dict(covered=1., spill=0. if passes else 1., silhouette=1., ring_iou=1., epsilon=epsilon,
+                                cards=triangles // 2, triangles=triangles))
+            return shape, reports[-1]
+
+        query = SimpleNamespace(first_hits=None)
+        weights = lambda _group, sampled, *_: (np.ones(len(sampled[0])), {}, None)
+        with patch.object(emit, 'bake_shape', bake), patch.object(emit, 'unit_pixel', return_value=pixel), \
+                patch.object(emit, 'sample_weights', weights), patch.object(emit, 'RayQuery'), \
+                patch.object(emit, 'ring_views', return_value=[]), contextlib.redirect_stderr(io.StringIO()):
+            shape, report = emit.make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
+                                            views=views, query=query)
+        self.assertEqual(reports[0]['epsilon'], own)
+        self.assertGreater(count, 8)
+        return shape, report, reports[0], tried
+
+    @needs_llvm
+    def test_a_unit_that_fits_at_its_own_depth_tries_no_other(self):
+        shape, report, first, tried = self.slab_fits(lambda scale: (True, 8))
+        self.assertEqual(tried, [1.])
+        self.assertIs(report, first)
+        self.assertNotIn('slabs', shape)
+
+    @needs_llvm
+    def test_a_missed_gate_or_cap_keeps_the_passing_depth_with_the_fewest_triangles(self):
+        for own in ((False, 2), (True, 10 ** 4)):
+            with self.subTest(own=own):
+                made = {1.: own, 2.: (True, 8), 4.: (True, 4)}
+                shape, report, _, tried = self.slab_fits(made.__getitem__)
+                self.assertEqual(tried, [1., 2., 4.])
+                self.assertEqual((len(shape['tris']), report['triangles']), (4, 4))
+                self.assertEqual([len(slab['tris']) for slab, _ in shape['slabs']], [8])
+
+    @needs_llvm
+    def test_thinner_slabs_are_tried_only_when_no_thicker_one_passes(self):
+        made = {1.: (False, 2), 2.: (False, 2), 4.: (True, 10 ** 4), .5: (True, 6), .25: (True, 8)}
+        shape, _, _, tried = self.slab_fits(made.__getitem__)
+        self.assertEqual(tried, [1., 2., 4., .5, .25])
+        self.assertEqual(len(shape['tris']), 6)
+        self.assertEqual([len(slab['tris']) for slab, _ in shape['slabs']], [8])
+
+    @needs_llvm
+    def test_a_unit_no_depth_fits_reports_its_own_depth(self):
+        shape, report, first, tried = self.slab_fits(lambda scale: (False, 8))
+        self.assertEqual(tried, [1., 2., 4., .5, .25])
+        self.assertIs(report, first)
+        self.assertNotIn('slabs', shape)
+
+    @needs_llvm
+    def test_depths_past_the_units_own_are_tried_once(self):
+        _, _, _, tried = self.slab_fits(lambda scale: (False, 8), pixel_share=1.)
+        self.assertEqual(tried, [1., .5, .25])
+
+    def test_the_cheapest_depth_that_pays_wins(self):
+        from r3d.cards import fidelity
+
+        geometry_error = 10.
+        for errors, winner in (((9., 1., 1.), 2), ((11., 9., 1.), 4), ((11., 11., 11.), None)):
+            with self.subTest(errors=errors):
+                made = [(dict(tris=np.zeros((n, 3), int), error=error), dict(drawn=n, triangles=n))
+                        for n, error in zip((2, 4, 6), errors)]
+                (cheapest, report), *others = [(dict(shape), dict(row)) for shape, row in made]
+                shape = cheapest | dict(slabs=others)
+                accepted = [(SimpleNamespace(copies=[0]), shape, report)]
+                pricing = SimpleNamespace(src=SimpleNamespace(tri_v=np.zeros((9, 3), int), p=None), scene=None, query=None,
+                                          settings=SimpleNamespace(double_sided=[]), budget=None, job=None, bounce=None,
+                                          probes=SimpleNamespace(held_out=[], face_lens=1.))
+                mesh = SimpleNamespace(tris=np.zeros((9, 3), int))
+                with patch.object(fidelity, 'probe_face', return_value=1), \
+                        patch.object(fidelity, 'probe_source', return_value=[]), \
+                        patch.object(fidelity, 'group_savings', return_value=(np.array([[9, 9]]), None)), \
+                        patch.object(fidelity, 'geometry_arm', return_value=(mesh, None)), \
+                        patch.object(fidelity, 'compare_group',
+                                     side_effect=lambda src, group, slab, *_: (slab['error'], geometry_error)):
+                    rate, scores, held, _ = fidelity.score_groups(pricing, accepted, [np.arange(9)], [True])
+                self.assertEqual(len(shape['tris']), winner or 2)
+                self.assertEqual(report['drawn'], winner or 2)
+                self.assertNotIn('slabs', shape)
+                self.assertEqual(decide.card_wins(report['drawn'], scores[0], rate), winner is not None)
+                self.assertEqual(len(held), int(winner is None))
 
     @needs_llvm
     def test_rate_logs_the_sweep_step(self):
