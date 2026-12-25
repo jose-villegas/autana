@@ -130,7 +130,7 @@ class ReduceCopiesTests(unittest.TestCase):
     def test_a_copy_keeps_its_own_texture_coordinates(self):
         corners = np.array([[0, 0, 0], [4, 0, 0], [4, 2, 0], [0, 2, 0]], dtype=float)
         turn = Rotation.from_euler("xyz", [20, 70, -35], degrees=True).as_matrix()
-        sides = {"first": np.array([[0, 0], [1, 0], [1, 1], [0, 1]]), 
+        sides = {"first": np.array([[0, 0], [1, 0], [1, 1], [0, 1]]),
                  "second": np.array([[.2, .5], [.6, .5], [.6, .9], [.2, .9]])}
         lines = ["mtllib m.mtl"]
         for k, (name, uv) in enumerate(sides.items()):
