@@ -218,8 +218,8 @@ def shade_pictures(found, job, scene, occluder, bounce):
             [scaled_texture.pack(page) for page in packed.pages])
 
 
-def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, measure=False, floor_share=None):
-    """Allocate a fixed source selection, stopping before far levels for rate measurements."""
+def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
+    """Allocate a fixed source selection, stopping before far levels."""
     settings, renderer = job.settings, job.renderer
     scale = {} if settings.position_scale is None else {"position_scale": settings.position_scale}
     source, source_rows, ownership = src, plan.rows, plan.ownership
@@ -249,7 +249,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
         uncovered.difference_update(part_rows(src.tri_o[claimed], src.tri_m[claimed]))
         required_parts.update(key for key in uncovered if key[0] not in rest.copy_objects)
     del plan
-    src, light_src, occluder = rest.src, rest.light_src, rest.occluder
+    src, occluder = rest.src, rest.occluder
     selected, curve_parts, points = rest.selected, rest.curve_parts, rest.points
     drawn_elsewhere, copy_objects = rest.drawn_elsewhere, rest.copy_objects
     visibility_culled = rest.visibility_culled
@@ -266,11 +266,10 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                                    assume_unique=True).astype(int)
     shapes = [] if carve else None
     with recorder.step("light", len(shown_v)) as step:
-        bounce = path_light_for(light_src, job, scene)
-        curves = [rail for _, shape, _ in accepted_cards for rail in shape.get('rails', ())]
-        for part in curve_parts:
-            curve = fit_curve(src.p, src.tri_v, part)
-            curves.append(shade_curve(curve, src, part, job, scene, occluder, bounce))
+        # The tracer is kept for the whole run, so it takes every source face rather than the rest.
+        bounce = path_light_for(source, job, scene)
+        curves = [shade_curve(fit_curve(src.p, src.tri_v, part), src, part, job, scene, occluder, bounce)
+                  for part in curve_parts]
         if settings.simplify:
             log("splitting evenly")
             wp, wt = weld_keeping(points, shown_v)
@@ -285,20 +284,13 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                  for mask in [(dm == material) & split & (dh == hold)] if np.any(mask)]
         all_pos, all_rgb, all_tris, all_double, all_mat, all_obj, all_held = [], [], [], [], [], [], []
         base = 0
-        # Only the limits vary between allocations of this rest mesh.
-        if measure and not hasattr(rest, 'lighting'):
-            rest.lighting = {}
-        for index, (material, owners, hold, mp, mt) in enumerate(parts):
+        for material, owners, hold, mp, mt in parts:
             double = src.names[material] in double_names
-            if measure and index in rest.lighting:
-                vpos, vrgb, vtris, owners = rest.lighting[index]
-            elif job.bake and not np.all(np.isin(owners, list(selected))):
+            if job.bake and not np.all(np.isin(owners, list(selected))):
                 vpos, vrgb, vtris, owners = shade.shade_lit(src, job, scene, material, mp, mt, double, occluder, bounce,
                                                                labels=owners)
             else:
                 vpos, vrgb, vtris = shade.shade_unlit(src, material, mp, mt, double)
-            if measure:
-                rest.lighting[index] = vpos, vrgb, vtris, owners
             all_pos.append(vpos)
             all_rgb.append(vrgb)
             all_tris.append(vtris + base)
@@ -318,18 +310,14 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
         represented = set(part_rows(owners, tri_mat))
         bar_count = 0
         if rest.bars:
-            if not hasattr(rest, 'lit_bars'):
-                rest.lit_bars = shade_bars(src, rest.bars, job, scene, occluder, bounce)
-            bars, bar_owners = rest.lit_bars
+            bars, bar_owners = shade_bars(src, rest.bars, job, scene, occluder, bounce)
             bar_count = len(bar_owners)
             represented.update(part_rows(bar_owners, bars[3]))
             mesh_report['bar_triangles'] = bar_count
             log(f"held bars: {len(rest.bars)} rectangles, {bar_count} triangles")
         picture_count = 0
         if rest.pictures:
-            if not hasattr(rest, 'lit_pictures'):
-                rest.lit_pictures = shade_pictures(rest.pictures, job, scene, occluder, bounce)
-            outlines, picture_owners, *_ = rest.lit_pictures
+            outlines, picture_owners, texels, page, entries = shade_pictures(rest.pictures, job, scene, occluder, bounce)
             picture_count = len(picture_owners)
             represented.update(part_rows(picture_owners, outlines[3]))
             mesh_report['picture_triangles'] = picture_count
@@ -364,7 +352,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
             allocation = Allocation(
                 tri_o=owners, object_names=src.object_names, material_names=src.names, selection=selected,
                 double_sided=double_sided,
-                ceiling=ceiling, fixed=card_triangles, floor_share=floor_share,
+                ceiling=ceiling, fixed=card_triangles,
                 split_rate=allocate.SPLIT_RATE if getattr(renderer, "fit", None) is not None else 0.0,
                 shade=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m, occluder, bounce, **kw))
                       if job.bake else None,
@@ -372,9 +360,9 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                                                                    preserve_corners=True, **kw))
                              if job.bake and carve else None,
                 report=mesh_report, shapes=shapes, held=holds != FREE,
-                bar_count=bar_count + picture_count, stand_ins=stand_ins, defer_skirts=not measure and bool(getattr(renderer, "face_samples", None)),
+                bar_count=bar_count + picture_count, stand_ins=stand_ins, defer_skirts=bool(getattr(renderer, "face_samples", None)),
                 camera=seal_camera(scene) if steps.seal_seams else None)
-            track = not measure and getattr(renderer, "fit", None) is not None
+            track = getattr(renderer, "fit", None) is not None
             pinned = holds == PINNED
             if track and pinned.any():
                 locked = held_parts.records(positions, tris, owners, tri_mat, pinned,
@@ -400,7 +388,6 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER, *, 
                 for obj, rows in grouped_indices(fixed_owners).items():
                     counts[obj] = counts.get(obj, 0) + len(rows)
             if picture_count:
-                _, _, texels, page, entries = rest.lit_pictures
                 pages = held_pages.hold(outlines[0], outlines[2], texels, page, entries,
                                         scale.get("position_scale", POSITION_SCALE))
             fixed_count = bar_count + picture_count

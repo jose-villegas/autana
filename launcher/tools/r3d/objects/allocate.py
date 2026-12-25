@@ -420,7 +420,7 @@ def _refine(pieces, below, best):
     return calls
 
 
-def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), floor_share=None) -> SharedError:
+def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -> SharedError:
     """Solve the floor and shared error, allowing estimated costs to overrun. `fixed` holds the (drawn, stored)
     triangles outside the pieces; each trial also charges both totals the split reserve of its rest."""
     pieces = tuple(pieces)
@@ -442,8 +442,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
     def fits(result):
         return within(result[1], result[2], drawn, stored)
 
-    shares = FLOOR_SHARES if floor_share is None else (floor_share,)
-    full = trial(0.0, shares[0], full=True)
+    full = trial(0.0, FLOOR_SHARES[0], full=True)
     if fits(full):
         return full[0]
 
@@ -470,7 +469,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
             for index, floor in zip(need_outlines, pool().map(_outline_piece, need_outlines)):
                 pieces[index].__dict__["_outline_floor"] = floor
 
-        for share in shares:
+        for share in FLOOR_SHARES:
             caps = [cap(piece, share) for piece in pieces]
             high = max(caps, default=0.0)
             _measure(pieces, caps, pool)

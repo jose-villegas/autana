@@ -13,8 +13,9 @@ from r3d import log, mesh_bundle
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.bake import KEEP_ANY_COVERAGE
 from r3d.cards.choose import probe_rays
-from r3d.cards import fidelity, foliage
+from r3d.cards import foliage
 from r3d.cards.flush import flush_units
+from r3d.cards.returned import returned_floor
 from r3d.cards.units import UNIT_SLENDERNESS
 from r3d.curves.thin_parts import thin_parts_at
 from r3d.fit.held_parts import EXACT, FREE, PINNED
@@ -22,9 +23,8 @@ from r3d.geometry import closed_shells, edge_uses, face_normals, grouped_indices
 from r3d.import_settings import CAMERA_HALF_FOV_SHORT_TAN, SettingsError, far_skin_region, thinned_triangles
 from r3d.light import mean_area, visible_from_region
 from r3d.lit_mesh import POSITION_SCALE
-from r3d.mesh_source import path_light_for, with_triangles
+from r3d.mesh_source import with_triangles
 from r3d.objects import stand_ins
-from r3d.objects.allocate import BudgetError
 from r3d.objects.carve import free_repeats
 from r3d.objects.stacked_copies import stacked_copies, unique_source
 from r3d.poses import focal_px
@@ -364,7 +364,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
             ownership.claim(rows, 'geometry floor')
         points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects)
         step["triangles_out"] = len(shown[0])
-    return SimpleNamespace(src=src, light_src=light_src, occluder=occluder, selected=selected, curve_parts=curve_parts,
+    return SimpleNamespace(src=src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
                            points=points, shown=shown, visible_rows=visible_rows, bars=bars, pictures=plan.pictures,
                            aggregates=aggregates)
@@ -468,14 +468,11 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             match = json.dumps(shape['rule']['match'], sort_keys=True)
             for copy in group.copies:
                 target.ownership.cards[src.object_names[group.owner(copy)], match] += 1
-            if 'rails' in shape:
-                for copy, _ in zip(group.units.values(), shape['rails'], strict=True):
-                    target.ownership.claim(np.asarray(copy.unit.rail), f"curve {label}", curve=True)
 
     claimed = 0
 
     def thinning(accepted):
-        # The thinning decision needs the provisional rest before fallback groups can be priced.
+        # The thinning decision needs the provisional rest before fallback groups can be chosen.
         nonlocal claimed
         claim(plan, accepted)
         claimed = len(accepted)
@@ -494,66 +491,30 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
                                           tri_o=src.tri_o[target.keep])
             target.masked_objects = np.setdiff1d(src.tri_o, target.kept.tri_o)
 
-    def allocations(accepted, rejected, offsets, held):
-        from r3d.mesh_import import allocated_geometry
-
-        trial = copy(plan)
-        trial.accepted = accepted
-        trial.returned = rejected
-        trial.meshes = held
-        restore(trial)
-        claim(trial, accepted)
-        measured = copy(job)
-        measured.renderer = copy(job.renderer)
-        variant = measured.renderer.variant = copy(job.renderer.variant)
-        # The entire sweep shares visible rows, thinning and the fixed card bill.
-        trial.rest = rest_geometry(measured, scene, src, trial, carve=carve, recorder=NULL_RECORDER)
-        floor_share = None
-        for extra in offsets:
-            variant.triangles = job.renderer.variant.triangles + extra
-            if getattr(variant, 'ceiling', None) is not None:
-                variant.ceiling = job.renderer.variant.ceiling + extra
-            # Missing-object floors claim rows during each allocation.
-            selection = copy(trial)
-            selection.ownership = deepcopy(trial.ownership)
-            try:
-                geometry = allocated_geometry(measured, scene, src, selection, carve, measure=True, floor_share=floor_share)
-            except BudgetError as error:
-                if not extra:
-                    raise
-                log(f"cards: sweep budget {variant.triangles} infeasible: {error}")
-                continue
-            floor_share = geometry.mesh_report.get('floor_share')
-            yield geometry
-            del geometry
-
-    masked = []
-    pricing = None
-
-    def price(accepted, rows, keep):
-        nonlocal masked, pricing
-        bounce = path_light_for(src, job, scene) if job.bake else None
-        pricing = fidelity.CardPricing(src, settings, scene, query(), job, bounce, bar_views()[0],
-                                       job.renderer.variant.triangles)
-        rate, scores, plan.meshes, masked = fidelity.score_groups(pricing, accepted, rows, keep, allocations)
-        return rate, scores
-
+    lost = [] if settings.simplify else None
     scale = None
     if carve and settings.simplify and scene is not None:
         scale = settings.position_scale or POSITION_SCALE
     plan.accepted, plan.reports = card_emit.carded(
         src, settings, scene, selected, get_query=query, budget=job.renderer.variant.triangles, units=units,
         thinning=thinning if settings.simplify else None, returned=plan.returned, recorder=recorder,
-        price=price if settings.simplify else None, position_scale=scale)
-    for group, _, _ in masked:
-        for member in group.units.values():
-            plan.returned[member.unit.triangles] = False
-    plan.accepted.extend(masked)
-    if plan.returned.any() or masked or any('rails' in shape for _, shape, _ in plan.accepted):
+        lost=lost, position_scale=scale)
+    # A masked quad goes back as its own two faces with their cutout. The rest keep a separately reduced floor.
+    for group, shape, report, rows in lost or ():
+        masked = card_emit.masked_floor(src, group, shape['rule'], settings.alpha_keep)
+        if masked is not None:
+            plan.returned[rows] = False
+            plan.accepted.append(masked)
+            report['held_triangles'] = masked[2]['drawn']
+        else:
+            floor, owners = returned_floor(src, group, rows)
+            plan.meshes.append((rows, floor, owners))
+            report['held_triangles'] = len(floor.tris)
+    if plan.returned.any() or lost:
         restore(plan)
         claimed = 0
     claim(plan, plan.accepted[claimed:])
-    if pricing is not None and getattr(settings, 'fit', None) and scene is not None:
+    if plan.accepted and settings.simplify and getattr(settings, 'fit', None) and scene is not None:
         parents = list(foliage.partial(src, plan, settings.thin))
         if parents:
             # Preparing the rest can itself claim curves and held floors.
@@ -562,7 +523,8 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             trial.reports = plan.reports.copy()
             trial.ownership = deepcopy(plan.ownership)
             trial.rest = plan.rest or rest_geometry(job, scene, src, trial, carve=carve, recorder=recorder)
-            foliage.recover(pricing, trial, parents, claim)
+            inputs = SimpleNamespace(src=src, settings=settings, scene=scene, query=query())
+            foliage.recover(inputs, trial, parents, claim)
             if len(trial.accepted) > len(plan.accepted):
                 plan = trial
     if copy_names is not None:

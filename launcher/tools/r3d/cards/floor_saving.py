@@ -12,6 +12,8 @@ from r3d.worker_pool import worker_pool
 
 # Starting workers costs more than measuring a few small objects locally.
 SERIAL_OBJECTS = 4
+# The coarsest floor decides. The finest is logged beside it.
+SHARES = MAX_FLOOR_SHARE, FLOOR_SHARE
 GEOMETRY = -1
 
 
@@ -25,19 +27,20 @@ def floor_saving(whole: Piece, rest: Piece | None, share: float) -> int:
 
 def object_savings(task):
     """Price all groups on one object against the same unclaimed triangles."""
-    name, positions, triangles, labels, shares = task
+    name, positions, triangles, labels = task
     free = labels == GEOMETRY
     rest = Piece(name, *compact(positions, triangles[free]), 1) if free.any() else None
     savings = {}
     for group in np.unique(labels[~free]):
         whole = Piece(name, *compact(positions, triangles[free | (labels == group)]), 1)
-        savings[group] = [floor_saving(whole, rest, share) for share in shares]
+        savings[group] = [floor_saving(whole, rest, share) for share in SHARES]
     return savings
 
 
-def group_savings(src, rows, costs=None, *, shares=(MAX_FLOOR_SHARE, FLOOR_SHARE)):
-    """Measure every group. Only the cost-only caller returns geometry without a distortion score."""
-    savings = np.zeros((len(rows), len(shares)), dtype=int)
+def group_savings(src, rows, costs):
+    """(savings at SHARES, whether each group frees more than its cost). A rejected group's triangles rejoin the
+    geometry, which changes what the others on its objects free, so those are measured again."""
+    savings = np.zeros((len(rows), len(SHARES)), dtype=int)
     active = np.ones(len(rows), dtype=bool)
     if not rows:
         return savings, active
@@ -58,7 +61,7 @@ def group_savings(src, rows, costs=None, *, shares=(MAX_FLOOR_SHARE, FLOOR_SHARE
     with workers as pool:
         while dirty:
             order = sorted(dirty, key=lambda obj: -len(objects[obj]))
-            tasks = ((src.object_names[obj], *compact(src.p, src.tri_v[objects[obj]]), labels[objects[obj]], shares)
+            tasks = ((src.object_names[obj], *compact(src.p, src.tri_v[objects[obj]]), labels[objects[obj]])
                      for obj in order)
             results = pool.map(object_savings, tasks) if pool else map(object_savings, tasks)
             prices.update(zip(order, results, strict=True))
@@ -66,8 +69,6 @@ def group_savings(src, rows, costs=None, *, shares=(MAX_FLOOR_SHARE, FLOOR_SHARE
             for prices_by_group in prices.values():
                 for group, price in prices_by_group.items():
                     savings[group] += price
-            if costs is None:
-                break
             rejected = active & (savings[:, 0] <= costs)
             active[rejected] = False
             dirty.clear()

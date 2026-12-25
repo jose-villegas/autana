@@ -26,7 +26,7 @@ from tests import soup
 from tests.r3d_env import needs_llvm  # noqa: E402
 
 # Fit, placement and reporting fixtures can require a card even when their source is a single quad.
-profitable_cards = patch('r3d.cards.decide.price_cards', new=lambda src, accepted, units, returned, fidelity: accepted)
+profitable_cards = patch('r3d.cards.decide.price_cards', new=lambda src, accepted, units, returned, lost: accepted)
 
 SIDE = CARD_EPSILON * 12
 SEEDS = range(3)
@@ -834,67 +834,6 @@ class CardTests(unittest.TestCase):
             iou = volume.silhouette_iou(src, group, shape, expected, eyes[:2], settings.alpha_keep, FACE_LENS)
         self.assertEqual(iou, .5)
 
-    def test_lit_price_rejects_a_shadowed_card_that_wins_unlit(self):
-        from r3d.cards import decide, emit, fidelity
-
-        _, src, group, _, points = self.placed_leaf_fixture(blocked=True)
-        group = group.keeping([0])
-        shape = emit.masked_shape('leaf', group.material, [points], [np.ones_like(points)],
-                                  [np.ones((2, 2), bool)], [dict(n=np.array([0., 0., 1.]))])
-        cost = len(shape['tris'])
-        reference = np.full_like(points, fidelity.stand_ins.RGB_MAX)
-
-        def winner(target):
-            with patch.object(fidelity, 'RayQuery'):
-                card, _ = fidelity.card_arm(src, [(group, shape, None)])
-            error = np.abs(card.rgb[:, :target.shape[1]].astype(float) - target).sum()
-            return decide.card_wins(cost, (cost + 1, error, 0.), 1.)
-
-        self.assertTrue(winner(reference))
-        shadow = np.tile(np.zeros_like(reference), 2)
-        shape['copies'] = [(group.copies[0], (points, shadow, shape['tris'], shape['labels']))]
-        self.assertFalse(winner(reference))
-
-    @needs_llvm
-    def test_probe_price_lights_the_source_and_both_alternatives(self):
-        from r3d.cards import decide, emit, fidelity
-        from r3d.import_settings import albedo_jobs, load_bake
-        from r3d.objects.instances import Instance
-
-        p, t = quads()
-        settings, src = self.import_fixture(p, t)
-        rows = np.arange(len(t))
-        src = with_triangles(src, t, src.tri_t[rows], src.tri_m[rows], p=p, tri_o=src.tri_o[rows])
-        material = src.tri_m[0]
-        src.textures[material] = None
-        query = RayQuery(p, t)
-        copy = Instance('0', np.eye(3), np.zeros(3), False, 0.)
-        group = decide.CardGroup(material, None, (copy,), rows)
-        eye = SIDE
-        offset = SIDE / SUBDIVISIONS
-        # The card and source cover the same pixels. Only the source faces the sun unobstructed.
-        xy = (emit.QUAD_CORNERS - .5) * SIDE * (eye + offset) / eye
-        points = np.column_stack([xy, np.full(len(xy), -offset)])
-        shape = emit.masked_shape('leaf', material, [points], [np.ones_like(points)],
-                                  [np.ones((2, 2), bool)], [dict(n=np.array([0., 0., 1.]))])
-        pose = np.array([0., 0., eye, 0., 0., -1.])
-        probes = SimpleNamespace(held_out=[pose], face_lens=FACE_LENS)
-        job = albedo_jobs(settings)[0]
-        scene = SimpleNamespace(lights=[soup.sun(direction=(0., 0., 1.))], tonemap_white=1.,
-                                indirect=SimpleNamespace(intensity=1.))
-
-        def score():
-            pricing = fidelity.CardPricing(src, settings, scene, query, job, probes=probes)
-            _, scores, _, _ = fidelity.score_groups(pricing, [(group, shape, {})], [rows], [True])
-            return scores[0]
-
-        cost = len(shape['tris'])
-        self.assertTrue(decide.card_wins(cost, score(), 1.))
-        job.bake = load_bake(dict(ray_offset=offset / SUBDIVISIONS, colour_merge_step=1))
-        lit = score()
-        self.assertGreater(lit[1], lit[2])
-        self.assertFalse(decide.card_wins(cost, lit, 1.))
-
     def test_shade_cards_fits_opaque_interior_with_buried_corners(self):
         from r3d.cards.emit import masked_shape
         from r3d.import_settings import albedo_jobs, load_bake
@@ -1010,7 +949,7 @@ class CardTests(unittest.TestCase):
         with patch.object(mesh_import, 'load_source', return_value=src), patch.object(emit, 'RayQuery'), \
                 patch.object(emit, 'material_views', return_value=(None, None)), patch.object(emit, 'make_shape', make), \
                 patch('r3d.source.selection.probe_views'), \
-                patch('r3d.cards.fidelity.score_groups', return_value=(0., {}, [], [])), \
+                patch.object(decide, 'price_cards', side_effect=lambda src, accepted, *_: accepted), \
                 patch.object(decide, 'see_through_share', return_value=CARD_SEE_THROUGH_MIN), \
                 patch.object(mesh_source, 'drop_masked', side_effect=lambda _p, _uv, v, t, m, *_:
                              (v, t, m, np.ones(len(v), bool))):
@@ -1325,7 +1264,7 @@ class CardTests(unittest.TestCase):
                 carded.assert_called_once()
                 self.assertEqual(carded.call_args.args, (src, settings, inputs.scene(), expected))
                 self.assertEqual(carded.call_args.kwargs['budget'], variant.triangles)
-                self.assertTrue(callable(carded.call_args.kwargs.get('price')))
+                self.assertEqual(carded.call_args.kwargs['lost'], [])
 
     def test_partial_card_acceptance_hides_only_carded_source_objects(self):
         from r3d.cards import CARD_COVERED_MIN
@@ -1635,7 +1574,7 @@ class CardTests(unittest.TestCase):
         opaque = triangle_alpha(source.uv, source.tri_t[ids], source.textures[material]) >= settings.alpha_keep
         solid = 1
         self.assertEqual(built[:2], [solid, solid + int(opaque.sum())])
-        self.assertEqual(bounced, [built[1]])
+        self.assertEqual(bounced, [len(source.tri_v)])
         self.assertTrue(shaded)
         self.assertTrue(all(query is geometry.intersector for query in shaded))
         self.assertEqual(geometry.intersector._mock_name, f"query of {built[1]}")

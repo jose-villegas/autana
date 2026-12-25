@@ -8,18 +8,19 @@ from scipy import ndimage
 from scipy.sparse.csgraph import connected_components
 
 from r3d import log
-from r3d.cards import CARD_LIMIT, CARD_RADIUS, decide, emit, fidelity
+from r3d.cards import CARD_LIMIT, CARD_RADIUS, decide, emit
+from r3d.cards.bake import KEEP_COVERAGE
 from r3d.cards.choose import material_samples
+from r3d.cards.volume import replace_with_cards
 from r3d.fit.held_parts import EXACT
 from r3d.geometry import compact, face_normals
 from r3d.import_settings import seal_camera
 from r3d.leaks import BEHIND, OPENING, view_batches
+from r3d.light import AlphaTest
 from r3d.lit_mesh import POSITION_SCALE
 from r3d.mesh_source import with_triangles
-from r3d.objects.stand_ins import StandIn
 from r3d.ray_query import RayQuery
 from r3d.reference_set import PROBE_SEED, probe_face
-from r3d.shade import shade_cards, shade_placed
 from r3d.stage_progress import progressed
 from r3d.views import probes
 from render.colour_maths import BLUR_SIGMA
@@ -29,7 +30,7 @@ def partial(src, plan, thin=None):
     """Only world-space material fits can leave several owners competing for the same planes."""
     for group, shape, report in plan.accepted:
         if (group.unit is not None or group.share is None or len(group.copies) != 1
-                or report.get('kind') != 'fit' or 'rate' not in report or report['candidates'] >= CARD_LIMIT
+                or report.get('kind') != 'fit' or report['candidates'] >= CARD_LIMIT
                 or (thin is not None and src.names[group.material] == thin.material)):
             continue
         owners = np.unique(src.tri_o[group.triangles])
@@ -68,12 +69,12 @@ def components(src, plan, parent):
         yield replace(group, copies=(first,), triangles=ids[np.isin(owners, members)])
 
 
-def training(pricing, parent, groups):
+def training(inputs, parent, groups):
     """Count first hits per component, so several subpixel leaves can qualify a face together."""
-    camera = seal_camera(pricing.scene)
+    camera = seal_camera(inputs.scene)
     if not groups or camera is None:
         return []
-    src, query = pricing.src, pricing.query
+    src, query = inputs.src, inputs.query
     record = parent[2]['probes']
     _, near = camera
     spacing = record['spacing']
@@ -111,11 +112,11 @@ def training(pricing, parent, groups):
     return out
 
 
-def fits(pricing, parent, proposals):
+def fits(inputs, parent, proposals):
     """Reuse the original surface and RNG state. A failed component also consumes its attempted planes."""
     if not proposals:
         return
-    src, settings = pricing.src, pricing.settings
+    src, settings = inputs.src, inputs.settings
     original, _, report = parent
     left = CARD_LIMIT - report['candidates']
     ids = original.triangles
@@ -129,7 +130,7 @@ def fits(pricing, parent, proposals):
         subset = tuple(a[keep] for a in samples[:-1]) + (np.searchsorted(local, samples[-1][keep]),)
         part = with_triangles(sub, src.tri_v[rows], src.tri_t[rows], src.tri_m[rows])
         shape, result = emit.make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
-                                        views=views, query=pricing.query, retry=(left, (part, deepcopy(rng), subset)))
+                                        views=views, query=inputs.query, retry=(left, (part, deepcopy(rng), subset)))
         left -= result['candidates']
         yield group, shape, result
         if left <= 0:
@@ -158,11 +159,11 @@ def error(source, depth, drawn, actual):
     return Error(int((source ^ drawn).sum()), float(np.abs(blurred).sum()), int(behind.sum() + ahead.sum()))
 
 
-def close_views(pricing, group, record):
+def close_views(inputs, group, record):
     """Validate from free space one object diagonal out, independently of training face selection."""
-    src = pricing.src
+    src = inputs.src
     lo, hi = record['region']
-    _, near = seal_camera(pricing.scene)
+    _, near = seal_camera(inputs.scene)
     normals = face_normals(src.p, src.tri_v)[0]
     rows = group.triangles
     owners = src.tri_o[rows]
@@ -174,7 +175,7 @@ def close_views(pricing, group, record):
         points = src.p[src.tri_v[rows[owners == owner]]].reshape(-1, 3)
         centre = (points.min(axis=0) + points.max(axis=0)) / 2
         radius = np.linalg.norm(np.ptp(points, axis=0))
-        eyes, state = probes.classify(pricing.query, normals, centre + radius * directions, radius, near)
+        eyes, state = probes.classify(inputs.query, normals, centre + radius * directions, radius, near)
         for eye in eyes[(state == 'kept') & ((eyes >= lo) & (eyes <= hi)).all(axis=1)]:
             yield np.concatenate([eye, centre - eye])
 
@@ -199,22 +200,22 @@ class ThinnedQuery:
         return positions[~active], np.flatnonzero(~active), triangles[~active]
 
 
-def compare(pricing, group, card, geometry, faces):
+def compare(inputs, group, card, geometry, faces):
     """Trace both alternatives in front of the same first non-group source hit."""
-    side = probe_face(pricing.settings)
+    side = probe_face(inputs.settings)
     views = [(side, side, probes.FACE_LENS, face) for face in faces]
-    targets = np.zeros(len(pricing.src.tri_v), bool)
+    targets = np.zeros(len(inputs.src.tri_v), bool)
     targets[group.triangles] = True
     scores = [Error(), Error()]
     visible = 0
     for batch, _, eyes, rays in view_batches(views, ray_limit=side ** 2 * len(probes.FACES)):
-        hit, distance, tri = pricing.query.first_hits(eyes, rays)
+        hit, distance, tri = inputs.query.first_hits(eyes, rays)
         source = hit & targets[np.where(hit, tri, 0)]
         visible += int(source.sum())
         depth = np.where(hit, distance, np.inf)
         background = np.where(source, np.inf, depth)
         active = source.copy()
-        for hits, ids, points in pricing.query.hit_rounds(eyes, rays, active):
+        for hits, ids, points in inputs.query.hit_rounds(eyes, rays, active):
             other = ~targets[hits]
             rows = ids[other]
             background[rows] = np.linalg.norm(points[other] - eyes[rows], axis=1)
@@ -229,42 +230,29 @@ def compare(pricing, group, card, geometry, faces):
     return scores if visible else None
 
 
-def evaluate(pricing, group, shape, report, p, t):
-    """A silhouette win still pays the original lit price per drawn triangle."""
-    src, settings = pricing.src, pricing.settings
+def beats_leaves(inputs, group, shape, report, p, t):
+    """Whether the card's outline and depth are closer to the source's than those of the leaves it would replace."""
+    src, settings = inputs.src, inputs.settings
     scale = settings.position_scale or POSITION_SCALE
-    rounded = dict(shape, positions=np.rint(shape['positions'] * scale) / scale)
-    p = np.rint(p * scale) / scale
-    close = list(close_views(pricing, group, report['probes']))
+    close = list(close_views(inputs, group, report['probes']))
     if not close:
-        return None
-    double = src.names[group.material] in settings.double_sided
-    card = fidelity.card_arm(src, [(group, rounded, None)])[1]
-    scores = compare(pricing, group, card, ThinnedQuery(p, t, double), close)
+        return False
+    rounded = dict(shape, positions=np.rint(shape['positions'] * scale) / scale)
+    card = replace_with_cards(src, rounded, group.copies, np.zeros(len(src.tri_v), bool), nearest=True)
+    leaves = ThinnedQuery(np.rint(p * scale) / scale, t, src.names[group.material] in settings.double_sided)
+    scores = compare(inputs, group, RayQuery(card.p, card.tri_v, hit_filter=AlphaTest(card, KEEP_COVERAGE)), leaves, close)
     if scores is None or not scores[1].beats(scores[0]):
-        return None
+        return False
     report.update(geometry_error=vars(scores[0]), card_error=vars(scores[1]))
-    labels = np.full(len(t), group.material)
-    mesh, _ = shade_placed(src, pricing.job, pricing.scene, p, None, t, labels, pricing.query, pricing.bounce,
-                           lit=bool(pricing.job.bake))
-    geometry = StandIn('thinned', *mesh, None)
-    shade_cards(src, pricing.job, pricing.scene, group, rounded, pricing.query, pricing.bounce)
-    references, shade = pricing.reference
-
-    def variants(score):
-        cards = fidelity.card_arm(src, [(group, rounded, None)])
-        return score(cards), score((geometry, ThinnedQuery(geometry.positions, geometry.tris, double)))
-
-    return fidelity.compare_group(src, group, rounded, group.triangles, references, pricing.query,
-                                  geometry, None, shade, variants=variants)
+    return True
 
 
-def recover(pricing, plan, parents, claim):
-    """Commit only winners, after normal pricing and thinning have settled all other claims."""
-    src, rest = pricing.src, plan.rest
+def recover(inputs, plan, parents, claim):
+    """Commit only winners, after the card choice and thinning have settled all other claims."""
+    src, rest = inputs.src, plan.rest
     for parent in parents:
         groups = list(components(src, plan, parent))
-        for group, shape, report in fits(pricing, parent, training(pricing, parent, groups)):
+        for group, shape, report in fits(inputs, parent, training(inputs, parent, groups)):
             progressed()
             if (shape is None or not decide.fit_passes(report)
                     or not all(map(decide.coverage_passes, report['object_coverage'].values()))):
@@ -274,15 +262,12 @@ def recover(pricing, plan, parents, claim):
             count, drawn = int(rows.sum()), len(shape['tris'])
             if drawn >= count:
                 continue
-            score = evaluate(pricing, group, shape, report, *compact(rest.points, tris[rows]))
-            rate = parent[2]['rate']
-            if score is None or not decide.card_wins(drawn, (count, *score), rate):
+            if not beats_leaves(inputs, group, shape, report, *compact(rest.points, tris[rows])):
                 continue
             objects, counts = np.unique(owners[rows], return_counts=True)
             report.update(see_through=group.share, forced=False, accepted=True, copies=1, drawn=drawn,
-                          match=shape['rule']['match'], geometry_drawn=count, rate=rate,
-                          thinned_by_owner=dict(zip(objects.tolist(), counts.tolist())),
-                          card_de=score[0], geometry_de=score[1])
+                          match=shape['rule']['match'], geometry_drawn=count,
+                          thinned_by_owner=dict(zip(objects.tolist(), counts.tolist())))
             accepted = group, shape, report
             claim(plan, [accepted])
             rest.shown = tuple(a[~rows] for a in rest.shown)

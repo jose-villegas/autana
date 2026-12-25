@@ -11,7 +11,7 @@ from unittest.mock import patch
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from r3d.cards import CARD_LIMIT, CARD_RADIUS, CARD_SPILL_MAX, choose, decide, emit, fidelity, foliage
+from r3d.cards import CARD_LIMIT, CARD_RADIUS, CARD_SPILL_MAX, choose, decide, emit, foliage
 from r3d.fit.held_parts import EXACT, PINNED
 from r3d.source import selection
 from r3d.source.selection import StandInOwnership
@@ -104,7 +104,7 @@ class ResidualTest(unittest.TestCase):
         self.parent = group, {}, dict(kind='fit', accepted=True, objects_kept=[0], candidates=CARD_LIMIT - 3,
                                       copies=1, triangles=2, drawn=2, texture_bytes=10, pages=1, see_through=.6,
                                       forced=False, covered=.9, covered_area=.8, opaque_area=2., seen_area=1.,
-                                      silhouette=.7, epsilon=5., spill=.1, rate=1.)
+                                      silhouette=.7, epsilon=5., spill=.1)
         shown = np.array([6, 8, 10, 12, 15, 17, 18, 19, 20])
         rest = NS(points=points, shown=(tris[shown], materials[shown], owners[shown], np.full(len(shown), EXACT)),
                   visible_rows=np.arange(6, len(owners)), drawn_elsewhere=np.array([0]), selected={}, copy_objects=[],
@@ -114,17 +114,18 @@ class ResidualTest(unittest.TestCase):
         self.plan.ownership.claim(np.arange(6), 'original')
         self.pricing = NS(src=self.src)
 
-    def test_settled_price_precedes_any_retry(self):
+    def test_returned_groups_settle_before_any_retry(self):
         src, plan = self.src, self.plan
         job = NS(settings=NS(cards=True, simplify=True, fit=True, alpha_keep=.5, thin=None), bake=None,
                  renderer=NS(variant=NS(triangles=100)))
         self.parent[1]['rule'] = dict(match=dict(material='fern', objects=['A']))
         kept = np.ones(len(src.tri_v), bool)
-        floor = object()
+        floor = NS(tris=np.zeros((1, 3), int))
+        rows, floor_owners = np.array([12]), np.array([2])
 
-        def standard(*args, price, returned, **kwargs):
-            price(plan.accepted, [], [])
-            returned[12] = True
+        def standard(*args, lost, returned, **kwargs):
+            returned[rows] = True
+            lost.append((self.parent[0], self.parent[1], {}, rows))
             return plan.accepted, plan.reports
 
         def rest_geometry(job, scene, src, trial, **kwargs):
@@ -136,14 +137,14 @@ class ResidualTest(unittest.TestCase):
                 patch.object(decide, 'alpha_dropped', return_value=~kept), \
                 patch.object(emit, 'carded', side_effect=standard), patch.object(emit, 'source_query'), \
                 patch.object(selection, 'probe_views'), patch.object(selection, 'probe_face'), \
-                patch.object(selection.fidelity, 'score_groups', return_value=(1., {}, [floor], [])), \
+                patch.object(selection, 'returned_floor', return_value=(floor, floor_owners)), \
                 patch.object(selection, 'rest_geometry', side_effect=rest_geometry), \
                 patch.object(foliage, 'recover', create=True) as retry:
             result = selection.select_source(job, NS(), src, None, carve=True)
         retry.assert_called_once()
         self.assertTrue(result.returned[12])
         self.assertIsNone(result.rest)
-        self.assertEqual(result.meshes, [floor])
+        self.assertEqual(result.meshes, [(rows, floor, floor_owners)])
         np.testing.assert_array_equal(result.ownership.claimed, plan.ownership.claimed)
 
     def test_components_use_only_unclaimed_complete_thinned_owners(self):
@@ -206,12 +207,11 @@ class ResidualTest(unittest.TestCase):
         self.assertEqual([a[0] for a in attempts], [3, 1])
         self.assertEqual(attempts[0][1], attempts[1][1])
 
-    def test_price_against_real_rows_and_commit_only_the_winner(self):
+    def test_compare_against_real_rows_and_commit_only_the_winner(self):
         group = next(iter(foliage.components(self.src, self.plan, self.parent)))
         match = dict(material='fern', objects=['B', 'C'])
         shape = dict(rule=dict(match=match), tris=np.zeros((2, 3), int))
-        report = dict(self.parent[2], objects_kept=[1, 2], object_coverage={1: .8, 2: .8}, candidates=2,
-                      budget_fallback=True)
+        report = dict(self.parent[2], objects_kept=[1, 2], object_coverage={1: .8, 2: .8}, candidates=2)
         rest = self.plan.rest
         before = rest.shown
         claimed = self.plan.ownership.claimed.copy()
@@ -219,25 +219,28 @@ class ResidualTest(unittest.TestCase):
         self.plan.meshes.append('existing floor')
         claim = lambda plan, rows: plan.ownership.claim(rows[0][0].triangles, 'retry')
 
-        def run(row, score):
+        def run(row, better):
             with patch.object(foliage, 'training', return_value=[]), \
                     patch.object(foliage, 'fits', return_value=[(group, shape, row)]), \
                     patch.object(foliage, 'progressed') as progressed, \
-                    patch.object(foliage, 'evaluate', return_value=score):
+                    patch.object(foliage, 'beats_leaves', return_value=better):
                 foliage.recover(self.pricing, self.plan, [self.parent], claim)
             progressed.assert_called_once()
 
-        for row, score in [(report.copy(), None), (report.copy(), (4., 0.)),
-                           (dict(report, spill=CARD_SPILL_MAX + .01), (0., 1.)),
-                           (dict(report, object_coverage={1: .8, 2: .5}), (0., 1.))]:
-            run(row, score)
+        for row, better in [(report.copy(), False), (dict(report, spill=CARD_SPILL_MAX + .01), True),
+                            (dict(report, object_coverage={1: .8, 2: .5}), True)]:
+            run(row, better)
             self.assertIs(rest.shown, before)
             self.assertEqual(self.plan.accepted, [self.parent])
             np.testing.assert_array_equal(self.plan.ownership.claimed, claimed)
             np.testing.assert_array_equal(self.plan.returned, returned)
             self.assertEqual(self.plan.meshes, ['existing floor'])
             self.assertIs(self.plan.reports['fern'], self.parent[2])
-        run(report, (3., 0.))
+        dense, shape['tris'] = shape['tris'], np.zeros((6, 3), int)
+        run(report.copy(), True)  # As many triangles as the leaves it would replace.
+        self.assertEqual(self.plan.accepted, [self.parent])
+        shape['tris'] = dense
+        run(report, True)
         self.assertEqual(self.plan.accepted[-1][2]['geometry_drawn'], 6)
         self.assertEqual(self.plan.accepted[-1][2]['thinned_by_owner'], {1: 3, 2: 3})
         self.assertEqual(self.plan.reports['fern']['drawn'], 4)
@@ -247,53 +250,6 @@ class ResidualTest(unittest.TestCase):
         np.testing.assert_array_equal(self.plan.ownership.claimed, np.arange(24) < 18)
         np.testing.assert_array_equal(self.plan.returned, returned)
         self.assertEqual(self.plan.meshes, ['existing floor'])
-
-    @needs_llvm
-    def test_retry_price_lights_the_card_the_leaves_and_the_source(self):
-        from r3d.import_settings import albedo_jobs, load_bake
-        from r3d.mesh_source import load_source, with_triangles
-        from r3d.ray_query import RayQuery
-        from tests import soup
-        from tests.test_cards import SIDE, SUBDIVISIONS, card_settings, leaf_import, quads
-
-        p, t = quads()
-        with tempfile.TemporaryDirectory() as directory:
-            settings = card_settings(leaf_import(pathlib.Path(directory), p, t))
-            src = load_source(settings)
-        rows = np.arange(len(t))
-        src = with_triangles(src, t, src.tri_t[rows], src.tri_m[rows], p=p, tri_o=src.tri_o[rows])
-        material = src.tri_m[0]
-        src.textures[material] = None
-        group = replace(self.parent[0], material=material, triangles=rows)
-        eye = SIDE
-        offset = SIDE / SUBDIVISIONS
-        pose = np.array([0., 0., eye, 0., 0., -1.])
-        job = albedo_jobs(settings)[0]
-        scene = NS(lights=[soup.sun(direction=(0., 0., 1.))], tonemap_white=1., indirect=NS(intensity=1.))
-
-        def score(z):
-            # At any depth the card covers the same pixels as the leaves.
-            xy = (emit.QUAD_CORNERS - .5) * SIDE * (eye - z) / eye
-            points = np.column_stack([xy, np.full(len(xy), z)])
-            shape = emit.masked_shape('leaf', material, [points], [np.ones_like(points)],
-                                      [np.ones((2, 2), bool)], [dict(n=np.array([0., 0., 1.]))])
-            pricing = fidelity.CardPricing(src, settings, scene, RayQuery(p, t), job,
-                                           probes=ProbeViews([], [pose], {}))
-            # The silhouette gate has its own tests. Here it always favours the card.
-            with patch.object(foliage, 'close_views', return_value=[pose]), \
-                    patch.object(foliage, 'compare', return_value=[foliage.Error(2, 2.), foliage.Error(1, 1.)]):
-                return len(t), *foliage.evaluate(pricing, group, shape, dict(probes={}), p, t)
-
-        # The saved triangles pay for a few pixels along the card's edge, but not for a shadow.
-        rate = 100.
-        behind, front = -offset, offset
-        self.assertTrue(decide.card_wins(2, score(behind), rate))
-        job.bake = load_bake(dict(ray_offset=offset / SUBDIVISIONS, colour_merge_step=1))
-        shadowed, sunlit = score(behind), score(front)
-        self.assertFalse(decide.card_wins(2, shadowed, rate))
-        # An unlit card would miss the lit source by its whole face, and so would unlit leaves.
-        self.assertTrue(decide.card_wins(2, sunlit, rate))
-        self.assertLess(shadowed[2], sunlit[1])
 
     @needs_llvm
     def test_two_separate_checker_leaves_share_the_remaining_planes(self):
@@ -315,8 +271,7 @@ class ResidualTest(unittest.TestCase):
         group = replace(self.parent[0], triangles=np.arange(len(triangles)))
         poses = [np.array([x, 0., -SIDE, 0., 0., 1.]) for x in offsets[1:]]
         record = dict(region=scene.region, spacing=SIDE)
-        price = fidelity.CardPricing(src, settings, scene, emit.source_query(src, settings),
-                                     NS(settings=settings, bake=None), probes=ProbeViews([], poses, record))
+        inputs = NS(src=src, settings=settings, scene=scene, query=emit.source_query(src, settings))
         parent = group, {}, dict(self.parent[2], candidates=CARD_LIMIT - 2, probes=record)
         rows = np.arange(len(t), len(triangles))
         shown = rows[::3]
@@ -335,7 +290,7 @@ class ResidualTest(unittest.TestCase):
                 np.testing.assert_array_equal(np.flatnonzero(match), sub.triangles)
                 target.ownership.claim(sub.triangles, 'new')
 
-        foliage.recover(price, plan, [parent], claim)
+        foliage.recover(inputs, plan, [parent], claim)
         self.assertEqual([r['candidates'] for _, _, r in plan.accepted], [CARD_LIMIT - 2, 1, 1])
         self.assertEqual(len(plan.rest.shown[0]), 0)
         self.assertTrue(plan.ownership.claimed[:-1].all())
