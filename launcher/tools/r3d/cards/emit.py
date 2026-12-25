@@ -6,7 +6,7 @@ import numpy as np
 
 from r3d import log
 from r3d.cards.bake import MIN_TEXELS, QUAD_TRIANGLES, bake_card, corner_colours, silhouette_rule
-from r3d.cards.choose import card_batches, material_samples, probe_weights, split_cards
+from r3d.cards.choose import card_batches, material_samples, probe_weights, residual_batches, split_cards
 from r3d.cards import decide
 from r3d.cards.switch_inputs import bake_inputs
 from r3d.geometry import compact, face_normals
@@ -197,7 +197,7 @@ def make_unit_shape(src, group, settings, seed, keep_alpha, views, query):
     return report_shape(shape, report, src.names[group.material], label, 'unit', objects, views)
 
 
-def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=None):
+def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=None, retry=None):
     if group.unit is not None and group.unit.outline is not None:
         from r3d.cards.strip import make_strip
 
@@ -205,7 +205,8 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
     if group.unit is not None:
         return make_unit_shape(src, group, settings, seed, keep_alpha, views, query)
     ids = group.triangles
-    sub, rng, (points, normals, area, opaque, hits) = material_samples(src, ids, keep_alpha, seed)
+    limit, surface = retry if retry is not None else (None, material_samples(src, ids, keep_alpha, seed))
+    sub, rng, (points, normals, area, opaque, hits) = surface
     sampled = points[opaque], normals[opaque], area[opaque]
     triangle_owners = src.tri_o[ids]
     first = group.copies[0]
@@ -243,18 +244,23 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
             return tuple(silhouette_iou(*args, faces, keep_alpha, views.face_lens, targets=targets)
                          for faces in (views.training, ring))
 
+        def support(points):
+            return probe_weights(points, views.training, query, views.face_lens, near_floor=near_floor, targets=targets)
+
         def measure_spill(points, pixel_area):
             if repeated:
                 local = place(points - first.position, first.linear.T, 0.0)
                 points = np.concatenate([place(local, copy.linear, copy.position) for copy in active_copies])
                 pixel_area = np.tile(pixel_area, len(active_copies))
-            visible, missing = probe_weights(points, views.training, query, views.face_lens,
-                                             near_floor=near_floor, targets=targets)
+            visible, missing = support(points)
             total = visible @ pixel_area
             return float((missing @ pixel_area) / total) if total else 0.0
 
         card_query = RayQuery(active_source.p, active_source.tri_v, hit_filter=AlphaTest(active_source, keep_alpha))
-        if epsilon is None:
+        if retry is not None:
+            batches = residual_batches(sampled, rng, weights, owners, epsilon=epsilon, limit=limit,
+                                       extra_planes=crossed_planes(sampled[0], sampled[2]))
+        elif epsilon is None:
             cards = crossed_cards(active_samples[0], active_samples[2], active_source.p[active_source.tri_v].reshape(-1, 3))
             if not cards:
                 return None, None
@@ -266,9 +272,17 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
                                    radius=CARD_RADIUS * scale, area_cost=settings.area_cost, extra_planes=extra_planes)
         shape, report = bake_shape(src, group.material, active_ids, active_samples, active_weights, batches,
                                    card_query, epsilon, owners=owners[kept], copy_weights=copy_weights,
-                                   measure_silhouettes=measure_silhouettes, measure_spill=measure_spill)
+                                   measure_silhouettes=measure_silhouettes, measure_spill=measure_spill,
+                                   support=support if retry is not None else None)
         if shape is not None:
             shape['rule'] = dict(match=match)
+        return shape, report
+
+    if retry is not None:
+        # A residual component gets one slab, without pruning owners or trying another representation.
+        shape, report = fit(group_objects, settings.epsilon, 1)
+        report.update(objects_kept=group_objects, kind='fit', group=src.object_names[group.owner(first)],
+                      object_count=len(group_objects), probes=views.record)
         return shape, report
 
     def fit_covered(epsilon, scale):
@@ -310,8 +324,21 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
     return report_shape(shape, report, name, label, kind, group_objects, views)
 
 
+def texel_centres(card, mask):
+    y, x = np.nonzero(mask)
+    extent = card['hi'] - card['lo']
+    xy = card['lo'] + (np.column_stack([x, y]) + 0.5) * extent / mask.shape[::-1]
+    return card['c'] + xy[:, :1] * card['a'] + xy[:, 1:] * card['b']
+
+
+def filter_mask(card, mask, support):
+    """Drop opaque texels where more visible training weight sees background than leaves."""
+    visible, missing = support(texel_centres(card, mask))
+    mask[mask] = 2 * missing <= visible
+
+
 def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *, owners, measure_silhouettes,
-               measure_spill=None, copy_weights=None, sampling=None):
+               measure_spill=None, copy_weights=None, sampling=None, support=None):
     """Bake batches and measure per-object coverage, silhouette and spill."""
     name = src.names[material]
     kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
@@ -347,6 +374,10 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
             if baked is None:
                 continue
             card, mask, albedo, coverage = baked
+            if support is not None:
+                filter_mask(card, mask, support)
+                if not mask.any():
+                    continue
             relative = points - card['c']
             projected = np.column_stack([relative @ card['a'], relative @ card['b']])
             inside = (projected >= card['lo']).all(axis=1) & (projected <= card['hi']).all(axis=1)
@@ -364,11 +395,9 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
             planes.append(card)
             if sampling:
                 continue
-            y, x = np.nonzero(mask)
             extent = card['hi'] - card['lo']
-            xy = card['lo'] + (np.column_stack([x, y]) + 0.5) * extent / mask_size
-            texel_points.append(card['c'] + xy[:, :1] * card['a'] + xy[:, 1:] * card['b'])
-            texel_areas.append(np.full(len(x), extent.prod() / mask.size))
+            texel_points.append(texel_centres(card, mask))
+            texel_areas.append(np.full(len(texel_points[-1]), extent.prod() / mask.size))
         if copy_weights:
             represented_area = object_samples[:, represented].sum(axis=1)
         else:
@@ -383,7 +412,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
                 break
         target += shortfall / total_area if total_area else CARD_COVERED_MIN
         try:
-            selected = batches.send(target)
+            selected = batches.send(represented if support is not None else target)
         except StopIteration:
             break
     if len(masks) != scored_count:

@@ -2,6 +2,7 @@
 
 import numpy as np
 from scipy.cluster.vq import kmeans2
+from scipy.sparse import csr_matrix
 from scipy.spatial import cKDTree
 
 from r3d.cards import (CARD_AREA_COST, CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOOR_EPS2, CARD_LIMIT,
@@ -165,6 +166,53 @@ def card_from(centre, normal, points, epsilon, *, axis=None):
     b = np.cross(normal, a)
     xy = np.column_stack([(projected - c) @ a, (projected - c) @ b])
     return dict(c=c, a=a, b=b, n=normal, lo=xy.min(axis=0), hi=xy.max(axis=0), depth=(-epsilon, epsilon))
+
+
+def residual_batches(sampled, rng, weights, owners, *, epsilon, extra_planes, limit):
+    """Spend one plane at a time on the owners furthest below their baked coverage target."""
+    points, normals, area = sampled
+    owner = np.unique(owners, return_inverse=True)[1]
+    mass = area * weights
+    total = np.bincount(owner, weights=mass)
+    if not len(total) or not total.all() or limit <= 0:
+        yield []
+        return
+    remaining = mass / total[owner]
+    # Opposite normals cover the same samples. Cache projected area factors for just one sign.
+    planes = [*candidates(points, normals, rng)[::2], *extra_planes]
+    tree = cKDTree(points)
+    indices, factors, offsets = [], [], [0]
+    for centre, normal in planes:
+        ids = np.asarray(tree.query_ball_point(centre, CARD_RADIUS), dtype=int)
+        ids = ids[np.abs((points[ids] - centre) @ normal) < epsilon]
+        if len(ids) < 3:
+            ids = ids[:0]
+        if offsets[-1] + len(ids) > LAUNCH:
+            # Keep the optional fit's sparse matrix within one ray batch.
+            yield []
+            return
+        indices.append(ids)
+        factors.append(np.abs(normals[ids] @ normal))
+        offsets.append(offsets[-1] + len(ids))
+    if not planes:
+        yield []
+        return
+    projection = csr_matrix((np.concatenate(factors), np.concatenate(indices), offsets),
+                            shape=(len(planes), len(points)))
+    used = np.zeros(len(planes), bool)
+    for _ in range(limit):
+        gap = np.maximum(0., np.bincount(owner, weights=remaining) - (1 - CARD_COVERED_MIN))
+        score = projection @ (remaining * gap[owner])
+        score[used] = 0
+        best = np.argmax(score)
+        if score[best] <= 0:
+            if not used.any():
+                yield []
+            return
+        used[best] = True
+        centre, normal = planes[best]
+        represented = yield [card_from(centre, normal, points[indices[best]], epsilon)]
+        remaining[represented] = 0
 
 
 def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RADIUS, area_cost=CARD_AREA_COST,
