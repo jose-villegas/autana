@@ -12,6 +12,8 @@ double_sided = ["Foliage_Bux_Hedges46.DoubleSided", "Foliage_Flowers.DoubleSided
 seed = 1
 
 [geometry]
+# Flat signs are drawn as pictures on their boards.
+pictures = true
 curves = true
 alpha_mask = { keep_alpha = 0.5 }
 thin = { material = "Foliage_Paris_Flowers", keep = 0.3 }
