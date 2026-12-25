@@ -363,14 +363,11 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
                 return
         record(group, shape if passed else None, report)
 
-    def record(group, shape, report):
+    def completed(group, shape, report):
+        """The report with its storage and drawn totals over the group's copies."""
         forced = group.share is None and group.unit is None
         passed = shape is not None
-        prototypes = 0
-        if passed:
-            if group.unit is None and len(group.copies) > 1:
-                group = group.keeping(report['objects_kept'])
-            prototypes = len(group.prototypes())
+        prototypes = len(group.prototypes()) if passed else 0
         report = dict(report, see_through=group.share, forced=forced, accepted=passed,
                       objects_kept=report.get('objects_kept', []) if passed else [],
                       match=shape['rule']['match'] if passed else None,
@@ -380,8 +377,18 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
             report[key] = report.get(key, 0) * prototypes
         if 'opaque_area' in report:
             report['opaque_area'] *= len(group.copies)
+        return report
+
+    def record(group, shape, report):
+        if shape is not None and group.unit is None and len(group.copies) > 1:
+            group = group.keeping(report['objects_kept'])
+        if shape is not None and 'slabs' in shape:
+            limits = {key: report[key] for key in ('triangle_cap', 'rejection')}
+            shape['slabs'] = [(slab, completed(group, slab, dict(row, **limits, candidate_triangles=len(slab['tris']))))
+                              for slab, row in shape['slabs']]
+        report = completed(group, shape, report)
         by_material.setdefault(src.names[group.material], []).append(report)
-        if passed:
+        if shape is not None:
             accepted.append((group, shape, report))
         return report
 
