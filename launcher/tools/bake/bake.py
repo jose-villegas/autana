@@ -766,7 +766,8 @@ def import_recipe(settings, tools):
     """An import's settings without paths and its sources by content: a credit line or a moved file does not
     rebake, and a .blend counts by its export's key. Its `fit` shapes only fits, so only fit keys count it."""
     recipe = {name: canonical(value) for name, value in vars(settings).items()
-              if name not in ("path", "source", "out_dir", "mesh_dir", "named", "variants", "fit")}
+              if name not in ("path", "source", "out_dir", "mesh_dir", "named", "variants", "fit")
+              and (name != "walls" or value is not None)}
     return recipe, {"blend": blend_key(settings, tools)} if is_blend(settings) else source_digest(settings)
 
 
@@ -787,10 +788,10 @@ def mesh_recipe(job, scene, tools):
     if job.settings.cards is not None:
         recipe["card_probes"] = canonical(job.settings.fit.probes)
         recipe["card_fit_reserve"] = job.renderer.fit is not None
-    if job.settings.pictures:
+    if job.settings.pictures or job.settings.walls:
         recipe["picture_probes"] = canonical(job.settings.fit.probes)
         recipe["picture_size"] = canonical(getattr(getattr(job.renderer.fit, "score", None), "size", None))
-    if visibility or ((job.settings.cards is not None or job.settings.pictures or (simplify and simplify.seal_seams))
+    if visibility or ((job.settings.cards is not None or job.settings.pictures or job.settings.walls or (simplify and simplify.seal_seams))
                       and scene is not None and scene.camera is not None):
         recipe["camera"] = camera_inputs(scene)
         recipe["region"] = canonical(scene.region)
@@ -1024,7 +1025,7 @@ def bakes_in(packs, jobs, starts=None):
                         packed=not fitted)
             found.append(mesh)
             textures = renderer_textures(asker, holder) if job.object is not None else None
-            if textures is None and job.object is not None and job.settings.pictures:
+            if textures is None and job.object is not None and (job.settings.pictures or job.settings.walls):
                 textures = SimpleNamespace(materials=[], size=0)
             texture = None if textures is None else texture_bake(mesh, entry, textures, starts, tools)
             if texture is not None:

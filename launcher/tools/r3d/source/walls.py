@@ -1,0 +1,259 @@
+"""Whole flat walls that leave the mesh as pictures, found by shape alone.
+
+A wall is a connected upright stretch of triangles in one plane, whatever objects they belong to. Everything its outline
+closes around goes with it: panes, blinds and frames, each welded part whole or not at all, so what sticks out of the
+wall stays geometry. It becomes its own outline, cut into tiles (source/pictures.py's Picture) that hold the wall as it
+is lit: `texel` source units a texel around its gaps, PLAIN as long on bare wall. Every length here counts in texels."""
+from typing import NamedTuple
+
+import numpy as np
+
+from r3d.geometry import face_normals
+from r3d.light import LIGHT_GAMMA, encode_srgb8, light, to_srgb8
+from r3d.obj import alpha_tested
+from r3d.ray_query import RayQuery
+from r3d.source.pictures import Picture, _seen, _welded_parts, upright_axes
+from r3d.texture.picture_pages import PAGE_SIDE, tile_sides
+from r3d.texture.texture_asset import BYTE_MAX
+
+PLAIN = 4
+# Off its plane a wall's own triangles lie at most this far, and a part it takes no farther in front.
+LAYER = 2.0
+# The deepest a part it takes lies behind it, a blind or a pane in its reveal.
+BEHIND = 12.0
+# A gap whose sight line runs farther than this is a passage and stays open.
+DEEP = 128.0
+STEEP = 0.1  # the most a wall's normal leans
+FLAT_COS = np.cos(np.radians(8.0))
+CLOSE = 3    # cells closed between a wall's stretches: a string course or a downpipe's shadow
+SEED_AREA = 25.0
+LEAST_AREA = 2000.0
+LEAST_TRIANGLES = 200
+# A stretch that is mostly gaps is a row of frames.
+SOLID = 0.5
+CLOSED = 0.95
+# Seen from behind by more than this share, it stands free: a barrier or a screen.
+BACK = 0.25
+FRONT = 0.02
+PROBES = 200
+SAMPLES = 4  # rays a texel, per side
+
+
+class Wall(NamedTuple):
+    rows: np.ndarray  # source triangles it replaces
+    axes: np.ndarray  # (3, 3) rows: right, up, normal
+    plane: float      # along the normal
+    shape: object     # its outline in the plane, a shapely polygon or several
+    gaps: list        # the polygons around what it closed
+
+    def placed(self, points, off=0.0):
+        return np.column_stack([points, np.full(len(points), self.plane + off)]) @ self.axes
+
+
+def polygons(shape):
+    return [part for part in getattr(shape, "geoms", [shape]) if part.geom_type == "Polygon" and part.area > 0]
+
+
+def _stretch(corners, area, free, seed, normals, cell):
+    """(rows, axes, plane) of the connected stretch of near-coplanar triangles around `seed`."""
+    from PIL import Image, ImageDraw
+    from scipy import ndimage
+
+    centre, normal, rows = corners.mean(axis=1), normals[seed], None
+    plane = centre[seed] @ normal
+    for _ in range(3):
+        axes = upright_axes(normal * [1, 0, 1])
+        near = np.flatnonzero(free & (normals @ axes[2] > FLAT_COS) & (np.abs(centre @ axes[2] - plane) < 2 * cell))
+        rows = near[(np.abs(corners[near] @ axes[2] - plane) <= cell).all(axis=1)]
+        if not len(rows):
+            return None
+        flat = corners[rows] @ axes[:2].T
+        low = flat.min(axis=(0, 1)) - 2 * CLOSE * cell
+        size = np.ceil(np.ptp(flat, axis=(0, 1)) / cell).astype(int) + 4 * CLOSE + 1
+        image = Image.new("1", tuple(size.tolist()))
+        draw = ImageDraw.Draw(image)
+        for triangle in (flat - low) / cell:
+            draw.polygon([tuple(q) for q in triangle.tolist()], fill=1)
+        parts = ndimage.label(ndimage.binary_closing(np.asarray(image), iterations=CLOSE))[0]
+        own = np.clip(((centre[np.r_[seed, rows]] @ axes[:2].T - low) / cell).astype(int), 0, size - 1)
+        own = parts[own[:, 1], own[:, 0]]
+        rows = rows[own[1:] == own[0]] if own[0] else rows[:0]
+        if not len(rows):
+            return None
+        normal, plane = area[rows] @ normals[rows], np.average(centre[rows] @ axes[2], weights=area[rows])
+    return rows, axes, float(plane)
+
+
+def _outline(flat, texel):
+    """The silhouette of the (t, 3, 2) triangles `flat`, their seams closed, as whole polygons with their gaps."""
+    import shapely
+
+    joint = texel
+    shape = shapely.union_all(shapely.make_valid(shapely.polygons(flat)))
+    shape = shape.buffer(joint, join_style="mitre").buffer(-joint, join_style="mitre").simplify(texel / PLAIN)
+    return [part for part in polygons(shape) if part.area > SEED_AREA * texel ** 2 * PLAIN]
+
+
+def _inside(shape, count, rng):
+    """At most `count` random points of the polygon `shape`."""
+    import shapely
+
+    low, high = np.reshape(shape.bounds, (2, 2))
+    points = rng.uniform(low, high, (int(count * (high - low).prod() / shape.area) + 1, 2))
+    return points[shapely.contains_xy(shape, *points.T)][:count]
+
+
+def find_walls(src, nearest, texel, held, signs=(), log=print):
+    """The Walls of `src`, largest seed first. `nearest(points, normals)` is pictures.nearest_seen's. A triangle in the
+    mask `held` is never taken; the Pictures `signs` keep their place, cut out of a wall they lie in."""
+    import shapely
+
+    corners = src.p[src.tri_v].astype(float)
+    normals, area = face_normals(src.p, src.tri_v)
+    solid = ~alpha_tested(src.textures)[src.tri_m] & ~held
+    free = solid & (np.abs(normals[:, 1]) < STEEP) & (area > 0)
+    query, rng = RayQuery(src.p, src.tri_v), np.random.default_rng(0)
+    layer, walls, used = LAYER * texel, [], np.zeros(len(corners), dtype=bool)
+
+    def seen(points, normal):
+        return float(np.isfinite(nearest(points, np.broadcast_to(normal, points.shape))).mean())
+
+    for seed in np.argsort(-area, kind="stable"):
+        if area[seed] < SEED_AREA * texel ** 2:
+            break
+        found = _stretch(corners, area, free, seed, normals, layer) if free[seed] else None
+        free[seed] = False
+        if found is None:
+            continue
+        rows, axes, plane = found
+        free[rows] = False
+        whole = _outline(corners[rows] @ axes[:2].T, texel)
+        shape = shapely.union_all([shapely.Polygon(part.exterior) for part in whole])
+        if shape.area < LEAST_AREA * texel ** 2 or sum(part.area for part in whole) < SOLID * shape.area:
+            continue
+        wall = Wall(rows, axes, plane, shape, [])
+        points, off = _inside(shape, PROBES, rng), layer + texel
+        if seen(wall.placed(points, off), axes[2]) < FRONT or seen(wall.placed(points, -off), -axes[2]) > BACK:
+            continue
+        for gap in (shapely.Polygon(ring) for part in whole for ring in part.interiors):
+            points = wall.placed(_inside(gap, PROBES, rng), off)
+            hit, far, _ = query.first_hits(points, np.broadcast_to(-axes[2], points.shape))
+            if (hit & (far < DEEP * texel)).mean() >= CLOSED:
+                wall.gaps.append(gap)
+            else:
+                shape = shape.difference(gap)
+        for sign in signs:
+            at = sign.points @ axes.T
+            if (np.abs(at[:, 2] - plane) < BEHIND * texel).all() and at[:, 2].min() < plane + texel:
+                shape = shape.difference(shapely.union_all(shapely.polygons(at[sign.faces][..., :2])))
+        # Every corner of a part it takes is inside the outline, and none is past LAYER or BEHIND.
+        low, high = np.reshape(shape.bounds, (2, 2)) - [[layer], [-layer]]
+        near = np.setdiff1d(np.flatnonzero(solid & ~used & (np.abs(corners[:, 0] @ axes[2] - plane) < DEEP * texel)
+                                           & (corners[:, 0] @ axes[:2].T > low).all(axis=1)
+                                           & (corners[:, 0] @ axes[:2].T < high).all(axis=1)), rows)
+        if len(near):
+            near = np.flatnonzero(np.isin(src.tri_o, src.tri_o[near]) & solid)
+            near = np.setdiff1d(near, rows)
+            at = corners[near] @ axes.T
+            fits = shapely.contains_xy(shape.buffer(layer), at[..., 0], at[..., 1]).all(axis=1)
+            fits &= (at[..., 2] <= plane + layer).all(axis=1) & (at[..., 2] >= plane - BEHIND * texel).all(axis=1)
+            part = _welded_parts(corners[near])
+            part = np.unique(np.column_stack([src.tri_o[near], part]), axis=0, return_inverse=True)[1].ravel()
+            near = near[~(np.bincount(part, ~fits) > 0)[part]]
+        rows = np.union1d(rows, near[~used[near]])
+        if len(rows) < LEAST_TRIANGLES:
+            continue
+        used[rows], free[rows] = True, False
+        walls.append(wall._replace(rows=rows, shape=shape))
+        log(f"wall: {shape.area / texel ** 2:.0f} texels, {len(wall.gaps)} closed gaps, {len(rows)} triangles")
+    return walls
+
+
+def outline_triangles(shape):
+    """(points, faces) over the polygons of `shape`, counter-clockwise."""
+    import shapely
+
+    corners = np.array([triangle.exterior.coords[:3] for part in polygons(shape)
+                        for triangle in shapely.constrained_delaunay_triangles(part).geoms]).reshape(-1, 3, 2)
+    a, b = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    turn = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+    corners[turn < 0] = corners[turn < 0, ::-1]
+    points, faces = np.unique(corners[turn != 0].reshape(-1, 2), axis=0, return_inverse=True)
+    return points, faces.reshape(-1, 3)
+
+
+def _tiles(wall, texel):
+    """(polygon, low corner, texel length) of each tile: rectangles around the gaps, then the bare wall between."""
+    import shapely
+
+    boxes = shapely.union_all([shapely.box(*gap.buffer(LAYER * texel).bounds) for gap in wall.gaps])
+    while True:  # gaps whose rectangles meet share one
+        joined = shapely.union_all([shapely.box(*part.bounds) for part in polygons(boxes)])
+        if joined.equals(boxes):
+            break
+        boxes = joined
+    for region, length in [(box, texel) for box in polygons(boxes)] + [(wall.shape.difference(boxes), PLAIN * texel)]:
+        if region.is_empty:
+            continue
+        low, high = np.reshape(region.bounds, (2, 2))
+        for y in np.arange(low[1], high[1], PAGE_SIDE * length):
+            for x in np.arange(low[0], high[0], PAGE_SIDE * length):
+                part = wall.shape.intersection(region).intersection(
+                    shapely.box(x, y, x + PAGE_SIDE * length, y + PAGE_SIDE * length))
+                if part.area > texel ** 2:
+                    yield part, length
+
+
+def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
+    """The wall's lit Pictures. Rays go in along its normal from LAYER in front, past what sticks out of it and past the
+    triangles in the mask `hidden`, which stay geometry."""
+    from scipy import ndimage
+
+    axes, front = wall.axes, wall.plane + LAYER * texel
+    corners = src.p[src.tri_v] @ axes.T
+    low, high = np.reshape(wall.shape.bounds, (2, 2))
+    shown = ((corners[..., 2] <= front + texel).all(axis=1) & (corners[..., 2].max(axis=1) > wall.plane - DEEP * texel)
+             & (corners[..., :2].max(axis=1) > low).all(axis=1) & (corners[..., :2].min(axis=1) < high).all(axis=1)
+             & ~alpha_tested(src.textures)[src.tri_m])
+    if hidden is not None:
+        shown &= ~hidden
+    shown[wall.rows] = True
+    rows = np.flatnonzero(shown)
+    query, normals = RayQuery(src.p, src.tri_v[rows]), face_normals(src.p, src.tri_v[rows])[0]
+    owner = int(np.bincount(src.tri_o[wall.rows]).argmax())
+    material = int(np.bincount(src.tri_m[wall.rows]).argmax())
+    out = []
+    for part, length in _tiles(wall, texel):
+        low, high = np.reshape(part.bounds, (2, 2))
+        size = high - low
+        width, height = tile_sides(size, length)
+        across, down = np.meshgrid((np.arange(width * SAMPLES) + 0.5) / (width * SAMPLES),
+                                   (np.arange(height * SAMPLES) + 0.5) / (height * SAMPLES))
+        flat = np.column_stack([low[0] + across.ravel() * size[0], high[1] - down.ravel() * size[1]])
+        start = np.column_stack([flat, np.full(len(flat), front + texel)]) @ axes
+        hit, far, face = query.first_hits(start, np.broadcast_to(-axes[2], start.shape))
+        points = start[hit] - far[hit, None] * axes[2]
+        at = src.p[src.tri_v[rows[face[hit]]]]
+        across = np.cross(at[:, 1] - at[:, 0], at[:, 2] - at[:, 0])
+        weights = np.stack([np.einsum("ij,ij->i", np.cross(at[:, k - 1] - at[:, k - 2], points - at[:, k - 2]), across)
+                            for k in range(3)], axis=1) / np.einsum("ij,ij->i", across, across)[:, None]
+        colour, _ = _seen(src, rows, face[hit], weights, (size / [width, height] / SAMPLES).prod())
+        if job.bake:
+            turned = normals[face[hit]] * np.where(normals[face[hit]] @ axes[2] < 0, -1.0, 1.0)[:, None]
+            colour = colour * light(points, turned, np.zeros(len(points), bool), occluder, scene.lights,
+                                    job.bake.ray_offset, bounce, ao=job.bake.ao,
+                                    bounce_intensity=scene.indirect.intensity)
+        image = np.zeros((len(flat), 3))
+        image[hit] = colour
+        image = image.reshape(height, SAMPLES, width, SAMPLES, 3).sum(axis=(1, 3))
+        count = hit.reshape(height, SAMPLES, width, SAMPLES).sum(axis=(1, 3))
+        image /= np.maximum(count, 1)[..., None]
+        if not count.any():
+            continue
+        image = image[tuple(ndimage.distance_transform_edt(count == 0, return_distances=False, return_indices=True))]
+        shades = to_srgb8(image.reshape(-1, 3), scene.tonemap_white) if job.bake else encode_srgb8(image.reshape(-1, 3))
+        tile = (np.clip(shades, 0, BYTE_MAX) / BYTE_MAX).reshape(height, width, 3) ** LIGHT_GAMMA
+        points, faces = outline_triangles(part)
+        out.append(Picture(owner, wall.rows, material, axes, np.array([low[0], high[1], wall.plane]) @ axes, tuple(size),
+                           tile, wall.placed(points), faces, np.full((3, 2), np.nan)))
+    return out

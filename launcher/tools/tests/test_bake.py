@@ -23,6 +23,7 @@ import unittest
 import urllib.error
 import zipfile
 from http import HTTPStatus
+from types import SimpleNamespace
 from unittest import mock
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
@@ -694,6 +695,12 @@ class StageTests(unittest.TestCase):
         self.assertEqual({plain}, {start(job, nearer), start(probes, scene)})
         for item in (job, probes):
             item.settings.pictures = True
+        self.assertEqual(len({plain, start(job, scene), start(job, nearer), start(probes, scene)}), 4)
+        for item in (job, probes):
+            item.settings.pictures, item.settings.walls = False, None
+        self.assertEqual(plain, start(job, scene), "walls left off change no key")
+        for item in (job, probes):
+            item.settings.walls = SimpleNamespace(texel=4.5)
         self.assertEqual(len({plain, start(job, scene), start(job, nearer), start(probes, scene)}), 4)
 
     def test_a_fit_edit_rekeys_the_fit_alone(self):

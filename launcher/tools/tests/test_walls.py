@@ -1,0 +1,115 @@
+"""Which walls leave the mesh whole, what goes with them and what their pictures show."""
+import pathlib
+import sys
+import unittest
+from types import SimpleNamespace
+
+import numpy as np
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+from r3d.source import walls  # noqa: E402
+from tests.r3d_env import needs_llvm  # noqa: E402
+from tests.test_pictures import Scene  # noqa: E402
+
+TEXEL = 4.0
+WIDE, HIGH = 480.0, 320.0
+WINDOW = (160.0, 120.0, 240.0, 220.0)  # left, bottom, right, top
+
+
+def front_only(points, normals):
+    """Views stand in front of the wall alone."""
+    return np.where(np.asarray(normals)[:, 2] > 0, 100.0, np.inf)
+
+
+def grid(scene, box, z, steps, owner, material=0):
+    """`box` (left, bottom, right, top) facing +z as steps x steps quads under one texture."""
+    xs, ys = np.linspace(box[0], box[2], steps + 1), np.linspace(box[1], box[3], steps + 1)
+    for x0, x1 in zip(xs, xs[1:]):
+        for y0, y1 in zip(ys, ys[1:]):
+            corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            uv = (np.array(corners) - box[:2]) / np.subtract(box[2:], box[:2])
+            scene.fan([(*q, z) for q in corners], uv, owner, material)
+    return scene
+
+
+def house(*, window=WINDOW, pane=-20.0, steps=1):
+    """A wall around one window, with a finely cut `pane` that far off its plane, of another object."""
+    scene = Scene()
+    left, bottom, right, top = window
+    for box in ((0, 0, WIDE, bottom), (0, top, WIDE, HIGH), (0, bottom, left, top), (right, bottom, WIDE, top)):
+        grid(scene, box, 0.0, steps, 0)
+    return scene if pane is None else grid(scene, window, pane, 12, 1, 1)
+
+
+def found(scene, *, nearest=front_only, held=None, signs=()):
+    src = scene.source()
+    held = np.zeros(len(src.tri_v), bool) if held is None else held
+    return src, walls.find_walls(src, nearest, TEXEL, held, signs, log=lambda _: None)
+
+
+class WallTests(unittest.TestCase):
+    @needs_llvm
+    def test_a_wall_takes_the_pane_in_its_window(self):
+        src, (wall,) = found(house())
+        self.assertEqual(len(wall.rows), len(src.tri_v))
+        self.assertEqual(len(wall.gaps), 1)
+        self.assertAlmostEqual(wall.shape.area, WIDE * HIGH, delta=1)
+
+    @needs_llvm
+    def test_what_sticks_out_stays_whole(self):
+        src, (wall,) = found(house().sign(at=(300.0, 100.0, 40.0), depth=44.0, owner=2))
+        self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())
+
+    @needs_llvm
+    def test_a_passage_stays_open(self):
+        _, (wall,) = found(house(pane=None, steps=6))
+        self.assertEqual(wall.gaps, [])
+        self.assertAlmostEqual(wall.shape.area, WIDE * HIGH - 80 * 100, delta=1)
+
+    @needs_llvm
+    def test_what_is_seen_from_behind_is_no_wall(self):
+        self.assertEqual(found(house(), nearest=lambda points, normals: np.full(len(points), 100.0))[1], [])
+
+    @needs_llvm
+    def test_a_wall_that_saves_little_stays(self):
+        self.assertEqual(found(house(pane=None))[1], [])
+
+    @needs_llvm
+    def test_a_sign_in_the_wall_keeps_its_place(self):
+        sign = SimpleNamespace(points=np.array([(20, 20, 0), (100, 20, 0), (100, 60, 0), (20, 60, 0)], float),
+                               faces=np.array([(0, 1, 2), (0, 2, 3)]))
+        _, (wall,) = found(house(), signs=[sign])
+        self.assertAlmostEqual(wall.shape.area, WIDE * HIGH - 80 * 40, delta=1)
+
+    @needs_llvm
+    def test_held_triangles_stay(self):
+        scene = house()
+        held = np.zeros(len(scene.v), bool)
+        held[np.array(scene.o) == 1] = True
+        self.assertEqual(found(scene, held=held)[1], [])
+
+    @needs_llvm
+    def test_pictures_cover_the_wall_fine_at_its_window(self):
+        src, (wall,) = found(house())
+        job, scene = SimpleNamespace(bake=None), None
+        made = walls.wall_pictures(wall, TEXEL, src, job, scene, None, None)
+        area = 0.0
+        for picture in made:
+            corners = picture.points[picture.faces]
+            turned = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+            self.assertTrue((turned[:, 2] > 0).all())
+            area += turned[:, 2].sum() / 2
+            across = picture.across()
+            self.assertTrue((across > -1e-9).all() and (across < 1 + 1e-9).all())
+        self.assertAlmostEqual(area, WIDE * HIGH, delta=1)
+        window, plain = sorted(made, key=lambda picture: picture.size[0])
+        self.assertLessEqual(window.size[0] / window.tile.shape[1], TEXEL)
+        self.assertGreater(plain.size[0] / plain.tile.shape[1], 2 * TEXEL)
+        # The pane prints its texture upright, its bright quarter at the top left.
+        height, width = window.tile.shape[:2]
+        self.assertGreater(window.tile[height // 5, width // 4].min(), 4 * window.tile[-height // 4, -width // 4].max())
+
+
+if __name__ == "__main__":
+    unittest.main()

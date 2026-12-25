@@ -61,6 +61,7 @@ from r3d.worker_pool import NULL_RECORDER
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.scene_name import SUFFIX  # noqa: E402
 from r3d.source import selection  # noqa: E402
+from r3d.source.walls import wall_pictures  # noqa: E402
 from r3d.source.selection import far_skins as far_skins
 from r3d.curves.curve_fit import fit_curve
 from r3d.curves import curve_asset, curve_format
@@ -195,27 +196,42 @@ def shade_bars(src, bars, job, scene, occluder, bounce):
     return (p, colours, faces, src.tri_m[rows]), src.tri_o[rows]
 
 
-def shade_pictures(found, job, scene, occluder, bounce):
+def shade_pictures(found, job, scene, occluder, bounce, *, lit=False):
     """((points, colours, triangles, materials), owners, corner texels, page per triangle, LTEX entries) of the
     outlines of the Pictures `found`. A vertex holds its picture's mean colour under the scene's light; the page's
-    pattern, over that mean, turns it back into the picture."""
+    pattern, over that mean, turns it back into the picture. `lit` tiles already hold that light."""
     packed = picture_pages.picture_pages([picture.tile for picture in found])
     outlines, owners, texels, pages = [], [], [], []
     for picture, place, mean in zip(found, packed.places, packed.means, strict=True):
         points, faces = picture.points, picture.faces
-        normals = np.broadcast_to(picture.axes[2], points.shape)
-        front = points + picture.lift * picture.axes[2]
-        face, weights, area, samples, turned, _ = face_fit.face_points(front, normals, faces)
-        albedo = np.broadcast_to((mean / texture_asset.BYTE_MAX) ** texture_asset.GAMMA, samples.shape)
-        lit = (sided_light(samples, turned, np.zeros(len(samples), bool), albedo, albedo, occluder, scene, job,
-                           bounce=bounce)[:, :RGB_CHANNELS] if job.bake else encode_srgb8(albedo))
-        outlines.append((points, face_fit.vertex_colours(len(points), faces, face, weights, area, lit), faces,
-                         np.full(len(faces), picture.material)))
+        colours = np.tile(np.rint(mean), (len(points), 1))
+        if not lit:
+            normals = np.broadcast_to(picture.axes[2], points.shape)
+            front = points + picture.lift * picture.axes[2]
+            face, weights, area, samples, turned, _ = face_fit.face_points(front, normals, faces)
+            albedo = np.broadcast_to((mean / texture_asset.BYTE_MAX) ** texture_asset.GAMMA, samples.shape)
+            shades = (sided_light(samples, turned, np.zeros(len(samples), bool), albedo, albedo, occluder, scene, job,
+                                  bounce=bounce)[:, :RGB_CHANNELS] if job.bake else encode_srgb8(albedo))
+            colours = face_fit.vertex_colours(len(points), faces, face, weights, area, shades)
+        outlines.append((points, colours, faces, np.full(len(faces), picture.material)))
         owners.append(np.full(len(faces), picture.owner))
         texels.append(picture_pages.place_texels(place, picture.across())[faces])
         pages.append(np.full(len(faces), place.page))
     return (join_passes(outlines), *map(np.concatenate, (owners, texels, pages)),
             [scaled_texture.pack(page) for page in packed.pages])
+
+
+def shade_flat(rest, job, scene, src, occluder, bounce):
+    """shade_pictures() of the signs and of each wall in `rest`, joined; a wall shares pages with no other."""
+    held = np.isin(np.arange(len(src.tri_v)), [row for picture in rest.pictures for row in picture.rows])
+    made = [shade_pictures(rest.pictures, job, scene, occluder, bounce)] if rest.pictures else []
+    for wall in rest.walls:
+        found = wall_pictures(wall, job.settings.walls.texel, src, job, scene, occluder, bounce, hidden=held)
+        made.append(shade_pictures(found, job, scene, occluder, bounce, lit=True))
+    first = np.cumsum([0, *(len(entries) for *_, entries in made)])
+    outlines, owners, texels, pages, entries = zip(*made)
+    return (join_passes(outlines), np.concatenate(owners), np.concatenate(texels),
+            np.concatenate([page + base for page, base in zip(pages, first)]), [e for own in entries for e in own])
 
 
 def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
@@ -316,8 +332,8 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
             mesh_report['bar_triangles'] = bar_count
             log(f"held bars: {len(rest.bars)} rectangles, {bar_count} triangles")
         picture_count = 0
-        if rest.pictures:
-            outlines, picture_owners, texels, page, entries = shade_pictures(rest.pictures, job, scene, occluder, bounce)
+        if rest.pictures or rest.walls:
+            outlines, picture_owners, texels, page, entries = shade_flat(rest, job, scene, source, occluder, bounce)
             picture_count = len(picture_owners)
             represented.update(part_rows(picture_owners, outlines[3]))
             mesh_report['picture_triangles'] = picture_count

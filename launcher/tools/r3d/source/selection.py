@@ -33,6 +33,7 @@ from r3d.reference_set import probe_face, probe_views
 from r3d.repair import seal_tolerance
 from r3d.source import midsurface
 from r3d.source.pictures import carried, find_pictures, nearest_seen
+from r3d.source.walls import find_walls, outline_triangles
 from r3d.thin import pieces, thin, thin_keep
 from r3d.worker_pool import NULL_RECORDER
 
@@ -319,7 +320,14 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         seen = np.ones(len(tri_v), dtype=bool)
         if visibility and len(tri_v):
             double = np.array([src.names[material] in double_names for material in tri_m])
-            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, settings.seed,
+            drawn = intersector
+            if plan.walls:
+                # A wall's picture hides what is behind it.
+                sheets = np.concatenate([wall.placed(points)[faces].reshape(-1, 3) for wall in plan.walls
+                                         for points, faces in [outline_triangles(wall.shape)]])
+                drawn = RayQuery(np.vstack([src.p, sheets]),
+                                 np.vstack([tri_v, len(src.p) + np.arange(len(sheets)).reshape(-1, 3)]))
+            seen = visible_triangles(visibility, scene, src.p, tri_v, double, drawn, settings.seed,
                                      visibility_unit)
         visible_rows = rest_rows[seen & ~excluded]
         visibility_culled = set(np.setdiff1d(src.tri_o, src.tri_o[seen]).tolist()) if visibility else set()
@@ -366,7 +374,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         step["triangles_out"] = len(shown[0])
     return SimpleNamespace(src=src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
-                           points=points, shown=shown, visible_rows=visible_rows, bars=bars, pictures=plan.pictures,
+                           points=points, shown=shown, visible_rows=visible_rows, bars=bars, pictures=plan.pictures, walls=plan.walls,
                            aggregates=aggregates)
 
 
@@ -399,6 +407,20 @@ def source_pictures(job, scene, src, units, bar_views, query):
         + ", ".join(f"{reason} {count}" for reason, count in
                     sorted(Counter(row["reason"] for row in report if row["status"] == "kept").items())))
     return kept, report
+
+
+def source_walls(settings, src, units, pictures, bar_views, query):
+    """(the source's Walls, `units` with those a wall takes a part of marked `flush`, so no card draws them)."""
+    views, _ = bar_views()
+    held = np.zeros(len(src.tri_v), dtype=bool)
+    for picture in pictures:
+        held[picture.rows] = True
+        for end in picture.ends:
+            held[end.rows] = True
+    walls = find_walls(src, nearest_seen(query(), views.training, views.face_lens), settings.walls.texel, held, pictures)
+    for wall in walls:
+        held[wall.rows] = True
+    return walls, [replace(unit, flush=True) if held[unit.triangles].any() else unit for unit in units]
 
 
 def window_grilles_left(src, settings, units, dropped, bar_views, query):
@@ -443,15 +465,23 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             pictures, picture_report = source_pictures(job, scene, src, units, bar_views, query)
             step["triangles_out"] = sum(len(picture.faces) for picture in pictures)
 
+    walls = []
+    if getattr(settings, "walls", None) is not None:
+        with recorder.step("walls", len(src.tri_v)) as step:
+            walls, units = source_walls(settings, src, units, pictures, bar_views, query)
+            step["triangles_out"] = len(src.tri_v) - sum(len(wall.rows) for wall in walls)
+
     def fresh_ownership():
         ownership = StandInOwnership(len(src.tri_v))
+        for wall in walls:
+            ownership.claim(wall.rows, "wall")
         for picture in pictures:
             ownership.claim(picture.rows, f"picture of {src.object_names[picture.owner]}")
         return ownership
 
     plan = SimpleNamespace(source=src, copy_objects=copy_objects, kept=kept, keep=keep,
                            rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
-                           dropped=dropped, units=units, ownership=fresh_ownership(), pictures=pictures,
+                           dropped=dropped, units=units, ownership=fresh_ownership(), pictures=pictures, walls=walls,
                            picture_report=picture_report,
                            returned=np.zeros(len(src.tri_v), bool), meshes=[], bar_views=bar_views,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
