@@ -135,7 +135,7 @@ GPU_QUERY_TIMEOUT_S = 10
 # Each stage's entry scripts. Its code is their import closure (see stage_files), the C and the
 # submodules its files compile, and the requirements beside them. An entry named `file.py:function` keys only
 # the code that function and the closure's import-time statements reach (see stage_units).
-# Both the import and hidden-card references price alternatives on the same probes.
+# Both the import and hidden-card references choose cards on the same probes.
 CARD_PROBES = ("r3d/reference_set.py:probe_views", "r3d/reference_set.py:probe_face")
 CARD_ALLOCATION = "r3d/mesh_import.py:allocated_geometry"
 STAGES = {

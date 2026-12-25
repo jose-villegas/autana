@@ -20,8 +20,7 @@ simplifying. The full source still casts shadows and bounces light.
 1. **Rows and lattices.** The importer treats a row of bars or a lattice
    as one unit. It looks for repeated slender bars and regular gaps.
    It projects a welded lattice through its full depth onto one plane.
-   For a curved railing it wraps adjoining quads along the bend and
-   also tries a separate [curve](Mesh-Import.md#curves) for the rail.
+   For a curved railing it wraps adjoining quads along the bend.
    A grille that barely shifts against its window across probe views
    stays with the window.
 2. **Cut-out materials.** The importer fits [clouds of cards](#leaves-at-different-depths)
@@ -82,13 +81,12 @@ how much of the card fills empty space. The importer checks intersection
 over union on training views and, when available, a ring of side views.
 Material groups must also cover each object they replace.
 
-For groups that pass, the fit chooses the lower **error + price × drawn
-triangles**. Geometry wins ties.<sup>[[174]](../../Citations.md#shoham-1988)</sup><sup>[[175]](../../Citations.md#sullivan-1998)</sup>
-Error sums blurred CIE76 colour differences on held-out probe faces.
-The price estimates how much error one more triangle saves near the
-scene budget. Each copy counts. If the selection exceeds the budget,
-the importer retries at a higher price, then falls back to the all-card
-allocation it already verified.
+A group that passes stays a card when its cards draw fewer triangles than
+the geometry they replace, counting every copy. That geometry is counted at
+its [coarsest floor](Mesh-Import.md#simplify), so the saving is real however
+the scene's budget settles. Geometry wins ties, and gets that floor held out
+of the shared simplification. A curved railing splits until its panels stay
+within 2 px of the outline, or takes its closest split.
 
 A masked quad that wins as geometry keeps its original two triangles
 and gets a mask sampled at its source UVs. For unclaimed rows, the

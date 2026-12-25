@@ -149,7 +149,7 @@ def report_shape(shape, report, name, label, kind, group_objects, views):
 
 def make_unit_shape(src, group, settings, seed, keep_alpha, views, query, budget=None):
     """Fit at the nearest eye's slab depth. A miss retries other depths and returns the passing fit with the fewest
-    triangles, holding the other passing fits in `slabs` for pricing."""
+    triangles."""
     from r3d.cards.strip import material_tints
 
     unit, ids = group.unit, group.triangles
@@ -226,9 +226,9 @@ def make_unit_shape(src, group, settings, seed, keep_alpha, views, query, budget
             break
     if not passing:
         return made
-    (shape, report), *others = sorted(passing, key=lambda row: len(row[0]['tris']))
+    shape, report = min(passing, key=lambda row: len(row[0]['tris']))
     log(f"cards: {label} fits at slab half-depths {[row[1]['epsilon'] for row in passing]}, not at {tried[0]:g}")
-    return shape | dict(slabs=others), report
+    return shape, report
 
 
 def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=None, retry=None):
@@ -565,7 +565,7 @@ def source_query(src, settings):
 
 
 def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None,
-           recorder=NULL_RECORDER, price=None, get_query=None, position_scale=None):
+           recorder=NULL_RECORDER, lost=None, get_query=None, position_scale=None):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
         return [], {}
@@ -584,12 +584,6 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
         progressed()
         return made
 
-    def fidelity(accepted, rows, keep):
-        from r3d.cards.fidelity import CardPricing, score_groups
-
-        pricing = CardPricing(src, settings, scene, query, budget=budget)
-        return score_groups(pricing, accepted, rows, keep)[:2]
-
     options = {} if budget is None and units is None else dict(budget=budget, units=units)
     if recorder is not NULL_RECORDER:
         options["recorder"] = recorder
@@ -599,7 +593,7 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
         options['returned'] = returned
     if position_scale is not None:
         options['position_scale'] = position_scale
-    return decide.carded(src, settings, rules, make, fidelity=price or fidelity, **options)
+    return decide.carded(src, settings, rules, make, lost=lost, **options)
 
 
 def material_views(src, material, settings, scene, *, query=None):

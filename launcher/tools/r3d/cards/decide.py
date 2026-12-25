@@ -6,7 +6,7 @@ import numpy as np
 
 from r3d import log
 from r3d.cards import (CARD_COVERED_MIN, CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_OBJECTS,
-                       CARD_MATCH_UNIT, CARD_MATCH_ORNAMENTS, CARD_RING_SILHOUETTE_MIN, CARD_SEE_THROUGH_MIN,
+                       CARD_MATCH_UNIT, CARD_RING_SILHOUETTE_MIN, CARD_SEE_THROUGH_MIN,
                        CARD_SILHOUETTE_MIN, CARD_SPILL_MAX)
 from r3d.import_settings import SettingsError, seal_camera
 from r3d.cards.bake import QUAD_TRIANGLES
@@ -293,8 +293,6 @@ def matched_triangles(src, matches, *, keep_alpha=None, units=None):
                     raise SettingsError(f"card match names unknown or ambiguous unit {name}[{ordinal}]")
                 member = unit_rows[name, ordinal]
                 rows[member.triangles] = include
-                if match.get(CARD_MATCH_ORNAMENTS):
-                    rows[list(member.rail)] = False
         yield rows
 
 
@@ -327,45 +325,28 @@ def unit_triangle_cap(unit, budget, source_total):
     return max(len(QUAD_TRIANGLES) * side_splits(width) * side_splits(height), cap)
 
 
-def card_wins(drawn, score, rate):
-    saving, card_error, geometry_error = score
-    return card_error - geometry_error < rate * (saving - drawn)
-
-
-def price_cards(src, accepted, units, returned, fidelity=None):
-    """Keep profitable groups in fit order and report decisions in order of net saving."""
+def price_cards(src, accepted, units, returned, lost=None):
+    """Keep the groups whose cards draw fewer triangles than the geometry floor they free, in fit order. Geometry wins
+    ties. The list `lost` gets the (group, shape, report, rows) of each group that goes back."""
+    if not accepted:
+        return []
     matches = (report['match'] for _, _, report in accepted)
     rows = [np.flatnonzero(mask) for mask in matched_triangles(src, matches, units=units)]
     costs = [report['drawn'] for _, _, report in accepted]
-    if not accepted:
-        return []
-    if fidelity is None:
-        prices, keep = group_savings(src, rows, costs)
-        savings = prices[:, 0]
-        details = [f" (at {FLOOR_SHARE}: {fine})" for fine in prices[:, 1]]
-    else:
-        keep = np.ones(len(rows), bool)
-        rate, scores = fidelity(accepted, rows, keep)
-        costs = [report['drawn'] for _, _, report in accepted]
-        savings = np.zeros(len(rows), int)
-        details = [''] * len(rows)
-        for i, (geometry, card_error, geometry_error) in scores.items():
-            report = accepted[i][2]
-            report.update(geometry_drawn=geometry, card_de=card_error, geometry_de=geometry_error, rate=rate)
-            savings[i] = geometry
-            details[i] = (f" N {costs[i]}/{geometry} D {card_error:.3f}/{geometry_error:.3f} "
-                          f"lambda {rate:.6g}")
-            keep[i] = report.get('budget_fallback', False) or card_wins(costs[i], scores[i], rate)
+    prices, keep = group_savings(src, rows, costs)
+    savings = prices[:, 0]
     for i in sorted(range(len(accepted)), key=lambda i: savings[i] - costs[i]):
-        group, _, report = accepted[i]
+        group, shape, report = accepted[i]
         material = src.names[group.material]
         name = report.get('group', material)
         objects = len(np.unique(src.tri_o[rows[i]]))
         log(f"cards: group {name} material {material} objects {objects} drawn {costs[i]} saves {savings[i]}"
-            f"{details[i]} -> {'card' if keep[i] else 'geometry'}")
+            f" (at {FLOOR_SHARE}: {prices[i, 1]}) -> {'card' if keep[i] else 'geometry'}")
         if not keep[i]:
             if returned is not None:
                 returned[rows[i]] = True
+            if lost is not None:
+                lost.append((group, shape, report, rows[i]))
             report.update(accepted=False, match=None, objects_kept=[],
                           copies=0, drawn=0, triangles=0, pages=0, texture_bytes=0)
     kept = [row for row in accepted if row[2]['accepted']]
@@ -376,7 +357,7 @@ def price_cards(src, accepted, units, returned, fidelity=None):
 
 
 def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None, returned=None,
-           fidelity=None, recorder=NULL_RECORDER, position_scale=None):
+           lost=None, recorder=NULL_RECORDER, position_scale=None):
     """Accepted rows and material reports. Mark floor rejections in the optional full-source mask `returned`."""
     accepted, by_material, pending = [], {}, []
     if budget is None:
@@ -400,11 +381,14 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
                 return
         record(group, shape if passed else None, report)
 
-    def completed(group, shape, report):
-        """The report with its storage and drawn totals over the group's copies."""
+    def record(group, shape, report):
         forced = group.share is None and group.unit is None
         passed = shape is not None
-        prototypes = len(group.prototypes()) if passed else 0
+        prototypes = 0
+        if passed:
+            if group.unit is None and len(group.copies) > 1:
+                group = group.keeping(report['objects_kept'])
+            prototypes = len(group.prototypes())
         report = dict(report, see_through=group.share, forced=forced, accepted=passed,
                       objects_kept=report.get('objects_kept', []) if passed else [],
                       match=shape['rule']['match'] if passed else None,
@@ -414,18 +398,8 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
             report[key] = report.get(key, 0) * prototypes
         if 'opaque_area' in report:
             report['opaque_area'] *= len(group.copies)
-        return report
-
-    def record(group, shape, report):
-        if shape is not None and group.unit is None and len(group.copies) > 1:
-            group = group.keeping(report['objects_kept'])
-        if shape is not None and 'slabs' in shape:
-            limits = {key: report[key] for key in ('triangle_cap', 'rejection')}
-            shape['slabs'] = [(slab, completed(group, slab, dict(row, **limits, candidate_triangles=len(slab['tris']))))
-                              for slab, row in shape['slabs']]
-        report = completed(group, shape, report)
         by_material.setdefault(src.names[group.material], []).append(report)
-        if shape is not None:
+        if passed:
             accepted.append((group, shape, report))
         return report
 
@@ -467,7 +441,7 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
                 else:
                     shape = None
                 ranked.append((group, record(group, shape, report)))
-        priced = price_cards(src, accepted, units, returned, fidelity)
+        priced = price_cards(src, accepted, units, returned, lost)
         if budget is not None:
             spent = sum(report['drawn'] for _, report in ranked)
             dropped = [group for group, report in ranked if not report['accepted']]

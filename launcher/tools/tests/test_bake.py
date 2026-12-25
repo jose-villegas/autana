@@ -594,7 +594,7 @@ class StageTests(unittest.TestCase):
         for stage in ('mesh', 'reference', 'reference_pose'):
             units, _ = bake.stage_units(stage)
             reached = {name for unit in units for name in unit.names}
-            self.assertTrue({'allocated_geometry', 'score_groups', 'marginal_rate', 'probe_views', 'hit_albedo'}
+            self.assertTrue({'allocated_geometry', 'price_cards', 'group_savings', 'probe_views', 'returned_floor'}
                             <= reached, stage)
 
     def test_reference_reproduces_the_card_allocation_limits(self):
@@ -640,8 +640,7 @@ class StageTests(unittest.TestCase):
         units, _ = bake.stage_units("traced_pose")
         reached = {name for unit in units for name in unit.names}
         self.assertTrue({"load_source", "unique_source", "traceable", "crossed_faces", "write_pose"} <= reached)
-        choice = {"select_source", "price_cards", "card_wins", "sweep_rate", "compare_group", "score_groups",
-                  "price_strips", "find_units"}
+        choice = {"select_source", "price_cards", "group_savings", "returned_floor", "make_strip", "find_units"}
         self.assertFalse(choice & reached, "the choice of cards keys no traced pose")
         chosen, _ = bake.stage_units("reference_pose")
         self.assertLessEqual(choice, {name for unit in chosen for name in unit.names})
