@@ -19,7 +19,8 @@ from r3d.poses import focal_px
 from r3d.reference_set import probe_views
 from r3d.views import probes
 from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_OBJECTS, CARD_MATCH_UNIT,
-                       CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR, SAMPLES_PER_TRIANGLE)
+                       CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR, SAMPLES_PER_TRIANGLE,
+                       UNIT_SLAB_RETRIES)
 from r3d.cards.pages import PAGE_MASK_SIDE, PAGE_SIDE, pack_pages
 from r3d.cards.volume import card_prediction, crossed_cards, crossed_planes, ring_views, score_views, silhouette_iou
 from r3d.texture.texture_asset import mask_texture, pack_ltex
@@ -146,7 +147,9 @@ def report_shape(shape, report, name, label, kind, group_objects, views):
     return shape, report
 
 
-def make_unit_shape(src, group, settings, seed, keep_alpha, views, query):
+def make_unit_shape(src, group, settings, seed, keep_alpha, views, query, budget=None):
+    """Fit at the nearest eye's slab depth. A miss retries other depths and returns the passing fit with the fewest
+    triangles, holding the other passing fits in `slabs` for pricing."""
     from r3d.cards.strip import material_tints
 
     unit, ids = group.unit, group.triangles
@@ -161,6 +164,7 @@ def make_unit_shape(src, group, settings, seed, keep_alpha, views, query):
     objects = list(by_copy) or [first_id]
     match, targets = fit_match(src, group, objects)
     ring = ring_views(sampled[0], sampled[2], group.copies, views.training, views.record.get('camera_floor'))
+    state = rng.bit_generator.state
     scores = {}
 
     def measure_silhouettes(shape):
@@ -178,23 +182,53 @@ def make_unit_shape(src, group, settings, seed, keep_alpha, views, query):
         return training['iou'], ring_iou
 
     pixel = unit_pixel(unit, group.copies, views)
-    epsilon = unit_epsilon(unit, pixel)
     radius = max(CARD_RADIUS, 2 * np.linalg.norm(unit.extents))
     bounds = src.p[src.tri_v[ids]].reshape(-1, 3)
-    batches = card_batches(sampled, rng, weights=weights, epsilon=epsilon, radius=radius, area_cost=settings.area_cost,
-                           extra_planes=crossed_planes(sampled[0], sampled[2]), unit=unit, bounds=bounds)
     card_query = RayQuery(*compact(sub.p, sub.tri_v), hit_filter=AlphaTest(sub, keep_alpha))
     sampling = CardSampling(unit_texel(unit, pixel), material_tints(src)[src.tri_m[ids]], np.inf if unit.lattice else None)
-    shape, report = bake_shape(src, group.material, ids, sampled, weights, batches, card_query, epsilon,
-                               owners=np.full(len(weights), first_id), measure_silhouettes=measure_silhouettes,
-                               sampling=sampling)
-    report['objects_kept'] = objects
-    if shape is not None:
-        shape['rule'] = dict(match=match)
-        report.update(scores)
-    local_shape(shape, report, first)
     label = f"{src.object_names[group.owner(first)]}[{group.units[first_id].ordinal}]"
-    return report_shape(shape, report, src.names[group.material], label, 'unit', objects, views)
+
+    def fit(epsilon):
+        rng.bit_generator.state = state
+        scores.clear()
+        batches = card_batches(sampled, rng, weights=weights, epsilon=epsilon, radius=radius,
+                               area_cost=settings.area_cost, extra_planes=crossed_planes(sampled[0], sampled[2]),
+                               unit=unit, bounds=bounds)
+        shape, report = bake_shape(src, group.material, ids, sampled, weights, batches, card_query, epsilon,
+                                   owners=np.full(len(weights), first_id), measure_silhouettes=measure_silhouettes,
+                                   sampling=sampling)
+        report['objects_kept'] = objects
+        if shape is not None:
+            shape['rule'] = dict(match=match)
+            report.update(scores)
+        local_shape(shape, report, first)
+        return report_shape(shape, report, src.names[group.material], label, 'unit', objects, views)
+
+    cap = decide.unit_triangle_cap(unit, budget, len(src.tri_v))
+
+    def passes(row):
+        shape, report = row
+        return shape is not None and decide.fit_passes(report) and len(shape['tris']) <= cap
+
+    tried = [unit_epsilon(unit, pixel)]
+    made = fit(tried[0])
+    if passes(made) or not unit.is_row:
+        return made
+    passing = []
+    for scales in UNIT_SLAB_RETRIES:
+        for scale in scales:
+            # The unit's own depth bounds every slab, so two scales can ask for the same one.
+            epsilon = unit_epsilon(unit, pixel * scale)
+            if epsilon not in tried:
+                tried.append(epsilon)
+                passing.extend(filter(passes, [fit(epsilon)]))
+        if passing:
+            break
+    if not passing:
+        return made
+    (shape, report), *others = sorted(passing, key=lambda row: len(row[0]['tris']))
+    log(f"cards: {label} fits at slab half-depths {[row[1]['epsilon'] for row in passing]}, not at {tried[0]:g}")
+    return shape | dict(slabs=others), report
 
 
 def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=None):
@@ -203,7 +237,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
 
         return make_strip(src, group, keep_alpha, views, query, budget)
     if group.unit is not None:
-        return make_unit_shape(src, group, settings, seed, keep_alpha, views, query)
+        return make_unit_shape(src, group, settings, seed, keep_alpha, views, query, budget)
     ids = group.triangles
     sub, rng, (points, normals, area, opaque, hits) = material_samples(src, ids, keep_alpha, seed)
     sampled = points[opaque], normals[opaque], area[opaque]

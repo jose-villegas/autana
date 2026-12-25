@@ -292,7 +292,7 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
         log(f"cards: budget {budget}, step {step}, floor {share:g}, held-out faces {len(views)}, (drawn, D) {samples}")
         rate = sweep_rate(samples, samples[0][0])
 
-    strips = {}
+    strips, slabs = {}, {}
     baseline = costs.copy()
 
     def prices():
@@ -315,6 +315,17 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
                 strips[i] = []
                 errors = compare_group(*args, variants=lambda score: price_strips(
                     pricing, group, shape, report, rows[i], geometry, score, strips[i]))
+            elif 'slabs' in shape:
+                # Every depth faces the same geometry. Which of them pays depends on the rate, which can still rise.
+                report = accepted[i][2]
+                options = [(shape.copy(), report.copy()), *shape.pop('slabs')]
+                options[0][0].pop('slabs')
+                slabs[i] = []
+                for slab, row in options:
+                    if lit and slab is not options[0][0]:
+                        shade_cards(src, job, scene, group.placed(), slab, query, bounce)
+                    slabs[i].append((slab, row, *compare_group(src, group, slab, *args[3:])))
+                errors = slabs[i][0][2:]
             else:
                 errors = compare_group(*args)
             scores[i] = int(savings[i, 0]), *errors
@@ -332,6 +343,16 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
             costs[i], error = select_strip(*accepted[i], options, rate)
             saving, _, geometry = scores[i]
             scores[i] = saving, error, geometry
+        for i, options in slabs.items():
+            saving = scores[i][0]
+            # Fewest triangles first: the first that pays is the cheapest, and with none the cheapest is refused.
+            paying = [] if bounded else [s for s in options if card_wins(s[1]['drawn'], (saving, *s[2:]), rate)]
+            slab, row, *errors = (paying or options)[0]
+            _, shape, report = accepted[i]
+            for held, chosen in ((shape, slab), (report, row)):
+                held.clear()
+                held.update(chosen)
+            costs[i], scores[i] = report['drawn'], (saving, *errors)
         return tuple(card_wins(cost, scores[i], rate) for i, cost in enumerate(costs))
 
     def selection(choice):
@@ -342,7 +363,7 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
     def feasible(choice):
         if allocations is None or not budget or not references:
             return True
-        if all(choice) and all(costs[i] <= baseline[i] for i in strips):
+        if all(choice) and all(costs[i] <= baseline[i] for i in (*strips, *slabs)):
             return True
         held, textured = selection(choice)
         selected = [accepted[i] for i in np.flatnonzero(choice)] + textured
