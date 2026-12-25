@@ -38,6 +38,17 @@ def ball():
     return points, np.where(outward[:, None], faces, faces[:, ::-1])
 
 
+def reduced(objects):
+    """(triangles before, after, each result triangle's object, the shapes that repeat) of `objects` reduced at 0.8."""
+    with tempfile.TemporaryDirectory() as directory:
+        source, out = pathlib.Path(directory) / "in", pathlib.Path(directory) / "out"
+        source.mkdir()
+        write_source(source, objects)
+        before, after = reduce(source, "copies", out, 0.8)
+        p, _, tri_v, _, tri_m, _, tri_o, names = load_obj(str(out / "copies.obj"))
+    return before, after, tri_o, match_instances(source_objects(p, tri_v, tri_m, tri_o, names))
+
+
 class OpenEdgeTests(unittest.TestCase):
     def test_the_corners_of_an_open_edge_are_held_and_its_straight_points_are_not(self):
         # A 4 by 2 sheet cut in unit squares, one side bulging by 0.3.
@@ -68,18 +79,12 @@ class ReduceCopiesTests(unittest.TestCase):
         mirror = np.diag([-1.0, 1.0, 1.0])
         objects = [("first", lump + 10, faces), ("turned", lump @ turn.T - [5, 0, 2], faces),
                    ("mirrored", lump @ mirror.T + [0, 8, 0], faces[:, ::-1])]
-        with tempfile.TemporaryDirectory() as directory:
-            source, out = pathlib.Path(directory) / "in", pathlib.Path(directory) / "out"
-            source.mkdir()
-            write_source(source, objects)
-            before, after = reduce(source, "copies", out, 0.8)
-            p, _, tri_v, _, tri_m, _, tri_o, names = load_obj(str(out / "copies.obj"))
+        before, after, tri_o, shapes = reduced(objects)
         self.assertEqual(before, 3 * len(faces))
         counts = np.bincount(tri_o)
         self.assertEqual(len(set(counts)), 1)
         self.assertLess(counts[0], len(faces))
         self.assertEqual(after, 3 * counts[0])
-        shapes = match_instances(source_objects(p, tri_v, tri_m, tri_o, names))
         self.assertEqual([[i.object_name for i in s.instances] for s in shapes], [["first", "turned", "mirrored"]])
         self.assertEqual([i.mirrored for i in shapes[0].instances], [False, False, True])
 
@@ -96,14 +101,8 @@ class ReduceCopiesTests(unittest.TestCase):
         order = rng.permutation(len(points))
         listed = np.argsort(order)[faces][rng.permutation(len(faces))]
         objects = [("first", points, faces), ("turned", (points @ turn.T + [30, 0, 0])[order], listed)]
-        with tempfile.TemporaryDirectory() as directory:
-            source, out = pathlib.Path(directory) / "in", pathlib.Path(directory) / "out"
-            source.mkdir()
-            write_source(source, objects)
-            before, after = reduce(source, "copies", out, 0.8)
-            p, _, tri_v, _, tri_m, _, tri_o, names = load_obj(str(out / "copies.obj"))
+        before, after, _, shapes = reduced(objects)
         self.assertLess(after, before)
-        shapes = match_instances(source_objects(p, tri_v, tri_m, tri_o, names))
         self.assertEqual([[i.object_name for i in s.instances] for s in shapes], [["first", "turned"]])
 
     def test_a_part_the_gate_fails_is_refined_with_its_copies_until_it_is_the_original(self):

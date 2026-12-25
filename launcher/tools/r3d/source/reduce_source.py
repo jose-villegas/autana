@@ -57,7 +57,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 # A piece may move by this share of its own thickness.
 THICKNESS_SHARE = 0.5
 # An open edge may move by this share of the error: past it, the edge leaves what it rests on and a gap opens. 0.1, 0.2
-# and 0.4 of the Bistro's 5 units closed the same gaps, and 0.4 keeps the fewest triangles.
+# and 0.4 of an error of 5 units closed the same gaps on a street of buildings, and 0.4 keeps the fewest triangles.
 EDGE_SHARE = 0.4
 # The simplifier squares distances in single precision: a move under this share of a piece's size reads as none.
 ROUNDING = float(np.sqrt(np.finfo(np.float32).eps))
