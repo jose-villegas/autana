@@ -1,4 +1,5 @@
 """Which walls leave the mesh whole, what goes with them and what their pictures show."""
+import itertools
 import pathlib
 import sys
 import unittest
@@ -42,7 +43,8 @@ def house(*, window=WINDOW, pane=-20.0, steps=1):
     scene = Scene()
     left, bottom, right, top = window
     for box in ((0, 0, WIDE, bottom), (0, top, WIDE, HIGH), (0, bottom, left, top), (right, bottom, WIDE, top)):
-        grid(scene, box, 0.0, steps, 0)
+        if box[1] < box[3]:
+            grid(scene, box, 0.0, steps, 0)
     return scene if pane is None else grid(scene, window, pane, 12, 1, 1)
 
 
@@ -234,6 +236,16 @@ class WallTests(unittest.TestCase):
         self.assertAlmostEqual(wall.shape.area, WIDE * HIGH - 80 * 40, delta=1)
 
     @needs_llvm
+    def test_a_wall_runs_on_behind_a_sign_that_stands_off_it(self):
+        """Cut to the sign's edge, a steep look would pass between the two."""
+        off = 0.75 * TEXEL
+        sign = SimpleNamespace(points=np.array([(20, 20, off), (100, 20, off), (100, 60, off), (20, 60, off)], float),
+                               faces=np.array([(0, 1, 2), (0, 2, 3)]))
+        _, (wall,) = found(house(), signs=[sign])
+        run = 2 * walls.TUCK * off
+        self.assertAlmostEqual(wall.shape.area, WIDE * HIGH - (80 - run) * (40 - run), delta=1)
+
+    @needs_llvm
     def test_held_triangles_stay(self):
         scene = house()
         held = np.zeros(len(scene.v), bool)
@@ -284,6 +296,16 @@ class WallTests(unittest.TestCase):
         made = walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None)
         self.assertGreater(texel(made, 176, 200).min(), 0.5)
         self.assertGreater(texel(made, 320, 120).min(), 0.9)
+
+    @needs_llvm
+    def test_a_leaf_on_a_panel_set_back_in_the_wall_is_not_printed(self):
+        scene = grid(house(pane=None, steps=6), WINDOW, -0.6 * walls.FLAT * TEXEL, 1, 0)
+        scene.texture = picture_texture(alpha=0.0)
+        grid(scene, WINDOW, -0.3 * walls.FLAT * TEXEL, 1, 1, 1)
+        src, (wall,) = found(scene)
+        made = walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None)
+        for x, y in itertools.product(range(164, 240, 8), range(124, 220, 8)):
+            self.assertGreater(texel(made, x, y).min(), 0.9)
 
 
 if __name__ == "__main__":

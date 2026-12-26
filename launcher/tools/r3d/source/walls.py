@@ -198,7 +198,7 @@ def _tucked(back, walls, texel):
 
 def _finished(wall, walls, nearest, focal, texel, signs):
     """`wall` with its final outline: run on behind the `walls` in front of it, a drawn pixel off at most where a view
-    is nearest, and without the `signs` that lie in it."""
+    is nearest, and without the `signs` that lie in it. It runs on behind one that stands off it."""
     import shapely
 
     shape = _tucked(wall, walls, texel)
@@ -208,7 +208,9 @@ def _finished(wall, walls, nearest, focal, texel, signs):
     for sign in signs:
         at = sign.points @ wall.axes.T
         if (np.abs(at[:, 2] - wall.plane) < BEHIND * texel).all() and at[:, 2].min() < wall.plane + texel:
-            shape = shape.difference(shapely.union_all(shapely.polygons(at[sign.faces][..., :2])))
+            step = max(np.median(at[:, 2]) - wall.plane, 0.0)
+            hole = shapely.union_all(shapely.polygons(at[sign.faces][..., :2]))
+            shape = shape.difference(hole.buffer(-TUCK * step, join_style="mitre"))
     return wall._replace(shape=shape)
 
 
@@ -412,7 +414,7 @@ def _tiles(wall, texel):
 def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
     """The wall's lit Pictures. Rays go in along its normal from REACH in front, past what sticks out of it and past the
     triangles in the mask `hidden`, which stay geometry. A cut-out behind the wall shows where its texture is solid, a
-    curtain behind clear glass; one in front is ivy, geometry too."""
+    curtain behind clear glass; one in front of its surface or on it is ivy, geometry too."""
     from scipy import ndimage
 
     axes, front = wall.axes, wall.plane + REACH * texel
@@ -420,7 +422,7 @@ def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
     low, high = np.reshape(wall.shape.bounds, (2, 2))
     shown = ((corners[..., 2] < front).all(axis=1) & (corners[..., 2].max(axis=1) > wall.plane - DEEP * texel)
              & (corners[..., :2].max(axis=1) > low).all(axis=1) & (corners[..., :2].min(axis=1) < high).all(axis=1)
-             & (~alpha_tested(src.textures)[src.tri_m] | (corners[..., 2] <= wall.plane).all(axis=1)))
+             & (~alpha_tested(src.textures)[src.tri_m] | (corners[..., 2] <= wall.plane - FLAT * texel).all(axis=1)))
     if hidden is not None:
         shown &= ~hidden
     shown[wall.stays] = False
