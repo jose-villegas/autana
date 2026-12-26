@@ -15,11 +15,11 @@ from r3d.obj import alpha_tested
 from r3d.objects.instances import match_instances, source_objects
 from r3d.thin import AGGREGATE_PIECES_MIN, pieces
 
-# A small piece's diagonal over its object's, and the least share of the object's area in small pieces: the Bistro's
+# A small piece's diagonal over its object's, and the least share of the object's area in small pieces: a measured street's
 # plants hold 0.89 or more, its tree trunks, which also turn every way, 0.38 at most.
 PIECE_SIZE_MAX = 0.2
 SMALL_AREA_MIN = 0.75
-# Built parts face a few ways and leaves every way. Over the Bistro street's groups of small pieces, the three main
+# Built parts face a few ways and leaves every way. Over that street's groups of small pieces, the three main
 # directions hold 0.21 to 0.31 of a plant's area and 0.46 or more of any other's.
 DIRECTIONS = 3
 DIRECTION_COS = 0.94
