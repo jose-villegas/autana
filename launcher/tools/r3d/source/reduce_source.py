@@ -211,11 +211,14 @@ def reduce(exported, name, out, error, error_for=(), share=THICKNESS_SHARE, fail
     # Whole objects are matched first: a part with symmetries fits another turned any of several ways, so copies
     # placed part by part need not stay copies of each other.
     objects, object_index = grouped_indices(tri_o), {name: i for i, name in enumerate(object_names)}
-    wholes = match_instances(source_objects(p, tri_v, tri_m, tri_o, object_names))
+    # Match the split vertices in both passes. Copies may use different UVs, but where one has a seam the
+    # other must too: a single simplified vertex can carry only one of the copy's UVs.
+    wholes = match_instances(source_objects(source_positions, triangles, tri_m, tri_o, object_names))
     counterpart = first_parts(wholes, object_index, objects, tri_p)
     alone = counterpart[tri_p] == tri_p
     faces, index = grouped_indices(tri_p), {name: i for i, name in enumerate(names_of_parts)}
-    shapes = match_instances(source_objects(p, tri_v[alone], tri_m[alone], tri_p[alone], names_of_parts))
+    shapes = match_instances(source_objects(source_positions, triangles[alone], tri_m[alone], tri_p[alone],
+                                            names_of_parts))
     first = counterpart.copy()
     for shape in shapes:
         first[[index[copy.object_name] for copy in shape.instances]] = index[shape.instances[0].object_name]

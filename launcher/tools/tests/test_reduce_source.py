@@ -72,6 +72,24 @@ class OpenEdgeTests(unittest.TestCase):
 
 
 class ReduceCopiesTests(unittest.TestCase):
+    def test_only_the_copy_has_a_texture_seam(self):
+        def textured_faces(path):
+            p, uv, tri_v, tri_t, *_ = load_obj(str(path))
+            return sorted(sorted((tuple(p[v]), tuple(uv[t])) for v, t in zip(face, coords))
+                          for face, coords in zip(tri_v, tri_t))
+
+        lines = ["mtllib m.mtl", "vt 0 0", "vt 1 0", "vt 1 1", "vt 0 1", "vt 0.5 0", "vt 0.5 1",
+                 "v 0 0 0", "v 4 0 0", "v 4 2 0", "v 0 2 0", "v 8 0 0", "v 12 0 0", "v 12 2 0", "v 8 2 0",
+                 "o first", "usemtl stone", "f 1/1 2/2 3/3", "f 1/1 3/3 4/4"]
+        for whole in (True, False):
+            with self.subTest(whole=whole), tempfile.TemporaryDirectory() as directory:
+                source = pathlib.Path(directory)
+                second = (["o second", "usemtl stone"] if whole else []) + ["f 5/1 6/2 7/3", "f 5/5 7/6 8/4"]
+                (source / "m.obj").write_text("\n".join(lines + second) + "\n")
+                (source / "m.mtl").write_text("newmtl stone\nKd 0.5 0.5 0.5\n")
+                reduce(source, "m", source / "out", 0.1)
+                self.assertEqual(textured_faces(source / "out/m.obj"), textured_faces(source / "m.obj"))
+
     def test_copies_are_reduced_once_and_placed_exactly(self):
         points, faces = ball()
         lump = points * [3.0, 2.0, 1.0]

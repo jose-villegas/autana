@@ -65,6 +65,13 @@ class GateTests(unittest.TestCase):
         seen, lost = self.counts(scene(quad(HALF, -NEAR)))
         self.assertEqual(lost.tolist(), [0, seen[WALL]])
 
+    def test_a_back_face_does_not_hide_a_nearby_front_face(self):
+        gap = 0.01
+        sheets = scene(quad(HALF, -NEAR), quad(HALF, -NEAR - gap), reverse=(DOOR,))
+        distance, face = Surface(sheets, (), {}).first(np.zeros((1, 3)), np.array([[0., 0., -1.]]))
+        self.assertAlmostEqual(distance[0], NEAR + gap, places=5)
+        self.assertEqual(sheets.tri_m[face[0]], WALL)
+
     def test_a_surface_turned_away_is_a_loss_unless_its_material_is_drawn_from_both_sides(self):
         turned = scene(quad(HALF, -NEAR), quad(40.0, -FAR), reverse=(DOOR,))
         seen, lost = self.counts(turned)
