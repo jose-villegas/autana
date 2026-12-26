@@ -98,18 +98,25 @@ typedef struct {
 #ifdef __cplusplus
 #define RENDER_SLOT(name) decltype(&::name) name;
 #else
-#define RENDER_SLOT(name) __typeof__(&name) name;
+#define RENDER_SLOT(name) __typeof__ (&(name))(name);
 #endif
     RENDER_EXPORTS(RENDER_SLOT)
 #undef RENDER_SLOT
 } render_library_t;
 
+#if defined(autana_render_EXPORTS)
+#if defined(_WIN32)
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+#endif
 const render_library_t* autana_render_library(void);
 
 /* Each side compiles this against its own headers. Include nested offsets
  * where a host reaches through an outer object, even for equal-size fields. */
 #define TYPE(t)     sizeof(t), __alignof__(t)
-#define FIELD(t, f) offsetof(t, f), sizeof(((t*)0)->f)
+#define FIELD(t, f) offsetof(t, f), sizeof(__typeof__(((t*)0)->f))
 static const size_t render_layout[] = {
     TYPE(render_library_t),
     FIELD(render_library_t, layout),
