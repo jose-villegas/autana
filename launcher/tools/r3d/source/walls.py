@@ -208,13 +208,14 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
             behind = np.bincount(part, (at[..., 2] < plane - layer).any(axis=1)) > 0
             behind &= np.bincount(part, shown[near]) == 0
             fits = ~(behind | (np.bincount(part, ~fits) > 0))[part]
-            # A pane can span an opening at the outline's edge with its corners on it: the outline grows over it.
+            # The outline grows over what it takes: a ledge at its edge, a pane that spans an opening there.
             flat = shapely.polygons(at[fits & ~used[near]][..., :2])
-            over = flat[(shapely.area(flat) > 0) & ~shapely.covers(shape.buffer(layer), flat)]
+            over = flat[(shapely.area(flat) > 0) & ~shapely.covers(shape, flat)]
             if len(over):
                 grown = shapely.union_all([shape, *over]).buffer(texel, join_style="mitre")
                 grown = grown.buffer(-texel, join_style="mitre").simplify(texel / PLAIN)
-                wall.gaps.extend(part for part in polygons(grown.difference(shape)) if part.area > SEED_AREA * texel ** 2)
+                wall.gaps.extend(part for part in polygons(grown.difference(shape))
+                                 if part.area > SEED_AREA * texel ** 2 and not shape.buffer(layer).covers(part))
                 shape = grown
             near = near[fits]
         for sign in signs:

@@ -95,6 +95,16 @@ class WallTests(unittest.TestCase):
         self.assertEqual(len(wall.rows), len(src.tri_v))
 
     @needs_llvm
+    def test_the_outline_covers_a_ledge_taken_from_its_edge(self):
+        """A sill between two walls goes with one of them: its strip would be open."""
+        edge = HIGH + LAYER - 1.0
+        scene = house().fan([(0, HIGH, 0), (WIDE, HIGH, 0), (WIDE, edge, -4), (0, edge, -4)], ((0, 0),) * 4, 2, 0)
+        src, (wall,) = found(scene)
+        self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).all())
+        self.assertAlmostEqual(wall.shape.bounds[3], edge, delta=TEXEL / walls.PLAIN)
+        self.assertEqual(len(wall.gaps), 1)
+
+    @needs_llvm
     def test_what_sticks_out_stays_whole(self):
         src, (wall,) = found(house().sign(at=(300.0, 100.0, 40.0), depth=44.0, owner=2))
         self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())
