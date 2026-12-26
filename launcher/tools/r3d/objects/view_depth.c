@@ -75,12 +75,17 @@ draw_triangle(const double* corners, const double* depths, int side, bool conser
         for (int x = (int)low[0]; x <= (int)high[0]; x++) {
             const double sample[AXES] = {x + PIXEL_HALF, y + PIXEL_HALF};
             const double dx = sample[0] - a[0], dy = sample[1] - a[1];
-            const double u = (dx * acy - dy * acx) / area, v = (abx * dy - aby * dx) / area, w = 1 - u - v;
             const size_t pixel = (size_t)y * (size_t)side + (size_t)x;
             range_t range = {front[pixel], back[pixel]};
-            if (area != 0 && u >= -EDGE_TOLERANCE && v >= -EDGE_TOLERANCE && w >= -EDGE_TOLERANCE) {
-                include(&range, (w * depths[0] + u * depths[1]) + v * depths[2]);
-            } else if (conservative) {
+            bool inside = false;
+            if (area != 0) {
+                const double u = (dx * acy - dy * acx) / area, v = (abx * dy - aby * dx) / area, w = 1 - u - v;
+                inside = u >= -EDGE_TOLERANCE && v >= -EDGE_TOLERANCE && w >= -EDGE_TOLERANCE;
+                if (inside) {
+                    include(&range, (w * depths[0] + u * depths[1]) + v * depths[2]);
+                }
+            }
+            if (!inside && conservative) {
                 for (int i = 0; i < CORNERS; i++) {
                     const int next = (i + 1) % CORNERS;
                     cover_edge(sample, corners + i * AXES, corners + next * AXES, depths[i], depths[next], &range);

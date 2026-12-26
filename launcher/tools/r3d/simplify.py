@@ -311,15 +311,14 @@ def _mesh_passes(tri_o, selected, edges):
 
     rest = ~np.isin(tri_o, list(selected))
     parts = [rest] if np.any(rest) else []
+    pass_ids = {obj: i for i, obj in enumerate(selected, len(parts))}
     parts.extend(tri_o == obj for obj in selected)
-    pass_ids = {obj: [i for i, sel in enumerate(parts) if np.any(sel & (tri_o == obj))]
-                for obj in np.unique(tri_o)}
     links = []
     touching = {obj for edge in edges for obj in (edge.a, edge.b)}
     policies = {obj: rule.get('seam', 'lock' if obj in touching else 'free') for obj, rule in selected.items()}
     for edge in edges:
         if any(policies.get(obj) == 'weld' for obj in (edge.a, edge.b)):
-            links.extend((a, b) for a in pass_ids[edge.a] for b in pass_ids[edge.b])
+            links.append((pass_ids.get(edge.a, 0), pass_ids.get(edge.b, 0)))
     a, b = np.array(links, dtype=int).reshape(-1, 2).T
     graph = coo_matrix((np.ones(len(a)), (a, b)), shape=(len(parts), len(parts)))
     _, groups = connected_components(graph, directed=False)
