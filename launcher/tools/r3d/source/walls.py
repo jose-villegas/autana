@@ -18,8 +18,10 @@ from r3d.texture.picture_pages import PAGE_SIDE, tile_sides
 from r3d.texture.texture_asset import BYTE_MAX
 
 PLAIN = 4
-# Off its plane a wall's own triangles lie at most this far, and a part it takes no farther in front.
+# Off its plane a wall's own triangles lie at most this far.
 LAYER = 2.0
+# The rays of its picture start this far in front, and a part it takes lies behind that: what it prints, it takes.
+REACH = LAYER + 1.0
 # The deepest a part it takes lies behind it, a blind or a pane in its reveal.
 BEHIND = 12.0
 # A gap whose sight line runs farther than this is a passage and stays open.
@@ -167,7 +169,7 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
         if shape.area < LEAST_AREA * texel ** 2 or sum(part.area for part in whole) < SOLID * shape.area:
             continue
         wall = Wall(rows, axes, plane, shape, [])
-        points, off = _inside(shape, PROBES, rng), layer + texel
+        points, off = _inside(shape, PROBES, rng), REACH * texel
         front, back = seen(wall.placed(points, off), axes[2]), seen(wall.placed(points, -off), -axes[2])
         if front < FRONT or back > BACK:
             log(f"wall kept as mesh: {shape.area / texel ** 2:.0f} texels, seen front {front:.2f} back {back:.2f}")
@@ -179,7 +181,7 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
                 wall.gaps.append(gap)
             else:
                 shape = shape.difference(gap)
-        # Every corner of a part it takes is inside the outline, and none is past LAYER or BEHIND. One behind it
+        # Every corner of a part it takes is inside the outline, and none is past REACH or BEHIND. One behind it
         # goes when a ray of the picture meets it: another may hang on the other side of a thin wall.
         low, high = np.reshape(shape.bounds, (2, 2))
         spots = np.stack(np.meshgrid(*(np.arange(a, b, texel) for a, b in zip(low, high))), axis=-1)
@@ -195,7 +197,7 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
             near = np.setdiff1d(near, rows)
             at = corners[near] @ axes.T
             fits = shapely.contains_xy(shape.buffer(layer), at[..., 0], at[..., 1]).all(axis=1)
-            fits &= (at[..., 2] <= plane + layer).all(axis=1) & (at[..., 2] >= plane - BEHIND * texel).all(axis=1)
+            fits &= (at[..., 2] < plane + REACH * texel).all(axis=1) & (at[..., 2] >= plane - BEHIND * texel).all(axis=1)
             part = _edge_parts(corners[near])
             part = np.unique(np.column_stack([src.tri_o[near], part]), axis=0, return_inverse=True)[1].ravel()
             behind = np.bincount(part, (at[..., 2] < plane - layer).any(axis=1)) > 0
@@ -259,15 +261,15 @@ def _tiles(wall, texel):
 
 
 def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
-    """The wall's lit Pictures. Rays go in along its normal from LAYER in front, past what sticks out of it and past the
+    """The wall's lit Pictures. Rays go in along its normal from REACH in front, past what sticks out of it and past the
     triangles in the mask `hidden`, which stay geometry. A cut-out behind the wall shows where its texture is solid, a
     curtain behind clear glass; one in front is ivy, geometry too."""
     from scipy import ndimage
 
-    axes, front = wall.axes, wall.plane + LAYER * texel
+    axes, front = wall.axes, wall.plane + REACH * texel
     corners = src.p[src.tri_v] @ axes.T
     low, high = np.reshape(wall.shape.bounds, (2, 2))
-    shown = ((corners[..., 2] <= front + texel).all(axis=1) & (corners[..., 2].max(axis=1) > wall.plane - DEEP * texel)
+    shown = ((corners[..., 2] < front).all(axis=1) & (corners[..., 2].max(axis=1) > wall.plane - DEEP * texel)
              & (corners[..., :2].max(axis=1) > low).all(axis=1) & (corners[..., :2].min(axis=1) < high).all(axis=1)
              & (~alpha_tested(src.textures)[src.tri_m] | (corners[..., 2] <= wall.plane).all(axis=1)))
     if hidden is not None:
@@ -287,7 +289,7 @@ def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
         across, down = np.meshgrid((np.arange(width * SAMPLES) + 0.5) / (width * SAMPLES),
                                    (np.arange(height * SAMPLES) + 0.5) / (height * SAMPLES))
         flat = np.column_stack([low[0] + across.ravel() * size[0], high[1] - down.ravel() * size[1]])
-        start = np.column_stack([flat, np.full(len(flat), front + texel)]) @ axes
+        start = np.column_stack([flat, np.full(len(flat), front)]) @ axes
         hit, far, face = query.first_hits(start, np.broadcast_to(-axes[2], start.shape))
         points = start[hit] - far[hit, None] * axes[2]
         at = src.p[src.tri_v[rows[face[hit]]]]

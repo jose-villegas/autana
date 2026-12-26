@@ -14,6 +14,7 @@ from tests.test_pictures import Scene, picture_texture  # noqa: E402
 
 TEXEL = 4.0
 JOB = SimpleNamespace(bake=None, settings=SimpleNamespace(alpha_keep=0.5))
+LAYER = walls.LAYER * TEXEL
 WIDE, HIGH = 480.0, 320.0
 WINDOW = (160.0, 120.0, 240.0, 220.0)  # left, bottom, right, top
 
@@ -69,6 +70,15 @@ class WallTests(unittest.TestCase):
         """Frames set back within the wall's layer do not pull it back: its edge would leave its neighbour's."""
         _, (wall,) = found(house(pane=-0.8 * walls.LAYER * TEXEL))
         self.assertAlmostEqual(wall.plane, 0.0, places=6)
+
+    @needs_llvm
+    def test_a_wall_takes_what_its_picture_prints(self):
+        """A shutter's slats, some past LAYER, all in front of where the rays start or none."""
+        for height, goes in ((LAYER + 0.5 * TEXEL, True), (LAYER + 1.5 * TEXEL, False)):
+            scene = grid(house(), (300, 100, 340, 140), LAYER - 1.0, 2, 2)
+            src, (wall,) = found(grid(scene, (300, 150, 340, 190), height, 2, 2))
+            own = src.p[src.tri_v[:, 0], 2] == height
+            self.assertEqual(np.isin(np.flatnonzero(own), wall.rows).tolist(), [goes] * own.sum())
 
     @needs_llvm
     def test_what_sticks_out_stays_whole(self):
