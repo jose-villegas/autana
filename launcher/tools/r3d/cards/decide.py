@@ -12,6 +12,7 @@ from r3d.import_settings import SettingsError, seal_camera
 from r3d.cards.bake import QUAD_TRIANGLES
 from r3d.cards.choose import material_samples, side_splits
 from r3d.cards.floor_saving import group_savings
+from r3d.cards.pages import PAGE_MASK_SIDE
 from r3d.cards.units import ThinUnit, find_units
 from r3d.geometry import grouped_indices
 from r3d.light import alpha_visible_materials, triangle_mask
@@ -151,15 +152,23 @@ def check_masked_parts(src, settings, scene, units, masked_objects, claimed, *, 
         return np.concatenate(missing)
 
 
+def card_instances(src, rows, owners, names):
+    """Rigid copies that can share one card: an alpha-tested texture must lie the same way, to a mask texel."""
+    objects = source_objects(src.p, src.tri_v[rows], src.tri_m[rows], owners, names)
+    tested = alpha_tested(src.textures)
+    objects = [replace(obj, corner_uvs=src.uv[src.tri_t[rows[mine]]]) if tested[obj.materials].any() else obj
+               for obj, mine in zip(objects, grouped_indices(owners).values(), strict=True)]
+    return match_instances(objects, texture_tolerance=1 / PAGE_MASK_SIDE)
+
+
 def unit_candidates(src, indexed) -> list[CardGroup]:
     """Match only the eligible units, keeping their full-source indices and object ordinals."""
     if not indexed:
         return []
     rows = np.concatenate([copy.unit.triangles for copy in indexed.values()])
     owners = np.repeat(np.arange(len(indexed)), [len(copy.unit.triangles) for copy in indexed.values()])
-    objects = source_objects(src.p, src.tri_v[rows], src.tri_m[rows], owners, list(map(str, indexed)))
     groups = []
-    for shape in match_instances(objects):
+    for shape in card_instances(src, rows, owners, list(map(str, indexed))):
         copies = {int(copy.object_name): indexed[int(copy.object_name)] for copy in shape.instances}
         unit = next(iter(copies.values())).unit
         material = int(src.tri_m[unit.triangles[0]])
@@ -232,8 +241,7 @@ def candidates(src, settings, rules, *, reserved=(), position_scale=None) -> lis
             for partition in (ids[carved], ids[~carved]):
                 partition_owners = src.tri_o[partition]
                 by_object = grouped_indices(partition_owners)
-                objects = source_objects(src.p, src.tri_v[partition], src.tri_m[partition], partition_owners, names)
-                for shape in match_instances(objects):
+                for shape in card_instances(src, partition, partition_owners, names):
                     first = int(shape.instances[0].object_name)
                     out.append(CardGroup(material, share, shape.instances, partition[by_object[first]], excluded=excluded))
         else:
@@ -325,15 +333,24 @@ def unit_triangle_cap(unit, budget, source_total):
     return max(len(QUAD_TRIANGLES) * side_splits(width) * side_splits(height), cap)
 
 
-def price_cards(src, accepted, units, returned, lost=None):
+def fills_openings(group, dropped):
+    """Whether geometry could only draw a masked unit solid: only a quad comes back with its own cutout."""
+    return (group.unit is not None and not group.unit.is_row and len(group.triangles) != len(QUAD_TRIANGLES)
+            and bool(dropped[group.triangles].any()))
+
+
+def price_cards(src, accepted, units, returned, lost=None, dropped=None):
     """Keep the groups whose cards draw fewer triangles than the geometry floor they free, in fit order. Geometry wins
-    ties. The list `lost` gets the (group, shape, report, rows) of each group that goes back."""
+    ties, but a masked unit that `fills_openings` over the alpha-cut rows `dropped` keeps its cards. The list `lost`
+    gets the (group, shape, report, rows) of each group that goes back."""
     if not accepted:
         return []
     matches = (report['match'] for _, _, report in accepted)
     rows = [np.flatnonzero(mask) for mask in matched_triangles(src, matches, units=units)]
     costs = [report['drawn'] for _, _, report in accepted]
     prices, keep = group_savings(src, rows, costs)
+    if dropped is not None:
+        keep = [kept or fills_openings(group, dropped) for kept, (group, _, _) in zip(keep, accepted, strict=True)]
     savings = prices[:, 0]
     for i in sorted(range(len(accepted)), key=lambda i: savings[i] - costs[i]):
         group, shape, report = accepted[i]
@@ -358,7 +375,8 @@ def price_cards(src, accepted, units, returned, lost=None):
 
 def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None, returned=None,
            lost=None, recorder=NULL_RECORDER, position_scale=None):
-    """Accepted rows and material reports. Mark floor rejections in the optional full-source mask `returned`."""
+    """Accepted rows and material reports. Mark floor rejections in the optional full-source mask `returned`. The list
+    `lost` gets what `price_cards` puts there and, with no shape, each flat unit whose card is refused."""
     accepted, by_material, pending = [], {}, []
     if budget is None:
         variants = getattr(settings, 'variants', ())
@@ -402,6 +420,8 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
         by_material.setdefault(src.names[group.material], []).append(report)
         if passed:
             accepted.append((group, shape, report))
+        elif lost is not None and group.unit is not None and not group.unit.is_row:
+            lost.append((group, None, report, np.concatenate([copy.unit.triangles for copy in group.units.values()])))
         return report
 
     fallback = {}
@@ -442,7 +462,7 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
                 else:
                     shape = None
                 ranked.append((group, record(group, shape, report)))
-        priced = price_cards(src, accepted, units, returned, lost)
+        priced = price_cards(src, accepted, units, returned, lost, alpha_dropped(src, settings.alpha_keep))
         if budget is not None:
             spent = sum(report['drawn'] for _, report in ranked)
             dropped = [group for group, report in ranked if not report['accepted']]

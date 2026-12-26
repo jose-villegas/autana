@@ -499,9 +499,17 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         src, settings, scene, selected, get_query=query, budget=job.renderer.variant.triangles, units=units,
         thinning=thinning if settings.simplify else None, returned=plan.returned, recorder=recorder,
         lost=lost, position_scale=scale)
-    # A masked quad goes back as its own two faces with their cutout. The rest keep a separately reduced floor.
+    # A masked quad goes back as its own two faces with their cutout. The rest keep a separately reduced floor, except
+    # a unit without a fitted card: an opaque one never left the geometry, and a masked one would come back solid.
+    held = False
     for group, shape, report, rows in lost or ():
-        masked = card_emit.masked_floor(src, group, shape['rule'], settings.alpha_keep)
+        if shape is None and not dropped[rows].any():
+            continue
+        rule = dict(match=card_emit.fit_match(src, group, list(group.units))[0]) if shape is None else shape['rule']
+        masked = card_emit.masked_floor(src, group, rule, settings.alpha_keep)
+        if masked is None and shape is None:
+            continue
+        held = True
         if masked is not None:
             plan.returned[rows] = False
             plan.accepted.append(masked)
@@ -510,7 +518,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             floor, owners = returned_floor(src, group, rows)
             plan.meshes.append((rows, floor, owners))
             report['held_triangles'] = len(floor.tris)
-    if plan.returned.any() or lost:
+    if plan.returned.any() or held:
         restore(plan)
         claimed = 0
     claim(plan, plan.accepted[claimed:])

@@ -49,6 +49,7 @@ the bars keeps continuous columns at the same coverage.
 The importer packs the masks into [MASK1 pages](../../assets/formats/LTEX.md)
 with [UV coordinates](../../assets/formats/LUVS.md). Rigid copies of the
 same handedness share the shape and pages, with separate baked lighting.
+Masked copies also need their texture the same way round.
 Cards use mask mips and keep the same triangles at every distance.
 
 ## Leaves at different depths
@@ -88,7 +89,9 @@ the scene's budget settles. Geometry wins ties, and gets that floor held out
 of the shared simplification. A curved railing splits until its panels stay
 within 2 px of the outline, or takes its closest split.
 
-A masked quad that wins as geometry keeps its original two triangles
-and gets a mask sampled at its source UVs. For unclaimed rows, the
-importer can reserve a two-sided rectangle per visible bar so the
-shared simplification budget cannot erase the whole row.
+A masked quad that wins as geometry, or whose card fails the checks,
+keeps its original two triangles and gets a mask sampled at its source UVs.
+Any other flat masked unit keeps its card, since geometry would fill its
+openings. For unclaimed rows, the importer can reserve a two-sided
+rectangle per visible bar so the shared simplification budget cannot
+erase the whole row.

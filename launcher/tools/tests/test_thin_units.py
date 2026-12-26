@@ -881,6 +881,8 @@ class ThinUnitTests(unittest.TestCase):
                 source.p[vertices[-1], 0] -= BAR_PITCH
                 source.p[vertices, 1] *= index + 1
             back[:] = back[:, ::-1]
+            mirrored = slice(4 * index + 2, 4 * index + 4)
+            source.tri_t[mirrored] = source.tri_t[mirrored, ::-1]
 
         def fit(src, group, *_args, **_kwargs):
             shape, report = self.quad_fit(src, settings, group)
@@ -1109,6 +1111,56 @@ class ThinUnitTests(unittest.TestCase):
                     np.testing.assert_allclose(corners(rest.points, drawn), corners(source.p, source.tri_v))
                 if masked:
                     self.assertIn(f'fallback share={count} spent=0 accepted=0', capture.getvalue())
+
+    @needs_llvm
+    def test_a_masked_quad_whose_card_fails_returns_as_its_own_quad(self):
+        for seen in (True, False):
+            settings, count = self.source_fixture(masked=True, offsets=(0., 2 * BAR_COUNT * BAR_PITCH))
+            settings.cards.never = ['leaf']
+            settings.simplify = SimpleNamespace(dense_edge=BAR_HEIGHT, colour_deviation=1., seal_seams=False)
+            source = load_source(settings)
+            job, = albedo_jobs(settings)
+            job.renderer.variant.triangles = round(count / CARD_FALLBACK_SHARE)
+
+            def fit(src, group, *_args, **_kwargs):
+                shape, report = self.quad_fit(src, settings, group)
+                report['spill'] = 1.
+                return shape if seen else None, report
+
+            with self.subTest(seen=seen), contextlib.redirect_stderr(io.StringIO()), \
+                    patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
+                    patch.object(emit, 'make_shape', side_effect=fit), patch('r3d.source.selection.probe_views'):
+                plan = mesh_import.selection.select_source(job, None, source, alpha_tested(source.textures), carve=False)
+            (group, _, report), = plan.accepted
+            self.assertEqual((len(group.copies), report['drawn']), (2, count))
+            np.testing.assert_array_equal(plan.ownership.claimed, source.tri_m == source.names.index('leaf'))
+            self.assertFalse(plan.reports['leaf']['accepted'])
+
+    @needs_llvm
+    def test_a_masked_unit_keeps_its_card_when_geometry_would_fill_its_openings(self):
+        settings, count = self.source_fixture(masked=True, offsets=(0., 2 * BAR_COUNT * BAR_PITCH))
+        source = load_source(settings)
+        units = decide.source_units(source, settings.alpha_keep)
+        quads, = decide.unit_candidates(source, dict(enumerate(decide.unit_copies(source, units))))
+        panel = SimpleNamespace(unit=quads.unit, units=quads.units, material=quads.material, triangles=np.arange(count))
+        cut = decide.alpha_dropped(source, settings.alpha_keep)
+        for group, dropped, kept in ((panel, cut, True), (panel, np.zeros_like(cut), False), (quads, cut, False)):
+            shape, report = self.quad_fit(source, settings, group)
+            report.update(match=shape['rule']['match'], drawn=count, accepted=True)
+            returned = np.zeros(len(cut), bool)
+            with self.subTest(kept=kept, triangles=len(group.triangles)), \
+                    patch.object(decide, 'group_savings', return_value=(np.zeros((1, 2), int), np.array([False]))):
+                priced = decide.price_cards(source, [(group, shape, report)], units, returned, [], dropped)
+                self.assertEqual((len(priced), report['accepted'], returned.any()), (int(kept), kept, not kept))
+
+    @needs_llvm
+    def test_masked_copies_share_a_card_only_with_their_texture_the_same_way(self):
+        settings, count = self.source_fixture(masked=True, offsets=(0., 2 * BAR_COUNT * BAR_PITCH))
+        source = load_source(settings)
+        turned = np.unique(source.tri_t[count // 2:count])
+        source.uv[turned, 0] = source.uv[turned, 0].min() + source.uv[turned, 0].max() - source.uv[turned, 0]
+        units = dict(enumerate(decide.unit_copies(source, decide.source_units(source, settings.alpha_keep))))
+        self.assertEqual([len(group.copies) for group in decide.unit_candidates(source, units)], [1, 1])
 
     @needs_llvm
     def test_masked_geometry_draws_bars_and_leaves_openings_at_probe_distance(self):

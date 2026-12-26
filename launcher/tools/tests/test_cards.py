@@ -26,7 +26,7 @@ from tests import soup
 from tests.r3d_env import needs_llvm  # noqa: E402
 
 # Fit, placement and reporting fixtures can require a card even when their source is a single quad.
-profitable_cards = patch('r3d.cards.decide.price_cards', new=lambda src, accepted, units, returned, lost: accepted)
+profitable_cards = patch('r3d.cards.decide.price_cards', new=lambda src, accepted, *_: accepted)
 
 SIDE = CARD_EPSILON * 12
 SEEDS = range(3)
