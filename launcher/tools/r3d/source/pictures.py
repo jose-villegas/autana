@@ -7,8 +7,8 @@ what it shows (texture/picture_pages.py). An object no deeper than a drawn pixel
 of that size is reported with what kept it out.
 
 A picture takes its whole board with it: the part the face is on, those that close around it and those within their
-outline go onto one plane, sides and body too. A part that stands off that outline, a bracket, stays geometry; its end
-on the board is carried to the plane and held there (End)."""
+outline go onto one plane, sides and body too. Several faces on one side of a board are one picture. A part that
+stands off that outline, a bracket, stays geometry; its end on the board is carried to the plane and held there (End)."""
 from typing import NamedTuple
 
 import numpy as np
@@ -514,27 +514,53 @@ def _flattened(src, whole, sides, normals, nearest, focal, held):
     return list(zip(out, (record for _, _, _, record in shown)))
 
 
+def _boards(src, whole, sides):
+    """[(sides, rows)] of one object: its `sides`, by number, whose boards share a triangle, and those boards."""
+    if len(sides) == 1:
+        return [([0], np.zeros(0, dtype=int))]
+    boards = []
+    for i, (picture, _, _) in enumerate(sides):
+        own, rows = [i], _board(src, whole, [picture.rows], upright_axes(picture.axes[2]))[0]
+        for board in [board for board in boards if np.isin(board[1], rows).any()]:
+            boards.remove(board)
+            own, rows = board[0] + own, np.union1d(board[1], rows)
+        boards.append((sorted(own), rows))
+    return sorted(boards, key=lambda board: board[0])
+
+
 def _flat_boards(src, whole, sides, normals, nearest, focal, held):
-    """The (Picture, record) of each of one object's `sides`, its boards flat, then of the backs they show."""
-    done, out, backs = set(), {}, []
-    for i, (picture, _, record) in enumerate(sides):
-        if i in done:
-            continue
-        back = next((k for k in range(i + 1, len(sides)) if k not in done
-                     and sides[k][0].axes[2] @ picture.axes[2] <= -FLAT_COS), None)
-        pair = [i] if back is None else [i, back]
-        done.update(pair)
-        flat = [(sides[k][0], sides[k][2]) for k in pair]
-        if len(picture.rows) == len(whole):
+    """The (Picture, record) of each of one object's `sides`, its boards flat, then of the backs they show. Sides
+    that look the same way from one board leave as one picture, the first's, and the others' is None."""
+    out, backs = {}, []
+    boards = _boards(src, whole, sides)
+    taken = np.zeros(0, dtype=int)
+    for k, (board, _) in enumerate(boards):
+        way = np.array([sides[i][0].axes[2] @ sides[board[0]][0].axes[2] for i in board])
+        looks = [[i for i, on in zip(board, mask) if on] for mask in (way >= FLAT_COS, way <= -FLAT_COS) if mask.any()]
+        flat = [(sides[i][0], sides[i][2]) for i in board]
+        if len(sides[board[0]][0].rows) == len(whole):
+            picture, _, record = sides[board[0]]
             record["thickness"] = round(float(np.ptp(src.p[src.tri_v[whole]] @ picture.axes[2])), 1)
         else:
             try:
-                flat = _flattened(src, whole, [sides[k] for k in pair], normals, nearest, focal, held)
+                if sum(map(len, looks)) < len(board):
+                    raise _Rejected("faces apart")
+                merged = [(sides[look[0]][0]._replace(rows=np.concatenate([sides[i][0].rows for i in look])),
+                           *sides[look[0]][1:]) for look in looks]
+                shown = _flattened(src, whole, merged, normals, nearest, focal, held)
+                rows = np.concatenate([picture.rows for picture, _ in shown])
+                if np.isin(rows, np.concatenate([taken, *(other for _, other in boards[:k] + boards[k + 1:])])).any():
+                    raise _Rejected("another board's")
+                flat = {i: (None, dict(sides[i][2], triangles=0, outline=0, reason="on another's board")) for i in board}
+                flat.update((look[0], drawn) for look, drawn in zip(looks, shown))
+                flat = [flat[i] for i in board]
+                backs += shown[len(looks):]
+                taken = np.union1d(taken, rows)
             except _Rejected as why:
-                record["reason"] = f"no flat board: {why}"
-        out.update(zip(pair, flat))
-        backs += flat[len(pair):]
-    return [out[k] for k in sorted(out)] + backs
+                for i in board:
+                    sides[i][2]["reason"] = f"no flat board: {why}"
+        out.update(zip(board, flat))
+    return [out[i] for i in sorted(out)] + backs
 
 
 def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None, texel=None):
@@ -678,5 +704,5 @@ def find_pictures(src, nearest, focal, held=None):
         for (_, _, record), (_, new) in zip(sides, flat):
             record.update(new)
         report += [record for _, record in flat[len(sides):]]
-        pictures += [picture for picture, _ in flat]
+        pictures += [picture for picture, _ in flat if picture is not None]
     return _shared_tiles(pictures), report

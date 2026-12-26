@@ -37,8 +37,8 @@ triangles = {budget}
 
 
 class PictureImportTests(unittest.TestCase):
-    def job(self, *, on=True, budget=400, arm=()):
-        """A sign before a bumpy wall that the budget makes the simplifier thin."""
+    def job(self, *, on=True, budget=400, arm=(), wall=15):
+        """A sign before a bumpy wall, `wall` quads a side, that the budget makes the simplifier thin."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = pathlib.Path(folder.name)
@@ -48,8 +48,8 @@ class PictureImportTests(unittest.TestCase):
         rng = np.random.default_rng(2)
         grid = np.stack(np.meshgrid(np.linspace(-60, 120, 16), np.linspace(-60, 120, 16)), axis=-1)
         bumps = np.dstack([grid, -20 + rng.uniform(-0.3, 0.3, grid.shape[:2])])
-        for y in range(15):
-            for x in range(15):
+        for y in range(wall):
+            for x in range(wall):
                 scene.fan([bumps[y, x], bumps[y, x + 1], bumps[y + 1, x + 1], bumps[y + 1, x]], ((0, 0),) * 4, 1, 0)
         shown = 255 * picture_texture().levels[0][..., :3] ** (1 / 2.2)
         Image.fromarray(np.rint(shown).astype(np.uint8)).save(root / "print.png")
@@ -88,6 +88,23 @@ class PictureImportTests(unittest.TestCase):
         self.assertEqual(int(front.all(axis=1).sum()), 2, "the source face itself is gone")
         pages = held_pages.read(mesh_bundle.decode(data)[0])
         self.assertEqual((len(pages.pages), len(pages.rows)), (1, 2))
+
+    @needs_llvm
+    def test_a_mesh_of_pictures_alone_keeps_them(self):
+        job = self.job(wall=0)
+        geometry, data = self.baked(job)
+        self.assertEqual((len(geometry.tris), geometry.fixed_count, geometry.mesh_report["scene_total"]), (2, 2, 2))
+        self.assertEqual(geometry.mesh_report["object_triangles"], [dict(name="object_0", triangles=2)])
+        np.testing.assert_array_equal(geometry.positions[geometry.tris][:, :, 2], 0)
+        pages = held_pages.read(mesh_bundle.decode(data)[0])
+        self.assertEqual((len(pages.pages), len(pages.rows)), (1, 2))
+        bundle = levels(data, job.asset_name, True, job.settings.meshlet_triangles)
+        self.assertTrue(texture_stage.texture(bundle, job, SimpleNamespace(materials=[], size=64)))
+
+    @needs_llvm
+    def test_pictures_alone_stay_inside_the_budget(self):
+        with self.assertRaisesRegex(SettingsError, "budget 1"):
+            self.baked(self.job(wall=0, budget=1))
 
     @needs_llvm
     def test_an_arm_reaches_the_flat_board_whole(self):

@@ -344,8 +344,12 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
     # Cards are paid first: each copy draws its card and each prototype stores it.
     card_triangles = (sum(report['drawn'] for _, _, report in accepted_cards),
                       sum(report['triangles'] for _, _, report in accepted_cards))
-    held = pages = None
+    fixed_count = bar_count + picture_count
+    held = pages = locked = None
+    output_owners = owners
     deferred_skirts: skirts.SkirtEdges | None = None
+    track = getattr(renderer, "fit", None) is not None
+    split_rate = allocate.SPLIT_RATE if track else 0.0
     with recorder.step("simplify", len(tris)) as step:
         if len(required_owners) or required_parts:
             steps = settings.simplify
@@ -353,72 +357,72 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                 tri_o=owners, object_names=src.object_names, material_names=src.names, selection=selected,
                 double_sided=double_sided,
                 ceiling=ceiling, fixed=card_triangles,
-                split_rate=allocate.SPLIT_RATE if getattr(renderer, "fit", None) is not None else 0.0,
+                split_rate=split_rate,
                 shade=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m, occluder, bounce, **kw))
                       if job.bake else None,
                 shade_shared=(lambda p, c, t, m, **kw: shade_placed(src, job, scene, p, c, t, m, occluder, bounce,
                                                                    preserve_corners=True, **kw))
                              if job.bake and carve else None,
                 report=mesh_report, shapes=shapes, held=holds != FREE,
-                bar_count=bar_count + picture_count, stand_ins=stand_ins, defer_skirts=bool(getattr(renderer, "face_samples", None)),
+                bar_count=fixed_count, stand_ins=stand_ins, defer_skirts=bool(getattr(renderer, "face_samples", None)),
                 camera=seal_camera(scene) if steps.seal_seams else None)
-            track = getattr(renderer, "fit", None) is not None
             pinned = holds == PINNED
             if track and pinned.any():
                 locked = held_parts.records(positions, tris, owners, tri_mat, pinned,
                                             scale.get("position_scale", POSITION_SCALE))
-            else:
-                locked = None
             positions, rgb, tris, tri_mat = simplify(
                 positions, rgb.astype(np.float64), tris, tri_mat, renderer.variant.triangles,
                 allocation=allocation, colour_deviation=steps.colour_deviation, seal_seams=steps.seal_seams, **scale)
             deferred_skirts = allocation.skirts
             rgb = np.clip(np.round(rgb), 0, 255).astype(np.int64)
             tri_double = np.isin(tri_mat, double_sided).astype(np.int64)
-            fixed = [(outlines, picture_owners, False)] if picture_count else []
-            fixed += [(bars, bar_owners, True)] if bar_count else []
-            for (p, colours, t, m), fixed_owners, double in fixed:
-                width = max(rgb.shape[1], colours.shape[1])
-                positions, rgb, tris, tri_mat = join_passes([
-                    (positions, np.tile(rgb, width // rgb.shape[1]), tris, tri_mat),
-                    (p, np.tile(colours, width // colours.shape[1]), t, m)])
-                tri_double = np.r_[tri_double, np.full(len(t), int(double))]
-                allocation.output_owners = np.r_[allocation.output_owners, fixed_owners]
-                counts = mesh_report['object_triangles']
+            if allocation.output_owners is not None:
+                output_owners = allocation.output_owners
+        elif settings.simplify and fixed_count:
+            drawn, stored = (count + fixed_count for count in card_triangles)
+            reserve = allocate.split_reserve(fixed_count, split_rate)
+            allocate.check(drawn + reserve, stored + reserve, renderer.variant.triangles, ceiling)
+        # What is held is drawn whether or not anything was left to simplify.
+        fixed = [(outlines, picture_owners, False)] if picture_count else []
+        fixed += [(bars, bar_owners, True)] if bar_count else []
+        for (p, colours, t, m), fixed_owners, double in fixed:
+            width = max(rgb.shape[1], colours.shape[1])
+            positions, rgb, tris, tri_mat = join_passes([
+                (positions, np.tile(rgb, width // rgb.shape[1]), tris, tri_mat),
+                (p, np.tile(colours, width // colours.shape[1]), t, m)])
+            tri_double = np.r_[tri_double, np.full(len(t), int(double))]
+            output_owners = np.r_[output_owners, fixed_owners]
+            if settings.simplify:
+                counts = mesh_report.setdefault('object_triangles', {})
                 for obj, rows in grouped_indices(fixed_owners).items():
                     counts[obj] = counts.get(obj, 0) + len(rows)
-            if picture_count:
-                pages = held_pages.hold(outlines[0], outlines[2], texels, page, entries,
-                                        scale.get("position_scale", POSITION_SCALE))
-            fixed_count = bar_count + picture_count
-            if track and (locked is not None or missing or fixed_count):
-                held = np.zeros(len(tris), bool)
-                output = allocation.output_owners
-                if locked is not None:
-                    held = held_parts.match(positions, tris, scale.get("position_scale", POSITION_SCALE),
-                                            locked, output, tri_mat)
-                for key, rows in part_rows(output, tri_mat).items():
-                    if key in missing:
-                        held[rows] = True
-                if fixed_count:
-                    held[-fixed_count:] = True
-                held = held_parts.records(positions, tris, output, tri_mat, held,
-                                          scale.get("position_scale", POSITION_SCALE))
+        if picture_count:
+            pages = held_pages.hold(outlines[0], outlines[2], texels, page, entries,
+                                    scale.get("position_scale", POSITION_SCALE))
+        if track and (locked is not None or missing or fixed_count):
+            held = np.zeros(len(tris), bool)
+            if locked is not None:
+                held = held_parts.match(positions, tris, scale.get("position_scale", POSITION_SCALE),
+                                        locked, output_owners, tri_mat)
+            for key, rows in part_rows(output_owners, tri_mat).items():
+                if key in missing:
+                    held[rows] = True
+            if fixed_count:
+                held[-fixed_count:] = True
+            held = held_parts.records(positions, tris, output_owners, tri_mat, held,
+                                      scale.get("position_scale", POSITION_SCALE))
         step["triangles_out"] = len(tris)
     geometry = SimpleNamespace(src=src, intersector=occluder, positions=positions, rgb=rgb, tris=tris,
                                tri_double=tri_double, tri_mat=tri_mat, scale=scale, bounce=bounce,
                                mesh_report=mesh_report, curves=curves, held=held, skirts=deferred_skirts, pages=pages,
-                               fixed_count=bar_count + picture_count)
+                               fixed_count=fixed_count)
     if card_report is not None:
         mesh_report['cards'] = card_report
     if len(source_owners):
         counts = mesh_report.get('object_triangles', {})
         missing_output = [source.object_names[obj] for obj in required_owners if not counts.get(obj)]
         if len(required_owners) or required_parts:
-            output = allocation.output_owners
-            if output is None:
-                output = owners
-            drawn_parts = set(part_rows(output, tri_mat))
+            drawn_parts = set(part_rows(output_owners, tri_mat))
             for shape in shapes or ():
                 for instance, mesh in shape['copies']:
                     drawn_parts.update((int(instance.object_name), m) for m in np.unique(mesh[3]))

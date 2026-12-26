@@ -313,7 +313,8 @@ are all thin is refused: its curves need a mesh to belong to.
 `geometry.pictures` takes flat faces that are their object's picture out of
 the simplifier, and their whole board with them: the welded part the face is on,
 those that close around it and those within their outline go onto one plane. A
-board seen from both sides has a picture on each, half way through it. A part
+board seen from both sides has a picture on each, half way through it, and several
+prints on one side of it are one picture. A part
 that stands off, a bracket, stays a mesh; its end on the board is carried to that
 plane, and the triangles that reach it are held. Each picture is its own outline, single-sided and counted in the budget,
 over an upright tile on a shared INDEX4 page. A vertex holds the picture's mean colour under the scene's light;
@@ -340,6 +341,7 @@ limits and the mesh report lists every face with the first reason that kept it:
 | `small` | It is too small at the nearest view to hold a tile. |
 | `contrast` | Its luminance spreads less than `CONTRAST`; vertex colours show it. |
 | `in a unit` | A card or a bar already replaces its triangles. |
+| `faces apart`, `another board's` | It keeps its own shape: its board has faces that look more than two ways, or reaches into another. |
 
 An object no deeper than a drawn pixel goes onto its picture whole. The tile is
 sized by the nearest view. The pages travel in the mesh bundle and the texture

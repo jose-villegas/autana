@@ -314,6 +314,58 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(picture.rows.tolist(), [0, 1])
         np.testing.assert_allclose(picture.size, [60, 40])
 
+    def prints(self, width=60, gap=20, turn=0.0, back=False):
+        """A plain box 40 high and 2 deep with two prints `width` wide and `gap` apart off its front, the right one
+        leaning by `turn`, and one off its back when `back`."""
+        scene = Scene().sign(2.0 * width + gap, 40.0, depth=2.0, material=0)
+        for left, lean in ((0, 0.0), (width + gap, turn)):
+            right, off = left + width, 0.2 + width * np.sin(np.radians(lean))
+            scene.fan([(left, 0, 0.2), (right, 0, off), (right, 40, off), (left, 40, 0.2)], FULL, 0, 1)
+        if back:
+            scene.fan([(width, 0, -2.2), (0, 0, -2.2), (0, 40, -2.2), (width, 40, -2.2)], FULL, 0, 1)
+        return scene
+
+    def assert_owned_once(self, found, count):
+        rows = np.concatenate([picture.rows for picture in found])
+        self.assertEqual(sorted(rows.tolist()), list(range(count)))
+
+    def test_two_prints_on_one_board_are_one_picture(self):
+        scene = self.prints()
+        found, report = scene.found()
+        self.assert_owned_once(found, len(scene.v))
+        self.assertEqual(reasons(report), [("picture", "flat board"), ("picture", "on another's board")])
+        self.assertEqual(sum(row["triangles"] for row in report), len(scene.v))
+        (picture,) = found
+        np.testing.assert_allclose(picture.size, [140, 40])
+        height, width = picture.tile.shape[:2]
+        for left in (0, 80):  # each print's bright quarter, then its dark one
+            row, column = height // 4, int((left + 15) / 140 * width)
+            np.testing.assert_allclose(picture.tile[row, column], 0.8, atol=1e-6)
+            np.testing.assert_allclose(picture.tile[row, column + int(30 / 140 * width)], 0.05, atol=1e-6)
+
+    def test_two_prints_and_a_back_are_two_pictures(self):
+        scene = self.prints(back=True)
+        found, report = scene.found(behind=True)
+        self.assertEqual(len(found), 2)
+        self.assert_owned_once(found, len(scene.v))
+        self.assertEqual(sorted(row["reason"] for row in report), ["flat board"] * 2 + ["on another's board"])
+
+    def test_two_prints_that_face_apart_keep_their_faces(self):
+        scene = self.prints(width=40, gap=8, turn=11.0)
+        found, report = scene.found()
+        self.assertEqual(reasons(report), [("picture", "no flat board: faces apart")] * 2)
+        self.assertEqual(sorted(picture.rows.tolist() for picture in found), [[12, 13], [14, 15]])
+
+    def test_two_boards_of_one_object_each_keep_their_back(self):
+        scene = Scene()
+        for left in (0.0, 80.0):
+            scene.sign(at=(left, 0, 0))
+            scene.m[-10:-8] = [1, 1]
+        found, report = scene.found(behind=True)
+        self.assertEqual(len(found), 4)
+        self.assert_owned_once(found, len(scene.v))
+        self.assertEqual(reasons(report), [("picture", "flat board")] * 4)
+
     def test_a_border_does_not_make_a_picture_of_a_plain_face(self):
         scene = Scene(picture_texture(low=0.05, high=0.06)).sign().frame(self.INNER, self.OUTER)
         found, report = scene.found()
