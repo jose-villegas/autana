@@ -155,8 +155,9 @@ class WallTests(unittest.TestCase):
 
     @needs_llvm
     def test_a_cut_out_stays_off_a_wall_it_does_not_lie_on(self):
+        side = 0.9 * walls.SEED_AREA ** 0.5 * TEXEL
         for name, scene in {"far": {"height": LAYER + 1.0}, "slanted": {"slant": 6.0}, "over the edge":
-                            {"box": (440, 60, 520, 90)}, "small": {"box": (300, 60, 312, 72)}}.items():
+                            {"box": (440, 60, 520, 90)}, "small": {"box": (300, 60, 300 + side, 60 + side)}}.items():
             with self.subTest(name):
                 src, wall, own = self.lettered(**scene)
                 self.assertFalse(np.isin(own, self.printed(src, wall).rows).any())

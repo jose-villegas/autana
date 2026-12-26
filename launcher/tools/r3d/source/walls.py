@@ -19,32 +19,32 @@ from r3d.texture.picture_pages import PAGE_SIDE, tile_sides
 from r3d.texture.texture_asset import BYTE_MAX
 
 # A texel of a cut-out printed on the wall, lettering, in the wall's.
-PRINT = 0.375
+PRINT = 0.28125
 # Off its plane a wall's own triangles lie at most this far: a surface set back farther is another wall.
-FLAT = 0.75
+FLAT = 0.5625
 # As far in what is left, panels and pillars too small to be walls alone. Also the cell a wall's stretches are joined
 # in, and how far past its outline a part it takes may reach.
-LAYER = 1.5
+LAYER = 1.125
 # The rays of its picture start this far in front, and a part it takes lies behind that: what it prints, it takes.
-REACH = LAYER + 0.75
+REACH = LAYER + 0.5625
 # What stays a mesh may meet a part it takes this far in front: printed flat, the part leaves a gap that deep.
-TOUCH = 1.125
+TOUCH = 0.84375
 # How near counts as meeting.
-MEET = 0.4
+MEET = 0.3
 # The deepest a part it takes lies behind it, a blind or a pane in its reveal.
-BEHIND = 9.0
+BEHIND = 6.75
 # How far a wall runs on behind a nearer one, in their distance: a look this steep meets no gap between the two.
 TUCK = 2.0
 # A gap whose sight line runs farther than this is a passage and stays open.
-DEEP = 96.0
+DEEP = 72.0
 STEEP = 0.1  # the most a wall's normal leans
 FLAT_ANGLE = np.radians(8.0)
 CLOSE = 3    # cells closed between a wall's stretches: a string course or a downpipe's shadow
-SEED_AREA = 14.0
-LEAST_AREA = 1125.0
+SEED_AREA = 7.875
+LEAST_AREA = 632.8125
 # The widest joint an outline closes, half of it, and how far it may then lie off its triangles.
-JOINT = 0.75
-SLACK = 0.2
+JOINT = 0.5625
+SLACK = 0.15
 LEAST_TRIANGLES = 200
 # A stretch that is mostly gaps is a row of frames.
 SOLID = 0.5

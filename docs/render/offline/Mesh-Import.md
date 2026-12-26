@@ -353,7 +353,7 @@ one lit picture:
 
 ```toml
 [geometry]
-walls = { texel = 6.0 }  # source units
+walls = { texel = 8.0 }  # source units
 ```
 
 A wall is a connected upright stretch in one plane, whatever objects it is built
