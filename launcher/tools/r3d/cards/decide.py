@@ -334,14 +334,15 @@ def unit_triangle_cap(unit, budget, source_total):
 
 
 def fills_openings(group, dropped):
-    """Whether geometry could only draw a masked unit solid: only a quad comes back with its own cutout."""
-    return (group.unit is not None and not group.unit.is_row and len(group.triangles) != len(QUAD_TRIANGLES)
-            and bool(dropped[group.triangles].any()))
+    """Whether geometry could only draw a masked group solid: a unit's quad alone comes back with its own cutout."""
+    if group.unit is not None and (group.unit.is_row or len(group.triangles) == len(QUAD_TRIANGLES)):
+        return False
+    return bool(dropped[group.triangles].any())
 
 
 def price_cards(src, accepted, units, returned, lost=None, dropped=None):
     """Keep the groups whose cards draw fewer triangles than the geometry floor they free, in fit order. Geometry wins
-    ties, but a masked unit that `fills_openings` over the alpha-cut rows `dropped` keeps its cards. The list `lost`
+    ties, but a masked group that `fills_openings` over the alpha-cut rows `dropped` keeps its cards. The list `lost`
     gets the (group, shape, report, rows) of each group that goes back."""
     if not accepted:
         return []

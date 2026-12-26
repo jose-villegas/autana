@@ -91,7 +91,7 @@ within 2 px of the outline, or takes its closest split.
 
 A masked quad that wins as geometry, or whose card fails the checks,
 keeps its original two triangles and gets a mask sampled at its source UVs.
-Any other flat masked unit keeps its card, since geometry would fill its
-openings. For unclaimed rows, the importer can reserve a two-sided
+Any other flat masked unit keeps its card, and so does a masked material
+group that wins as geometry, since geometry would fill the openings. For unclaimed rows, the importer can reserve a two-sided
 rectangle per visible bar so the shared simplification budget cannot
 erase the whole row.

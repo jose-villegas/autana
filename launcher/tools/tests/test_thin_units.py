@@ -1095,6 +1095,11 @@ class ThinUnitTests(unittest.TestCase):
                     patch('r3d.source.selection.probe_views'):
                 cut = alpha_tested(source.textures)
                 plan = mesh_import.selection.select_source(job, None, source, cut, carve=False)
+                if kind == 'material':
+                    # Geometry would draw the group's openings solid.
+                    self.assertEqual((len(plan.accepted), len(plan.meshes), plan.returned.any()), (1, 0, False))
+                    self.assertEqual(plan.reports['leaf']['drawn'], count)
+                    continue
                 quads = kind == 'fallback'
                 self.assertEqual((len(plan.accepted), len(plan.meshes)), (1, 0) if quads else (0, 1))
                 self.assertEqual(plan.reports['leaf']['drawn'], 0)
@@ -1143,12 +1148,16 @@ class ThinUnitTests(unittest.TestCase):
         units = decide.source_units(source, settings.alpha_keep)
         quads, = decide.unit_candidates(source, dict(enumerate(decide.unit_copies(source, units))))
         panel = SimpleNamespace(unit=quads.unit, units=quads.units, material=quads.material, triangles=np.arange(count))
+        settings.cards.always = ['leaf']
+        fence, = decide.candidates(source, settings, {})
         cut = decide.alpha_dropped(source, settings.alpha_keep)
-        for group, dropped, kept in ((panel, cut, True), (panel, np.zeros_like(cut), False), (quads, cut, False)):
+        whole = np.zeros_like(cut)
+        for group, dropped, kept in ((panel, cut, True), (panel, whole, False), (quads, cut, False),
+                                     (fence, cut, True), (fence, whole, False)):
             shape, report = self.quad_fit(source, settings, group)
             report.update(match=shape['rule']['match'], drawn=count, accepted=True)
             returned = np.zeros(len(cut), bool)
-            with self.subTest(kept=kept, triangles=len(group.triangles)), \
+            with self.subTest(kept=kept, unit=group.unit is not None, triangles=len(group.triangles)), \
                     patch.object(decide, 'group_savings', return_value=(np.zeros((1, 2), int), np.array([False]))):
                 priced = decide.price_cards(source, [(group, shape, report)], units, returned, [], dropped)
                 self.assertEqual((len(priced), report['accepted'], returned.any()), (int(kept), kept, not kept))
