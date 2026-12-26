@@ -174,7 +174,7 @@ frame_record_take_notes(void) {
     return notes != NULL;
 }
 
-#if defined(autana_render_EXPORTS)
+#ifndef ESP_PLATFORM
 void
 frame_record_release_notes(void) {
     memory_free(notes);

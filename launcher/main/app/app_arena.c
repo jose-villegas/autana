@@ -48,7 +48,7 @@ app_arena_init(void) {
     return true;
 }
 
-#if defined(autana_render_EXPORTS)
+#ifndef ESP_PLATFORM
 void
 app_arena_shutdown(void) {
     assert(!app_heap_active());

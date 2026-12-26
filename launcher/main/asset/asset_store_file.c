@@ -12,7 +12,6 @@
 
 #define PATH_BYTES 1024
 
-#if defined(autana_render_EXPORTS)
 static char folder[PATH_BYTES];
 
 bool
@@ -23,15 +22,12 @@ asset_store_set_folder(const char* path) {
     memcpy(folder, path, strlen(path) + 1);
     return true;
 }
-#endif
 
 static const char*
 pack_dir(void) {
-#if defined(autana_render_EXPORTS)
     if (*folder) {
         return folder;
     }
-#endif
     const char* dir = getenv(ASSET_STORE_DIR_ENV);
 #ifdef ASSET_DIR_DEFAULT_PATH
     dir = dir != NULL ? dir : ASSET_DIR_DEFAULT_PATH;

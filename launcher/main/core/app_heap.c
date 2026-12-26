@@ -67,8 +67,8 @@ app_heap_exit(void) {
     assert(heap != NULL);
     tlsf_destroy(heap);
     heap = NULL;
-#if defined(autana_render_EXPORTS)
-    /* A library returns the region itself at shutdown. */
+#ifndef ESP_PLATFORM
+    /* A host can return the region itself after the last visit. */
     region_bytes = 0;
 #endif
 }

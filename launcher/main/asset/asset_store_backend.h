@@ -10,7 +10,7 @@
 #include "asset/asset_directory.h"
 #include "asset/asset_pack.h"
 
-#if defined(autana_render_EXPORTS)
+#ifndef ESP_PLATFORM
 bool asset_store_set_folder(const char* path);
 #endif
 
