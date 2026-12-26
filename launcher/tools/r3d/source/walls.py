@@ -28,6 +28,10 @@ FLAT = 1.0
 LAYER = 2.0
 # The rays of its picture start this far in front, and a part it takes lies behind that: what it prints, it takes.
 REACH = LAYER + 1.0
+# What stays a mesh may meet a part it takes this far in front: printed flat, the part leaves a gap that deep.
+TOUCH = 1.5
+# How near counts as meeting.
+MEET = 0.5
 # The deepest a part it takes lies behind it, a blind or a pane in its reveal.
 BEHIND = 12.0
 # How far a wall runs on behind a nearer one, in their distance: a look this steep meets no gap between the two.
@@ -60,6 +64,7 @@ class Wall(NamedTuple):
     shape: object     # its outline in the plane, a shapely polygon or several
     gaps: list        # the polygons around what it closed
     prints: tuple = ()  # the boxes around the cut-outs it shows finer
+    stays: np.ndarray = np.empty(0, dtype=int)  # triangles in front of any wall that no picture prints
 
     def placed(self, points, off=0.0):
         return np.column_stack([points, np.full(len(points), self.plane + off)]) @ self.axes
@@ -198,7 +203,7 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
     turned = Turned(np.flatnonzero(upright), normals, corners.mean(axis=1))
     untried = {FLAT: upright, LAYER: upright.copy()}
     query, rng = RayQuery(src.p, src.tri_v), np.random.default_rng(0)
-    layer, walls, used = LAYER * texel, [], np.zeros(len(corners), dtype=bool)
+    layer, walls, own, used = LAYER * texel, [], [], np.zeros(len(corners), dtype=bool)
 
     def seen(points, normal):
         return float(np.isfinite(nearest(points, np.broadcast_to(normal, points.shape))).mean())
@@ -265,13 +270,17 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
             at = sign.points @ axes.T
             if (np.abs(at[:, 2] - plane) < BEHIND * texel).all() and at[:, 2].min() < plane + texel:
                 shape = shape.difference(shapely.union_all(shapely.polygons(at[sign.faces][..., :2])))
-        rows = np.union1d(rows, near[~used[near]])
+        stretch, rows = rows, np.union1d(rows, near[~used[near]])
         if len(rows) < LEAST_TRIANGLES:
             continue
+        own.append(stretch)
         used[rows] = True
         untried[FLAT][rows] = untried[LAYER][rows] = False
         walls.append(wall._replace(rows=rows, shape=shape))
         log(f"wall: {shape.area / texel ** 2:.0f} texels, {len(wall.gaps)} closed gaps, {len(rows)} triangles")
+    solid = ~alpha_tested(src.textures)[src.tri_m]
+    walls = _without_met(src, corners, walls, own, solid & ~used, texel)
+    log(f"walls: {len(walls)}, {len(walls[0].stays) if walls else 0} triangles stay with what rests against them")
     return [wall._replace(shape=_tucked(wall, walls, texel)) for wall in walls]
 
 
@@ -310,6 +319,53 @@ def with_cut_outs(src, walls, texel, taken, log=print):
         mine = rows[on[part] == number]
         out[number] = wall._replace(rows=np.union1d(wall.rows, mine), prints=(*wall.prints, *boxes))
     return out
+
+
+def _lattice(corners, step):
+    """(points, triangle) no farther than `step` apart on each of the (t, 3, 3) `corners`, edges included."""
+    count = np.ceil(np.linalg.norm(corners - np.roll(corners, 1, axis=1), axis=2).max(axis=1) / step).astype(int)
+    points, owner = [np.empty((0, 3))], [np.empty(0, dtype=int)]
+    for k in np.unique(count[count > 0]):
+        rows = np.flatnonzero(count == k)
+        a, b = (side.ravel() / k for side in np.meshgrid(np.arange(k + 1), np.arange(k + 1)))
+        inside = a + b < 1 + 0.5 / k
+        weights = np.column_stack([1 - a - b, a, b])[inside]
+        points.append(np.einsum("ij,tjk->tik", weights, corners[rows]).reshape(-1, 3))
+        owner.append(np.repeat(rows, len(weights)))
+    return np.concatenate(points), np.concatenate(owner)
+
+
+def _without_met(src, corners, walls, own, stays, texel):
+    """`walls` without the parts that a triangle of the mask `stays` meets more than TOUCH in front, or that such a part
+    meets in turn. Each wall keeps `own`, its stretch."""
+    spots, at, ways, parts = [np.empty((0, 3))], [np.empty(0, dtype=int)], [np.empty((0, 3, 3))], []
+    for wall, stretch in zip(walls, own):
+        more = np.setdiff1d(wall.rows, stretch)
+        if not len(more):
+            continue
+        part = np.unique(np.column_stack([src.tri_o[more], _edge_parts(corners[more])]), axis=0, return_inverse=True)[1]
+        far = (corners[more] @ wall.axes[2]).max(axis=1) - wall.plane > TOUCH * texel
+        points, owner = _lattice(corners[more[far]], MEET * texel)
+        off = points @ wall.axes[2] - wall.plane > TOUCH * texel
+        order = np.argsort(part.ravel(), kind="stable")
+        at.append(part.ravel()[far][owner[off]] + len(parts))
+        spots.append(points[off])
+        ways.append(np.tile(wall.axes, (off.sum(), 1, 1)))
+        parts.extend(np.split(more[order], np.flatnonzero(np.diff(part.ravel()[order])) + 1))
+    spots, at, ways = np.concatenate(spots), np.concatenate(at), np.concatenate(ways)
+    gone, new = np.zeros(len(parts), dtype=bool), np.flatnonzero(stays)
+    while len(new) and len(spots):
+        query, met = RayQuery(src.p, src.tri_v[new]), np.zeros(len(spots), dtype=bool)
+        for way, turn in itertools.product(range(3), (-1.0, 1.0)):
+            way = turn * ways[:, way]
+            hit, far, _ = query.first_hits(spots - MEET * texel * way, way)
+            met |= hit & (far < 2 * MEET * texel)
+        now = np.unique(at[met])
+        gone[now] = True
+        new = np.concatenate([parts[k] for k in now]) if len(now) else now
+        spots, at, ways = (values[~gone[at]] for values in (spots, at, ways))
+    left = np.concatenate([np.empty(0, dtype=int), *(parts[k] for k in np.flatnonzero(gone))])
+    return [wall._replace(rows=np.setdiff1d(wall.rows, left), stays=left) for wall in walls]
 
 
 def outline_triangles(shape):
@@ -364,6 +420,7 @@ def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
              & (~alpha_tested(src.textures)[src.tri_m] | (corners[..., 2] <= wall.plane).all(axis=1)))
     if hidden is not None:
         shown &= ~hidden
+    shown[wall.stays] = False
     shown[wall.rows] = True
     rows = np.flatnonzero(shown)
     drawn = with_triangles(src, src.tri_v[rows], src.tri_t[rows], src.tri_m[rows])

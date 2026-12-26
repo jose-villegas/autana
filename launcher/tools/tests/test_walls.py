@@ -155,6 +155,25 @@ class WallTests(unittest.TestCase):
         self.assertFalse(np.isin(own, self.printed(src, wall, taken=own[:1]).rows).any())
 
     @needs_llvm
+    def test_a_ledge_something_rests_against_stays(self):
+        """Printed flat it would leave a gap as deep as it stood off. What rests against it then stays too."""
+        ledge, off = (300, 100, 340, 140), LAYER + 0.5 * TEXEL
+        for name, at, stays in (("against", 340, True), ("beside", 340 + 3 * TEXEL, False)):
+            with self.subTest(name):
+                scene = grid(grid(house(), ledge, off, 2, 2), (260, 100, 300, 140), off, 2, 4)
+                for x, near, far, owner in ((at, 4, 60, 3), (300, 2, off, 4)):
+                    scene.fan([(x, 100, near), (x, 140, near), (x, 140, far), (x, 100, far)], ((0, 0),) * 4, owner, 0)
+                src, (wall,) = found(scene)
+                for owner in (2, 4):
+                    self.assertEqual(np.isin(np.flatnonzero(src.tri_o == owner), wall.rows).any(), not stays)
+                self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 3), wall.rows).any())
+                if stays:
+                    plain, (bare,) = found(house())
+                    for own, other in zip(walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None),
+                                          walls.wall_pictures(bare, TEXEL, plain, JOB, None, None, None), strict=True):
+                        np.testing.assert_allclose(own.tile, other.tile)
+
+    @needs_llvm
     def test_what_sticks_out_stays_whole(self):
         src, (wall,) = found(house().sign(at=(300.0, 100.0, 40.0), depth=44.0, owner=2))
         self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())
