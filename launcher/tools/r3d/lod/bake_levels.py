@@ -20,7 +20,7 @@ at least its error. A group that would not fit the format's int16 bounds or
 uint16 error is dropped with every group above it: its finer clusters stay
 drawn at every distance. Groups join finest first, and the first whose
 clusters would take the mesh past the format's vertex, triangle or cluster
-count is dropped with every coarser one.
+count is dropped with every coarser one. Every group left out is logged.
 """
 
 from collections import defaultdict
@@ -30,7 +30,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from r3d.geometry import closest_point_on_triangles, edge_uses, face_normals, vertex_normals
-from r3d import face_fit, lit_mesh
+from r3d import face_fit, lit_mesh, log
 from r3d.lit_mesh import oriented
 from r3d.lod.levels import build_levels
 from r3d.mesh_asset import LOD_ENCLOSE_MARGIN, LOD_NONE
@@ -190,6 +190,18 @@ def within_format(rows, kept, cost, used):
     return kept
 
 
+def log_left_out(rows, representable, kept):
+    """Log the level groups the mesh goes without, and which of the format's limits each count is for."""
+    def count(left_out, why):
+        if left_out.any():
+            log(f"levels: {left_out.sum()} of {len(rows)} level groups left out, from an error of "
+                f"{rows[left_out, 4].min()} ticks up: {why}")
+
+    count(~representable, "bounds or error past the format's 16 bits, or over such a group")
+    count(representable & ~kept, f"the mesh would pass {lit_mesh.MAX_VERTICES} vertices, "
+                                 f"{lit_mesh.MAX_TRIANGLES} triangles or {lit_mesh.MAX_CLUSTERS} clusters")
+
+
 def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster):
     """The levels of a welded bake (q ticks, col and face colours or None,
     tris rows into q, double per triangle), clusters of at most
@@ -227,7 +239,9 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster):
     for e in coarse:
         cost[e["own"]] += (len(np.unique(e["corners"].reshape(-1, 3), axis=0)), len(e["corners"]), 1)
     used = np.sum([(len(np.unique(e["tris"])), len(e["tris"]), 1) for e in entries], axis=0)
-    kept = within_format(rows, kept, cost, used)
+    representable = kept
+    kept = within_format(rows, representable, cost, used)
+    log_left_out(rows, representable, kept)
     return finish(q, col, level0, entries, coarse, rows, kept)
 
 
