@@ -4,7 +4,7 @@ import math
 from bisect import bisect_right
 from contextlib import ExitStack
 from dataclasses import dataclass
-from functools import cache, cached_property
+from functools import cache, cached_property, lru_cache
 from multiprocessing import get_all_start_methods, get_context, set_forkserver_preload
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -81,7 +81,7 @@ REFINE_SLACK = 0.01
 # placed 8 times matches at 460 triangles three halvings past the grid's 753.
 FLOOR_REFINE_STEPS = 3
 REFINE_STEPS = 8
-_worker_pieces = ()
+_worker_files = ()
 
 
 @dataclass(frozen=True)
@@ -304,18 +304,32 @@ class SharedError:
     floor_share: float = FLOOR_SHARE
 
 
-def _init_worker(path, layout):
-    global _worker_pieces
-    _worker_pieces = read_mapped(path, layout)
+def _write_pieces(directory, pieces):
+    """One file per piece, so a worker can open and drop each alone; the path and layout of each."""
+    paths = [directory / str(index) for index in range(len(pieces))]
+    return [(path, write_mapped(path, piece)) for path, piece in zip(paths, pieces)]
+
+
+def _init_worker(files):
+    global _worker_files
+    _worker_files = files
+    _worker_piece.cache_clear()
+
+
+@lru_cache(maxsize=1)
+def _worker_piece(index):
+    """The piece a worker is on. Its depth views, distances and searches go with it when the next one opens: kept for
+    every piece of a large scene, they fill each worker's memory."""
+    return read_mapped(*_worker_files[index])
 
 
 def _count_point(task):
     index, error = task
-    return _worker_pieces[index]._sample(error)
+    return _worker_piece(index)._sample(error)
 
 
 def _outline_piece(index):
-    return _worker_pieces[index]._outline_floor
+    return _worker_piece(index)._outline_floor
 
 
 def _measure(pieces, limits, pool=None):
@@ -458,8 +472,8 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -
             if method == "forkserver":
                 set_forkserver_preload([__name__, "r3d.simplify"])
             directory = stack.enter_context(TemporaryDirectory(prefix="r3d-allocation-"))
-            path = Path(directory) / "pieces"
-            return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(path, write_mapped(path, pieces)),
+            files = _write_pieces(Path(directory), pieces)
+            return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(files,),
                                                    context=get_context(method)))
 
         need_outlines = sorted((i for i, piece in enumerate(pieces)

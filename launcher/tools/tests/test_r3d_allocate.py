@@ -3,6 +3,8 @@
 import math
 import pathlib
 import sys
+import tempfile
+import weakref
 from functools import partial
 from types import SimpleNamespace
 import unittest
@@ -155,12 +157,11 @@ class CurveTests(unittest.TestCase):
 
         pool.__enter__ = Mock(return_value=pool)
         def shutdown(*_):
-            owner._worker_pieces = ()
+            owner._init_worker(())
 
         pool.__exit__ = Mock(side_effect=shutdown)
         pool.map.side_effect = run_tasks
-        with patch.object(owner, "_worker_pieces", (), create=True), \
-                patch.object(owner, "worker_pool", side_effect=executor), \
+        with patch.object(owner, "worker_pool", side_effect=executor), \
                 patch.object(owner.Piece, "_sample", new=measure):
             owner.allocate([small, large], len(faces), None)
         prefix = owner.GRID_FINE_STEPS + 2
@@ -169,6 +170,23 @@ class CurveTests(unittest.TestCase):
         self.assertEqual([len(batch) for batch in batches], [2, 2 * prefix])
         scheduled = ["large", "small"] + ["large"] * prefix + ["small"] * prefix
         self.assertEqual([name for name, _ in measured[:len(scheduled)]], scheduled)
+
+    def test_a_worker_drops_a_piece_when_it_moves_to_the_next(self):
+        positions, faces = sphere(rings=SPHERE_RINGS)
+        pieces = [owner.Piece(name, positions, faces, 1) for name in ("first", "second")]
+        alive = []
+
+        def outline_floor(piece):
+            alive.append(weakref.ref(piece))
+            return sum(ref() is not None for ref in alive)
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(owner.Piece, "_outline_floor", new=property(outline_floor)):
+            owner._init_worker(owner._write_pieces(pathlib.Path(directory), pieces))
+            try:
+                self.assertEqual([owner._outline_piece(index) for index in (0, 0, 1, 0)], [1, 2, 1, 1])
+            finally:
+                owner._init_worker(())
 
     def test_later_queries_measure_only_missing_prefix_points(self):
         positions, faces = sphere(rings=SPHERE_RINGS)
