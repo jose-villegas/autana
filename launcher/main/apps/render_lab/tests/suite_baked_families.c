@@ -3,6 +3,7 @@
  * pack, that renderer and the camera it starts on, and its loaded scene
  * leaves the app heap the room a profiled visit takes.
  */
+#include "esp_log.h"
 #include "suites.h"
 #include "unity.h"
 
@@ -13,6 +14,8 @@
 #include "render/texture/r3d_texture.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
+
+static const char* TAG = "baked_families";
 
 static void
 test_every_family_places_its_bake_and_its_camera(void) {
@@ -36,9 +39,10 @@ test_every_family_places_its_bake_and_its_camera(void) {
  * scratch is one take. */
 #define FAMILY_VISIT_BYTES (2560U * 1024U)
 
-/* The bake keeps its meshes' copies until the scene closes, so a bake that
- * grows any of them takes from a visit: this names the family and the bytes
- * short, where the visit itself would only fail to draw. */
+/* The bake keeps its meshes' copies, and its texels once its textures are on,
+ * until the scene closes, so a bake that grows any of them takes from a
+ * visit: this names the family and the bytes short, where the visit itself
+ * would only fail to draw. Measured with textures on, which holds the most. */
 static void
 test_every_family_leaves_a_profiled_visit_its_room(void) {
     for (int f = 0; f < BAKED_FAMILY_COUNT; f++) {
@@ -49,7 +53,15 @@ test_every_family_leaves_a_profiled_visit_its_room(void) {
         (void)scene_bounds(scene); /* resolves the scene: the bake takes its copies */
         scene_failure_t why;
         TEST_ASSERT_FALSE_MESSAGE(scene_failure(scene, &why), family->scene);
+        const size_t plain = memory_largest_block(MEMORY_APP);
+        const entity_t bake = entity_find(scene, name_hash(family->bake));
+        TEST_ASSERT_FALSE_MESSAGE(handle_is_none(bake), family->bake);
+        if (renderer_has_textures(bake)) {
+            TEST_ASSERT_TRUE_MESSAGE(renderer_set_textured(bake, true, NULL), family->scene);
+        }
         const size_t left = memory_largest_block(MEMORY_APP);
+        ESP_LOGI(TAG, "%s: largest app heap block %u bytes plain, %u textured, %u needed", family->scene,
+                 (unsigned)plain, (unsigned)left, (unsigned)FAMILY_VISIT_BYTES);
         scene_suite_release(&loaded);
         TEST_ASSERT_GREATER_OR_EQUAL_size_t_MESSAGE(FAMILY_VISIT_BYTES, left, family->scene);
     }
