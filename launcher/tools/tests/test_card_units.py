@@ -305,11 +305,15 @@ class CardContractTests(unittest.TestCase):
                 batches.send(1.)
         np.testing.assert_allclose([card['c'] for card in cards], [centre for centre, _ in planes])
 
-    def test_bake_resumes_by_the_mask_shortfall_for_each_seed(self):
+    def leaf_planes(self):
+        """separated_planes(), equal sample weights and a one-triangle leaf source to bake them from."""
         sampled, planes = self.separated_planes()
-        weights = np.ones(len(sampled[0]))
         source = NS(names=['leaf'], textures=[None], materials={}, tri_o=np.zeros(1, int),
                     tri_v=np.zeros((1, 3), int), object_names=['leaf_object'])
+        return sampled, planes, np.ones(len(sampled[0])), source
+
+    def test_bake_resumes_by_the_mask_shortfall_for_each_seed(self):
+        sampled, planes, weights, source = self.leaf_planes()
         mask = np.ones((2, 2), bool)
         def bake_mask(card, query):
             return None if bake.call_count == 1 else (card, mask, np.ones((*mask.shape, 3)), mask)
@@ -333,10 +337,7 @@ class CardContractTests(unittest.TestCase):
                 self.assertAlmostEqual(tracked.send.call_args.args[0], CARD_COVERED_MIN + 1 / len(planes))
 
     def test_a_capped_bake_stops_while_choosing_and_matches_the_whole_bake_below_its_cap(self):
-        sampled, planes = self.separated_planes()
-        weights = np.ones(len(sampled[0]))
-        source = NS(names=['leaf'], textures=[None], materials={}, tri_o=np.zeros(1, int),
-                    tri_v=np.zeros((1, 3), int), object_names=['leaf_object'])
+        sampled, planes, weights, source = self.leaf_planes()
         # Masks that miss the silhouette keep the fit choosing until every plane is spent.
         # Each unit square splits into nine pieces.
         sampling = emit.CardSampling(.05, np.ones((1, 3)), max_side=.4)

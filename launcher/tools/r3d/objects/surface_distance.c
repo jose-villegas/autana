@@ -73,14 +73,16 @@ clip_unit(double t) {
 static double
 triangle_distance2(const double* q, const double* a) {
     const double *b = a + AXES, *c = b + AXES;
-    double ab[AXES], ac[AXES], ap[AXES], bp[AXES], cp[AXES];
+    double ab[AXES], ac[AXES], from[AXES];
+    double on_ab[CORNERS], on_ac[CORNERS]; /* q from each corner, projected on the two edges */
     subtract(b, a, ab);
     subtract(c, a, ac);
-    subtract(q, a, ap);
-    subtract(q, b, bp);
-    subtract(q, c, cp);
-    const double d1 = dot(ab, ap), d2 = dot(ac, ap), d3 = dot(ab, bp);
-    const double d4 = dot(ac, bp), d5 = dot(ab, cp), d6 = dot(ac, cp);
+    for (int k = 0; k < CORNERS; k++) {
+        subtract(q, a + (k * AXES), from);
+        on_ab[k] = dot(ab, from);
+        on_ac[k] = dot(ac, from);
+    }
+    const double d1 = on_ab[0], d2 = on_ac[0], d3 = on_ab[1], d4 = on_ac[1], d5 = on_ab[2], d6 = on_ac[2];
     const double va = d3 * d6 - d5 * d4, vb = d5 * d2 - d1 * d6, vc = d1 * d4 - d3 * d2;
 
     double u = 0.0, v = 0.0, w = 0.0;

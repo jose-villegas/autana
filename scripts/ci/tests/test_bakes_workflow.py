@@ -19,15 +19,16 @@ BRANCH = "refs/heads/feature/x"
 
 
 def evaluate(expression, ref, event="push"):
-    """A literal, or an expression that reads only github.ref and github.event_name, evaluated for `ref` and `event`;
-    a job's `if` may leave out the ${{ }}."""
+    """A literal, or an expression that reads only github.ref, github.event_name and cancelled(), evaluated for `ref`
+    and `event` in a run nobody cancelled; a job's `if` may leave out the ${{ }}."""
     match = re.fullmatch(r"\$\{\{(.*)\}\}", str(expression).strip())
     if match is None and not re.search(r"github\.", str(expression)):
         return expression
     body = match.group(1) if match else str(expression)
     body = body.replace("github.event_name", repr(event)).replace("github.ref", repr(ref))
     body = body.replace("&&", " and ").replace("||", " or ")
-    return eval(body, {"__builtins__": {}})
+    body = re.sub(r"!(?!=)", " not ", body).strip()
+    return eval(body, {"__builtins__": {}, "cancelled": lambda: False})
 
 
 class OneRunPerBranch(unittest.TestCase):
