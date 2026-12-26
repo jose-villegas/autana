@@ -174,10 +174,6 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
                 wall.gaps.append(gap)
             else:
                 shape = shape.difference(gap)
-        for sign in signs:
-            at = sign.points @ axes.T
-            if (np.abs(at[:, 2] - plane) < BEHIND * texel).all() and at[:, 2].min() < plane + texel:
-                shape = shape.difference(shapely.union_all(shapely.polygons(at[sign.faces][..., :2])))
         # Every corner of a part it takes is inside the outline, and none is past LAYER or BEHIND.
         low, high = np.reshape(shape.bounds, (2, 2)) - [[layer], [-layer]]
         near = np.setdiff1d(np.flatnonzero(solid & ~used & (np.abs(corners[:, 0] @ axes[2] - plane) < DEEP * texel)
@@ -191,7 +187,20 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
             fits &= (at[..., 2] <= plane + layer).all(axis=1) & (at[..., 2] >= plane - BEHIND * texel).all(axis=1)
             part = _edge_parts(corners[near])
             part = np.unique(np.column_stack([src.tri_o[near], part]), axis=0, return_inverse=True)[1].ravel()
-            near = near[~(np.bincount(part, ~fits) > 0)[part]]
+            fits = ~(np.bincount(part, ~fits) > 0)[part]
+            # A pane can span an opening at the outline's edge with its corners on it: the outline grows over it.
+            flat = shapely.polygons(at[fits & ~used[near]][..., :2])
+            over = flat[(shapely.area(flat) > 0) & ~shapely.covers(shape.buffer(layer), flat)]
+            if len(over):
+                grown = shapely.union_all([shape, *over]).buffer(texel, join_style="mitre")
+                grown = grown.buffer(-texel, join_style="mitre").simplify(texel / PLAIN)
+                wall.gaps.extend(part for part in polygons(grown.difference(shape)) if part.area > SEED_AREA * texel ** 2)
+                shape = grown
+            near = near[fits]
+        for sign in signs:
+            at = sign.points @ axes.T
+            if (np.abs(at[:, 2] - plane) < BEHIND * texel).all() and at[:, 2].min() < plane + texel:
+                shape = shape.difference(shapely.union_all(shapely.polygons(at[sign.faces][..., :2])))
         rows = np.union1d(rows, near[~used[near]])
         if len(rows) < LEAST_TRIANGLES:
             continue

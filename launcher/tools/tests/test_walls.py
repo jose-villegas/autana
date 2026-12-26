@@ -87,6 +87,13 @@ class WallTests(unittest.TestCase):
         self.assertAlmostEqual(wall.shape.area, WIDE * HIGH - 80 * 100, delta=1)
 
     @needs_llvm
+    def test_the_outline_covers_a_pane_taken_from_an_opening_at_its_edge(self):
+        door = (160.0, 0.0, 240.0, 220.0)
+        src, (wall,) = found(grid(house(window=door, pane=None, steps=6), door, -20.0, 1, 1, 1))
+        self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), wall.rows).all())
+        self.assertAlmostEqual(wall.shape.area, WIDE * HIGH, delta=1)
+        self.assertEqual(len(wall.gaps), 1)
+    @needs_llvm
     def test_what_is_seen_from_behind_is_no_wall(self):
         self.assertEqual(found(house(), nearest=lambda points, normals: np.full(len(points), 100.0))[1], [])
 
