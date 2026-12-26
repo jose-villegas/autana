@@ -15,6 +15,8 @@ from tests.test_pictures import Scene, picture_texture  # noqa: E402
 TEXEL = 4.0
 JOB = SimpleNamespace(bake=None, settings=SimpleNamespace(alpha_keep=0.5))
 LAYER = walls.LAYER * TEXEL
+STEP = (walls.FLAT + walls.LAYER) / 2 * TEXEL  # two surfaces' depths apart, both within a wall's layer
+FOCAL = 100.0  # front_only's views draw a pixel a unit
 WIDE, HIGH = 480.0, 320.0
 WINDOW = (160.0, 120.0, 240.0, 220.0)  # left, bottom, right, top
 
@@ -47,7 +49,17 @@ def house(*, window=WINDOW, pane=-20.0, steps=1):
 def found(scene, *, nearest=front_only, held=None, signs=()):
     src = scene.source()
     held = np.zeros(len(src.tri_v), bool) if held is None else held
-    return src, walls.find_walls(src, nearest, TEXEL, held, signs, log=lambda _: None)
+    return src, walls.find_walls(src, nearest, FOCAL, TEXEL, held, signs, log=lambda _: None)
+
+
+def texel(made, x, y):
+    """What the pictures `made` show at a point of the wall."""
+    for picture in made:
+        across, down = (x - picture.corner[0]) / picture.size[0], (picture.corner[1] - y) / picture.size[1]
+        if 0 <= across < 1 and 0 <= down < 1:
+            height, width = picture.tile.shape[:2]
+            return picture.tile[int(down * height), int(across * width)]
+    raise AssertionError(f"no picture at {x}, {y}")
 
 
 class WallTests(unittest.TestCase):
@@ -55,7 +67,6 @@ class WallTests(unittest.TestCase):
     def test_a_wall_takes_the_pane_in_its_window(self):
         src, (wall,) = found(house())
         self.assertEqual(len(wall.rows), len(src.tri_v))
-        self.assertEqual(len(wall.gaps), 1)
         self.assertAlmostEqual(wall.shape.area, WIDE * HIGH, delta=1)
 
     @needs_llvm
@@ -74,7 +85,7 @@ class WallTests(unittest.TestCase):
     @needs_llvm
     def test_a_wall_takes_what_its_picture_prints(self):
         """A shutter's slats, some past LAYER, all in front of where the rays start or none."""
-        for height, goes in ((LAYER + 0.5 * TEXEL, True), (LAYER + 1.5 * TEXEL, False)):
+        for height, goes in ((LAYER + 0.5 * TEXEL, True), (LAYER + TEXEL, False)):
             scene = grid(house(), (300, 100, 340, 140), LAYER - 1.0, 2, 2)
             src, (wall,) = found(grid(scene, (300, 150, 340, 190), height, 2, 2))
             own = src.p[src.tri_v[:, 0], 2] == height
@@ -83,14 +94,14 @@ class WallTests(unittest.TestCase):
     @needs_llvm
     def test_surfaces_at_two_depths_are_two_walls(self):
         """A wall set back beside another would pull its picture off the corner it reaches."""
-        src, both = found(grid(house(), (WIDE, 0, 2 * WIDE, HIGH), -1.5 * TEXEL, 12, 12))
-        self.assertEqual(sorted(round(wall.plane, 6) for wall in both), [-1.5 * TEXEL, 0.0])
+        src, both = found(grid(house(), (WIDE, 0, 2 * WIDE, HIGH), -STEP, 12, 12))
+        self.assertEqual(sorted(round(wall.plane, 6) for wall in both), [-STEP, 0.0])
 
     @needs_llvm
     def test_panels_and_pillars_too_small_alone_are_one_wall(self):
         scene = Scene()
         for k in range(8):
-            grid(scene, (60 * k, 0, 60 * k + 60, HIGH), -1.5 * TEXEL * (k % 2), 4, 0)
+            grid(scene, (60 * k, 0, 60 * k + 60, HIGH), -STEP * (k % 2), 4, 0)
         src, (wall,) = found(scene)
         self.assertEqual(len(wall.rows), len(src.tri_v))
 
@@ -101,14 +112,13 @@ class WallTests(unittest.TestCase):
         scene = house().fan([(0, HIGH, 0), (WIDE, HIGH, 0), (WIDE, edge, -4), (0, edge, -4)], ((0, 0),) * 4, 2, 0)
         src, (wall,) = found(scene)
         self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).all())
-        self.assertAlmostEqual(wall.shape.bounds[3], edge, delta=TEXEL / walls.PLAIN)
-        self.assertEqual(len(wall.gaps), 1)
+        self.assertAlmostEqual(wall.shape.bounds[3], edge, delta=walls.SLACK * TEXEL + 1)
 
     @needs_llvm
     def test_a_wall_runs_on_behind_a_nearer_one(self):
         """Edge to edge, or with a joint between them that a moulding hid, a look from above or below would pass."""
         step = 3 * TEXEL
-        for joint in (0.0, 1.5 * TEXEL):
+        for joint in (0.0, 1.5 * walls.JOINT * TEXEL):
             _, both = found(grid(house(), (0, HIGH + joint, WIDE, 2 * HIGH), -step, 12, 0))
             front, back = sorted(both, key=lambda wall: -wall.plane)
             self.assertAlmostEqual(front.shape.bounds[3], HIGH, places=6)
@@ -200,7 +210,6 @@ class WallTests(unittest.TestCase):
     @needs_llvm
     def test_a_passage_stays_open(self):
         _, (wall,) = found(house(pane=None, steps=6))
-        self.assertEqual(wall.gaps, [])
         self.assertAlmostEqual(wall.shape.area, WIDE * HIGH - 80 * 100, delta=1)
 
     @needs_llvm
@@ -209,7 +218,6 @@ class WallTests(unittest.TestCase):
         src, (wall,) = found(grid(house(window=door, pane=None, steps=6), door, -20.0, 1, 1, 1))
         self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), wall.rows).all())
         self.assertAlmostEqual(wall.shape.area, WIDE * HIGH, delta=1)
-        self.assertEqual(len(wall.gaps), 1)
     @needs_llvm
     def test_what_is_seen_from_behind_is_no_wall(self):
         self.assertEqual(found(house(), nearest=lambda points, normals: np.full(len(points), 100.0))[1], [])
@@ -233,7 +241,7 @@ class WallTests(unittest.TestCase):
         self.assertEqual(found(scene, held=held)[1], [])
 
     @needs_llvm
-    def test_pictures_cover_the_wall_fine_at_its_window(self):
+    def test_pictures_cover_the_wall(self):
         src, (wall,) = found(house())
         made = walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None)
         area = 0.0
@@ -242,15 +250,23 @@ class WallTests(unittest.TestCase):
             turned = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
             self.assertTrue((turned[:, 2] > 0).all())
             area += turned[:, 2].sum() / 2
+            self.assertLessEqual(max(picture.size / np.array(picture.tile.shape[1::-1])), TEXEL)
             across = picture.across()
             self.assertTrue((across > -1e-9).all() and (across < 1 + 1e-9).all())
         self.assertAlmostEqual(area, WIDE * HIGH, delta=1)
-        window, plain = sorted(made, key=lambda picture: picture.size[0])
-        self.assertLessEqual(window.size[0] / window.tile.shape[1], TEXEL)
-        self.assertGreater(plain.size[0] / plain.tile.shape[1], 2 * TEXEL)
         # The pane prints its texture upright, its bright quarter at the top left.
-        height, width = window.tile.shape[:2]
-        self.assertGreater(window.tile[height // 5, width // 4].min(), 4 * window.tile[-height // 4, -width // 4].max())
+        self.assertGreater(texel(made, 180, 200).min(), 4 * texel(made, 220, 140).max())
+
+    @needs_llvm
+    def test_an_outline_is_off_by_a_drawn_pixel_at_most(self):
+        """Steps of half a pixel go, those of three stay."""
+        for step, corners in ((0.5, 4), (3.0, 4 + 2 * 11)):
+            scene = house()
+            for k in range(12):
+                scene.fan([(40 * k, HIGH, 0), (40 * k + 40, HIGH, 0), (40 * k + 40, HIGH + 4 + step * (k % 2), 0),
+                           (40 * k, HIGH + 4 + step * (k % 2), 0)], ((0, 0),) * 4, 0, 0)
+            _, (wall,) = found(scene)
+            self.assertEqual(len(wall.shape.exterior.coords) - 1, corners)
 
     @needs_llvm
     def test_a_curtain_shows_through_clear_glass_and_no_leaf_is_printed(self):
@@ -264,14 +280,10 @@ class WallTests(unittest.TestCase):
         src.textures.append(picture_texture(low=0.0, high=0.0))
         for level in src.textures[2].levels:
             level[..., 3] = 0.0
-        wall, = walls.find_walls(src, front_only, TEXEL, np.zeros(len(src.tri_v), bool), log=lambda _: None)
+        wall, = walls.find_walls(src, front_only, FOCAL, TEXEL, np.zeros(len(src.tri_v), bool), log=lambda _: None)
         made = walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None)
-        window, plain = sorted(made, key=lambda picture: picture.size[0])
-        height, width = window.tile.shape[:2]
-        self.assertGreater(window.tile[height // 5, width // 5].min(), 0.5)
-        height, width = plain.tile.shape[:2]
-        leaf = plain.tile[round((1 - 120 / HIGH) * height), round(320 / WIDE * width)]
-        self.assertGreater(leaf.min(), 0.9)
+        self.assertGreater(texel(made, 176, 200).min(), 0.5)
+        self.assertGreater(texel(made, 320, 120).min(), 0.9)
 
 
 if __name__ == "__main__":

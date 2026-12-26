@@ -5,6 +5,8 @@ one picture and needs no border. A page has one palette: a picture's colours ove
 renderer lights a page in its vertices' hue (render/texture/r3d_texture_tint.h), so a picture's vertices give back the
 mean whatever page it is on. Pictures join a page while that costs no bytes and no picture's palette error grows by
 more than LOSS."""
+import itertools
+from functools import cache
 from typing import NamedTuple
 
 import numpy as np
@@ -184,18 +186,22 @@ def picture_pages(pictures, loss=LOSS, lit=False):
             fits[group] = _fit([patterns[i] for i in group], means[list(group)])
         return fits[group]
 
+    @cache
+    def joined(a, b):
+        """(the largest growth of a palette error, the members) of the groups `a` and `b` on one page, or None where it
+        costs bytes or more than `loss`."""
+        both = tuple(sorted(a + b))
+        cost = _page_cost([sizes[i] for i in both])
+        if cost is None or cost > sum(_page_cost([sizes[i] for i in group]) for group in (a, b)):
+            return None
+        worst = (fit(both).errors - alone[list(both)]).max()
+        return (worst, both) if worst <= loss else None
+
     groups = [(i,) for i in range(len(shown))]
     alone = np.array([fit(group).errors[0] for group in groups])
     while True:
-        joins = []
-        for a in range(len(groups)):
-            for b in range(a + 1, len(groups)):
-                both = tuple(sorted(groups[a] + groups[b]))
-                cost = _page_cost([sizes[i] for i in both])
-                if cost is not None and cost <= sum(_page_cost([sizes[i] for i in groups[k]]) for k in (a, b)):
-                    worst = (fit(both).errors - alone[list(both)]).max()
-                    if worst <= loss:
-                        joins.append((worst, both, a, b))
+        joins = [(*found, a, b) for a, b in itertools.combinations(range(len(groups)), 2)
+                 if (found := joined(groups[a], groups[b])) is not None]
         if not joins:
             break
         _, both, a, b = min(joins)

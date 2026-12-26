@@ -353,15 +353,17 @@ one lit picture:
 
 ```toml
 [geometry]
-walls = { texel = 4.5 }  # source units
+walls = { texel = 6.0 }  # source units
 ```
 
 A wall is a connected upright stretch in one plane, whatever objects it is built
 from. The panes, blinds and frames its outline closes around go with it, each
-welded part whole; a part that sticks out stays a mesh. A passage a sight line
-runs through stays open, and a sign that `pictures` took keeps its place. The
-tiles hold the light, `texel` long around the openings and four times that on
-bare wall, so a wall shows neither moving light nor relief close up.
+welded part whole; a part that sticks out stays a mesh, and so does one that
+something staying a mesh rests against. A passage a sight line runs through stays
+open, and a sign that `pictures` took keeps its place. The outline is a drawn
+pixel off at most where a probe is nearest. The tiles hold the light, `texel`
+long, so a wall shows neither moving light nor relief close up. Walls of one main
+material share pages; a mesh draws 255 at most, signs and textures included.
 
 These stay a mesh: a wall under 200 triangles, a stretch that is mostly gaps, and
 one the probes see from behind.

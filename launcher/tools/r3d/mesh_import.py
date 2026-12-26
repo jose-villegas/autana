@@ -222,13 +222,19 @@ def shade_pictures(found, job, scene, occluder, bounce, *, lit=False):
 
 
 def shade_flat(rest, job, scene, src, occluder, bounce):
-    """shade_pictures() of the signs and of each wall in `rest`, joined; a wall shares pages with no other."""
+    """shade_pictures() of the signs and of the walls in `rest`, joined. Walls of one main material share pages: a mesh
+    draws no more than MATERIALS_MAX."""
     held = np.isin(np.arange(len(src.tri_v)), [row for picture in rest.pictures for row in picture.rows])
     made = [shade_pictures(rest.pictures, job, scene, occluder, bounce)] if rest.pictures else []
+    alike = {}
     for wall in rest.walls:
-        found = wall_pictures(wall, job.settings.walls.texel, src, job, scene, occluder, bounce, hidden=held)
-        made.append(shade_pictures(found, job, scene, occluder, bounce, lit=True))
+        for picture in wall_pictures(wall, job.settings.walls.texel, src, job, scene, occluder, bounce, hidden=held):
+            alike.setdefault(picture.material, []).append(picture)
+    made += [shade_pictures(found, job, scene, occluder, bounce, lit=True) for found in alike.values()]
     first = np.cumsum([0, *(len(entries) for *_, entries in made)])
+    if first[-1] > uv_transfer.MATERIALS_MAX:
+        raise SettingsError(f"{first[-1]} picture pages, and a mesh draws {uv_transfer.MATERIALS_MAX}: geometry.walls "
+                            "needs a longer texel")
     outlines, owners, texels, pages, entries = zip(*made)
     return (join_passes(outlines), np.concatenate(owners), np.concatenate(texels),
             np.concatenate([page + base for page, base in zip(pages, first)]), [e for own in entries for e in own])

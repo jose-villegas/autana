@@ -3,7 +3,7 @@
 A wall is a connected upright stretch of triangles in one plane, whatever objects they belong to. Everything its outline
 closes around goes with it: panes, blinds and frames, each welded part whole or not at all, so what sticks out of the
 wall stays geometry. It becomes its own outline, cut into tiles (source/pictures.py's Picture) that hold the wall as it
-is lit: `texel` source units a texel around its gaps, PLAIN as long on bare wall. Every length here counts in texels."""
+is lit, `texel` source units a texel. Every length here counts in texels."""
 import itertools
 from typing import NamedTuple
 
@@ -18,31 +18,33 @@ from r3d.source.pictures import Picture, _seen, upright_axes
 from r3d.texture.picture_pages import PAGE_SIDE, tile_sides
 from r3d.texture.texture_asset import BYTE_MAX
 
-PLAIN = 4
 # A texel of a cut-out printed on the wall, lettering, in the wall's.
-PRINT = 0.5
+PRINT = 0.375
 # Off its plane a wall's own triangles lie at most this far: a surface set back farther is another wall.
-FLAT = 1.0
+FLAT = 0.75
 # As far in what is left, panels and pillars too small to be walls alone. Also the cell a wall's stretches are joined
 # in, and how far past its outline a part it takes may reach.
-LAYER = 2.0
+LAYER = 1.5
 # The rays of its picture start this far in front, and a part it takes lies behind that: what it prints, it takes.
-REACH = LAYER + 1.0
+REACH = LAYER + 0.75
 # What stays a mesh may meet a part it takes this far in front: printed flat, the part leaves a gap that deep.
-TOUCH = 1.5
+TOUCH = 1.125
 # How near counts as meeting.
-MEET = 0.5
+MEET = 0.4
 # The deepest a part it takes lies behind it, a blind or a pane in its reveal.
-BEHIND = 12.0
+BEHIND = 9.0
 # How far a wall runs on behind a nearer one, in their distance: a look this steep meets no gap between the two.
 TUCK = 2.0
 # A gap whose sight line runs farther than this is a passage and stays open.
-DEEP = 128.0
+DEEP = 96.0
 STEEP = 0.1  # the most a wall's normal leans
 FLAT_ANGLE = np.radians(8.0)
 CLOSE = 3    # cells closed between a wall's stretches: a string course or a downpipe's shadow
-SEED_AREA = 25.0
-LEAST_AREA = 2000.0
+SEED_AREA = 14.0
+LEAST_AREA = 1125.0
+# The widest joint an outline closes, half of it, and how far it may then lie off its triangles.
+JOINT = 0.75
+SLACK = 0.2
 LEAST_TRIANGLES = 200
 # A stretch that is mostly gaps is a row of frames.
 SOLID = 0.5
@@ -51,6 +53,8 @@ CLOSED = 0.95
 BACK = 0.25
 FRONT = 0.02
 PROBES = 200
+# As many points find how near a wall is seen.
+NEAREST = 1500
 # A viewpoint that sees more backs than this stands inside a hollow building.
 HOLLOW = 0.05
 WAYS = 64
@@ -62,7 +66,6 @@ class Wall(NamedTuple):
     axes: np.ndarray  # (3, 3) rows: right, up, normal
     plane: float      # along the normal
     shape: object     # its outline in the plane, a shapely polygon or several
-    gaps: list        # the polygons around what it closed
     prints: tuple = ()  # the boxes around the cut-outs it shows finer
     stays: np.ndarray = np.empty(0, dtype=int)  # triangles in front of any wall that no picture prints
 
@@ -158,10 +161,13 @@ def _outline(flat, texel):
     """The silhouette of the (t, 3, 2) triangles `flat`, their seams closed, as whole polygons with their gaps."""
     import shapely
 
-    joint = texel
-    shape = shapely.union_all(shapely.make_valid(shapely.polygons(flat)))
-    shape = shape.buffer(joint, join_style="mitre").buffer(-joint, join_style="mitre").simplify(texel / PLAIN)
-    return [part for part in polygons(shape) if part.area > SEED_AREA * texel ** 2 * PLAIN]
+    shape = _joined(shapely.union_all(shapely.make_valid(shapely.polygons(flat))), texel).simplify(SLACK * texel)
+    return [part for part in polygons(shape) if part.area > 4 * SEED_AREA * texel ** 2]
+
+
+def _joined(shape, texel):
+    """`shape` with its joints closed."""
+    return shape.buffer(JOINT * texel, join_style="mitre").buffer(-JOINT * texel, join_style="mitre")
 
 
 def _inside(shape, count, rng):
@@ -185,15 +191,30 @@ def _tucked(back, walls, texel):
         step = np.median(front.placed(shapely.get_coordinates(front.shape)) @ back.axes[2]) - back.plane
         if 0 < step < BEHIND * texel:
             cover = shapely.transform(front.shape, lambda points, front=front: front.placed(points) @ back.axes[:2].T)
-            joined = back.shape.union(cover).buffer(texel, join_style="mitre").buffer(-texel, join_style="mitre")
-            reach = back.shape.buffer(TUCK * step + 2 * texel, join_style="mitre")
-            shape = shape.union(reach.intersection(joined))
+            reach = back.shape.buffer(TUCK * step + 2 * JOINT * texel, join_style="mitre")
+            shape = shape.union(reach.intersection(_joined(back.shape.union(cover), texel)))
     return shape
 
 
-def find_walls(src, nearest, texel, held, signs=(), log=print):
-    """The Walls of `src`, largest seed first. `nearest(points, normals)` is pictures.nearest_seen's. A triangle in the
-    mask `held` is never taken; the Pictures `signs` keep their place, cut out of a wall they lie in."""
+def _finished(wall, walls, nearest, focal, texel, signs):
+    """`wall` with its final outline: run on behind the `walls` in front of it, a drawn pixel off at most where a view
+    is nearest, and without the `signs` that lie in it."""
+    import shapely
+
+    shape = _tucked(wall, walls, texel)
+    points = wall.placed(_inside(shape, NEAREST, np.random.default_rng(0)), REACH * texel)
+    near = nearest(points, np.broadcast_to(wall.axes[2], points.shape)).min()
+    shape = shape.simplify(min(near / focal, LAYER * texel))
+    for sign in signs:
+        at = sign.points @ wall.axes.T
+        if (np.abs(at[:, 2] - wall.plane) < BEHIND * texel).all() and at[:, 2].min() < wall.plane + texel:
+            shape = shape.difference(shapely.union_all(shapely.polygons(at[sign.faces][..., :2])))
+    return wall._replace(shape=shape)
+
+
+def find_walls(src, nearest, focal, texel, held, signs=(), log=print):
+    """The Walls of `src`, largest seed first. `nearest(points, normals)` and `focal` are pictures.find_pictures()'s. A
+    triangle in the mask `held` is never taken; the Pictures `signs` keep their place, cut out of a wall they lie in."""
     import shapely
 
     corners = src.p[src.tri_v].astype(float)
@@ -221,7 +242,7 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
         shape = shapely.union_all([shapely.Polygon(part.exterior) for part in whole])
         if shape.area < LEAST_AREA * texel ** 2 or sum(part.area for part in whole) < SOLID * shape.area:
             continue
-        wall = Wall(rows, axes, plane, shape, [])
+        wall = Wall(rows, axes, plane, shape)
         points, off = _inside(shape, PROBES, rng), REACH * texel
         front, back = seen(wall.placed(points, off), axes[2]), seen(wall.placed(points, -off), -axes[2])
         if front < FRONT or back > BACK:
@@ -230,9 +251,7 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
         for gap in (shapely.Polygon(ring) for part in whole for ring in part.interiors):
             points = wall.placed(_inside(gap, PROBES, rng), off)
             hit, far, _ = query.first_hits(points, np.broadcast_to(-axes[2], points.shape))
-            if (hit & (far < DEEP * texel)).mean() >= CLOSED:
-                wall.gaps.append(gap)
-            else:
+            if (hit & (far < DEEP * texel)).mean() < CLOSED:
                 shape = shape.difference(gap)
         # Every corner of a part it takes is inside the outline, and none is past REACH or BEHIND. One behind it
         # goes when a ray of the picture meets it: another may hang on the other side of a thin wall.
@@ -260,16 +279,8 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
             flat = shapely.polygons(at[fits & ~used[near]][..., :2])
             over = flat[(shapely.area(flat) > 0) & ~shapely.covers(shape, flat)]
             if len(over):
-                grown = shapely.union_all([shape, *over]).buffer(texel, join_style="mitre")
-                grown = grown.buffer(-texel, join_style="mitre").simplify(texel / PLAIN)
-                wall.gaps.extend(part for part in polygons(grown.difference(shape))
-                                 if part.area > SEED_AREA * texel ** 2 and not shape.buffer(layer).covers(part))
-                shape = grown
+                shape = _joined(shapely.union_all([shape, *over]), texel).simplify(SLACK * texel)
             near = near[fits]
-        for sign in signs:
-            at = sign.points @ axes.T
-            if (np.abs(at[:, 2] - plane) < BEHIND * texel).all() and at[:, 2].min() < plane + texel:
-                shape = shape.difference(shapely.union_all(shapely.polygons(at[sign.faces][..., :2])))
         stretch, rows = rows, np.union1d(rows, near[~used[near]])
         if len(rows) < LEAST_TRIANGLES:
             continue
@@ -277,11 +288,11 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
         used[rows] = True
         untried[FLAT][rows] = untried[LAYER][rows] = False
         walls.append(wall._replace(rows=rows, shape=shape))
-        log(f"wall: {shape.area / texel ** 2:.0f} texels, {len(wall.gaps)} closed gaps, {len(rows)} triangles")
+        log(f"wall: {shape.area / texel ** 2:.0f} texels, {len(rows)} triangles")
     solid = ~alpha_tested(src.textures)[src.tri_m]
     walls = _without_met(src, corners, walls, own, solid & ~used, texel)
     log(f"walls: {len(walls)}, {len(walls[0].stays) if walls else 0} triangles stay with what rests against them")
-    return [wall._replace(shape=_tucked(wall, walls, texel)) for wall in walls]
+    return [_finished(wall, walls, nearest, focal, texel, signs) for wall in walls]
 
 
 def with_cut_outs(src, walls, texel, taken, log=print):
@@ -382,19 +393,11 @@ def outline_triangles(shape):
 
 
 def _tiles(wall, texel):
-    """(polygon, texel length) of each tile: the printed cut-outs, rectangles around the gaps, the bare wall between."""
+    """(polygon, texel length) of each tile: the printed cut-outs, then the wall in cells a page wide."""
     import shapely
 
-    boxes = shapely.union_all([shapely.box(*gap.buffer(LAYER * texel).bounds) for gap in wall.gaps])
-    while True:  # gaps whose rectangles meet share one
-        joined = shapely.union_all([shapely.box(*part.bounds) for part in polygons(boxes)])
-        if joined.equals(boxes):
-            break
-        boxes = joined
     prints = shapely.union_all(list(wall.prints))
-    regions = [(box, PRINT * texel) for box in polygons(prints)]
-    regions += [(box.difference(prints), texel) for box in polygons(boxes)]
-    for region, length in [*regions, (wall.shape.difference(boxes).difference(prints), PLAIN * texel)]:
+    for region, length in [*((box, PRINT * texel) for box in polygons(prints)), (wall.shape.difference(prints), texel)]:
         if region.is_empty:
             continue
         low, high = np.reshape(region.bounds, (2, 2))

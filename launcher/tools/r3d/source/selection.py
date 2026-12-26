@@ -378,20 +378,25 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                            aggregates=aggregates)
 
 
-def source_pictures(job, scene, src, units, bar_views, query):
-    """(the source's Pictures, a report row per face looked at): the faces of `src` that leave the mesh as textured
-    outlines (source/pictures.py). A card or bar unit keeps its triangles."""
+def drawn_focal(job, scene):
+    """The pixels a unit of slope covers where the renderer's fit is scored, or drawn by default."""
     from r3d.cards.switch_inputs import bake_inputs as switch_inputs
 
-    views, _ = bar_views()
     score = getattr(getattr(job.renderer, "fit", None), "score", None)
     size = switch_inputs()[0] if score is None else score.size
     camera = getattr(scene, "camera", None)
     lens = CAMERA_HALF_FOV_SHORT_TAN if camera is None else camera.components["camera"].half_fov_short_tan
+    return focal_px(*size, lens)
+
+
+def source_pictures(job, scene, src, units, bar_views, query):
+    """(the source's Pictures, a report row per face looked at): the faces of `src` that leave the mesh as textured
+    outlines (source/pictures.py). A card or bar unit keeps its triangles."""
+    views, _ = bar_views()
     in_unit = np.zeros(len(src.tri_v), dtype=bool)
     for unit in units:
         in_unit[unit.triangles] = True
-    found, report = find_pictures(src, nearest_seen(query(), views.training, views.face_lens), focal_px(*size, lens),
+    found, report = find_pictures(src, nearest_seen(query(), views.training, views.face_lens), drawn_focal(job, scene),
                                   in_unit)
     kept = []
     for picture, row in zip(found, (row for row in report if row["status"] == "picture"), strict=True):
@@ -409,8 +414,9 @@ def source_pictures(job, scene, src, units, bar_views, query):
     return kept, report
 
 
-def source_walls(settings, src, units, pictures, bar_views, query):
+def source_walls(job, scene, src, units, pictures, bar_views, query):
     """(the source's Walls, `units` with those a wall takes a part of marked `flush`, so no card draws them)."""
+    settings = job.settings
     views, _ = bar_views()
     held = np.zeros(len(src.tri_v), dtype=bool)
     for picture in pictures:
@@ -418,7 +424,7 @@ def source_walls(settings, src, units, pictures, bar_views, query):
         for end in picture.ends:
             held[end.rows] = True
     nearest = nearest_seen(query(), open_views(src, views.training, settings.double_sided), views.face_lens)
-    walls = find_walls(src, nearest, settings.walls.texel, held, pictures)
+    walls = find_walls(src, nearest, drawn_focal(job, scene), settings.walls.texel, held, pictures)
     for wall in walls:
         held[wall.rows] = True
     return walls, [replace(unit, flush=True) if held[unit.triangles].any() else unit for unit in units]
@@ -469,7 +475,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     walls = []
     if getattr(settings, "walls", None) is not None:
         with recorder.step("walls", len(src.tri_v)) as step:
-            walls, units = source_walls(settings, src, units, pictures, bar_views, query)
+            walls, units = source_walls(job, scene, src, units, pictures, bar_views, query)
             step["triangles_out"] = len(src.tri_v) - sum(len(wall.rows) for wall in walls)
 
     def fresh_ownership():
