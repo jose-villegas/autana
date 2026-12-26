@@ -23,9 +23,11 @@ simplifying. The full source still casts shadows and bounces light.
    For a curved railing it wraps adjoining quads along the bend.
    A grille that barely shifts against its window across probe views
    stays with the window.
-2. **Cut-out materials.** The importer fits [clouds of cards](#leaves-at-different-depths)
+2. **Clumps.** The importer replaces a plant modelled leaf by leaf with
+   [crossed cards in colour layers](#loose-leaves).
+3. **Cut-out materials.** The importer fits [clouds of cards](#leaves-at-different-depths)
    to the remaining faces, favouring visible area across [probes](Mesh-Import.md#probes).
-3. **Fully masked parts.** The [alpha mask](Mesh-Import.md#alpha_mask) can
+4. **Fully masked parts.** The [alpha mask](Mesh-Import.md#alpha_mask) can
    drop both triangles of a fence even when its texture contains visible
    bars. Unclaimed parts get another chance, ranked by visible training
    pixels per drawn triangle within `CARD_FALLBACK_SHARE` of the budget.
@@ -89,6 +91,38 @@ triangle diagonals, not across the scene.
 If that cover hides at least `CARD_SEE_THROUGH_MIN` of the pixels, omit
 pieces with no visible pixel. One pixel through a gap keeps the connected
 stem for ordinary simplification. Leaf selection and thinning stay the same.
+
+## Loose leaves
+
+A potted plant can be modelled as a hundred or more loose solid pieces with
+no mask. Simplification has too few triangles to keep each piece and leaves
+pale scraps. The importer calls such an object a *clump* when three
+measurements agree:
+
+| Measurement | Limit |
+|---|---|
+| Loose pieces | `AGGREGATE_PIECES_MIN` or more |
+| Area in pieces that are small beside the object | `SMALL_AREA_MIN` or more |
+| Area that faces the object's three main directions | `DIRECTED_AREA_MAX` or less |
+
+Built parts face a few ways and leaves face every way, so chairs and railings
+stay out. The cut-out leaves of an object that holds a clump, such as the
+strands of a hanging plant, form a second clump.
+
+Upright planes cross at the centre with one level plane. The importer adds an
+upright plane only while the outline improves by `OUTLINE_GAIN`. On each
+plane, every colour layer has its own quad, and a texel belongs to one layer.
+Each layer gets the share of texels its pieces show from the plane's two
+sides, so rare blossoms keep their share. A page draws in one hue, so the
+layers have separate pages.
+
+The planes cross in the plant's own shade. Each texel therefore takes its light
+at the piece it shows, once from the front and once from behind.
+
+Clumps have looser spill and silhouette limits than other cards,
+`CLUMP_SPILL_MAX` and `CLUMP_SILHOUETTE_MIN`, set by what the simplified
+geometry of such plants reaches. A copy that no training view sees takes the
+cards of the other copies.
 
 ## Card price
 
