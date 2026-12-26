@@ -64,7 +64,7 @@ class CoverageTest(unittest.TestCase):
             return foliage.covered_branches(src, plan.cut, plan.bar_views, lambda: emit.source_query(src, settings))
 
         plan = NS(source=src, kept=src, keep=slice(None), selected={}, units=[], ownership=StandInOwnership(len(rows)),
-                  rows=rows, cut=np.array([True, False]), pictures=[], copy_objects=[], meshes=[],
+                  rows=rows, cut=np.array([True, False]), pictures=[], walls=[], copy_objects=[], meshes=[],
                   returned=np.zeros(len(rows), bool), covered_branches=covered,
                   bar_views=lambda: (ProbeViews([], [pose], {}), n * 16))
         plan.ownership.claim(rows[owners == 0], 'leaf cards')
