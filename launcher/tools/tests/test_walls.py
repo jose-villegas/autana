@@ -162,6 +162,15 @@ class WallTests(unittest.TestCase):
         self.assertLessEqual(fine.size[0] / fine.tile.shape[1], walls.PRINT * TEXEL)
 
     @needs_llvm
+    def test_lettering_shows_on_its_own_tile_alone(self):
+        """A texel of the wall's that reaches into its box would show it twice."""
+        src, wall, _ = self.lettered(box=(281, 61, 359, 91))
+        wall = self.printed(src, wall)
+        for picture in walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None):
+            if picture.size[0] / picture.tile.shape[1] > walls.PRINT * TEXEL:
+                self.assertGreater(picture.tile.min(), 0.9)
+
+    @needs_llvm
     def test_a_cut_out_stays_off_a_wall_it_does_not_lie_on(self):
         side = 0.9 * walls.SEED_AREA ** 0.5 * TEXEL
         for name, scene in {"far": {"height": LAYER + 1.0}, "slanted": {"slant": 6.0}, "over the edge":

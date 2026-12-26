@@ -416,7 +416,8 @@ def _tiles(wall, texel):
 def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
     """The wall's lit Pictures. Rays go in along its normal from REACH in front, past what sticks out of it and past the
     triangles in the mask `hidden`, which stay geometry. A cut-out behind the wall shows where its texture is solid, a
-    curtain behind clear glass; one in front of its surface or on it is ivy, geometry too."""
+    curtain behind clear glass; one in front of its surface or on it is ivy, geometry too, or lettering, which shows on
+    its own tiles alone."""
     from scipy import ndimage
 
     axes, front = wall.axes, wall.plane + REACH * texel
@@ -429,14 +430,21 @@ def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
         shown &= ~hidden
     shown[wall.stays] = False
     shown[wall.rows] = True
-    rows = np.flatnonzero(shown)
-    drawn = with_triangles(src, src.tri_v[rows], src.tri_t[rows], src.tri_m[rows])
-    query = RayQuery(src.p, drawn.tri_v, hit_filter=AlphaTest(drawn, job.settings.alpha_keep))
-    normals = face_normals(src.p, drawn.tri_v)[0]
+    letters = alpha_tested(src.textures)[src.tri_m] & (corners[..., 2] > wall.plane).all(axis=1)
+
+    def view(mask):
+        rows = np.flatnonzero(mask)
+        drawn = with_triangles(src, src.tri_v[rows], src.tri_t[rows], src.tri_m[rows])
+        return (rows, RayQuery(src.p, drawn.tri_v, hit_filter=AlphaTest(drawn, job.settings.alpha_keep)),
+                face_normals(src.p, drawn.tri_v)[0])
+
+    plain = view(shown & ~letters)
+    lettered = view(shown) if wall.prints else plain
     owner = int(np.bincount(src.tri_o[wall.rows]).argmax())
     material = int(np.bincount(src.tri_m[wall.rows]).argmax())
     out = []
     for part, length in _tiles(wall, texel):
+        rows, query, normals = lettered if length < texel else plain
         low, high = np.reshape(part.bounds, (2, 2))
         size = high - low
         width, height = tile_sides(size, length)
