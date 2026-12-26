@@ -10,9 +10,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d.source import walls  # noqa: E402
 from tests.r3d_env import needs_llvm  # noqa: E402
-from tests.test_pictures import Scene  # noqa: E402
+from tests.test_pictures import Scene, picture_texture  # noqa: E402
 
 TEXEL = 4.0
+JOB = SimpleNamespace(bake=None, settings=SimpleNamespace(alpha_keep=0.5))
 WIDE, HIGH = 480.0, 320.0
 WINDOW = (160.0, 120.0, 240.0, 220.0)  # left, bottom, right, top
 
@@ -118,8 +119,7 @@ class WallTests(unittest.TestCase):
     @needs_llvm
     def test_pictures_cover_the_wall_fine_at_its_window(self):
         src, (wall,) = found(house())
-        job, scene = SimpleNamespace(bake=None), None
-        made = walls.wall_pictures(wall, TEXEL, src, job, scene, None, None)
+        made = walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None)
         area = 0.0
         for picture in made:
             corners = picture.points[picture.faces]
@@ -135,6 +135,27 @@ class WallTests(unittest.TestCase):
         # The pane prints its texture upright, its bright quarter at the top left.
         height, width = window.tile.shape[:2]
         self.assertGreater(window.tile[height // 5, width // 4].min(), 4 * window.tile[-height // 4, -width // 4].max())
+
+    @needs_llvm
+    def test_a_curtain_shows_through_clear_glass_and_no_leaf_is_printed(self):
+        scene = house(pane=None, steps=6)
+        scene.texture = picture_texture(alpha=0.0)
+        grid(scene, WINDOW, -20.0, 1, 1, 1)
+        grid(scene, WINDOW, -10.0, 1, 2, 2)
+        grid(scene, (300, 100, 340, 140), 4.0, 1, 3, 1)
+        src = scene.source()
+        src.names.append("glass")
+        src.textures.append(picture_texture(low=0.0, high=0.0))
+        for level in src.textures[2].levels:
+            level[..., 3] = 0.0
+        wall, = walls.find_walls(src, front_only, TEXEL, np.zeros(len(src.tri_v), bool), log=lambda _: None)
+        made = walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None)
+        window, plain = sorted(made, key=lambda picture: picture.size[0])
+        height, width = window.tile.shape[:2]
+        self.assertGreater(window.tile[height // 5, width // 5].min(), 0.5)
+        height, width = plain.tile.shape[:2]
+        leaf = plain.tile[round((1 - 120 / HIGH) * height), round(320 / WIDE * width)]
+        self.assertGreater(leaf.min(), 0.9)
 
 
 if __name__ == "__main__":

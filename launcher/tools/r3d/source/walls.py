@@ -9,7 +9,8 @@ from typing import NamedTuple
 import numpy as np
 
 from r3d.geometry import face_normals, weld_map
-from r3d.light import LIGHT_GAMMA, encode_srgb8, light, to_srgb8
+from r3d.light import LIGHT_GAMMA, AlphaTest, encode_srgb8, light, to_srgb8
+from r3d.mesh_source import with_triangles
 from r3d.obj import alpha_tested
 from r3d.ray_query import RayQuery
 from r3d.source.pictures import Picture, _seen, upright_axes
@@ -247,7 +248,8 @@ def _tiles(wall, texel):
 
 def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
     """The wall's lit Pictures. Rays go in along its normal from LAYER in front, past what sticks out of it and past the
-    triangles in the mask `hidden`, which stay geometry."""
+    triangles in the mask `hidden`, which stay geometry. A cut-out behind the wall shows where its texture is solid, a
+    curtain behind clear glass; one in front is ivy, geometry too."""
     from scipy import ndimage
 
     axes, front = wall.axes, wall.plane + LAYER * texel
@@ -255,12 +257,14 @@ def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
     low, high = np.reshape(wall.shape.bounds, (2, 2))
     shown = ((corners[..., 2] <= front + texel).all(axis=1) & (corners[..., 2].max(axis=1) > wall.plane - DEEP * texel)
              & (corners[..., :2].max(axis=1) > low).all(axis=1) & (corners[..., :2].min(axis=1) < high).all(axis=1)
-             & ~alpha_tested(src.textures)[src.tri_m])
+             & (~alpha_tested(src.textures)[src.tri_m] | (corners[..., 2] <= wall.plane).all(axis=1)))
     if hidden is not None:
         shown &= ~hidden
     shown[wall.rows] = True
     rows = np.flatnonzero(shown)
-    query, normals = RayQuery(src.p, src.tri_v[rows]), face_normals(src.p, src.tri_v[rows])[0]
+    drawn = with_triangles(src, src.tri_v[rows], src.tri_t[rows], src.tri_m[rows])
+    query = RayQuery(src.p, drawn.tri_v, hit_filter=AlphaTest(drawn, job.settings.alpha_keep))
+    normals = face_normals(src.p, drawn.tri_v)[0]
     owner = int(np.bincount(src.tri_o[wall.rows]).argmax())
     material = int(np.bincount(src.tri_m[wall.rows]).argmax())
     out = []
