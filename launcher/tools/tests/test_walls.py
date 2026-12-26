@@ -81,6 +81,20 @@ class WallTests(unittest.TestCase):
             self.assertEqual(np.isin(np.flatnonzero(own), wall.rows).tolist(), [goes] * own.sum())
 
     @needs_llvm
+    def test_surfaces_at_two_depths_are_two_walls(self):
+        """A wall set back beside another would pull its picture off the corner it reaches."""
+        src, both = found(grid(house(), (WIDE, 0, 2 * WIDE, HIGH), -1.5 * TEXEL, 12, 12))
+        self.assertEqual(sorted(round(wall.plane, 6) for wall in both), [-1.5 * TEXEL, 0.0])
+
+    @needs_llvm
+    def test_panels_and_pillars_too_small_alone_are_one_wall(self):
+        scene = Scene()
+        for k in range(8):
+            grid(scene, (60 * k, 0, 60 * k + 60, HIGH), -1.5 * TEXEL * (k % 2), 4, 0)
+        src, (wall,) = found(scene)
+        self.assertEqual(len(wall.rows), len(src.tri_v))
+
+    @needs_llvm
     def test_what_sticks_out_stays_whole(self):
         src, (wall,) = found(house().sign(at=(300.0, 100.0, 40.0), depth=44.0, owner=2))
         self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())

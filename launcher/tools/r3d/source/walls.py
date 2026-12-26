@@ -4,6 +4,7 @@ A wall is a connected upright stretch of triangles in one plane, whatever object
 closes around goes with it: panes, blinds and frames, each welded part whole or not at all, so what sticks out of the
 wall stays geometry. It becomes its own outline, cut into tiles (source/pictures.py's Picture) that hold the wall as it
 is lit: `texel` source units a texel around its gaps, PLAIN as long on bare wall. Every length here counts in texels."""
+import itertools
 from typing import NamedTuple
 
 import numpy as np
@@ -18,7 +19,10 @@ from r3d.texture.picture_pages import PAGE_SIDE, tile_sides
 from r3d.texture.texture_asset import BYTE_MAX
 
 PLAIN = 4
-# Off its plane a wall's own triangles lie at most this far.
+# Off its plane a wall's own triangles lie at most this far: a surface set back farther is another wall.
+FLAT = 1.0
+# As far in what is left, panels and pillars too small to be walls alone. Also the cell a wall's stretches are joined
+# in, and how far past its outline a part it takes may reach.
 LAYER = 2.0
 # The rays of its picture start this far in front, and a part it takes lies behind that: what it prints, it takes.
 REACH = LAYER + 1.0
@@ -87,7 +91,7 @@ def polygons(shape):
     return [part for part in getattr(shape, "geoms", [shape]) if part.geom_type == "Polygon" and part.area > 0]
 
 
-def _stretch(corners, area, free, seed, normals, cell):
+def _stretch(corners, area, free, seed, normals, cell, flatness):
     """(rows, axes, plane) of the connected stretch of near-coplanar triangles around `seed`."""
     from PIL import Image, ImageDraw
     from scipy import ndimage
@@ -96,8 +100,8 @@ def _stretch(corners, area, free, seed, normals, cell):
     plane = centre[seed] @ normal
     for _ in range(3):
         axes = upright_axes(normal * [1, 0, 1])
-        near = np.flatnonzero(free & (normals @ axes[2] > FLAT_COS) & (np.abs(centre @ axes[2] - plane) < 2 * cell))
-        rows = near[(np.abs(corners[near] @ axes[2] - plane) <= cell).all(axis=1)]
+        near = np.flatnonzero(free & (normals @ axes[2] > FLAT_COS) & (np.abs(centre @ axes[2] - plane) < 2 * flatness))
+        rows = near[(np.abs(corners[near] @ axes[2] - plane) <= flatness).all(axis=1)]
         if not len(rows):
             return None
         flat = corners[rows] @ axes[:2].T
@@ -148,17 +152,18 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
     corners = src.p[src.tri_v].astype(float)
     normals, area = face_normals(src.p, src.tri_v)
     solid = ~alpha_tested(src.textures)[src.tri_m] & ~held
-    free = solid & (np.abs(normals[:, 1]) < STEEP) & (area > 0)
+    upright = solid & (np.abs(normals[:, 1]) < STEEP) & (area > 0)
+    untried = {FLAT: upright, LAYER: upright.copy()}
     query, rng = RayQuery(src.p, src.tri_v), np.random.default_rng(0)
     layer, walls, used = LAYER * texel, [], np.zeros(len(corners), dtype=bool)
 
     def seen(points, normal):
         return float(np.isfinite(nearest(points, np.broadcast_to(normal, points.shape))).mean())
 
-    for seed in np.argsort(-area, kind="stable"):
-        if area[seed] < SEED_AREA * texel ** 2:
-            break
-        found = _stretch(corners, area, free, seed, normals, layer) if free[seed] else None
+    seeds = np.argsort(-area, kind="stable")[:np.count_nonzero(area >= SEED_AREA * texel ** 2)]
+    for flatness, seed in itertools.product((FLAT, LAYER), seeds):
+        free = untried[flatness]
+        found = _stretch(corners, area, free, seed, normals, layer, flatness * texel) if free[seed] else None
         free[seed] = False
         if found is None:
             continue
@@ -219,7 +224,8 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
         rows = np.union1d(rows, near[~used[near]])
         if len(rows) < LEAST_TRIANGLES:
             continue
-        used[rows], free[rows] = True, False
+        used[rows] = True
+        untried[FLAT][rows] = untried[LAYER][rows] = False
         walls.append(wall._replace(rows=rows, shape=shape))
         log(f"wall: {shape.area / texel ** 2:.0f} texels, {len(wall.gaps)} closed gaps, {len(rows)} triangles")
     return walls
