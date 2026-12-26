@@ -399,6 +399,8 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
         rgb = AlphaTest(sub, keep_alpha).rgba(hits, points)[:, :3]
         layer = clumps.triangle_layers(sub, hits, points, area, rgb)
         shape, report = clumps.fewest_planes(lambda upright: fit_covered(None, None, clumps.LayeredCards(layer, upright)))
+        if report is not None:
+            report['clump'] = True
         kind = 'clump' if shape is not None and decide.fit_passes(report) else None
     else:
         shape, report, kind = slab_or_crossed()

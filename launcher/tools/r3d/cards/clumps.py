@@ -70,10 +70,12 @@ def is_clump(p, tris, piece):
 
 
 def clump_rows(src, cards):
-    """{material: {object: its triangles}} of the clumps the card settings leave to choose."""
+    """{material: {object: its triangles}} of the clumps the card settings leave to choose. The cut-out leaves of an
+    object that holds a clump are one more."""
     chosen = {*cards.never, *cards.always}
-    free = ~alpha_tested(src.textures) & [name not in chosen for name in src.names]
-    rows = np.flatnonzero(free[src.tri_m])
+    named = np.array([name in chosen for name in src.names])
+    tested = alpha_tested(src.textures)
+    rows = np.flatnonzero(~(tested | named)[src.tri_m])
     _, part = np.unique(np.column_stack([src.tri_m[rows], src.tri_o[rows]]), axis=0, return_inverse=True)
     part = part.reshape(-1)
     many = np.bincount(part)[part] >= AGGREGATE_PIECES_MIN if len(rows) else np.zeros(0, bool)
@@ -86,6 +88,11 @@ def clump_rows(src, cards):
         own = rows[mine]
         if is_clump(src.p, src.tri_v[own], piece[mine]):
             found.setdefault(int(src.tri_m[own[0]]), {})[int(src.tri_o[own[0]])] = own
+    owners = sorted({owner for clumps in found.values() for owner in clumps})
+    leaves = np.flatnonzero((tested & ~named)[src.tri_m] & np.isin(src.tri_o, owners))
+    for own in grouped_indices(src.tri_m[leaves] * len(src.object_names) + src.tri_o[leaves]).values():
+        own = leaves[own]
+        found.setdefault(int(src.tri_m[own[0]]), {})[int(src.tri_o[own[0]])] = own
     return found
 
 

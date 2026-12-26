@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from r3d.cards import clumps, emit  # noqa: E402
+from r3d.cards import clumps, decide, emit  # noqa: E402
 from r3d.cards.pages import pack_pages  # noqa: E402
 
 LEAF = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.2]])
@@ -61,6 +61,20 @@ class Detection(unittest.TestCase):
         self.assertEqual(self.found((*leaves(200), 0), textures=(cut,)), {})
         for cards in (dict(never=("m0",), always=()), dict(never=(), always=("m0",))):
             self.assertEqual(self.found((*leaves(200), 0), cards=SimpleNamespace(**cards)), {})
+
+    def test_a_clumps_own_cut_out_leaves_are_one_too(self):
+        cut = SimpleNamespace(levels=[np.zeros((2, 2, 4))])
+        plant, strands, alone = leaves(200), leaves(5, seed=3), leaves(5, seed=4)
+        src = source((*plant, 0), (*strands, 1), (*alone, 1), textures=(None, cut))
+        src.tri_o[src.tri_o == 1] = 0
+        rows = clumps.clump_rows(src, CARDS)
+        self.assertEqual({m: {o: len(t) for o, t in objects.items()} for m, objects in rows.items()}, {0: {0: 200}, 1: {0: 5}})
+
+    def test_a_clump_may_miss_as_much_as_the_geometry_it_replaces(self):
+        report = dict(covered=1.0, spill=0.3, silhouette=0.35, ring_iou=0.4)
+        self.assertFalse(decide.fit_passes(report))
+        self.assertTrue(decide.fit_passes(dict(report, clump=True)))
+        self.assertFalse(decide.fit_passes(dict(report, clump=True, spill=0.5)))
 
     def test_touching_objects_are_told_apart_and_copies_share_a_group(self):
         p, t = leaves(200)
