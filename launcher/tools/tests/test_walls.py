@@ -58,6 +58,13 @@ class WallTests(unittest.TestCase):
         self.assertAlmostEqual(wall.shape.area, WIDE * HIGH, delta=1)
 
     @needs_llvm
+    def test_what_hangs_on_the_other_side_of_a_thin_wall_stays(self):
+        for box in ((300, 100, 340, 140), (180, 140, 220, 180)):  # behind the wall, behind the pane
+            src, (wall,) = found(grid(house(), box, -30.0, 2, 2))
+            self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())
+        self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), wall.rows).all())
+
+    @needs_llvm
     def test_what_sticks_out_stays_whole(self):
         src, (wall,) = found(house().sign(at=(300.0, 100.0, 40.0), depth=44.0, owner=2))
         self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())

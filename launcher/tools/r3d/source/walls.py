@@ -175,8 +175,14 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
                 wall.gaps.append(gap)
             else:
                 shape = shape.difference(gap)
-        # Every corner of a part it takes is inside the outline, and none is past LAYER or BEHIND.
-        low, high = np.reshape(shape.bounds, (2, 2)) - [[layer], [-layer]]
+        # Every corner of a part it takes is inside the outline, and none is past LAYER or BEHIND. One behind it
+        # goes when a ray of the picture meets it: another may hang on the other side of a thin wall.
+        low, high = np.reshape(shape.bounds, (2, 2))
+        spots = np.stack(np.meshgrid(*(np.arange(a, b, texel) for a, b in zip(low, high))), axis=-1)
+        spots = wall.placed(spots.reshape(-1, 2), off)
+        hit, _, face = query.first_hits(spots, np.broadcast_to(-axes[2], spots.shape))
+        shown = np.isin(np.arange(len(corners)), face[hit])
+        low, high = low - layer, high + layer
         near = np.setdiff1d(np.flatnonzero(solid & ~used & (np.abs(corners[:, 0] @ axes[2] - plane) < DEEP * texel)
                                            & (corners[:, 0] @ axes[:2].T > low).all(axis=1)
                                            & (corners[:, 0] @ axes[:2].T < high).all(axis=1)), rows)
@@ -188,7 +194,9 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
             fits &= (at[..., 2] <= plane + layer).all(axis=1) & (at[..., 2] >= plane - BEHIND * texel).all(axis=1)
             part = _edge_parts(corners[near])
             part = np.unique(np.column_stack([src.tri_o[near], part]), axis=0, return_inverse=True)[1].ravel()
-            fits = ~(np.bincount(part, ~fits) > 0)[part]
+            behind = np.bincount(part, (at[..., 2] < plane - layer).any(axis=1)) > 0
+            behind &= np.bincount(part, shown[near]) == 0
+            fits = ~(behind | (np.bincount(part, ~fits) > 0))[part]
             # A pane can span an opening at the outline's edge with its corners on it: the outline grows over it.
             flat = shapely.polygons(at[fits & ~used[near]][..., :2])
             over = flat[(shapely.area(flat) > 0) & ~shapely.covers(shape.buffer(layer), flat)]
