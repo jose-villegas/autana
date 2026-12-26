@@ -787,9 +787,12 @@ def mesh_recipe(job, scene, tools):
     if job.settings.cards is not None:
         recipe["card_probes"] = canonical(job.settings.fit.probes)
         recipe["card_fit_reserve"] = job.renderer.fit is not None
+    measured_size = canonical(getattr(getattr(job.renderer.fit, "score", None), "size", None))
     if job.settings.pictures:
         recipe["picture_probes"] = canonical(job.settings.fit.probes)
-        recipe["picture_size"] = canonical(getattr(getattr(job.renderer.fit, "score", None), "size", None))
+        recipe["picture_size"] = measured_size
+    elif simplify and scene is not None and scene.region is not None:
+        recipe["switch_size"] = measured_size  # the picture an impostor's switch is measured in
     if visibility or ((job.settings.cards is not None or job.settings.pictures or (simplify and simplify.seal_seams))
                       and scene is not None and scene.camera is not None):
         recipe["camera"] = camera_inputs(scene)

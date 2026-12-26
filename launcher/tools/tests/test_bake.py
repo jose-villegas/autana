@@ -1335,6 +1335,22 @@ class PosesTests(FittedBakeCase):
         self.assertNotEqual(moved, bake.mesh_recipe(self.job, self.scene, TOOL_KEYS),
                             "the seal's probes stand by the camera whether the mesh is lit or not")
 
+    def test_a_start_that_measures_impostors_is_keyed_by_the_picture_they_are_measured_in(self):
+        self.job.settings.pictures = False
+        self.job.renderer.fit.score = types.SimpleNamespace(size=(368, 448))
+
+        def starts():
+            keys = []
+            for size in ((368, 448), (184, 224)):
+                self.job.renderer.fit.score.size = size
+                keys.append(bake.mesh_recipe(self.job, self.scene, TOOL_KEYS))
+            return keys
+
+        self.scene.region = None
+        self.assertEqual(*starts(), "without a camera region no switch is measured")
+        self.scene.region = ((-1, -1, -1), (1, 1, 1))
+        self.assertNotEqual(*starts())
+
     def test_a_double_sided_mesh_is_keyed_by_the_camera_region_alone(self):
         self.job.renderer.visibility = None
         self.job.settings.simplify.seal_seams = False
