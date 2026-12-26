@@ -422,11 +422,15 @@ Each source object has a floor at the smaller of its source triangle count and
 its oriented box's count. A partially masked object keeps its floor on the
 remaining geometry. An entirely alpha-masked object emits nothing.
 
+[Branches hidden by cutouts](Cards.md#covered-branches) leave the rest before
+the importer measures its floors. An object made entirely of those branches
+needs neither a floor nor a visibility box.
+
 A seen object under its floor uses its own mesh at the floor count. A mesh
 with locked vertices can retain its source triangles. With no visibility step,
 every object is treated as seen.
 
-A material part left without a triangle gets its own floor shape beside the
+A visible material part left without a triangle gets its own floor shape beside the
 collapsed surface. No triangle is removed for it, since a neighbouring part
 may have spread over its area.
 

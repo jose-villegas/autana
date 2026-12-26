@@ -15,11 +15,72 @@ from r3d.cards import CARD_LIMIT, CARD_RADIUS, CARD_SPILL_MAX, choose, decide, e
 from r3d.fit.held_parts import EXACT, PINNED
 from r3d.source import selection
 from r3d.source.selection import StandInOwnership
+from r3d.thin import AGGREGATE_PIECES_MIN
 from r3d.views.probes import ProbeViews
 from tests.r3d_env import needs_llvm
 
 
 class CoverageTest(unittest.TestCase):
+    def test_many_connected_solid_faces_do_not_trigger_foliage_probes(self):
+        # A fan with separate source indices along the seams still welds into one piece.
+        n = AGGREGATE_PIECES_MIN
+        x = np.arange(n + 1)
+        edge = np.column_stack([x, np.ones_like(x), np.zeros_like(x)])
+        points = np.stack([np.zeros_like(edge[:-1]), edge[:-1], edge[1:]], axis=1).reshape(-1, 3)
+        tris = np.arange(len(points)).reshape(-1, 3)
+        src = NS(p=points, tri_v=np.vstack([tris, tris]), tri_m=np.repeat([0, 1], n), tri_o=np.repeat([0, 1], n))
+        self.assertFalse(foliage.covered_branches(src, np.array([True, False]), self.fail, self.fail).any())
+
+    @needs_llvm
+    def test_only_stems_showing_through_cutouts_need_a_floor(self):
+        from r3d.obj import Texture
+        from r3d.worker_pool import NULL_RECORDER
+
+        # Two ranks of stems, each behind separate leaves. The lower rank shows through the bottom half
+        # of its texture. A different owner has no stem visible at all.
+        n = AGGREGATE_PIECES_MIN
+        centres = np.array([(x, y, 0.) for y in (-1, 1) for x in range(n)], float)
+        centres[:, 0] -= centres[:, 0].mean()
+        quad = np.array([[-1., -1., 0.], [-1., 1., 0.], [1., 1., 0.], [1., -1., 0.]])
+        leaves = centres[:, None] + quad * .45
+        stems = centres[:, None] + quad * [.15, .35, 1.] + [0., 0., .1]
+        points = np.vstack([leaves, stems]).reshape(-1, 3)
+        uv = np.tile(quad[:, :2] * .5 + .5, (len(centres) * 2, 1))
+        uv[n * len(quad):len(centres) * len(quad), 1] = .75
+        texture = np.ones((2, 2, 4))
+        texture[1, :, 3] = 0.
+        faces = np.array([[0, 1, 2], [0, 2, 3]])
+        tris = (np.arange(0, len(points), len(quad))[:, None, None] + faces).reshape(-1, 3)
+        owners = np.repeat([0, 0, 1, 2], n * len(faces))
+        rows = np.arange(len(tris))
+        src = NS(p=points, tri_v=tris, tri_t=tris, uv=uv, tri_o=owners, tri_m=(owners != 0).astype(int),
+                 names=['cut', 'solid'], textures=[Texture.from_levels([texture]), None], object_names=['a', 'b', 'c'])
+        settings = NS(position_scale=None, double_sided=[], curves=False, simplify=True, alpha_keep=.5,
+                      seed=1, thin=None, fit=NS())
+        job = NS(settings=settings, renderer=NS(visibility=NS(rounds=1), variant=NS(triangles=n)), bake=None)
+        pose = np.array([0., 0., -n, 0., 0., 1.])
+
+        def covered():
+            return foliage.covered_branches(src, plan.cut, plan.bar_views, lambda: emit.source_query(src, settings))
+
+        plan = NS(source=src, kept=src, keep=slice(None), selected={}, units=[], ownership=StandInOwnership(len(rows)),
+                  rows=rows, cut=np.array([True, False]), pictures=[], copy_objects=[], meshes=[],
+                  returned=np.zeros(len(rows), bool), covered_branches=covered,
+                  bar_views=lambda: (ProbeViews([], [pose], {}), n * 16))
+        plan.ownership.claim(rows[owners == 0], 'leaf cards')
+        with patch.object(selection, 'visible_triangles', side_effect=lambda *a: np.ones(len(a[3]), bool)):
+            rest = selection.rest_geometry(job, NS(), src, plan, carve=False, recorder=NULL_RECORDER)
+        np.testing.assert_array_equal(rest.shown[0], tris[owners == 1])
+        np.testing.assert_array_equal(rest.visible_rows, rows[owners == 1])
+        np.testing.assert_array_equal(rest.drawn_elsewhere, [0, 2])
+        np.testing.assert_array_equal(plan.ownership.claimed, owners == 0)
+
+        # A distant screen hides the same pixels but doesn't belong to the stems.
+        src.p = points.copy()
+        behind = src.p[len(leaves) * len(quad):]
+        behind += behind - pose[:3]
+        self.assertFalse(covered().any())
+
     def test_one_sided_price_looks_past_a_back_face(self):
         points = np.array([[0., 0., 1.], [1., 0., 1.], [0., 1., 1.]])
         p = np.vstack([points, 2 * points])

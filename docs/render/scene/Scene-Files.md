@@ -278,6 +278,9 @@ Each try's points come from a key made of the triangle's corners and the seed.
 Removing other faces, as cards do, leaves a triangle's tries unchanged: only
 what occludes it changes its verdict.
 
+For a simplified probe fit, [covered branches](../offline/Cards.md#covered-branches)
+also face a pixel test against the full source, including cutout textures.
+
 The image is the same import with the cull off above and on below, cropped
 where they differ most: without the cull the budget goes to hidden surfaces.
 

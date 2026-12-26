@@ -74,6 +74,22 @@ green nor the orange linden group got cards. For leaves left as geometry,
 triangles. Optional [thinning](Mesh-Import.md#thin) keeps a share of the
 remaining pieces and enlarges them to preserve area.
 
+### Covered branches
+
+The region test cannot see the cover of a leaf that left the mesh for a
+card. A simplified probe fit with region visibility checks that cover in
+the training and held-out views. It uses the source textures, not solid
+rectangles around their leaves.
+
+The test applies to solid object/material parts with at least
+`AGGREGATE_PIECES_MIN` separate pieces. Count their pixels without cutouts,
+then trace those rays again with cutouts. Cover counts within two cutout
+triangle diagonals, not across the scene.
+
+If that cover hides at least `CARD_SEE_THROUGH_MIN` of the pixels, omit
+pieces with no visible pixel. One pixel through a gap keeps the connected
+stem for ordinary simplification. Leaf selection and thinning stay the same.
+
 ## Card price
 
 First compare silhouettes against the [alpha-tested source](Bake-Method.md#fidelity-against-a-reference).

@@ -25,7 +25,7 @@ from r3d.light import mean_area, visible_from_region
 from r3d.lit_mesh import POSITION_SCALE
 from r3d.mesh_source import with_triangles
 from r3d.objects import stand_ins
-from r3d.objects.carve import free_repeats
+from r3d.objects.carve import FREE_REPEAT, free_repeats
 from r3d.objects.stacked_copies import stacked_copies, unique_source
 from r3d.poses import focal_px
 from r3d.ray_query import RayQuery
@@ -362,6 +362,17 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
             ownership.claim(rest_rows[rows], 'bar floor')
         for rows, _, _ in plan.meshes:
             ownership.claim(rows, 'geometry floor')
+        # Count the original rows for thinning. Only the subsequent geometry floors see the reduction.
+        if visibility and settings.simplify and getattr(settings, 'fit', None) and settings.alpha_keep is not None:
+            hidden = plan.covered_branches()[rest_rows]
+            hidden &= (held == FREE) & ~returned & ~ownership.claimed[rest_rows]
+            hidden &= ~np.isin(src.tri_o, [obj for obj, rule in selected.items() if rule != FREE_REPEAT])
+            if hidden.any():
+                seen &= ~hidden
+                visible_rows = np.setdiff1d(visible_rows, rest_rows[hidden])
+                covered = np.setdiff1d(src.tri_o[hidden], src.tri_o[~hidden])
+                drawn_elsewhere = np.union1d(drawn_elsewhere, covered)
+                log(f"cutouts: {hidden.sum()} hidden triangles, {len(covered)} whole objects")
         points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects)
         step["triangles_out"] = len(shown[0])
     return SimpleNamespace(src=src, occluder=occluder, selected=selected, curve_parts=curve_parts,
@@ -436,6 +447,10 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     def bar_views():
         return probe_views(settings, scene, source=src, query=query()), probe_face(settings)
 
+    @cache
+    def covered_branches():
+        return foliage.covered_branches(src, cut, bar_views, query)
+
     units = window_grilles_left(src, settings, units, dropped, bar_views, query)
     pictures, picture_report = [], None
     if getattr(settings, "pictures", False):
@@ -454,6 +469,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
                            dropped=dropped, units=units, ownership=fresh_ownership(), pictures=pictures,
                            picture_report=picture_report,
                            returned=np.zeros(len(src.tri_v), bool), meshes=[], bar_views=bar_views,
+                           covered_branches=covered_branches,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
     if settings.cards is None:
         return plan

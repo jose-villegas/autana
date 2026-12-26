@@ -1,4 +1,4 @@
-"""Compare a partial material's remaining leaf clusters with the thinned rest mesh."""
+"""Test leaf cover and compare remaining leaf clusters with the thinned rest mesh."""
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -8,12 +8,12 @@ from scipy import ndimage
 from scipy.sparse.csgraph import connected_components
 
 from r3d import log
-from r3d.cards import CARD_LIMIT, CARD_RADIUS, decide, emit
+from r3d.cards import CARD_LIMIT, CARD_RADIUS, CARD_SEE_THROUGH_MIN, decide, emit
 from r3d.cards.bake import KEEP_COVERAGE
 from r3d.cards.choose import material_samples
 from r3d.cards.volume import replace_with_cards
 from r3d.fit.held_parts import EXACT
-from r3d.geometry import compact, face_normals
+from r3d.geometry import compact, face_normals, grouped_indices
 from r3d.import_settings import seal_camera
 from r3d.leaks import BEHIND, OPENING, view_batches
 from r3d.light import AlphaTest
@@ -22,8 +22,64 @@ from r3d.mesh_source import with_triangles
 from r3d.ray_query import RayQuery
 from r3d.reference_set import PROBE_SEED, probe_face
 from r3d.stage_progress import progressed
+from r3d.thin import AGGREGATE_PIECES_MIN, pieces
 from r3d.views import probes
 from render.colour_maths import BLUR_SIGMA
+
+# One leaf diagonal misses stems inside a crown. Two reach them without counting a hedge in front of a fence.
+COVER_REACH = 2
+
+
+def covered_branches(src, cut, get_views, get_query):
+    """Unseen connected members of solid aggregates screened by cutouts in the probe views."""
+    masked = cut[src.tri_m]
+    hidden = np.zeros(len(masked), bool)
+    if not masked.any():
+        return hidden
+    bounds, parts = [], []
+    target = np.zeros_like(masked)
+    for rows in grouped_indices(src.tri_o * len(cut) + src.tri_m).values():
+        if masked[rows[0]] or len(rows) < AGGREGATE_PIECES_MIN:
+            continue
+        p, t = compact(src.p, src.tri_v[rows])
+        labels = pieces(p, t, src.tri_m[rows])
+        if len(np.unique(labels)) >= AGGREGATE_PIECES_MIN:
+            target[rows] = True
+            parts.append((rows, labels))
+            bounds.append((p.min(axis=0), p.max(axis=0)))
+    if not parts:
+        return hidden
+
+    # Only pixels reaching a candidate without cutouts can tell us what the cutouts hide.
+    faces, side = get_views()
+    views = [(side, side, faces.face_lens, pose) for pose in (*faces.training, *faces.held_out)]
+    solid = np.flatnonzero(~masked)
+    bare = RayQuery(src.p, src.tri_v[solid])
+    query = get_query()
+    reach = np.zeros(len(masked))
+    reach[masked] = COVER_REACH * np.linalg.norm(np.ptp(src.p[src.tri_v[masked]], axis=1), axis=1)
+    projected = np.zeros(len(masked), int)
+    covered = np.zeros(len(masked), int)
+    visible = np.zeros_like(masked)
+    for _, _, eyes, rays in view_batches(views, bounds, ray_limit=side ** 2 * len(probes.FACES)):
+        hit, depth, tri = bare.first_hits(eyes, rays)
+        ids = np.flatnonzero(hit)
+        ids = ids[target[solid[tri[ids]]]]
+        if not len(ids):
+            continue
+        rows = solid[tri[ids]]
+        hit, distance, front = query.first_hits(eyes[ids], rays[ids])
+        front = np.where(hit, front, 0)
+        blocked = hit & masked[front]
+        near = blocked & (depth[ids] - distance <= reach[front])
+        np.add.at(projected, rows, 1)
+        np.add.at(covered, rows[near], 1)
+        visible[rows[~blocked]] = True
+    for rows, labels in parts:
+        pixels = projected[rows].sum()
+        if pixels and covered[rows].sum() >= CARD_SEE_THROUGH_MIN * pixels:
+            hidden[rows] = ~np.isin(labels, labels[visible[rows]])
+    return hidden
 
 
 def partial(src, plan, thin=None):
