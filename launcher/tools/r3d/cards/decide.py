@@ -9,6 +9,7 @@ from r3d.cards import (CARD_COVERED_MIN, CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE
                        CARD_MATCH_UNIT, CARD_RING_SILHOUETTE_MIN, CARD_SEE_THROUGH_MIN,
                        CARD_SILHOUETTE_MIN, CARD_SPILL_MAX)
 from r3d.import_settings import SettingsError, seal_camera
+from r3d.cards import clumps
 from r3d.cards.bake import QUAD_TRIANGLES
 from r3d.cards.choose import material_samples, side_splits
 from r3d.cards.floor_saving import group_savings
@@ -40,6 +41,7 @@ class CardGroup:
     unit: ThinUnit | None = None
     units: dict[int, UnitCopy] | None = None
     excluded: tuple[UnitCopy, ...] = ()
+    clump: bool = False
 
     def owner(self, copy):
         index = int(copy.object_name)
@@ -432,10 +434,14 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
         for copy in copies:
             log(f"cards: unit {src.object_names[copy.owner]}[{copy.ordinal}]: "
                 f"bars={copy.unit.bars} planar={copy.unit.planar}")
-        barred = {i: copy for i, copy in enumerate(copies) if copy.unit.is_row and not copy.unit.flush}
+        for group in clumps.groups(src, settings.cards):
+            consider(group)
+        clumped = replaced_triangles(src, [shape['rule']['match'] for _, shape, _ in accepted], units=units)
+        barred = {i: copy for i, copy in enumerate(copies)
+                  if copy.unit.is_row and not copy.unit.flush and not clumped[copy.unit.triangles].any()}
         for group in unit_candidates(src, barred):
             consider(group)
-        reserved = [copy for group, _, _ in accepted for copy in group.units.values()]
+        reserved = [copy for group, _, _ in accepted if group.unit is not None for copy in group.units.values()]
         for group in candidates(src, settings, rules, reserved=reserved, position_scale=position_scale):
             consider(group)
         if any(not unit.is_row for unit in units):
