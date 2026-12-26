@@ -1,8 +1,9 @@
 """A mesh's cluster level hierarchy (meshoptimizer's clusterlod, through
 lod/clusterlod.cpp): the finest clusters, then coarser ones simplified from
 groups of them with each group's border locked, until a group no longer
-simplifies. Input is welded and position-only, so the simplifier sees one
-surface rather than a strip per colour.
+simplifies. A group that loses a piece is charged for it (lod/lost_surface.h).
+Input is welded and position-only, so the simplifier sees one surface rather
+than a strip per colour.
 
 The library is meshoptimizer's sources and lod/clusterlod.cpp, built into
 .cache/ beside meshopt.py's own; a mesh baked with levels keys on both.
@@ -37,7 +38,7 @@ def _library():
             raise SystemExit(f"{demo} is missing: run `git submodule update --init third_party/upstream/meshoptimizer`")
         _lib = build_shared("clusterlod", CACHE, [*sorted(SOURCE.glob("*.cpp")), CLUSTERLOD],
                             find_compiler("CXX", ("c++", "g++", "clang++"), "C++"), flags=(f"-I{SOURCE}", f"-I{demo}"),
-                            depends=(demo / "clusterlod.h",), log=log)
+                            depends=(demo / "clusterlod.h", CLUSTERLOD.with_name("lost_surface.h")), log=log)
     return _lib
 
 
@@ -52,18 +53,29 @@ class Levels(NamedTuple):
     cluster_box: np.ndarray     # C x 2 x 3: lo and hi of its vertices, for the frustum
     own_sphere: np.ndarray      # C x 4: the group simplified into it; its bounds on the finest level
     own_error: np.ndarray       # C: that group's error, 0 on the finest level
+    own_moved: np.ndarray       # C: the part of it the simplifier moved the surface by, without what was lost
     parent_sphere: np.ndarray   # C x 4: the group it belongs to
     parent_error: np.ndarray    # C: that group's error of simplifying; inf on a terminal group
     cluster_refined: np.ndarray  # C: the group simplified into it, or -1 on the finest level
     cluster_group: np.ndarray   # C: the group it belongs to
 
 
-def build_levels(positions, triangles, cluster_triangles, locked=None, finest=None):
+def lost_width(positions, fine, coarse, two_sided=False):
+    """Half the width of the widest part of the `fine` triangles (N x 3) that the `coarse` ones leave uncovered."""
+    p = np.ascontiguousarray(positions, dtype=np.float32)
+    f, c = (np.ascontiguousarray(t, dtype=np.uint32).reshape(-1) for t in (fine, coarse))
+    lib = _library()
+    lib.lod_lost.restype = ctypes.c_double
+    p_, f_, c_ = (a.ctypes.data_as(ctypes.c_void_p) for a in (p, f, c))
+    return lib.lod_lost(p_, f_, ctypes.c_size_t(len(f)), c_, ctypes.c_size_t(len(c)), ctypes.c_int(two_sided))
+
+
+def build_levels(positions, triangles, cluster_triangles, locked=None, finest=None, two_sided=False):
     """The levels of a welded mesh (V x 3 positions, T x 3 triangles) with
     clusters of at most `cluster_triangles`; `locked`, one flag per vertex,
     keeps those vertices at every level. `finest`, triangles per cluster with
     each cluster's triangles consecutive, is the finest level as given; without
-    it clusterlod cuts its own."""
+    it clusterlod cuts its own. `two_sided` when neither side is culled."""
     lib = _library()
     size = int(np.clip(cluster_triangles, CLUSTER_TRIANGLES_MIN, CLUSTER_TRIANGLES_MAX))
     p = np.ascontiguousarray(positions, dtype=np.float32)
@@ -75,7 +87,9 @@ def build_levels(positions, triangles, cluster_triangles, locked=None, finest=No
     lib.lod_build.restype = c
     handle = lib.lod_build(p.ctypes.data_as(c), ctypes.c_size_t(len(p)), i.ctypes.data_as(c), ctypes.c_size_t(len(i)),
                            ctypes.c_size_t(size), None if locks is None else locks.ctypes.data_as(c),
-                           None if given is None else given.ctypes.data_as(c), ctypes.c_size_t(0 if given is None else len(given)))
+                           None if given is None else given.ctypes.data_as(c),
+                           ctypes.c_size_t(0 if given is None else len(given)),
+                           ctypes.c_int(two_sided))
     if not handle:
         raise ValueError(f"the given finest clusters do not fit clusterlod's clusters of {size} triangles and vertices")
     try:
@@ -85,7 +99,7 @@ def build_levels(positions, triangles, cluster_triangles, locked=None, finest=No
         out = dict(indices=np.empty(index_count, np.uint32), cluster_first=np.empty(clusters, np.uint32),
                    cluster_sphere=np.empty((clusters, 4), np.float32), cluster_refined=np.empty(clusters, np.int32),
                    cluster_group=np.empty(clusters, np.int32), group_sphere=np.empty((groups, 4), np.float32),
-                   group_error=np.empty(groups, np.float32))
+                   group_error=np.empty(groups, np.float32), group_moved=np.empty(groups, np.float32))
         lib.lod_read(c(handle), *(array.ctypes.data_as(c) for array in out.values()))
     finally:
         lib.lod_free(c(handle))
@@ -103,5 +117,6 @@ def build_levels(positions, triangles, cluster_triangles, locked=None, finest=No
     return Levels(positions=positions, indices=indices, cluster_first=first,
                   cluster_triangles=np.diff(np.append(first, index_count)) // 3, cluster_box=box,
                   own_sphere=np.where(finest[:, None], out["cluster_sphere"].astype(np.float64), spheres[source]),
-                  own_error=np.where(finest, 0.0, error[source]), parent_sphere=spheres[group],
-                  parent_error=error[group], cluster_refined=refined, cluster_group=group)
+                  own_error=np.where(finest, 0.0, error[source]),
+                  own_moved=np.where(finest, 0.0, out["group_moved"].astype(np.float64)[source]),
+                  parent_sphere=spheres[group], parent_error=error[group], cluster_refined=refined, cluster_group=group)

@@ -7,9 +7,9 @@ with the positions both share locked so the two never part. clusterlod's
 finest clusters are level 0 and keep the bake's own triangles and colours. A
 coarser cluster's vertices are a subset of the finer ones; its group's inner
 vertices are pushed outward until no finer vertex lies outside it, at most by
-the group's error, so a coarser level covers what the finer one covered, short
-of rounding to ticks and of a point next to the locked border. Its
-border stays where the finer level put it, and neighbours never crack. A
+what the simplifier moved them, so a coarser level covers what the finer one
+covered, short of rounding to ticks and of a point next to the locked border.
+Its border stays where the finer level put it, and neighbours never crack. A
 coarse cluster fits its vertex colours to samples across its faces. Each
 sample reads the nearest level-0 point facing its way, as does the middle
 of each flat triangle.
@@ -155,18 +155,18 @@ class Level0:
         return self.face[self.nearest(points, normals)[0]]
 
 
-def quantised_groups(sphere, error, sources):
+def quantised_groups(sphere, error, sources, pushed=0.0):
     """(rows, kept): each group's (centre, radius, error) in ticks, rounded
     outward and up and grown to hold every group in `sources[g]` (all of a
-    lower id) with LOD_ENCLOSE_MARGIN to spare, and whether it fits the
-    format; a group over a dropped one is dropped."""
+    lower id) with LOD_ENCLOSE_MARGIN to spare and vertices `pushed` out of it,
+    and whether it fits the format; a group over a dropped one is dropped."""
     rows = np.zeros((len(sphere), 5), dtype=np.int64)
+    pushed = np.broadcast_to(pushed, len(sphere))
     kept = np.ones(len(sphere), dtype=bool)
     for g in range(len(sphere)):
         centre = np.rint(sphere[g, :3]).astype(np.int64)
         shift = np.linalg.norm(sphere[g, :3] - centre)
-        # The push moves a vertex by at most the error, outward of the sphere clusterlod measured.
-        radius = int(np.ceil(sphere[g, 3] + shift + error[g]))
+        radius = int(np.ceil(sphere[g, 3] + shift + pushed[g]))
         err = int(np.ceil(error[g]))
         for s in sources[g]:
             kept[g] &= kept[s]
@@ -219,12 +219,12 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster):
         used[side, wt[keep & (double == side)].reshape(-1)] = True
     shared = used[0] & used[1]
     level0 = Level0(q, col, tris[keep], None if face is None else np.asarray(face)[keep])
-    entries, coarse, spheres, errors, sources = [], [], [], [], []
+    entries, coarse, spheres, errors, sources, pushed = [], [], [], [], [], []
     for side in (0, 1):
         member = np.flatnonzero(keep & (double == side))
         if len(member):
             levels = build_levels(welded, wt[member], meshlet_triangles, shared,
-                                  np.unique(cluster[member], return_counts=True)[1])
+                                  np.unique(cluster[member], return_counts=True)[1], two_sided=bool(side))
             side_entries, side_coarse, side_groups = side_levels(levels, welded, wt, tris, face, member, side,
                                                                  len(spheres))
             entries += side_entries
@@ -232,9 +232,10 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster):
             spheres += side_groups[0]
             errors += side_groups[1]
             sources += side_groups[2]
+            pushed += side_groups[3]
     # The plain bake's clusters in its order, both sidednesses together.
     entries = [{k: v for k, v in e.items() if k != "rows"} for e in sorted(entries, key=lambda e: int(e["rows"][0]))]
-    rows, kept = quantised_groups(np.array(spheres).reshape(-1, 4), np.array(errors), sources)
+    rows, kept = quantised_groups(np.array(spheres).reshape(-1, 4), np.array(errors), sources, np.array(pushed))
     cost = np.zeros((len(rows), 3), dtype=np.int64)
     for e in coarse:
         cost[e["own"]] += (len(np.unique(e["corners"].reshape(-1, 3), axis=0)), len(e["corners"]), 1)
@@ -248,8 +249,8 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster):
 def side_levels(levels, welded, wt, tris, face, member, side, group_base):
     """One sidedness's level-0 entries, its coarse clusters (welded corner ids
     and drawn corner positions), and its groups that have simplified
-    clusters: their spheres, errors and source groups, numbered from
-    group_base."""
+    clusters: their spheres, errors, source groups and the most their vertices
+    were pushed, numbered from group_base."""
     first, count = levels.cluster_first, levels.cluster_triangles
     corner_ids = [levels.indices[first[c]:first[c] + 3 * count[c]].reshape(-1, 3) for c in range(len(first))]
     by_shape = defaultdict(list)
@@ -274,14 +275,14 @@ def side_levels(levels, welded, wt, tris, face, member, side, group_base):
         entries.append({"double": side, "rows": rows, "tris": tris[rows],
                         "face": None if face is None else np.asarray(face)[rows],
                         "own": LOD_NONE, "parent": group_id(levels.cluster_group[c])})
-    spheres, errors, sources = [], [], []
+    spheres, errors, sources, pushed = [], [], [], []
     for g in np.flatnonzero(produced):
         inputs = np.flatnonzero(levels.cluster_group == g)
         outputs = np.flatnonzero(levels.cluster_refined == g)
-        error = float(levels.own_error[outputs[0]])
+        cap = float(levels.own_moved[outputs[0]])
         moved = push_outward(np.concatenate([corner_ids[c] for c in inputs]),
                              np.concatenate([drawn[c] for c in inputs]),
-                             np.concatenate([corner_ids[c] for c in outputs]), error)
+                             np.concatenate([corner_ids[c] for c in outputs]), cap)
         at = 0
         for c in outputs:
             drawn[c] = moved[at:at + len(corner_ids[c])]
@@ -289,9 +290,10 @@ def side_levels(levels, welded, wt, tris, face, member, side, group_base):
             coarse.append({"double": side, "corners": drawn[c], "own": group_id(g),
                            "parent": group_id(levels.cluster_group[c])})
         spheres.append(levels.own_sphere[outputs[0]])
-        errors.append(error)
+        errors.append(float(levels.own_error[outputs[0]]))
+        pushed.append(cap)
         sources.append(sorted({group_id(levels.cluster_refined[c]) for c in inputs} - {LOD_NONE}))
-    return entries, coarse, (spheres, errors, sources)
+    return entries, coarse, (spheres, errors, sources, pushed)
 
 
 def finish(q, col, level0, entries, coarse, rows, kept):
