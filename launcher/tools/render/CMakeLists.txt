@@ -92,21 +92,15 @@ else()
     target_link_options(autana_render PRIVATE "-Wl,--exclude-libs,ALL")
 endif()
 
+# A build step, not configure: every file the configure depends on is an input
+# of each scene build (scene/dependencies.py), and these are all the headers.
 file(GLOB_RECURSE format_headers CONFIGURE_DEPENDS "${launcher}/main/*.h")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${format_headers})
-set(rows "")
-foreach(header IN LISTS format_headers)
-    file(STRINGS "${header}" defines REGEX "^#define[ \t]+[A-Z0-9_]+_VERSION[ \t]+[0-9]+U?([ \t]|$)")
-    foreach(define IN LISTS defines)
-        string(REGEX MATCH "^#define[ \t]+([A-Z0-9_]+_VERSION)[ \t]+([0-9]+)" match "${define}")
-        set(name "${CMAKE_MATCH_1}")
-        set(version "${CMAKE_MATCH_2}")
-        if(NOT name MATCHES "_AT_VERSION$|^ASSET_DIRECTORY_HEADER_VERSION$")
-            string(APPEND rows "{\"${name}\", ${version}},\n")
-        endif()
-    endforeach()
-endforeach()
-file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/render_formats.inc" CONTENT "${rows}" @ONLY)
+set(render_formats "${CMAKE_CURRENT_BINARY_DIR}/render_formats.inc")
+add_custom_command(OUTPUT "${render_formats}"
+    COMMAND "${CMAKE_COMMAND}" "-DMAIN=${launcher}/main" "-DOUTPUT=${render_formats}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/render_formats.cmake"
+    DEPENDS ${format_headers} "${CMAKE_CURRENT_LIST_DIR}/render_formats.cmake" VERBATIM)
+target_sources(autana_render PRIVATE "${render_formats}")
 
 if(PROJECT_IS_TOP_LEVEL)
     add_executable(stream_render)
