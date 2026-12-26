@@ -116,6 +116,44 @@ class WallTests(unittest.TestCase):
             self.assertAlmostEqual(back.shape.bounds[2], WIDE, places=6)
             self.assertEqual(len(walls.polygons(back.shape)), 1)
 
+    @staticmethod
+    def lettered(box=(280, 60, 360, 90), height=3.0, slant=0.0):
+        """(source, its wall, the rows of a cut-out of its own object in `box`, its top `slant` nearer the viewer)."""
+        scene = house(pane=None, steps=6)
+        scene.texture = picture_texture(alpha=0.0)
+        left, bottom, right, top = box
+        scene.fan([(left, bottom, height), (right, bottom, height), (right, top, height + slant),
+                   (left, top, height + slant)], ((0, 0), (1, 0), (1, 1), (0, 1)), 2, 1)
+        src, (wall,) = found(scene)
+        return src, wall, np.flatnonzero(src.tri_o == 2)
+
+    def printed(self, src, wall, *, taken=()):
+        mask = np.zeros(len(src.tri_v), bool)
+        mask[list(taken)] = True
+        return walls.with_cut_outs(src, [wall], TEXEL, mask, log=lambda _: None)[0]
+
+    @needs_llvm
+    def test_flat_lettering_goes_into_its_wall(self):
+        src, wall, letters = self.lettered()
+        self.assertFalse(np.isin(letters, wall.rows).any())
+        wall = self.printed(src, wall)
+        self.assertTrue(np.isin(letters, wall.rows).all())
+        fine = min(walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None), key=lambda picture: picture.size[1])
+        self.assertLessEqual(fine.size[0] / fine.tile.shape[1], walls.PRINT * TEXEL)
+
+    @needs_llvm
+    def test_a_cut_out_stays_off_a_wall_it_does_not_lie_on(self):
+        for name, scene in {"far": {"height": LAYER + 1.0}, "slanted": {"slant": 6.0}, "over the edge":
+                            {"box": (440, 60, 520, 90)}, "small": {"box": (300, 60, 312, 72)}}.items():
+            with self.subTest(name):
+                src, wall, own = self.lettered(**scene)
+                self.assertFalse(np.isin(own, self.printed(src, wall).rows).any())
+
+    @needs_llvm
+    def test_a_cut_out_something_else_owns_keeps_its_owner(self):
+        src, wall, own = self.lettered()
+        self.assertFalse(np.isin(own, self.printed(src, wall, taken=own[:1]).rows).any())
+
     @needs_llvm
     def test_what_sticks_out_stays_whole(self):
         src, (wall,) = found(house().sign(at=(300.0, 100.0, 40.0), depth=44.0, owner=2))

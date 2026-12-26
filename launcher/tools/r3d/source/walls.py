@@ -19,6 +19,8 @@ from r3d.texture.picture_pages import PAGE_SIDE, tile_sides
 from r3d.texture.texture_asset import BYTE_MAX
 
 PLAIN = 4
+# A texel of a cut-out printed on the wall, lettering, in the wall's.
+PRINT = 0.5
 # Off its plane a wall's own triangles lie at most this far: a surface set back farther is another wall.
 FLAT = 1.0
 # As far in what is left, panels and pillars too small to be walls alone. Also the cell a wall's stretches are joined
@@ -57,6 +59,7 @@ class Wall(NamedTuple):
     plane: float      # along the normal
     shape: object     # its outline in the plane, a shapely polygon or several
     gaps: list        # the polygons around what it closed
+    prints: tuple = ()  # the boxes around the cut-outs it shows finer
 
     def placed(self, points, off=0.0):
         return np.column_stack([points, np.full(len(points), self.plane + off)]) @ self.axes
@@ -272,6 +275,43 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
     return [wall._replace(shape=_tucked(wall, walls, texel)) for wall in walls]
 
 
+def with_cut_outs(src, walls, texel, taken, log=print):
+    """`walls`, each with the flat cut-outs that lie on it: whole parts that face its way, at most LAYER in front of it
+    and inside its outline. One that has a triangle in the mask `taken` stays, and so does one under SEED_AREA, a leaf."""
+    import shapely
+
+    free = alpha_tested(src.textures)[src.tri_m] & ~taken
+    owners = np.unique(src.tri_o[free])
+    rows = np.flatnonzero(alpha_tested(src.textures)[src.tri_m] & np.isin(src.tri_o, owners))
+    if not walls or not len(rows):
+        return walls
+    corners, normals = src.p[src.tri_v[rows]].astype(float), face_normals(src.p, src.tri_v[rows])[0]
+    part = np.unique(np.column_stack([src.tri_o[rows], _edge_parts(corners)]), axis=0, return_inverse=True)[1].ravel()
+    nearest, on = np.full(part.max() + 1, np.inf), np.full(part.max() + 1, -1)
+    for number, wall in enumerate(walls):
+        at = corners @ wall.axes.T
+        off = at[..., 2] - wall.plane
+        lies = free[rows] & (normals @ wall.axes[2] > np.cos(FLAT_ANGLE)) & (off > 0).all(axis=1)
+        lies &= (off <= LAYER * texel).all(axis=1)
+        lies[lies] = shapely.covers(wall.shape, shapely.polygons(at[lies][..., :2]))
+        far = np.bincount(part, off.mean(axis=1)) / np.bincount(part)
+        size = np.bincount(part, shapely.area(shapely.polygons(at[..., :2])))
+        better = (np.bincount(part, ~lies) == 0) & (size >= SEED_AREA * texel ** 2) & (far < nearest)
+        nearest[better], on[better] = far[better], number
+    out = list(walls)
+    for number in np.unique(on[on >= 0]):
+        wall, boxes = walls[number], []
+        for k in np.flatnonzero(on == number):
+            flat = corners[part == k] @ wall.axes[:2].T
+            boxes.append(shapely.box(*flat.min(axis=(0, 1)), *flat.max(axis=(0, 1))))
+            first = rows[part == k][0]
+            log(f"wall: cut-out {src.object_names[src.tri_o[first]]} / {src.names[src.tri_m[first]]}, "
+                f"{np.ptp(flat, axis=(0, 1)).round().astype(int).tolist()}, {nearest[k]:.1f} in front")
+        mine = rows[on[part] == number]
+        out[number] = wall._replace(rows=np.union1d(wall.rows, mine), prints=(*wall.prints, *boxes))
+    return out
+
+
 def outline_triangles(shape):
     """(points, faces) over the polygons of `shape`, counter-clockwise."""
     import shapely
@@ -286,7 +326,7 @@ def outline_triangles(shape):
 
 
 def _tiles(wall, texel):
-    """(polygon, low corner, texel length) of each tile: rectangles around the gaps, then the bare wall between."""
+    """(polygon, texel length) of each tile: the printed cut-outs, rectangles around the gaps, the bare wall between."""
     import shapely
 
     boxes = shapely.union_all([shapely.box(*gap.buffer(LAYER * texel).bounds) for gap in wall.gaps])
@@ -295,7 +335,10 @@ def _tiles(wall, texel):
         if joined.equals(boxes):
             break
         boxes = joined
-    for region, length in [(box, texel) for box in polygons(boxes)] + [(wall.shape.difference(boxes), PLAIN * texel)]:
+    prints = shapely.union_all(list(wall.prints))
+    regions = [(box, PRINT * texel) for box in polygons(prints)]
+    regions += [(box.difference(prints), texel) for box in polygons(boxes)]
+    for region, length in [*regions, (wall.shape.difference(boxes).difference(prints), PLAIN * texel)]:
         if region.is_empty:
             continue
         low, high = np.reshape(region.bounds, (2, 2))

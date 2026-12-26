@@ -33,7 +33,7 @@ from r3d.reference_set import probe_face, probe_views
 from r3d.repair import seal_tolerance
 from r3d.source import midsurface
 from r3d.source.pictures import carried, find_pictures, nearest_seen
-from r3d.source.walls import find_walls, open_views, outline_triangles
+from r3d.source.walls import find_walls, open_views, outline_triangles, with_cut_outs
 from r3d.thin import pieces, thin, thin_keep
 from r3d.worker_pool import NULL_RECORDER
 
@@ -486,7 +486,24 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
                            picture_report=picture_report,
                            returned=np.zeros(len(src.tri_v), bool), meshes=[], bar_views=bar_views,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
+
+    def print_cut_outs():
+        """Whether the walls took cut-outs that nothing else draws; the plan's ownership is then out of date."""
+        if not walls:
+            return False
+        taken = plan.ownership.claimed
+        for mask in card_decide.matched_triangles(src, (shape['rule']['match'] for _, shape, _ in plan.accepted),
+                                                  units=units):
+            taken = taken | mask
+        for rows, *_ in plan.meshes:
+            taken[rows] = True
+        before = sum(len(wall.rows) for wall in walls)
+        walls[:] = with_cut_outs(src, walls, settings.walls.texel, taken)
+        return sum(len(wall.rows) for wall in walls) > before
+
     if settings.cards is None:
+        if print_cut_outs():
+            plan.ownership = fresh_ownership()
         return plan
 
     def claim(target, accepted):
@@ -541,7 +558,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             floor, owners = returned_floor(src, group, rows)
             plan.meshes.append((rows, floor, owners))
             report['held_triangles'] = len(floor.tris)
-    if plan.returned.any() or lost:
+    if print_cut_outs() or plan.returned.any() or lost:
         restore(plan)
         claimed = 0
     claim(plan, plan.accepted[claimed:])
