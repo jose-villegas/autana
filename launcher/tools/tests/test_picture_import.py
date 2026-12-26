@@ -15,6 +15,7 @@ from r3d import mesh_bundle, mesh_import  # noqa: E402
 from r3d.import_settings import SettingsError, albedo_jobs, load_import_settings  # noqa: E402
 from r3d.lod.levels_stage import levels  # noqa: E402
 from r3d.lit_mesh import read_bundle_mesh  # noqa: E402
+from r3d.source.pictures import Picture  # noqa: E402
 from r3d.texture import held_pages, texture_stage, uv_transfer  # noqa: E402
 from r3d.views.probes import ProbeViews  # noqa: E402
 from tests.r3d_env import needs_llvm  # noqa: E402
@@ -144,6 +145,45 @@ class PictureImportTests(unittest.TestCase):
         geometry, data = self.baked(self.job(on=False))
         self.assertNotIn("pictures", geometry.mesh_report)
         self.assertIsNone(held_pages.read(mesh_bundle.decode(data)[0]))
+
+    @needs_llvm
+    def test_a_wall_leaves_with_its_light_in_its_page(self):
+        job = self.job(on=False, budget=300)
+        job.settings.walls = SimpleNamespace(texel=1.0)
+        geometry, data = self.baked(job)
+        wall = geometry.positions[geometry.tris][:, :, 2]
+        self.assertLess(geometry.mesh_report["scene_total"], 100, "the wall had 450")
+        self.assertLess(np.ptp(wall[wall.max(axis=1) < -10]), 0.5)
+        pages = held_pages.read(mesh_bundle.decode(data)[0])
+        self.assertEqual(len(pages.rows), geometry.mesh_report["picture_triangles"])
+
+    def test_walls_of_one_material_share_a_page_and_a_mesh_draws_only_so_many(self):
+        tile, points = np.full((64, 128, 3), 0.4), np.array([(0, 0, 0), (128, 0, 0), (128, 64, 0)], float)
+
+        def shown(wall, *_, **__):
+            return [Picture(0, np.array([wall]), wall // 2, np.eye(3), np.array([0.0, 64.0, 0.0]), (128.0, 64.0),
+                            tile * (1 - 0.01 * wall), points, np.array([(0, 1, 2)]), np.full((3, 2), np.nan))]
+
+        rest = SimpleNamespace(pictures=[], walls=[0, 1, 2])
+        job = SimpleNamespace(settings=SimpleNamespace(walls=SimpleNamespace(texel=1.0)))
+        src = SimpleNamespace(tri_v=np.zeros((3, 3), int))
+        with patch.object(mesh_import, "wall_pictures", shown):
+            *_, page, entries = mesh_import.shade_flat(rest, job, None, src, None, None)
+            self.assertEqual((page.tolist(), len(entries)), ([0, 0, 1], 2))
+            with patch.object(mesh_import.uv_transfer, "MATERIALS_MAX", 1), \
+                    self.assertRaisesRegex(SettingsError, "geometry.walls"):
+                mesh_import.shade_flat(rest, job, None, src, None, None)
+
+    def test_walls_are_off_unless_asked_and_need_probes(self):
+        path = self.job(on=False).settings.path
+        plain = path.read_text()
+        self.assertIsNone(load_import_settings(path).walls)
+        path.write_text(plain.replace("[geometry]\n", "[geometry]\nwalls = { texel = 4.5 }\n"))
+        self.assertEqual(load_import_settings(path).walls.texel, 4.5)
+        for bad in (path.read_text().replace("4.5", "0"), path.read_text().replace("probes = {}\n", "")):
+            path.write_text(bad)
+            with self.assertRaisesRegex(SettingsError, "geometry.walls"):
+                load_import_settings(path)
 
     def test_the_setting_needs_probes(self):
         path = self.job().settings.path

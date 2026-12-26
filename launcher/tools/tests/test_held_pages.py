@@ -121,6 +121,24 @@ class HeldPageTests(unittest.TestCase):
         self.assertTrue((luvs.codes != uv_transfer.PLAIN).all())
         self.assertEqual(sorted(luvs.materials[0]), [0, 1])
 
+    def test_no_cluster_holds_more_pages_than_it_draws(self):
+        """Beside a plain face, so its cluster would hold three."""
+        for lod in (False, True):
+            # The far faces give the level builder room for one cluster more.
+            apart = np.vstack([QUAD + [12 * i + 900 * (i > 3), 0, 0] for i in range(68)])
+            tris = np.vstack([FACES + 4 * i for i in range(68)])
+            hold = held_pages.hold(apart, tris[:6], np.tile(TEXELS[FACES], (3, 1, 1)), np.repeat([0, 1, 2], 2),
+                                   [page(1), page(2), page(3)], SCALE)
+            mesh = build_lit_mesh(apart, np.full((len(apart), 3), 90), tris, np.zeros(len(tris), int),
+                                  position_scale=SCALE)
+            entries = [*bundle_entries("m", mesh), held_pages.entry("m", hold)]
+            done, _ = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", lod, 64))
+            stored = read_bundle_mesh(done, "m")
+            rows = source_charts.source_entries(stored, "m", None, None, [], pages=held_pages.read(done))
+            luvs = uv_transfer.decode({name: blob for name, _, blob in rows}[uv_transfer.name_for_mesh("m")])
+            finest = np.repeat(lit_mesh.finest(stored), [cluster[3] for cluster in stored.clusters])
+            self.assertEqual(((luvs.codes != uv_transfer.PLAIN) & finest).sum(), 6)
+
 
 if __name__ == "__main__":
     unittest.main()

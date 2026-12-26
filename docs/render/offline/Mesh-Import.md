@@ -149,6 +149,7 @@ card selection, with `geometry.cards` tuning its decisions.
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
 | `geometry.curves` | Boolean | Extracts long thin connected parts as lit curves before simplifying the start; requires a start triangle budget. | `false` | Surface sampling and lighting / ribbons. | [curves](#curves) |
 | `geometry.pictures` | Boolean | Draws an object's flat picture, such as a sign's face, as a textured outline of a few triangles; requires `geometry.probes`. | `false` | A ray query per face / textured triangles. | [pictures](#pictures) |
+| `geometry.walls` | Table | Draws whole flat walls, windows included, as lit pictures; requires `geometry.probes`. | Off | A light sample per texel ray / textured triangles. | [walls](#walls) |
 | `geometry.simplify` | `dense_edge`, `seal_seams`, `colour_deviation` | Splits long edges and simplifies each variant to its budget, colour steering the collapses; can seal seams. | Off. | Seconds / set by the budget. | [simplify](#simplify) |
 | `geometry.probes` | `spacing`, `face` | Uses probe faces for training and held-out gates. | Off. | Minutes / more triangles kept. | [probes](#probes) |
 
@@ -346,6 +347,30 @@ limits and the mesh report lists every face with the first reason that kept it:
 An object no deeper than a drawn pixel goes onto its picture whole. The tile is
 sized by the nearest view. The pages travel in the mesh bundle and the texture
 stage writes them, with or without a `<scene>.textures.toml` row.
+
+#### walls
+
+`geometry.walls` takes whole flat walls out of the simplifier and draws each as
+one lit picture:
+
+```toml
+[geometry]
+walls = { texel = 8.0 }  # source units
+```
+
+A wall is a connected upright stretch in one plane, whatever objects it is built
+from. The panes, blinds and frames its outline closes around go with it, each
+welded part whole; a part that sticks out stays a mesh, and so does one that
+something staying a mesh rests against. A passage a sight line runs through stays
+open, and a sign that `pictures` took keeps its place. The outline is a drawn
+pixel off at most where a probe is nearest. The tiles hold the light, `texel`
+long, so a wall shows neither moving light nor relief close up. Walls of one main
+material share pages; a mesh draws 255 at most, signs and textures included.
+
+These stay a mesh: a wall under 200 triangles, a stretch that is mostly gaps, and
+one the probes see from behind.
+[`source/walls.py`](../../../launcher/tools/r3d/source/walls.py) holds the limits,
+all in texels.
 
 #### simplify
 

@@ -1,5 +1,7 @@
 """Select billboard planes with the greedy projected-area score of Décoret et al. 2003."""
 
+from functools import lru_cache
+
 import numpy as np
 from scipy.cluster.vq import kmeans2
 from scipy.sparse import csr_matrix
@@ -80,13 +82,19 @@ def candidates(points, normals, rng):
     return out
 
 
+@lru_cache(maxsize=4096)
+def _basis(*forward):
+    """camera_basis, once a direction: the same faces are probed for every candidate."""
+    return camera_basis(forward)
+
+
 def probe_rays(points, faces, face_lens):
     """In-frustum sample indices, depths, rays and face indices in face order, batched for tracing."""
     for start, count in chunks(len(faces), max(1, LAUNCH // max(1, len(points)))):
         rows = []
         for face, pose in enumerate(faces[start:start + count], start):
             eye = np.asarray(pose[:3])
-            right, up, forward = camera_basis(pose[3:])
+            right, up, forward = _basis(*pose[3:])
             v = points - eye
             z = v @ forward
             inside = (z > 0) & (np.abs(v @ right) < face_lens * z) & (np.abs(v @ up) < face_lens * z)

@@ -45,6 +45,18 @@ class PicturePagesTests(unittest.TestCase):
             np.testing.assert_allclose(drawn(page, place, packed.means[0], level), shown, atol=8)
             want = want.reshape(want.shape[0] // 2, 2, want.shape[1] // 2, 2, 3).mean(axis=(1, 3))
 
+    def test_lit_pictures_stand_on_a_light_level_and_keep_their_colours(self):
+        rng = np.random.default_rng(3)
+        pictures = [striped(16, 32, ground, stroke) for ground, stroke in rng.uniform(0.02, 0.9, (40, 2, 3))]
+        pictures.append(np.ones((8, 8, 3)))
+        packed = pages.picture_pages(pictures, lit=True)
+        level = packed.means @ pages.LUMA * (pages.LIGHT_LEVELS - 1) / 255
+        self.assertEqual(packed.means.tolist(), np.rint(packed.means).tolist())
+        self.assertLess((level % 1).max(), 1 / 16)
+        for picture, place, mean in zip(pictures, packed.places, packed.means):
+            np.testing.assert_allclose(drawn(packed.pages[place.page], place, mean), 255 * picture ** (1 / ltex.GAMMA),
+                                       atol=8)
+
     def test_a_coloured_picture_keeps_its_white(self):
         WHITE = (0.8, 0.8, 0.8)
         for name, ground in (("red sign", (0.6, 0.01, 0.01)), ("blue plate", (0.01, 0.015, 0.09)),
@@ -92,6 +104,15 @@ class PicturePagesTests(unittest.TestCase):
         self.assertGreater(packed.pages[0].scale, 0)
         shown = drawn(packed.pages[0], packed.places[0], packed.means[0])
         np.testing.assert_allclose(shown[0, 0], 255 * 0.9 ** (1 / ltex.GAMMA), atol=8)
+
+    def test_a_shadow_keeps_its_hue_among_many_greys(self):
+        """A yellow wall's shadow lies near dark greys by its channels alone, and turns green."""
+        rng = np.random.default_rng(7)
+        shown = np.repeat(rng.uniform(0, 250, (128, 128, 1)), 3, axis=2)
+        shown[:4] = rng.uniform(0.9, 1.1, (4, 128, 1)) * (84, 79, 56)
+        packed = pages.picture_pages([(shown / 255) ** ltex.GAMMA], lit=True)
+        shadow = drawn(packed.pages[0], packed.places[0], packed.means[0])[:4].mean(axis=(0, 1))
+        self.assertGreater(shadow[0] - shadow[2], 20)
 
     def test_pictures_share_a_palette_only_where_both_hold(self):
         alike = pages.picture_pages([striped(32, 32, RED, CREAM), striped(32, 32, RED, CREAM)])

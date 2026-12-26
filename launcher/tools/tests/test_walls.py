@@ -1,0 +1,330 @@
+"""Which walls leave the mesh whole, what goes with them and what their pictures show."""
+import itertools
+import pathlib
+import sys
+import unittest
+from types import SimpleNamespace
+
+import numpy as np
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+from r3d.source import walls  # noqa: E402
+from tests.r3d_env import needs_llvm  # noqa: E402
+from tests.test_pictures import Scene, picture_texture  # noqa: E402
+
+TEXEL = 4.0
+JOB = SimpleNamespace(bake=None, settings=SimpleNamespace(alpha_keep=0.5))
+LAYER = walls.LAYER * TEXEL
+STEP = (walls.FLAT + walls.LAYER) / 2 * TEXEL  # two surfaces' depths apart, both within a wall's layer
+FOCAL = 100.0  # front_only's views draw a pixel a unit
+WIDE, HIGH = 480.0, 320.0
+WINDOW = (160.0, 120.0, 240.0, 220.0)  # left, bottom, right, top
+
+
+def front_only(points, normals):
+    """Views stand in front of the wall alone."""
+    return np.where(np.asarray(normals)[:, 2] > 0, 100.0, np.inf)
+
+
+def grid(scene, box, z, steps, owner, material=0):
+    """`box` (left, bottom, right, top) facing +z as steps x steps quads under one texture."""
+    xs, ys = np.linspace(box[0], box[2], steps + 1), np.linspace(box[1], box[3], steps + 1)
+    for x0, x1 in zip(xs, xs[1:]):
+        for y0, y1 in zip(ys, ys[1:]):
+            corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            uv = (np.array(corners) - box[:2]) / np.subtract(box[2:], box[:2])
+            scene.fan([(*q, z) for q in corners], uv, owner, material)
+    return scene
+
+
+def house(*, window=WINDOW, pane=-20.0, steps=1):
+    """A wall around one window, with a finely cut `pane` that far off its plane, of another object."""
+    scene = Scene()
+    left, bottom, right, top = window
+    for box in ((0, 0, WIDE, bottom), (0, top, WIDE, HIGH), (0, bottom, left, top), (right, bottom, WIDE, top)):
+        if box[1] < box[3]:
+            grid(scene, box, 0.0, steps, 0)
+    return scene if pane is None else grid(scene, window, pane, 12, 1, 1)
+
+
+def found(scene, *, nearest=front_only, held=None, signs=()):
+    src = scene.source()
+    held = np.zeros(len(src.tri_v), bool) if held is None else held
+    return src, walls.find_walls(src, nearest, FOCAL, TEXEL, held, signs, log=lambda _: None)
+
+
+def texel(made, x, y):
+    """What the pictures `made` show at a point of the wall."""
+    for picture in made:
+        across, down = (x - picture.corner[0]) / picture.size[0], (picture.corner[1] - y) / picture.size[1]
+        if 0 <= across < 1 and 0 <= down < 1:
+            height, width = picture.tile.shape[:2]
+            return picture.tile[int(down * height), int(across * width)]
+    raise AssertionError(f"no picture at {x}, {y}")
+
+
+class WallTests(unittest.TestCase):
+    @needs_llvm
+    def test_a_wall_takes_the_pane_in_its_window(self):
+        src, (wall,) = found(house())
+        self.assertEqual(len(wall.rows), len(src.tri_v))
+        self.assertAlmostEqual(wall.shape.area, WIDE * HIGH, delta=1)
+
+    @needs_llvm
+    def test_what_hangs_on_the_other_side_of_a_thin_wall_stays(self):
+        for box in ((300, 100, 340, 140), (180, 140, 220, 180)):  # behind the wall, behind the pane
+            src, (wall,) = found(grid(house(), box, -30.0, 2, 2))
+            self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())
+        self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), wall.rows).all())
+
+    @needs_llvm
+    def test_a_wall_takes_a_pane_behind_a_slit_narrower_than_a_texel(self):
+        scene, left, right = Scene(), 60.1 * TEXEL, 60.9 * TEXEL
+        for box in ((0, 0, left, HIGH), (right, 0, WIDE, HIGH)):
+            grid(scene, box, 0.0, 12, 0)
+        src, (wall,) = found(grid(scene, (left, 0, right, HIGH), -20.0, 2, 1))
+        self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), wall.rows).all())
+
+    @needs_llvm
+    def test_a_picture_lies_on_the_walls_own_surface(self):
+        """Frames set back within the wall's layer do not pull it back: its edge would leave its neighbour's."""
+        _, (wall,) = found(house(pane=-0.8 * walls.LAYER * TEXEL))
+        self.assertAlmostEqual(wall.plane, 0.0, places=6)
+
+    @needs_llvm
+    def test_a_wall_takes_what_its_picture_prints(self):
+        """A shutter's slats, some past LAYER, all in front of where the rays start or none."""
+        for height, goes in ((LAYER + 0.5 * TEXEL, True), (LAYER + TEXEL, False)):
+            scene = grid(house(), (300, 100, 340, 140), LAYER - 1.0, 2, 2)
+            src, (wall,) = found(grid(scene, (300, 150, 340, 190), height, 2, 2))
+            own = src.p[src.tri_v[:, 0], 2] == height
+            self.assertEqual(np.isin(np.flatnonzero(own), wall.rows).tolist(), [goes] * own.sum())
+
+    @needs_llvm
+    def test_surfaces_at_two_depths_are_two_walls(self):
+        """A wall set back beside another would pull its picture off the corner it reaches."""
+        src, both = found(grid(house(), (WIDE, 0, 2 * WIDE, HIGH), -STEP, 12, 12))
+        self.assertEqual(sorted(round(wall.plane, 6) for wall in both), [-STEP, 0.0])
+
+    @needs_llvm
+    def test_panels_and_pillars_too_small_alone_are_one_wall(self):
+        scene = Scene()
+        for k in range(8):
+            grid(scene, (60 * k, 0, 60 * k + 60, HIGH), -STEP * (k % 2), 4, 0)
+        src, (wall,) = found(scene)
+        self.assertEqual(len(wall.rows), len(src.tri_v))
+
+    @needs_llvm
+    def test_the_outline_covers_a_ledge_taken_from_its_edge(self):
+        """A sill between two walls goes with one of them: its strip would be open."""
+        edge = HIGH + LAYER - 1.0
+        scene = house().fan([(0, HIGH, 0), (WIDE, HIGH, 0), (WIDE, edge, -4), (0, edge, -4)], ((0, 0),) * 4, 2, 0)
+        src, (wall,) = found(scene)
+        self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).all())
+        self.assertAlmostEqual(wall.shape.bounds[3], edge, delta=walls.SLACK * TEXEL + 1)
+
+    @needs_llvm
+    def test_a_wall_runs_on_behind_a_nearer_one(self):
+        """Edge to edge, or with a joint between them that a moulding hid, a look from above or below would pass."""
+        step = 3 * TEXEL
+        for joint in (0.0, 1.5 * walls.JOINT * TEXEL):
+            _, both = found(grid(house(), (0, HIGH + joint, WIDE, 2 * HIGH), -step, 12, 0))
+            front, back = sorted(both, key=lambda wall: -wall.plane)
+            self.assertAlmostEqual(front.shape.bounds[3], HIGH, places=6)
+            self.assertLessEqual(back.shape.bounds[1], HIGH - walls.TUCK * step)
+            self.assertAlmostEqual(back.shape.bounds[2], WIDE, places=6)
+            self.assertEqual(len(walls.polygons(back.shape)), 1)
+
+    @staticmethod
+    def lettered(box=(280, 60, 360, 90), height=3.0, slant=0.0):
+        """(source, its wall, the rows of a cut-out of its own object in `box`, its top `slant` nearer the viewer)."""
+        scene = house(pane=None, steps=6)
+        scene.texture = picture_texture(alpha=0.0)
+        left, bottom, right, top = box
+        scene.fan([(left, bottom, height), (right, bottom, height), (right, top, height + slant),
+                   (left, top, height + slant)], ((0, 0), (1, 0), (1, 1), (0, 1)), 2, 1)
+        src, (wall,) = found(scene)
+        return src, wall, np.flatnonzero(src.tri_o == 2)
+
+    def printed(self, src, wall, *, taken=()):
+        mask = np.zeros(len(src.tri_v), bool)
+        mask[list(taken)] = True
+        return walls.with_cut_outs(src, [wall], TEXEL, mask, log=lambda _: None)[0]
+
+    @needs_llvm
+    def test_flat_lettering_goes_into_its_wall(self):
+        src, wall, letters = self.lettered()
+        self.assertFalse(np.isin(letters, wall.rows).any())
+        wall = self.printed(src, wall)
+        self.assertTrue(np.isin(letters, wall.rows).all())
+        fine = min(walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None), key=lambda picture: picture.size[1])
+        self.assertLessEqual(fine.size[0] / fine.tile.shape[1], walls.PRINT * TEXEL)
+
+    @needs_llvm
+    def test_lettering_shows_on_its_own_tile_alone(self):
+        """A texel of the wall's that reaches into its box would show it twice."""
+        src, wall, _ = self.lettered(box=(281, 61, 359, 91))
+        wall = self.printed(src, wall)
+        for picture in walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None):
+            if picture.size[0] / picture.tile.shape[1] > walls.PRINT * TEXEL:
+                self.assertGreater(picture.tile.min(), 0.9)
+
+    @needs_llvm
+    def test_a_cut_out_stays_off_a_wall_it_does_not_lie_on(self):
+        side = 0.9 * walls.SEED_AREA ** 0.5 * TEXEL
+        for name, scene in {"far": {"height": LAYER + 1.0}, "slanted": {"slant": 6.0}, "over the edge":
+                            {"box": (440, 60, 520, 90)}, "small": {"box": (300, 60, 300 + side, 60 + side)}}.items():
+            with self.subTest(name):
+                src, wall, own = self.lettered(**scene)
+                self.assertFalse(np.isin(own, self.printed(src, wall).rows).any())
+
+    @needs_llvm
+    def test_a_cut_out_something_else_owns_keeps_its_owner(self):
+        src, wall, own = self.lettered()
+        self.assertFalse(np.isin(own, self.printed(src, wall, taken=own[:1]).rows).any())
+
+    @needs_llvm
+    def test_a_ledge_something_rests_against_stays(self):
+        """Printed flat it would leave a gap as deep as it stood off. What rests against it then stays too."""
+        ledge, off = (300, 100, 340, 140), LAYER + 0.5 * TEXEL
+        for name, at, stays in (("against", 340, True), ("beside", 340 + 3 * TEXEL, False)):
+            with self.subTest(name):
+                scene = grid(grid(house(), ledge, off, 2, 2), (260, 100, 300, 140), off, 2, 4)
+                for x, near, far, owner in ((at, 4, 60, 3), (300, 2, off, 4)):
+                    scene.fan([(x, 100, near), (x, 140, near), (x, 140, far), (x, 100, far)], ((0, 0),) * 4, owner, 0)
+                src, (wall,) = found(scene)
+                for owner in (2, 4):
+                    self.assertEqual(np.isin(np.flatnonzero(src.tri_o == owner), wall.rows).any(), not stays)
+                self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 3), wall.rows).any())
+                if stays:
+                    plain, (bare,) = found(house())
+                    for own, other in zip(walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None),
+                                          walls.wall_pictures(bare, TEXEL, plain, JOB, None, None, None), strict=True):
+                        np.testing.assert_allclose(own.tile, other.tile)
+
+    @needs_llvm
+    def test_what_sticks_out_stays_whole(self):
+        src, (wall,) = found(house().sign(at=(300.0, 100.0, 40.0), depth=44.0, owner=2))
+        self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())
+
+    @needs_llvm
+    def test_a_part_that_touches_what_sticks_out_at_a_corner_goes(self):
+        scene = grid(house(), (300, 100, 340, 140), 1.0, 1, 2)
+        scene.fan([(340, 140, 1), (340, 180, 1), (340, 180, 60), (340, 140, 60)], ((0, 0),) * 4, 2, 0)
+        src, (wall,) = found(scene)
+        own = np.flatnonzero(src.tri_o == 2)
+        self.assertEqual(np.isin(own, wall.rows).tolist(), [True, True, False, False])
+
+    @needs_llvm
+    def test_views_inside_a_hollow_building_do_not_count(self):
+        box = Scene()
+        for turn in range(4):
+            c, s = [(1, 0), (0, 1), (-1, 0), (0, -1)][turn]
+            corners = [(-50, -50, 50), (50, -50, 50), (50, 50, 50), (-50, 50, 50)]
+            box.fan([(c * x + s * z, y, c * z - s * x) for x, y, z in corners], ((0, 0),) * 4, 0, 0)
+        inside, outside = (0.0, 0.0, 0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 200.0, 0.0, 0.0, -1.0)
+        self.assertEqual(walls.open_views(box.source(), [inside, outside]), [outside])
+        self.assertEqual(walls.open_views(box.source(), [inside, outside], ("plain", "print")), [inside, outside])
+
+    @needs_llvm
+    def test_a_passage_stays_open(self):
+        _, (wall,) = found(house(pane=None, steps=6))
+        self.assertAlmostEqual(wall.shape.area, WIDE * HIGH - 80 * 100, delta=1)
+
+    @needs_llvm
+    def test_the_outline_covers_a_pane_taken_from_an_opening_at_its_edge(self):
+        door = (160.0, 0.0, 240.0, 220.0)
+        src, (wall,) = found(grid(house(window=door, pane=None, steps=6), door, -20.0, 1, 1, 1))
+        self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), wall.rows).all())
+        self.assertAlmostEqual(wall.shape.area, WIDE * HIGH, delta=1)
+    @needs_llvm
+    def test_what_is_seen_from_behind_is_no_wall(self):
+        self.assertEqual(found(house(), nearest=lambda points, normals: np.full(len(points), 100.0))[1], [])
+
+    @needs_llvm
+    def test_a_wall_that_saves_little_stays(self):
+        self.assertEqual(found(house(pane=None))[1], [])
+
+    @needs_llvm
+    def test_a_sign_in_the_wall_keeps_its_place(self):
+        sign = SimpleNamespace(points=np.array([(20, 20, 0), (100, 20, 0), (100, 60, 0), (20, 60, 0)], float),
+                               faces=np.array([(0, 1, 2), (0, 2, 3)]))
+        _, (wall,) = found(house(), signs=[sign])
+        self.assertAlmostEqual(wall.shape.area, WIDE * HIGH - 80 * 40, delta=1)
+
+    @needs_llvm
+    def test_a_wall_runs_on_behind_a_sign_that_stands_off_it(self):
+        """Cut to the sign's edge, a steep look would pass between the two."""
+        off = 0.75 * TEXEL
+        sign = SimpleNamespace(points=np.array([(20, 20, off), (100, 20, off), (100, 60, off), (20, 60, off)], float),
+                               faces=np.array([(0, 1, 2), (0, 2, 3)]))
+        _, (wall,) = found(house(), signs=[sign])
+        run = 2 * walls.TUCK * off
+        self.assertAlmostEqual(wall.shape.area, WIDE * HIGH - (80 - run) * (40 - run), delta=1)
+
+    @needs_llvm
+    def test_held_triangles_stay(self):
+        scene = house()
+        held = np.zeros(len(scene.v), bool)
+        held[np.array(scene.o) == 1] = True
+        self.assertEqual(found(scene, held=held)[1], [])
+
+    @needs_llvm
+    def test_pictures_cover_the_wall(self):
+        src, (wall,) = found(house())
+        made = walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None)
+        area = 0.0
+        for picture in made:
+            corners = picture.points[picture.faces]
+            turned = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+            self.assertTrue((turned[:, 2] > 0).all())
+            area += turned[:, 2].sum() / 2
+            self.assertLessEqual(max(picture.size / np.array(picture.tile.shape[1::-1])), TEXEL)
+            across = picture.across()
+            self.assertTrue((across > -1e-9).all() and (across < 1 + 1e-9).all())
+        self.assertAlmostEqual(area, WIDE * HIGH, delta=1)
+        # The pane prints its texture upright, its bright quarter at the top left.
+        self.assertGreater(texel(made, 180, 200).min(), 4 * texel(made, 220, 140).max())
+
+    @needs_llvm
+    def test_an_outline_is_off_by_a_drawn_pixel_at_most(self):
+        """Steps of half a pixel go, those of three stay."""
+        for step, corners in ((0.5, 4), (3.0, 4 + 2 * 11)):
+            scene = house()
+            for k in range(12):
+                scene.fan([(40 * k, HIGH, 0), (40 * k + 40, HIGH, 0), (40 * k + 40, HIGH + 4 + step * (k % 2), 0),
+                           (40 * k, HIGH + 4 + step * (k % 2), 0)], ((0, 0),) * 4, 0, 0)
+            _, (wall,) = found(scene)
+            self.assertEqual(len(wall.shape.exterior.coords) - 1, corners)
+
+    @needs_llvm
+    def test_a_curtain_shows_through_clear_glass_and_no_leaf_is_printed(self):
+        scene = house(pane=None, steps=6)
+        scene.texture = picture_texture(alpha=0.0)
+        grid(scene, WINDOW, -20.0, 1, 1, 1)
+        grid(scene, WINDOW, -10.0, 1, 2, 2)
+        grid(scene, (300, 100, 340, 140), 4.0, 1, 3, 1)
+        src = scene.source()
+        src.names.append("glass")
+        src.textures.append(picture_texture(low=0.0, high=0.0))
+        for level in src.textures[2].levels:
+            level[..., 3] = 0.0
+        wall, = walls.find_walls(src, front_only, FOCAL, TEXEL, np.zeros(len(src.tri_v), bool), log=lambda _: None)
+        made = walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None)
+        self.assertGreater(texel(made, 176, 200).min(), 0.5)
+        self.assertGreater(texel(made, 320, 120).min(), 0.9)
+
+    @needs_llvm
+    def test_a_leaf_on_a_panel_set_back_in_the_wall_is_not_printed(self):
+        scene = grid(house(pane=None, steps=6), WINDOW, -0.6 * walls.FLAT * TEXEL, 1, 0)
+        scene.texture = picture_texture(alpha=0.0)
+        grid(scene, WINDOW, -0.3 * walls.FLAT * TEXEL, 1, 1, 1)
+        src, (wall,) = found(scene)
+        made = walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None)
+        for x, y in itertools.product(range(164, 240, 8), range(124, 220, 8)):
+            self.assertGreater(texel(made, x, y).min(), 0.9)
+
+
+if __name__ == "__main__":
+    unittest.main()
