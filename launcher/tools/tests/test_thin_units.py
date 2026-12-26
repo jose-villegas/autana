@@ -1038,6 +1038,30 @@ class ThinUnitTests(unittest.TestCase):
         self.assertIs(report, first)
 
     @needs_llvm
+    def test_a_fit_past_its_cap_is_rejected_whether_it_stops_there_or_finishes(self):
+        settings, _ = self.source_fixture()
+        settings.cards.never = ['leaf']
+        source = load_source(settings)
+        for passes in (True, False):
+            for stopped in (True, False):
+                with self.subTest(passes=passes, stopped=stopped):
+
+                    def make(group):
+                        shape, report = self.quad_fit(source, settings, group)
+                        cap = decide.unit_triangle_cap(group.unit, len(source.tri_v), len(source.tri_v))
+                        shape['tris'] = np.zeros((cap + 1, 3), int)
+                        report.update(triangles=cap + 1, spill=0. if passes else 1.)
+                        if stopped:
+                            shape = None
+                            report.update(silhouette=None)
+                        return shape, report
+
+                    accepted, reports = decide.carded(source, settings, {}, make, budget=len(source.tri_v))
+                    self.assertEqual(accepted, [])
+                    expected = 'triangle cap' if passes or stopped else 'coverage, spill or silhouette'
+                    self.assertEqual({row['rejection'] for row in reports.values()}, {expected})
+
+    @needs_llvm
     def test_depths_past_the_units_own_are_tried_once(self):
         _, _, _, tried = self.slab_fits(lambda scale: (False, 8), pixel_share=1.)
         self.assertEqual(tried, [1., .5, .25])

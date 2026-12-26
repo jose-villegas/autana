@@ -332,6 +332,48 @@ class CardContractTests(unittest.TestCase):
                 tracked.send.assert_called_once()
                 self.assertAlmostEqual(tracked.send.call_args.args[0], CARD_COVERED_MIN + 1 / len(planes))
 
+    def test_a_capped_bake_stops_while_choosing_and_matches_the_whole_bake_below_its_cap(self):
+        sampled, planes = self.separated_planes()
+        weights = np.ones(len(sampled[0]))
+        source = NS(names=['leaf'], textures=[None], materials={}, tri_o=np.zeros(1, int),
+                    tri_v=np.zeros((1, 3), int), object_names=['leaf_object'])
+        # Masks that miss the silhouette keep the fit choosing until every plane is spent.
+        # Each unit square splits into nine pieces.
+        sampling = emit.CardSampling(.05, np.ones((1, 3)), max_side=.4)
+        mask = np.ones((2, 2), bool)
+
+        def bake_mask(card, *_args, **_options):
+            return card, mask, np.ones((2, 2, 3)), mask
+
+        def bake(cap):
+            measured = MagicMock(return_value=(0., None))
+            capped = None if cap is None else emit.CappedCards(None, sampling, cap)
+            with patch.object(choose, 'candidates', return_value=planes), \
+                    patch.object(emit, 'bake_card', side_effect=bake_mask):
+                batches = choose.card_batches(sampled, np.random.default_rng(0), weights=weights,
+                                              full=None if capped is None else capped.add)
+                shape, report = emit.bake_shape(source, 0, np.array([0]), sampled, weights, batches, None, CARD_EPSILON,
+                                                owners=np.zeros(len(weights), int), measure_silhouettes=measured,
+                                                sampling=sampling, capped=capped)
+            return shape, report, measured
+
+        whole, whole_report, _ = bake(None)
+        drawn = len(whole['tris'])
+        shape, report, _ = bake(drawn)
+        self.assertEqual(report, whole_report)
+        for key in ('positions', 'tris', 'normals', 'albedo', 'vertex_uvs'):
+            np.testing.assert_array_equal(shape[key], whole[key])
+        self.assertEqual(shape['page_of_card'], whole['page_of_card'])
+        step = len(emit.QUAD_TRIANGLES)
+        for cap in (step, drawn - step):
+            with self.subTest(cap=cap):
+                shape, report, _ = bake(cap)
+                self.assertIsNone(shape)
+                self.assertEqual(report['triangles'], cap + step)
+        _, report, measured = bake(step)
+        measured.assert_not_called()
+        self.assertLess(report['candidates'], whole_report['candidates'])
+
     def test_bake_resumes_when_material_passes_but_an_object_is_uncovered(self):
         sampled, planes = self.separated_planes()
         common, rare = 0, 1

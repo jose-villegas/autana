@@ -216,9 +216,9 @@ def residual_batches(sampled, rng, weights, owners, *, epsilon, extra_planes, li
 
 
 def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RADIUS, area_cost=CARD_AREA_COST,
-                 extra_planes=(), unit=None, bounds=None):
+                 extra_planes=(), unit=None, bounds=None, full=None):
     """Yield greedy plane batches by probe-weighted area. Use `send` to raise the coverage target.
-    A refit plane is centred on the raw area."""
+    A refit plane is centred on the raw area. `full(card)` is asked after each choice; true ends the choosing."""
     points, normals, area = sampled
     if not len(points):
         yield []
@@ -277,6 +277,8 @@ def card_batches(sampled, rng, *, weights, epsilon=CARD_EPSILON, radius=CARD_RAD
         covered[valid] = True
         covered_area += weighted_area[valid].sum()
         chosen.append(card_from(centre, normal, points[valid], epsilon))
+        if full is not None and full(chosen[-1]):
+            break
     yield chosen
 
 

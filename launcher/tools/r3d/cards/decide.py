@@ -371,7 +371,8 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
             cap = unit_triangle_cap(group.unit, budget, len(src.tri_v))
             candidate_triangles = report['triangles'] if shape is None else len(shape['tris'])
             rejection = None if passed else 'coverage, spill or silhouette'
-            if passed and candidate_triangles > cap:
+            # A fit stopped at the cap has no shape and no scores.
+            if (passed or shape is None) and candidate_triangles > cap:
                 passed, rejection = False, 'triangle cap'
             report = dict(report, kind='unit', triangle_cap=cap, candidate_triangles=candidate_triangles,
                           rejection=rejection)

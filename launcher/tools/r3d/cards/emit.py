@@ -117,6 +117,43 @@ class CardSampling:
     max_side: float | None = None
 
 
+class CappedCards:
+    """A unit's cards, baked as they are chosen until their quads draw more than `cap` triangles. Quads are only
+    ever added, so a fit past the cap cannot come back under it."""
+
+    def __init__(self, query, sampling, cap):
+        self.query, self.cap = query, cap
+        self.sizes = dict(max_side=sampling.max_side, texel_size=sampling.texel_size, min_side=sampling.texel_size)
+        self.options = dict(keep=silhouette_rule(True)[1], tints=sampling.tints)
+        self.triangles = 0
+        self.rows = {}
+
+    @property
+    def full(self):
+        return self.triangles > self.cap
+
+    def add(self, card):
+        """Bake one chosen card and say whether the cards so far are past the cap."""
+        pieces, splits = split_cards([card], **self.sizes)
+        baked = []
+        for piece in pieces:
+            baked.append(bake_card(piece, self.query, **self.options))
+            if baked[-1] is not None:
+                self.triangles += len(QUAD_TRIANGLES)
+            if self.full:
+                break
+        self.rows[id(card)] = card, baked, splits
+        return self.full
+
+    def batch(self, selected):
+        """The baked pieces of a chosen batch, in the order `split_cards` gives them, and its split count."""
+        for card in selected:
+            if id(card) not in self.rows:
+                self.add(card)
+        rows = [self.rows.pop(id(card)) for card in reversed(selected)]
+        return [piece for _, baked, _ in rows for piece in baked], sum(splits for _, _, splits in rows)
+
+
 def sample_weights(group, sampled, query, views):
     first = group.copies[0]
     first_id = int(first.object_name)
@@ -186,25 +223,25 @@ def make_unit_shape(src, group, settings, seed, keep_alpha, views, query, budget
     bounds = src.p[src.tri_v[ids]].reshape(-1, 3)
     card_query = RayQuery(*compact(sub.p, sub.tri_v), hit_filter=AlphaTest(sub, keep_alpha))
     sampling = CardSampling(unit_texel(unit, pixel), material_tints(src)[src.tri_m[ids]], np.inf if unit.lattice else None)
+    cap = decide.unit_triangle_cap(unit, budget, len(src.tri_v))
     label = f"{src.object_names[group.owner(first)]}[{group.units[first_id].ordinal}]"
 
     def fit(epsilon):
         rng.bit_generator.state = state
         scores.clear()
+        capped = CappedCards(card_query, sampling, cap)
         batches = card_batches(sampled, rng, weights=weights, epsilon=epsilon, radius=radius,
                                area_cost=settings.area_cost, extra_planes=crossed_planes(sampled[0], sampled[2]),
-                               unit=unit, bounds=bounds)
+                               unit=unit, bounds=bounds, full=capped.add)
         shape, report = bake_shape(src, group.material, ids, sampled, weights, batches, card_query, epsilon,
                                    owners=np.full(len(weights), first_id), measure_silhouettes=measure_silhouettes,
-                                   sampling=sampling)
+                                   sampling=sampling, capped=capped)
         report['objects_kept'] = objects
         if shape is not None:
             shape['rule'] = dict(match=match)
             report.update(scores)
         local_shape(shape, report, first)
         return report_shape(shape, report, src.names[group.material], label, 'unit', objects, views)
-
-    cap = decide.unit_triangle_cap(unit, budget, len(src.tri_v))
 
     def passes(row):
         shape, report = row
@@ -372,8 +409,9 @@ def filter_mask(card, mask, support):
 
 
 def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *, owners, measure_silhouettes,
-               measure_spill=None, copy_weights=None, sampling=None, support=None):
-    """Bake batches and measure per-object coverage, silhouette and spill."""
+               measure_spill=None, copy_weights=None, sampling=None, support=None, capped=None):
+    """Bake batches and measure per-object coverage, silhouette and spill. Past the cap of `capped` there is no
+    shape, and the report covers the batches before."""
     name = src.names[material]
     kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
     texel_size = sampling.texel_size if sampling else None
@@ -388,6 +426,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
         object_area = np.bincount(owners, weights=weighted_area, minlength=max(objects, default=0) + 1)[objects]
     total_area = object_area.sum()
     represented = np.zeros(len(points), bool)
+    represented_area = np.zeros(len(objects))
     target = CARD_COVERED_MIN
     selected = next(batches)
     long_sides = []
@@ -398,13 +437,20 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
     shape, silhouette, ring_iou = None, None, None
     while True:
         long_sides.extend(max(card['hi'] - card['lo']) for card in selected)
-        cards, new_splits = split_cards(selected, max_side=sampling.max_side if sampling else None,
-                                        texel_size=texel_size, min_side=texel_size if sampling else None)
+        if capped is not None:
+            rows, new_splits = capped.batch(selected)
+        else:
+            cards, new_splits = split_cards(selected, max_side=sampling.max_side if sampling else None,
+                                            texel_size=texel_size, min_side=texel_size if sampling else None)
+            if cards:
+                texel_size = cards[0]['texel_size']
+            rows = (bake_card(card, query, **options) for card in cards)
         splits += new_splits
-        if cards:
-            texel_size = cards[0]['texel_size']
-        for card in cards:
-            baked = bake_card(card, query, **options)
+        stopped = capped is not None and capped.full
+        if stopped:
+            shape, silhouette, ring_iou = None, None, None
+            break
+        for baked in rows:
             if baked is None:
                 continue
             card, mask, albedo, coverage = baked
@@ -449,7 +495,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
             selected = batches.send(represented if support is not None else target)
         except StopIteration:
             break
-    if len(masks) != scored_count:
+    if not stopped and len(masks) != scored_count:
         shape = masked_shape(name, material, positions, colours, masks, planes, directional=sampling is not None)
         silhouette, ring_iou = measure_silhouettes(shape)
     distribution = (dict(zip(SIDE_PERCENTILES, np.percentile(long_sides, list(SIDE_PERCENTILES.values())).tolist()))
@@ -457,7 +503,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
     log("cards: long side before splitting (model units): " +
         ", ".join(f"{key}={value:.3f}" for key, value in distribution.items()))
     textures = [] if shape is None else shape['pages']
-    count = len(positions)
+    count = capped.triangles // len(QUAD_TRIANGLES) if stopped else len(positions)
     spill = measure_spill(np.concatenate(texel_points), np.concatenate(texel_areas)) if texel_points else 0.0
     coverage = np.divide(represented_area, object_area, out=np.zeros(len(objects)), where=object_area > 0)
     object_coverage = dict(zip(objects, coverage))
@@ -473,7 +519,8 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
     log(f"cards: epsilon={epsilon}, "
         f"{len(long_sides)} selected, {split_count} after splitting, {count} baked, "
         f"{report['triangles']} triangles, {splits} splits, "
-        f"{len(textures)} MASK1 pages, {report['texture_bytes']} texture bytes")
+        f"{len(textures)} MASK1 pages, {report['texture_bytes']} texture bytes"
+        f"{f', stopped past the cap of {capped.cap} triangles' if stopped else ''}")
     return shape, report
 
 
