@@ -7,8 +7,9 @@ import numpy as np
 from r3d import log
 from r3d.cards import (CARD_COVERED_MIN, CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_OBJECTS,
                        CARD_MATCH_UNIT, CARD_RING_SILHOUETTE_MIN, CARD_SEE_THROUGH_MIN,
-                       CARD_SILHOUETTE_MIN, CARD_SPILL_MAX)
+                       CARD_SILHOUETTE_MIN, CARD_SPILL_MAX, CLUMP_SILHOUETTE_MIN, CLUMP_SPILL_MAX)
 from r3d.import_settings import SettingsError, seal_camera
+from r3d.cards import clumps
 from r3d.cards.bake import QUAD_TRIANGLES
 from r3d.cards.choose import material_samples, side_splits
 from r3d.cards.floor_saving import group_savings
@@ -40,6 +41,7 @@ class CardGroup:
     unit: ThinUnit | None = None
     units: dict[int, UnitCopy] | None = None
     excluded: tuple[UnitCopy, ...] = ()
+    clump: bool = False
 
     def owner(self, copy):
         index = int(copy.object_name)
@@ -176,13 +178,15 @@ def unit_candidates(src, indexed) -> list[CardGroup]:
     return groups
 
 
-def candidate_materials(src, settings, reserved=()):
-    """Material rows eligible for cards after accepted bars have claimed their triangles."""
+def candidate_materials(src, settings, reserved=(), claimed=None):
+    """Material rows eligible for cards after accepted bars and, in the mask `claimed`, clumps have claimed theirs."""
     cards = settings.cards
     unknown = sorted((set(cards.never) | set(cards.always)) - set(src.names))
     if unknown:
         raise SettingsError(f"geometry.cards names materials the source lacks: {', '.join(unknown)}")
     owned = barred_triangles(src, (copy.unit for copy in reserved))
+    if claimed is not None:
+        owned |= claimed
     tested = alpha_tested(src.textures)
     for material, name in enumerate(src.names):
         faces = src.tri_m == material
@@ -227,9 +231,9 @@ def promote_repeats(src, rules, materials, position_scale):
         log(f"cards: free repeat copies={len(owners)} owners={names} materials={labels}")
 
 
-def candidates(src, settings, rules, *, reserved=(), position_scale=None) -> list[CardGroup]:
+def candidates(src, settings, rules, *, reserved=(), claimed=None, position_scale=None) -> list[CardGroup]:
     """Match carved and uncarved objects separately."""
-    materials = list(candidate_materials(src, settings, reserved))
+    materials = list(candidate_materials(src, settings, reserved, claimed))
     if position_scale is not None:
         promote_repeats(src, rules, materials, position_scale)
     out = []
@@ -257,7 +261,8 @@ def coverage_passes(covered):
 
 def slab_passes(report):
     """Whether the baked masks cover enough source area without hiding too much background."""
-    return coverage_passes(report['covered']) and report['spill'] <= CARD_SPILL_MAX
+    return coverage_passes(report['covered']) and report['spill'] <= (
+        CLUMP_SPILL_MAX if report.get('clump') else CARD_SPILL_MAX)
 
 
 def covered_objects(object_coverage):
@@ -314,12 +319,13 @@ def replaced_triangles(src, matches, *, keep_alpha=None, units=None):
 
 def fit_passes(report):
     """Whether the masks meet coverage, spill and silhouette thresholds."""
-    return slab_passes(report) and volume_passes(report['silhouette'], report.get('ring_iou'))
+    least = CLUMP_SILHOUETTE_MIN if report.get('clump') else CARD_SILHOUETTE_MIN
+    return slab_passes(report) and volume_passes(report['silhouette'], report.get('ring_iou'), least)
 
 
-def volume_passes(silhouette, ring_iou):
+def volume_passes(silhouette, ring_iou, least=CARD_SILHOUETTE_MIN):
     """Whether the training and available ring silhouettes meet their thresholds."""
-    return (silhouette is not None and silhouette >= CARD_SILHOUETTE_MIN
+    return (silhouette is not None and silhouette >= least
             and (ring_iou is None or ring_iou >= CARD_RING_SILHOUETTE_MIN))
 
 
@@ -432,11 +438,15 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
         for copy in copies:
             log(f"cards: unit {src.object_names[copy.owner]}[{copy.ordinal}]: "
                 f"bars={copy.unit.bars} planar={copy.unit.planar}")
-        barred = {i: copy for i, copy in enumerate(copies) if copy.unit.is_row and not copy.unit.flush}
+        for group in clumps.groups(src, settings.cards):
+            consider(group)
+        clumped = replaced_triangles(src, [shape['rule']['match'] for _, shape, _ in accepted], units=units)
+        barred = {i: copy for i, copy in enumerate(copies)
+                  if copy.unit.is_row and not copy.unit.flush and not clumped[copy.unit.triangles].any()}
         for group in unit_candidates(src, barred):
             consider(group)
-        reserved = [copy for group, _, _ in accepted for copy in group.units.values()]
-        for group in candidates(src, settings, rules, reserved=reserved, position_scale=position_scale):
+        reserved = [copy for group, _, _ in accepted if group.unit is not None for copy in group.units.values()]
+        for group in candidates(src, settings, rules, reserved=reserved, claimed=clumped, position_scale=position_scale):
             consider(group)
         if any(not unit.is_row for unit in units):
             matches = (shape['rule']['match'] for group, shape, _ in accepted if group.unit is None)

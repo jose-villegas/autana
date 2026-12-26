@@ -50,9 +50,11 @@ class CardsReportTests(unittest.TestCase):
             dict(covered=1., covered_area=1., seen_area=1., opaque_area=2., epsilon=2 * CARD_EPSILON, silhouette=1.,
                  spill=0., objects_kept=[0], triangles=faces, pages=2, texture_bytes=32),
         ])
-        with patch.object(decide, 'candidates', return_value=groups):
-            _, by_material = decide.carded(SimpleNamespace(names=['leaf']), None, {}, lambda _: (shape, next(reports)),
-                                            units=[])
+        with patch.object(decide, 'candidates', return_value=groups), \
+                patch.object(decide.clumps, 'groups', return_value=[]):
+            _, by_material = decide.carded(SimpleNamespace(names=['leaf'], tri_m=np.zeros(2, int), tri_v=np.zeros((2, 3), int)),
+                                            SimpleNamespace(cards=None, alpha_keep=None), {},
+                                            lambda _: (shape, next(reports)), units=[])
         report = by_material['leaf']
         self.assertAlmostEqual(report['covered'], (4 * CARD_COVERED_MIN + 1) / 5)
         self.assertAlmostEqual(report['covered_area'], (6 * .25 + 2) / 8)

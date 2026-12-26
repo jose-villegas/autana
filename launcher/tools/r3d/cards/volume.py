@@ -47,7 +47,7 @@ def bounded_card(card, bounds, up):
     return dict(card, a=a, b=b, lo=lo, hi=hi) if (hi > lo).all() else card
 
 
-def crossed_cards(points, area, bounds, *, bounded=False):
+def crossed_cards(points, area, bounds, *, bounded=False, upright=CROSSED_VERTICAL_CARDS):
     """Silhouette cards through the opaque centroid, with depth reaching the source vertices."""
     if not area.sum():
         return []
@@ -63,7 +63,7 @@ def crossed_cards(points, area, bounds, *, bounded=False):
         # the principal axes, the one facing across the shape first, keep its widest and its side outline whole.
         normals = np.stack([tangent, principal])
     else:
-        angles = np.linspace(0., np.pi, CROSSED_VERTICAL_CARDS, endpoint=False)
+        angles = np.linspace(0., np.pi, upright, endpoint=False)
         normals = np.outer(np.cos(angles), principal) + np.outer(np.sin(angles), tangent)
     # Ray origins and mesh vertices are stored as float32 by the tracer.
     padding = np.spacing(np.float32(np.abs(bounds).max()))

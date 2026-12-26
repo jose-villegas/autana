@@ -3,12 +3,12 @@
 import numpy as np
 
 from r3d import face_fit
-from r3d.cards.bake import QUAD_TRIANGLES, opaque_samples
+from r3d.cards.bake import QUAD_TRIANGLES, opaque_samples, quad_points
 from r3d.curves.curve_fit import light_curve
 from r3d.geometry import compact, corner_normals, face_normals, vertex_normals
 from r3d.light import encode_srgb8, light, merge_matching_colours, sample_albedo, to_srgb8
 from r3d.lit_mesh import POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK
-from r3d.objects.instances import place_triangles
+from r3d.objects.instances import place, place_triangles
 from r3d.source import midsurface
 
 
@@ -123,8 +123,12 @@ def shade_curve(curve, src, part, job, scene, occluder, bounce):
 def shade_cards(src, job, scene, group, shape, occluder, bounce):
     """Place and light a shared card shape at each copy's world transform."""
     albedo = shape['albedo']
+    lit_at = shape.get('lit_at')
     if job.bake:
-        if 'masks' in shape:
+        if lit_at is not None:
+            face, weights = map(np.concatenate, zip(*(quad_points(k, *at.T) for k, (at, _) in enumerate(lit_at))))
+            spots = np.concatenate([views for _, views in lit_at], axis=1)
+        elif 'masks' in shape:
             face, weights = opaque_samples(shape['masks'], len(QUAD_TRIANGLES) * face_fit.SAMPLES_PER_MEAN_FACE)
         else:
             face, weights = face_fit.face_points(shape['positions'], shape['normals'], shape['tris'])[:2]
@@ -139,7 +143,14 @@ def shade_cards(src, job, scene, group, shape, occluder, bounce):
             points = np.einsum("ij,ijk->ik", weights, p[corners])
             normals = face_normals(p, faces)[0][face]
             both = np.ones(len(points), bool)
-            if src.names[group.material] in job.settings.double_sided:
+            if lit_at is not None:
+                # Each side of a texel takes the light that falls on the piece it shows there.
+                thin = np.full(len(points), src.names[group.material] in job.settings.double_sided)
+                lit = np.hstack([to_srgb8(samples * light(
+                    place(view[:, 0], instance.linear, instance.position), place(view[:, 1], instance.linear, 0.0), thin,
+                    occluder, scene.lights, job.bake.ray_offset, bounce=bounce, ao=job.bake.ao,
+                    bounce_intensity=scene.indirect.intensity), scene.tonemap_white) for view in spots])
+            elif src.names[group.material] in job.settings.double_sided:
                 # Leaves on one card face every way, so both faces share the brighter light at each sample.
                 radiance = light(points, normals, both, occluder, scene.lights, job.bake.ray_offset,
                                  bounce=bounce, ao=job.bake.ao, bounce_intensity=scene.indirect.intensity)
