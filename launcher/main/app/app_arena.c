@@ -48,6 +48,16 @@ app_arena_init(void) {
     return true;
 }
 
+#ifndef ESP_PLATFORM
+void
+app_arena_shutdown(void) {
+    assert(!app_heap_active());
+    memory_free(block);
+    block = NULL;
+    block_bytes = 0;
+}
+#endif
+
 size_t
 app_arena_bytes(void) {
     return block_bytes;

@@ -1,23 +1,8 @@
 /*
- * app_arena: the bulk memory the shell lends to whichever app is running.
- *
- * The app region: all of the PSRAM heap but the system reserve, taken once at
- * boot before any other PSRAM user and never given back, so no visit can
- * fragment the system heap and no system buffer can split the region. At each
- * app entry the region becomes one empty TLSF heap (MEMORY_APP in
- * core/memory.h); at exit it is dropped whole, so nothing a visit takes
- * outlives it and a leak cannot carry into the next visit.
- *
- * The arena bumps through chunks taken from that heap. An app never frees:
- * leaving is the free. A mark and a rewind to it scope a shorter lifetime
- * inside one visit. One take is one contiguous block, however large.
- *
- * Rejected: a size each app declares and is refused on start. The region is
- * whatever the system leaves, so an app that does not fit fails where it
- * allocates, as it would on a smaller board. Rejected too: a fixed block
- * linked into PSRAM, which leaves idle whatever the system does not use.
- *
- * Called from the frame loop only; not safe from another task or core.
+ * app_arena: the shell lends each app a fresh TLSF heap in the same region.
+ * Boot takes all PSRAM but the system reserve so visits cannot fragment the
+ * system heap. Only a host returns the region, at shutdown.
+ * Frame loop only; not safe from another task or core.
  */
 #pragma once
 
@@ -42,10 +27,14 @@
  * larger than it gets a chunk of its own size. */
 #define APP_ARENA_CHUNK_BYTES          (16u * 1024u)
 
-/* Takes the region from the PSRAM heap. Boot calls it once, before any other
- * PSRAM allocation can split the heap. False when the heap cannot give it;
- * every take then fails. */
+/* Before other allocations can split PSRAM. A fixed linker block would waste
+ * spare memory. Apps need no declared size: one that does not fit fails where
+ * it allocates. False if the heap cannot give the region; every take then fails. */
 bool app_arena_init(void);
+
+#ifndef ESP_PLATFORM
+void app_arena_shutdown(void);
+#endif
 
 /* The region's size: the PSRAM heap less APP_ARENA_SYSTEM_RESERVE_BYTES, or 0
  * before app_arena_init() or when it failed. */

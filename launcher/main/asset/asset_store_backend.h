@@ -10,6 +10,10 @@
 #include "asset/asset_directory.h"
 #include "asset/asset_pack.h"
 
+#ifndef ESP_PLATFORM
+bool asset_store_set_folder(const char* path);
+#endif
+
 /* Only the flash backend defines this; the borrowed directory lives with the store. */
 asset_status_t asset_store_backend_directory(const asset_directory_t** opened);
 

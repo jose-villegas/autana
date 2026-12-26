@@ -4,6 +4,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "asset/asset_file.h"
 #include "asset/asset_store.h"
@@ -11,8 +12,22 @@
 
 #define PATH_BYTES 1024
 
+static char folder[PATH_BYTES];
+
+bool
+asset_store_set_folder(const char* path) {
+    if (path == NULL || !*path || strlen(path) >= sizeof folder) {
+        return false;
+    }
+    memcpy(folder, path, strlen(path) + 1);
+    return true;
+}
+
 static const char*
 pack_dir(void) {
+    if (*folder) {
+        return folder;
+    }
     const char* dir = getenv(ASSET_STORE_DIR_ENV);
 #ifdef ASSET_DIR_DEFAULT_PATH
     dir = dir != NULL ? dir : ASSET_DIR_DEFAULT_PATH;
