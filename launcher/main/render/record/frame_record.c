@@ -59,7 +59,8 @@ typedef struct {
     const void* colours;
     const void* batch;
     mat4f_t model;
-    bool placed, textured, backdrop;
+    bool placed, backdrop;
+    uint8_t textured; /* frame_record_textured_t */
 } recorded_slot_t;
 
 typedef struct {
@@ -526,7 +527,9 @@ slot_of(const r3d_instance_t* instance, const void* batch) {
                              .batch = batch,
                              .model = instance->model != NULL ? *instance->model : mat4f_identity(),
                              .placed = instance->model != NULL,
-                             .textured = mesh->texturing != NULL,
+                             .textured = mesh->texturing == NULL ? FRAME_RECORD_TEXTURED_NONE
+                                         : mesh->tiles_plain     ? FRAME_RECORD_TEXTURED_ALWAYS
+                                                                 : FRAME_RECORD_TEXTURED_ALL,
                              .backdrop = instance->backdrop};
 }
 

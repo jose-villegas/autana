@@ -10,7 +10,7 @@ Card shapes carry [LUVS](../../assets/formats/LUVS.md) page coordinates and
 has its own clusters; chart zero names the page and every triangle uses it.
 
 Cards use corner colours through LCOL and have no coarser levels. Loading a
-renderer whose LUVS names MASK1 opens its cutting textures automatically,
+renderer whose LUVS names MASK1 opens its textures automatically,
 including carved copies identified by their shape id.
 
 ## Clusters and the tree

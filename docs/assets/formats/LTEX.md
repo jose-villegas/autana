@@ -39,7 +39,7 @@ divides by depth: [Texture-Mapping.md](../../render/frame/Texture-Mapping.md).
 ```mermaid
 ---
 config:
-  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #8fb3ee !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #c7aaee !important; } g:nth-of-type(2) rect:nth-of-type(6) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #f4a885 !important; } g:nth-of-type(3) rect:nth-of-type(3) { fill: #f4a885 !important; } .packetLabel { fill: #1b1b1b !important; }"
+  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #8fb3ee !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(4) { fill: #93d6b0 !important; } g:nth-of-type(2) rect:nth-of-type(5) { fill: #c7aaee !important; } g:nth-of-type(2) rect:nth-of-type(6) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #93d6b0 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(3) rect:nth-of-type(3) { fill: #f4a885 !important; } g:nth-of-type(3) rect:nth-of-type(4) { fill: #f4a885 !important; } .packetLabel { fill: #1b1b1b !important; }"
   packet:
     bitsPerRow: 10
     bitWidth: 72
@@ -52,7 +52,8 @@ title Header, 20 bytes at 0, one cell a byte
 5: "levels"
 6-8: "tint"
 9: "scale"
-10-11: "reserved"
+10: "always"
+11: "reserved"
 12-15: "palette_off"
 16-19: "texels_off"
 ```
@@ -65,7 +66,8 @@ title Header, 20 bytes at 0, one cell a byte
 | Levels | 5 | u8, level 0 and each mip, each half the last |
 | Tint | 6 | 3 × u8, r, g, b: the hue the colormap lights the pattern with, the mean vertex colour it is drawn on |
 | Scale | 9 | u8, 0 to 7: the palette holds the pattern shifted down by this many bits |
-| Reserved | 10 | 2 bytes, zero |
+| Always | 10 | u8, 1: a picture standing in for removed geometry, drawn whatever a renderer's texture switch says; else 0 |
+| Reserved | 11 | 1 byte, zero |
 | Palette | `palette_off` | INDEX4: 16, MASK1: 2 × {u8 r, g, b, 0}, `128 >> scale` = the pattern's mean |
 | Texels | `texels_off` | each level's `side * side / 2` (INDEX4) or `side * side / 8` (MASK1) bytes, level 0 first |
 
@@ -78,4 +80,4 @@ title Header, 20 bytes at 0, one cell a byte
 | Unit masks | A unit card's mask: on parts with a two-by-two square of equally covered partial blocks, Bayer rank along the axis with more source transitions takes priority ([unit masks](../../render/offline/Cards.md#keeping-bars-visible)). |
 | Compact impostors | Thin parts can disappear under minification<sup>[[173]](../../Citations.md#wyman-2017)</sup>. Impostor pages take the same coverage mips, so equal-coverage ties spread by Bayer order along thin parts. |
 | Palette | A channel of `128 >> scale` is the pattern's mean. At scale 0, 255 is twice it, as the PS1's modulate; each step of scale doubles that reach and halves the palette's precision. The device builds a colormap of `R3D_TEXTURE_LIGHT_LEVELS` light levels from the palette, scale and tint at open |
-| Refusals | Versions other than 1 return `ASSET_ERR_VERSION`; another format, side or level count, a scale past 7 or nonzero reserved bytes `ASSET_ERR_FORMAT`; a palette or level outside the entry `ASSET_ERR_BOUNDS` |
+| Refusals | Versions other than 1 return `ASSET_ERR_VERSION`; another format, side or level count, a scale past 7, an always byte past 1 or a nonzero reserved byte `ASSET_ERR_FORMAT`; a palette or level outside the entry `ASSET_ERR_BOUNDS` |

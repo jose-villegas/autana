@@ -48,6 +48,7 @@
 #include "render/llod_format.h"
 #include "render/lmor_format.h"
 #include "render/texture/r3d_texture.h"
+#include "render/texture/r3d_texture_scale.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
@@ -9604,8 +9605,9 @@ enum {
         + (((1 << (2 * TEXTURED_TEX_LOG2)) + (1 << (2 * (TEXTURED_TEX_LOG2 - 1)))) / R3D_TEXTURE_MASK1_PER_BYTE)
 };
 
-/* Whether the red quad's material is the INDEX4 pattern or the MASK1 cut. */
-typedef enum { TEXTURE_PATTERN, TEXTURE_CUT } texture_kind_t;
+/* Whether the red quad's material is the INDEX4 pattern, the MASK1 cut, or
+ * the pattern as a picture that always draws. */
+typedef enum { TEXTURE_PATTERN, TEXTURE_CUT, TEXTURE_PICTURE } texture_kind_t;
 
 static void
 make_textured_ltex(uint8_t* b) {
@@ -9664,6 +9666,7 @@ add_material(test_pack_t* pack, const char* name, texture_kind_t kind) {
         make_cut_ltex(entry);
     } else {
         make_textured_ltex(entry);
+        entry[R3D_TEXTURE_AT_ALWAYS] = kind == TEXTURE_PICTURE;
     }
 }
 
@@ -10008,19 +10011,37 @@ test_a_mesh_whose_textures_cut_draws_them_as_it_loads(void) {
     TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
 }
 
+/* Turned off and on, `red` keeps the picture it draws now. */
 static void
-test_textures_that_cut_never_turn_off(void) {
+check_switch_changes_nothing(entity_t red) {
+    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+    for (int on = 0; on <= 1; on++) {
+        TEST_ASSERT_TRUE(renderer_set_textured(red, on != 0, NULL));
+        TEST_ASSERT_EQUAL(on == 0, renderer_mesh(red)->tiles_plain);
+        render_textured_pair();
+        TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+    }
+}
+
+static void
+test_the_switch_leaves_a_cut_drawn(void) {
     entity_t red;
     show_cut_pair(&red);
-    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
-    scene_failure_t why = {0};
-    TEST_ASSERT_FALSE(renderer_set_textured(red, false, &why));
-    TEST_ASSERT_EQUAL_INT(SCENE_ERR_ASSET, why.status);
-    TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, why.asset);
-    TEST_ASSERT_NOT_NULL(renderer_mesh(red)->texturing);
+    check_switch_changes_nothing(red);
+}
+
+/* A picture stands in for geometry the bake removed: plain, its quad would
+ * be blank. It draws as the scene loads, and the switch leaves it. */
+static void
+test_a_picture_that_always_draws_does_as_it_loads_and_with_the_switch_off(void) {
+    entity_t red;
+    show_textured_pair(&red);
+    scene_unload_all();
+    make_textured_pack(TEXTURE_PICTURE);
+    red = entity_find(show("test_pair"), name_hash("red"));
     render_textured_pair();
-    TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
-    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+    check_switch_changes_nothing(red);
 }
 
 /* Face colours leave no vertex colour to light a cut, and a mesh of other
@@ -10271,7 +10292,8 @@ run_scene_suite(void) {
     RUN_TEST(test_a_mesh_of_the_same_counts_opens_its_textures_again_after_the_swap);
     RUN_TEST(test_a_mesh_with_face_colours_draws_textured_triangles_plain);
     RUN_TEST(test_a_mesh_whose_textures_cut_draws_them_as_it_loads);
-    RUN_TEST(test_textures_that_cut_never_turn_off);
+    RUN_TEST(test_the_switch_leaves_a_cut_drawn);
+    RUN_TEST(test_a_picture_that_always_draws_does_as_it_loads_and_with_the_switch_off);
     RUN_TEST(test_a_mesh_that_cannot_take_the_cut_is_refused_and_one_that_can_takes_it);
     RUN_TEST(test_a_textured_mesh_set_back_draws_plain_until_asked_again);
     RUN_TEST(test_a_mesh_drawn_with_its_own_textures_keeps_them);

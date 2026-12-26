@@ -786,7 +786,7 @@ open_geometry(scene_t* scene, const asset_pack_t* pack) {
                                ? open_meshes(scene, pack)
                                : scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
     if (done.status == SCENE_OK) {
-        done = scene_renderer_open_cuts(scene);
+        done = scene_renderer_open_always(scene);
     }
     if (done.status == SCENE_OK) {
         done = open_transforms(scene);

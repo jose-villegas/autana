@@ -220,7 +220,7 @@ the same frame's `POSE` or `DYNMESH`.
 
 | Offset | Size | Field | Meaning |
 |---:|---:|---|---|
-| 5 | 1 | `textured` (`tex`) | 1 when the mesh drew with texturing, 0 otherwise. For a pack mesh, replay opens its LUVS and material siblings in the positions pack. |
+| 5 | 1 | `textured` (`tex`) | 1 when the mesh drew with texturing, 2 when only the materials that always draw did, 0 otherwise. For a pack mesh, replay opens its LUVS and material siblings in the positions pack. |
 | 6 | 1 | `backdrop` | 1 when the instance drew as a backdrop, 0 otherwise. |
 
 `POSE.skin` names the skin entry. Its palette follows the head, then `lit`

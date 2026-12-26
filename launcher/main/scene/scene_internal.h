@@ -100,7 +100,7 @@ typedef struct {
     r3d_batch_t* batch;   /* its copies, or NULL: it draws its mesh once */
     uint16_t colour_sets; /* the sets its colour arrays hold from the one opened: 1, or its batch's highest plus one */
     vec3f_t contact_light;
-    r3d_mesh_textures_t* texturing;   /* its pack mesh's textures once opened, at load when they cut, or NULL */
+    r3d_mesh_textures_t* texturing;   /* its pack mesh's textures once opened, at load when some always draw, or NULL */
     bool far_only;                    /* its view is drawn through another renderer's batch */
     bool texturing_owner;             /* the renderer that opened them: the scene holds one block per mesh id */
     struct r3d_texture_tints* tints;  /* its mesh's tints (render/texture/r3d_texture_tint.h), or NULL */
@@ -120,11 +120,11 @@ typedef struct {
 /* Drops `r`'s textures, freeing them when it opened them; at the scene's close. */
 void scene_renderer_texturing_free(scene_renderer_t* r);
 
-/* Opens, at load, the textures of every static renderer whose mesh cuts
- * (r3d_texture_mesh_cuts()), so a MASK1 chart never draws plain. Fails with
+/* Opens, at load, the textures of every static renderer whose mesh has some
+ * that always draw (r3d_texture_mesh_always()), its tiles plain. Fails with
  * SCENE_ERR_ASSET when they cannot open, or ASSET_ERR_FORMAT for a flat-shaded
  * mesh, which has no vertex colours to light them. */
-scene_failure_t scene_renderer_open_cuts(scene_t* scene);
+scene_failure_t scene_renderer_open_always(scene_t* scene);
 
 /* Sets `r`'s world box from its mesh and model; call after either changes,
  * a skinned mesh's refit included. */

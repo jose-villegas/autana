@@ -90,6 +90,7 @@ class PicturePagesTests(unittest.TestCase):
         picture[:8] = 0.9
         packed = pages.picture_pages([picture])
         self.assertGreater(packed.pages[0].scale, 0)
+        self.assertTrue(packed.pages[0].always)
         shown = drawn(packed.pages[0], packed.places[0], packed.means[0])
         np.testing.assert_allclose(shown[0, 0], 255 * 0.9 ** (1 / ltex.GAMMA), atol=8)
 
