@@ -149,6 +149,22 @@ test_a_framebuffer_sized_buffer_still_fits_beside_the_region(void) {
     TEST_ASSERT_NOT_NULL(buffer);
 }
 
+#ifndef DEVICE_BUILD
+static void
+test_the_host_can_return_and_retake_the_region(void) {
+    fixture();
+    const size_t bytes = app_arena_bytes();
+    app_arena_exit();
+    app_arena_shutdown();
+    const size_t released = app_arena_bytes();
+    TEST_ASSERT_TRUE(app_arena_init());
+    app_arena_enter();
+    TEST_ASSERT_EQUAL_size_t(0, released);
+    TEST_ASSERT_EQUAL_size_t(bytes, app_arena_bytes());
+    TEST_ASSERT_NOT_NULL(app_arena_take(1, 1));
+}
+#endif
+
 void
 run_app_arena_suite(void) {
     suite_entry_mark = app_arena_mark();
@@ -162,6 +178,9 @@ run_app_arena_suite(void) {
     RUN_TEST(test_the_heap_is_empty_on_the_next_visit);
     RUN_TEST(test_the_region_is_the_psram_heap_less_the_system_reserve);
     RUN_TEST(test_a_framebuffer_sized_buffer_still_fits_beside_the_region);
+#ifndef DEVICE_BUILD
+    RUN_TEST(test_the_host_can_return_and_retake_the_region);
+#endif
 }
 
 SUITE_REGISTER(run_app_arena_suite);

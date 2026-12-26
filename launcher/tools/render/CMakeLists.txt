@@ -40,6 +40,7 @@ foreach(allocation malloc calloc realloc free)
 endforeach()
 
 add_compile_options(-ffp-contract=off)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 file(GLOB package_lists CONFIGURE_DEPENDS "${launcher}/packages/*/CMakeLists.txt")
 set(launcher_packages "")
 foreach(package_list IN LISTS package_lists)
@@ -79,6 +80,28 @@ target_sources(stream_provider INTERFACE "${CMAKE_CURRENT_LIST_DIR}/stream/strea
 target_compile_definitions(stream_provider INTERFACE TUNE_HOT_LIVE=1)
 target_link_libraries(stream_provider INTERFACE autana::render_host)
 
+# Keep the frame watch's allocator wrapping within the host library.
+add_library(autana_render SHARED EXCLUDE_FROM_ALL render_library.c)
+target_link_libraries(autana_render PRIVATE autana::scene_provider autana::stream_provider)
+target_compile_options(autana_render PRIVATE -Werror=incompatible-pointer-types)
+target_include_directories(autana_render PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+set_target_properties(autana_render PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
+if(WIN32)
+    target_link_options(autana_render PRIVATE -static)
+else()
+    target_link_options(autana_render PRIVATE "-Wl,--exclude-libs,ALL")
+endif()
+
+# A build step, not configure: every file the configure depends on is an input
+# of each scene build (scene/dependencies.py), and these are all the headers.
+file(GLOB_RECURSE format_headers CONFIGURE_DEPENDS "${launcher}/main/*.h")
+set(render_formats "${CMAKE_CURRENT_BINARY_DIR}/render_formats.inc")
+add_custom_command(OUTPUT "${render_formats}"
+    COMMAND "${CMAKE_COMMAND}" "-DMAIN=${launcher}/main" "-DOUTPUT=${render_formats}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/render_formats.cmake"
+    DEPENDS ${format_headers} "${CMAKE_CURRENT_LIST_DIR}/render_formats.cmake" VERBATIM)
+target_sources(autana_render PRIVATE "${render_formats}")
+
 if(PROJECT_IS_TOP_LEVEL)
     add_executable(stream_render)
     target_compile_definitions(stream_render PRIVATE RENDER_HOST_PROVIDER=stream_provider)
@@ -91,4 +114,9 @@ if(PROJECT_IS_TOP_LEVEL)
     target_include_directories(render_host_cxx_check SYSTEM PRIVATE
         $<TARGET_PROPERTY:autana::scene_provider,INTERFACE_INCLUDE_DIRECTORIES>)
     set_target_properties(render_host_cxx_check PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    enable_testing()
+    add_executable(render_library_test tests/render_library_test.c)
+    target_link_libraries(render_library_test PRIVATE autana_render)
+    target_include_directories(render_library_test SYSTEM PRIVATE $<TARGET_PROPERTY:autana_render,INCLUDE_DIRECTORIES>)
+    add_test(NAME render_library COMMAND render_library_test)
 endif()
