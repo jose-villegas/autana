@@ -200,7 +200,7 @@ def shade_pictures(found, job, scene, occluder, bounce, *, lit=False):
     """((points, colours, triangles, materials), owners, corner texels, page per triangle, LTEX entries) of the
     outlines of the Pictures `found`. A vertex holds its picture's mean colour under the scene's light; the page's
     pattern, over that mean, turns it back into the picture. `lit` tiles already hold that light."""
-    packed = picture_pages.picture_pages([picture.tile for picture in found])
+    packed = picture_pages.picture_pages([picture.tile for picture in found], lit=lit)
     outlines, owners, texels, pages = [], [], [], []
     for picture, place, mean in zip(found, packed.places, packed.means, strict=True):
         points, faces = picture.points, picture.faces

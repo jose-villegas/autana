@@ -30,6 +30,10 @@ UV_STEP = 1 / (1 << read_define(texture_asset.OWNER, "R3D_TEXTURE_UV_SHIFT"))
 COLORMAP_BYTES = 2 * LIGHT_LEVELS * COLOURS  # RGB565
 LUMA = np.array([LUMA_R, LUMA_G, LUMA_B]) / (1 << LUMA_SHIFT)
 KMEANS_ROUNDS = 8
+# The renderer dithers a triangle between two light levels in this many steps (r3d_span_textured.c).
+DITHER_STEPS = 16
+# Display steps a channel of a vertex colour moves at most to stand on a level.
+NUDGE = 4
 
 
 class Place(NamedTuple):
@@ -142,8 +146,21 @@ def _page_cost(sizes):
                                        + COLORMAP_BYTES)
 
 
-def picture_pages(pictures, loss=LOSS):
-    """The Packed of `pictures`, each (height, width, 3) linear with sides tile_sides() gives."""
+def _on_a_level(mean):
+    """The whole colour nearest `mean` whose luminance is a light level and part of one dither step more, clear of
+    rounding on either side. White is the top level, which clamps."""
+    steps = np.stack(np.meshgrid(*[np.arange(-NUDGE, NUDGE + 1)] * TINT_RGB, indexing="ij"), axis=-1).reshape(-1, TINT_RGB)
+    near = np.rint(mean) + steps
+    near = near[((near >= 1) & (near <= BYTE_MAX)).all(axis=1)]
+    over = near @ LUMA * (LIGHT_LEVELS - 1) / BYTE_MAX % 1.0 * DITHER_STEPS
+    flat = near[((over > 0.1) & (over < 0.9)) | (near == BYTE_MAX).all(axis=1)]
+    return flat[((flat - mean) ** 2).sum(axis=1).argmin()] if len(flat) else np.rint(mean)
+
+
+def picture_pages(pictures, loss=LOSS, lit=False):
+    """The Packed of `pictures`, each (height, width, 3) linear with sides tile_sides() gives.
+    `lit` ones already hold their light, so their vertices keep their means, moved onto a light level: a flat wall
+    draws without dither."""
     for picture in pictures:
         if any(side % ALIGN or not 0 < side <= PAGE_SIDE for side in np.shape(picture)[:2]):
             raise ValueError(f"a {np.shape(picture)[1]} x {np.shape(picture)[0]} picture is no page tile")
@@ -155,6 +172,8 @@ def picture_pages(pictures, loss=LOSS):
     shown = [_levels(pictures[i]) for i in first]
     means = np.array([np.maximum(levels[0].mean(axis=(0, 1)), levels[0].max(axis=(0, 1)) / PEAK) for levels in shown])
     means = np.maximum(means.reshape(-1, TINT_RGB), 1.0)
+    if lit:
+        means = np.array([_on_a_level(mean) for mean in means])
     patterns = [[level / mean for level in levels] for levels, mean in zip(shown, means)]
     sizes = [levels[0].shape[1::-1] for levels in shown]
 
