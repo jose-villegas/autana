@@ -299,9 +299,29 @@ def find_walls(src, nearest, focal, texel, held, signs=(), log=print):
     return [_finished(wall, walls, nearest, focal, texel, signs) for wall in walls]
 
 
+def _shows_inside(src, wall, corners, texel):
+    """Whether what a ray along the wall's normal sees of each of the (t, 3, 3) `corners` in front of it lies inside its
+    outline. The rest may reach past it, behind a pillar or a frame."""
+    import shapely
+
+    inside = shapely.covers(wall.shape, shapely.polygons((corners @ wall.axes.T)[..., :2]))
+    over = np.flatnonzero(~inside)
+    if not len(over):
+        return inside
+    points, owner = _lattice(corners[over], LOOK * texel)
+    at = points @ wall.axes.T
+    out = ~shapely.contains_xy(wall.shape.buffer(SLACK * texel, join_style="mitre"), *at[:, :2].T)
+    solid = src.tri_v[~alpha_tested(src.textures)[src.tri_m]]
+    hidden = RayQuery(src.p, solid).first_hits(points[out], np.broadcast_to(wall.axes[2], (out.sum(), 3)))
+    hidden = hidden[0] & (hidden[1] < BEHIND * texel)
+    inside[over] = (np.bincount(owner[out][~hidden], minlength=len(over)) == 0) & (
+        np.bincount(owner[~out], minlength=len(over)) > 0)
+    return inside
+
+
 def with_cut_outs(src, walls, texel, taken, log=print):
-    """`walls`, each with the flat cut-outs that lie on it: whole parts that face its way, at most LAYER in front of it
-    and inside its outline. One that has a triangle in the mask `taken` stays, and so does one under SEED_AREA, a leaf."""
+    """`walls`, each with the flat cut-outs that lie on it: whole parts that face its way, at most LAYER in front of it,
+    with all that shows of them inside its outline. One that has a triangle in the mask `taken` stays, and so does one under SEED_AREA, a leaf."""
     import shapely
 
     free = alpha_tested(src.textures)[src.tri_m] & ~taken
@@ -317,7 +337,7 @@ def with_cut_outs(src, walls, texel, taken, log=print):
         off = at[..., 2] - wall.plane
         lies = free[rows] & (normals @ wall.axes[2] > np.cos(FLAT_ANGLE)) & (off > 0).all(axis=1)
         lies &= (off <= LAYER * texel).all(axis=1)
-        lies[lies] = shapely.covers(wall.shape, shapely.polygons(at[lies][..., :2]))
+        lies[lies] = _shows_inside(src, wall, corners[lies], texel)
         far = np.bincount(part, off.mean(axis=1)) / np.bincount(part)
         size = np.bincount(part, shapely.area(shapely.polygons(at[..., :2])))
         better = (np.bincount(part, ~lies) == 0) & (size >= SEED_AREA * texel ** 2) & (far < nearest)
@@ -416,8 +436,8 @@ def _tiles(wall, texel):
 def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
     """The wall's lit Pictures. Rays go in along its normal from REACH in front, past what sticks out of it and past the
     triangles in the mask `hidden`, which stay geometry. A cut-out behind the wall shows where its texture is solid, a
-    curtain behind clear glass; one in front of its surface or on it is ivy, geometry too, or lettering, which shows on
-    its own tiles alone."""
+    curtain behind clear glass; one in front of its plane is ivy, geometry too, or lettering, which shows on its own
+    tiles alone."""
     from scipy import ndimage
 
     axes, front = wall.axes, wall.plane + REACH * texel
@@ -425,7 +445,7 @@ def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
     low, high = np.reshape(wall.shape.bounds, (2, 2))
     shown = ((corners[..., 2] < front).all(axis=1) & (corners[..., 2].max(axis=1) > wall.plane - DEEP * texel)
              & (corners[..., :2].max(axis=1) > low).all(axis=1) & (corners[..., :2].min(axis=1) < high).all(axis=1)
-             & (~alpha_tested(src.textures)[src.tri_m] | (corners[..., 2] <= wall.plane - FLAT * texel).all(axis=1)))
+             & (~alpha_tested(src.textures)[src.tri_m] | (corners[..., 2] <= wall.plane).all(axis=1)))
     if hidden is not None:
         shown &= ~hidden
     shown[wall.stays] = False
