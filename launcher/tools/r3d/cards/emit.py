@@ -401,6 +401,10 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
         shape, report = clumps.fewest_planes(lambda upright: fit_covered(None, None, clumps.LayeredCards(layer, upright)))
         if report is not None:
             report['clump'] = True
+        if shape is not None and repeated:
+            report['objects_kept'] = clumps.with_unseen(report['objects_kept'], by_copy)
+            match, _ = fit_match(src, group.keeping(report['objects_kept']), report['objects_kept'])
+            shape['rule'] = dict(match=match)
         kind = 'clump' if shape is not None and decide.fit_passes(report) else None
     else:
         shape, report, kind = slab_or_crossed()

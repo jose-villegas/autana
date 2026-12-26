@@ -146,6 +146,13 @@ class Pages(unittest.TestCase):
         np.testing.assert_array_equal(pages, expected)
 
 
+class Copies(unittest.TestCase):
+    def test_an_unseen_copy_takes_the_cards_of_the_others(self):
+        weights = {4: np.array([1.0, 0]), 5: np.zeros(2), 6: np.array([0, 2.0])}
+        self.assertEqual(clumps.with_unseen([4], weights), [4, 5])
+        self.assertEqual(clumps.with_unseen([], weights), [])
+
+
 class Planes(unittest.TestCase):
     def fewest(self, overlaps):
         reports = {upright: dict(silhouette=overlap, ring_iou=None) for upright, overlap in overlaps.items()}

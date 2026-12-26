@@ -228,6 +228,12 @@ def triangle_layers(source, triangles, points, area, colours):
     return colour_layers(mean / np.maximum(weight, 1e-30)[:, None], weight)[piece]
 
 
+def with_unseen(kept, weights):
+    """The copies `kept` by their fit and those no training view sees, whose view `weights` are all zero: nothing can
+    be measured on them, and they are the same shape."""
+    return [copy for copy, weight in weights.items() if copy in kept or not np.any(weight)] if kept else []
+
+
 def outline(report):
     """How well the fit's outline overlaps the source's, over the training views and the ring."""
     scores = [score for score in (report["silhouette"], report["ring_iou"]) if score is not None]
