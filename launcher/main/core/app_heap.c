@@ -67,6 +67,10 @@ app_heap_exit(void) {
     assert(heap != NULL);
     tlsf_destroy(heap);
     heap = NULL;
+#if defined(autana_render_EXPORTS)
+    /* A library returns the region itself at shutdown. */
+    region_bytes = 0;
+#endif
 }
 
 bool

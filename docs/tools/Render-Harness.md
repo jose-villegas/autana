@@ -397,6 +397,22 @@ A host consumer adds `launcher/tools/render` with `add_subdirectory()` and links
 the chosen target. Its interface sources compile with the consumer's defines;
 package libraries supply their own targets.
 
+`autana_render` builds a host DLL or shared object instead. Loupe calls its
+one export, `autana_render_library()`, and checks the interface number,
+table size, ordered signatures and layout against `render_library.h` before
+calling a slot. Set the pack folder before opening a run. One loaded image
+has one host: close the run and free its checkpoints before the next open,
+and call `render_library_shutdown()` before the last unload.
+
+Declare each slot once in `RENDER_EXPORTS`. A changed signature, order or
+meaning needs a new `AUTANA_RENDER_INTERFACE` and a matching consumer.
+Keep the first two words fixed. For shared structs list each accessed
+field in `render_layout`, including nested fields and the enum values the
+consumer interprets. Include size and alignment for values and storage
+the caller supplies, not private tails behind borrowed pointers. Bump the
+interface for an incompatible layout. Run `ctest --test-dir build/render-host`
+after the standalone build to check loading and reopening.
+
 Scene builds use CMake under their output folder. `--deps` reads a temporary
 build's compile database without compiling or leaving output files.
 The standalone compile check is

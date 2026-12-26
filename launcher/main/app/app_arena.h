@@ -47,6 +47,10 @@
  * every take then fails. */
 bool app_arena_init(void);
 
+#if defined(autana_render_EXPORTS)
+void app_arena_shutdown(void);
+#endif
+
 /* The region's size: the PSRAM heap less APP_ARENA_SYSTEM_RESERVE_BYTES, or 0
  * before app_arena_init() or when it failed. */
 size_t app_arena_bytes(void);

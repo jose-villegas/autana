@@ -103,6 +103,9 @@ void frame_record_before_draw(const frame_record_context_t* context, const raste
  * then nothing is noted. A development boot takes it before any scene
  * loads. False when it does not fit; true when already taken. */
 bool frame_record_take_notes(void);
+#if defined(autana_render_EXPORTS)
+void frame_record_release_notes(void);
+#endif
 
 /* `posed` is `bind` posed through `skin` by `palette`, `joints` matrices
  * kept by the caller. */

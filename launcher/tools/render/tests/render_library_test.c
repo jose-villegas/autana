@@ -13,6 +13,7 @@ int
 main(void) {
     const render_library_t* api = autana_render_library();
     if (api == NULL || api->interface_number != AUTANA_RENDER_INTERFACE || api->table_bytes != sizeof *api
+        || strcmp(api->exports, render_exports) != 0
         || api->layout_count != sizeof render_layout / sizeof *render_layout
         || memcmp(api->layout, render_layout, sizeof render_layout) != 0) {
         return 1;
@@ -26,7 +27,7 @@ main(void) {
             return 1;
         }
         const float expected = run == 0 ? 17 : RENDER_SETTINGS_DEFAULT.lod.tolerance_px;
-        if (api->scene_provider->render_context()->settings.lod.tolerance_px != expected) {
+        if (api->render_scene_provider()->render_context()->settings.lod.tolerance_px != expected) {
             fprintf(stderr, "run %d: unexpected render setting\n", run);
             ok = false;
         }
@@ -48,6 +49,11 @@ main(void) {
         fprintf(stderr, "stdout still captured\n");
         ok = false;
     }
+    api->render_library_shutdown();
+    if (!api->render_host_open(&provider, 3, args, &code) || !api->render_host_close()) {
+        return 1;
+    }
+    api->render_library_shutdown();
     remove("test.bmp");
     return ok ? 0 : 1;
 }
