@@ -28,6 +28,8 @@ LAYER = 2.0
 REACH = LAYER + 1.0
 # The deepest a part it takes lies behind it, a blind or a pane in its reveal.
 BEHIND = 12.0
+# How far a wall runs on behind a nearer one, in their distance: a look this steep meets no gap between the two.
+TUCK = 2.0
 # A gap whose sight line runs farther than this is a passage and stays open.
 DEEP = 128.0
 STEEP = 0.1  # the most a wall's normal leans
@@ -163,6 +165,24 @@ def _inside(shape, count, rng):
     return points[shapely.contains_xy(shape, *points.T)][:count]
 
 
+def _tucked(back, walls, texel):
+    """The outline of the wall `back`, run on behind those of `walls` that face its way in front of it and over the joint
+    between, which only a moulding may have hidden."""
+    import shapely
+
+    shape = back.shape
+    for front in walls:
+        if front.axes[2] @ back.axes[2] <= np.cos(FLAT_ANGLE):
+            continue
+        step = np.median(front.placed(shapely.get_coordinates(front.shape)) @ back.axes[2]) - back.plane
+        if 0 < step < BEHIND * texel:
+            cover = shapely.transform(front.shape, lambda points, front=front: front.placed(points) @ back.axes[:2].T)
+            joined = back.shape.union(cover).buffer(texel, join_style="mitre").buffer(-texel, join_style="mitre")
+            reach = back.shape.buffer(TUCK * step + 2 * texel, join_style="mitre")
+            shape = shape.union(reach.intersection(joined))
+    return shape
+
+
 def find_walls(src, nearest, texel, held, signs=(), log=print):
     """The Walls of `src`, largest seed first. `nearest(points, normals)` is pictures.nearest_seen's. A triangle in the
     mask `held` is never taken; the Pictures `signs` keep their place, cut out of a wall they lie in."""
@@ -249,7 +269,7 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
         untried[FLAT][rows] = untried[LAYER][rows] = False
         walls.append(wall._replace(rows=rows, shape=shape))
         log(f"wall: {shape.area / texel ** 2:.0f} texels, {len(wall.gaps)} closed gaps, {len(rows)} triangles")
-    return walls
+    return [wall._replace(shape=_tucked(wall, walls, texel)) for wall in walls]
 
 
 def outline_triangles(shape):

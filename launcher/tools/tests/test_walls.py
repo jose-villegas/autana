@@ -105,6 +105,18 @@ class WallTests(unittest.TestCase):
         self.assertEqual(len(wall.gaps), 1)
 
     @needs_llvm
+    def test_a_wall_runs_on_behind_a_nearer_one(self):
+        """Edge to edge, or with a joint between them that a moulding hid, a look from above or below would pass."""
+        step = 3 * TEXEL
+        for joint in (0.0, 1.5 * TEXEL):
+            _, both = found(grid(house(), (0, HIGH + joint, WIDE, 2 * HIGH), -step, 12, 0))
+            front, back = sorted(both, key=lambda wall: -wall.plane)
+            self.assertAlmostEqual(front.shape.bounds[3], HIGH, places=6)
+            self.assertLessEqual(back.shape.bounds[1], HIGH - walls.TUCK * step)
+            self.assertAlmostEqual(back.shape.bounds[2], WIDE, places=6)
+            self.assertEqual(len(walls.polygons(back.shape)), 1)
+
+    @needs_llvm
     def test_what_sticks_out_stays_whole(self):
         src, (wall,) = found(house().sign(at=(300.0, 100.0, 40.0), depth=44.0, owner=2))
         self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())
