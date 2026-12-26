@@ -51,7 +51,7 @@ class CardPriceTest(unittest.TestCase):
         owners = np.zeros(len(triangles), int)
         source = SimpleNamespace(p=positions, tri_v=triangles, tri_o=owners, names=names, object_names=['panel'],
                                  textures=[None] * len(names), tri_m=owners if materials is None else materials)
-        settings = SimpleNamespace(cards=SimpleNamespace(never=omit, always=[name for name in names if name not in omit]))
+        settings = SimpleNamespace(alpha_keep=None, cards=SimpleNamespace(never=omit, always=[name for name in names if name not in omit]))
 
         def make(group):
             name = names[group.material]
