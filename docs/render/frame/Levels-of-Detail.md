@@ -47,7 +47,9 @@ flowchart TB
 | In a fitted rest and its copy shapes, cut level-0 triangles no free-space probe sees, in no copy of a shape. A cluster that would be empty keeps its largest triangle | the board draws fewer hidden triangles while the cluster tree and level groups keep their references |
 | Positions only | a one-colour strip is not simplified alone |
 | One hierarchy per sidedness, shared positions locked | the two meet without a crack |
-| Coarse vertices pushed outward up to the group's error | a coarse level never sits inside the surface it replaces |
+| Coarse vertices pushed outward up to what the simplifier moved them | a coarse level never sits inside the surface it replaces |
+| A group that leaves a part uncovered whose half width is over `lost_limit` times its error is charged that half width, sampled from the finer surface ([`lost_surface.h`](../../../launcher/tools/r3d/lod/lost_surface.h)) | a sheet cannot vanish while its error is under a pixel |
+| Such a group is simplified again with its costliest pieces held whole | small pieces go before large ones; every other group keeps the simplifier's result |
 | Spheres and errors rounded outward into position ticks | ordering holds after rounding ([LLOD](../../assets/formats/LLOD.md)) |
 | `[geometry] lod = false` | no levels; level 0 is the baked meshlets |
 

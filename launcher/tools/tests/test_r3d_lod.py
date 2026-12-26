@@ -13,7 +13,7 @@ from scipy.spatial.transform import Rotation
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d.lod import lod_replay, pick
-from r3d.lod.levels import build_levels
+from r3d.lod.levels import build_levels, lost_width
 from r3d.procedural import wave_sheet
 from r3d.poses import camera_basis
 
@@ -65,6 +65,103 @@ def switch_points(v):
     points = np.unique(np.concatenate([v.own_px, v.group_px]))
     points = points[np.isfinite(points) & (points > 0)]
     return np.concatenate([points, np.nextafter(points, 0), np.nextafter(points, np.inf)])
+
+
+# clusterlod.cpp's lost_limit: how many times its error a group may lose before it is charged.
+LOST_LIMIT = 3.0
+# The shell: two sheets back to back on the same four corners, cloth without a rim.
+SHELL = np.array([[0.0, 0.0, 0.0], [300.0, 0.0, 0.0], [300.0, 200.0, 2.0], [0.0, 200.0, 0.0]])
+SHELL_TRIS = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]])
+
+
+def strip(length, wide):
+    """A flat strip facing +z, two triangles."""
+    return (np.array([[0.0, 0.0, 0.0], [length, 0.0, 0.0], [length, wide, 0.0], [0.0, wide, 0.0]]),
+            np.array([[0, 1, 2], [0, 2, 3]]))
+
+
+class LostWidthTest(unittest.TestCase):
+    """What a coarser surface is charged for the parts of the finer one it leaves uncovered."""
+    LENGTH, WIDE = 300.0, 20.0
+    # The samples stand for areas, so a width reads this share short or long.
+    SHARE = 0.15
+
+    def assert_near(self, expected, actual):
+        self.assertAlmostEqual(expected, actual, delta=self.SHARE * expected)
+
+    def test_a_piece_that_is_gone_costs_half_its_width_however_long_it_is(self):
+        points, near = strip(self.LENGTH, self.WIDE)
+        far = points + [0.0, 500.0, 0.0]
+        both = np.concatenate([points, far])
+        for length in (1.0, 4.0):
+            stretched = both * [length, 1.0, 1.0]
+            self.assert_near(self.WIDE / 2, lost_width(stretched, np.concatenate([near, near + 4]), near))
+
+    def test_a_surface_that_is_still_covered_costs_nothing(self):
+        points, whole = strip(self.LENGTH, self.WIDE)
+        points = np.concatenate([points, [[self.LENGTH / 2, 0.0, 0.0]]])
+        split = np.array([[0, 4, 3], [4, 2, 3], [4, 1, 2]])
+        self.assertAlmostEqual(0.0, lost_width(points, split, whole), places=5)
+
+    def test_two_pieces_lost_apart_cost_no_more_than_one(self):
+        points, near = strip(self.LENGTH, self.WIDE)
+        three = np.concatenate([points + [0.0, 500.0 * i, 0.0] for i in range(3)])
+        self.assert_near(self.WIDE / 2, lost_width(three, np.concatenate([near, near + 4, near + 8]), near))
+
+    def test_the_far_side_of_a_culled_sheet_covers_nothing(self):
+        front, back = SHELL_TRIS[:2], SHELL_TRIS[2:]
+        self.assertGreater(lost_width(SHELL, SHELL_TRIS, front), 50.0)
+        self.assertGreater(lost_width(SHELL, SHELL_TRIS, back), 50.0)
+        self.assertLess(lost_width(SHELL, SHELL_TRIS, front, two_sided=True), 3.0)
+
+
+class ShellLevelsTest(unittest.TestCase):
+    """A shell without a rim beside bent ground: its planes all lie in the sheet, so sliding it to nothing moves
+    no point off a plane."""
+
+    @classmethod
+    def setUpClass(cls):
+        ground, tris = wavy_grid(height=1.0)
+        cls.points = np.concatenate([SHELL, ground * [12.0, 12.0, 1.0] - [0.0, 0.0, 60.0]])
+        cls.triangles = np.concatenate([SHELL_TRIS, tris + len(SHELL)])
+        cls.levels = build_levels(cls.points, cls.triangles, CLUSTER)
+
+    def level_tris(self, chosen):
+        levels = self.levels
+        return np.concatenate([levels.indices[levels.cluster_first[c]:][:3 * levels.cluster_triangles[c]].reshape(-1, 3)
+                               for c in np.flatnonzero(chosen)])
+
+    def test_no_group_loses_a_piece_its_error_does_not_cover(self):
+        levels = self.levels
+        for g in np.unique(levels.cluster_refined[levels.cluster_refined >= 0]):
+            fine, coarse = self.level_tris(levels.cluster_group == g), self.level_tris(levels.cluster_refined == g)
+            error = levels.own_error[levels.cluster_refined == g][0]
+            self.assertLessEqual(lost_width(self.points, fine, coarse), LOST_LIMIT * error * (1 + 1e-6), f"group {g}")
+
+    def test_halving_a_group_gives_up_its_small_pieces_before_its_large_one(self):
+        small, side = 40, 7
+        # The large shell is the flattest, so the simplifier alone would drop it first.
+        large, little = SHELL * [1.0, 1.0, 0.1], SHELL * [0.05, 0.05, 1.0]
+        points = np.concatenate([large, *(little + [i % side * 40.0, i // side * 40.0, 80.0] for i in range(small))])
+        triangles = np.concatenate([SHELL_TRIS + len(SHELL) * i for i in range(small + 1)])
+        levels = build_levels(points, triangles, CLUSTER)
+        with_shell = (levels.cluster_refined < 0) & np.logical_or.reduceat(levels.indices == 0, levels.cluster_first)
+        half = SHELL[2, 1] / 2
+        self.assertLess(float(levels.parent_error[with_shell][0]), half / 10)
+
+    def test_a_mesh_that_loses_no_piece_is_charged_nothing(self):
+        levels = build_levels(*wavy_grid(), CLUSTER)
+        np.testing.assert_array_equal(levels.own_error, levels.own_moved)
+
+    def test_a_lost_piece_raises_the_error_and_not_how_far_the_surface_moved(self):
+        # Shells of one size: halving the group has to give up large ones.
+        shells, side = 41, 7
+        points = np.concatenate([SHELL + [i % side * 400.0, i // side * 300.0, 0.0] for i in range(shells)])
+        levels = build_levels(points, np.concatenate([SHELL_TRIS + len(SHELL) * i for i in range(shells)]), CLUSTER)
+        first = levels.cluster_refined >= 0
+        half = SHELL[2, 1] / 2
+        self.assertGreater(float(levels.own_error[first].min()), half / 2)
+        self.assertLess(float(levels.own_moved[first].min()), half / 10)
 
 
 class LevelsTest(unittest.TestCase):
