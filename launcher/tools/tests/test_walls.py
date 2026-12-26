@@ -1,5 +1,4 @@
 """Which walls leave the mesh whole, what goes with them and what their pictures show."""
-import itertools
 import pathlib
 import sys
 import unittest
@@ -180,6 +179,19 @@ class WallTests(unittest.TestCase):
                 self.assertFalse(np.isin(own, self.printed(src, wall).rows).any())
 
     @needs_llvm
+    def test_a_cut_out_hidden_past_the_walls_edge_goes_into_it(self):
+        """What reaches past the outline behind a pillar is never seen: the rest of it lies on the wall."""
+        slack = 0.5 * walls.SLACK * TEXEL  # the outline is no more exact than that
+        for right, pillar, goes in ((520, (476, 0, 530, HIGH), True), (520, (500, 0, 530, HIGH), False),
+                                    (WIDE + slack, (WIDE + 4, 0, 530, HIGH), True)):
+            with self.subTest(right=right, pillar=pillar):
+                scene = house(pane=None, steps=6)
+                scene.texture = picture_texture(alpha=0.0)
+                grid(scene, (440, 60, right, 90), 3.0, 1, 2, 1)
+                grid(scene, pillar, LAYER + 20.0, 1, 3)
+                src, (wall, *_) = found(scene)
+                self.assertEqual(np.isin(np.flatnonzero(src.tri_o == 2), self.printed(src, wall).rows).all(), goes)
+    @needs_llvm
     def test_a_cut_out_something_else_owns_keeps_its_owner(self):
         src, wall, own = self.lettered()
         self.assertFalse(np.isin(own, self.printed(src, wall, taken=own[:1]).rows).any())
@@ -316,14 +328,17 @@ class WallTests(unittest.TestCase):
         self.assertGreater(texel(made, 320, 120).min(), 0.9)
 
     @needs_llvm
-    def test_a_leaf_on_a_panel_set_back_in_the_wall_is_not_printed(self):
-        scene = grid(house(pane=None, steps=6), WINDOW, -0.6 * walls.FLAT * TEXEL, 1, 0)
-        scene.texture = picture_texture(alpha=0.0)
-        grid(scene, WINDOW, -0.3 * walls.FLAT * TEXEL, 1, 1, 1)
-        src, (wall,) = found(scene)
-        made = walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None)
-        for x, y in itertools.product(range(164, 240, 8), range(124, 220, 8)):
-            self.assertGreater(texel(made, x, y).min(), 0.9)
+    def test_a_curtain_shows_however_near_behind_the_plane_it_hangs(self):
+        """The picture hides what lies behind its plane, so nothing else would draw the curtain."""
+        for depth in (0.0, 0.2, 0.9):
+            with self.subTest(depth):
+                scene = grid(house(pane=None, steps=6), WINDOW, -20.0, 1, 0)
+                scene.texture = picture_texture(alpha=0.0)
+                grid(scene, WINDOW, -depth * walls.FLAT * TEXEL, 1, 1, 1)
+                src, (wall,) = found(scene)
+                made = walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None)
+                self.assertLess(texel(made, 230, 130).max(), 0.3)
+                self.assertGreater(texel(made, 200, 170).min(), 0.9)
 
 
 if __name__ == "__main__":
