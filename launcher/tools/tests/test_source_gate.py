@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from r3d.source.source_gate import Gate, Surface, failing
+from r3d.poses import camera_rays
+from r3d.source.source_gate import Gate, Surface, failing, rays
 from tests.r3d_env import needs_llvm
 
 SIDE = 32
@@ -40,6 +41,19 @@ def scene(*quads, reverse=()):
 
 def view():
     return SIDE, SIDE, 1.0, np.array([0, 0, 0, 0, 0, -1], dtype=float)
+
+
+class ProjectionTests(unittest.TestCase):
+    def test_explicit_offsets_land_on_the_same_subpixels_as_the_camera_grid(self):
+        width, height, lens, pose = SIDE, SIDE // 2, 0.62, np.array([1., 2., 3., 1., 1., -1.])
+        camera = width, height, lens, pose[:3], pose[3:]
+        grid = camera_rays(*camera, 2)
+        offsets = [(x, y) for y in (0.25, 0.75) for x in (0.25, 0.75)]
+        for i, offset in enumerate(offsets):
+            gate = rays((width, height, lens, pose), offset)
+            for samples, projected, explicit in zip(grid, gate, camera_rays(*camera, 1, offset=offset)):
+                np.testing.assert_array_equal(projected, samples[i::len(offsets)])
+                np.testing.assert_array_equal(explicit, projected)
 
 
 @needs_llvm

@@ -7,8 +7,8 @@ import numpy as np
 
 from r3d.geometry import face_normals
 from r3d.light import AlphaTest
-from r3d.poses import camera_basis, camera_rays, focal_px
-from r3d.ray_query import MAX_HITS, RayQuery
+from r3d.poses import camera_rays, focal_px
+from r3d.ray_query import RayQuery
 
 # The original is looked at in the middle of each pixel and at its four corners, so an edge that moves
 # within a pixel loses nothing.
@@ -31,34 +31,20 @@ class Surface:
     def first(self, origins, directions):
         """(distance, triangle) each ray sees first: infinity and -1 for sky."""
         distance, seen = np.full(len(origins), np.inf), np.full(len(origins), -1)
-        live, passed = np.arange(len(origins)), np.zeros(len(origins))
-        for _ in range(MAX_HITS):
-            start = origins[live] + directions[live] * passed[live, None]
-            hit, step, tri = self.query.first_hits(start, directions[live])
-            live, step, tri = live[hit], step[hit], tri[hit]
-            if not len(live):
-                break
+        active = np.ones(len(origins), bool)
+        for tri, live, where in self.query.hit_rounds(origins, directions, active):
             drawn = self.two_sided[tri] | (np.einsum("ij,ij->i", self.normals[tri], directions[live]) < 0)
-            distance[live[drawn]], seen[live[drawn]] = passed[live[drawn]] + step[drawn], tri[drawn]
-            passed[live] += step * (1 + 1e-6) + 0.02
-            live = live[~drawn]
+            rays = live[drawn]
+            distance[rays] = np.linalg.norm(where[drawn] - origins[rays], axis=1)
+            seen[rays] = tri[drawn]
+            active[rays] = False
         return distance, seen
 
 
 def rays(view, offset=(0.5, 0.5)):
     """One ray per pixel of a (width, height, lens, pose) view, `offset` into the pixel."""
     width, height, lens, pose = view
-    pixels = np.asarray(pose, float)
-    _, centre = camera_rays(width, height, lens, pixels[:3], pixels[3:], 1)
-    if tuple(offset) == (0.5, 0.5):
-        return np.repeat(pixels[None, :3], len(centre), axis=0), centre
-    right, up, forward = camera_basis(pixels[3:])
-    y, x = np.divmod(np.arange(width * height), width)
-    short = min(width, height)
-    direction = (forward + right * ((2 * (x + offset[0]) / width - 1) * lens * width / short)[:, None]
-                 + up * ((1 - 2 * (y + offset[1]) / height) * lens * height / short)[:, None])
-    direction /= np.linalg.norm(direction, axis=1, keepdims=True)
-    return np.repeat(pixels[None, :3], len(direction), axis=0), direction
+    return camera_rays(width, height, lens, pose[:3], pose[3:], 1, offset=offset)
 
 
 class Gate:
