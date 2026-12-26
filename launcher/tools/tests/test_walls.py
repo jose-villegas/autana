@@ -65,6 +65,12 @@ class WallTests(unittest.TestCase):
         self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), wall.rows).all())
 
     @needs_llvm
+    def test_a_picture_lies_on_the_walls_own_surface(self):
+        """Frames set back within the wall's layer do not pull it back: its edge would leave its neighbour's."""
+        _, (wall,) = found(house(pane=-0.8 * walls.LAYER * TEXEL))
+        self.assertAlmostEqual(wall.plane, 0.0, places=6)
+
+    @needs_llvm
     def test_what_sticks_out_stays_whole(self):
         src, (wall,) = found(house().sign(at=(300.0, 100.0, 40.0), depth=44.0, owner=2))
         self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())

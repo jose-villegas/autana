@@ -111,7 +111,11 @@ def _stretch(corners, area, free, seed, normals, cell):
         rows = rows[own[1:] == own[0]] if own[0] else rows[:0]
         if not len(rows):
             return None
-        normal, plane = area[rows] @ normals[rows], np.average(centre[rows] @ axes[2], weights=area[rows])
+        # The median: frames set back in the wall do not move it off its own surface.
+        depth = centre[rows] @ axes[2]
+        order = np.argsort(depth)
+        middle = np.searchsorted(np.cumsum(area[rows][order]), area[rows].sum() / 2)
+        normal, plane = area[rows] @ normals[rows], depth[order[middle]]
     return rows, axes, float(plane)
 
 
