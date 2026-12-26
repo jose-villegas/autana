@@ -31,7 +31,7 @@ BEHIND = 12.0
 # A gap whose sight line runs farther than this is a passage and stays open.
 DEEP = 128.0
 STEEP = 0.1  # the most a wall's normal leans
-FLAT_COS = np.cos(np.radians(8.0))
+FLAT_ANGLE = np.radians(8.0)
 CLOSE = 3    # cells closed between a wall's stretches: a string course or a downpipe's shadow
 SEED_AREA = 25.0
 LEAST_AREA = 2000.0
@@ -91,16 +91,34 @@ def polygons(shape):
     return [part for part in getattr(shape, "geoms", [shape]) if part.geom_type == "Polygon" and part.area > 0]
 
 
-def _stretch(corners, area, free, seed, normals, cell, flatness):
+class Turned:
+    """The triangles `rows` in the order their normals turn around the vertical: one side's are a slice."""
+
+    def __init__(self, rows, normals, centre):
+        turn = np.arctan2(normals[rows, 0], normals[rows, 2])
+        order = np.argsort(turn, kind="stable")
+        self.turn = np.concatenate([turn[order] + turns for turns in (-2 * np.pi, 0, 2 * np.pi)])
+        self.rows = np.tile(rows[order], 3)
+        self.normals, self.centre = normals[self.rows], centre[self.rows]
+
+    def near(self, free, normal, plane, distance):
+        """The `free` rows that face along the level `normal` within `distance` of `plane`, ascending."""
+        turn = np.arctan2(normal[0], normal[2])
+        side = slice(*np.searchsorted(self.turn, [turn - 1.01 * FLAT_ANGLE, turn + 1.01 * FLAT_ANGLE]))
+        rows = self.rows[side]
+        return np.sort(rows[free[rows] & (self.normals[side] @ normal > np.cos(FLAT_ANGLE))
+                            & (np.abs(self.centre[side] @ normal - plane) < distance)])
+
+
+def _stretch(corners, turned, area, free, seed, normals, cell, flatness):
     """(rows, axes, plane) of the connected stretch of near-coplanar triangles around `seed`."""
     from PIL import Image, ImageDraw
     from scipy import ndimage
 
-    centre, normal, rows = corners.mean(axis=1), normals[seed], None
-    plane = centre[seed] @ normal
+    normal, plane = normals[seed], corners[seed].mean(axis=0) @ normals[seed]
     for _ in range(3):
         axes = upright_axes(normal * [1, 0, 1])
-        near = np.flatnonzero(free & (normals @ axes[2] > FLAT_COS) & (np.abs(centre @ axes[2] - plane) < 2 * flatness))
+        near = turned.near(free, axes[2], plane, 2 * flatness)
         rows = near[(np.abs(corners[near] @ axes[2] - plane) <= flatness).all(axis=1)]
         if not len(rows):
             return None
@@ -112,16 +130,17 @@ def _stretch(corners, area, free, seed, normals, cell, flatness):
         for triangle in (flat - low) / cell:
             draw.polygon([tuple(q) for q in triangle.tolist()], fill=1)
         parts = ndimage.label(ndimage.binary_closing(np.asarray(image), iterations=CLOSE))[0]
-        own = np.clip(((centre[np.r_[seed, rows]] @ axes[:2].T - low) / cell).astype(int), 0, size - 1)
+        middle = corners[np.r_[seed, rows]].mean(axis=1)
+        own = np.clip(((middle @ axes[:2].T - low) / cell).astype(int), 0, size - 1)
         own = parts[own[:, 1], own[:, 0]]
         rows = rows[own[1:] == own[0]] if own[0] else rows[:0]
         if not len(rows):
             return None
         # The median: frames set back in the wall do not move it off its own surface.
-        depth = centre[rows] @ axes[2]
+        depth = corners[rows].mean(axis=1) @ axes[2]
         order = np.argsort(depth)
-        middle = np.searchsorted(np.cumsum(area[rows][order]), area[rows].sum() / 2)
-        normal, plane = area[rows] @ normals[rows], depth[order[middle]]
+        half = np.searchsorted(np.cumsum(area[rows][order]), area[rows].sum() / 2)
+        normal, plane = area[rows] @ normals[rows], depth[order[half]]
     return rows, axes, float(plane)
 
 
@@ -153,6 +172,7 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
     normals, area = face_normals(src.p, src.tri_v)
     solid = ~alpha_tested(src.textures)[src.tri_m] & ~held
     upright = solid & (np.abs(normals[:, 1]) < STEEP) & (area > 0)
+    turned = Turned(np.flatnonzero(upright), normals, corners.mean(axis=1))
     untried = {FLAT: upright, LAYER: upright.copy()}
     query, rng = RayQuery(src.p, src.tri_v), np.random.default_rng(0)
     layer, walls, used = LAYER * texel, [], np.zeros(len(corners), dtype=bool)
@@ -163,7 +183,7 @@ def find_walls(src, nearest, texel, held, signs=(), log=print):
     seeds = np.argsort(-area, kind="stable")[:np.count_nonzero(area >= SEED_AREA * texel ** 2)]
     for flatness, seed in itertools.product((FLAT, LAYER), seeds):
         free = untried[flatness]
-        found = _stretch(corners, area, free, seed, normals, layer, flatness * texel) if free[seed] else None
+        found = _stretch(corners, turned, area, free, seed, normals, layer, flatness * texel) if free[seed] else None
         free[seed] = False
         if found is None:
             continue
