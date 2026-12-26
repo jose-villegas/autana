@@ -54,6 +54,8 @@ flowchart TB
 | `[geometry] lod = false` | no levels; level 0 is the baked meshlets |
 
 Coarse clusters fit vertex colours to level-0 colours sampled across their faces.
+In the rest, a coarse corner where the surface folds by about a right angle or more gets a colour per side when the
+sides differ, most saved error first, from the vertices the cut of unseen triangles leaves free.
 Flat shading samples once per face. Both prefer the nearest level-0 surface facing the same way.
 
 ## The pick
