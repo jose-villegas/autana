@@ -33,6 +33,8 @@ TOUCH = 0.84375
 MEET = 0.3
 # The deepest a part it takes lies behind it, a blind or a pane in its reveal.
 BEHIND = 6.75
+# How far apart the rays are that find what shows behind it.
+LOOK = 0.75
 # How far a wall runs on behind a nearer one, in their distance: a look this steep meets no gap between the two.
 TUCK = 2.0
 # A gap whose sight line runs farther than this is a passage and stays open.
@@ -258,7 +260,7 @@ def find_walls(src, nearest, focal, texel, held, signs=(), log=print):
         # Every corner of a part it takes is inside the outline, and none is past REACH or BEHIND. One behind it
         # goes when a ray of the picture meets it: another may hang on the other side of a thin wall.
         low, high = np.reshape(shape.bounds, (2, 2))
-        spots = np.stack(np.meshgrid(*(np.arange(a, b, texel) for a, b in zip(low, high))), axis=-1)
+        spots = np.stack(np.meshgrid(*(np.arange(a, b, LOOK * texel) for a, b in zip(low, high))), axis=-1)
         spots = wall.placed(spots.reshape(-1, 2), off)
         hit, _, face = query.first_hits(spots, np.broadcast_to(-axes[2], spots.shape))
         shown = np.isin(np.arange(len(corners)), face[hit])

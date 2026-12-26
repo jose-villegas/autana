@@ -79,6 +79,14 @@ class WallTests(unittest.TestCase):
         self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), wall.rows).all())
 
     @needs_llvm
+    def test_a_wall_takes_a_pane_behind_a_slit_narrower_than_a_texel(self):
+        scene, left, right = Scene(), 60.1 * TEXEL, 60.9 * TEXEL
+        for box in ((0, 0, left, HIGH), (right, 0, WIDE, HIGH)):
+            grid(scene, box, 0.0, 12, 0)
+        src, (wall,) = found(grid(scene, (left, 0, right, HIGH), -20.0, 2, 1))
+        self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), wall.rows).all())
+
+    @needs_llvm
     def test_a_picture_lies_on_the_walls_own_surface(self):
         """Frames set back within the wall's layer do not pull it back: its edge would leave its neighbour's."""
         _, (wall,) = found(house(pane=-0.8 * walls.LAYER * TEXEL))

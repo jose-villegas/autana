@@ -105,6 +105,15 @@ class PicturePagesTests(unittest.TestCase):
         shown = drawn(packed.pages[0], packed.places[0], packed.means[0])
         np.testing.assert_allclose(shown[0, 0], 255 * 0.9 ** (1 / ltex.GAMMA), atol=8)
 
+    def test_a_shadow_keeps_its_hue_among_many_greys(self):
+        """A yellow wall's shadow lies near dark greys by its channels alone, and turns green."""
+        rng = np.random.default_rng(7)
+        shown = np.repeat(rng.uniform(0, 250, (128, 128, 1)), 3, axis=2)
+        shown[:4] = rng.uniform(0.9, 1.1, (4, 128, 1)) * (84, 79, 56)
+        packed = pages.picture_pages([(shown / 255) ** ltex.GAMMA], lit=True)
+        shadow = drawn(packed.pages[0], packed.places[0], packed.means[0])[:4].mean(axis=(0, 1))
+        self.assertGreater(shadow[0] - shadow[2], 20)
+
     def test_pictures_share_a_palette_only_where_both_hold(self):
         alike = pages.picture_pages([striped(32, 32, RED, CREAM), striped(32, 32, RED, CREAM)])
         self.assertEqual(len(alike.pages), 1)

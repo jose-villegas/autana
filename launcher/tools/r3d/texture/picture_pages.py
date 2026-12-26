@@ -32,6 +32,10 @@ UV_STEP = 1 / (1 << read_define(texture_asset.OWNER, "R3D_TEXTURE_UV_SHIFT"))
 COLORMAP_BYTES = 2 * LIGHT_LEVELS * COLOURS  # RGB565
 LUMA = np.array([LUMA_R, LUMA_G, LUMA_B]) / (1 << LUMA_SHIFT)
 KMEANS_ROUNDS = 8
+# Colours are told apart by brightness and by blue and red less it, those two weighing this much: channel by channel, a
+# dark yellow is next to a dark grey.
+HUE = 1.25
+SEEN = np.array([LUMA, HUE * (np.array([0, 0, 1]) - LUMA), HUE * (np.array([1, 0, 0]) - LUMA)])
 # The renderer dithers a triangle between two light levels in this many steps (r3d_span_textured.c).
 DITHER_STEPS = 16
 # Display steps a channel of a vertex colour moves at most to stand on a level.
@@ -84,7 +88,7 @@ def _levels(picture):
 
 def _quantized(pattern, palette, mean):
     """Each texel's nearest palette entry as drawn over the vertex colour `mean`."""
-    apart = np.linalg.norm((pattern.reshape(-1, 1, TINT_RGB) - palette.astype(np.float64)) * mean, axis=2)
+    apart = np.linalg.norm((pattern.reshape(-1, 1, TINT_RGB) - palette.astype(np.float64)) * mean @ SEEN.T, axis=2)
     return apart.argmin(axis=1).reshape(pattern.shape[:-1])
 
 
@@ -101,11 +105,14 @@ def _fit(patterns, means):
     share = max(len(levels[0].reshape(-1, TINT_RGB)) for levels in patterns)
     texels = np.concatenate([np.resize(levels[0].reshape(-1, TINT_RGB), (share, TINT_RGB)) for levels in patterns])
     weight = means.mean(axis=0)
-    weight = weight * BYTE_MAX / (texels * weight).max()
-    strip = Image.fromarray(np.rint(texels * weight).astype(np.uint8)[None])
+    seen = texels * weight @ SEEN.T
+    low = seen.min(axis=0)
+    step = max(np.ptp(seen, axis=0).max() / BYTE_MAX, 1e-9)
+    strip = Image.fromarray(np.rint((seen - low) / step).astype(np.uint8)[None])
     found = strip.quantize(COLOURS, method=Image.Quantize.MEDIANCUT, kmeans=KMEANS_ROUNDS,
                            dither=Image.Dither.NONE).getpalette()[:COLOURS * TINT_RGB]
     drawn = np.array(found + [0] * (COLOURS * TINT_RGB - len(found))).reshape(COLOURS, TINT_RGB)
+    drawn = (drawn * step + low) @ np.linalg.inv(SEEN).T
     palette = np.clip(np.rint(drawn / weight * unit), 0, BYTE_MAX).astype(np.uint8)
     errors = [np.sqrt((((palette[_quantized(levels[0] * unit, palette, mean)] / unit - levels[0]) * mean) ** 2).mean())
               for levels, mean in zip(patterns, means)]
