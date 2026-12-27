@@ -471,7 +471,7 @@ meshoptimizer's position precision.
 | Pooled rest | The triangle target sums its groups' counts, including object minimums. At the shared error, the result must fit each group's cap. | Welded positions shared with separately simplified objects, and lone flaps with a free edge |
 | Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. Surface-matched copies share a minimum count. | Selected mesh policy and lone flaps with a free edge |
 | Seen object floor | A collapse targets the floor count, with spatial clustering if the mesh remains too dense. Source faces can fill gaps to reach the count. | Explicit locks keep the source. Collapse and the sloppy floor lock lone flaps with a free edge. A trim gives sheet faces priority and keeps flap pairs whole. |
-| Visibility floor | A missing object may emit its oriented box only when every row is unseen by the visibility views. It keeps its source when the box would cost more. | — |
+| Visibility floor | A missing object may emit its oriented box only when every row is unseen by the visibility views. The box holds its largest connected piece alone. It keeps its source when the box would cost more. | — |
 | Source reduction | Each source part collapses to its error limit. | Lone flaps with a free edge |
 | Cluster levels | Cluster groups simplify to coarser levels. | Group borders and lone flaps with a free edge |
 | Fully masked object | The alpha mask rejects every source triangle. The object has no rest geometry floor and needs a card if visible. | — |

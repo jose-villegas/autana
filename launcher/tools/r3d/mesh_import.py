@@ -27,7 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import face_fit, lcol_asset, mesh_bundle, mesh_asset, log, shade  # noqa: E402
 from r3d.geometry import (  # noqa: E402
-    compact, grouped_indices, vertex_normals, weld_keeping,
+    bounds_diagonal, compact, grouped_indices, largest_piece, object_groups, vertex_normals, weld_keeping,
 )
 from r3d.import_settings import (  # noqa: E402
     IMPOSTOR_ALWAYS, IMPOSTOR_AUTO, IMPOSTOR_NEVER, SettingsError, albedo_jobs, load_import_settings,
@@ -51,7 +51,7 @@ from r3d.obj import alpha_tested
 from r3d.objects.budget import prototype_groups
 from r3d.objects.instances import place
 from r3d.objects import allocate, skirts
-from r3d.objects.stand_ins import box_stand_in, shape_at_floor
+from r3d.objects.stand_ins import BOX_TRIANGLES, box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
 from r3d.cards.impostor import (SwitchView, always_card, coarsest_triangles, drawn_levels, make_impostor,
@@ -71,6 +71,8 @@ from r3d.simplify import Allocation, join_passes, densify, simplify  # noqa: E40
 from r3d.cards.switch_inputs import bake_inputs as switch_inputs
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
+# A turned box is at most the square root of three times as far across as the piece inside it.
+STAND_IN_REACH = 2.0
 
 def fidelity_poses(scene, object_name, frames, dt):
     """frames + 1 poses of the scene camera's path, dt ms apart from time zero, at the scoring size
@@ -94,6 +96,21 @@ def part_rows(owners, materials):
     return {tuple(parts[i]): rows for i, rows in grouped_indices(codes.ravel()).items()}
 
 
+def _unseen_stand_in(points, rgb, faces, materials, name):
+    """An unseen object as the box around its largest piece, or as it is when it has no more faces than a box. A box
+    around several pieces is a sheet across the gaps between them, and shows wherever those are open."""
+    if len(faces) < BOX_TRIANGLES:
+        return box_stand_in(points, rgb, faces, materials)
+    rows = largest_piece(points, faces)
+    piece_points, piece_faces = compact(points, faces[rows])
+    stand = box_stand_in(piece_points, rgb[np.unique(faces[rows])], piece_faces, materials[rows])
+    pieces = object_groups(points, faces, np.arange(len(faces)))
+    reach = max(bounds_diagonal(points[faces[pieces == piece]].reshape(-1, 3)) for piece in np.unique(pieces))
+    if stand.kind == 'box' and bounds_diagonal(stand.positions) > STAND_IN_REACH * reach:
+        raise SettingsError(f"the stand-in of the unseen {name} is {bounds_diagonal(stand.positions):.0f} source units "
+                            f"across, and its longest piece {reach:.0f}")
+    return stand
+
 def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bounce):
     if not len(missing):
         return {}
@@ -105,7 +122,7 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
         points, faces = compact(source.p, source.tri_v[rows])
         mesh = points, np.zeros((len(points), channels)), faces, source.tri_m[rows]
         if obj in unseen:
-            stand = box_stand_in(*mesh)
+            stand = _unseen_stand_in(*mesh, source.object_names[obj])
             if stand.kind == 'box' and source.object_names[obj] not in boxes:
                 boxes.append(source.object_names[obj])
         else:
