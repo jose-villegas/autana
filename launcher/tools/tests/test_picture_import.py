@@ -164,7 +164,7 @@ class PictureImportTests(unittest.TestCase):
             return [Picture(0, np.array([wall]), wall // 2, np.eye(3), np.array([0.0, 64.0, 0.0]), (128.0, 64.0),
                             tile * (1 - 0.01 * wall), points, np.array([(0, 1, 2)]), np.full((3, 2), np.nan))]
 
-        rest = SimpleNamespace(pictures=[], walls=[0, 1, 2])
+        rest = SimpleNamespace(pictures=[], walls=[0, 1, 2], bodies=[])
         job = SimpleNamespace(settings=SimpleNamespace(walls=SimpleNamespace(texel=1.0)))
         src = SimpleNamespace(tri_v=np.zeros((3, 3), int))
         with patch.object(mesh_import, "wall_pictures", shown):

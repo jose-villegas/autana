@@ -1,5 +1,5 @@
-"""Test leaf cover, and give each remaining leaf cluster cards of its own or its solid body when that is nearer the
-source than its thinned leaves."""
+"""Test leaf cover, and give each remaining leaf cluster cards of its own when they are nearer the source than its
+thinned leaves."""
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -9,12 +9,12 @@ from scipy import ndimage
 from scipy.sparse.csgraph import connected_components
 
 from r3d import log
-from r3d.cards import CARD_LIMIT, CARD_RADIUS, CARD_SEE_THROUGH_MIN, CARD_SILHOUETTE_MIN, decide, emit
+from r3d.cards import CARD_LIMIT, CARD_RADIUS, CARD_SEE_THROUGH_MIN, decide, emit
 from r3d.cards.bake import KEEP_COVERAGE
 from r3d.cards.choose import material_samples
 from r3d.cards.volume import replace_with_cards
-from r3d.fit.held_parts import EXACT, FREE
-from r3d.geometry import compact, face_normals, grouped_indices, triangle_areas
+from r3d.fit.held_parts import EXACT
+from r3d.geometry import compact, face_normals, grouped_indices
 from r3d.import_settings import seal_camera
 from r3d.leaks import BEHIND, OPENING, view_batches
 from r3d.light import AlphaTest
@@ -268,18 +268,18 @@ class ThinnedQuery:
 
 
 def compare(inputs, group, card, geometry, faces):
-    """(the errors of `geometry` and `card`, pixels the group shows), both traced in front of the same first non-group
-    source hit. None where no face shows the group."""
+    """The errors of `geometry` and `card`, both traced in front of the same first non-group source hit. None where no
+    face shows the group."""
     side = probe_face(inputs.settings)
     views = [(side, side, probes.FACE_LENS, face) for face in faces]
     targets = np.zeros(len(inputs.src.tri_v), bool)
     targets[members(inputs.src, group)] = True
     scores = [Error(), Error()]
-    visible = 0
+    visible = False
     for batch, _, eyes, rays in view_batches(views, ray_limit=side ** 2 * len(probes.FACES)):
         hit, distance, tri = inputs.query.first_hits(eyes, rays)
         source = hit & targets[np.where(hit, tri, 0)]
-        visible += int(source.sum())
+        visible |= bool(source.any())
         depth = np.where(hit, distance, np.inf)
         background = np.where(source, np.inf, depth)
         active = source.copy()
@@ -295,7 +295,7 @@ def compare(inputs, group, card, geometry, faces):
             fields = source, depth, z < background, np.minimum(z, background)
             for frame in zip(*(a.reshape(len(batch), side, side) for a in fields)):
                 scores[i] += error(*frame)
-    return (scores, visible) if visible else None
+    return scores if visible else None
 
 
 def drawn_query(inputs, group, p, t):
@@ -318,72 +318,10 @@ def beats_leaves(inputs, group, shape, report, p, t):
     found = compare(inputs, group, query, drawn_query(inputs, group, p, t), close)
     if found is None:
         return False
-    leaves, cards = found[0]
+    leaves, cards = found
     if not cards.beats(leaves):
         return False
     report.update(geometry_error=vars(leaves), card_error=vars(cards))
-    return True
-
-
-def solid_body(src, rows):
-    """The largest connected piece of each object in the triangles `rows`: under loose leaves, the solid they sit on."""
-    found = []
-    for mine in grouped_indices(src.tri_o[rows]).values():
-        mine = rows[mine]
-        p, t = compact(src.p, src.tri_v[mine])
-        _, piece = np.unique(pieces(p, t, src.tri_m[mine]), return_inverse=True)
-        found.append(mine[piece == np.bincount(piece, weights=triangle_areas(p, t)).argmax()])
-    return np.concatenate(found)
-
-
-def stretched(src, body, rows):
-    """The corners of the triangles `body`, each object's stretched to the box of all its triangles in `rows`."""
-    corners = src.p[src.tri_v[body]]
-    for owner in np.unique(src.tri_o[body]):
-        mine = src.tri_o[body] == owner
-        whole = src.p[src.tri_v[rows[src.tri_o[rows] == owner]]]
-        lo, size = corners[mine].min(axis=(0, 1)), np.ptp(corners[mine], axis=(0, 1))
-        scale = np.divide(np.ptp(whole, axis=(0, 1)), size, out=np.ones(3), where=size > 0)
-        corners[mine] = whole.min(axis=(0, 1)) + (corners[mine] - lo) * scale
-    return corners.reshape(-1, 3)
-
-
-def stand(inputs, plan, group, leaves, body, p, t):
-    """Draw the triangles `t` of `p`, the solid bodies `body` of the group's plants, for its `leaves` in the rest."""
-    src, rest = inputs.src, plan.rest
-    drawn = t + len(rest.points), src.tri_m[body], src.tri_o[body], np.full(len(t), FREE)
-    rest.points = np.concatenate([rest.points, p])
-    rest.shown = tuple(np.concatenate([a[~leaves], b]) for a, b in zip(rest.shown, drawn))
-    log(f"cards: {src.names[group.material]} {leaves.sum()} thinned -> {len(t)} body triangles")
-
-
-def stand_body(inputs, plan, group, report):
-    """Draw the solid bodies of a cluster that got no card instead of its few enlarged leaves, where their outline and
-    depth are nearer the source and they cover as much of the outline as a card must. Returns whether it did."""
-    src, rest = inputs.src, plan.rest
-    tris, materials, owners, _ = rest.shown
-    source = members(src, group)
-    leaves = (materials == group.material) & np.isin(owners, np.unique(src.tri_o[source]))
-    source = source[plan.keep[source]]
-    close = list(close_views(inputs, group, report['probes']))
-    if not len(source) or not leaves.any() or not close:
-        return False
-    body = solid_body(src, source)
-    p = src.p[src.tri_v[body]].reshape(-1, 3)
-    t = np.arange(len(p)).reshape(-1, 3)
-    found = compare(inputs, group, drawn_query(inputs, group, p, t),
-                    drawn_query(inputs, group, *compact(rest.points, tris[leaves])), close)
-    if found is None:
-        return False
-    (few, solid), visible = found
-    if not solid.beats(few) or solid.wrong > (1 - CARD_SILHOUETTE_MIN) * visible:
-        return False
-    # The leaves reach past the body on every side.
-    full = stretched(src, body, source)
-    (solid, grown), _ = compare(inputs, group, drawn_query(inputs, group, full, t), drawn_query(inputs, group, p, t), close)
-    if grown.wrong < solid.wrong and grown.blurred < solid.blurred and grown.beats(few):
-        p = full
-    stand(inputs, plan, group, leaves, body, *compact(p, t))
     return True
 
 
@@ -407,7 +345,6 @@ def recover(inputs, plan, parents, claim):
         for group, shape, report in fits(inputs, parent, training(inputs, parent, groups)):
             progressed()
             if not cards_win(group, shape, report):
-                changed |= stand_body(inputs, plan, group, report)
                 continue
             changed = True
             _, materials, owners, _ = rest.shown

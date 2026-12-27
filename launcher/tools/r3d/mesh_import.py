@@ -62,6 +62,7 @@ from r3d.bake_stages import NO_STAGES
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.scene_name import SUFFIX  # noqa: E402
 from r3d.source import selection  # noqa: E402
+from r3d.source.bodies import shade_bodies  # noqa: E402
 from r3d.source.walls import wall_pictures  # noqa: E402
 from r3d.source.selection import far_skins as far_skins
 from r3d.curves.curve_fit import fit_curve
@@ -235,8 +236,8 @@ def shade_pictures(found, job, scene, occluder, bounce, *, lit=False):
 
 
 def shade_flat(rest, job, scene, src, occluder, bounce, others=None):
-    """shade_pictures() of the signs and of the walls in `rest`, joined. Walls of one main material share pages: a mesh
-    draws no more than MATERIALS_MAX. `others` masks the triangles that neither a wall nor the mesh draws."""
+    """shade_pictures() of the signs and of the walls in `rest`, and shade_bodies() of its plants, joined. Walls of one
+    main material share pages: a mesh draws no more than MATERIALS_MAX. `others` masks the triangles that neither a wall nor the mesh draws."""
     held = np.isin(np.arange(len(src.tri_v)), [row for picture in rest.pictures for row in picture.rows])
     made = [shade_pictures(rest.pictures, job, scene, occluder, bounce)] if rest.pictures else []
     alike = {}
@@ -244,6 +245,11 @@ def shade_flat(rest, job, scene, src, occluder, bounce, others=None):
         for picture in wall_pictures(wall, job.settings.walls.texel, src, job, scene, occluder, bounce, held, others):
             alike.setdefault(picture.material, []).append(picture)
     made += [shade_pictures(found, job, scene, occluder, bounce, lit=True) for found in alike.values()]
+    plants = {}
+    for body in rest.bodies:
+        if len(body.faces):
+            plants.setdefault(body.material, []).append(body)
+    made += [shade_bodies(own, src, job, scene, occluder, bounce) for own in plants.values()]
     first = np.cumsum([0, *(len(entries) for *_, entries in made)])
     if first[-1] > uv_transfer.MATERIALS_MAX:
         raise SettingsError(f"{first[-1]} picture pages, and a mesh draws {uv_transfer.MATERIALS_MAX}: geometry.walls "
@@ -272,7 +278,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                 if row.get('rejection'):
                     log(f"cards: {row['group']}: rejected by {row['rejection']} "
                         f"({row['candidate_triangles']} triangles, cap {row['triangle_cap']})")
-    picture_report = plan.picture_report
+    picture_report, body_report = plan.picture_report, plan.body_report
     masked_rows = card_decide.check_masked_parts(src, settings, scene, plan.units, masked_objects,
                                                   ownership.claimed, dropped=plan.dropped)
     rest = plan.rest or selection.rest_geometry(job, scene, src, plan, carve=carve, recorder=recorder)
@@ -296,6 +302,8 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                        copy_objects=[src.object_names[obj] for obj in copy_objects])
     if picture_report is not None:
         mesh_report['pictures'] = picture_report
+    if body_report is not None:
+        mesh_report['bodies'] = body_report
     drawn_or_empty = np.union1d(drawn_elsewhere, masked_objects)
     required_owners = np.setdiff1d(source_owners, np.union1d(drawn_or_empty, copy_objects),
                                    assume_unique=True).astype(int)
@@ -351,7 +359,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
             mesh_report['bar_triangles'] = bar_count
             log(f"held bars: {len(rest.bars)} rectangles, {bar_count} triangles")
         picture_count = 0
-        if rest.pictures or rest.walls:
+        if rest.pictures or rest.walls or any(len(body.faces) for body in rest.bodies):
             others = ownership.claimed
             for wall in rest.walls:
                 others[wall.rows] = False

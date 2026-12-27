@@ -669,7 +669,7 @@ def source_query(src, settings):
     return RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
 
 
-def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None,
+def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None, taken=None,
            recorder=NULL_RECORDER, lost=None, get_query=None, position_scale=None):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
@@ -700,6 +700,8 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
         options['thinning'] = thinning
     if returned is not None:
         options['returned'] = returned
+    if taken is not None:
+        options['taken'] = taken
     if position_scale is not None:
         options['position_scale'] = position_scale
     return decide.carded(src, settings, rules, make, lost=lost, **options)

@@ -12,7 +12,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d.cards import CARD_LIMIT, CARD_RADIUS, CARD_SPILL_MAX, choose, decide, emit, foliage, volume
-from r3d.fit.held_parts import EXACT, FREE, PINNED
+from r3d.fit.held_parts import EXACT, PINNED
 from r3d.objects.instances import place
 from r3d.source import selection
 from r3d.source.selection import StandInOwnership
@@ -66,7 +66,7 @@ class CoverageTest(unittest.TestCase):
             return foliage.covered_branches(src, plan.cut, plan.bar_views, lambda: emit.source_query(src, settings))
 
         plan = NS(source=src, kept=src, keep=slice(None), selected={}, units=[], ownership=StandInOwnership(len(rows)),
-                  rows=rows, cut=np.array([True, False]), pictures=[], walls=[], copy_objects=[], meshes=[],
+                  rows=rows, cut=np.array([True, False]), pictures=[], walls=[], bodies=[], copy_objects=[], meshes=[],
                   returned=np.zeros(len(rows), bool), covered_branches=covered,
                   bar_views=lambda: (ProbeViews([], [pose], {}), n * 16))
         plan.ownership.claim(rows[owners == 0], 'leaf cards')
@@ -216,7 +216,6 @@ class ResidualTest(unittest.TestCase):
         self.assertIsNone(result.rest)
         self.assertEqual(result.meshes, [(rows, floor, floor_owners)])
         np.testing.assert_array_equal(result.ownership.claimed, plan.ownership.claimed)
-        # A plant that got its solid body changes the rest without a new card.
         self.assertIs(select(True).rest, plan.rest)
 
     def test_components_use_only_unclaimed_complete_thinned_owners(self):
@@ -304,15 +303,13 @@ class ResidualTest(unittest.TestCase):
             with patch.object(foliage, 'training', return_value=[]), \
                     patch.object(foliage, 'fits', return_value=[(group, shape, row)]), \
                     patch.object(foliage, 'progressed') as progressed, \
-                    patch.object(foliage, 'stand_body', return_value=False) as stand_body, \
                     patch.object(foliage, 'beats_leaves', return_value=better):
                 foliage.recover(self.pricing, self.plan, [self.parent], claim)
             progressed.assert_called_once()
-            return stand_body.call_count
 
         for row, better in [(report.copy(), False), (dict(report, spill=CARD_SPILL_MAX + .01), True),
                             (dict(report, object_coverage={1: .8, 2: .5}), True)]:
-            self.assertEqual(run(row, better), 1)
+            run(row, better)
             self.assertIs(rest.shown, before)
             self.assertEqual(self.plan.accepted, [self.parent])
             np.testing.assert_array_equal(self.plan.ownership.claimed, claimed)
@@ -323,7 +320,7 @@ class ResidualTest(unittest.TestCase):
         run(report.copy(), True)  # As many triangles as the leaves it would replace.
         self.assertEqual(self.plan.accepted, [self.parent])
         shape['tris'] = dense
-        self.assertEqual(run(report, True), 0)
+        run(report, True)
         self.assertEqual(self.plan.accepted[-1][2]['geometry_drawn'], 6)
         self.assertEqual(self.plan.accepted[-1][2]['thinned_by_owner'], {1: 3, 2: 3})
         self.assertEqual(self.plan.reports['fern']['drawn'], 4)
@@ -394,68 +391,6 @@ class ResidualTest(unittest.TestCase):
         self.assertTrue(plan.ownership.claimed[:-1].all())
         self.assertFalse(plan.ownership.claimed[-1])
         return plan, corners
-
-@needs_llvm
-class BodyTest(unittest.TestCase):
-    """Plants without a card: a solid body inside loose leaves, of which thinning kept a few and enlarged them."""
-
-    SIZE = 60.
-    LEAF = 6.
-
-    def recovered(self, body_size):
-        from r3d.mesh_source import load_source
-        from tests.test_cards import card_settings, leaf_import
-
-        corners = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float) / 2
-        # Open at the bottom, where the plant stands on its pot.
-        box = np.array([[2, 3, 7], [2, 7, 6], [0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 2, 6], [0, 6, 4],
-                        [1, 5, 7], [1, 7, 3]])
-        rng = np.random.default_rng(3)
-        centres = rng.uniform(-.5, .5, (2000, 3))
-        side = rng.integers(3, size=len(centres))
-        centres[np.arange(len(centres)), side] = np.sign(centres[np.arange(len(centres)), side]) / 2
-        leaf = np.array([[-1., -1., 0.], [1., -1., 0.], [0., 1., 1.]])
-        leaves = centres[:, None] * self.SIZE + leaf * self.LEAF / 2
-        points = np.vstack([corners * body_size, leaves.reshape(-1, 3)])
-        tris = np.vstack([box, len(corners) + np.arange(3 * len(leaves)).reshape(-1, 3)])
-        with tempfile.TemporaryDirectory() as directory:
-            settings = card_settings(leaf_import(pathlib.Path(directory), points, tris, np.full((len(points), 2), .1)))
-            src = load_source(settings)
-        src.tri_o = np.r_[np.zeros(len(tris), int), 1]
-        src.object_names = ['plant', 'wall']
-        scene = NS(camera=NS(components={'camera': NS(near_z=.1)}), region=([-300.] * 3, [300.] * 3))
-        rows = np.arange(len(tris))
-        group = decide.CardGroup(0, .6, (decide.Instance('0', np.eye(3), np.zeros(3), False, 0.),), rows)
-        kept = leaves[::400]
-        grown = kept.mean(axis=1, keepdims=True) + 6 * (kept - kept.mean(axis=1, keepdims=True))
-        shown = len(src.p) + np.arange(3 * len(kept)).reshape(-1, 3)
-        same = np.zeros(len(kept), int)
-        rest = NS(points=np.vstack([src.p, grown.reshape(-1, 3)]), shown=(shown, same, same, same + EXACT),
-                  visible_rows=rows, drawn_elsewhere=np.array([], int))
-        plan = NS(rest=rest, keep=np.ones(len(src.tri_v), bool), accepted=[], reports={})
-        report = dict(probes=dict(region=scene.region), objects_kept=[0], object_coverage={0: 0.})
-        inputs = NS(src=src, settings=settings, scene=scene, query=emit.source_query(src, settings))
-        with patch.object(foliage, 'components', return_value=[group]), patch.object(foliage, 'training'), \
-                patch.object(foliage, 'fits', return_value=[(group, None, report)]):
-            changed = foliage.recover(inputs, plan, [None], self.fail)
-        tris, materials, owners, hold = rest.shown
-        self.assertEqual(changed, bool((hold == FREE).all()))
-        return rest.points[tris], hold, src.p[src.tri_v[:len(box)]], grown
-
-    def test_the_solid_body_replaces_a_few_huge_leaves(self):
-        drawn, hold, body, _ = self.recovered(.9 * self.SIZE)
-        self.assertEqual(len(drawn), len(body))
-        self.assertTrue((hold == FREE).all())
-
-    def test_a_body_deep_inside_the_leaves_grows_to_the_plants_size(self):
-        drawn, _, body, _ = self.recovered(.75 * self.SIZE)
-        self.assertEqual(len(drawn), len(body))
-        self.assertGreater(np.ptp(drawn.reshape(-1, 3), axis=0).min(), .95 * self.SIZE)
-
-    def test_a_largest_piece_that_hardly_shows_does_not_stand_for_the_plant(self):
-        drawn, hold, _, leaves = self.recovered(.25 * self.SIZE)
-        np.testing.assert_allclose(drawn, leaves)
-        self.assertTrue((hold == EXACT).all())
 
 
 class RingTest(unittest.TestCase):

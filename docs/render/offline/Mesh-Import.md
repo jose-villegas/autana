@@ -149,6 +149,7 @@ card selection, with `geometry.cards` tuning its decisions.
 | `geometry.thin` | `material`, `keep` | Keeps a share of one material's pieces, enlarged to cover the rest. | Cut-out foliage only, with simplify. | None / fewer triangles. | [thin](#thin) |
 | `geometry.curves` | Boolean | Extracts long thin connected parts as lit curves before simplifying the start; requires a start triangle budget. | `false` | Surface sampling and lighting / ribbons. | [curves](#curves) |
 | `geometry.pictures` | Boolean | Draws an object's flat picture, such as a sign's face, as a textured outline of a few triangles; requires `geometry.probes`. | `false` | A ray query per face / textured triangles. | [pictures](#pictures) |
+| `geometry.bodies` | Boolean | Draws a dense cut-out plant, such as a clipped hedge, as a closed shape that repeats a picture of its leaves; requires `geometry.alpha_mask`, `geometry.probes` and a scene camera. | `false` | Shapes tried per plant / textured triangles. | [bodies](#bodies) |
 | `geometry.walls` | Table | Draws whole flat walls, windows included, as lit pictures; requires `geometry.probes`. | Off | A light sample per texel ray / textured triangles. | [walls](#walls) |
 | `geometry.simplify` | `dense_edge`, `seal_seams`, `colour_deviation` | Splits long edges and simplifies each variant to its budget, colour steering the collapses; can seal seams. | Off. | Seconds / set by the budget. | [simplify](#simplify) |
 | `geometry.probes` | `spacing`, `face` | Uses probe faces for training and held-out gates. | Off. | Minutes / more triangles kept. | [probes](#probes) |
@@ -347,6 +348,37 @@ limits and the mesh report lists every face with the first reason that kept it:
 An object no deeper than a drawn pixel goes onto its picture whole. The tile is
 sized by the nearest view. The pages travel in the mesh bundle and the texture
 stage writes them, with or without a `<scene>.textures.toml` row.
+
+#### bodies
+
+`geometry.bodies` takes plants that are as good as solid out of the leaves the
+cards and the thinning get. A clipped hedge or a potted ball becomes its
+footprint, holes included, raised along its outline from the side:
+
+```toml
+[geometry]
+bodies = true
+```
+
+The shape alone decides. A plant is an object's part in one cut-out material,
+in `AGGREGATE_PIECES_MIN` loose pieces or more, and it leaves when a raised
+footprint overlaps its outline by `OVERLAP` over views from above and around.
+An airy plant stays with the [cards](Cards.md). Of the shapes tried, the one
+with the fewest triangles wins whose outline is within `SPARE` drawn pixels of
+the best one's at `WALK` near planes. Rigid copies share it. It ends where a
+pot hides the plant and has no underside; faces no camera position sees are
+left out.
+
+The faces repeat one square picture, quilted from patches of the plants' own
+leaves, on a page to itself: the renderer drops whole sides of a page from a
+UV, so a page with nothing else on it repeats. The loop around a shape is a
+whole number of pictures. The picture's mean is 1 and a vertex holds the light
+and colour of the leaves in front of it, so a coarser level keeps the colour.
+
+The mesh report lists every plant shape with its overlap, its triangles and
+how far its outline lies off.
+[`source/bodies.py`](../../../launcher/tools/r3d/source/bodies.py) holds the
+limits.
 
 #### walls
 

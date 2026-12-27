@@ -393,9 +393,10 @@ def price_cards(src, accepted, units, returned, lost=None, dropped=None):
     return kept
 
 
-def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None, returned=None,
+def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None, returned=None, taken=None,
            lost=None, recorder=NULL_RECORDER, position_scale=None):
-    """Accepted rows and material reports. Mark floor rejections in the optional full-source mask `returned`. The list
+    """Accepted rows and material reports, leaving the triangles in the mask `taken` alone. Mark floor rejections in the
+    optional full-source mask `returned`. The list
     `lost` gets what `price_cards` puts there and, with no shape, each flat unit whose card is refused."""
     accepted, by_material, pending = [], {}, []
     if budget is None:
@@ -451,9 +452,11 @@ def carded(src, settings, rules, make, *, budget=None, units=None, thinning=None
         for copy in copies:
             log(f"cards: unit {src.object_names[copy.owner]}[{copy.ordinal}]: "
                 f"bars={copy.unit.bars} planar={copy.unit.planar}")
-        for group in clumps.groups(src, settings.cards):
+        for group in clumps.groups(src, settings.cards, taken):
             consider(group)
         clumped = replaced_triangles(src, [shape['rule']['match'] for _, shape, _ in accepted], units=units)
+        if taken is not None:
+            clumped |= taken
         barred = {i: copy for i, copy in enumerate(copies)
                   if copy.unit.is_row and not copy.unit.flush and not clumped[copy.unit.triangles].any()}
         for group in unit_candidates(src, barred):

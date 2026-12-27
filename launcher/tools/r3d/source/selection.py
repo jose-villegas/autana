@@ -20,7 +20,8 @@ from r3d.cards.units import UNIT_SLENDERNESS
 from r3d.curves.thin_parts import thin_parts_at
 from r3d.fit.held_parts import EXACT, FREE, PINNED
 from r3d.geometry import closed_shells, edge_uses, face_normals, grouped_indices, weld_keeping
-from r3d.import_settings import CAMERA_HALF_FOV_SHORT_TAN, SettingsError, far_skin_region, thinned_triangles
+from r3d.import_settings import (CAMERA_HALF_FOV_SHORT_TAN, SettingsError, far_skin_region, seal_camera,
+                                 thinned_triangles)
 from r3d.light import mean_area, visible_from_region
 from r3d.lit_mesh import POSITION_SCALE
 from r3d.mesh_source import with_triangles
@@ -32,6 +33,7 @@ from r3d.ray_query import RayQuery
 from r3d.reference_set import probe_face, probe_views
 from r3d.repair import seal_tolerance
 from r3d.source import midsurface
+from r3d.source.bodies import find_bodies
 from r3d.source.pictures import carried, find_pictures, nearest_seen
 from r3d.source.walls import find_walls, open_views, outline_triangles, with_cut_outs
 from r3d.thin import pieces, thin, thin_keep
@@ -156,6 +158,13 @@ class StandInOwnership:
         if cards != self.cards or curves != self.curves or assets != self.curve_assets:
             raise SettingsError(f"source claims differ from bundle: missing cards {self.cards - cards}, "
                                 f"extra cards {cards - self.cards}, curves {curves} expected {self.curves}")
+
+
+def seen_body(body, visibility, scene, drawn, seed, unit):
+    """`body` without the faces that `drawn` hides from the camera's whole region."""
+    seen = visible_triangles(visibility, scene, body.points, body.faces, np.zeros(len(body.faces), dtype=bool), drawn, seed,
+                             unit)
+    return body._replace(faces=body.faces[seen], uv=body.uv[seen])
 
 
 def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
@@ -317,18 +326,20 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                                                                          zip((tri_v, tri_t, tri_m), light_only)))
         occluder = intersector if light_only is None or not job.bake else RayQuery(src.p, light_src.tri_v)
         double_names = settings.double_sided
-        seen = np.ones(len(tri_v), dtype=bool)
+        seen, bodies = np.ones(len(tri_v), dtype=bool), plan.bodies
         if visibility and len(tri_v):
             double = np.array([src.names[material] in double_names for material in tri_m])
             drawn = intersector
-            if plan.walls:
-                # A wall's picture hides what is behind it.
-                sheets = np.concatenate([wall.placed(points)[faces].reshape(-1, 3) for wall in plan.walls
-                                         for points, faces in [outline_triangles(wall.shape)]])
+            if plan.walls or plan.bodies:
+                # A wall's picture hides what is behind it, and a plant's shape what is inside.
+                sheets = np.concatenate([*(wall.placed(points)[faces].reshape(-1, 3) for wall in plan.walls
+                                           for points, faces in [outline_triangles(wall.shape)]),
+                                         *(body.points[body.faces].reshape(-1, 3) for body in plan.bodies)])
                 drawn = RayQuery(np.vstack([src.p, sheets]),
                                  np.vstack([tri_v, len(src.p) + np.arange(len(sheets)).reshape(-1, 3)]))
             seen = visible_triangles(visibility, scene, src.p, tri_v, double, drawn, settings.seed,
                                      visibility_unit)
+            bodies = [seen_body(body, visibility, scene, drawn, settings.seed, visibility_unit) for body in bodies]
         visible_rows = rest_rows[seen & ~excluded]
         visibility_culled = set(np.setdiff1d(src.tri_o, src.tri_o[seen]).tolist()) if visibility else set()
         step["triangles_out"] = int(seen.sum())
@@ -386,7 +397,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
     return SimpleNamespace(src=src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
                            points=points, shown=shown, visible_rows=visible_rows, bars=bars, pictures=plan.pictures, walls=plan.walls,
-                           aggregates=aggregates)
+                           bodies=bodies, aggregates=aggregates)
 
 
 def drawn_focal(job, scene):
@@ -443,6 +454,22 @@ def source_walls(job, scene, src, units, pictures, bar_views, query):
     return walls, [replace(unit, flush=True) if held[unit.triangles].any() else unit for unit in units]
 
 
+def source_bodies(job, scene, src, units, query, held):
+    """(the source's Bodies, a report row per plant shape, `units` with those of their leaves marked `flush`). They take
+    nothing in the mask `held`."""
+    settings = job.settings
+    camera = seal_camera(scene)
+    if camera is None:
+        raise SettingsError("geometry.bodies measures plants in the camera's near planes, which need a scene camera")
+    never = [i for i, name in enumerate(src.names) if name in {*settings.cards.never, *settings.cards.always}]
+    bodies, report = find_bodies(src, settings.alpha_keep, query(), 1 / drawn_focal(job, scene), camera[1],
+                                 ~held & ~np.isin(src.tri_m, never))
+    taken = np.zeros(len(src.tri_v), dtype=bool)
+    for body in bodies:
+        taken[body.rows] = True
+    return bodies, report, [replace(unit, flush=True) if taken[unit.triangles].any() else unit for unit in units]
+
+
 def window_grilles_left(src, settings, units, dropped, bar_views, query):
     """`units` with the opaque units that sit flush on what is behind them (cards.flush) marked `flush`: a window
     card draws those with their window, so they stay source geometry here. Marking keeps every unit's ordinal."""
@@ -495,8 +522,20 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             walls, units = source_walls(job, scene, src, units, pictures, bar_views, query)
             step["triangles_out"] = len(src.tri_v) - sum(len(wall.rows) for wall in walls)
 
+    bodies, body_report, taken = [], None, None
+    if getattr(settings, "bodies", False):
+        with recorder.step("bodies", len(src.tri_v)) as step:
+            held = np.zeros(len(src.tri_v), dtype=bool)
+            for rows in [*(picture.rows for picture in pictures), *(wall.rows for wall in walls)]:
+                held[rows] = True
+            bodies, body_report, units = source_bodies(job, scene, src, units, query, held)
+            step["triangles_out"] = sum(len(body.faces) for body in bodies)
+        taken = np.isin(np.arange(len(src.tri_v)), np.concatenate([[], *(body.rows for body in bodies)]))
+
     def fresh_ownership():
         ownership = StandInOwnership(len(src.tri_v))
+        for body in bodies:
+            ownership.claim(body.rows, f"shape of {src.object_names[body.owner]}")
         for wall in walls:
             ownership.claim(wall.rows, "wall")
         for picture in pictures:
@@ -506,7 +545,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     plan = SimpleNamespace(source=src, copy_objects=copy_objects, kept=kept, keep=keep,
                            rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
                            dropped=dropped, units=units, ownership=fresh_ownership(), pictures=pictures, walls=walls,
-                           picture_report=picture_report,
+                           picture_report=picture_report, bodies=bodies, body_report=body_report,
                            returned=np.zeros(len(src.tri_v), bool), meshes=[], bar_views=bar_views,
                            covered_branches=covered_branches,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
@@ -569,7 +608,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         scale = settings.position_scale or POSITION_SCALE
     plan.accepted, plan.reports = card_emit.carded(
         src, settings, scene, selected, get_query=query, budget=job.renderer.variant.triangles, units=units,
-        thinning=thinning if settings.simplify else None, returned=plan.returned, recorder=recorder,
+        thinning=thinning if settings.simplify else None, returned=plan.returned, taken=taken, recorder=recorder,
         lost=lost, position_scale=scale)
     # A masked quad goes back as its own two faces with their cutout. The rest keep a separately reduced floor, except
     # a unit without a fitted card: an opaque one never left the geometry, and a masked one would come back solid.

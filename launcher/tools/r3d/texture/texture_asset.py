@@ -40,6 +40,11 @@ def size_log2_of(size, minimum=SIZE_LOG2_MIN):
     return log2
 
 
+def side_of(entry):
+    """The texels a side of the packed LTEX `entry`'s level 0."""
+    return 1 << HEADER.unpack_from(entry)[[name for name, _ in HEADER_FIELDS].index("SIZE_LOG2")]
+
+
 def material_texture(linear_rgb, size, tint=None):
     """`linear_rgb` (h, w, 3) linear albedo, as obj.Texture's level 0, as an Indexed `size` texels a side: each
     level box-filtered from the source in linear light, then in display space divided by the source's mean there

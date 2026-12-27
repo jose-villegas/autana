@@ -80,7 +80,7 @@ class HeldPageTests(unittest.TestCase):
         tris = np.arange(9).reshape(3, 3)
         uv = np.tile(np.array([[0, 0], [16, 0], [0, 16]]), (3, 1, 1))
         codes, charts = source_charts.cluster_charts(tris, uv, np.array([0, 1, 2]), np.array([9.0, 8.0, 1.0]), 9, 512,
-                                                     first_page=2)
+                                                     page_sides=[512], first_page=2)
         self.assertEqual([material for material, _ in charts], [2, 0])
         self.assertEqual(codes.tolist(), [2, uv_transfer.PLAIN, 1])
 
