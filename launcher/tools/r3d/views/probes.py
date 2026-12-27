@@ -50,6 +50,17 @@ SELECT_SIZE = 96
 HELD_OUT_FACES = 48
 # A kept face's square size in pixels without geometry.probes.face.
 PROBE_FACE = 192
+# An object's own eyes stand this many of its diagonals away or more, in this many rings that each double the distance.
+EYE_DIAGONALS = 2.0
+EYE_OCTAVES = 3
+# Eyes per object, ring and role, and the grid cells tried for each.
+OCTAVE_EYES = 6
+EYE_TRIES = 6
+# Cells across a ring's radius at most; a wider ring stands on a coarser grid.
+OCTAVE_CELLS = 8
+# An aimed view's half width at the nearest eye, in object diagonals, and the least tangent it narrows to.
+AIM_MARGIN = 0.6
+AIM_LENS_MIN = 0.15
 
 
 def spacing_for(lo, hi, spacing, near):
@@ -173,6 +184,94 @@ def seen_triangles(positions, tris, double, camera, *, hit_filter=None):
             seen[hit[front]] = True
 
     return seen.reshape(-1, len(tris)).any(axis=0)
+
+
+def cell_noise(cells, seed):
+    """Five numbers in 0..1 per integer cell, from its coordinates and `seed` alone (SplitMix64's finaliser)."""
+    state = np.full(len(cells), seed, dtype=np.uint64)
+
+    def mixed(value):
+        value = (value ^ (value >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+        value = (value ^ (value >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+        return value ^ (value >> np.uint64(31))
+
+    for axis in cells.astype(np.int64).astype(np.uint64).T:
+        state = mixed(state + axis + np.uint64(0x9E3779B97F4A7C15))
+    return np.column_stack([mixed(state + np.uint64(k + 1)) / 2.0 ** 64 for k in range(5)])
+
+
+def octave_points(centre, near_radius, spacing, region, seed):
+    """Per role, the first points to try in the ring near_radius..2 near_radius round `centre`, on a grid anchored at the
+    world's origin. A cell's jitter, role and rank come from its coordinates, so nothing else in the scene moves them."""
+    radius = 2 * near_radius
+    step = spacing * 2.0 ** max(0, int(np.ceil(np.log2(radius / (OCTAVE_CELLS * spacing)))))
+    first, last = (np.floor((centre + side * radius) / step).astype(int) for side in (-1, 1))
+    cells = np.stack(np.meshgrid(*[np.arange(a, b + 1) for a, b in zip(first, last)], indexing="ij"), axis=-1).reshape(-1, 3)
+    noise = cell_noise(cells, seed)
+    points = (cells + 0.5 + JITTER * (2 * noise[:, :3] - 1)) * step
+    distance = np.linalg.norm(points - centre, axis=1)
+    inside = (distance >= near_radius) & (distance < radius)
+    if region is not None:
+        inside &= ((points >= region[0]) & (points <= region[1])).all(axis=1)
+    rank = np.where(inside, noise[:, 3], np.inf)
+    order = np.argsort(rank, kind="stable")[:np.count_nonzero(inside)]
+    return [points[order[(noise[order, 4] < 0.5) == role]][:EYE_TRIES * OCTAVE_EYES] for role in (True, False)], step
+
+
+def object_pixels(query, lookup, bounds, faces, lens=FACE_LENS, size=SELECT_SIZE):
+    """Pixels of each object that each face shows first. `lookup` numbers every triangle's object, or -1, and `bounds`
+    holds each object's box. Counted per object, many leaves smaller than a pixel can qualify a face together."""
+    from r3d.leaks import view_batches
+
+    counts = np.zeros((len(faces), len(bounds)), dtype=int)
+    start = 0
+    for batch, pixels, eyes, rays in view_batches([(size, size, lens, pose) for pose in faces], bounds):
+        lengths = [size ** 2 if p is None else len(p) for p in pixels]
+        if len(rays):
+            hit, _, tri = query.first_hits(eyes, rays)
+            ids = lookup[tri[hit]]
+            face = np.repeat(np.arange(start, start + len(batch)), lengths)[hit]
+            use = ids >= 0
+            np.add.at(counts, (face[use], ids[use]), 1)
+        start += len(batch)
+    return counts
+
+
+def object_views(query, normals, points, rows, region, near, seed):
+    """The faces that judge a group of copies: per copy, ring and role the first OCTAVE_EYES free points of the camera
+    region that see it, aimed at its middle. `points` holds each copy's corners and `rows` its triangles.
+
+    They depend on the copy, on what stands near or hides it, and on the region, never on how large the scene is. No
+    faces at all means that no camera in reach of it sees the group."""
+    spacing = PROBE_SPACING_NEAR_PLANES * near
+    bounds = [(p.min(axis=0), p.max(axis=0)) for p in points]
+    diagonal = max(float(np.linalg.norm(hi - lo)) for lo, hi in bounds)
+    nearest = max(EYE_DIAGONALS * diagonal, spacing)
+    lens = max(AIM_MARGIN * diagonal / nearest, AIM_LENS_MIN)
+    kept, tried = {True: [], False: []}, 0
+    for (lo, hi), mine in zip(bounds, rows, strict=True):
+        centre = (np.asarray(lo) + hi) / 2
+        lookup = np.full(len(normals), -1)
+        lookup[mine] = 0
+        for octave in range(EYE_OCTAVES):
+            roles, step = octave_points(centre, nearest * 2.0 ** octave, spacing, region, seed)
+            for role, eyes in zip(kept, roles):
+                if not len(eyes):
+                    continue
+                tried += len(eyes)
+                eyes, state = classify(query, normals, eyes, step, near)
+                free = state == "kept"
+                if region is not None:
+                    free &= ((eyes >= region[0]) & (eyes <= region[1])).all(axis=1)
+                faces = np.column_stack([eyes, centre - eyes])[free]
+                if len(faces):
+                    shown = object_pixels(query, lookup, [(lo, hi)], faces, lens)[:, 0] >= MIN_PIXELS
+                    kept[role].extend(faces[shown][:OCTAVE_EYES])
+    record = {"spacing": spacing, "nearest": nearest, "triangles": len(normals), "targets": sum(map(len, rows)),
+              "tried": tried, "train": {"kept": len(kept[True])}, "held_out": {"kept": len(kept[False])}}
+    if region is not None:
+        record["region"] = [list(map(float, side)) for side in region]
+    return ProbeViews(kept[True], kept[False], record, lens)
 
 
 def shown(query, triangles, poses, width, height, lens):

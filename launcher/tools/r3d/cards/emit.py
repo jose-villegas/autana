@@ -16,7 +16,7 @@ from r3d.objects.instances import place
 from r3d.stage_progress import progressed
 from r3d.worker_pool import NULL_RECORDER
 from r3d.poses import focal_px
-from r3d.reference_set import probe_views
+from r3d.reference_set import PROBE_SEED, probe_views
 from r3d.views import probes
 from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_OBJECTS, CARD_MATCH_UNIT,
                        CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR, SAMPLES_PER_TRIANGLE,
@@ -291,6 +291,11 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
     near_floor = PROBE_WEIGHT_FLOOR * views.record['spacing']
     group_objects = list(by_copy) if repeated else np.unique(triangle_owners).tolist()
     name = src.names[group.material]
+    if group.clump and not len(views.training):
+        report = dict(clump=True, objects_kept=[], silhouette=None, ring_iou=None, covered=0., covered_area=0., spill=0.,
+                      seen_area=0., opaque_area=float(area.sum()), epsilon=None, triangles=0, cards=0, pages=0,
+                      texture_bytes=0)
+        return report_shape(None, report, name, src.object_names[group.owner(first)], 'unseen', group_objects, views)
     state = rng.bit_generator.state
 
     def fit(objects, epsilon, scale, layered=None):
@@ -663,10 +668,14 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
 
     def make(group):
         # Each made group is progress for a bake stage's guard: a fitted scene makes groups for hours.
-        if group.material not in material_probes:
-            material_probes[group.material], _ = material_views(src, group.material, settings, scene, query=query)
-        made = make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
-                          views=material_probes[group.material], query=query, budget=budget)
+        if group.clump:
+            views = group_views(src, group, scene, query)
+        else:
+            if group.material not in material_probes:
+                material_probes[group.material], _ = material_views(src, group.material, settings, scene, query=query)
+            views = material_probes[group.material]
+        made = make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep, views=views, query=query,
+                          budget=budget)
         progressed()
         return made
 
@@ -680,6 +689,19 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
     if position_scale is not None:
         options['position_scale'] = position_scale
     return decide.carded(src, settings, rules, make, lost=lost, **options)
+
+
+def group_views(src, group, scene, query):
+    """The group's own judging views, from eyes round its copies (probes.object_views)."""
+    region, near = seal_camera(scene) or (None, None)
+    rows = [np.flatnonzero((src.tri_m == group.material) & (src.tri_o == int(copy.object_name))) for copy in group.copies]
+    points = [src.p[src.tri_v[mine]].reshape(-1, 3) for mine in rows]
+    if near is None:
+        near = float(np.linalg.norm(np.ptp(points[0], axis=0))) / probes.PROBE_SPACING_NEAR_PLANES
+    views = probes.object_views(query, face_normals(src.p, src.tri_v)[0], points, rows, region, near, PROBE_SEED)
+    if region is not None:
+        views.record['camera_floor'] = region[0][1]
+    return views
 
 
 def material_views(src, material, settings, scene, *, query=None):

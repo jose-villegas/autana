@@ -124,6 +124,15 @@ Clumps have looser spill and silhouette limits than other cards,
 geometry of such plants reaches. A copy that no training view sees takes the
 cards of the other copies.
 
+A clump is judged from eyes of its own (`probes.object_views`), so the size of
+the scene does not change the result. The eyes stand on a grid fixed to the
+world, `PROBE_SPACING_NEAR_PLANES` near planes apart, in `EYE_OCTAVES` rings
+that start `EYE_DIAGONALS` object diagonals out and double in distance. Each
+ring gives each copy at most `OCTAVE_EYES` training eyes and as many held-out
+ones, in free space inside the camera region and aimed at the copy. Coverage,
+spill, silhouette and the ring's radius all use them. A group that none of its
+eyes sees is reported as `unseen` and stays geometry.
+
 ## Card price
 
 First compare silhouettes against the [alpha-tested source](Bake-Method.md#fidelity-against-a-reference).

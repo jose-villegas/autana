@@ -142,19 +142,7 @@ def training(inputs, parent, groups):
         lookup[group.triangles] = i
         points = src.p[src.tri_v[group.triangles]].reshape(-1, 3)
         bounds.append((points.min(axis=0), points.max(axis=0)))
-    size = probes.SELECT_SIZE
-    views = [(size, size, probes.FACE_LENS, pose) for pose in faces]
-    counts = np.zeros((len(faces), len(groups)), dtype=int)
-    start = 0
-    for batch, pixels, eyes, rays in view_batches(views, bounds):
-        lengths = [size ** 2 if p is None else len(p) for p in pixels]
-        if len(rays):
-            hit, _, tri = query.first_hits(eyes, rays)
-            ids = lookup[tri[hit]]
-            face = np.repeat(np.arange(start, start + len(batch)), lengths)[hit]
-            use = ids >= 0
-            np.add.at(counts, (face[use], ids[use]), 1)
-        start += len(batch)
+    counts = probes.object_pixels(query, lookup, bounds, faces)
     out = []
     for i in np.argsort(-counts.sum(axis=0), kind='stable'):
         selected = np.flatnonzero(counts[:, i] >= probes.MIN_PIXELS)
