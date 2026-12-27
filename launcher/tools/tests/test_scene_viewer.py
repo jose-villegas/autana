@@ -282,8 +282,10 @@ bind = { camera = "camera" }
         build_pack.write_packs(assets, build_pack.pack_bytes([source]))
         env = dict(os.environ, AUTANA_ASSET_DIR=str(assets))
         picture = self.root / "runtime.bmp"
+        # The tool measures triangles, so the card's curve stays out of the picture.
         runtime = subprocess.run([str(self.binary), "--scene", "probe", "--object", "card", "--quarter", "0",
-                                  "--size", "368x448", "--frames", "6", "--dt", "100", "-o", str(picture)],
+                                  "--size", "368x448", "--frames", "6", "--dt", "100", "--curves", "off",
+                                  "-o", str(picture)],
                                  capture_output=True, text=True, timeout=120, env=env)
         self.assertEqual(runtime.returncode, 0, runtime.stderr)
         poses = self.root / "source.poses"
