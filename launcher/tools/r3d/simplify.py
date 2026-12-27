@@ -102,8 +102,10 @@ class Allocation:
     shade_shared: object = None
     report: object = None
     shapes: object = None
-    # With seal_seams, the camera region and near plane as leaks.LeakProbes takes them.
+    # With seal_seams or openings, the camera region and near plane as leaks.LeakProbes takes them.
     camera: object = None
+    # A leaks.FrontFaces: closes what the camera region sees through the result. The held vertices add triangles.
+    openings: object = None
     # Triangles drawn and stored outside the allocation (cards): (drawn, stored).
     fixed: tuple = (0, 0)
     # Seam splits a fit adds per rest triangle (allocate.SPLIT_RATE for a fitted start), reserved in both totals.
@@ -136,10 +138,10 @@ def simplify(pos, rgb, tris, labels, triangles, *, colour_deviation, seal_seams=
     locks = np.zeros(len(pos), dtype=bool)
     locks[tris[held]] = True
     probes = None
-    if seal_seams and allocation.camera is not None:
+    if (seal_seams or allocation.openings is not None) and allocation.camera is not None:
         from .leaks import LeakProbes
 
-        probes = LeakProbes(pos, tris, *allocation.camera)
+        probes = LeakProbes(pos, tris, *allocation.camera, fronts=allocation.openings, materials=labels)
     return _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, colour_deviation,
                             options, position_scale, locks, held, probes)
 
@@ -243,12 +245,13 @@ class _Collapse:
         p, c, t, m = join_passes([(p, c, t[keep], m[keep]), *restored])
         return p, t, (c, m)
 
-    def run(self, error, held, on_floor=None):
+    def run(self, error, held, on_floor=None, count=None):
+        """Collapse to `error`, stopping at `count` triangles instead of the pass's own target when it is given."""
         points, triangles = self.points, self.triangles
         whole = points, triangles, (self.colours, self.labels)
         if self.target is None and error == 0:
             return whole
-        target = 0 if self.target is None else self.target
+        target = count if count is not None else 0 if self.target is None else self.target
         options = _pass_options(self.options, error)
         rounded = points.astype(np.float32)
         face_labels, lookup = self.face_labels
@@ -292,7 +295,7 @@ def _prepare_pass(pos, rgb, tris, labels, deviation, options, target, owners=Non
 
 
 def _run_pass(pos, rgb, tris, labels, budget, deviation, options, locks=None, *,
-              target_error=UNLIMITED_ERROR, on_floor=None, prepared=None, pins=()):
+              target_error=UNLIMITED_ERROR, on_floor=None, prepared=None, pins=(), keep_count=False):
     used, collapse = (_prepare_pass(pos, rgb, tris, labels, deviation, options, budget)
                       if prepared is None else prepared)
     held = None if locks is None else locks[used]
@@ -300,7 +303,7 @@ def _run_pass(pos, rgb, tris, labels, budget, deviation, options, locks=None, *,
         if held is None:
             held = np.zeros(len(used), dtype=bool)
         held[np.searchsorted(used, pins)] = True
-    p, t, (c, m) = collapse.run(target_error, held, on_floor)
+    p, t, (c, m) = collapse.run(target_error, held, on_floor, budget if keep_count else None)
     log(f"  simplified {len(tris)} -> {len(t)} triangles (budget {budget}, colour weight {collapse.weight:.3g})")
     return p, c, t, m
 
@@ -419,12 +422,15 @@ class _Pass:
     run: object
     target: int
     preserve_count: bool = False
+    grow: bool = False
 
     def __post_init__(self):
         self.result, self.row, self.meshes = self.run(())
         original = self.row['output_triangles']
         self.limit = max(original, self.target)
         self.exact = self.preserve_count and original == self.target
+        if self.grow:
+            self.limit, self.exact = np.inf, False
         self.pins = np.empty(0, dtype=int)
         self.rounds = 0
 
@@ -458,8 +464,8 @@ def _seal_passes(probes, passes):
     active = set(range(len(passes)))
     sky, changed = [], []
     for round_index in range(ROUNDS + 1):
-        p, _, t, _ = join_passes([mesh for run in passes for mesh in run.meshes])
-        holes = probes.holes(p, t, previous=sky, changed=changed)
+        p, _, t, m = join_passes([mesh for run in passes for mesh in run.meshes])
+        holes = probes.holes(p, t, materials=m, previous=sky, changed=changed)
         counts = np.zeros(len(passes), dtype=int)
         for seen in holes:
             counts[np.unique(row_pass[seen])] += 1
@@ -492,7 +498,7 @@ def _seal_passes(probes, passes):
 
 
 def _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, options,
-                   bundle, prototypes, single, budget, double_sided):
+                   bundle, prototypes, single, budget, double_sided, grow=False):
     from .objects.budget import prototype_groups, stored_count
 
     def make_pass(shape, piece):
@@ -527,12 +533,14 @@ def _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, opt
                        stored_meshes=meshes_count)
             return carved, row, meshes
 
-        return _Pass(rows, locks, run, target, preserve_count=True)
+        return _Pass(rows, locks, run, target, preserve_count=True, grow=grow)
 
     return [make_pass(shape, piece) for shape, piece in prototypes]
 
 
 MIN_BUDGET_GROWTH = 1.25
+# A closed surface has twice as many triangles as vertices, so a held vertex may add that many.
+TRIANGLES_PER_VERTEX = 2
 ALLOCATION_TRIALS = 3
 
 
@@ -636,7 +644,7 @@ def _lock_contacts(locks, edges, policies):
 
 
 def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks, held, budget, deviation, options,
-               names, *, owner_material, owner_groups, pieces, prepared, parts):
+               names, *, owner_material, owner_groups, pieces, prepared, parts, grow=False):
     """Emit the pooled rest, moving groups that need their own error-controlled pass out of it."""
     caps = {group: allocate.piece_error(piece, budget.error, budget.floor_share) if budget.error else 0.0
             for group, piece in pieces.items()}
@@ -658,13 +666,16 @@ def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks,
 
         def run(pins):
             floor_labels = set()
-            p, c, t, m = _run_pass(pos, rgb, source, material, target, deviation, options, locks,
+            asked = target
+            if grow and len(pins) and len(groups) > 1:
+                asked += TRIANGLES_PER_VERTEX * len(pins)
+            p, c, t, m = _run_pass(pos, rgb, source, material, asked, deviation, options, locks,
                                    target_error=target_error, on_floor=floor_labels.add if accepts is not None else None,
-                                   prepared=collapse, pins=pins)
+                                   prepared=collapse, pins=pins, keep_count=grow and len(pins) > 0)
             owners, materials = owner_material[m].T
             if accepts is not None:
                 floor_groups = set(owner_groups[list(floor_labels)])
-                if not accepts(p, t, owner_groups[m], floor_groups, target) and len(pins):
+                if not accepts(p, t, owner_groups[m], floor_groups, asked) and len(pins):
                     return None
             mesh = p, c, t, materials
             ids, counts = np.unique(owners, return_counts=True)
@@ -673,7 +684,7 @@ def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks,
                        object_triangles=dict(zip(ids.tolist(), counts.tolist())))
             return (mesh, owners), row, [mesh]
 
-        return _Pass(rows, locks, run, target, preserve_count=len(groups) == 1)
+        return _Pass(rows, locks, run, target, preserve_count=len(groups) == 1, grow=grow)
 
     while True:
         pooled = [group for group in rows_by_group if group not in capped]
@@ -691,7 +702,7 @@ def _rest_pass(pos, rgb, tris, face_labels, tri_o, rows_by_group, capped, locks,
                 source, faces = tris[rows_by_group[group]], t[groups == group]
                 count = budget.counts[str(group)] + pieces[group].fixed
                 # A floor restored after the pooled collapse can spend triangles the pool already used.
-                if group in floor_groups and (len(t) > target or len(faces) != count):
+                if group in floor_groups and (len(t) > target or len(faces) != count) and not (grow and rejected is not None):
                     over.add(group)
                 elif not np.array_equal(pos[source], p[faces]) and prepared[group][1].surface.error(p, faces) > caps[group]:
                     over.add(group)
@@ -800,11 +811,11 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
                   if budget.error and allocate.cap(piece, budget.floor_share) < budget.error}
         carved_passes = _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks,
                                        options, allocation.shapes is not None, prototypes, single, budget,
-                                       allocation.double_sided)
+                                       allocation.double_sided, allocation.openings is not None)
         rest_passes = _rest_pass(
             pos, rgb, tris, face_labels, tri_o, rest_rows, capped, rest_locks, held, budget, deviation, rest_options,
             rest_names, owner_material=owner_material, owner_groups=owner_groups, pieces=rest_pieces, prepared=prepared,
-            parts=named_parts)
+            parts=named_parts, grow=allocation.openings is not None)
         if probes is not None:
             _seal_passes(probes, carved_passes + rest_passes)
         shapes, shared = [p.result for p in carved_passes], [p.row for p in carved_passes]

@@ -35,6 +35,7 @@ from r3d.import_settings import (  # noqa: E402
 )
 from r3d.fit import held_parts
 from r3d.fit.held_parts import EXACT, FREE, PINNED
+from r3d.leaks import FrontFaces
 from r3d.light import (  # noqa: E402
     AlphaTest,
     encode_srgb8,
@@ -391,6 +392,10 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
     with recorder.step("simplify", len(tris)) as step:
         if len(required_owners) or required_parts:
             steps = settings.simplify
+            openings = None
+            if settings.close_openings:
+                flat = [*([outlines] if picture_count else []), *([bars] if bar_count else [])]
+                openings = FrontFaces(double_sided, np.concatenate([p[t] for p, _, t, _ in flat]) if flat else None)
             allocation = Allocation(
                 tri_o=owners, object_names=src.object_names, material_names=src.names, selection=selected,
                 double_sided=double_sided,
@@ -403,7 +408,8 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                              if job.bake and carve else None,
                 report=mesh_report, shapes=shapes, held=holds != FREE,
                 bar_count=fixed_count, stand_ins=stand_ins, defer_skirts=bool(getattr(renderer, "face_samples", None)),
-                camera=seal_camera(scene) if steps.seal_seams else None)
+                camera=seal_camera(scene) if steps.seal_seams or settings.close_openings else None,
+                openings=openings)
             pinned = holds == PINNED
             if track and pinned.any():
                 locked = held_parts.records(positions, tris, owners, tri_mat, pinned,

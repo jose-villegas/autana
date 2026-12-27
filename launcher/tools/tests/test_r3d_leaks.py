@@ -316,7 +316,7 @@ class LeakProbeTests(unittest.TestCase):
         inside = 2 * (ARC_SEGMENTS + ARC_SEGMENTS // 2)
         locked = []
 
-        def collapse(piece, error, held, accepts=None):
+        def collapse(piece, error, held, accepts=None, count=None):
             faces = piece.triangles
             labels = piece.labels
             if len(faces) == wall_budget:
@@ -486,6 +486,47 @@ class LeakProbeTests(unittest.TestCase):
             simplify(self.pos, rgb, self.tris, np.zeros(len(self.tris), dtype=int), BUDGET, colour_deviation=1.0,
                      position_scale=POSITION_SCALE, allocation=Allocation(camera=CAMERA))
             self.simplified(Allocation())
+
+    def test_a_face_turned_away_covers_nothing_unless_its_material_is_double_sided(self):
+        materials = np.zeros(len(self.tris), dtype=int)
+        inside = 2 * (ARC_SEGMENTS + ARC_SEGMENTS // 2)
+        turned = self.tris.copy()
+        turned[[inside, inside + 1]] = turned[[inside, inside + 1], ::-1]
+        self.assertEqual(self.probes.holes(self.pos, turned), [], "both sides cover without fronts")
+        faces = self.pos[self.tris[[inside, inside + 1]]]
+        # Three times as large and a unit behind, so no slit shows beside it at a shallow angle.
+        behind = faces * 3 - faces.mean(axis=(0, 1)) * 2 - [1.0, 0.0, 0.0]
+        for double, cover, holed in ((), None, True), ((0,), None, False), ((), behind, False):
+            with self.subTest(double=double, cover=cover is not None):
+                fronts = leaks.FrontFaces(double, cover)
+                probes = leaks.LeakProbes(self.pos, self.tris, *CAMERA, fronts=fronts, materials=materials)
+                self.assertEqual(probes.holes(self.pos, self.tris, materials=materials), [])
+                holes = probes.holes(self.pos, turned, materials=materials)
+                self.assertEqual(bool(holes), holed)
+                self.assertLessEqual({row for seen in holes for row in seen}, {inside, inside + 1})
+
+    def test_closing_openings_adds_triangles_and_takes_none_from_a_part(self):
+        from r3d.geometry import bounds_diagonal
+
+        owner = simplify_module.allocate
+        budget = owner.SharedError(ARCH_ERROR_SHARE * bounds_diagonal(self.pos), {"0": BUDGET})
+        rgb = np.full((len(self.pos), 3), 128.0)
+        materials = np.zeros(len(self.tris), dtype=int)
+        results = []
+        with (mock.patch.object(owner, "allocate", return_value=budget), mock.patch.object(owner, "within", return_value=True),
+              mock.patch.object(owner, "check"), mock.patch.object(leaks, "OPENING_PIXELS", 1)):
+            for openings in (None, leaks.FrontFaces(())):
+                report = {}
+                p, _, t, m = simplify(self.pos, rgb, self.tris, materials, len(self.tris), colour_deviation=1.0,
+                                      position_scale=POSITION_SCALE,
+                                      allocation=Allocation(camera=CAMERA, openings=openings, report=report))
+                results.append((len(leaks.LeakProbes(self.pos, self.tris, *CAMERA, fronts=leaks.FrontFaces(()),
+                                                     materials=materials).holes(p, t, materials=m)), len(t)))
+        (open_before, count_before), (open_after, count_after) = results
+        self.assertGreater(open_before, 0, "the fixture shows no opening without the repair")
+        self.assertEqual(open_after, 0)
+        self.assertGreater(count_after, count_before)
+        self.assertGreater(report["passes"][0]["leak_locks"], 0)
 
     def test_region_probes_find_the_same_holes_across_small_batches(self):
         inside = 2 * (ARC_SEGMENTS + ARC_SEGMENTS // 2)

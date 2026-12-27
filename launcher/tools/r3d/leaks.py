@@ -28,6 +28,8 @@ CONNECTED = np.ones((3, 3), dtype=int)
 REACH = 3
 # A hit past this multiple of the source distance counts as see-through.
 BEHIND = 1.5
+# Openings of fewer probe pixels stay open.
+OPENING_PIXELS = 16
 # A see-through region must contain a square this many pixels on a side.
 OPENING = 3
 
@@ -116,10 +118,46 @@ def view_batches(views, changed=None, *, samples=1, ray_limit=None):
         start = end
 
 
-class LeakProbes:
-    """Cube faces from probes in `region` ((lo, hi), or the source's bounds when None)."""
+class FrontFaces:
+    """What the device draws: a face turned away is looked through, unless its material is in `double`. The faces of
+    `cover` (n, 3, 3) are drawn beside every mesh and never simplified; they block from both sides."""
 
-    def __init__(self, positions, tris, region, near, reference=None):
+    def __init__(self, double, cover=None):
+        self.double = np.asarray(sorted(double), dtype=int)
+        self.cover = np.empty((0, 3, 3)) if cover is None else np.asarray(cover, dtype=float)
+
+    def query(self, positions, tris, materials):
+        faces = np.arange(len(self.cover) * 3).reshape(-1, 3) + len(positions)
+        solid = np.concatenate([np.isin(materials, self.double), np.ones(len(faces), dtype=bool)])
+        return FrontQuery(np.concatenate([positions, self.cover.reshape(-1, 3)]), np.concatenate([tris, faces]), solid)
+
+
+class FrontQuery(RayQuery):
+    """Rays that look through a triangle from behind unless `solid` marks it."""
+
+    def __init__(self, positions, tris, solid):
+        super().__init__(positions, tris)
+        self.solid = self.mi.Bool(solid)
+
+    def _turned(self, prim, where, direction, active):
+        a, b, c = self.corners(prim, active)
+        normal = self.dr.cross(b - a, c - a)
+        return (self.dr.dot(normal, direction) > 0) & ~self.dr.gather(self.mi.Bool, self.solid, prim, active)
+
+    def device_hits(self, ray, active=True, passes=None):
+        return super().device_hits(ray, active, passes or self._turned)
+
+    def device_blocked(self, ray, active=True):
+        return self.device_hits(ray, active).valid
+
+
+class LeakProbes:
+    """Cube faces from probes in `region` ((lo, hi), or the source's bounds when None). With `fronts` they see what
+    the device draws, by each triangle's `materials`; without it, every face from both sides."""
+
+    fronts = None
+
+    def __init__(self, positions, tris, region, near, reference=None, *, fronts=None, materials=None):
         self.positions, self.tris = np.asarray(positions, dtype=float), np.asarray(tris)
         lo, hi = region if region is not None else (self.positions.min(axis=0), self.positions.max(axis=0))
         self.query = RayQuery(self.positions, self.tris)
@@ -127,15 +165,18 @@ class LeakProbes:
                                        probes.spacing_for(lo, hi, None, near), near, PROBE_SEED)
         face = probes.PROBE_FACE
         self.views = [(face, face, probes.FACE_LENS, pose) for pose in poses]
+        self.fronts = fronts
+        if fronts is not None:
+            self.query = fronts.query(self.positions, self.tris, materials)
         self.source_sky, self.reference_depth = [], []
         for _, _, origins, directions in view_batches(self.views):
             self.source_sky.append(~self.query.first_hits(origins, directions)[0])
             if reference is not None:
                 self.reference_depth.append(probe_depth(reference, origins, directions))
 
-    def holes(self, positions, tris, reach=REACH, *, previous=None, changed=()):
+    def holes(self, positions, tris, reach=REACH, *, materials=None, previous=None, changed=()):
         """Source triangles visible through each hole. Reuse the previous sky outside changed bounds."""
-        result = RayQuery(positions, tris)
+        result = RayQuery(positions, tris) if self.fronts is None else self.fronts.query(positions, tris, materials)
         holes = []
         incremental = bool(previous)
         batches = view_batches(self.views, changed if incremental else None)
@@ -172,12 +213,15 @@ class LeakProbes:
         if not np.any(sky & ~source):
             return ()
         masks = view_holes(sky.reshape(height, width), source.reshape(height, width), reach=reach)
+        if self.fronts is not None:
+            masks = [mask for mask in masks if np.count_nonzero(mask) >= OPENING_PIXELS]
         if not masks:
             return ()
         union = np.logical_or.reduce(masks).ravel()
         rays = camera_rays(width, height, lens, pose[:3], pose[3:6], 1, pixels=np.flatnonzero(union))
         _, _, seen = self.query.first_hits(*rays)
-        return [np.unique(seen[mask.ravel()[union]]) for mask in masks]
+        found = [np.unique(seen[mask.ravel()[union]]) for mask in masks]
+        return found if self.fronts is None else [rows[rows < len(self.tris)] for rows in found]
 
 
     def restore_views(self, result, width, reach):

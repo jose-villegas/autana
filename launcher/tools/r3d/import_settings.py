@@ -290,7 +290,7 @@ def load_process(process, steps):
 def load_geometry(table, steps):
     """The optional steps that decide which source triangles remain."""
     check_keys(table, (), "geometry", optional=("alpha_mask", "cards", "thin", "curves", "simplify", "meshlet_triangles", "lod", "morph",
-                                                "pictures", "probes", "walls"))
+                                                "pictures", "probes", "walls", "close_openings"))
     steps.curves = boolean(table.get("curves", False), "geometry.curves")
     steps.meshlet_triangles = count(table.get("meshlet_triangles", MESHLET_TRIANGLES), "geometry.meshlet_triangles")
     steps.lod = boolean(table.get("lod", LOD), "geometry.lod")
@@ -328,6 +328,9 @@ def load_geometry(table, steps):
             "dense_edge": number, "seal_seams": boolean, "colour_deviation": number}, "geometry.simplify")
         if steps.simplify.colour_deviation <= 0:
             raise SettingsError("geometry.simplify.colour_deviation must be above 0")
+    steps.close_openings = boolean(table.get("close_openings", False), "geometry.close_openings")
+    if steps.close_openings and not steps.simplify:
+        raise SettingsError("geometry.close_openings repairs a simplified mesh, which needs geometry.simplify")
     steps.fit = SimpleNamespace(probes=load_probes(table["probes"]) if "probes" in table else None)
     if steps.fit.probes is not None and not steps.simplify:
         raise SettingsError("geometry.probes shapes a fit, which needs geometry.simplify")
@@ -496,7 +499,7 @@ def load_import_settings(path):
         meshes=meshes,
         meshlet_triangles=steps.meshlet_triangles, lod=steps.lod, morph=steps.morph, fit=steps.fit,
         variants=variants, skin_lighting=lighting,
-        cards=steps.cards, pictures=steps.pictures, walls=steps.walls)
+        cards=steps.cards, pictures=steps.pictures, walls=steps.walls, close_openings=steps.close_openings)
 
 
 def source_files(settings):
