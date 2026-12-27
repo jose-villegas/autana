@@ -682,7 +682,7 @@ class StageTests(unittest.TestCase):
     def test_pictures_key_the_start_on_what_judges_them(self):
         job, scene = fitted_job()
         job.settings.simplify.seal_seams, job.settings.cards, job.renderer.visibility = False, None, None
-        job.settings.pictures = False
+        job.settings.pictures, job.settings.walls = False, None
 
         def start(job, scene):
             return bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())["start"]
