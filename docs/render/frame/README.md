@@ -154,7 +154,7 @@ the run. Two minutes spans several passes of the scene's camera path.
 | Capture | Build | Command | Into |
 |---|---|---|---|
 | The scene as shipped | development | `autana monitor 120 --out docs/render/data/pipeline-present-board.log` | every bracket |
-| One per debug view | development, `autana tune view N` | `autana monitor 120 --out docs/render/data/pipeline-view-<name>-board.log` | what the view adds to each bracket |
+| One per debug view | development, `autana tune <app>.view N` | `autana monitor 120 --out docs/render/data/pipeline-view-<name>-board.log` | what the view adds to each bracket |
 | Sub-stages | `autana flash diag --perf-scope --frame-laps` | `autana monitor 120 --out docs/render/data/pipeline-laps-board.log` | the sub-stage table ([laps](../../tools/Frame-Cost.md#laps-inside-a-bracket)) |
 
 - View `N` is its place in the view table of `render/context/render_context.c`,

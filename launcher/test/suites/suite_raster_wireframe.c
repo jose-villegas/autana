@@ -234,18 +234,21 @@ test_the_view_leaves_the_shaded_frames_around_it_as_they_were(void) {
     TEST_ASSERT_EQUAL_MEMORY(raster_color(&context->raster), under, bytes);
 }
 
-/* A held camera keeps rows from frame to frame: their lines must not add up. */
+enum { QUARTER_PERCENT = 25, QUARTER_PX = 100 / QUARTER_PERCENT };
+
+/* A raster pixel is composed as a block, so a line lies on a block's last column or row, beside the next one. */
 static void
-test_lines_hold_still_under_a_held_camera(void) {
+test_lines_at_a_quarter_scale_follow_the_composed_blocks(void) {
     raster_rig_t* r = rig_open(raster_rig_wall_and_card, 2, 0);
-    render_settings_t settings = RENDER_SETTINGS_DEFAULT;
-    settings.partial_redraw = true;
-    render_context_set_settings(context, &settings);
-    frame(r, r->instance, 2, VIEW_NAME, shaded);
-    for (int again = 0; again < 3; again++) {
-        render_context_set_changed(context, NULL, 0);
-        frame(r, r->instance, 2, VIEW_NAME, wired);
-        TEST_ASSERT_EQUAL_INT(0, lined_count());
+    render_context_set_scale(context, QUARTER_PERCENT);
+    both_frames(r, r->instance, 2);
+    TEST_ASSERT_EQUAL_INT(UPSCALE_BLOCKS, context->raster.upscale.path);
+    TEST_ASSERT_GREATER_THAN_INT(0, lined_count());
+    for (int y = 0; y < GFX_HEIGHT; y++) {
+        for (int x = 0; x < GFX_WIDTH; x++) {
+            const bool last = x % QUARTER_PX == QUARTER_PX - 1 || y % QUARTER_PX == QUARTER_PX - 1;
+            TEST_ASSERT_TRUE_MESSAGE(last || !lined(x, y), "a line inside a raster pixel's block");
+        }
     }
 }
 
@@ -323,7 +326,7 @@ run_raster_wireframe_suite(void) {
     RUN_TEST(test_lines_lie_on_the_visible_edges_and_nowhere_else);
     RUN_TEST(test_an_object_behind_a_surface_draws_no_line);
     RUN_TEST(test_the_view_leaves_the_shaded_frames_around_it_as_they_were);
-    RUN_TEST(test_lines_hold_still_under_a_held_camera);
+    RUN_TEST(test_lines_at_a_quarter_scale_follow_the_composed_blocks);
     RUN_TEST(test_lines_darken_a_bright_ground_and_lighten_a_dark_one);
     RUN_TEST(test_lines_fade_as_triangles_narrow_to_a_pixel);
 }

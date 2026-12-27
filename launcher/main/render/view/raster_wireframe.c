@@ -5,6 +5,7 @@
 
 #include "core/tune.h"
 #include "draw/draw.h"
+#include "math/geometry/recti.h"
 #include "math/scalar/mathi.h"
 #include "render/curve/r3d_curve_draw.h"
 #include "render/r3d_span.h"
@@ -52,58 +53,80 @@ brightness(gfx_color_t color) {
     return (int)(rgb565_r5(native) + rgb565_g6(native) + rgb565_b5(native));
 }
 
-/* Raster pixel (x, y) as a line crosses it. */
-static gfx_color_t
-lined(const drawn_t* d, int x, int y) {
+/* The raster pixels around (x, y). */
+static recti_t
+around(const drawn_t* d, int x, int y) {
     const image_t* map = &d->picture->attachment[d->index];
-    const int x0 = mathi_max(x - AROUND_REACH, 0);
-    const int x1 = mathi_min(x + AROUND_REACH, map->width - 1);
-    const int y0 = mathi_max(y - AROUND_REACH, 0);
-    const int y1 = mathi_min(y + AROUND_REACH, map->height - 1);
-    int across = 0, down = 0, bright = 0;
-    for (int v = y0; v <= y1; v++) {
-        const uint32_t* row = ids_row(d, v);
-        const uint32_t* below = v < y1 ? ids_row(d, v + 1) : row;
-        for (int u = x0; u <= x1; u++) {
-            across += u < x1 && row[u] != row[u + 1];
-            down += row[u] != below[u];
-            bright += brightness(shown(d, u, v));
+    return recti_from_edges(mathi_max(x - AROUND_REACH, 0), mathi_max(y - AROUND_REACH, 0),
+                            mathi_min(x + AROUND_REACH + 1, map->width), mathi_min(y + AROUND_REACH + 1, map->height));
+}
+
+/* The share of a line's colour it takes among the triangles of `window`; 0 where they are too narrow for lines. */
+static int
+line_share(const drawn_t* d, recti_t window) {
+    const int right = recti_right(window) - 1;
+    const int bottom = recti_bottom(window) - 1;
+    int across = 0;
+    int down = 0;
+    for (int y = window.y; y <= bottom; y++) {
+        const uint32_t* row = ids_row(d, y);
+        const uint32_t* below = ids_row(d, mathi_min(y + 1, bottom));
+        for (int x = window.x; x <= right; x++) {
+            across += row[x] != row[mathi_min(x + 1, right)];
+            down += row[x] != below[x];
         }
     }
     const int crossings = mathi_clamp((across * across) + (down * down), CROSSINGS_WHOLE, CROSSINGS_NONE);
-    const int share = strength * (CROSSINGS_NONE - crossings) / (CROSSINGS_NONE - CROSSINGS_WHOLE);
-    const int pixels = (x1 - x0 + 1) * (y1 - y0 + 1);
-    const gfx_color_t line = bright > BRIGHTNESS_DARK * pixels ? DARK_LINE : LIGHT_LINE;
-    return rgb565be_blend(shown(d, x, y), line, (unsigned)share);
+    return strength * (CROSSINGS_NONE - crossings) / (CROSSINGS_NONE - CROSSINGS_WHOLE);
 }
 
-/* Draws the curves as r3d_curve_draw_list() does, a row at a time, so the
- * depth a segment changed says which pixels it won. A segment mixed over its
+/* The line colour that reads over the ground in `window`. */
+static gfx_color_t
+line_color(const drawn_t* d, recti_t window) {
+    int bright = 0;
+    for (int y = window.y; y < recti_bottom(window); y++) {
+        for (int x = window.x; x < recti_right(window); x++) {
+            bright += brightness(shown(d, x, y));
+        }
+    }
+    return bright > BRIGHTNESS_DARK * window.w * window.h ? DARK_LINE : LIGHT_LINE;
+}
+
+/* Draws `segment` a row at a time, so the depth it changed says which pixels it won; those take `id`. */
+static void
+draw_with_id(const r3d_curve_segment_t* segment, const r3d_span_target_t* target, int index, uint32_t id,
+             uint16_t* before) {
+    const int left = mathi_max(segment->left, r3d_span_first_column(target));
+    const int right = mathi_min(segment->right, r3d_span_end_column(target));
+    const int end = mathi_min(segment->end_row, gfx_target_end_row(&target->rows));
+    if (left >= right) {
+        return;
+    }
+    r3d_span_target_t one = *target;
+    for (int y = mathi_max(segment->first_row, target->rows.first_row); y < end; y++) {
+        const uint16_t* depth = gfx_target_depth(&target->rows, y);
+        uint32_t* ids = gfx_target_row(&target->rows, index, y);
+        memcpy(before + left, depth + left, sizeof *before * (size_t)(right - left));
+        gfx_target_window(&one.rows, &target->rows, y, y + 1);
+        r3d_curve_draw_segment(segment, &one);
+        for (int x = left; x < right; x++) {
+            ids[x] = depth[x] != before[x] ? id : ids[x];
+        }
+    }
+}
+
+/* Draws the curves as r3d_curve_draw_list() does. A segment mixed over its
  * ground is thinner than a pixel: it gets no lines, so it needs no ID. */
 static void
 curves(const raster_attachment_t* self, const r3d_curve_draw_list_t* list, const r3d_span_target_t* target, int index,
        int slice) {
     raster_wireframe_t* s = self->state;
-    uint16_t* before = s->before[slice];
-    r3d_span_target_t one = *target;
     for (int i = 0; i < list->count; i++) {
         const r3d_curve_segment_t* segment = &list->segments[list->order[i]];
         if (segment->coverage <= R3D_SPAN_COVERAGE_FULL) {
             r3d_curve_draw_segment(segment, target);
-            continue;
-        }
-        const int left = mathi_max(segment->left, r3d_span_first_column(target));
-        const int right = mathi_min(segment->right, r3d_span_end_column(target));
-        const int end = mathi_min(segment->end_row, gfx_target_end_row(&target->rows));
-        for (int y = mathi_max(segment->first_row, target->rows.first_row); left < right && y < end; y++) {
-            const uint16_t* depth = gfx_target_depth(&target->rows, y);
-            uint32_t* ids = gfx_target_row(&target->rows, index, y);
-            memcpy(before + left, depth + left, sizeof *before * (size_t)(right - left));
-            gfx_target_window(&one.rows, &target->rows, y, y + 1);
-            r3d_curve_draw_segment(segment, &one);
-            for (int x = left; x < right; x++) {
-                ids[x] = depth[x] != before[x] ? RASTER_WIREFRAME_CURVE | list->order[i] : ids[x];
-            }
+        } else {
+            draw_with_id(segment, target, index, RASTER_WIREFRAME_CURVE | list->order[i], s->before[slice]);
         }
     }
 }
@@ -116,10 +139,14 @@ raster_wireframe_view(void* state) {
     return view;
 }
 
-/* The raster column or row that composed one `i` shows, read from `map`. */
-static int
-source_of(const upscale_t* upscale, const uint16_t* map, int i) {
-    return upscale->path == UPSCALE_BLOCKS ? i / upscale->factor : map[i];
+/* Raster pixel (x, y)'s line over composed pixel (to_x, to_y). */
+static void
+draw_line_pixel(const drawn_t* d, int x, int y, int to_x, int to_y) {
+    const recti_t window = around(d, x, y);
+    const int share = line_share(d, window);
+    if (share != 0) {
+        draw_pixel(to_x, to_y, rgb565be_blend(shown(d, x, y), line_color(d, window), (unsigned)share));
+    }
 }
 
 void
@@ -134,14 +161,14 @@ raster_wireframe_overlay(void* state, int width, int height) {
     const raster_buffers_t b = raster_carve(raster);
     const drawn_t d = {&b.picture, GFX_ATTACHMENT_FURTHER, raster->clear};
     for (int y = 0; y < height; y++) {
-        const int row = source_of(upscale, upscale->rows, y);
+        const int row = upscale->rows[y];
         const uint32_t* ids = ids_row(&d, row);
-        const uint32_t* below = ids_row(&d, source_of(upscale, upscale->rows, mathi_min(y + 1, height - 1)));
+        const uint32_t* below = ids_row(&d, upscale->rows[mathi_min(y + 1, height - 1)]);
         for (int x = 0; x < width; x++) {
-            const int column = source_of(upscale, upscale->columns, x);
-            const int next = source_of(upscale, upscale->columns, mathi_min(x + 1, width - 1));
+            const int column = upscale->columns[x];
+            const int next = upscale->columns[mathi_min(x + 1, width - 1)];
             if (ids[column] != ids[next] || ids[column] != below[column]) {
-                draw_pixel(x, y, lined(&d, column, row));
+                draw_line_pixel(&d, column, row, x, y);
             }
         }
     }
