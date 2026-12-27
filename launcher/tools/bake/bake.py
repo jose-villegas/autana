@@ -141,6 +141,9 @@ CARD_ALLOCATION = "r3d/mesh_import.py:allocated_geometry"
 STAGES = {
     "poses": ("anim/track_host.py", "anim/keys_file.py", "anim/tracks_asset.py"),
     "mesh": ("r3d/mesh_import.py:write_baked", *CARD_PROBES),
+    # The parts of a mesh bake a stopped run keeps (r3d/bake_stages.py), each made from the ones before it.
+    "mesh_simplified": ("r3d/mesh_import.py:simplified_source", *CARD_PROBES),
+    "mesh_far_level": ("r3d/mesh_import.py:bake_far_level", *CARD_PROBES),
     "reference": ("r3d/reference_set.py:prepare_references", "r3d/reference_set.py:pack_references",
                   "r3d/reference_set.py:reference_inputs", "r3d/reference_set.py:canonical",
                   "r3d/reference_set.py:poses_text", "r3d/reference_render.py:render_sets",
@@ -799,6 +802,15 @@ def mesh_recipe(job, scene, tools):
         recipe["camera"] = camera_inputs(scene)
         recipe["region"] = canonical(scene.region)
     return recipe
+
+
+def mesh_stage_key(bake, stage, tools):
+    """What a stage a stopped mesh bake keeps is made from: the recipe and the code of it and the stages before it.
+    `geometry` has every step before the file in it, so it goes by the bake's own key."""
+    if stage == "geometry":
+        return bake.key
+    code = [tools["mesh_simplified"], *([tools["mesh_far_level"]] if stage == "far_level" else [])]
+    return digest(["mesh stage", stage, mesh_recipe(bake.job, bake.scene, tools), code])
 
 
 def fit_recipe(fit):

@@ -16,6 +16,7 @@ deleted.
 """
 
 import copy
+import functools
 import hashlib
 import importlib.metadata
 import json
@@ -33,6 +34,7 @@ from bake import bake as keys
 KEY_INDEX = "keys"
 REFERENCES = "reference"
 REFERENCE_POSES = "reference-poses"
+MESH_STAGES = "mesh-stages"
 DONE = "done"
 PRUNED = ".pruned"
 REFERENCE_KEEP_DAYS = 14
@@ -133,6 +135,7 @@ def with_source(job, path):
 
 
 def produce_mesh(bake, cache, lock):
+    from r3d.bake_stages import Stages
     from r3d.mesh_bundle import start_file
     from r3d.mesh_import import write_baked
 
@@ -141,8 +144,13 @@ def produce_mesh(bake, cache, lock):
         job = with_source(job, export_file(job.settings, lock, cache))
     with tempfile.TemporaryDirectory() as work:
         start = start_file(job, work)
-        write_baked(job, bake.scene, work, job.asset_name)
-        return record(bake, start, cache)
+        # One folder an output and host: a changed recipe or code finds nothing there under its key.
+        folder = pathlib.Path(cache) / MESH_STAGES / keys.digest([bake.output, keys.relative(bake.source), maker()])
+        stages = Stages(folder, functools.cache(lambda stage: keys.mesh_stage_key(bake, stage, keys.ToolDigests())))
+        write_baked(job, bake.scene, work, job.asset_name, stages=stages)
+        row = record(bake, start, cache)
+        stages.clear()
+        return row
 
 
 def blender_program(given=None):
@@ -196,7 +204,7 @@ def prune_references(cache, now=None):
     runs it before it reads any. Each is renamed aside first, so a delete cut short never leaves one that looks done;
     one that cannot be moved (a file held open) is left for a later bake."""
     now = time.time() if now is None else now
-    for folder in sorted(path for kind in (REFERENCES, REFERENCE_POSES) for path in (pathlib.Path(cache) / kind).glob("*")):
+    for folder in sorted(path for kind in (REFERENCES, REFERENCE_POSES, MESH_STAGES) for path in (pathlib.Path(cache) / kind).glob("*")):
         pruned = folder if folder.name.endswith(PRUNED) else folder.with_name(folder.name + PRUNED)
         try:
             if now - folder.stat().st_mtime <= REFERENCE_KEEP_DAYS * DAY_S:

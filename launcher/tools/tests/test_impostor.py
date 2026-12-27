@@ -1,5 +1,6 @@
 """Checks the impostor level: a carved prototype's crossed cards, their silhouette and depth errors, and their pages."""
 
+import contextlib
 import csv
 import pathlib
 import sys
@@ -483,6 +484,43 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(geometry.mesh_report['scene_total'], rest + 2 * report['finest_triangles'])
         self.assertEqual(geometry.mesh_report['stored_total'], rest + report['finest_triangles'] + report['impostor_triangles'])
 
+    def test_a_bake_killed_after_each_stage_ends_with_the_same_file(self):
+        from r3d import mesh_bundle, mesh_import
+        from r3d.bake_stages import Stages
+
+        class Killed(BaseException):
+            pass
+
+        class KilledAfterSaving(Stages):
+            def kept(self, stage, make, part=""):
+                def noted():
+                    made.append(stage)
+                    return make()
+
+                before = self.saved()
+                value = super().kept(stage, noted, part)
+                if self.saved() != before:
+                    raise Killed
+                return value
+
+            def saved(self):
+                return {path.name for path in self.folder.glob("*.pickle")}
+
+        job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION)
+        file = self.root / (job.asset_name + mesh_bundle.SUFFIX)
+        mesh_import.write_baked(job, scene, self.root, job.asset_name, geometry=geometry)
+        unbroken = file.read_bytes()
+        file.unlink()
+        made, runs = [], []
+        while not file.exists():
+            self.assertLess(len(runs), 9)
+            made.clear()
+            with contextlib.suppress(Killed):
+                mesh_import.write_baked(job, scene, self.root, job.asset_name,
+                                        stages=KilledAfterSaving(self.root / "stages", str, 0.0))
+            runs.append(list(made))
+        self.assertEqual(runs, [["geometry", "simplified"], ["geometry", "far_level"], ["geometry"], []])
+        self.assertEqual(file.read_bytes(), unbroken)
     def test_cards_costing_as_many_triangles_as_the_coarsest_cut_never_switch(self):
         from r3d import mesh_bundle, mesh_import
 

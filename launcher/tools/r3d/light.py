@@ -99,6 +99,10 @@ class SurfaceTable:
         self.colors = None if colors is None else vectors(mi.Color3f, colors)
         self.tri_v = None if colors is None else mi.UInt32(np.asarray(source.tri_v, np.uint32).ravel())
 
+    def __reduce__(self):
+        """Pickled as None: `surface_table` builds a loaded source's table again."""
+        return type(None), ()
+
     def texture(self, material):
         if material not in self.textures:
             level = np.asarray(self.source.textures[material].levels[0], np.float32)
@@ -202,6 +206,9 @@ class AlphaTest:
                        else np.zeros(len(source.textures), bool))
         self.hidden = None if hidden is None or not np.any(hidden) else np.asarray(hidden, bool)
         self._masks = {}
+
+    def __getstate__(self):
+        return {**vars(self), "_masks": {}}
 
     def device(self, query):
         """solid(prim, where, active) for hits of `query`, a RayQuery over this source's triangles; None when every

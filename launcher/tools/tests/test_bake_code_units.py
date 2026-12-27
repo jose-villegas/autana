@@ -720,6 +720,13 @@ class StageTests(unittest.TestCase):
                 self.assertTrue(units)
                 self.assertEqual([(bake.relative(path), line, name) for path, line, name in unresolved], [])
 
+    def test_a_kept_simplified_source_outlives_an_edit_to_the_steps_after_it(self):
+        names = {stage: set().union(*(unit.names for unit in bake.stage_units(stage)[0]))
+                 for stage in ("mesh_simplified", "mesh_far_level", "mesh")}
+        later = {"bake_far_level", "measured_switch", "write_shape"}
+        self.assertEqual(names["mesh_simplified"] & later, set())
+        self.assertEqual(names["mesh_far_level"] & later, later - {"write_shape"})
+        self.assertLessEqual(later | {"simplified_source"}, names["mesh"])
     def test_every_bake_import_from_a_stage_module_is_a_stage_entry(self):
         tree = ast.parse((TOOLS / "bake" / "produce.py").read_text(encoding="utf-8"))
         entries = {entry for names in bake.STAGES.values() for entry in names if ":" in entry}

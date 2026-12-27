@@ -107,6 +107,10 @@ class RayQuery:
         self.vertex_positions, self.faces = params["vertex_positions"], params["faces"]
         self.scene = mi.load_dict({"type": "scene", "mesh": mesh})
 
+    def __reduce__(self):
+        """Pickled as what it is built from: the tree and the device arrays are built again."""
+        return type(self), (self.positions, self.tris, self.variant, self.hit_filter)
+
     def _check_variant(self):
         if self.mi.variant() != self.variant:
             raise RuntimeError(f"the ray query was built on {self.variant} but Mitsuba is now on {self.mi.variant()}")

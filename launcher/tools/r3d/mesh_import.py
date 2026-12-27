@@ -58,6 +58,7 @@ from r3d.cards.impostor import (SwitchView, always_card, coarsest_triangles, dra
                                 measured_switch, single_card, with_switch_error)
 from r3d.texture import held_pages, picture_pages, scaled_texture, texture_asset, uv_transfer
 from r3d.worker_pool import NULL_RECORDER
+from r3d.bake_stages import NO_STAGES
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.scene_name import SUFFIX  # noqa: E402
 from r3d.source import selection  # noqa: E402
@@ -115,23 +116,32 @@ def _missing_stand_ins(source, missing, unseen, boxes, job, scene, occluder, bou
     return {obj: join_passes(meshes) for obj, meshes in stand_ins.items()}
 
 
-def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None):
-    """Everything a mesh needs before its colours are final: the source, its
-    ray intersector and the simplified geometry with the colours a smooth bake
-    keeps. `scene` is None for a bare import."""
+def simplified_source(job, scene, carve, recorder):
+    """The source with its replacements selected and the rest simplified: what the far levels and the file are made
+    from."""
     settings = job.settings
-    recorder = NULL_RECORDER if recorder is None else recorder
     with recorder.step("source load", 0) as step:
         src = load_source(settings)
         step["triangles_out"] = len(src.tri_v)
     cut = alpha_tested(src.textures) if settings.simplify else None
     copy_names = set()
     plan = selection.select_source(job, scene, src, cut, carve=carve, recorder=recorder, copy_names=copy_names)
-    src = plan.source
-    geometry = allocated_geometry(job, scene, src, plan, carve, recorder)
-    original_src, src = src, geometry.src
+    geometry = allocated_geometry(job, scene, plan.source, plan, carve, recorder)
+    return SimpleNamespace(source=plan.source, geometry=geometry, accepted=plan.accepted, ownership=plan.ownership,
+                           copy_names=copy_names)
+
+
+def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None, stages=NO_STAGES):
+    """Everything a mesh needs before its colours are final: the source, its
+    ray intersector and the simplified geometry with the colours a smooth bake
+    keeps. `scene` is None for a bare import."""
+    settings = job.settings
+    recorder = NULL_RECORDER if recorder is None else recorder
+    made = stages.kept("simplified", lambda: simplified_source(job, scene, carve, recorder))
+    original_src, geometry, accepted_cards, copy_names = made.source, made.geometry, made.accepted, made.copy_names
+    src = geometry.src
     mesh_report, shapes = geometry.mesh_report, geometry.shapes
-    renderer, accepted_cards = job.renderer, plan.accepted
+    renderer = job.renderer
     double_sided = tuple(i for i, name in enumerate(src.names) if name in settings.double_sided)
     far_stored = far_drawn = 0
     if shapes is not None:
@@ -149,8 +159,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
         hysteresis /= panel_scale
         placement = world_placement(scene, job.object) if full_query is not None and job.object is not None else None
         view = SwitchView(full_query, size, panel_scale, tolerance, hysteresis, placement)
-        for shape in shapes:
-            row, stored, drawn = bake_far_level(original_src, job, scene, geometry, shape, view, sweep_details, recorder)
+        for index, shape in enumerate(shapes):
+            # The level writes into its shape, so a kept one brings the shape with it.
+            shape, (row, stored, drawn) = stages.kept("far_level", lambda shape=shape: (
+                shape, bake_far_level(original_src, job, scene, geometry, shape, view, sweep_details, recorder)), index)
+            shapes[index] = shape
             for copies in prototype_groups(shape, double_sided).values():
                 mesh_bundle.prototype_rows(job, src, shape, copies, copy_names=copy_names)
             rows.append(row)
@@ -165,11 +178,11 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None)
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
     allocate.check(drawn, stored, renderer.variant.triangles, getattr(renderer.variant, "ceiling", None))
     geometry.shapes = shapes
-    geometry.ownership = plan.ownership
+    geometry.ownership = made.ownership
     if geometry.curves:
         scale = geometry.scale.get('position_scale', POSITION_SCALE)
         white = scene.tonemap_white if job.bake else 0.
-        plan.ownership.curve_assets.append(curve_asset.write_curves(geometry.curves, scale, white))
+        made.ownership.curve_assets.append(curve_asset.write_curves(geometry.curves, scale, white))
     geometry.card_matches = tuple(shape['rule']['match'] for _, shape, _ in accepted_cards)
     return geometry
 
@@ -497,7 +510,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
             first, _ = group[0]
             reflect = np.diag([-1 if mirrored else 1, 1, 1])
             mesh, width = shape_mesh(job, scene, geometry, shape, group, reflect, double_sided, recorder)
-            meshes[id(first)] = mesh, width
+            meshes[first.object_name] = mesh, width
             cuts = drawn_levels(mesh, reflect)
             levels.update((int(instance.object_name), cuts) for instance, _ in group)
         shape['level_meshes'] = meshes
@@ -519,7 +532,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
             first = geometry.src.object_names[int(group[0][0].object_name)]
             mesh_id = mesh_bundle.shape_id(shape.get('name', job.asset_name), shape['rule'], first,
                                            mirrored=group[0][0].mirrored, sibling=mesh_bundle.FAR_SUFFIX)
-            level_bytes += sum(len(data) for _, _, data in shape_products(job, shape, mesh_id, meshes[id(group[0][0])]))
+            level_bytes += sum(len(data) for _, _, data in shape_products(job, shape, mesh_id, meshes[group[0][0].object_name]))
         stored -= finest * len(groups)
         drawn = len(copies) * (triangles - finest)
     if qualified:
@@ -591,14 +604,15 @@ def finish_skirts(geometry, face_rgb):
     return SimpleNamespace(**(vars(geometry) | fields)), face_rgb
 
 
-def write_baked(job, scene, out_dir, name, geometry=None, recorder=None):
+def write_baked(job, scene, out_dir, name, geometry=None, recorder=None, stages=NO_STAGES):
     """Write a mesh bundle from prepared geometry or its source, returning the rest mesh.
     A fitted renderer's rest is its plain CPU start; the later CPU levels stage builds its hierarchy.
     Copy prototypes retain their levels and colour sets."""
     renderer = job.renderer
     out_dir = pathlib.Path(out_dir)
     recorder = NULL_RECORDER if recorder is None else recorder
-    geometry = bake_geometry(job, scene, recorder, carve=True) if geometry is None else geometry
+    if geometry is None:
+        geometry = stages.kept("geometry", lambda: bake_geometry(job, scene, recorder, carve=True, stages=stages))
     if getattr(renderer, "fit", None) and not len(geometry.tris):
         raise SettingsError(f"fitted variant {renderer.variant.name!r} has no rest mesh")
     face_rgb = None
@@ -653,7 +667,7 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
         mesh_id, reflect, placed = mesh_bundle.prototype_rows(job, geometry.src, shape, copies, asset_name=name)
         rows.extend(placed)
         if not shape.get('cards_only', False):
-            built = meshes.get(id(first))
+            built = meshes.get(first.object_name)
             if built is None:
                 built = shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder)
             entries.extend(shape_products(job, shape, mesh_id, built))
