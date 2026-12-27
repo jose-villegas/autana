@@ -20,6 +20,10 @@ INT16 = np.iinfo(np.int16)
 SHIFT = np.dtype(luvs_layout.SHIFT.format)
 # A baked triangle faces as its nearest source triangle does when their normals agree within this.
 NORMAL_DEGREES = 10.0
+# Texels a triangle's UVs may lie from its source's, the median over source_charts.py's SAMPLES, for it to draw textured
+# where its renderer sets no `fill`. 1, 2, 4 and 8 were tried: 2 scored best over both scenes' training views with
+# their own texture lists.
+ERROR_LIMIT = 2.0
 
 
 @dataclasses.dataclass

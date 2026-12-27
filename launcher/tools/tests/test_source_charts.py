@@ -236,6 +236,38 @@ class SourceChartsTests(unittest.TestCase):
                 mesh = baked(p[[0, columns, columns + 1, 2 * columns + 1]], grid_tris(1))
                 self.assertEqual(self.luvs_of(mesh, textured(p, tris, uv, tris)).codes.tolist(), [code] * 2)
 
+    def test_a_fill_textures_what_lies_within_it(self):
+        columns, aside = 8, 0.08
+        x = np.arange(columns + 1) / columns
+        p = np.concatenate([np.column_stack([x, np.full(columns + 1, y), 0 * x]) for y in (0.0, 1.0)])
+        along = x + aside * ((x > 0) & (x < 1))
+        uv = np.concatenate([np.column_stack([along, np.full(columns + 1, v)]) for v in (0.0, 1.0)])
+        tris = grid_tris(columns)
+        mesh = baked(p[[0, columns, columns + 1, 2 * columns + 1]], grid_tris(1))
+        layout = source_charts.source_layout(textured(p, tris, uv, tris), SIZE)
+        codes = [source_charts.source_luvs(mesh, layout, [0], limit=limit).codes.tolist()
+                 for limit in (source_charts.ERROR_LIMIT, 8.0, 4.0)]
+        self.assertEqual(codes, [[luvs.PLAIN] * 2, [1, 1], [luvs.PLAIN] * 2])
+
+    def test_parts_give_every_triangle_a_chart(self):
+        """A fan round one vertex whose five triangles each start the texture elsewhere, and one that has none."""
+        tris = np.array([[0, k, k + 1] for k in range(1, 7)])
+        uv = np.array([[[0, 0], [8, 0], [0, 8]]] * 6) * 16 + 160 * np.arange(6)[:, None, None]
+        material = np.array([0, 0, 0, 0, 0, luvs.NONE])
+        parts = source_charts.chart_parts(tris, material, uv, np.ones(6), SIZE << luvs.UV_SHIFT)
+        self.assertEqual(sorted(np.concatenate(parts).tolist()), list(range(6)))
+        self.assertEqual(len(parts), 3)
+        for rows in parts:
+            codes = source_charts.local_codes(tris[rows], material[rows], uv[rows], np.ones(len(rows)),
+                                              SIZE << luvs.UV_SHIFT)
+            np.testing.assert_array_equal(codes == luvs.PLAIN, material[rows] == luvs.NONE)
+
+    def test_a_triangle_no_chart_can_hold_is_not_cut_off_for_ever(self):
+        tris, side = np.array([[0, 1, 2], [0, 2, 3]]), SIZE << luvs.UV_SHIFT
+        uv = np.array([[[0, 0], [70, 0], [70, 1]], [[0, 0], [1, 1], [0, 1]]]) * side
+        parts = source_charts.chart_parts(tris, np.array([0, 1]), uv, np.array([2.0, 1.0]), side)
+        self.assertEqual(sorted(np.concatenate(parts).tolist()), [0, 1])
+
     def test_a_texture_ends_where_its_material_does(self):
         mesh, source = fake_scene(textured=(True, True), materials=(0, 1))
         charts = self.luvs_of(mesh, source)

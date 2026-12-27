@@ -766,8 +766,11 @@ def cpu_finish(job, scene, data):
     if not job.renderer.fit:
         return data
     from r3d.lod.levels_stage import levels
+    from r3d.texture.texture_settings import renderer_textures
 
-    return levels(data, job.asset_name, job.settings.lod, job.settings.meshlet_triangles, camera=seal_camera(scene))
+    textures = None if scene is None or job.object is None else renderer_textures(scene.path, job.object.name)
+    return levels(data, job.asset_name, job.settings.lod, job.settings.meshlet_triangles, camera=seal_camera(scene),
+                  textures=textures, settings=job.settings)
 
 
 def bake(job, scene, out_dir):

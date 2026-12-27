@@ -204,7 +204,7 @@ def log_left_out(rows, representable, kept):
                                  f"{lit_mesh.MAX_TRIANGLES} triangles or {lit_mesh.MAX_CLUSTERS} clusters")
 
 
-def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, pictures=None):
+def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, pictures=None, coarse_parts=None):
     """The levels of a welded bake (q ticks, col and face colours or None,
     tris rows into q, double per triangle), clusters of at most
     meshlet_triangles; triangles whose corners share a position draw nothing
@@ -212,7 +212,8 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, pictures
     cluster each triangle sits in: those clusters, in that order and their
     rows in order, are the finest level. Those on `pictures`
     (held_pages.Pictures) are in no group, so every level draws them as they
-    are, and the levels hold every vertex one has a corner at."""
+    are, and the levels hold every vertex one has a corner at. `coarse_parts`
+    (source_charts.filling(), over ticks) cuts the coarser levels' clusters."""
     welded, wid = np.unique(q, axis=0, return_inverse=True)
     wid = wid.reshape(-1)
     wt = wid[tris]
@@ -245,6 +246,8 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, pictures
     # The plain bake's clusters in its order, both sidednesses together.
     entries = [{k: v for k, v in e.items() if k != "rows"} for e in sorted(entries, key=lambda e: int(e["rows"][0]))]
     rows, kept = quantised_groups(np.array(spheres).reshape(-1, 4), np.array(errors), sources, np.array(pushed))
+    if coarse_parts is not None:
+        coarse = _coarse_parted(coarse, coarse_parts)
     cost = np.zeros((len(rows), 3), dtype=np.int64)
     for e in coarse:
         cost[e["own"]] += (len(np.unique(e["corners"].reshape(-1, 3), axis=0)), len(e["corners"]), 1)
@@ -253,6 +256,18 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, pictures
     kept = within_format(rows, representable, cost, used)
     log_left_out(rows, representable, kept)
     return finish(q, col, level0, entries, coarse, rows, kept)
+
+
+def _coarse_parted(coarse, parts_of):
+    """The coarse clusters, each in the parts `parts_of` cuts it into."""
+    if not coarse:
+        return coarse
+    corners = np.concatenate([e["corners"] for e in coarse])
+    points, point = np.unique(corners.reshape(-1, 3), axis=0, return_inverse=True)
+    ends = np.cumsum([len(e["corners"]) for e in coarse])[:-1]
+    return [dict(e, corners=e["corners"][rows])
+            for e, parts in zip(coarse, parts_of(points, np.split(point.reshape(-1, 3), ends)), strict=True)
+            for rows in parts]
 
 
 def _runs(rows, cluster):
@@ -359,7 +374,7 @@ def finish(q, col, level0, entries, coarse, rows, kept):
 
 def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triangles=None,
                   meshlet_triangles=None, face_rgb=None, lod=True, vertex_uvs=None, vertex_pages=None,
-                  back_rgb=None, back_face_rgb=None, pictures_of=None):
+                  back_rgb=None, back_face_rgb=None, pictures_of=None, parts_of=None):
     """Assemble a plain mesh or its CPU-built hierarchy from the same welded triangles; back colours ride every
     level beside the front ones (lit_mesh.both_sides())."""
     position_scale = lit_mesh.POSITION_SCALE if position_scale is None else position_scale
@@ -367,7 +382,7 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triang
     meshlet_triangles = lit_mesh.MESHLET_TRIANGLES if meshlet_triangles is None else meshlet_triangles
     plain = lit_mesh.bake_lit_mesh(positions, rgb, tris, double, position_scale, leaf_triangles,
                                   meshlet_triangles, face_rgb, vertex_uvs, vertex_pages, back_rgb, back_face_rgb,
-                                  pictures_of)
+                                  pictures_of, parts_of)
     if not lod or vertex_uvs is not None:
         return plain
     q, col, tris, double, face = lit_mesh.finest_triangles(plain)
@@ -381,7 +396,8 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triang
     face = None if face is None else face[rows]
     pictures = None if pictures_of is None else pictures_of(SimpleNamespace(pos=q, tris=tris))
     levels = bake_levels(q, col, tris, double, face, meshlet_triangles,
-                         np.repeat(np.arange(len(counts)), counts[by_cut]), pictures)
+                         np.repeat(np.arange(len(counts)), counts[by_cut]), pictures,
+                         None if parts_of is None else lambda ticks, own: parts_of(ticks / position_scale, own))
     if not len(levels.groups):
         return plain
     sided = (plain.back_rgb if face is None else plain.back_face_colors) is not None

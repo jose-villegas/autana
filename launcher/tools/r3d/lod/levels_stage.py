@@ -1,6 +1,8 @@
 """CPU levels stage: rebake a fit's rest mesh beside its start's copy entries."""
 from functools import partial
 
+import numpy as np
+
 from asset.asset_pack import PackError, parse_pack
 from r3d import lcol_asset, lod_asset, mesh_bundle, morph_asset
 from r3d.curves import curve_format
@@ -13,12 +15,12 @@ from r3d.lod.seen_triangles import cull_scene
 from r3d.texture import held_pages
 
 
-def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **options):
+def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, textures=None, settings=None, **options):
     """Rebake the fitted rest with levels beside the start's copy geometry and curves.
 
     Fitted copy colours require the start's copy layout. Keep the rest's morph targets.
     With `camera`, cut finest rest and copy-shape triangles no free-space probe sees, keeping each
-    cluster nonempty."""
+    cluster nonempty. `textures` (texture_settings) with a fill cut the clusters over the source `settings` import."""
     if start is not None:
         entries, copies = mesh_bundle.decode(start)
     try:
@@ -44,6 +46,7 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     rest, _ = rest_bundle_entries(name, q / mesh.position_scale, rgb, tris, double, position_scale=mesh.position_scale,
                                   meshlet_triangles=meshlet_triangles, face_rgb=face, lod=lod, mesh_builder=bake_lit_mesh,
                                   morph=build_morph if camera is None else None,
+                                  parts_of=_parts_of(textures, settings),
                                   pictures_of=None if pages is None else partial(held_pages.pictures, pages),
                                   **options)
     entries = [row for row in entries if row[0] not in replaced]
@@ -64,6 +67,15 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
             q, _, triangles, *_ = finest_triangles(stored)
             labels(final, q, triangles)
     return result
+
+
+def _parts_of(textures, settings):
+    if textures is None or textures.fill is None:
+        return None
+    from r3d.mesh_source import load_source
+    from r3d.texture.source_charts import filling
+
+    return filling(load_source(settings, np.float32), textures)
 
 
 def _fitted_copy_colours(data, entries, copies):

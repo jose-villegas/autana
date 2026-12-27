@@ -6,3 +6,4 @@
 object = "street_fitted_full"
 materials = ["Pavement_Cobblestone_*", "Pavement_Brick_*", "MASTER_Brick_Large_Beige_BLENDSHADER"]
 size = 64
+fill = 16.0  # a quarter of a texture: plain ground close up shows more than a shifted cobble

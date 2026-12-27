@@ -116,7 +116,7 @@ def local_vertices(tris):
 
 def bake_lit_mesh(positions, rgb, tris, double, position_scale=POSITION_SCALE, leaf_triangles=LEAF_TRIANGLES,
                   meshlet_triangles=MESHLET_TRIANGLES, face_rgb=None, vertex_uvs=None, vertex_pages=None,
-                  back_rgb=None, back_face_rgb=None, pictures_of=None):
+                  back_rgb=None, back_face_rgb=None, pictures_of=None, parts_of=None):
     """Bakes positions (model units), rgb (0..255 per vertex) and tris
     (counter-clockwise seen from the front, `double` one flag per triangle)
     into a SimpleNamespace holding pos, rgb, tris, clusters, nodes, the
@@ -130,7 +130,8 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=POSITION_SCALE, l
     returned as back_rgb and back_face_colors; they weld and cut with the
     front colours. Six-channel rgb or face_rgb holds the back colours beside
     the front ones already (both_sides()). `pictures_of(mesh)` is its held_pages.Pictures: their triangles are
-    clustered apart from the rest, no more to a cluster than it can draw."""
+    clustered apart from the rest, no more to a cluster than it can draw. `parts_of` (source_charts.filling()) cuts
+    the rest's clusters."""
     q = np.round(np.asarray(positions) * position_scale).astype(np.int64)
     flat = face_rgb is not None
     front = face_rgb if flat else rgb
@@ -150,12 +151,12 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=POSITION_SCALE, l
     tris, double, face = canonical_order(tris, double, face)
     if vertex_uvs is None:
         if pictures_of is None:
-            entries = meshlet_entries(q, tris, double, face, meshlet_triangles)
+            entries = parted(meshlet_entries(q, tris, double, face, meshlet_triangles), q / position_scale, parts_of)
         else:
             paged = pictures_of(SimpleNamespace(pos=q, tris=tris)).page >= 0
             rest, pictures = (meshlet_entries(q, tris[own], double[own], None if face is None else face[own],
                                               meshlet_triangles) for own in (~paged, paged))
-            entries = rest + [part for entry in pictures for part in
+            entries = parted(rest, q / position_scale, parts_of) + [part for entry in pictures for part in
                               _drawable(entry, pictures_of(SimpleNamespace(pos=q, tris=entry["tris"])), q)]
     else:
         pages = vertex_pages[tris]
@@ -226,20 +227,26 @@ def meshlet_entries(q, tris, double, face, meshlet_triangles):
     return entries
 
 
+def parted(entries, points, parts_of):
+    """The clusters `entries` over `points`, each in the parts `parts_of` cuts it into, or as they are without one."""
+    if parts_of is None:
+        return entries
+    return [part for entry, parts in zip(entries, parts_of(points, [entry["tris"] for entry in entries]), strict=True)
+            for part in _cut(entry, parts)]
+
+
+def _cut(entry, parts):
+    return [dict(entry, tris=entry["tris"][rows], face=None if entry["face"] is None else entry["face"][rows])
+            for rows in parts]
+
+
 def _drawable(entry, pictures, q):
     """The cluster `entry` of picture triangles over the ticks `q`, in parts whose charts draw every triangle that spans
     an area. `pictures` is its held_pages.Pictures."""
-    from r3d.texture.source_charts import page_codes
+    from r3d.texture.source_charts import chart_parts
 
     area = face_normals(q, entry["tris"])[1]
-
-    def parts(rows):
-        codes = page_codes(entry["tris"][rows], pictures.page[rows], pictures.uv[rows], area[rows])
-        drawn = (codes > 0) | (area[rows] == 0)
-        return [rows] if drawn.all() else parts(rows[drawn]) + parts(rows[~drawn])
-
-    return [dict(entry, tris=entry["tris"][rows], face=None if entry["face"] is None else entry["face"][rows])
-            for rows in parts(np.arange(len(area)))]
+    return _cut(entry, chart_parts(entry["tris"], pictures.page, pictures.uv, area, 0, first_page=0))
 
 
 def assemble(q, col, entries, position_scale, leaf_triangles, groups=None, vertex_uvs=None):

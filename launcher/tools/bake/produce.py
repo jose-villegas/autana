@@ -439,7 +439,8 @@ def produce(bake, cache, lock=None, blender=None, fresh_references=None):
             start = input_file(bake.start, cache, lock or {})
             target.write_bytes(levels(fit.read_bytes(), bake.job.asset_name, bake.job.settings.lod,
                                       bake.job.settings.meshlet_triangles, start=start.read_bytes(),
-                                      camera=seal_camera(bake.scene)))
+                                      camera=seal_camera(bake.scene), textures=bake.stages["textures"],
+                                      settings=bake.job.settings))
             return record(bake, target, cache)
     if bake.kind == "texture":
         check_environment(("texture",))

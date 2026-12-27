@@ -100,7 +100,7 @@ class PictureImportTests(unittest.TestCase):
         pages = held_pages.read(mesh_bundle.decode(data)[0])
         self.assertEqual((len(pages.pages), len(pages.rows)), (1, 2))
         bundle = levels(data, job.asset_name, True, job.settings.meshlet_triangles)
-        self.assertTrue(texture_stage.texture(bundle, job, SimpleNamespace(materials=[], size=64)))
+        self.assertTrue(texture_stage.texture(bundle, job, SimpleNamespace(materials=[], size=64, fill=None)))
 
     @needs_llvm
     def test_pictures_alone_stay_inside_the_budget(self):
@@ -128,7 +128,7 @@ class PictureImportTests(unittest.TestCase):
         rows = dict((name, (kind, blob)) for name, kind, blob in mesh_bundle.decode(bundle)[0])
         from asset.asset_pack import parse_pack
 
-        pack = parse_pack(texture_stage.texture(bundle, job, SimpleNamespace(materials=[], size=64)))
+        pack = parse_pack(texture_stage.texture(bundle, job, SimpleNamespace(materials=[], size=64, fill=None)))
         mesh = read_bundle_mesh([(name, *row) for name, row in rows.items()], job.asset_name)
         luvs = uv_transfer.decode(pack[uv_transfer.name_for_mesh(job.asset_name)][1])
         drawn = np.asarray(mesh.tris)[luvs.codes != uv_transfer.PLAIN]

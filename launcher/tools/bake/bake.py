@@ -851,12 +851,14 @@ def traced_recipe(recipe):
     return kept
 
 
-def stage_keys(job, scene, tools, starts=None):
+def stage_keys(job, scene, tools, starts=None, textures=None):
     """A mesh key or the start, reference, fit and levels keys of a fitted renderer. `starts` maps
     dependency keys to locked byte digests; each later key waits while its inputs' bytes are unknown.
-    References name their own inputs, so fits with different starts may share them."""
+    References name their own inputs, so fits with different starts may share them. The levels of `textures`
+    (r3d/texture/texture_settings) with a fill read those and the import's sources."""
     start = digest(["mesh", mesh_recipe(job, scene, tools), tools["mesh"]])
     keys = {"mesh": start}
+    filled = getattr(textures, "fill", None) is not None
     if job.renderer.fit is not None:
         from r3d.reference_set import reference_inputs
 
@@ -878,10 +880,12 @@ def stage_keys(job, scene, tools, starts=None):
             ["fit", reference_sha256, start_sha256, fit_settings, tools["fit"]])
         fit_sha256 = None if starts is None or fit is None else starts.get(fit)
         levels = None if fit_sha256 is None else digest(
-            ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), camera, tools["levels"]])
+            ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), camera,
+             tools["levels"], *([canonical(textures), import_recipe(job.settings, tools)[1]] if filled else [])])
         keys = {"start": start, "start_sha256": start_sha256, "reference": reference, "reference_pose": reference_pose,
                 "traced_pose": traced_pose,
-                "reference_sha256": reference_sha256, "fit": fit, "fit_sha256": fit_sha256, "levels": levels}
+                "reference_sha256": reference_sha256, "fit": fit, "fit_sha256": fit_sha256, "levels": levels,
+                "textures": textures}
     return keys
 
 
@@ -1008,9 +1012,12 @@ def bakes_in(packs, jobs, starts=None):
                     output=probe_output, source=asker, holder=job.settings.path.stem, kind="sh_probes",
                     key=probe_key, suffix=SUFFIX, tree=scene.path.with_name(probe_output),
                     job=job, scene=scene, packed=True))
-            keys = stage_keys(job, scene, tools, starts)
-            kind = "fit" if "fit" in keys else "mesh"
             holder = job.object.name if job.object is not None else job.renderer.variant.name
+            textures = renderer_textures(asker, holder) if job.object is not None else None
+            if textures is None and job.object is not None and (job.settings.pictures or job.settings.walls):
+                textures = SimpleNamespace(materials=[], size=0, fill=None)
+            keys = stage_keys(job, scene, tools, starts, textures)
+            kind = "fit" if "fit" in keys else "mesh"
             start = None
             suffix = source.suffix
             start_suffix = START_MARKER + suffix
@@ -1039,9 +1046,6 @@ def bakes_in(packs, jobs, starts=None):
                         key=keys[kind], suffix=suffix, tree=source, job=job, scene=scene, stages=keys, start=start,
                         packed=not fitted)
             found.append(mesh)
-            textures = renderer_textures(asker, holder) if job.object is not None else None
-            if textures is None and job.object is not None and (job.settings.pictures or job.settings.walls):
-                textures = SimpleNamespace(materials=[], size=0)
             texture = None if textures is None else texture_bake(mesh, entry, textures, starts, tools)
             if texture is not None:
                 found.append(texture)

@@ -4,22 +4,21 @@ A chart is one material and one UV per vertex of its cluster. A triangle takes t
 nearest its centre, and each corner the UV of that piece's surface nearest it, or of the triangle's own source plane
 where a UV seam lies between. Triangles whose shared corners agree share a chart; at a UV seam, a repeat's jump or
 another material they need the cluster's next one. Those left over, and those whose texels lie past ERROR_LIMIT from
-the source's, draw plain. Reading attributes back off the source after simplification is Cignoni et al. 1998's. The
-LUVS entry they go in belongs to uv_transfer.py."""
+the source's, draw plain; textures with a `fill` (texture_settings.py) take that limit instead, and the levels cut
+their clusters until none is left over (filling()). Reading attributes back off the source after simplification is
+Cignoni et al. 1998's. The LUVS entry they go in belongs to uv_transfer.py."""
 from typing import NamedTuple
 
 import numpy as np
 
+from r3d import log
 from r3d.geometry import (TriangleSearch, barycentric, corner_edges, face_normals, nearest_triangles, triangle_search,
                           weld_map)
 from r3d.mesh_asset import LOD_NONE
 from r3d.texture import held_pages, texture_asset
-from r3d.texture.uv_transfer import (CHARTS, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs, drawn_tint,
-                                     matched, name_for_mesh, pack_luvs, texel_uvs, texture_name)
+from r3d.texture.uv_transfer import (CHARTS, ERROR_LIMIT, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs,
+                                     drawn_tint, matched, name_for_mesh, pack_luvs, texel_uvs, texture_name)
 
-# Texels a triangle's UVs may lie from its source's, the median over SAMPLES, before a chart moves them by up to JOIN.
-# 1, 2, 4 and 8 were tried: 2 scored best over both scenes' training views with their own texture lists.
-ERROR_LIMIT = 2.0
 # Barycentric points inside a triangle; uneven, so a corner off by whole sides is seen at most of the points.
 SAMPLES = np.array([[0.61, 0.23, 0.16], [0.16, 0.61, 0.23], [0.23, 0.16, 0.61], [0.43, 0.38, 0.19], [0.19, 0.43, 0.38],
                     [0.38, 0.19, 0.43], [0.35, 0.33, 0.32]])
@@ -88,8 +87,8 @@ def _texels_off(corners, uv, layout):
     return np.median(np.linalg.norm(off - np.rint(off / layout.size) * layout.size, axis=2), axis=1)
 
 
-def corner_uvs(points, tris, layout):
-    """The CornerUvs of the triangles `tris` over `points`, in the source's frame."""
+def corner_uvs(points, tris, layout, limit=ERROR_LIMIT):
+    """The CornerUvs of the triangles `tris` over `points`, in the source's frame, unmapped past `limit` texels off."""
     corners = points[tris]
     near = nearest_triangles(corners.mean(axis=1), layout.search)[0]
     wanted = np.column_stack([np.repeat(layout.piece[near], 3), tris.ravel()])
@@ -112,7 +111,7 @@ def corner_uvs(points, tris, layout):
     straight, across = (np.linalg.norm((each - beside).mean(axis=1), axis=1) for each in (uv, moved))
     crossed = (across < straight)[:, None] & (moved != uv).any(axis=2)
     uv = np.where(crossed[:, :, None], beside, uv)
-    return CornerUvs(uv, np.where(_texels_off(corners, uv, layout) <= ERROR_LIMIT, layout.material[near], UNMAPPED))
+    return CornerUvs(uv, np.where(_texels_off(corners, uv, layout) <= limit, layout.material[near], UNMAPPED))
 
 
 class _Chart:
@@ -173,27 +172,72 @@ def cluster_charts(tris, uv, material, area, vertices, side, first_page=NONE):
     return codes, charts
 
 
-def page_codes(tris, page, uv, area):
-    """cluster_charts()'s code per triangle of one cluster of picture triangles, `tris` any vertex numbers."""
+def local_codes(tris, material, uv, area, side, first_page=NONE):
+    """cluster_charts()'s code per triangle of one cluster, `tris` any vertex numbers."""
     vertices, local = np.unique(tris, return_inverse=True)
-    return cluster_charts(local.reshape(-1, 3), uv, np.asarray(page), area, len(vertices), 0, first_page=0)[0]
+    return cluster_charts(local.reshape(-1, 3), uv, np.asarray(material), area, len(vertices), side, first_page)[0]
 
 
-def source_luvs(mesh, layout, material_ids, pages=None):
+def chart_parts(tris, material, uv, area, side, first_page=NONE):
+    """The rows of one cluster in the parts whose charts draw every triangle that has a material and spans an area, but
+    for those no chart can store."""
+    def parts(rows):
+        codes = local_codes(tris[rows], material[rows], uv[rows], area[rows], side, first_page)
+        drawn = (codes != PLAIN) | (material[rows] == NONE) | (area[rows] == 0)
+        if drawn.all() or not (codes != PLAIN).any():
+            return [rows]
+        return parts(rows[drawn]) + parts(rows[~drawn])
+
+    return parts(np.arange(len(tris)))
+
+
+def textured_materials(source, patterns):
+    """The source materials with a texture that match `patterns`."""
+    textured = [i for i, texture in enumerate(source.textures) if texture is not None] if patterns else []
+    names = [source.names[i] for i in textured]
+    for pattern in patterns:
+        if not matched(names, [pattern]):
+            raise ValueError(f"no textured source material matches {pattern!r}")
+    return [textured[k] for k in matched(names, patterns)]
+
+
+def _mapped(points, tris, layout, material_ids, limit):
+    """(index into `material_ids` or NONE, corner UVs in stored units) of each triangle."""
+    corners = corner_uvs(points, tris, layout, limit)
+    slot = np.full(max(0, layout.material.max(), *material_ids) + 1, NONE)
+    slot[list(material_ids)] = np.arange(len(material_ids))
+    material = np.where(corners.material == UNMAPPED, NONE, slot[corners.material])
+    uv = np.where((material != NONE)[:, None, None], corners.uv, 0.0)
+    return material, np.rint(uv * (1 << UV_SHIFT)).astype(np.int64)
+
+
+def filling(source, textures):
+    """What cuts clusters for `textures` with a fill: called with points in the source's frame and the clusters'
+    triangles over them, it returns each one's chart_parts()."""
+    layout, chosen = source_layout(source, textures.size), textured_materials(source, textures.materials)
+
+    def parts_of(points, clusters):
+        if not clusters:
+            return []
+        tris, ends = np.concatenate(clusters), np.cumsum([len(cluster) for cluster in clusters])[:-1]
+        material, uv = _mapped(points, tris, layout, chosen, textures.fill)
+        rows = (np.split(each, ends) for each in (tris, material, uv, face_normals(points, tris)[1]))
+        return [chart_parts(*cluster, textures.size << UV_SHIFT) for cluster in zip(*rows, strict=True)]
+
+    return parts_of
+
+
+def source_luvs(mesh, layout, material_ids, pages=None, limit=ERROR_LIMIT):
     """The Luvs of `mesh` (lit_mesh.read_lit_mesh's) over its source's `layout`, in the bake's frame, for source
-    materials `material_ids`. `pages` is held_pages.match()'s (page, UVs) per triangle, its pages numbered as the
-    materials after those."""
+    materials `material_ids`, plain past `limit` texels off. `pages` is held_pages.match()'s (page, UVs) per triangle,
+    its pages numbered as the materials after those."""
     material_count = len(material_ids) + (0 if pages is None else pages[0].max(initial=-1) + 1)
     if material_count > MATERIALS_MAX:
         raise ValueError(f"{material_count} textured materials; LUVS holds {MATERIALS_MAX}")
     points, tris = np.asarray(mesh.pos, dtype=np.float64) / float(mesh.position_scale), np.asarray(mesh.tris)
     material, uv = np.full(len(tris), NONE), np.zeros((len(tris), 3, 2), dtype=np.int64)
     if material_ids:
-        corners = corner_uvs(points, tris, layout)
-        slot = np.full(max(0, layout.material.max(), *material_ids) + 1, NONE)
-        slot[list(material_ids)] = np.arange(len(material_ids))
-        material = np.where(corners.material == UNMAPPED, NONE, slot[corners.material])
-        uv = np.rint(np.where((material != NONE)[:, None, None], corners.uv, 0.0) * (1 << UV_SHIFT)).astype(np.int64)
+        material, uv = _mapped(points, tris, layout, material_ids, limit)
     if pages is not None:
         paged = pages[0] >= 0
         material = np.where(paged, len(material_ids) + pages[0], material)
@@ -216,6 +260,10 @@ def source_luvs(mesh, layout, material_ids, pages=None):
                 shifts[c] = uv_count - vb
                 uvs.append(stored.astype(np.int16))
                 uv_count += vc
+    left = (codes == PLAIN) & (material != NONE) & (area > 0)
+    if left.any():
+        log(f"textures: {left.sum()} triangles, {area[left].sum() / area.sum():.2%} of the mesh, draw plain: their "
+            f"clusters hold {CHARTS} other charts")
     return Luvs(np.concatenate(uvs), shifts, materials, codes, len(points), int(material_count))
 
 
@@ -241,20 +289,15 @@ def _check_pictures(mesh, mesh_id, codes, page):
                              f"{np.unique(page[wrong]).tolist()}, in clusters {clusters.tolist()}")
 
 
-def source_entries(mesh, mesh_id, source, layout, patterns, pages=None):
+def source_entries(mesh, mesh_id, source, layout, patterns, pages=None, limit=ERROR_LIMIT):
     """The pack rows (name, type, bytes) texturing `mesh_id` over `source` and its `layout`: one LTEX per source
     material matching `patterns` that has a texture, those of the picture `pages` (held_pages.Hold) it draws, and the
-    mesh's LUVS."""
+    mesh's LUVS. `limit` is source_luvs()'s."""
     entries, matches = ([], None) if pages is None else _used_pages(mesh, pages)
-    textured = [i for i, texture in enumerate(source.textures) if texture is not None] if patterns else []
-    names = [source.names[i] for i in textured]
-    for pattern in patterns:
-        if not matched(names, [pattern]):
-            raise ValueError(f"no textured source material matches {pattern!r}")
-    chosen = [textured[k] for k in matched(names, patterns)]
+    chosen = textured_materials(source, patterns)
     if not chosen and not entries:
         return []
-    luvs = source_luvs(mesh, layout, chosen, matches)
+    luvs = source_luvs(mesh, layout, chosen, matches, limit)
     if matches is not None:
         _check_pictures(mesh, mesh_id, luvs.codes, matches[0])
     rows = [(texture_name(mesh_id, k), texture_asset.TYPE,
