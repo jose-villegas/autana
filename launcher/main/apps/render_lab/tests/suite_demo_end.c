@@ -916,6 +916,23 @@ test_a_pan_slides_along_the_limit_it_runs_into(void) {
     TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, fabsf(street.motion.travel_velocity.x));
 }
 
+/* One small object seen from afar: its box, grown, ends well inside the
+ * distance the camera stands at, and the pan still goes that far, each way. */
+static void
+test_a_pan_round_a_small_object_reaches_one_orbit_distance(void) {
+    fixture_on(FLIGHT_KEY);
+    transform_set_local(probe.camera, transformf_identity());
+    const vec3f_t focus = {0.0F, 0.0F, AHEAD};
+    TEST_ASSERT_TRUE(lab_orbit_take(&street, probe.camera, focus, &REACH, NULL));
+    lab_orbit_set_scene(&street, box3f_grow(box3f_from_point(focus), AHEAD / 10.0F));
+    steer_street((orbit_motion_input_t){.travel = {1.0F, 1.0F, 0.0F}}, 10);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, AHEAD, fabsf(street.motion.target.x));
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, AHEAD, street.motion.target.y);
+    steer_street((orbit_motion_input_t){.travel = {-1.0F, -1.0F, 0.0F}}, 20);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, AHEAD, fabsf(street.motion.target.x));
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, -AHEAD, street.motion.target.y);
+}
+
 /* A walk into a wall at a slant stops at it and slides along it, eye and focus inside. */
 static void
 test_a_walk_in_a_room_stops_at_a_wall_and_slides_along(void) {
@@ -1024,6 +1041,7 @@ run_demo_end_suite(void) {
     RUN_TEST(test_a_walk_and_a_pan_reach_the_far_end_of_a_street);
     RUN_TEST(test_a_turn_after_a_walk_swings_no_farther_than_at_the_start);
     RUN_TEST(test_a_pan_slides_along_the_limit_it_runs_into);
+    RUN_TEST(test_a_pan_round_a_small_object_reaches_one_orbit_distance);
     RUN_TEST(test_a_walk_in_a_room_stops_at_a_wall_and_slides_along);
     RUN_TEST(test_a_drag_in_zoom_mode_walks_along_the_view_alone);
     RUN_TEST(test_a_double_tap_changes_the_intensity_until_the_next_one);

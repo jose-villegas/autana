@@ -20,7 +20,8 @@ a turn always looks round from where you stand. In a scene that circles a
 subject (capybara, herd, stress) it changes the distance to it.
 
 A pan reaches as far as the scene's box, grown by a quarter of its longest side;
-backdrops do not count. In a room, both eye and target stay inside the walls. A
+backdrops do not count. Around a small subject it reaches at least one orbit
+distance from the start (the subject's own radius where the camera was fitted to it). In a room, both eye and target stay inside the walls. A
 scene can set `lab_orbit_reach_t.pan_bounds` to a box of its own. A camera
 fitted to a subject backs out along its view if it would enter the subject's
 sphere. Other surfaces have no protection.

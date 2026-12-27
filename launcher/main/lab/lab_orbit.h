@@ -65,7 +65,8 @@ typedef struct {
     const box3f_t* room;
     float room_margin;
     const box3f_t* pan_bounds;
-    box3f_t scene; /* until set, the subject's own box or the start's surroundings */
+    box3f_t start; /* always in a pan's reach: the subject's own box, or a taken orbit's distance each way */
+    box3f_t scene; /* `start` until set */
     bool walks;
     lab_orbit_pace_t pace; /* the caller's to set, any frame; read where it walks */
     float eye_radius;      /* fitted subject plus near clearance */

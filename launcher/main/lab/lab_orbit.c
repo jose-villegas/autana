@@ -27,7 +27,7 @@ static void
 bound_pan(lab_orbit_t* orbit) {
     orbit_motion_t* m = &orbit->motion;
     const box3f_t round = box3f_grow(orbit->scene, LAB_ORBIT_OUTSIDE * scene_span(orbit));
-    const box3f_t bounds = orbit->pan_bounds != NULL ? *orbit->pan_bounds : box3f_extend(round, m->home_target);
+    const box3f_t bounds = orbit->pan_bounds != NULL ? *orbit->pan_bounds : box3f_union(round, orbit->start);
     limit_target(m, box3f_closest_point(bounds, m->target));
 }
 
@@ -115,7 +115,8 @@ lab_orbit_fit(lab_orbit_t* orbit, entity_t camera, spheref_t subject, const lab_
     orbit->eye_radius = subject.radius + (frame->reach.near_clearance * lens->near_z);
     orbit->pan_bounds = frame->reach.pan_bounds;
     orbit->walks = false;
-    orbit->scene = box3f_grow(box3f_from_point(subject.centre), subject.radius);
+    orbit->start = box3f_grow(box3f_from_point(subject.centre), subject.radius);
+    orbit->scene = orbit->start;
     place_camera(orbit);
     return true;
 }
@@ -146,7 +147,8 @@ lab_orbit_take(lab_orbit_t* orbit, entity_t camera, vec3f_t focus, const lab_orb
     orbit->eye_radius = 0.0F;
     orbit->pan_bounds = reach->pan_bounds;
     orbit->walks = reach->walks;
-    orbit->scene = box3f_grow(box3f_from_point(focus), expf(at.log_dist));
+    orbit->start = box3f_grow(box3f_from_point(focus), expf(at.log_dist));
+    orbit->scene = orbit->start;
     orbit->room_margin = reach->near_clearance * lens->near_z;
     return true;
 }
