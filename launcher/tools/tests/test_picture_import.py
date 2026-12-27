@@ -12,13 +12,13 @@ from PIL import Image
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import mesh_bundle, mesh_import  # noqa: E402
-from r3d.import_settings import SettingsError, albedo_jobs, load_import_settings  # noqa: E402
+from r3d.import_settings import SettingsError, load_import_settings  # noqa: E402
 from r3d.lod.levels_stage import levels  # noqa: E402
 from r3d.lit_mesh import read_bundle_mesh  # noqa: E402
 from r3d.source.pictures import Picture  # noqa: E402
 from r3d.texture import held_pages, texture_stage, uv_transfer  # noqa: E402
 from r3d.views.probes import ProbeViews  # noqa: E402
-from tests.r3d_env import needs_llvm  # noqa: E402
+from tests.r3d_env import baked_start, import_job, needs_llvm  # noqa: E402
 from tests.test_pictures import picture_texture, Scene  # noqa: E402
 
 VIEW = ProbeViews([np.array([30.0, 20.0, 120.0, 0.0, 0.0, -1.0])], [], {"spacing": 100.0})
@@ -61,19 +61,11 @@ class PictureImportTests(unittest.TestCase):
             lines += [f"o object_{owner}"] if number == 0 or owner != scene.o[number - 1] else []
             lines += [f"usemtl {('plain', 'print')[material]}",
                       "f " + " ".join(f"{i + 1}/{i + 1}" for i in scene.v[number])]
-        (root / "source.obj").write_text("\n".join(lines))
-        path = root / "sign.import.toml"
-        path.write_text(IMPORT.format(pictures="pictures = true" if on else "", budget=budget))
-        job, = albedo_jobs(load_import_settings(path))
-        job.renderer.fit = SimpleNamespace()
-        return job
+        return import_job(root, "sign.import.toml", lines,
+                          IMPORT.format(pictures="pictures = true" if on else "", budget=budget))
 
     def baked(self, job):
-        with patch.object(mesh_import.selection, "probe_views", return_value=VIEW), \
-                tempfile.TemporaryDirectory() as folder:
-            geometry = mesh_import.bake_geometry(job, None)
-            mesh_import.write_baked(job, None, folder, job.asset_name, geometry)
-            return geometry, (pathlib.Path(folder) / f"{job.asset_name}{mesh_bundle.SUFFIX}").read_bytes()
+        return baked_start(job, None, VIEW)
 
     @needs_llvm
     def test_the_face_is_two_held_triangles_inside_the_budget(self):

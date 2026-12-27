@@ -12,15 +12,15 @@ from PIL import Image
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from asset.asset_pack import parse_pack  # noqa: E402
-from r3d import mesh_bundle, mesh_import  # noqa: E402
-from r3d.geometry import face_normals  # noqa: E402
-from r3d.import_settings import SettingsError, albedo_jobs, load_import_settings  # noqa: E402
+from r3d import mesh_bundle  # noqa: E402
+from r3d.geometry import BOX_FACES, face_normals  # noqa: E402
+from r3d.import_settings import SettingsError, load_import_settings  # noqa: E402
 from r3d.lit_mesh import read_bundle_mesh  # noqa: E402
 from r3d.lod.levels_stage import levels  # noqa: E402
 from r3d.source import bodies  # noqa: E402
 from r3d.texture import held_pages, scaled_texture, texture_stage, uv_transfer  # noqa: E402
 from r3d.views.probes import ProbeViews  # noqa: E402
-from tests.r3d_env import needs_llvm  # noqa: E402
+from tests.r3d_env import baked_start, import_job, needs_llvm  # noqa: E402
 
 CELL, TEXEL = 2.0, 2.0
 LEAF = 9.0
@@ -138,7 +138,7 @@ class ShapeTests(unittest.TestCase):
     def test_a_shape_ends_where_its_pot_hides_it(self):
         plant = leaves(ball(50))
         walls = np.array([[x, y, z] for x in (-65, 65) for y in (-20, 30) for z in (-65, 65)], float)
-        tris = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
+        tris = np.delete(BOX_FACES, slice(4, 8), axis=0)  # open below and above
         both = np.concatenate([plant, walls[tris]])
         at = plant.reshape(-1, 3)
         low, high = at.min(axis=0), at.max(axis=0)
@@ -186,9 +186,10 @@ class LightTests(unittest.TestCase):
 
     def test_a_corner_takes_the_mean_of_the_leaves_around_it_but_not_over_an_edge(self):
         # Two sides in line, the lit and the dark leaf of each at random, and a bright top.
-        points = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [1, 0, 0], [2, 0, 0], [2, 1, 0], [1, 1, 0],
-                           [0, 1, 0], [2, 1, 0], [2, 1, -1], [0, 1, -1]], float)
-        faces = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7], [8, 9, 10], [8, 10, 11]])
+        x, y, back = np.eye(3) * [1, 1, -1]
+        points = np.concatenate([[at, at + along, at + along + up, at + up] for at, along, up in
+                                 ((0 * x, x, y), (x, x, y), (y, 2 * x, back))])
+        faces = np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + first for first in (0, 4, 8)])
         rng = np.random.default_rng(0)
         face = np.repeat(np.arange(len(faces)), 16)
         colours = np.where(face < 4, rng.choice([0.0, 100.0], len(face)), 200.0)[:, None].repeat(3, axis=1)
@@ -229,12 +230,7 @@ class ImportTests(unittest.TestCase):
         lines += ["o wall", "usemtl wall"]
         lines += ["v %d %d -120\nvt 0 0" % p for p in ((-300, 0), (300, 0), (300, 300), (-300, 300))]
         lines += [f"f {at}/{at} {at + 1}/{at + 1} {at + 2}/{at + 2}", f"f {at}/{at} {at + 2}/{at + 2} {at + 3}/{at + 3}"]
-        (root / "source.obj").write_text("\n".join(lines))
-        path = root / "plant.import.toml"
-        path.write_text(IMPORT)
-        job, = albedo_jobs(load_import_settings(path))
-        job.renderer.fit = NS()
-        return job
+        return import_job(root, "plant.import.toml", lines, IMPORT)
 
     def baked(self, job):
         lens = 0.5
@@ -243,11 +239,7 @@ class ImportTests(unittest.TestCase):
             scene = NS(camera=NS(components={"camera": NS(near_z=near, half_fov_short_tan=lens)}),
                        region=([-300.0, 0.0, 100.0], [300.0, 200.0, 500.0]))
             view = ProbeViews([np.array([0.0, 60.0, 400.0, 0.0, 0.0, -1.0])], [], {"spacing": 100.0, "region": scene.region})
-            with patch.object(mesh_import.selection, "probe_views", return_value=view), \
-                    tempfile.TemporaryDirectory() as folder:
-                geometry = mesh_import.bake_geometry(job, scene)
-                mesh_import.write_baked(job, scene, folder, job.asset_name, geometry)
-                return geometry, (pathlib.Path(folder) / f"{job.asset_name}{mesh_bundle.SUFFIX}").read_bytes()
+            return baked_start(job, scene, view)
 
     @needs_llvm
     def test_two_hedges_draw_as_one_shape_and_one_repeating_page(self):
