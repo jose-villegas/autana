@@ -10,7 +10,9 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d.cards import CARD_AREA_COST, CARD_EPSILON, clumps, decide, emit  # noqa: E402
+from r3d.cards.volume import card_prediction  # noqa: E402
 from r3d.obj import Texture  # noqa: E402
+from r3d.texture.uv_transfer import UV_SHIFT  # noqa: E402
 from r3d.views import probes  # noqa: E402
 from tests.r3d_env import needs_llvm  # noqa: E402
 from tests.test_r3d_clumps import leaves, source  # noqa: E402
@@ -71,6 +73,17 @@ def basket():
     return dict(objects=[(*leaves(1500, size=1.4), 0)])
 
 
+def coloured_basket():
+    """A basket whose leaves have three colours, so each card plane holds three quads that lie in each other."""
+    points, tris = leaves(1500, size=1.4)
+    texture = np.ones((8, 8, 4))
+    texture[..., :3] = [0.1, 0.3, 0.05]
+    texture[:, 3:5, :3], texture[:, 5:, :3] = [0.5, 0.4, 0.6], [0.8, 0.2, 0.01]
+    column = np.random.default_rng(5).choice([0.2, 0.5, 0.8], len(tris), p=[0.5, 0.25, 0.25])
+    return dict(objects=[(points, tris, 0)], textures=(Texture.from_levels([texture]), None),
+                uv=np.column_stack([np.repeat(column, 3), np.full(len(points), 0.5)]))
+
+
 def cut_out_cloud():
     """Quads whose texture is cut away in halves, scattered as leaves are."""
     rng = np.random.default_rng(3)
@@ -112,6 +125,10 @@ class SceneSize(unittest.TestCase):
             self.assertEqual(len(alone), probes.EYE_OCTAVES * probes.OCTAVE_EYES)
             np.testing.assert_array_equal(alone, within)
         self.assertFalse(set(map(tuple, faces[0][0])) & set(map(tuple, faces[0][1])))
+    def test_a_clump_of_three_colours(self):
+        report = self.same(**coloured_basket())
+        self.assertGreater(report["cards"], report["split_cards"])
+
     def test_a_clump_beside_a_far_object_of_its_material(self):
         _, _, alone = carded(basket()["objects"], SMALL)
         _, _, within = carded([*basket()["objects"], FAR_SAME, *FAR], LARGE)
@@ -125,6 +142,28 @@ class SceneSize(unittest.TestCase):
 
 @needs_llvm
 class ClumpViews(unittest.TestCase):
+    def test_a_ray_through_one_colour_layer_meets_the_others_in_its_plane(self):
+        from r3d.texture.texture_asset import mask_texture
+
+        size, layers, side = 1000.0, 3, 64
+        masks = np.arange(side)[None, :] * layers // side == np.arange(layers)[:, None]
+        pages = [mask_texture(np.tile(mask, (side, 1)), 1) for mask in masks]
+        corners = np.array([[0, 0], [1, 0], [1, 1], [0, 1.0]])
+        quad = size + np.column_stack([10 * corners, np.zeros(4)])
+        shape = dict(positions=np.tile(quad, (layers, 1)), pages=pages, page_of_card=list(range(layers)),
+                     tris=np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * k for k in range(layers)]),
+                     vertex_uvs=np.tile(corners * side * 2 ** UV_SHIFT, (layers, 1)))
+        src = source((quad + [0, 0, 500], np.array([[0, 1, 2]]), 0))
+        copy = SimpleNamespace(linear=np.eye(3), position=np.zeros(3), mirrored=False)
+        group = SimpleNamespace(copies=[copy], unit=None, clump=True)
+        candidate, query = card_prediction(src, group, shape, np.zeros(1, bool), 0.5)
+        x, y = np.meshgrid(np.arange(0.5, 10), np.arange(0.5, 10))
+        origins = size + np.column_stack([x.ravel(), y.ravel(), np.full(x.size, 50.0)])
+        for way in (1, -1):
+            eyes = origins - [0, 0, 50 - 50 * way]
+            hit, _, tri = query.first_hits(eyes, np.tile([0, 0, -way], (100, 1)))
+            self.assertEqual(int((hit & (candidate.tri_m[tri] >= 1)).sum()), 100)
+
     def test_a_clump_far_from_every_shared_probe_is_judged_and_carded(self):
         src = source(*basket()["objects"], *FAR)
         self.assertEqual(probes.select(src.p, src.tri_v, LARGE, NEAR, None, 0, targets=src.tri_o == 0).training, [])

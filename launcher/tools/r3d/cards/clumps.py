@@ -13,6 +13,7 @@ from r3d.geometry import face_normals, grouped_indices
 from r3d.light import LIGHT_GAMMA
 from r3d.obj import alpha_tested
 from r3d.objects.instances import match_instances, source_objects
+from r3d.ray_query import STEP, STEP_RELATIVE
 from r3d.thin import AGGREGATE_PIECES_MIN, pieces
 
 # A small piece's diagonal over its object's, and the least share of the object's area in small pieces: a measured street's
@@ -36,6 +37,8 @@ OUTLINE_GAIN = 0.02
 MASK_TEXELS = 64
 SAMPLES = 4
 PAGE_SIDE = 128
+# Ray steps between the colour layers of a plane while the cards are scored.
+LAYER_GAP_STEPS = 4
 # Most texels of a quad that are lit.
 LIT_TEXELS = 256
 
@@ -232,6 +235,22 @@ def with_unseen(kept, weights):
     """The copies `kept` by their fit and those no training view sees, whose view `weights` are all zero: nothing can
     be measured on them, and they are the same shape."""
     return [copy for copy, weight in weights.items() if copy in kept or not np.any(weight)] if kept else []
+
+
+def apart(positions, copies):
+    """The corners `positions` of a clump's quads, four each, with the colour layers of a plane moved off each other for
+    tracing. A ray that passes a cut-out texel steps on past every quad in that same plane, and which quad it met first
+    depends on the rest of the scene."""
+    quads = np.array(positions, dtype=float).reshape(-1, 4, 3)
+    reach = max(float(np.abs(copy.position).max()) for copy in copies) + float(np.abs(quads).max())
+    step = LAYER_GAP_STEPS * max(STEP, STEP_RELATIVE * reach)
+    normals = np.cross(quads[:, 1] - quads[:, 0], quads[:, 3] - quads[:, 0])
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), np.finfo(float).tiny)
+    level = np.zeros(len(quads), int)
+    for k in range(1, len(quads)):
+        parallel = np.abs(normals[:k] @ normals[k]) > 1 - 1e-9
+        level[k] = np.count_nonzero(parallel & (np.abs((quads[:k, 0] - quads[k, 0]) @ normals[k]) < step / 2))
+    return (quads + (level * step)[:, None, None] * normals[:, None]).reshape(-1, 3)
 
 
 def outline(report):

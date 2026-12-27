@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from r3d.cards import decide, CARD_RING_VIEWS
+from r3d.cards import clumps, decide, CARD_RING_VIEWS
 from r3d.cards.bake import silhouette_rule
 from r3d.cards.choose import card_from, plane_axes
 from r3d.cards.switch_inputs import bake_inputs
@@ -103,6 +103,8 @@ def ring_views(points, area, copies, training, camera_floor):
 
 def card_prediction(src, group, shape, targets, keep_alpha):
     """One occluding scene for all views of a placement."""
+    if group.clump:
+        shape = shape | {'positions': clumps.apart(shape['positions'], group.copies)}
     candidate = replace_with_cards(src, shape, group.copies, ~targets, nearest=group.unit is not None)
     return candidate, RayQuery(candidate.p, candidate.tri_v, hit_filter=AlphaTest(candidate, keep_alpha))
 
