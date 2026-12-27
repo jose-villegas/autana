@@ -5,6 +5,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+import weakref
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -218,6 +219,25 @@ class ImpostorTests(unittest.TestCase):
         for pixels, tolerance in zip(heights, tolerances):
             self.assertAlmostEqual(tolerance, SWEEP_TOLERANCE_PX * 2 * radius / pixels)
 
+    def test_a_level_leaves_memory_before_the_next_is_built(self):
+        from r3d.cards import impostor as impostor_module
+
+        alive, most, traced = weakref.WeakSet(), [], impostor_module.RayQuery
+
+        def counted(*args, **kwargs):
+            query = traced(*args, **kwargs)
+            alive.add(query)
+            most.append(len(alive))
+            return query
+
+        cuts = {}
+        drawn = lambda tolerance: cuts.setdefault(tolerance, (SLAB, BOX_FACES.copy()))  # noqa: E731
+        with patch.object(impostor_module, 'RayQuery', counted):
+            _, rows = self.sweep({'slab': (SLAB, BOX_FACES)}, levels=drawn)
+        self.assertGreater(len(cuts), 3)
+        self.assertEqual(len(rows), len(cuts))
+        # The query the cards are cut with, one level and the cards.
+        self.assertLessEqual(max(most), 3)
     def test_card_deviation_is_the_farthest_vertex_from_its_nearest_card(self):
         from r3d.cards.impostor import card_deviation
 
