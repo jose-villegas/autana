@@ -77,7 +77,7 @@ idle(uint32_t ms) {
 static void
 long_press(void) {
     finger_frame(true, true, false, 0);
-    for (int ms = 0; ms < ORBIT_MOTION_TOUCH_LONG_PRESS_MS; ms += LAB_TEST_FRAME_MS) {
+    for (int ms = 0; ms < LAB_HOLD_DEFAULT_MS; ms += LAB_TEST_FRAME_MS) {
         finger_frame(false, true, false, 0);
     }
 }

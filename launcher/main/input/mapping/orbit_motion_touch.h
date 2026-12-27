@@ -33,8 +33,9 @@
  * not break the pair. */
 #define ORBIT_MOTION_TOUCH_DOUBLE_TAP_MS       350
 
-/* A finger down this long without straying past the slop asks for home. */
-#define ORBIT_MOTION_TOUCH_LONG_PRESS_MS       600
+/* A finger that has not strayed past the slop since it landed asks for home
+ * after its press's home_ms, and from this long on says so (home_coming). */
+#define ORBIT_MOTION_TOUCH_HOME_HINT_MS        500
 
 typedef enum { ORBIT_MOTION_TOUCH_TURN, ORBIT_MOTION_TOUCH_PAN, ORBIT_MOTION_TOUCH_ZOOM } orbit_motion_touch_action_t;
 
@@ -43,6 +44,7 @@ typedef enum { ORBIT_MOTION_TOUCH_TURN, ORBIT_MOTION_TOUCH_PAN, ORBIT_MOTION_TOU
 typedef struct {
     orbit_motion_touch_action_t action;
     float turn, pan, zoom;
+    uint32_t home_ms; /* how long a still finger is held for home, 0 for never; read as it lands */
 } orbit_motion_touch_drag_t;
 
 typedef struct {
@@ -52,6 +54,8 @@ typedef struct {
     vec2i_t last;          /* where it was last frame, panel pixels */
     uint32_t down_ms;      /* the least time it has been down: from the frame that first showed it */
     bool strayed;          /* it has moved past ORBIT_MOTION_TOUCH_TAP_SLOP_PX */
+    uint32_t home_ms;      /* its orbit_motion_touch_drag_t.home_ms */
+    bool home_coming;      /* held on, it asks for home soon */
     bool tapped;           /* a tap ended ORBIT_MOTION_TOUCH_DOUBLE_TAP_MS or less ago */
     uint32_t since_tap_ms; /* how long ago, while `tapped` */
 } orbit_motion_touch_t;

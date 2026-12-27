@@ -20,6 +20,7 @@ static const lab_view_spec_t specs[LAB_VIEW_COUNT] = {
     [LAB_VIEW_TURN_STRONG] = {"turn_strong", LAB_STRONG_TURN, 1, LAB_STRONG_MAX},
     [LAB_VIEW_PAN_STRONG] = {"pan_strong", LAB_STRONG_TRAVEL, 1, LAB_STRONG_MAX},
     [LAB_VIEW_ZOOM_STRONG] = {"zoom_strong", LAB_STRONG_TRAVEL, 1, LAB_STRONG_MAX},
+    [LAB_VIEW_HOLD_MS] = {"hold_ms", LAB_HOLD_DEFAULT_MS, LAB_HOLD_MIN_MS, LAB_HOLD_MAX_MS},
 };
 
 void
@@ -72,4 +73,9 @@ lab_view_pace(const lab_view_t* view, lab_view_tunable_t pace) {
 float
 lab_view_strong(const lab_view_t* view, lab_view_tunable_t strong) {
     return (float)view->value[strong];
+}
+
+uint32_t
+lab_view_hold_ms(const lab_view_t* view) {
+    return (uint32_t)view->value[LAB_VIEW_HOLD_MS];
 }

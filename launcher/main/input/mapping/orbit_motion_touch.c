@@ -52,13 +52,15 @@ lift(orbit_motion_touch_t* touch) {
 }
 
 static void
-land(orbit_motion_touch_t* touch, const input_t* input, viewport_t viewport, gesture_edge_t home_edge) {
+land(orbit_motion_touch_t* touch, const input_t* input, viewport_t viewport, gesture_edge_t home_edge,
+     uint32_t home_ms) {
     touch->steering = !gesture_in_edge_zone(input->press, home_edge, (vec2i_t){viewport.width, viewport.height});
     touch->second = touch->steering && touch->tapped;
     touch->tapped = false;
     touch->last = input->press;
     touch->down_ms = 0;
     touch->strayed = false;
+    touch->home_ms = home_ms;
 }
 
 orbit_motion_input_t
@@ -66,12 +68,13 @@ orbit_motion_touch_step(orbit_motion_touch_t* touch, const input_t* input, uint3
                         gesture_edge_t home_edge, const orbit_motion_touch_drag_t* drag) {
     orbit_motion_input_t out = {0};
     touch->double_tapped = false;
+    touch->home_coming = false;
     if (touch->tapped) {
         touch->since_tap_ms += dt_ms;
         touch->tapped = touch->since_tap_ms <= ORBIT_MOTION_TOUCH_DOUBLE_TAP_MS;
     }
     if (input->pressed) {
-        land(touch, input, viewport, home_edge);
+        land(touch, input, viewport, home_edge, drag->home_ms);
     } else if (input->down) {
         touch->down_ms += dt_ms;
     }
@@ -81,14 +84,16 @@ orbit_motion_touch_step(orbit_motion_touch_t* touch, const input_t* input, uint3
     /* A lift's frame steers too: at a slow frame rate a swipe's last stretch,
      * or all of a flick, arrives with it. */
     steer(touch, input, viewport, drag, &out);
+    const bool homing = !touch->strayed && touch->home_ms > 0;
     if (!input->down) {
         lift(touch);
-    } else if (!touch->strayed && touch->down_ms >= ORBIT_MOTION_TOUCH_LONG_PRESS_MS) {
+    } else if (homing && touch->down_ms >= touch->home_ms) {
         /* The rest of this press is spent. */
         touch->steering = false;
         out.reset = true;
     } else {
         out.held = true;
+        touch->home_coming = homing && touch->down_ms >= ORBIT_MOTION_TOUCH_HOME_HINT_MS;
     }
     return out;
 }

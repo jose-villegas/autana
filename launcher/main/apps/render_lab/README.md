@@ -13,7 +13,7 @@ Turn at normal strength.
 | drag in Pan | up and down along the world's up, sideways level, the picture going with the finger |
 | drag in Zoom, or tap then drag in any mode | down for closer, up for farther |
 | double tap | switches between normal and strong movement ("Pan x4") |
-| hold still for 0.6 s | back home, and the scene plays on |
+| hold still for 1.5 s, after a drag or at the path's end | back home, and the scene plays on; the HUD shows "Hold: home" from 0.5 s, and lifting or moving the finger calls it off |
 
 In Sponza and Bistro a zoom walks: eye and focus go along the view together, so
 a turn always looks round from where you stand. In a scene that circles a
@@ -31,6 +31,7 @@ sphere. Other surfaces have no protection.
 | `render_lab.pan`, `render_lab.zoom` | 60 | 1 to 1000 | how far a drag across the picture's shorter side pans or walks, in thousandths of the longest side of the scene's box |
 | `render_lab.pan_strong`, `render_lab.zoom_strong` | 4 | 1 to 20 | how many times as far the strong setting goes |
 | `render_lab.turn_strong` | 2 | 1 to 20 | the same for a turn |
+| `render_lab.hold_ms` | 1500 | 600 to 3000 | how long to hold still for home, in ms |
 
 Round a subject a pan follows the finger at the subject's depth instead, and
 only the strong factors apply.

@@ -7,7 +7,8 @@
  * update() with it, and moves the camera; a long press lets it go on from
  * that moment, the path's camera back on its track, and replays a path that
  * has ended. A wobbling tap and a swipe from the home edge do nothing, and a
- * pose a seek holds stays held. PWR steps through what a drag does, a double
+ * pose a seek holds stays held. A finger held still while the scene plays does
+ * nothing either. PWR steps through what a drag does, a double
  * tap through how strongly.
  */
 
@@ -365,7 +366,7 @@ double_tap(void) {
 }
 
 /* Frames after the one it lands on until a still finger asks for home. */
-#define LONG_PRESS_FRAMES ((ORBIT_MOTION_TOUCH_LONG_PRESS_MS + (int)FRAME_MS - 1) / (int)FRAME_MS)
+#define LONG_PRESS_FRAMES ((LAB_HOLD_DEFAULT_MS + (int)FRAME_MS - 1) / (int)FRAME_MS)
 
 /* Ends on the frame it fires, the finger still down. */
 static void
@@ -474,6 +475,65 @@ test_a_long_press_at_the_end_replays_with_no_drag_before_it(void) {
     long_press();
     TEST_ASSERT_EQUAL_INT(1, probe.plays);
     TEST_ASSERT_FALSE(lab_path_ended(&probe_lab));
+}
+
+/* A still finger for `ms` after the frame it landed on. */
+static void
+hold_still(uint32_t ms) {
+    for (uint32_t t = 0; t < ms; t += FRAME_MS) {
+        slide(0);
+    }
+}
+
+/* The camera is home and the scene plays: a resting finger has nothing to ask
+ * for, nor when the path ends under it. */
+static void
+test_a_long_press_while_the_scene_plays_does_nothing(void) {
+    fixture();
+    idle(PATH_MS - LAB_HOLD_DEFAULT_MS);
+    const char* title = probe_lab.state.title;
+    land();
+    hold_still(2 * LAB_HOLD_DEFAULT_MS);
+    TEST_ASSERT_EQUAL_PTR(title, probe_lab.state.title);
+    TEST_ASSERT_TRUE(lab_path_ended(&probe_lab));
+    TEST_ASSERT_EQUAL_INT(0, probe.plays);
+    TEST_ASSERT_FALSE(probe_lab.state.finger_paused);
+}
+
+/* The HUD warns in time to let go, and the warning goes with the finger. */
+static void
+test_the_hud_says_that_home_is_coming_until_the_finger_lifts_or_moves(void) {
+    fixture();
+    idle(FLOWN_MS);
+    for (int by_moving = 0; by_moving < 2; by_moving++) {
+        swipe();
+        land();
+        hold_still(ORBIT_MOTION_TOUCH_HOME_HINT_MS + FRAME_MS);
+        TEST_ASSERT_EQUAL_STRING("Hold: home", probe_lab.state.title);
+        TEST_ASSERT_GREATER_THAN_UINT32(FRAME_MS, probe_lab.state.title_ms);
+        if (by_moving) {
+            slide(DRAG_PX);
+        } else {
+            lift(0);
+        }
+        TEST_ASSERT_LESS_OR_EQUAL_UINT32_MESSAGE(FRAME_MS, probe_lab.state.title_ms, "gone by the next frame");
+        TEST_ASSERT_TRUE_MESSAGE(probe_lab.state.finger_paused, "and nothing went home");
+    }
+}
+
+/* The time to hold is the lab's tunable. */
+static void
+test_the_long_press_takes_the_labs_hold_time(void) {
+    fixture();
+    idle(FLOWN_MS);
+    swipe();
+    demo_end_view.value[LAB_VIEW_HOLD_MS] = LAB_HOLD_MAX_MS;
+    land();
+    demo_end_view.value[LAB_VIEW_HOLD_MS] = LAB_HOLD_DEFAULT_MS;
+    hold_still(LAB_HOLD_MAX_MS - FRAME_MS);
+    TEST_ASSERT_TRUE(probe_lab.state.finger_paused);
+    hold_still(2 * FRAME_MS);
+    TEST_ASSERT_EQUAL_STRING("Home", probe_lab.state.title);
 }
 
 /* Nothing moves from the frame the drag lands on until the long press, and
@@ -1048,6 +1108,9 @@ run_demo_end_suite(void) {
     RUN_TEST(test_the_ended_path_keeps_the_camera_where_it_left_it);
     RUN_TEST(test_a_drag_at_the_end_turns_the_camera_about_the_target);
     RUN_TEST(test_a_released_drag_comes_to_rest);
+    RUN_TEST(test_a_long_press_while_the_scene_plays_does_nothing);
+    RUN_TEST(test_the_hud_says_that_home_is_coming_until_the_finger_lifts_or_moves);
+    RUN_TEST(test_the_long_press_takes_the_labs_hold_time);
     RUN_TEST(test_a_long_press_at_the_end_plays_the_path_again);
     RUN_TEST(test_a_long_press_at_the_end_replays_with_no_drag_before_it);
     RUN_TEST(test_a_drag_mid_play_pauses_the_path_and_orbits_its_target);

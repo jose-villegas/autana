@@ -43,8 +43,9 @@
 #define SCENE_WORD          "scene "
 #define DRAG_WORD           "drag"
 
-/* What a long press flashes in the HUD. */
-#define HOME_TITLE          "Home"
+/* What a long press flashes in the HUD, and what it shows while it is coming. */
+static const char HOME_TITLE[] = "Home";
+static const char HOLD_TITLE[] = "Hold: home";
 
 /* What a drag does, in the order PWR steps through; a scene starts at the first. */
 static const struct {
@@ -567,6 +568,19 @@ finger_steers(const lab_t* lab) {
            && !handle_is_none(camera_active());
 }
 
+/* The long press in the HUD: coming, come, or let go of. */
+static void
+show_home(lab_t* lab, bool gone) {
+    lab_state_t* s = &lab->state;
+    if (gone) {
+        flash(lab, HOME_TITLE);
+    } else if (s->touch.home_coming) {
+        flash(lab, HOLD_TITLE);
+    } else if (s->title == HOLD_TITLE && s->title_ms > 0) {
+        s->title_ms = 1; /* over with the next frame, which clears it off the picture */
+    }
+}
+
 /* "Pan", or "Pan x4" when strong. */
 static void
 flash_mode(lab_t* lab) {
@@ -607,11 +621,11 @@ static orbit_motion_touch_drag_t
 drag_now(const lab_t* lab) {
     const orbit_motion_touch_action_t action = drag_modes[lab->state.drag].action;
     if (!lab->state.strong) {
-        return (orbit_motion_touch_drag_t){action, 1.0F, 1.0F, 1.0F};
+        return (orbit_motion_touch_drag_t){action, 1.0F, 1.0F, 1.0F, 0};
     }
     return (orbit_motion_touch_drag_t){action, lab_view_strong(lab->view, LAB_VIEW_TURN_STRONG),
                                        lab_view_strong(lab->view, LAB_VIEW_PAN_STRONG),
-                                       lab_view_strong(lab->view, LAB_VIEW_ZOOM_STRONG)};
+                                       lab_view_strong(lab->view, LAB_VIEW_ZOOM_STRONG), 0};
 }
 
 static bool
@@ -632,9 +646,10 @@ steer_path(lab_t* lab, uint32_t dt_ms, const orbit_motion_input_t* steering) {
 /* The finger on the showing scene. A drag or a zoom pauses it on the frame
  * shown and moves its camera about the fitted orbit's subject or the path's
  * (lab_path_orbit_t); a double tap changes how strongly; a long press lets it
- * go on. A scene with neither orbit is left alone, as is one whose camera the
- * app has taken. True when the long press asks for an ended path again. Out
- * of line, its frame gone before the path runs again or the scene updates. */
+ * go on, and does nothing while it plays. A scene with neither orbit is left
+ * alone, as is one whose camera the app has taken. True when the long press
+ * asks for an ended path again. Out of line, its frame gone before the path
+ * runs again or the scene updates. */
 static __attribute__((noinline)) bool
 steer_scene(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     if (lab->hooks.camera_taken != NULL && lab->hooks.camera_taken()) {
@@ -645,15 +660,16 @@ steer_scene(lab_t* lab, uint32_t dt_ms, const input_t* input) {
         next_drag(lab);
     }
     const viewport_t panel = {GFX_WIDTH, GFX_HEIGHT, display_quarter_now()};
-    const orbit_motion_touch_drag_t drag = drag_now(lab);
+    orbit_motion_touch_drag_t drag = drag_now(lab);
+    if (input->pressed && (s->finger_paused || lab_path_ended(lab))) {
+        drag.home_ms = lab_view_hold_ms(lab->view);
+    }
     const orbit_motion_input_t steering =
         orbit_motion_touch_step(&s->touch, input, dt_ms, panel, shell_home_edge(), &drag);
     if (s->touch.double_tapped) {
         set_strong(lab, !s->strong);
     }
-    if (steering.reset && finger_steers(lab)) {
-        flash(lab, HOME_TITLE);
-    }
+    show_home(lab, steering.reset && finger_steers(lab));
     lab_orbit_t* fitted = fitted_orbit(lab);
     const bool moved = steering.yaw_turn != 0.0F || steering.pitch_turn != 0.0F || steering.zoom_turn != 0.0F
                        || !vec3f_equal(steering.travel, vec3f_zero());

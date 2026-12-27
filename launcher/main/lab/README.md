@@ -18,7 +18,7 @@ app_t my_app = {.name = "My Lab", LAB_APP_CALLBACKS(my_lab)};
 | File | Owns |
 |---|---|
 | `lab.h` | `lab_t`: entering, switching and leaving scenes, the app arena from a scene's entry on, the menu and HUD, the `scenes` / `scene <key>` / `pose <ms>` console words |
-| `lab_view.h` | the view tunables every lab has, `<name>.scale`, `.present`, `.layout`, `.orbit_ms`, `.orbit_zoom` and the finger's paces, declared once; `LAB_VIEW()` defines and registers one lab's |
+| `lab_view.h` | the view tunables every lab has, `<name>.scale`, `.present`, `.layout`, `.orbit_ms`, `.orbit_zoom` and the finger's settings, declared once; `LAB_VIEW()` defines and registers one lab's |
 | `lab_scene.h` | `lab_scene_t`, one scene: its hooks (enter, frame, exit, update, orbit, status, controls, console, path) and loading helpers |
 | `lab_orbit.h` | a camera circling one point, fitted to a subject's sphere or taken over where it stands, within a room |
 | `lab_clips.h` | a scene's animation clip picker and blend slider, in the menu and the console |
@@ -53,6 +53,10 @@ may turn about (`lab_path_t.orbit`); one with neither leaves the finger nothing.
 | double tap | switches between normal and strong movement | the same |
 | long press | puts the camera back on the path and the scene goes on from the paused moment; an ended path plays again from its start | springs the camera home, and the scene goes on |
 | single tap | nothing | nothing |
+
+A long press is `<name>.hold_ms` of a finger that has not moved since it landed.
+The HUD shows it coming from 0.5 s on, so one can let go. While the scene plays
+with its camera at home it does nothing, even if the path ends under the finger.
 
 What a drag can do, and in which order PWR steps through it, is one table in
 `lab.c` (`drag_modes`): a row is a name, an action and its strong factor.
