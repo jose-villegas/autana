@@ -34,6 +34,7 @@
 #include "render/view/raster_meshlets.h"
 #include "render/view/raster_overdraw.h"
 #include "render/view/raster_show.h"
+#include "render/view/raster_wireframe.h"
 #ifdef HOST_HEAP_ARENA
 #include "heap_arena.h"
 #endif
@@ -812,8 +813,8 @@ test_view_table_and_context_ownership(void) {
     heap_arena_snapshot(&before_blocks, &before_bytes);
     const size_t app_before = app_heap_blocks();
 #endif
-    static const char* const names[] = {"depth",  "tiles",    "meshlets", "cull",      "boxes",
-                                        "probes", "overdraw", "copies",   "triangles", "curve-lod"};
+    static const char* const names[] = {"depth",    "tiles",  "meshlets",  "cull",      "boxes",    "probes",
+                                        "overdraw", "copies", "triangles", "curve-lod", "wireframe"};
     TEST_ASSERT_EQUAL_INT(sizeof names / sizeof names[0], RENDER_DEBUG_VIEW_COUNT);
     TEST_ASSERT_EQUAL_INT(RENDER_DEBUG_VIEW_SHADED, render_context_debug_view_named("shaded"));
     TEST_ASSERT_EQUAL_INT(RENDER_DEBUG_VIEW_UNKNOWN, render_context_debug_view_named("unknown"));
@@ -838,11 +839,11 @@ test_view_table_and_context_ownership(void) {
         TEST_ASSERT_TRUE(c->debug_view_attachment.show == expected.show);
         TEST_ASSERT_EQUAL_INT(expected.format, c->debug_view_attachment.format);
         TEST_ASSERT_EQUAL_PTR(c->debug_view_state, c->debug_view_attachment.state);
-        if (row->attachment == raster_meshlets_view || row->attachment == raster_triangles_view) {
+        const bool per_triangle = row->attachment == raster_triangles_view || row->attachment == raster_wireframe_view;
+        if (row->attachment == raster_meshlets_view || per_triangle) {
             const raster_meshlets_t* state = c->debug_view_state;
             TEST_ASSERT_NOT_NULL(state);
-            const r3d_span_step_t step =
-                row->attachment == raster_triangles_view ? R3D_SPAN_STEP_TRIANGLE : R3D_SPAN_STEP_CLUSTER;
+            const r3d_span_step_t step = per_triangle ? R3D_SPAN_STEP_TRIANGLE : R3D_SPAN_STEP_CLUSTER;
             TEST_ASSERT_EQUAL_INT(step, state->step);
             TEST_ASSERT_EQUAL_UINT64(0, state->next);
             TEST_ASSERT_NULL(state->raster);
@@ -889,7 +890,8 @@ test_printed_views_match_the_declared_names(void) {
     const size_t bytes = fread(names, 1, sizeof names - 1, out);
     fclose(out);
     TEST_ASSERT_EQUAL_STRING(
-        "shaded, depth, tiles, meshlets, cull, boxes, probes, overdraw, copies, triangles, curve-lod", names);
+        "shaded, depth, tiles, meshlets, cull, boxes, probes, overdraw, copies, triangles, curve-lod, wireframe",
+        names);
     int count = 1;
     for (size_t i = 0; i < bytes; i++) {
         count += names[i] == ',';

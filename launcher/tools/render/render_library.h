@@ -177,7 +177,6 @@ static const size_t render_layout[] = {
     FIELDS(r3d_lit_mesh_t, texturing),
     STRUCT(render_context_info_t, debug_view, width, height, kept),
     RENDER_DEBUG_VIEW_SHADED,
-    RENDER_DEBUG_VIEW_COUNT,
     FIELDS(render_debug_view_t, second_view),
     FIELDS(lens_t, half_fov_short_tan, near_z, shift),
     STRUCT(viewport_t, width, height, quarter),

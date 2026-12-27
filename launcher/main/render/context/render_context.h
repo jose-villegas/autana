@@ -64,7 +64,7 @@ typedef struct {
 
 #define RENDER_DEBUG_VIEW_UNKNOWN -2
 #define RENDER_DEBUG_VIEW_SHADED  0
-#define RENDER_DEBUG_VIEW_COUNT   10 /* table rows; views run 0 to this */
+#define RENDER_DEBUG_VIEW_COUNT   11 /* table rows; views run 0 to this */
 
 typedef struct {
     raster_split_t split;
@@ -92,8 +92,6 @@ typedef struct {
     bool priced;                /* the last frame was drawn and timed by a policy: its period teaches the cost */
     int debug_view;             /* zero is shaded; table rows start at one */
     void* debug_view_state;
-    raster_attachment_t debug_view_attachment;
-    const raster_attachment_t* debug_view_attached[1];
     render_context_frame_t frame;
     /* Frame generation (render/framegen): one generated frame after each
      * drawn one, while it costs less than a drawn one. The raster holds the
@@ -125,6 +123,9 @@ typedef struct {
     bool still_judged; /* this frame is a held camera's over a kept picture of its size: its cost is judged */
     bool still_over;   /* a judged frame cost more than the budget: the policy sizes frames until the view changes */
     bool handed_back;  /* this frame is a held camera's at the policy's step: partial and settled */
+    /* After every field the draw reads: a field further away costs its frame a spill. */
+    raster_attachment_t debug_view_attachment;
+    const raster_attachment_t* debug_view_attached[1];
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     /* Whether the last frame's debug view drew a second view, and from where. */
     bool observed;
