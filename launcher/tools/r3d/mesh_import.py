@@ -392,8 +392,8 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
     with recorder.step("simplify", len(tris)) as step:
         if len(required_owners) or required_parts:
             steps = settings.simplify
-            openings = None
-            if settings.close_openings:
+            openings, camera = None, seal_camera(scene)
+            if camera is not None:
                 flat = [*([outlines] if picture_count else []), *([bars] if bar_count else [])]
                 openings = FrontFaces(double_sided, np.concatenate([p[t] for p, _, t, _ in flat]) if flat else None)
             allocation = Allocation(
@@ -408,8 +408,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                              if job.bake and carve else None,
                 report=mesh_report, shapes=shapes, held=holds != FREE,
                 bar_count=fixed_count, stand_ins=stand_ins, defer_skirts=bool(getattr(renderer, "face_samples", None)),
-                camera=seal_camera(scene) if steps.seal_seams or settings.close_openings else None,
-                openings=openings)
+                camera=camera, openings=openings)
             pinned = holds == PINNED
             if track and pinned.any():
                 locked = held_parts.records(positions, tris, owners, tri_mat, pinned,
