@@ -451,6 +451,8 @@ class _Pass:
 
 
 def _seal_passes(probes, passes):
+    """Hold source vertices until no probe sees a hole. With `fronts` a round looks only from the views that showed one;
+    when that finds nothing more to do, every view looks at what changed since it last did."""
     from .leaks import ROUNDS, changed_bounds, pins
 
     if not passes:
@@ -462,10 +464,13 @@ def _seal_passes(probes, passes):
         used = np.unique(probes.tris[run.rows])
         free.append(used[~run.locks[used]])
     active = set(range(len(passes)))
-    sky, changed = [], []
+    sky, changed, unseen, stuck = [], [], [], False
     for round_index in range(ROUNDS + 1):
         p, _, t, m = join_passes([mesh for run in passes for mesh in run.meshes])
-        holes = probes.holes(p, t, materials=m, previous=sky, changed=changed)
+        holes = probes.holes(p, t, materials=m, previous=sky, changed=changed, holed_only=probes.fronts is not None)
+        if unseen and (stuck or not holes or round_index == ROUNDS):
+            holes = probes.holes(p, t, materials=m, previous=sky, changed=unseen)
+            unseen = []
         counts = np.zeros(len(passes), dtype=int)
         for seen in holes:
             counts[np.unique(row_pass[seen])] += 1
@@ -484,14 +489,16 @@ def _seal_passes(probes, passes):
                 previous[i] = meshes
             else:
                 active.remove(i)
-        if not previous:
+        changed, stuck = [], not previous
+        if stuck and not unseen:
             break
-        changed = []
         for i, meshes in previous.items():
             for before, after in zip(meshes, passes[i].meshes, strict=True):
                 bounds = changed_bounds(before, after)
                 if bounds is not None:
                     changed.append(bounds)
+        if probes.fronts is not None:
+            unseen.extend(changed)
 
     for run, holes_left in zip(passes, counts):
         run.row.update(leak_rounds=run.rounds, leak_locks=len(run.pins), leak_holes=int(holes_left))

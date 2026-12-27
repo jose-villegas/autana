@@ -97,8 +97,9 @@ def changed_pixels(view, corners, scales):
     return np.flatnonzero(affected)
 
 
-def view_batches(views, changed=None, *, samples=1, ray_limit=None):
-    """Views, pixel selections and rays in launches bounded by the full view sizes."""
+def view_batches(views, changed=None, *, wanted=None, samples=1, ray_limit=None):
+    """Views, pixel selections and rays in launches bounded by the full view sizes. A view `wanted` leaves out keeps
+    its place without rays."""
     if changed is not None:
         bounds = np.asarray(changed, dtype=float).reshape(-1, 2, 3)
         corners = bounds[:, BOX_CORNERS, np.arange(3)]
@@ -111,7 +112,8 @@ def view_batches(views, changed=None, *, samples=1, ray_limit=None):
             rays += views[end][0] * views[end][1]
             end += 1
         batch = views[start:end]
-        pixels = [None if changed is None else changed_pixels(view, corners, scales) for view in batch]
+        pixels = [np.empty(0, dtype=int) if wanted is not None and not wanted[start + i]
+                  else None if changed is None else changed_pixels(view, corners, scales) for i, view in enumerate(batch)]
         traced = [camera_rays(width, height, lens, pose[:3], pose[3:6], samples, pixels=selected)
                   for (width, height, lens, pose), selected in zip(batch, pixels)]
         yield batch, pixels, np.concatenate([o for o, _ in traced]), np.concatenate([d for _, d in traced])
@@ -175,12 +177,14 @@ class LeakProbes:
             if reference is not None:
                 self.reference_depth.append(probe_depth(reference, origins, directions))
 
-    def holes(self, positions, tris, reach=REACH, *, materials=None, previous=None, changed=()):
-        """Source triangles visible through each hole. Reuse the previous sky outside changed bounds."""
+    def holes(self, positions, tris, reach=REACH, *, materials=None, previous=None, changed=(), holed_only=False):
+        """Source triangles visible through each hole. Reuse the previous sky outside changed bounds. `holed_only` looks
+        again only from the views that showed a hole before; the others keep what they saw."""
         result = RayQuery(positions, tris) if self.fronts is None else self.fronts.query(positions, tris, materials)
         holes = []
         incremental = bool(previous)
-        batches = view_batches(self.views, changed if incremental else None)
+        wanted = None if not holed_only or not incremental else [bool(found) for _, kept in previous for found in kept]
+        batches = view_batches(self.views, changed if incremental else None, wanted=wanted)
         for batch, ((views, pixels, origins, directions), source_sky) in enumerate(zip(batches, self.source_sky)):
             traced = ~result.blocked(origins, directions) if len(origins) else np.empty(0, dtype=bool)
             if incremental:
