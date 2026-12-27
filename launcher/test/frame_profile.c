@@ -50,6 +50,31 @@ play(const frame_profile_scenario_t* s, frame_profile_frame_fn frame, void* ctx,
     }
 }
 
+/* The frames a path of `duration_us` has room for, each at the shortest allowed; zero for a duration out of range. */
+static int
+frame_capacity(int64_t duration_us) {
+    if (duration_us <= 0 || duration_us / FRAME_PROFILE_MIN_FRAME_US >= INT_MAX - 1) {
+        return 0;
+    }
+    return (int)((duration_us - 1) / FRAME_PROFILE_MIN_FRAME_US) + 2;
+}
+
+static size_t
+samples_bytes(int capacity) {
+    return (size_t)capacity * sizeof(int32_t);
+}
+
+static size_t
+trace_bytes(int capacity) {
+    return (size_t)capacity * sizeof(frame_profile_frame_t);
+}
+
+size_t
+frame_profile_bytes(int64_t duration_us, bool traced) {
+    const int capacity = frame_capacity(duration_us);
+    return samples_bytes(capacity) + (traced ? trace_bytes(capacity) : 0);
+}
+
 /* One result filled in place: a copy of it would sit on the stack under every played frame. */
 frame_profile_t
 frame_profile_play(const frame_profile_scenario_t* s, frame_profile_frame_fn frame, void* ctx,
@@ -58,13 +83,13 @@ frame_profile_play(const frame_profile_scenario_t* s, frame_profile_frame_fn fra
     if (trace != NULL) {
         *trace = (frame_profile_trace_t){0};
     }
-    if (s->duration_us <= 0 || s->duration_us / FRAME_PROFILE_MIN_FRAME_US >= INT_MAX - 1) {
+    const int capacity = frame_capacity(s->duration_us);
+    if (capacity == 0) {
         ESP_LOGE("frame_profile", "invalid scenario duration");
         return p;
     }
-    const int capacity = (int)((s->duration_us - 1) / FRAME_PROFILE_MIN_FRAME_US) + 2;
-    int32_t* samples = memory_alloc((size_t)capacity * sizeof *samples, MEMORY_APP);
-    frame_profile_frame_t* traced = trace == NULL ? NULL : memory_alloc((size_t)capacity * sizeof *traced, MEMORY_APP);
+    int32_t* samples = memory_alloc(samples_bytes(capacity), MEMORY_APP);
+    frame_profile_frame_t* traced = trace == NULL ? NULL : memory_alloc(trace_bytes(capacity), MEMORY_APP);
     if (samples == NULL || (trace != NULL && traced == NULL)) {
         ESP_LOGE("frame_profile", "%s: sample allocation failed", s->row);
         memory_free(samples);

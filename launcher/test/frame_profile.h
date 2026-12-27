@@ -1,6 +1,7 @@
 /* Plays a clip in real time: each frame advances the clip by the previous frame's wall time.
  * An untimed warm-up frame at dt 0 supplies the first step and is not sampled. */
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include "math/scalar/units.h"
 #include "testkit/bench.h"
@@ -81,6 +82,9 @@ typedef struct {
  * every frame until frame_profile_trace_free(); it is empty whenever the profile is. */
 frame_profile_t frame_profile_play(const frame_profile_scenario_t* s, frame_profile_frame_fn frame, void* ctx,
                                    frame_profile_trace_t* trace);
+/* The app heap frame_profile_play() holds for a path of `duration_us`: its samples and, `traced`, its trace. Zero
+ * for a duration it refuses. */
+size_t frame_profile_bytes(int64_t duration_us, bool traced);
 void frame_profile_trace_free(frame_profile_trace_t* trace);
 void frame_profile_log(const char* tag, const char* row, const frame_profile_t* p, const char* quarter);
 /* On a lapped perf-scope build (`autana flash diag --perf-scope --frame-laps`), the laps of the frames `p`

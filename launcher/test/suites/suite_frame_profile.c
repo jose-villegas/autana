@@ -145,6 +145,34 @@ test_allocation_failure(void) {
 }
 #endif
 
+/* A frame that notes the app heap's free bytes while the profile holds its buffers. */
+static int64_t
+heap_noting_frame(void* ctx, int64_t dt_us) {
+    (void)dt_us;
+    *(size_t*)ctx = memory_free_bytes(MEMORY_APP);
+    return SAMPLE_US;
+}
+
+static void
+test_the_bytes_told_are_the_bytes_held(void) {
+    enum { PATH_US = 4096 * SAMPLE_US, HEAP_ROUNDING = 1024 }; /* two block headers and what TLSF rounds up */
+
+    const frame_profile_scenario_t scenario = {"script", PATH_US};
+    for (int traced = 0; traced <= 1; traced++) {
+        frame_profile_trace_t trace = {0};
+        size_t free_under = 0;
+        const size_t free_before = memory_free_bytes(MEMORY_APP);
+        const frame_profile_t p =
+            frame_profile_play(&scenario, heap_noting_frame, &free_under, traced != 0 ? &trace : NULL);
+        frame_profile_trace_free(&trace);
+        TEST_ASSERT_GREATER_THAN_INT(0, p.frames);
+        const size_t told = frame_profile_bytes(PATH_US, traced != 0);
+        TEST_ASSERT_GREATER_OR_EQUAL_size_t(told, free_before - free_under);
+        TEST_ASSERT_LESS_THAN_size_t(told + HEAP_ROUNDING, free_before - free_under);
+    }
+    TEST_ASSERT_EQUAL_size_t(0, frame_profile_bytes(0, true));
+}
+
 static void
 test_trace_is_empty_when_the_profile_fails(void) {
     const int64_t times[] = {SAMPLE_US, SAMPLE_US, 0};
@@ -261,6 +289,7 @@ suite_frame_profile(void) {
     RUN_TEST(test_invalid_frame_times);
     RUN_TEST(test_invalid_duration);
     RUN_TEST(test_sample_capacity_fails_without_overrun);
+    RUN_TEST(test_the_bytes_told_are_the_bytes_held);
     RUN_TEST(test_trace_is_empty_when_the_profile_fails);
     RUN_TEST(test_peak_split_by_the_wrap_is_one);
     RUN_TEST(test_peak_passes_at_its_prominence_share);
