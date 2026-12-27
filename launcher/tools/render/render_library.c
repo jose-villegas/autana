@@ -29,6 +29,12 @@ render_context_info(const render_context_t* context) {
                                    .kept = context->kept ? &context->kept_view : NULL};
 }
 
+/* The table's name for it: a host keeps such a mesh's textures on. */
+static bool
+r3d_texture_texturing_cuts(const r3d_mesh_texturing_t* texturing) {
+    return r3d_texture_texturing_always(texturing);
+}
+
 static void
 render_library_shutdown(void) {
     stream_forget();
