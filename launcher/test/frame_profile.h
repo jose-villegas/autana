@@ -6,7 +6,9 @@
 #include "math/scalar/units.h"
 #include "testkit/bench.h"
 
-#define FRAME_PROFILE_MIN_FRAME_US MATH_US_PER_MS
+/* The samples and the trace have room for frames of this length on average over the path; a path of shorter
+ * ones fails with FRAME_PROFILE_NO_ROOM. It sizes memory only: every frame is timed and kept, however short. */
+#define FRAME_PROFILE_MIN_FRAME_US (8 * MATH_US_PER_MS)
 #define FRAME_PROFILE_PREFIX       "frame_profile:"
 #define FRAME_PROFILE_FRAMES       "frames="
 #define FRAME_PROFILE_MEAN         "mean"
@@ -17,6 +19,13 @@
 #define FRAME_PROFILE_FPS          "fps"
 #define FRAME_PROFILE_LOW          "low"
 #define FRAME_PROFILE_QUARTER      "quarter="
+
+/* Why a profile holds no frames (frame_profile_t.failure). */
+#define FRAME_PROFILE_BAD_DURATION "the path's duration is out of range"
+#define FRAME_PROFILE_NO_MEMORY    "no memory for the frame samples"
+#define FRAME_PROFILE_BAD_FRAME    "a frame's time is out of range"
+#define FRAME_PROFILE_NO_ROOM                                                                                          \
+    "more frames than there is room for: they average under FRAME_PROFILE_MIN_FRAME_US (frame_profile.h)"
 
 /* A suite timing fixed poses logs one line per pose and one summary per row. */
 #define FRAME_PROFILE_POSE         "%s t=%6ums clusters=%4d tris=%5d | both cores: frame %7lldus"
@@ -58,6 +67,7 @@ typedef struct {
     bench_stats_t frame_us;
     size_t heap_free;
     size_t heap_largest;
+    const char* failure; /* why there are no frames; NULL when the path played to its end */
 } frame_profile_t;
 
 /* One played frame: how far along the path it drew, and its wall time. */
@@ -77,8 +87,8 @@ typedef struct {
     int32_t prominence_us;
 } frame_profile_peak_t;
 
-/* Returns zero frames on an invalid duration, an allocation failure, a non-positive frame time,
- * or more frames than the shortest allowed frame time can produce. `trace`, when not NULL, keeps
+/* Returns zero frames and says why in `failure` on an invalid duration, an allocation failure, a
+ * non-positive frame time, or more frames than there is room for: never a part of the path. `trace`, when not NULL, keeps
  * every frame until frame_profile_trace_free(); it is empty whenever the profile is. */
 frame_profile_t frame_profile_play(const frame_profile_scenario_t* s, frame_profile_frame_fn frame, void* ctx,
                                    frame_profile_trace_t* trace);
