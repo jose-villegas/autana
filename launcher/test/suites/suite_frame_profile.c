@@ -197,7 +197,7 @@ heap_noting_frame(void* ctx, int64_t dt_us) {
 
 static void
 test_the_bytes_told_are_the_bytes_held(void) {
-    enum { PATH_US = 4096 * SAMPLE_US, HEAP_ROUNDING = 1024 }; /* two block headers and what TLSF rounds up */
+    enum { PATH_US = 4096 * SAMPLE_US, HEADERS = 64 };
 
     const frame_profile_scenario_t scenario = {"script", PATH_US};
     for (int traced = 0; traced <= 1; traced++) {
@@ -210,7 +210,8 @@ test_the_bytes_told_are_the_bytes_held(void) {
         TEST_ASSERT_GREATER_THAN_INT(0, p.frames);
         const size_t told = frame_profile_bytes(PATH_US, traced != 0);
         TEST_ASSERT_GREATER_OR_EQUAL_size_t(told, free_before - free_under);
-        TEST_ASSERT_LESS_THAN_size_t(told + HEAP_ROUNDING, free_before - free_under);
+        /* The heap gives a block of up to a 32nd more than asked for (memory_unrounded_bytes()). */
+        TEST_ASSERT_LESS_OR_EQUAL_size_t(told + (told / 32) + HEADERS, free_before - free_under);
     }
     TEST_ASSERT_EQUAL_size_t(0, frame_profile_bytes(0, true));
 }
