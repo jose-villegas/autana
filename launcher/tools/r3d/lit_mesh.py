@@ -444,13 +444,13 @@ def build_lit_mesh(positions, rgb, tris, double, recorder=None, colourless=False
 
 
 def with_pages_apart(source, pictures_of):
-    """`source`'s finest clusters as a mesh with those of one picture page side by side at one end, in the half that
-    holds most of them, so a split leaves each page in one part. `pictures_of(mesh)` is its held_pages.Pictures."""
+    """`source`'s finest clusters as a mesh with those on pictures at its end, page by page, so a split leaves each page
+    in one part while they all fit in one. `pictures_of(mesh)` is its held_pages.Pictures."""
     clusters = [cluster for cluster, keep in zip(source.clusters, finest(source)) if keep]
     page = pictures_of(source).page
     own = [page[c[2]:c[2] + c[3]].max() for c in clusters]
-    second = {number: np.flatnonzero(np.equal(own, number)).mean() >= len(clusters) / 2 for number in set(own) - {-1}}
-    order = sorted(range(len(clusters)), key=lambda k: 0 if own[k] < 0 else 1 if second[own[k]] else -1)
+    order = np.argsort(own, kind="stable")
+
     moved, vertices, faces, tris, vb, tb = [], [], [], [], 0, 0
     for k in order:
         first_v, vc, first_t, tc, *rest = clusters[k]

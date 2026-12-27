@@ -125,6 +125,25 @@ class HeldPageTests(unittest.TestCase):
         self.assertNotIn(0, pictures(entries), "without its page the split parts them")
         self.assertEqual(sorted(pictures([*entries, held_pages.entry("m", hold)])), [0, 6])
 
+    def test_every_page_stays_in_one_part_when_clusters_hold_two(self):
+        """Each page lies at both ends of the row, beside another one."""
+        count = 40
+        points = np.concatenate([QUAD + [12 * i, 0, 0] for i in range(count)])
+        tris = np.concatenate([FACES + 4 * i for i in range(count)])
+        signs = (0, 1, 12, 13, 26, 27, 38, 39)
+        rows = np.concatenate([[2 * i, 2 * i + 1] for i in signs])
+        hold = held_pages.hold(points, tris[rows], np.tile(TEXELS[FACES], (len(signs), 1, 1)),
+                               np.repeat([0, 1, 1, 2, 2, 3, 3, 0], 2), [page(k) for k in range(1, 5)], SCALE)
+        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
+                              position_scale=SCALE, meshlet_triangles=8)
+        entries = [*bundle_entries("m", mesh), held_pages.entry("m", hold)]
+        with mock.patch.object(lit_mesh, "MAX_VERTICES", len(mesh.pos) * 3 // 5):
+            done, copies = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", False, 8))
+        parts = [read_bundle_mesh(done, part) for part in mesh_bundle.rest_parts(done, copies)]
+        pages = [set(held_pages.match(hold, part.pos, part.tris)[0].tolist()) - {-1} for part in parts]
+        self.assertGreater(len(parts), 1)
+        self.assertEqual(sorted(sum(map(list, pages), [])), [0, 1, 2, 3])
+
     def test_a_part_that_draws_no_page_is_left_plain(self):
         points, tris = wall()
         _, rows = textured(held(), points + 50, tris)
