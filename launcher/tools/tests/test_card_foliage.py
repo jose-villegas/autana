@@ -378,7 +378,7 @@ class BodyTest(unittest.TestCase):
         box = np.array([[2, 3, 7], [2, 7, 6], [0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 2, 6], [0, 6, 4],
                         [1, 5, 7], [1, 7, 3]])
         rng = np.random.default_rng(3)
-        centres = rng.uniform(-.5, .5, (40, 3))
+        centres = rng.uniform(-.5, .5, (2000, 3))
         side = rng.integers(3, size=len(centres))
         centres[np.arange(len(centres)), side] = np.sign(centres[np.arange(len(centres)), side]) / 2
         leaf = np.array([[-1., -1., 0.], [1., -1., 0.], [0., 1., 1.]])
@@ -393,7 +393,7 @@ class BodyTest(unittest.TestCase):
         scene = NS(camera=NS(components={'camera': NS(near_z=.1)}), region=([-300.] * 3, [300.] * 3))
         rows = np.arange(len(tris))
         group = decide.CardGroup(0, .6, (decide.Instance('0', np.eye(3), np.zeros(3), False, 0.),), rows)
-        kept = leaves[::8]
+        kept = leaves[::400]
         grown = kept.mean(axis=1, keepdims=True) + 6 * (kept - kept.mean(axis=1, keepdims=True))
         shown = len(src.p) + np.arange(3 * len(kept)).reshape(-1, 3)
         same = np.zeros(len(kept), int)
@@ -410,8 +410,13 @@ class BodyTest(unittest.TestCase):
 
     def test_the_solid_body_replaces_a_few_huge_leaves(self):
         drawn, hold, body, _ = self.recovered(.9 * self.SIZE)
-        np.testing.assert_allclose(drawn, body)
+        self.assertEqual(len(drawn), len(body))
         self.assertTrue((hold == FREE).all())
+
+    def test_a_body_deep_inside_the_leaves_grows_to_the_plants_size(self):
+        drawn, _, body, _ = self.recovered(.75 * self.SIZE)
+        self.assertEqual(len(drawn), len(body))
+        self.assertGreater(np.ptp(drawn.reshape(-1, 3), axis=0).min(), .95 * self.SIZE)
 
     def test_a_largest_piece_that_hardly_shows_does_not_stand_for_the_plant(self):
         drawn, hold, _, leaves = self.recovered(.25 * self.SIZE)

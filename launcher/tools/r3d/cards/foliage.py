@@ -309,6 +309,18 @@ def solid_body(src, rows):
     return np.concatenate(found)
 
 
+def stretched(src, body, rows):
+    """The corners of the triangles `body`, each object's stretched to the box of all its triangles in `rows`."""
+    corners = src.p[src.tri_v[body]]
+    for owner in np.unique(src.tri_o[body]):
+        mine = src.tri_o[body] == owner
+        whole = src.p[src.tri_v[rows[src.tri_o[rows] == owner]]]
+        lo, size = corners[mine].min(axis=(0, 1)), np.ptp(corners[mine], axis=(0, 1))
+        scale = np.divide(np.ptp(whole, axis=(0, 1)), size, out=np.ones(3), where=size > 0)
+        corners[mine] = whole.min(axis=(0, 1)) + (corners[mine] - lo) * scale
+    return corners.reshape(-1, 3)
+
+
 def stand_body(inputs, plan, group, report):
     """Draw the solid bodies of a cluster that got no card instead of its few enlarged leaves, where their outline and
     depth are nearer the source and they cover as much of the outline as a card must."""
@@ -320,7 +332,8 @@ def stand_body(inputs, plan, group, report):
     if not len(source) or not leaves.any() or not close:
         return
     body = solid_body(src, source)
-    p, t = compact(src.p, src.tri_v[body])
+    p = src.p[src.tri_v[body]].reshape(-1, 3)
+    t = np.arange(len(p)).reshape(-1, 3)
     found = compare(inputs, group, drawn_query(inputs, group, p, t),
                     drawn_query(inputs, group, *compact(rest.points, tris[leaves])), close)
     if found is None:
@@ -328,6 +341,12 @@ def stand_body(inputs, plan, group, report):
     (few, solid), visible = found
     if not solid.beats(few) or solid.wrong > (1 - CARD_SILHOUETTE_MIN) * visible:
         return
+    # The leaves reach past the body on every side.
+    full = stretched(src, body, source)
+    (solid, grown), _ = compare(inputs, group, drawn_query(inputs, group, full, t), drawn_query(inputs, group, p, t), close)
+    if grown.wrong < solid.wrong and grown.blurred < solid.blurred and grown.beats(few):
+        p = full
+    p, t = compact(p, t)
     stand = t + len(rest.points), src.tri_m[body], src.tri_o[body], np.full(len(t), FREE)
     rest.points = np.concatenate([rest.points, p])
     rest.shown = tuple(np.concatenate([a[~leaves], b]) for a, b in zip(rest.shown, stand))

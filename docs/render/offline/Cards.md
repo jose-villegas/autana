@@ -76,6 +76,25 @@ green nor the orange linden group got cards. For leaves left as geometry,
 triangles. Optional [thinning](Mesh-Import.md#thin) keeps a share of the
 remaining pieces and enlarges them to preserve area.
 
+### Plants left without a card
+
+One fit covers all the leaves of a material, and may cover only some of its
+plants well enough. Thinning would draw the others as a few enlarged leaves.
+`foliage.recover` joins them into clusters within `CARD_RADIUS` of each other
+and offers each cluster, in this order:
+
+1. **Cards of its own**, from up to `CARD_LIMIT` planes, whatever the other
+   clusters spent. They must pass the usual checks and draw fewer triangles than
+   the thinned leaves. The ring counts only views that show the cluster in
+   `MIN_PIXELS` or more, since a ring eye can stand behind a building.
+2. **Its solid body**, the largest connected piece of each plant, such as the
+   dark box inside a clipped hedge. It must cover as much of the outline as a
+   card (`CARD_SILHOUETTE_MIN`). It stretches to the plant's box when that is
+   nearer the source.
+
+Either must be nearer the source than the thinned leaves in outline and depth,
+from eyes one object diagonal away. Otherwise the thinned leaves stay.
+
 ### Covered branches
 
 The region test cannot see the cover of a leaf that left the mesh for a
