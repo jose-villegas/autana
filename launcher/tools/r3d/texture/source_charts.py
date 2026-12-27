@@ -12,6 +12,7 @@ import numpy as np
 
 from r3d.geometry import (TriangleSearch, barycentric, corner_edges, face_normals, nearest_triangles, triangle_search,
                           weld_map)
+from r3d.mesh_asset import LOD_NONE
 from r3d.texture import held_pages, texture_asset
 from r3d.texture.uv_transfer import (CHARTS, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs, drawn_tint,
                                      matched, name_for_mesh, pack_luvs, texel_uvs, texture_name)
@@ -172,6 +173,12 @@ def cluster_charts(tris, uv, material, area, vertices, side, first_page=NONE):
     return codes, charts
 
 
+def page_codes(tris, page, uv, area):
+    """cluster_charts()'s code per triangle of one cluster of picture triangles, `tris` any vertex numbers."""
+    vertices, local = np.unique(tris, return_inverse=True)
+    return cluster_charts(local.reshape(-1, 3), uv, np.asarray(page), area, len(vertices), 0, first_page=0)[0]
+
+
 def source_luvs(mesh, layout, material_ids, pages=None):
     """The Luvs of `mesh` (lit_mesh.read_lit_mesh's) over its source's `layout`, in the bake's frame, for source
     materials `material_ids`. `pages` is held_pages.match()'s (page, UVs) per triangle, its pages numbered as the
@@ -221,6 +228,19 @@ def _used_pages(mesh, held):
     return [held.pages[k] for k in used], (number[page], uv)
 
 
+def _check_pictures(mesh, mesh_id, codes, page):
+    """Raise where a triangle on a picture `page` draws plain, or a coarser level takes its place."""
+    counts = [cluster[3] for cluster in mesh.clusters]
+    paged = (page >= 0) & (face_normals(np.asarray(mesh.pos), np.asarray(mesh.tris))[1] > 0)
+    left = [parent != LOD_NONE for _, parent in mesh.lod or [(LOD_NONE, LOD_NONE)] * len(counts)]
+    for wrong, what in ((paged & (codes == PLAIN), "draw plain"),
+                        (paged & np.repeat(left, counts), "give way to a coarser level")):
+        if wrong.any():
+            clusters = np.unique(np.repeat(np.arange(len(counts)), counts)[wrong])
+            raise ValueError(f"{mesh_id}: {np.count_nonzero(wrong)} picture triangles {what}, on pages "
+                             f"{np.unique(page[wrong]).tolist()}, in clusters {clusters.tolist()}")
+
+
 def source_entries(mesh, mesh_id, source, layout, patterns, pages=None):
     """The pack rows (name, type, bytes) texturing `mesh_id` over `source` and its `layout`: one LTEX per source
     material matching `patterns` that has a texture, those of the picture `pages` (held_pages.Hold) it draws, and the
@@ -235,6 +255,8 @@ def source_entries(mesh, mesh_id, source, layout, patterns, pages=None):
     if not chosen and not entries:
         return []
     luvs = source_luvs(mesh, layout, chosen, matches)
+    if matches is not None:
+        _check_pictures(mesh, mesh_id, luvs.codes, matches[0])
     rows = [(texture_name(mesh_id, k), texture_asset.TYPE,
              texture_asset.pack_ltex(texture_asset.material_texture(source.textures[i].levels[0], layout.size,
                                                                     drawn_tint(mesh, luvs, k))))

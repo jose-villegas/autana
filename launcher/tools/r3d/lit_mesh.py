@@ -19,7 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "device"))
 import gfx_color  # noqa: E402  (path must be set up first)
 from build.c_header import read_define  # noqa: E402
 from r3d.mesh_asset import BLOB_HEADER, CLUSTER, LOD_NONE, NODE, TYPE, back_entries, back_runs  # noqa: E402
-from r3d.geometry import distinct_corners
+from r3d.geometry import distinct_corners, face_normals
 from r3d.worker_pool import NULL_RECORDER
 from r3d.meshopt import build_meshlets  # noqa: E402
 from r3d import mesh_bundle
@@ -116,7 +116,7 @@ def local_vertices(tris):
 
 def bake_lit_mesh(positions, rgb, tris, double, position_scale=POSITION_SCALE, leaf_triangles=LEAF_TRIANGLES,
                   meshlet_triangles=MESHLET_TRIANGLES, face_rgb=None, vertex_uvs=None, vertex_pages=None,
-                  back_rgb=None, back_face_rgb=None, page_of=None):
+                  back_rgb=None, back_face_rgb=None, pictures_of=None):
     """Bakes positions (model units), rgb (0..255 per vertex) and tris
     (counter-clockwise seen from the front, `double` one flag per triangle)
     into a SimpleNamespace holding pos, rgb, tris, clusters, nodes, the
@@ -129,8 +129,8 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=POSITION_SCALE, l
     (beside face_rgb) are what a double-sided triangle shows from behind,
     returned as back_rgb and back_face_colors; they weld and cut with the
     front colours. Six-channel rgb or face_rgb holds the back colours beside
-    the front ones already (both_sides()). `page_of(mesh)` is a picture page per triangle, -1 for none: no cluster
-    holds more pages than it can draw."""
+    the front ones already (both_sides()). `pictures_of(mesh)` is its held_pages.Pictures: their triangles are
+    clustered apart from the rest, no more to a cluster than it can draw."""
     q = np.round(np.asarray(positions) * position_scale).astype(np.int64)
     flat = face_rgb is not None
     front = face_rgb if flat else rgb
@@ -149,10 +149,14 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=POSITION_SCALE, l
         q, col, tris, double, face = weld_quantised(q, col, np.asarray(tris, dtype=np.int64), double, face)
     tris, double, face = canonical_order(tris, double, face)
     if vertex_uvs is None:
-        entries = meshlet_entries(q, tris, double, face, meshlet_triangles)
-        if page_of is not None:
-            entries = [part for entry in entries
-                       for part in _drawable(entry, page_of(SimpleNamespace(pos=q, tris=entry["tris"])))]
+        if pictures_of is None:
+            entries = meshlet_entries(q, tris, double, face, meshlet_triangles)
+        else:
+            paged = pictures_of(SimpleNamespace(pos=q, tris=tris)).page >= 0
+            rest, pictures = (meshlet_entries(q, tris[own], double[own], None if face is None else face[own],
+                                              meshlet_triangles) for own in (~paged, paged))
+            entries = rest + [part for entry in pictures for part in
+                              _drawable(entry, pictures_of(SimpleNamespace(pos=q, tris=entry["tris"])), q)]
     else:
         pages = vertex_pages[tris]
         if np.any(pages != pages[:, :1]):
@@ -222,19 +226,20 @@ def meshlet_entries(q, tris, double, face, meshlet_triangles):
     return entries
 
 
-def _drawable(entry, page):
-    """The cluster `entry` in parts of at most CHARTS of its triangles' picture pages `page`, the largest first and
-    those with none (-1) beside them."""
-    from r3d.texture.luvs_layout import CHARTS
+def _drawable(entry, pictures, q):
+    """The cluster `entry` of picture triangles over the ticks `q`, in parts whose charts draw every triangle that spans
+    an area. `pictures` is its held_pages.Pictures."""
+    from r3d.texture.source_charts import page_codes
 
-    pages, count = np.unique(page[page >= 0], return_counts=True)
-    if len(pages) <= CHARTS:
-        return [entry]
-    part = np.zeros(len(page), dtype=int)
-    for rank, number in enumerate(pages[np.argsort(-count, kind="stable")]):
-        part[page == number] = rank // CHARTS
-    return [dict(entry, tris=entry["tris"][part == k], face=None if entry["face"] is None else entry["face"][part == k])
-            for k in range(part.max() + 1)]
+    area = face_normals(q, entry["tris"])[1]
+
+    def parts(rows):
+        codes = page_codes(entry["tris"][rows], pictures.page[rows], pictures.uv[rows], area[rows])
+        drawn = (codes > 0) | (area[rows] == 0)
+        return [rows] if drawn.all() else parts(rows[drawn]) + parts(rows[~drawn])
+
+    return [dict(entry, tris=entry["tris"][rows], face=None if entry["face"] is None else entry["face"][rows])
+            for rows in parts(np.arange(len(area)))]
 
 
 def assemble(q, col, entries, position_scale, leaf_triangles, groups=None, vertex_uvs=None):
@@ -438,11 +443,11 @@ def build_lit_mesh(positions, rgb, tris, double, recorder=None, colourless=False
     return mesh
 
 
-def with_pages_apart(source, page_of):
+def with_pages_apart(source, pictures_of):
     """`source`'s finest clusters as a mesh with those of one picture page side by side at one end, in the half that
-    holds most of them, so a split leaves each page in one part. `page_of(mesh)` is a page per triangle, -1 for none."""
+    holds most of them, so a split leaves each page in one part. `pictures_of(mesh)` is its held_pages.Pictures."""
     clusters = [cluster for cluster, keep in zip(source.clusters, finest(source)) if keep]
-    page = page_of(source)
+    page = pictures_of(source).page
     own = [page[c[2]:c[2] + c[3]].max() for c in clusters]
     second = {number: np.flatnonzero(np.equal(own, number)).mean() >= len(clusters) / 2 for number in set(own) - {-1}}
     order = sorted(range(len(clusters)), key=lambda k: 0 if own[k] < 0 else 1 if second[own[k]] else -1)
@@ -463,16 +468,17 @@ def with_pages_apart(source, page_of):
     return result
 
 
-def rest_bundle_entries(name, positions, rgb, tris, double, recorder=None, morph=None, page_of=None, **options):
-    """Build the rest bundle entries and return the joined mesh for offline use. `page_of` is with_pages_apart()'s."""
+def rest_bundle_entries(name, positions, rgb, tris, double, recorder=None, morph=None, pictures_of=None, **options):
+    """Build the rest bundle entries and return the joined mesh for offline use. `pictures_of` is
+    with_pages_apart()'s."""
     recorder = NULL_RECORDER if recorder is None else recorder
-    if page_of is not None:
-        options["page_of"] = page_of
+    if pictures_of is not None:
+        options["pictures_of"] = pictures_of
     with recorder.step("meshlets", len(tris), summed=True) as step:
         try:
             meshes = [build_lit_mesh(positions, rgb, tris, double, **options)]
         except MeshIndexLimit as error:
-            source = error.mesh if page_of is None else with_pages_apart(error.mesh, page_of)
+            source = error.mesh if pictures_of is None else with_pages_apart(error.mesh, pictures_of)
             clusters = [cluster for cluster, keep in zip(source.clusters, finest(source)) if keep]
 
             def build_range(first, end):

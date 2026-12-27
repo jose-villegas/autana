@@ -55,6 +55,22 @@ def read(entries):
     return Hold(pages, np.frombuffer(data, DTYPE, offset=at).reshape(-1, WIDTH))
 
 
+class Pictures(NamedTuple):
+    """What a mesh's triangles draw of a Hold."""
+    page: np.ndarray    # per triangle, -1 for none
+    uv: np.ndarray      # (triangles, 3, 2) corner UVs in 1/16 texel
+    corner: np.ndarray  # per point: whether a triangle of the Hold, in this mesh or another, has a corner there
+
+
+def pictures(held, mesh):
+    """The Pictures of `mesh` (its pos in ticks, and tris)."""
+    own = np.unique(held.rows[:, :TICKS].reshape(-1, AXES), axis=0)
+    points = np.asarray(mesh.pos, dtype=DTYPE)
+    _, number = np.unique(np.vstack([own, points]), axis=0, return_inverse=True)
+    number = number.ravel()
+    return Pictures(*match(held, points, mesh.tris), np.isin(number[len(own):], number[:len(own)]))
+
+
 def match(held, ticks, tris):
     """(page or -1, corner UVs in 1/16 texel) of each triangle of `tris` over the points `ticks`."""
     own = held.rows[:, :TICKS].reshape(-1, AXES)

@@ -9,7 +9,9 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import lit_mesh, mesh_bundle  # noqa: E402
+from r3d.geometry import face_normals  # noqa: E402
 from r3d.lit_mesh import bundle_entries, build_lit_mesh, read_bundle_mesh  # noqa: E402
+from r3d.lod.bake_levels import bake_lit_mesh  # noqa: E402
 from r3d.lod.levels_stage import levels  # noqa: E402
 from r3d.texture import held_pages, scaled_texture, source_charts, texture_asset as ltex, uv_transfer  # noqa: E402
 
@@ -42,6 +44,24 @@ def textured(hold, points, tris):
     rows = source_charts.source_entries(stored, "m", None, None, [], pages=hold)
     return stored, {name: (kind, blob) for name, kind, blob in rows}
 
+
+WALL = 24  # cells a side of paged_wall()
+CELL = 10
+WALL_CLUSTER = 16
+
+
+def paged_wall():
+    """(points, triangles, hold): a flat wall of cells whose middle columns lie on three pages, one above the other."""
+    across, up = np.meshgrid(np.arange(WALL + 1), np.arange(WALL + 1))
+    points = np.column_stack([across.ravel(), up.ravel(), np.zeros(across.size)]) * CELL
+    corner = (np.arange(WALL)[:, None] * (WALL + 1) + np.arange(WALL)).ravel()
+    quads = np.column_stack([corner, corner + 1, corner + WALL + 2, corner + WALL + 1])
+    tris = quads[:, FACES].reshape(-1, 3)
+    column, row = (np.repeat(part, 2) for part in (corner % (WALL + 1), corner // (WALL + 1)))
+    paged = np.flatnonzero((column >= WALL // 3) & (column < 2 * WALL // 3))
+    hold = held_pages.hold(points, tris[paged], points[tris[paged]][..., :2] / CELL, row[paged] // (WALL // 3),
+                           [page(1), page(2), page(3)], SCALE)
+    return points, tris, hold
 
 class HeldPageTests(unittest.TestCase):
     def test_an_entry_reads_back(self):
@@ -138,6 +158,58 @@ class HeldPageTests(unittest.TestCase):
             luvs = uv_transfer.decode({name: blob for name, _, blob in rows}[uv_transfer.name_for_mesh("m")])
             finest = np.repeat(lit_mesh.finest(stored), [cluster[3] for cluster in stored.clusters])
             self.assertEqual(((luvs.codes != uv_transfer.PLAIN) & finest).sum(), 6)
+
+    def test_every_level_draws_every_picture_triangle_as_it_is(self):
+        """On a flat wall with three pages in its middle, which the levels would otherwise join and simplify."""
+        points, tris, hold = paged_wall()
+        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
+                              position_scale=SCALE, meshlet_triangles=WALL_CLUSTER)
+        entries = [*bundle_entries("m", mesh), held_pages.entry("m", hold)]
+        done, _ = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", True, WALL_CLUSTER))
+        stored = read_bundle_mesh(done, "m")
+        rows = source_charts.source_entries(stored, "m", None, None, [], pages=held_pages.read(done))
+        luvs = uv_transfer.decode({name: blob for name, _, blob in rows}[uv_transfer.name_for_mesh("m")])
+        self.assertGreater(len(stored.groups), 1)
+        counts = [cluster[3] for cluster in stored.clusters]
+        area = face_normals(stored.pos, stored.tris)[1]
+        cuts = lit_mesh.object_cuts(stored)
+        self.assertLess(lit_mesh.cut_count(stored, cuts[-1]), len(tris) * 3 // 4, "the wall around them simplifies")
+        for shown, error in zip(cuts, [0, *np.sort(stored.groups[:, 4])]):
+            drawn = np.repeat(shown, counts)
+            page, _ = held_pages.match(hold, stored.pos, stored.tris[drawn])
+            np.testing.assert_array_equal(np.bincount(page[page >= 0], minlength=3), np.bincount(hold.rows[:, 9]))
+            np.testing.assert_array_equal(luvs.codes[drawn] != uv_transfer.PLAIN, page >= 0)
+            if error <= 1:  # a level that drops a piece is charged for it
+                self.assertEqual(area[drawn].sum(), (WALL * CELL * SCALE) ** 2, "no crack beside them, nothing twice")
+
+    def test_a_page_placed_twice_at_one_corner_takes_two_charts(self):
+        """Three placements on one page around the middle vertex, so one cluster would need three charts."""
+        points = np.array([[0, 0, 0], [10, 0, 0], [0, 10, 0], [-10, 0, 0], [0, -10, 0]], dtype=float)
+        tris = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]])
+        texels = np.stack([TEXELS[:3] + [40 * k, 0] for k in range(3)])
+        hold = held_pages.hold(points, tris, texels, np.zeros(3, int), [page(1)], SCALE)
+        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
+                              position_scale=SCALE)
+        entries = [*bundle_entries("m", mesh), held_pages.entry("m", hold)]
+        done, _ = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", False, 64))
+        rows = source_charts.source_entries(read_bundle_mesh(done, "m"), "m", None, None, [], pages=hold)
+        luvs = uv_transfer.decode({name: blob for name, _, blob in rows}[uv_transfer.name_for_mesh("m")])
+        self.assertTrue((luvs.codes != uv_transfer.PLAIN).all())
+
+    def test_a_picture_that_would_draw_plain_stops_the_bake(self):
+        apart = np.vstack([QUAD + [12 * i, 0, 0] for i in range(3)])
+        tris = np.vstack([FACES + 4 * i for i in range(3)])
+        hold = held_pages.hold(apart, tris, np.tile(TEXELS[FACES], (3, 1, 1)), np.repeat([0, 1, 2], 2),
+                               [page(1), page(2), page(3)], SCALE)
+        with self.assertRaisesRegex(ValueError, "m: 2 picture triangles draw plain"):
+            textured(hold, apart, tris)
+
+    def test_a_picture_a_level_replaces_stops_the_bake(self):
+        points, tris, hold = paged_wall()
+        mesh = bake_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int), position_scale=SCALE,
+                             meshlet_triangles=WALL_CLUSTER)
+        with self.assertRaisesRegex(ValueError, "m: [0-9]+ picture triangles give way to a coarser level"):
+            source_charts.source_entries(mesh, "m", None, None, [], pages=hold)
 
 
 if __name__ == "__main__":

@@ -346,7 +346,8 @@ limits and the mesh report lists every face with the first reason that kept it:
 
 An object no deeper than a drawn pixel goes onto its picture whole. The tile is
 sized by the nearest view. The pages travel in the mesh bundle and the texture
-stage writes them, with or without a `<scene>.textures.toml` row.
+stage writes them, with or without a `<scene>.textures.toml` row. It stops the bake
+if a level would draw one of their triangles plain.
 
 #### walls
 

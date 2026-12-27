@@ -1,4 +1,6 @@
 """CPU levels stage: rebake a fit's rest mesh beside its start's copy entries."""
+from functools import partial
+
 from asset.asset_pack import PackError, parse_pack
 from r3d import lcol_asset, lod_asset, mesh_bundle, morph_asset
 from r3d.curves import curve_format
@@ -42,7 +44,7 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, **opt
     rest, _ = rest_bundle_entries(name, q / mesh.position_scale, rgb, tris, double, position_scale=mesh.position_scale,
                                   meshlet_triangles=meshlet_triangles, face_rgb=face, lod=lod, mesh_builder=bake_lit_mesh,
                                   morph=build_morph if camera is None else None,
-                                  page_of=None if pages is None else lambda part: held_pages.match(pages, part.pos, part.tris)[0],
+                                  pictures_of=None if pages is None else partial(held_pages.pictures, pages),
                                   **options)
     entries = [row for row in entries if row[0] not in replaced]
     if camera is not None:
