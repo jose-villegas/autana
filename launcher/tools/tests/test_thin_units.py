@@ -254,6 +254,7 @@ class LatticeTests(unittest.TestCase):
             views = ProbeViews([np.r_[eye, -normal]], [np.r_[eye + group.unit.axes[:, 0] * BAR_HEIGHT, -normal]],
                                {'spacing': distance})
             job, = albedo_jobs(settings)
+            job.settings.walls = None  # Alone and seen from one side, the barrier would be a wall.
             with patch.object(emit.probes, 'select', return_value=views):
                 plan = mesh_import.selection.select_source(job, None, isolated, alpha_tested(src.textures), carve=False)
             report = plan.reports[src.names[group.material]]
