@@ -659,10 +659,30 @@ drag_console(lab_t* lab, const char* args) {
     return true;
 }
 
+/* "eye": where the drawn camera stands in the world and the way it looks. */
+static __attribute__((noinline)) void
+eye_console(const lab_t* lab) {
+    const entity_t camera = camera_active();
+    if (handle_is_none(camera)) {
+        (void)printf("%s_ERR no camera is drawn\n", lab->reply_tag);
+    } else {
+        const transformf_t pose = transform_world(camera);
+        const vec3f_t ahead = quatf_rotate(pose.rotation, vec3f_unit_z());
+        (void)printf("%s eye=%.3f,%.3f,%.3f ahead=%.4f,%.4f,%.4f\n%s_END\n", lab->reply_tag, (double)pose.position.x,
+                     (double)pose.position.y, (double)pose.position.z, (double)ahead.x, (double)ahead.y,
+                     (double)ahead.z, lab->reply_tag);
+    }
+    (void)fflush(stdout);
+}
+
 bool
 lab_console(lab_t* lab, const char* args) {
     if (strcmp(args, "scenes") == 0) {
         list_scenes(lab);
+        return true;
+    }
+    if (strcmp(args, "eye") == 0) {
+        eye_console(lab);
         return true;
     }
     if (strncmp(args, SCENE_WORD, sizeof SCENE_WORD - 1) == 0) {

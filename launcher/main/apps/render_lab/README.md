@@ -23,6 +23,7 @@ near clearance, it backs out along the view ray. Other walls have no protection.
 | `render scene <key>` | Switches to that scene: `RENDER scene=<key>`, then `RENDER_END`; `RENDER_ERR` for an unknown key |
 | `render pose <ms>` | Stops the scene's camera path at `<ms>` along it: `RENDER pose=<ms>`, or `RENDER_ERR` with no path |
 | `render pose play` | Plays the path again: `RENDER pose=play` |
+| `render eye` | The drawn camera in the world: `RENDER eye=<x>,<y>,<z> ahead=<x>,<y>,<z>`, its view direction |
 | `render drag` | Reports `RENDER drag=Turn` or `RENDER drag=Pan` |
 | `render drag toggle` | Switches modes on an orbit scene with the menu closed, then reports the mode |
 | `render fly <right> <up> <forward> <drag x> <drag y> <wheel>` | Steers the camera for one step, the three axes each -1, 0 or 1; silent, so autana prints `sent`. Flight ends on its own after a second with no line (`tools/fly.py` sends these) |

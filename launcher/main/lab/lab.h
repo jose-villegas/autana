@@ -133,7 +133,8 @@ bool lab_menu_open(const lab_t* lab);
  * scenes' ("MY"). */
 const char* lab_reply_tag(const lab_t* lab);
 
-/* "scenes" lists keys; "scene <key>" switches next frame. "pose <ms>" holds
+/* "scenes" lists keys; "scene <key>" switches next frame. "eye" reports the
+ * drawn camera's world position and view direction. "pose <ms>" holds
  * the path there; "pose play" resumes it. "drag" reports Turn or Pan;
  * "drag toggle" switches modes. Other words go to hooks.console, then to
  * the showing scene's console. */
