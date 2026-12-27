@@ -129,9 +129,11 @@ test_the_default_far_level_is_four(void) {
 static __attribute__((noinline)) void
 assert_default_settings(const render_context_t* c, const raster_rig_t* r) {
     /* Before settings, the raster always culled, fitted depth and batched;
-     * partial redraw draws the same picture; LOD switches at once, as it did. */
+     * partial redraw draws the same picture; LOD switches at once, as it did.
+     * Thin curves draw wherever a mesh carries them. */
     const render_settings_t on = {.cull = true,
                                   .depth_fit = true,
+                                  .curves = true,
                                   .batched = true,
                                   .partial_redraw = true,
                                   .lod = {.tolerance_px = 2.0F,
