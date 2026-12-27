@@ -415,10 +415,11 @@ def source_pictures(job, scene, src, units, bar_views, query):
 
 
 def source_walls(job, scene, src, units, pictures, bar_views, query):
-    """(the source's Walls, `units` with those a wall takes a part of marked `flush`, so no card draws them)."""
+    """(the source's Walls, `units` with those a wall takes a part of marked `flush`, so no card draws them).
+    They take nothing a sign has or a material's card may."""
     settings = job.settings
     views, _ = bar_views()
-    held = np.zeros(len(src.tri_v), dtype=bool)
+    held = card_decide.card_rows(src, settings, units)
     for picture in pictures:
         held[picture.rows] = True
         for end in picture.ends:

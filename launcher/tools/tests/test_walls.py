@@ -3,12 +3,13 @@ import pathlib
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d.source import walls  # noqa: E402
+from r3d.source import selection, walls  # noqa: E402
 from tests.r3d_env import needs_llvm  # noqa: E402
 from tests.test_pictures import Scene, picture_texture  # noqa: E402
 
@@ -282,6 +283,35 @@ class WallTests(unittest.TestCase):
         held[np.array(scene.o) == 1] = True
         self.assertEqual(found(scene, held=held)[1], [])
 
+    @needs_llvm
+    def test_a_wall_takes_nothing_a_card_may_own(self):
+        """Cards are chosen after the walls, so what they may choose is left to them: a material they always take, and
+        a see-through one."""
+        scene = grid(house(steps=6, pane=None), (300, 100, 340, 140), 1.0, 2, 2, 1)
+        cards = SimpleNamespace(never=(), always=("print",))
+        settings = SimpleNamespace(cards=cards, alpha_keep=0.5, seed=1, double_sided=(),
+                                   walls=SimpleNamespace(texel=TEXEL, layers=False))
+        src, views = scene.source(), SimpleNamespace(training=[], face_lens=1.0)
+        with patch.object(selection, "nearest_seen", return_value=front_only), \
+                patch.object(selection, "open_views", return_value=[]), \
+                patch.object(selection, "drawn_focal", return_value=FOCAL):
+            taken, _ = selection.source_walls(SimpleNamespace(settings=settings), None, src, [], [],
+                                              lambda: (views, 64), lambda: None)
+        rows = np.concatenate([wall.rows for wall in taken]) if taken else np.empty(0, int)
+        self.assertGreater(len(rows), 0)
+        self.assertFalse((src.tri_m[rows] == 1).any())
+
+    @needs_llvm
+    def test_a_wall_prints_nothing_that_is_drawn_in_front_of_it(self):
+        """What lies behind its plane it hides, so that it prints."""
+        for height, printed in ((2.0, False), (-2.0, True)):
+            scene = grid(house(steps=6, window=(300, 100, 340, 140), pane=None), (300, 100, 340, 140), height, 2, 2, 1)
+            src = scene.source()
+            other = src.tri_o == 2
+            _, (wall,) = found(scene, held=other)
+            bare, both = (texel(walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None, others=others), 306, 134)
+                          for others in (np.zeros(len(other), bool), other))
+            self.assertEqual(np.allclose(bare, both), printed)
     @needs_llvm
     def test_pictures_cover_the_wall(self):
         src, (wall,) = found(house())

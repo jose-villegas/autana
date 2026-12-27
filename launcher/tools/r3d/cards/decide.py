@@ -191,6 +191,16 @@ def candidate_materials(src, settings, reserved=()):
         yield material, share, ids, excluded
 
 
+def card_rows(src, settings, units):
+    """The mask of the triangles a material's cards may replace, whether or not the bars of `units` take theirs first."""
+    rows = np.zeros(len(src.tri_v), bool)
+    if settings.cards is not None:
+        for reserved in ((), tuple(unit_copies(src, units))):
+            for _, _, ids, _ in candidate_materials(src, settings, reserved):
+                rows[ids] = True
+    return rows
+
+
 def promote_repeats(src, rules, materials, position_scale):
     """Add FREE_REPEAT to `rules` in place when at least MIN_COPIES untouched copies of a whole
     object share a candidate cutout. The rule stays if the material returns to geometry. Touching
