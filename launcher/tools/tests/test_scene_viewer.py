@@ -346,6 +346,16 @@ bind = { camera = "camera" }
     def test_checkpoint_replay_every_view(self):
         self.check_fixture("check_render_checkpoint.sh", "checkpoint")
 
+    def test_a_camera_cut_through_the_library_picks_every_level_again(self):
+        build = self.root / "library"
+        generator = ["-G", "Ninja"] if shutil.which("ninja") else []
+        for command in (["cmake", "-S", str(TOOLS / "render"), "-B", str(build), *generator, "-DCMAKE_C_COMPILER=gcc",
+                         "-DCMAKE_CXX_COMPILER=g++"],
+                        ["cmake", "--build", str(build), "--parallel", "4", "--target", "render_library_test"],
+                        [str(build / "render_library_test"), str(self.out / "assets")]):
+            run = subprocess.run(command, capture_output=True, text=True, timeout=600, cwd=self.root)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
     def test_every_declared_view_name_is_accepted(self):
         run, _ = self.render("--view", "invalid")
         self.assertNotEqual(run.returncode, 0)

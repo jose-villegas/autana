@@ -403,6 +403,8 @@ table size, ordered signatures and layout against `render_library.h` before
 calling a slot. Set the pack folder before opening a run. One loaded image
 has one host: close the run and free its checkpoints before the next open,
 and call `render_library_shutdown()` before the last unload.
+`transform_set_local()` moves a camera on; a host that jumps it, as one does
+redrawing a paused frame from a new pose, calls `camera_cut()` too.
 
 Declare each slot once in `RENDER_EXPORTS`. A changed signature, order or
 meaning needs a new `AUTANA_RENDER_INTERFACE` and a matching consumer.
