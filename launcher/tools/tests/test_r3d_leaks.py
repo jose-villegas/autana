@@ -496,9 +496,11 @@ class LeakProbeTests(unittest.TestCase):
         faces = self.pos[self.tris[[inside, inside + 1]]]
         # Three times as large and a unit behind, so no slit shows beside it at a shallow angle.
         behind = faces * 3 - faces.mean(axis=(0, 1)) * 2 - [1.0, 0.0, 0.0]
-        for double, cover, holed in ((), None, True), ((0,), None, False), ((), behind, False):
-            with self.subTest(double=double, cover=cover is not None):
-                fronts = leaks.FrontFaces(double, cover)
+        away = behind[:, ::-1]
+        for double, cover, both, holed in (((), None, False, True), ((0,), None, False, False), ((), behind, False, False),
+                                           ((), away, False, True), ((), away, True, False)):
+            with self.subTest(double=double, cover=cover is not None, both=both, holed=holed):
+                fronts = leaks.FrontFaces(double, cover, both)
                 probes = leaks.LeakProbes(self.pos, self.tris, *CAMERA, fronts=fronts, materials=materials)
                 self.assertEqual(probes.holes(self.pos, self.tris, materials=materials), [])
                 holes = probes.holes(self.pos, turned, materials=materials)

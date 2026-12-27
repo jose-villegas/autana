@@ -120,15 +120,16 @@ def view_batches(views, changed=None, *, samples=1, ray_limit=None):
 
 class FrontFaces:
     """What the device draws: a face turned away is looked through, unless its material is in `double`. The faces of
-    `cover` (n, 3, 3) are drawn beside every mesh and never simplified; they block from both sides."""
+    `cover` (n, 3, 3) are drawn beside every mesh and never simplified; `both` marks those drawn from both sides."""
 
-    def __init__(self, double, cover=None):
+    def __init__(self, double, cover=None, both=False):
         self.double = np.asarray(sorted(double), dtype=int)
         self.cover = np.empty((0, 3, 3)) if cover is None else np.asarray(cover, dtype=float)
+        self.both = np.broadcast_to(np.asarray(both, dtype=bool), len(self.cover))
 
     def query(self, positions, tris, materials):
         faces = np.arange(len(self.cover) * 3).reshape(-1, 3) + len(positions)
-        solid = np.concatenate([np.isin(materials, self.double), np.ones(len(faces), dtype=bool)])
+        solid = np.concatenate([np.isin(materials, self.double), self.both])
         return FrontQuery(np.concatenate([positions, self.cover.reshape(-1, 3)]), np.concatenate([tris, faces]), solid)
 
 

@@ -395,7 +395,8 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
             openings, camera = None, seal_camera(scene)
             if camera is not None:
                 flat = [*([outlines] if picture_count else []), *([bars] if bar_count else [])]
-                openings = FrontFaces(double_sided, np.concatenate([p[t] for p, _, t, _ in flat]) if flat else None)
+                openings = FrontFaces(double_sided, np.concatenate([p[t] for p, _, t, _ in flat]) if flat else None,
+                                      np.repeat([False, True], [picture_count, bar_count]))
             allocation = Allocation(
                 tri_o=owners, object_names=src.object_names, material_names=src.names, selection=selected,
                 double_sided=double_sided,
