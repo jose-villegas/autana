@@ -13,6 +13,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d.cards import CARD_LIMIT, CARD_RADIUS, CARD_SPILL_MAX, choose, decide, emit, foliage, volume
 from r3d.fit.held_parts import EXACT, FREE, PINNED
+from r3d.objects.instances import place
 from r3d.source import selection
 from r3d.source.selection import StandInOwnership
 from r3d.thin import AGGREGATE_PIECES_MIN
@@ -157,10 +158,11 @@ class ResidualTest(unittest.TestCase):
         offsets = np.array([0., 10., 10.5, 20.])[owners] * CARD_RADIUS
         points = np.tile(np.eye(3), (len(owners), 1))
         points[:, 0] += np.repeat(offsets, 3)
+        points[:, 1] *= 1 + np.repeat(owners, 3)  # No two objects are copies.
         tris = np.arange(len(points)).reshape(-1, 3)
         materials = np.zeros(len(owners), int)
         self.src = NS(p=points, tri_v=tris, tri_t=tris, tri_m=materials, tri_o=owners,
-                      names=['fern'], object_names=['A', 'B', 'C', 'D'])
+                      names=['fern'], object_names=['A', 'B', 'C', 'D'], textures=[None])
         first = decide.Instance('0', np.eye(3), np.zeros(3), False, 0.)
         group = decide.CardGroup(0, .6, (first,), np.arange(len(owners)))
         self.parent = group, {}, dict(kind='fit', accepted=True, objects_kept=[0], candidates=CARD_LIMIT - 3,
@@ -195,20 +197,27 @@ class ResidualTest(unittest.TestCase):
             trial.ownership.claim(np.array([18]), 'held floor')
             return plan.rest
 
-        with patch.object(emit, 'card_rules', return_value=(src, kept, {})), \
-                patch.object(decide, 'source_units', return_value=[]), \
-                patch.object(decide, 'alpha_dropped', return_value=~kept), \
-                patch.object(emit, 'carded', side_effect=standard), patch.object(emit, 'source_query'), \
-                patch.object(selection, 'probe_views'), patch.object(selection, 'probe_face'), \
-                patch.object(selection, 'returned_floor', return_value=(floor, floor_owners)), \
-                patch.object(selection, 'rest_geometry', side_effect=rest_geometry), \
-                patch.object(foliage, 'recover', create=True) as retry:
-            result = selection.select_source(job, NS(), src, None, carve=True)
-        retry.assert_called_once()
+        def select(changed):
+            plan.returned = np.zeros(len(src.tri_v), bool)
+            with patch.object(emit, 'card_rules', return_value=(src, kept, {})), \
+                    patch.object(decide, 'source_units', return_value=[]), \
+                    patch.object(decide, 'alpha_dropped', return_value=~kept), \
+                    patch.object(emit, 'carded', side_effect=standard), patch.object(emit, 'source_query'), \
+                    patch.object(selection, 'probe_views'), patch.object(selection, 'probe_face'), \
+                    patch.object(selection, 'returned_floor', return_value=(floor, floor_owners)), \
+                    patch.object(selection, 'rest_geometry', side_effect=rest_geometry), \
+                    patch.object(foliage, 'recover', return_value=changed) as retry:
+                result = selection.select_source(job, NS(), src, None, carve=True)
+            retry.assert_called_once()
+            return result
+
+        result = select(False)
         self.assertTrue(result.returned[12])
         self.assertIsNone(result.rest)
         self.assertEqual(result.meshes, [(rows, floor, floor_owners)])
         np.testing.assert_array_equal(result.ownership.claimed, plan.ownership.claimed)
+        # A plant that got its solid body changes the rest without a new card.
+        self.assertIs(select(True).rest, plan.rest)
 
     def test_components_use_only_unclaimed_complete_thinned_owners(self):
         def left():
@@ -223,6 +232,15 @@ class ResidualTest(unittest.TestCase):
         self.assertEqual(left(), [list(range(18, 24))])
         self.plan.rest.shown[3][-1] = PINNED
         self.assertEqual(left(), [])
+
+    def test_copies_share_one_group_wherever_they_stand(self):
+        src = self.src
+        src.p[36:54, 1] *= 4 / 3  # C becomes a copy of D, which stands far from it. B, beside C, is another shape.
+        first, second = foliage.components(src, self.plan, self.parent)
+        self.assertEqual([[c.object_name for c in g.copies] for g in (first, second)], [['2', '3'], ['1']])
+        self.assertEqual([g.triangles.tolist() for g in (first, second)], [list(range(12, 18)), list(range(6, 12))])
+        self.assertEqual(foliage.members(src, first).tolist(), list(range(12, 24)))
+        self.assertEqual(foliage.members(src, second).tolist(), list(range(6, 12)))
 
     def test_excluded_row_and_a_stacked_copy_stay_out_of_the_retry(self):
         group, shape, report = self.parent
@@ -286,7 +304,7 @@ class ResidualTest(unittest.TestCase):
             with patch.object(foliage, 'training', return_value=[]), \
                     patch.object(foliage, 'fits', return_value=[(group, shape, row)]), \
                     patch.object(foliage, 'progressed') as progressed, \
-                    patch.object(foliage, 'stand_body') as stand_body, \
+                    patch.object(foliage, 'stand_body', return_value=False) as stand_body, \
                     patch.object(foliage, 'beats_leaves', return_value=better):
                 foliage.recover(self.pricing, self.plan, [self.parent], claim)
             progressed.assert_called_once()
@@ -318,12 +336,27 @@ class ResidualTest(unittest.TestCase):
 
     @needs_llvm
     def test_a_spent_first_fit_leaves_planes_for_every_separate_plant(self):
+        plan, _ = self.recovered_quads(1.5)
+        self.assertEqual([r['candidates'] for _, _, r in plan.accepted], [CARD_LIMIT, 1, 1])
+
+    @needs_llvm
+    def test_copies_share_one_card_set_and_its_page(self):
+        plan, corners = self.recovered_quads(1.)
+        self.assertEqual([r['candidates'] for _, _, r in plan.accepted], [CARD_LIMIT, 1])
+        group, shape, report = plan.accepted[-1]
+        self.assertEqual((report['copies'], report['drawn'], report['pages'], report['objects_kept']), (2, 4, 1, [1, 2]))
+        for copy, source in zip(group.copies, corners[1:], strict=True):
+            centre = place(shape['positions'], copy.linear, copy.position).mean(axis=0)
+            np.testing.assert_allclose(centre, source.mean(axis=0), atol=CARD_RADIUS / 10)
+    def recovered_quads(self, stretch):
+        """Three leaf quads far apart, the last one `stretch` times as high, after a first fit that kept only the first."""
         from r3d.mesh_source import load_source
         from tests.test_cards import SIDE, card_settings, leaf_import, quads
 
         p, t = quads()
         offsets = np.array([-3., 0., 3.]) * CARD_RADIUS
-        points = np.vstack([p + [x, 0, 0] for x in offsets])
+        corners = [p * [1., high, 1.] + [x, 0, 0] for x, high in zip(offsets, (1., 1., stretch))]
+        points = np.vstack(corners)
         triangles = np.vstack([t + i * len(p) for i in range(len(offsets))])
         uv = np.tile(p[:, :2] / SIDE + .5, (len(offsets), 1))
         with tempfile.TemporaryDirectory() as directory:
@@ -352,15 +385,15 @@ class ResidualTest(unittest.TestCase):
         def claim(target, groups):
             for sub, shape, _ in groups:
                 match = decide.replaced_triangles(src, [shape['rule']['match']])
-                np.testing.assert_array_equal(np.flatnonzero(match), sub.triangles)
-                target.ownership.claim(sub.triangles, 'new')
+                np.testing.assert_array_equal(np.flatnonzero(match), foliage.members(src, sub))
+                target.ownership.claim(np.flatnonzero(match), 'new')
 
         self.assertEqual(len(list(foliage.partial(src, plan))), 1)
         foliage.recover(inputs, plan, [parent], claim)
-        self.assertEqual([r['candidates'] for _, _, r in plan.accepted], [CARD_LIMIT, 1, 1])
         self.assertEqual(len(plan.rest.shown[0]), 0)
         self.assertTrue(plan.ownership.claimed[:-1].all())
         self.assertFalse(plan.ownership.claimed[-1])
+        return plan, corners
 
 @needs_llvm
 class BodyTest(unittest.TestCase):
@@ -404,8 +437,9 @@ class BodyTest(unittest.TestCase):
         inputs = NS(src=src, settings=settings, scene=scene, query=emit.source_query(src, settings))
         with patch.object(foliage, 'components', return_value=[group]), patch.object(foliage, 'training'), \
                 patch.object(foliage, 'fits', return_value=[(group, None, report)]):
-            foliage.recover(inputs, plan, [None], self.fail)
+            changed = foliage.recover(inputs, plan, [None], self.fail)
         tris, materials, owners, hold = rest.shown
+        self.assertEqual(changed, bool((hold == FREE).all()))
         return rest.points[tris], hold, src.p[src.tri_v[:len(box)]], grown
 
     def test_the_solid_body_replaces_a_few_huge_leaves(self):

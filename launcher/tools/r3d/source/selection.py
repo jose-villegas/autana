@@ -604,8 +604,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             trial.ownership = deepcopy(plan.ownership)
             trial.rest = plan.rest or rest_geometry(job, scene, src, trial, carve=carve, recorder=recorder)
             inputs = SimpleNamespace(src=src, settings=settings, scene=scene, query=query())
-            foliage.recover(inputs, trial, parents, claim)
-            if len(trial.accepted) > len(plan.accepted):
+            if foliage.recover(inputs, trial, parents, claim):
                 plan = trial
     if copy_names is not None:
         for group, shape, _ in plan.accepted:
