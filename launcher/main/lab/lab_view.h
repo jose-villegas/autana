@@ -1,7 +1,9 @@
 /*
  * lab_view: the view tunables every lab has, declared once here and
  * registered per lab under its name: "<name>.scale", "<name>.present",
- * "<name>.layout", "<name>.orbit_ms" and "<name>.orbit_zoom".
+ * "<name>.layout", "<name>.orbit_ms", "<name>.orbit_zoom" and the finger's
+ * paces, "<name>.pan", ".zoom", ".turn_strong", ".pan_strong" and
+ * ".zoom_strong".
  */
 #pragma once
 
@@ -22,6 +24,15 @@
 #define LAB_ORBIT_ZOOM_UNIT 100
 #define LAB_ORBIT_ZOOM_MAX  (4 * LAB_ORBIT_ZOOM_UNIT)
 
+/* pan and zoom are in thousandths of the longest side of the scene's box, for
+ * a drag across the picture's shorter side. */
+#define LAB_PACE_UNIT       1000
+#define LAB_PACE_DEFAULT    60
+/* How many times over the strong intensity moves. */
+#define LAB_STRONG_MAX      20
+#define LAB_STRONG_TURN     2
+#define LAB_STRONG_TRAVEL   4
+
 /* The framebuffer layout a lab asks for when it enters a scene. */
 typedef enum {
     LAB_LAYOUT_FULL,
@@ -31,14 +42,19 @@ typedef enum {
 } lab_layout_t;
 
 typedef enum {
-    LAB_VIEW_SCALE,      /* in hundredths: 200 renders at half size */
-    LAB_VIEW_PRESENT,    /* a camera_present_t */
-    LAB_VIEW_LAYOUT,     /* a lab_layout_t, taken at the next enter or scene switch */
-    LAB_VIEW_ORBIT_MS,   /* 0 holds an orbiting camera where it is steered; otherwise
+    LAB_VIEW_SCALE,       /* in hundredths: 200 renders at half size */
+    LAB_VIEW_PRESENT,     /* a camera_present_t */
+    LAB_VIEW_LAYOUT,      /* a lab_layout_t, taken at the next enter or scene switch */
+    LAB_VIEW_ORBIT_MS,    /* 0 holds an orbiting camera where it is steered; otherwise
                           * it also turns once about its subject every orbit_ms */
-    LAB_VIEW_ORBIT_ZOOM, /* where an orbiting camera starts and a double tap returns it, in
+    LAB_VIEW_ORBIT_ZOOM,  /* where an orbiting camera starts and a long press returns it, in
                           * LAB_ORBIT_ZOOM_UNITs of the distance that fits its subject from
                           * every angle; taken at the next enter or scene switch */
+    LAB_VIEW_PAN,         /* how far a drag pans, and a zoom walks, in a scene the camera */
+    LAB_VIEW_ZOOM,        /* walks through, in LAB_PACE_UNITs of its box */
+    LAB_VIEW_TURN_STRONG, /* the strong intensity's factor for each drag */
+    LAB_VIEW_PAN_STRONG,
+    LAB_VIEW_ZOOM_STRONG,
     LAB_VIEW_COUNT,
 } lab_view_tunable_t;
 
@@ -69,3 +85,7 @@ lab_layout_t lab_view_layout(const lab_view_t* view);
 int lab_view_orbit_ms(const lab_view_t* view);
 /* orbit_zoom as a multiple of the fitting distance: 1 fits the subject. */
 float lab_view_orbit_zoom(const lab_view_t* view);
+/* LAB_VIEW_PAN or LAB_VIEW_ZOOM as a share of the scene box's longest side. */
+float lab_view_pace(const lab_view_t* view, lab_view_tunable_t pace);
+/* A LAB_VIEW_*_STRONG factor. */
+float lab_view_strong(const lab_view_t* view, lab_view_tunable_t strong);

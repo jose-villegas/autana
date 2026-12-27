@@ -3,19 +3,36 @@
 A development-only lab for the renderer: software-rendered mesh scenes behind
 one HUD and scene picker. Each scene has a key, and `render scenes` lists them.
 
-Press **PWR** briefly to switch between **Turn** and **Pan**. The HUD flashes
-the mode. BOOT opens the menu. Each scene or variant starts in Turn.
+BOOT opens the menu. A drag pauses playback and moves the camera; release to
+coast. The HUD flashes each change of mode or strength, and a scene starts in
+Turn at normal strength.
 
-A drag pauses playback. Pan slides the picture with your finger at the depth
-of the orbit target. Release to coast. Turn and zoom use the new target.
-Tap then drag down to zoom in or up to zoom out. Double-tap to reset and resume.
+| Gesture | Does |
+|---|---|
+| **PWR**, briefly | steps through **Turn**, **Pan** and **Zoom**, what a drag does |
+| drag in Pan | up and down along the world's up, sideways level, the picture going with the finger |
+| drag in Zoom, or tap then drag in any mode | down for closer, up for farther |
+| double tap | switches between normal and strong movement ("Pan x4") |
+| hold still for 0.6 s | back home, and the scene plays on |
 
-In a room, both eye and target stay inside the walls. Otherwise a scene can
-set `lab_orbit_reach_t.pan_bounds` to a box around the area to inspect.
+In Sponza and Bistro a zoom walks: eye and focus go along the view together, so
+a turn always looks round from where you stand. In a scene that circles a
+subject (capybara, herd, stress) it changes the distance to it.
 
-Without a box the target stays inside the fitted sphere or within one starting
-orbit distance of a path's focus. If the eye enters the fitted sphere plus
-near clearance, it backs out along the view ray. Other walls have no protection.
+A pan reaches as far as the scene's box, grown by a quarter of its longest side;
+backdrops do not count. In a room, both eye and target stay inside the walls. A
+scene can set `lab_orbit_reach_t.pan_bounds` to a box of its own. A camera
+fitted to a subject backs out along its view if it would enter the subject's
+sphere. Other surfaces have no protection.
+
+| Tunable | Default | Range | Is |
+|---|---|---|---|
+| `render_lab.pan`, `render_lab.zoom` | 60 | 1 to 1000 | how far a drag across the picture's shorter side pans or walks, in thousandths of the longest side of the scene's box |
+| `render_lab.pan_strong`, `render_lab.zoom_strong` | 4 | 1 to 20 | how many times as far the strong setting goes |
+| `render_lab.turn_strong` | 2 | 1 to 20 | the same for a turn |
+
+Round a subject a pan follows the finger at the subject's depth instead, and
+only the strong factors apply.
 
 | Console command | Result |
 |---|---|
@@ -24,8 +41,9 @@ near clearance, it backs out along the view ray. Other walls have no protection.
 | `render pose <ms>` | Stops the scene's camera path at `<ms>` along it: `RENDER pose=<ms>`, or `RENDER_ERR` with no path |
 | `render pose play` | Plays the path again: `RENDER pose=play` |
 | `render eye` | The drawn camera in the world: `RENDER eye=<x>,<y>,<z> ahead=<x>,<y>,<z>`, its view direction |
-| `render drag` | Reports `RENDER drag=Turn` or `RENDER drag=Pan` |
-| `render drag toggle` | Switches modes on an orbit scene with the menu closed, then reports the mode |
+| `render drag` | What a drag does: `RENDER drag=<Turn\|Pan\|Zoom> intensity=<normal\|strong>` |
+| `render drag toggle` | Goes on to the next mode in a scene the finger steers, with the menu closed, then reports |
+| `render drag strong`, `render drag normal` | Sets the intensity, then reports |
 | `render fly <right> <up> <forward> <drag x> <drag y> <wheel>` | Steers the camera for one step, the three axes each -1, 0 or 1; silent, so autana prints `sent`. Flight ends on its own after a second with no line (`tools/fly.py` sends these) |
 | `render fly pose` | The flown camera: `RENDER fly position=... rotation=... speed=...`, or `RENDER fly=none` when not flying |
 | `render fly release` | Gives the camera back to the scene: `RENDER fly=release` |

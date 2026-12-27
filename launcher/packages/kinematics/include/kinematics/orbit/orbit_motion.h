@@ -4,7 +4,9 @@
  * (pitch), always facing it. Steering turns it directly; let go and it
  * keeps turning, slowing by half every fling half-life; a reset springs it
  * back to its home angles, critically damped: from rest it never overshoots,
- * though a fast swing toward home can cross it once. Every step is solved
+ * though a fast swing toward home can cross it once. Steering may also move
+ * the target, and the transform with it, over the world's axes or along the
+ * view (orbit_motion_input_t.travel). Every step is solved
  * exactly for its dt, so the motion is the same at any frame rate. Any entity
  * can orbit this way: a camera, a light, a prop.
  *
@@ -17,7 +19,6 @@
 #include <stdbool.h>
 
 #include "math/linear/transformf.h"
-#include "math/linear/vec2f.h"
 #include "math/linear/vec3f.h"
 #include "math/scalar/math_const.h"
 
@@ -32,7 +33,8 @@
  * falls below this, so a fling ends on a pose that holds still. A speed
  * only, unlike ORBIT_MOTION_RESET_SETTLED's offset and speed: the coast it
  * cuts short would have gone this times ORBIT_MOTION_FLING_HALF_LIFE_S / ln 2
- * further, about 5e-4 radians. */
+ * further, about 5e-4 radians. Travel stops below this many orbit distances
+ * a second, axis by axis. */
 #define ORBIT_MOTION_COAST_REST                1.0E-3F
 
 /* How fast the fling speed follows the steering while it is held: its speed
@@ -64,7 +66,7 @@ typedef struct {
 
 typedef struct {
     vec3f_t target, home_target;
-    vec3f_t pan_velocity; /* world axes, in orbit distances per second */
+    vec3f_t travel_velocity; /* the target's, over the world's axes, per second */
     orbit_motion_state_t at, home;
     orbit_motion_state_t velocity; /* each per second */
     orbit_motion_limits_t limits;
@@ -75,16 +77,22 @@ typedef struct {
 /* One frame of steering. */
 typedef struct {
     float yaw_turn, pitch_turn; /* radians to turn this frame */
-    bool held;                  /* steering is held: the angles follow it and nothing flings */
-    bool reset;                 /* start springing back to home */
-    float zoom_turn;            /* change in log distance this frame; below 0 is closer */
-    vec2f_t pan;                /* camera right and up, in multiples of the distance */
+    /* Steering is held: the pose follows it and nothing flings. A frame that
+     * steers without it is a release's last stretch: the pose follows that
+     * too, and the fling keeps the speed it had. */
+    bool held;
+    bool reset;      /* start springing back to home */
+    float zoom_turn; /* change in log distance this frame; below 0 is closer */
+    /* Moves the target and the transform together, in the target's units: x
+     * level along the pose's right, y along the world's up whatever the
+     * pitch, z along the view. */
+    vec3f_t travel;
 } orbit_motion_input_t;
 
 /* At home, still, with the default half-lives; `home` is clamped to `limits`. */
 void orbit_motion_init(orbit_motion_t* orbit, vec3f_t target, orbit_motion_state_t home, orbit_motion_limits_t limits);
 
-/* Advances dt_s seconds. Held steering cancels a reset. */
+/* Advances dt_s seconds. Steering cancels a reset. */
 void orbit_motion_update(orbit_motion_t* orbit, const orbit_motion_input_t* input, float dt_s);
 
 /* Where the transform stands, its +z facing the target and its +x level. */

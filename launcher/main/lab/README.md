@@ -18,7 +18,7 @@ app_t my_app = {.name = "My Lab", LAB_APP_CALLBACKS(my_lab)};
 | File | Owns |
 |---|---|
 | `lab.h` | `lab_t`: entering, switching and leaving scenes, the app arena from a scene's entry on, the menu and HUD, the `scenes` / `scene <key>` / `pose <ms>` console words |
-| `lab_view.h` | the view tunables every lab has, `<name>.scale`, `.present`, `.layout`, `.orbit_ms` and `.orbit_zoom`, declared once; `LAB_VIEW()` defines and registers one lab's |
+| `lab_view.h` | the view tunables every lab has, `<name>.scale`, `.present`, `.layout`, `.orbit_ms`, `.orbit_zoom` and the finger's paces, declared once; `LAB_VIEW()` defines and registers one lab's |
 | `lab_scene.h` | `lab_scene_t`, one scene: its hooks (enter, frame, exit, update, orbit, status, controls, console, path) and loading helpers |
 | `lab_orbit.h` | a camera circling one point, fitted to a subject's sphere or taken over where it stands, within a room |
 | `lab_clips.h` | a scene's animation clip picker and blend slider, in the menu and the console |
@@ -48,10 +48,14 @@ may turn about (`lab_path_t.orbit`); one with neither leaves the finger nothing.
 
 | Gesture | A path's camera | A fitted orbit |
 |---|---|---|
-| drag | pauses the scene on the frame shown and turns the camera about the target | the same, about the fitted subject |
-| tap, then drag the second press | pauses it and zooms: down brings the camera closer | the same |
-| double tap | puts the camera back on the path and the scene goes on from the paused moment; an ended path plays again from its start | springs the camera home, and the scene goes on |
+| drag | pauses the scene on the frame shown and turns, pans or zooms the camera, as PWR last chose | the same, about the fitted subject |
+| tap, then drag the second press | pauses it and zooms, whatever a drag does: down brings the camera closer | the same |
+| double tap | switches between normal and strong movement | the same |
+| long press | puts the camera back on the path and the scene goes on from the paused moment; an ended path plays again from its start | springs the camera home, and the scene goes on |
 | single tap | nothing | nothing |
+
+What a drag can do, and in which order PWR steps through it, is one table in
+`lab.c` (`drag_modes`): a row is a name, an action and its strong factor.
 
 ```mermaid
 stateDiagram-v2
@@ -59,25 +63,25 @@ stateDiagram-v2
     [*] --> Playing
     Playing --> Paused: drag or zoom
     Paused --> Paused: drag or zoom
-    Paused --> Playing: double tap
+    Paused --> Playing: long press
     Playing --> Ended: a path that plays once
     Ended --> Paused: drag or zoom
-    Ended --> Playing: double tap, from the start
+    Ended --> Playing: long press, from the start
 ```
 
 A paused scene's clocks stand (`scene_hold_time()`) and its `update()` is not
-called, so a clip chosen meanwhile shows at the double tap. The finger does
+called, so a clip chosen meanwhile shows at the long press. The finger does
 nothing while the app holds the camera (`lab_hooks_t.camera_taken`).
 
 | `lab_path_orbit_t` | Is |
 |---|---|
 | `target` | the subject's point, which the scene moves as the path plays |
 | `ahead` | above 0, in place of a subject: the point that far along the camera's view when the pause came |
-| `reach` | how low the eye goes and how far a zoom reaches |
+| `reach` | how low the eye goes, how far a zoom reaches, or that a zoom walks along the view (`walks`) |
 | `room` | optional walls the eye keeps within |
 
 The pause leaves an animator's or a director's own pause as it is, so a pose held by
-`pose <ms>` can be looked round and stays held after the double tap. `pose <ms>`
+`pose <ms>` can be looked round and stays held after the long press. `pose <ms>`
 and `pose play` take a scene the finger has paused.
 
 ## Where it sits

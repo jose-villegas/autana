@@ -41,6 +41,23 @@
 /* "my pose <ms>": the words before the number. */
 #define POSE_WORD           "pose "
 #define SCENE_WORD          "scene "
+#define DRAG_WORD           "drag"
+
+/* What a long press flashes in the HUD. */
+#define HOME_TITLE          "Home"
+
+/* What a drag does, in the order PWR steps through; a scene starts at the first. */
+static const struct {
+    const char* name;
+    orbit_motion_touch_action_t action;
+    lab_view_tunable_t strong; /* the factor the HUD names */
+} drag_modes[] = {
+    {"Turn", ORBIT_MOTION_TOUCH_TURN, LAB_VIEW_TURN_STRONG},
+    {"Pan", ORBIT_MOTION_TOUCH_PAN, LAB_VIEW_PAN_STRONG},
+    {"Zoom", ORBIT_MOTION_TOUCH_ZOOM, LAB_VIEW_ZOOM_STRONG},
+};
+
+#define DRAG_MODE_COUNT ((int)(sizeof drag_modes / sizeof drag_modes[0]))
 
 void
 lab_register(lab_t* lab) {
@@ -103,6 +120,8 @@ static void resume_scene(lab_t* lab);
 static void
 enter_scene(lab_t* lab) {
     orbit_motion_touch_init(&lab->state.touch);
+    lab->state.drag = 0;
+    lab->state.strong = false;
     lab->state.title = lab_current(lab)->name;
     lab->state.scene_mark = app_arena_mark();
     lab_current(lab)->enter(lab_current(lab));
@@ -490,6 +509,34 @@ take_path_camera(lab_t* lab) {
     return lab_orbit_take(&s->path_orbit, camera, focus, &around->reach, around->room);
 }
 
+/* The box `camera`'s scene fills, in the space its orbit moves in. */
+static box3f_t
+scene_box_round(entity_t camera) {
+    const box3f_t world = scene_bounds_no_backdrop(camera);
+    if (box3f_is_empty(world)) {
+        return world;
+    }
+    const transformf_t parent = transform_world(entity_parent(camera));
+    box3f_t box = box3f_empty();
+    for (int k = 0; k < BOX3_CORNERS; k++) {
+        box = box3f_extend(box, transformf_inverse_point(&parent, box3f_corner(world, k)));
+    }
+    return box;
+}
+
+/* Pauses the scene for the finger; does nothing where it has no camera to
+ * steer. Out of line, its transforms gone before the scene draws. */
+static __attribute__((noinline)) void
+pause_scene(lab_t* lab, lab_orbit_t* fitted) {
+    if (fitted == NULL && !take_path_camera(lab)) {
+        return;
+    }
+    lab_orbit_t* orbit = fitted != NULL ? fitted : &lab->state.path_orbit;
+    lab_orbit_set_scene(orbit, scene_box_round(orbit->camera));
+    lab->state.finger_paused = true;
+    scene_hold_time(true);
+}
+
 /* Lets a scene the finger paused go on from that moment, a path's camera back
  * on its track; does nothing to one it has not. */
 static __attribute__((noinline)) void
@@ -507,30 +554,64 @@ resume_scene(lab_t* lab) {
     }
 }
 
-static const char*
-drag_mode(const lab_t* lab) {
-    return lab->state.touch.pan_per_short_side > 0.0F ? "Pan" : "Turn";
+static void
+flash(lab_t* lab, const char* title) {
+    lab->state.title = title;
+    lab->state.title_ms = SCENE_TITLE_MS;
+}
+
+/* Out of line: a path copy, gone before the scene runs. */
+static __attribute__((noinline)) bool
+finger_steers(const lab_t* lab) {
+    return !lab->state.menu_open && (fitted_orbit(lab) != NULL || shown_path(lab).orbit != NULL)
+           && !handle_is_none(camera_active());
+}
+
+/* "Pan", or "Pan x4" when strong. */
+static void
+flash_mode(lab_t* lab) {
+    lab_state_t* s = &lab->state;
+    const char* name = drag_modes[s->drag].name;
+    const int factor = (int)lab_view_strong(lab->view, drag_modes[s->drag].strong);
+    if (snprintf(s->mode_title, sizeof s->mode_title, s->strong ? "%s x%d" : "%s", name, factor) < 0) {
+        s->mode_title[0] = '\0';
+    }
+    flash(lab, s->mode_title);
 }
 
 static void
-toggle_drag(lab_t* lab) {
-    lab_state_t* s = &lab->state;
-    lab_orbit_t* fitted = fitted_orbit(lab);
-    if (s->menu_open || (fitted == NULL && shown_path(lab).orbit == NULL)) {
+next_drag(lab_t* lab) {
+    if (!finger_steers(lab)) {
         return;
     }
-    const lens_t* lens = camera_lens(camera_active());
-    if (lens != NULL) {
-        orbit_motion_t* m = fitted != NULL ? &fitted->motion : &s->path_orbit.motion;
-        if (!m->resetting) {
-            m->velocity.yaw = 0.0F;
-            m->velocity.pitch = 0.0F;
-            m->pan_velocity = vec3f_zero();
-        }
-        s->touch.pan_per_short_side = s->touch.pan_per_short_side > 0.0F ? 0.0F : 2.0F * lens->half_fov_short_tan;
-        s->title = drag_mode(lab);
-        s->title_ms = SCENE_TITLE_MS;
+    lab_state_t* s = &lab->state;
+    lab_orbit_t* fitted = fitted_orbit(lab);
+    orbit_motion_t* m = fitted != NULL ? &fitted->motion : &s->path_orbit.motion;
+    if (!m->resetting) {
+        m->velocity = (orbit_motion_state_t){0};
+        m->travel_velocity = vec3f_zero();
     }
+    s->drag = (s->drag + 1) % DRAG_MODE_COUNT;
+    flash_mode(lab);
+}
+
+static void
+set_strong(lab_t* lab, bool strong) {
+    if (finger_steers(lab)) {
+        lab->state.strong = strong;
+        flash_mode(lab);
+    }
+}
+
+static orbit_motion_touch_drag_t
+drag_now(const lab_t* lab) {
+    const orbit_motion_touch_action_t action = drag_modes[lab->state.drag].action;
+    if (!lab->state.strong) {
+        return (orbit_motion_touch_drag_t){action, 1.0F, 1.0F, 1.0F};
+    }
+    return (orbit_motion_touch_drag_t){action, lab_view_strong(lab->view, LAB_VIEW_TURN_STRONG),
+                                       lab_view_strong(lab->view, LAB_VIEW_PAN_STRONG),
+                                       lab_view_strong(lab->view, LAB_VIEW_ZOOM_STRONG)};
 }
 
 static bool
@@ -549,11 +630,11 @@ steer_path(lab_t* lab, uint32_t dt_ms, const orbit_motion_input_t* steering) {
 }
 
 /* The finger on the showing scene. A drag or a zoom pauses it on the frame
- * shown and turns its camera about the fitted orbit's subject or the path's
- * (lab_path_orbit_t); a double tap lets it go on. A scene with neither orbit
- * is left alone, as is one whose camera the app has taken. True when the
- * double tap asks for an ended path again. Out of line, its frame gone before
- * the path runs again or the scene updates. */
+ * shown and moves its camera about the fitted orbit's subject or the path's
+ * (lab_path_orbit_t); a double tap changes how strongly; a long press lets it
+ * go on. A scene with neither orbit is left alone, as is one whose camera the
+ * app has taken. True when the long press asks for an ended path again. Out
+ * of line, its frame gone before the path runs again or the scene updates. */
 static __attribute__((noinline)) bool
 steer_scene(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     if (lab->hooks.camera_taken != NULL && lab->hooks.camera_taken()) {
@@ -561,17 +642,26 @@ steer_scene(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     }
     lab_state_t* s = &lab->state;
     if (input->power.pressed && !input->boot.pressed) {
-        toggle_drag(lab);
+        next_drag(lab);
     }
     const viewport_t panel = {GFX_WIDTH, GFX_HEIGHT, display_quarter_now()};
-    const orbit_motion_input_t steering = orbit_motion_touch_step(&s->touch, input, dt_ms, panel, shell_home_edge());
+    const orbit_motion_touch_drag_t drag = drag_now(lab);
+    const orbit_motion_input_t steering =
+        orbit_motion_touch_step(&s->touch, input, dt_ms, panel, shell_home_edge(), &drag);
+    if (s->touch.double_tapped) {
+        set_strong(lab, !s->strong);
+    }
+    if (steering.reset && finger_steers(lab)) {
+        flash(lab, HOME_TITLE);
+    }
     lab_orbit_t* fitted = fitted_orbit(lab);
     const bool moved = steering.yaw_turn != 0.0F || steering.pitch_turn != 0.0F || steering.zoom_turn != 0.0F
-                       || !vec2f_equal(steering.pan, vec2f_zero());
-    if (moved && !s->finger_paused && (fitted != NULL || take_path_camera(lab))) {
-        s->finger_paused = true;
-        scene_hold_time(true);
+                       || !vec3f_equal(steering.travel, vec3f_zero());
+    if (moved && !s->finger_paused) {
+        pause_scene(lab, fitted);
     }
+    s->path_orbit.pace =
+        (lab_orbit_pace_t){lab_view_pace(lab->view, LAB_VIEW_PAN), lab_view_pace(lab->view, LAB_VIEW_ZOOM)};
     if (fitted == NULL) {
         return steer_path(lab, dt_ms, &steering);
     }
@@ -648,13 +738,15 @@ request_scene(lab_t* lab, const char* key) {
 
 static __attribute__((noinline)) bool
 drag_console(lab_t* lab, const char* args) {
-    const bool toggle = strcmp(args, "drag toggle") == 0;
-    if (toggle) {
-        toggle_drag(lab);
-    } else if (strcmp(args, "drag") != 0) {
+    if (strcmp(args, DRAG_WORD " toggle") == 0) {
+        next_drag(lab);
+    } else if (strcmp(args, DRAG_WORD " strong") == 0 || strcmp(args, DRAG_WORD " normal") == 0) {
+        set_strong(lab, strcmp(args, DRAG_WORD " strong") == 0);
+    } else if (strcmp(args, DRAG_WORD) != 0) {
         return false;
     }
-    (void)printf("%s drag=%s\n%s_END\n", lab->reply_tag, drag_mode(lab), lab->reply_tag);
+    (void)printf("%s drag=%s intensity=%s\n%s_END\n", lab->reply_tag, drag_modes[lab->state.drag].name,
+                 lab->state.strong ? "strong" : "normal", lab->reply_tag);
     (void)fflush(stdout);
     return true;
 }
