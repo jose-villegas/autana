@@ -133,6 +133,11 @@ ones, in free space inside the camera region and aimed at the copy. Coverage,
 spill, silhouette and the ring's radius all use them. A group that none of its
 eyes sees is reported as `unseen` and stays geometry.
 
+For scoring only, `clumps.apart` moves the colour layers of a plane
+`LAYER_GAP_STEPS` ray steps off each other. In one plane, a ray that passes a
+cut-out texel would step past the other layers too. The baked quads stay in one
+plane.
+
 ## Card price
 
 First compare silhouettes against the [alpha-tested source](Bake-Method.md#fidelity-against-a-reference).
