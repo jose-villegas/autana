@@ -410,7 +410,9 @@ Keep the first two words fixed. For shared structs list each accessed
 field in `render_layout`, including nested fields and the enum values the
 consumer interprets. Include size and alignment for values and storage
 the caller supplies, not private tails behind borrowed pointers. Bump the
-interface for an incompatible layout. Run `ctest --test-dir build/render-host`
+interface for an incompatible layout. The number of debug views is not part
+of it: a consumer lists them by calling `render_context_debug_view_name()`
+from `RENDER_DEBUG_VIEW_SHADED` up until it returns NULL. Run `ctest --test-dir build/render-host`
 after the standalone build to check loading and reopening.
 
 Scene builds use CMake under their output folder. `--deps` reads a temporary

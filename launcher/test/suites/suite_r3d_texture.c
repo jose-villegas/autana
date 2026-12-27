@@ -2682,37 +2682,26 @@ test_a_mask1_chart_draws_textured_under_a_writer_marking_only_kept_pixels(void) 
     TEST_ASSERT_EQUAL_INT(drawn, marked_pixels());
 }
 
-/* An INDEX4 chart under a writer is drawn as the plain mesh: the same
- * colours and depth, the writer marking what the plain draw covers; with no
- * writer it does draw textured. */
+/* A writer changes no pixel of an INDEX4 chart, and marks all it covers. */
 static void
-test_an_index4_chart_under_a_writer_draws_exactly_as_plain(void) {
+test_an_index4_chart_draws_textured_under_a_writer(void) {
     scene_t* s = scene_fixture();
     two_triangles(s, code_at(0, 1) | code_at(1, 1), 1);
     clear();
-    r3d_span_target_t plain_target = target_at(0);
-    r3d_span_writer_t plain_writer;
-    with_marking_writer(&plain_target, &plain_writer);
-    draw_scene_into(s, &plain_target, false);
-    const int plain_marks = marked_pixels();
-    memset(marks, 0, PIXELS * sizeof *marks);
-    r3d_span_target_t textured_target = target_at(1);
-    textured_target.writers = &plain_writer;
-    textured_target.writer_count = 1;
-    draw_scene_into(s, &textured_target, true);
-    draw_scene(s, 2, true);
-    TEST_ASSERT_EQUAL_INT(covered_pixels(0), plain_marks);
-    TEST_ASSERT_EQUAL_INT(plain_marks, marked_pixels());
-    for (int i = 0; i < PIXELS; i++) {
-        TEST_ASSERT_EQUAL_HEX16_MESSAGE(colours_of(0)[i], colours_of(1)[i], "a colour differs from the plain draw");
-        TEST_ASSERT_EQUAL_HEX16_MESSAGE(depths_of(0)[i], depths_of(1)[i], "a depth differs from the plain draw");
-    }
+    draw_scene(s, 0, false);
+    draw_scene(s, 1, true);
+    r3d_span_target_t target = target_at(2);
+    r3d_span_writer_t writer;
+    with_marking_writer(&target, &writer);
+    draw_scene_into(s, &target, true);
     int textured_differs = 0;
     for (int i = 0; i < PIXELS; i++) {
-        textured_differs += colours_of(2)[i] != colours_of(0)[i];
+        TEST_ASSERT_EQUAL_HEX16_MESSAGE(colours_of(1)[i], colours_of(2)[i], "a writer changed a colour");
+        TEST_ASSERT_EQUAL_HEX16_MESSAGE(depths_of(1)[i], depths_of(2)[i], "a writer changed a depth");
+        textured_differs += colours_of(1)[i] != colours_of(0)[i];
     }
-    TEST_ASSERT_GREATER_THAN_MESSAGE(0, textured_differs,
-                                     "the writerless draw is not textured: the test tells nothing");
+    TEST_ASSERT_GREATER_THAN_MESSAGE(0, textured_differs, "the draw is not textured: the test tells nothing");
+    TEST_ASSERT_EQUAL_INT(covered_pixels(0), marked_pixels());
 }
 
 /* Whether target `a` and `b` hold the same colour and depth in columns
@@ -2767,18 +2756,16 @@ mixed_scene_drawn(void) {
 }
 
 /* The left triangle on chart 0, an INDEX4 material; the right on chart 1, a
- * MASK1 one. Under a writer the left draws exactly as plain and the right
- * as the textured, cut draw, the writer marking only its kept pixels. */
+ * MASK1 one. A writer changes neither, and marks only the pixels they drew. */
 static void
-test_under_a_writer_a_mask1_triangle_is_cut_and_an_index4_one_is_plain(void) {
+test_under_a_writer_a_mask1_triangle_is_cut_and_an_index4_one_is_whole(void) {
     scene_t* s = mixed_scene_drawn();
     background(2);
     r3d_span_target_t target = target_at(2);
     r3d_span_writer_t writer;
     with_marking_writer(&target, &writer);
     draw_scene_into(s, &target, true);
-    expect_columns_equal(2, 0, 0, LEFT_COLUMNS, "the INDEX4 triangle is not the plain one");
-    expect_columns_equal(2, 1, LEFT_COLUMNS, SIDE, "the MASK1 triangle is not the textured one");
+    expect_columns_equal(2, 1, 0, SIDE, "the writer's draw is not the textured one");
     int left_textured = 0;
     for (int i = 0; i < PIXELS; i++) {
         left_textured += (i % SIDE) < LEFT_COLUMNS && colours_of(1)[i] != colours_of(0)[i];
@@ -3207,8 +3194,8 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_the_rasters_far_level_reaches_the_fill);
     RUN_TEST(test_set_texture_keeps_divide_px_and_the_bend_in_steps_and_rounds_a_fine_bend_up);
     RUN_TEST(test_a_mask1_chart_draws_textured_under_a_writer_marking_only_kept_pixels);
-    RUN_TEST(test_an_index4_chart_under_a_writer_draws_exactly_as_plain);
-    RUN_TEST(test_under_a_writer_a_mask1_triangle_is_cut_and_an_index4_one_is_plain);
+    RUN_TEST(test_an_index4_chart_draws_textured_under_a_writer);
+    RUN_TEST(test_under_a_writer_a_mask1_triangle_is_cut_and_an_index4_one_is_whole);
     RUN_TEST(test_under_a_writer_a_cluster_with_no_material_draws_plain);
     RUN_TEST(test_under_a_writer_a_mesh_with_no_vertex_colours_draws_plain);
     RUN_TEST(test_in_a_morph_a_mask1_chart_is_cut_and_an_index4_one_is_plain);
