@@ -427,16 +427,17 @@ def source_pictures(job, scene, src, units, bar_views, query):
 
 def source_walls(job, scene, src, units, pictures, bar_views, query):
     """(the source's Walls, `units` with those a wall takes a part of marked `flush`, so no card draws them).
-    They take nothing a sign has or a material's card may."""
+    They take nothing a sign has or a material's card may. A card may still draw what it may own and no wall took."""
     settings = job.settings
     views, _ = bar_views()
-    held = card_decide.card_rows(src, settings, units)
+    held = np.zeros(len(src.tri_v), dtype=bool)
     for picture in pictures:
         held[picture.rows] = True
         for end in picture.ends:
             held[end.rows] = True
     nearest = nearest_seen(query(), open_views(src, views.training, settings.double_sided), views.face_lens)
-    walls = find_walls(src, nearest, drawn_focal(job, scene), settings.walls.texel, held, pictures)
+    walls = find_walls(src, nearest, drawn_focal(job, scene), settings.walls.texel,
+                       held | card_decide.card_rows(src, settings, units), pictures)
     for wall in walls:
         held[wall.rows] = True
     return walls, [replace(unit, flush=True) if held[unit.triangles].any() else unit for unit in units]

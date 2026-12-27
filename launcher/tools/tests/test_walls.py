@@ -9,6 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from r3d.cards.units import ThinUnit  # noqa: E402
 from r3d.source import selection, walls  # noqa: E402
 from tests.r3d_env import needs_llvm  # noqa: E402
 from tests.test_pictures import Scene, picture_texture  # noqa: E402
@@ -300,11 +301,15 @@ class WallTests(unittest.TestCase):
             with self.subTest(always), patch.object(selection, "nearest_seen", return_value=front_only), \
                     patch.object(selection, "open_views", return_value=[]), \
                     patch.object(selection, "drawn_focal", return_value=FOCAL):
-                taken, _ = selection.source_walls(SimpleNamespace(settings=settings), None, src, [], [],
-                                                  lambda: (views, 64), lambda: None)
+                units = [ThinUnit(np.flatnonzero(src.tri_o == owner), np.zeros(3), np.eye(3), np.ones(3), 0)
+                         for owner in (0, 2)]
+                taken, units = selection.source_walls(SimpleNamespace(settings=settings), None, src, units, [],
+                                                      lambda: (views, 64), lambda: None)
                 rows = np.concatenate([wall.rows for wall in taken]) if taken else np.empty(0, int)
                 self.assertGreater(len(rows), 0)
                 self.assertFalse((src.tri_o[rows] == 2).any())
+                self.assertEqual([unit.flush for unit in units], [True, False], "a card draws what no wall took")
+
     @needs_llvm
     def test_a_wall_prints_nothing_that_is_drawn_in_front_of_it(self):
         """What lies behind its plane it hides, so that it prints."""
