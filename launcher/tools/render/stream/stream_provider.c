@@ -669,6 +669,7 @@ attach_texturing(stream_mesh_t* m, uint32_t id, const int16_t (*uvs)[2]) {
         texture->format = material.format;
         texture->size_log2 = material.size_log2;
         texture->levels = material.levels;
+        texture->always = material.format == R3D_TEXTURE_MASK1;
         memcpy(texture->colormap, material.colormap, sizeof texture->colormap);
         for (int l = 0; l < material.levels; l++) {
             texture->texels[l] = at;
@@ -860,6 +861,7 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
     if (row->textured && !open_mesh_texturing(&m->mesh, &m->own.textures, &m->own.texture_bytes, pack, entry.name)) {
         return false;
     }
+    m->mesh.tiles_plain = row->textured == FRAME_RECORD_TEXTURED_ALWAYS;
     if (row->kind == FRAME_RECORD_BATCH && !open_batch(m, row->batch, pack)) {
         return false;
     }

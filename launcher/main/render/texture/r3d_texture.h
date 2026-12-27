@@ -33,7 +33,7 @@
 #define R3D_TEXTURE_AT_LEVELS           5U
 #define R3D_TEXTURE_AT_TINT             6U /* r, g, b: the hue the colormap lights the pattern with */
 #define R3D_TEXTURE_TINT_RGB            3U /* the tint's r, g, b */
-#define R3D_TEXTURE_TINT_BYTES          6U /* the tint, its palette's scale (r3d_texture_scale.h) and two zero bytes */
+#define R3D_TEXTURE_TINT_BYTES          6U /* the tint, then r3d_texture_scale.h's bytes */
 #define R3D_TEXTURE_AT_PALETTE_OFF      12U
 #define R3D_TEXTURE_AT_TEXELS_OFF       16U
 #define R3D_TEXTURE_COLOURS             16  /* INDEX4's palette, and every texture's colormap row */
@@ -62,6 +62,7 @@ typedef struct {
     uint8_t size_log2;                             /* level 0's side */
     uint8_t levels;                                /* level 0 and its mips, each half the last */
     uint8_t scale;                                 /* the bits its palette is shifted down by */
+    bool always;                                   /* never draws plain: MASK1, or marked so in its entry */
     const uint8_t* palette;                        /* the asset's, while it stays open; NULL when not known */
     /* Panel RGB565 of each colour's albedo at each light level: a span
      * reads one a pixel. A streamer may point `texels` elsewhere: the span
@@ -140,7 +141,8 @@ int r3d_texture_segment_px(int divide_px, float affine_bend, float extent, float
 /* A mesh's textures, set on r3d_lit_mesh_t.texturing: up to
  * R3D_TEXTURE_CHARTS charts per cluster, each a material, a UV per vertex
  * per chart, and a code per triangle naming the chart it draws with. The
- * rest of the cluster draws plain, as do a blended cluster's INDEX4 charts. */
+ * rest of the cluster draws plain, as do a blended cluster's charts whose
+ * material does not always draw. */
 #define R3D_TEXTURE_NONE     0xFFU /* a chart with no material: it and every later chart of its cluster unused */
 #define R3D_TEXTURE_UV_SHIFT 4     /* a stored UV is 1/16 texel */
 #define R3D_TEXTURE_CHARTS   2
@@ -189,14 +191,15 @@ int r3d_texture_uvs_material_count(const asset_view_t* uvs);
 /* An absent LUVS sibling leaves uvs->data NULL with ASSET_OK. */
 asset_status_t r3d_texture_open_uvs(const asset_pack_t* pack, const char* mesh_id, asset_view_t* uvs);
 
-/* Whether mesh `mesh_id` in `pack` has an LUVS sibling naming a MASK1
- * material, in `cuts`; false without one. A cut is coverage, not shading, so
- * such a mesh never draws plain. Opens only the material headers. Any status
- * but ASSET_OK leaves `cuts` false and says which sibling is malformed. */
-asset_status_t r3d_texture_mesh_cuts(const asset_pack_t* pack, const char* mesh_id, bool* cuts);
+/* Whether mesh `mesh_id` in `pack` has an LUVS sibling naming a material that
+ * always draws, in `always`; false without one. A MASK1 cut is coverage and a
+ * marked picture stands in for geometry, so neither draws plain. Opens only
+ * the material headers. Any status but ASSET_OK leaves `always` false and
+ * says which sibling is malformed. */
+asset_status_t r3d_texture_mesh_always(const asset_pack_t* pack, const char* mesh_id, bool* always);
 
-/* Whether any of `texturing`'s materials is MASK1. */
-bool r3d_texture_texturing_cuts(const r3d_mesh_texturing_t* texturing);
+/* Whether any of `texturing`'s materials always draws. */
+bool r3d_texture_texturing_always(const r3d_mesh_texturing_t* texturing);
 
 /* Whether `texturing` fits `mesh`: the counts it was made for, and every
  * triangle's chart and UVs inside them. */

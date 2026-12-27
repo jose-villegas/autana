@@ -229,5 +229,5 @@ def picture_pages(pictures, loss=LOSS, lit=False):
         hue = (means[list(group)] / (means[list(group)] @ LUMA)[:, None]).mean(axis=0)
         pages.append(Scaled(texture_asset.Indexed(
             tuple(int(c) for c in np.rint(BYTE_MAX * hue / hue.max())), [tuple(int(c) for c in row) for row in palette],
-            [texels.tolist() for texels in levels]), scale))
+            [texels.tolist() for texels in levels]), scale, always=True))
     return Packed(pages, [places[k] for k in own], means[own])

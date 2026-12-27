@@ -11,7 +11,7 @@
 #include "apps/render_lab/sponza_content.h"
 #include "apps/render_lab/tests/scene_suite.h"
 #include "core/memory.h"
-#include "render/texture/r3d_texture.h"
+#include "render/r3d_lit_mesh.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 
@@ -67,18 +67,23 @@ test_every_family_leaves_a_profiled_visit_its_room(void) {
     }
 }
 
+/* Whether `e` draws its tiles, not only the textures that always draw, such as a leaf card. */
+static bool
+draws_tiles(entity_t e) {
+    const r3d_lit_mesh_t* mesh = renderer_mesh(e);
+    return mesh->texturing != NULL && !mesh->tiles_plain;
+}
+
 /* Turns `bake`'s textures `on` and asserts every part under it took the
- * setting; returns how many. A cut, such as a leaf card, draws either way. */
+ * setting; returns how many. */
 static int
 check_parts_textured(entity_t bake, bool on) {
     int parts = 0;
     TEST_ASSERT_TRUE_MESSAGE(renderer_set_textured(bake, on, NULL), entity_name(bake));
-    TEST_ASSERT_EQUAL_MESSAGE(on, renderer_mesh(bake)->texturing != NULL, entity_name(bake));
+    TEST_ASSERT_EQUAL_MESSAGE(on, draws_tiles(bake), entity_name(bake));
     for (entity_t e = entity_next(bake, ENTITY_NONE); !handle_is_none(e); e = entity_next(bake, e)) {
-        const r3d_mesh_texturing_t* drawn = renderer_has_textures(e) ? renderer_mesh(e)->texturing : NULL;
-        const bool cuts = drawn != NULL && r3d_texture_texturing_cuts(drawn);
-        if (renderer_has_textures(e) && !cuts) {
-            TEST_ASSERT_EQUAL_MESSAGE(on, drawn != NULL, entity_name(e));
+        if (renderer_has_textures(e)) {
+            TEST_ASSERT_EQUAL_MESSAGE(on, draws_tiles(e), entity_name(e));
             parts++;
         }
     }

@@ -107,7 +107,13 @@ typedef struct __attribute__((packed)) {
 
 /* Instances first, then batches, each numbered from 0 in that order. `faces`
  * is 1 when `colours` holds one RGB565 per triangle, 0 for RGB888 per vertex.
- * `textured` and `backdrop` carry the mesh's texturing and instance's backdrop flags. */
+ * `textured` is one of frame_record_textured_t; `backdrop` is the instance's flag. */
+typedef enum {
+    FRAME_RECORD_TEXTURED_NONE = 0,
+    FRAME_RECORD_TEXTURED_ALL = 1,
+    FRAME_RECORD_TEXTURED_ALWAYS = 2, /* only the materials that always draw */
+} frame_record_textured_t;
+
 typedef struct __attribute__((packed)) {
     uint16_t index;
     uint8_t kind, placed, faces, textured, backdrop;

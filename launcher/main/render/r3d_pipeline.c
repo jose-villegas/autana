@@ -1325,18 +1325,17 @@ draw_textured(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const r3d_pipe
 }
 
 /* Triangle `t`'s code with DRAW_TEXTURED, else R3D_TEXTURE_PLAIN. Under
- * the target's writers, and in a blend (`blends`), only a MASK1 chart draws
- * textured: an INDEX4 one draws plain there. A cut is coverage, so a MASK1
- * chart never draws plain; in a blend it draws whole, without the dither band
- * or the morph's colours. */
+ * the target's writers, in a blend (`blends`) and with the mesh's tiles
+ * plain, only a chart whose material always draws is textured. In a blend it
+ * draws whole, without the dither band or the morph's colours. */
 static inline __attribute__((always_inline)) unsigned
 texture_code(const r3d_lit_mesh_t* mesh, int cluster, int t, draw_mode_t mode, bool blends) {
     if ((mode & DRAW_TEXTURED) == 0) {
         return R3D_TEXTURE_PLAIN;
     }
     const unsigned code = r3d_texture_triangle_code(mesh->texturing, t);
-    return code != R3D_TEXTURE_PLAIN && ((mode & DRAW_WRITES) != 0 || blends)
-                   && r3d_texture_chart_material(mesh->texturing, cluster, (int)code - 1)->format != R3D_TEXTURE_MASK1
+    return code != R3D_TEXTURE_PLAIN && ((mode & DRAW_WRITES) != 0 || blends || mesh->tiles_plain)
+                   && !r3d_texture_chart_material(mesh->texturing, cluster, (int)code - 1)->always
                ? R3D_TEXTURE_PLAIN
                : code;
 }
@@ -1551,7 +1550,7 @@ draw_reading_textured(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const 
 
 /* Chooses once per draw whether the target's writers follow each fill,
  * whether clusters behind drawn depth are skipped, and whether the mesh's
- * textures are drawn: under writers, only its MASK1 ones (texture_code()). */
+ * textures are drawn: under writers, only those that always draw (texture_code()). */
 void
 r3d_pipeline_draw(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint16_t* clusters, int count,
                   const r3d_pipeline_vertex_t* cs, const r3d_pipeline_rows_t* rows, const r3d_span_target_t* target,
