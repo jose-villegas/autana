@@ -2,11 +2,13 @@
 if it flew alone, a launch split into small chunks gives the same bytes, empty and all-masked launches run, and a hit
 filter or surface table built from one source never answers for another."""
 
+import gc
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+import weakref
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -282,7 +284,6 @@ class SurfaceTableTests(unittest.TestCase):
         np.testing.assert_array_equal(tri_m, want_m)
         np.testing.assert_allclose(uv, want_uv, atol=1e-6)
         np.testing.assert_allclose(albedo, want_albedo, atol=1e-6)
-        self.assertIs(light.surface_table(source, self.mi).source, source)
 
     def test_a_replaced_array_builds_the_table_again_and_a_copy_does_not_hold_the_original_s(self):
         source = self.source()
@@ -291,6 +292,15 @@ class SurfaceTableTests(unittest.TestCase):
         self.check(source)
         self.assertNotIn("_surface_table", vars(self.reversed_copy(source)))
 
+    def test_a_table_leaves_memory_with_its_source(self):
+        source = self.source()
+        self.check(source)
+        table = weakref.ref(light.surface_table(source, self.mi))
+        gc.collect()
+        gc.disable()
+        self.addCleanup(gc.enable)
+        del source
+        self.assertIsNone(table(), "the table and its source hold each other")
     def test_a_copy_answers_from_its_own_triangles_and_the_original_keeps_its_own(self):
         for copy_first in (False, True):
             with self.subTest(copy_first=copy_first):
