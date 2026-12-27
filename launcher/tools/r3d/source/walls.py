@@ -433,11 +433,11 @@ def _tiles(wall, texel):
                     yield part, length
 
 
-def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
+def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None, others=None):
     """The wall's lit Pictures. Rays go in along its normal from REACH in front, past what sticks out of it and past the
     triangles in the mask `hidden`, which stay geometry. A cut-out behind the wall shows where its texture is solid, a
     curtain behind clear glass; one in front of its plane is ivy, geometry too, or lettering, which shows on its own
-    tiles alone."""
+    tiles alone. What the mask `others` says is drawn in some other way it does not print in front of its plane."""
     from scipy import ndimage
 
     axes, front = wall.axes, wall.plane + REACH * texel
@@ -448,6 +448,8 @@ def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None):
              & (~alpha_tested(src.textures)[src.tri_m] | (corners[..., 2] <= wall.plane).all(axis=1)))
     if hidden is not None:
         shown &= ~hidden
+    if others is not None:
+        shown &= ~(others & (corners[..., 2].max(axis=1) > wall.plane))
     shown[wall.stays] = False
     shown[wall.rows] = True
     letters = alpha_tested(src.textures)[src.tri_m] & (corners[..., 2] > wall.plane).all(axis=1)

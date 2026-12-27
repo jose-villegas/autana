@@ -221,14 +221,14 @@ def shade_pictures(found, job, scene, occluder, bounce, *, lit=False):
             [scaled_texture.pack(page) for page in packed.pages])
 
 
-def shade_flat(rest, job, scene, src, occluder, bounce):
+def shade_flat(rest, job, scene, src, occluder, bounce, others=None):
     """shade_pictures() of the signs and of the walls in `rest`, joined. Walls of one main material share pages: a mesh
-    draws no more than MATERIALS_MAX."""
+    draws no more than MATERIALS_MAX. `others` masks the triangles that neither a wall nor the mesh draws."""
     held = np.isin(np.arange(len(src.tri_v)), [row for picture in rest.pictures for row in picture.rows])
     made = [shade_pictures(rest.pictures, job, scene, occluder, bounce)] if rest.pictures else []
     alike = {}
     for wall in rest.walls:
-        for picture in wall_pictures(wall, job.settings.walls.texel, src, job, scene, occluder, bounce, hidden=held):
+        for picture in wall_pictures(wall, job.settings.walls.texel, src, job, scene, occluder, bounce, held, others):
             alike.setdefault(picture.material, []).append(picture)
     made += [shade_pictures(found, job, scene, occluder, bounce, lit=True) for found in alike.values()]
     first = np.cumsum([0, *(len(entries) for *_, entries in made)])
@@ -339,7 +339,10 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
             log(f"held bars: {len(rest.bars)} rectangles, {bar_count} triangles")
         picture_count = 0
         if rest.pictures or rest.walls:
-            outlines, picture_owners, texels, page, entries = shade_flat(rest, job, scene, source, occluder, bounce)
+            others = ownership.claimed
+            for wall in rest.walls:
+                others[wall.rows] = False
+            outlines, picture_owners, texels, page, entries = shade_flat(rest, job, scene, source, occluder, bounce, others)
             picture_count = len(picture_owners)
             represented.update(part_rows(picture_owners, outlines[3]))
             mesh_report['picture_triangles'] = picture_count
