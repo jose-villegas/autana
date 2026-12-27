@@ -195,6 +195,28 @@ class WallTests(unittest.TestCase):
                 src, (wall, *_) = found(scene)
                 self.assertEqual(np.isin(np.flatnonzero(src.tri_o == 2), self.printed(src, wall).rows).all(), goes)
     @needs_llvm
+    def test_a_curtain_behind_the_picture_goes_into_its_wall(self):
+        """The picture shows it and covers it. One behind the wall itself, or a card's, is not the wall's to take."""
+        left, bottom, right, top = WINDOW
+        for name, box, carded, goes in (("window", (left + 5, bottom, right - 5, top), False, True),
+                                        ("a card's", (left + 5, bottom, right - 5, top), True, False),
+                                        ("wall", (300, 100, 340, 140), False, False)):
+            with self.subTest(name):
+                scene = house(pane=-25.0, steps=6)
+                scene.texture = picture_texture(alpha=0.0)
+                scene.m = [0] * len(scene.m)
+                middle, height = (box[0] + box[2]) / 2, (box[1], box[3])
+                for x0, z0, x1, z1 in ((box[0], -20, middle, -12), (middle, -12, box[2], -20)):
+                    scene.fan([(x0, height[0], z0), (x1, height[0], z1), (x1, height[1], z1), (x0, height[1], z0)],
+                              ((0, 0), (1, 0), (1, 1), (0, 1)), 2, 1)
+                src, (wall,) = found(scene)
+                own = np.flatnonzero(src.tri_o == 2)
+                self.assertFalse(np.isin(own, wall.rows).any())
+                mask = np.isin(np.arange(len(src.tri_v)), own) & carded
+                (wall,) = walls.with_hidden_cut_outs(src, [wall], TEXEL, mask, log=lambda _: None)
+                self.assertEqual(np.isin(own, wall.rows).tolist(), [goes] * len(own))
+                self.assertEqual(wall.prints, ())
+    @needs_llvm
     def test_a_cut_out_something_else_owns_keeps_its_owner(self):
         src, wall, own = self.lettered()
         self.assertFalse(np.isin(own, self.printed(src, wall, taken=own[:1]).rows).any())

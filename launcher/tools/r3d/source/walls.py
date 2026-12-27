@@ -356,6 +356,38 @@ def with_cut_outs(src, walls, texel, taken, log=print):
     return out
 
 
+def with_hidden_cut_outs(src, walls, texel, taken, log=print):
+    """`walls`, each with the cut-outs it hides, a window's curtain: whole parts behind its plane, as deep as BEHIND,
+    inside its outline, that a ray of its picture meets. None that has a triangle in the mask `taken`."""
+    import shapely
+
+    rows = np.flatnonzero(alpha_tested(src.textures)[src.tri_m])
+    if not walls or not len(rows):
+        return walls
+    corners, free = src.p[src.tri_v[rows]].astype(float), ~taken[rows]
+    part = np.unique(np.column_stack([src.tri_o[rows], _edge_parts(corners)]), axis=0, return_inverse=True)[1].ravel()
+    free &= np.bincount(part, ~free)[part] == 0
+    query, out = RayQuery(src.p, src.tri_v), []
+    for wall in walls:
+        at = corners @ wall.axes.T
+        off = at[..., 2] - wall.plane
+        hidden = free & (off <= 0).all(axis=1) & (off >= -BEHIND * texel).all(axis=1)
+        hidden[hidden] = shapely.covers(wall.shape, shapely.polygons(at[hidden][..., :2]))
+        hidden &= np.bincount(part, ~hidden)[part] == 0
+        near = np.flatnonzero(hidden)
+        if len(near):
+            points, owner = _lattice(corners[near], LOOK * texel)
+            points += np.outer(REACH * texel + wall.plane - points @ wall.axes[2], wall.axes[2])
+            hit, _, face = query.first_hits(points, np.broadcast_to(-wall.axes[2], points.shape))
+            met = hit & (face == rows[near[owner]])
+            hidden &= np.bincount(part[near[owner[met]]], minlength=part.max() + 1)[part] > 0
+            free &= ~hidden
+        if hidden.any():
+            log(f"wall: hides {len(np.unique(part[hidden]))} cut-outs, {hidden.sum()} triangles")
+        out.append(wall._replace(rows=np.union1d(wall.rows, rows[hidden])))
+    return out
+
+
 def _lattice(corners, step):
     """(points, triangle) no farther than `step` apart on each of the (t, 3, 3) `corners`, edges included."""
     count = np.ceil(np.linalg.norm(corners - np.roll(corners, 1, axis=1), axis=2).max(axis=1) / step).astype(int)

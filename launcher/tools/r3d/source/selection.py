@@ -33,7 +33,7 @@ from r3d.reference_set import probe_face, probe_views
 from r3d.repair import seal_tolerance
 from r3d.source import midsurface
 from r3d.source.pictures import carried, find_pictures, nearest_seen
-from r3d.source.walls import find_walls, open_views, outline_triangles, with_cut_outs
+from r3d.source.walls import find_walls, open_views, outline_triangles, with_cut_outs, with_hidden_cut_outs
 from r3d.thin import pieces, thin, thin_keep
 from r3d.worker_pool import NULL_RECORDER
 
@@ -436,8 +436,9 @@ def source_walls(job, scene, src, units, pictures, bar_views, query):
         for end in picture.ends:
             held[end.rows] = True
     nearest = nearest_seen(query(), open_views(src, views.training, settings.double_sided), views.face_lens)
-    walls = find_walls(src, nearest, drawn_focal(job, scene), settings.walls.texel,
-                       held | card_decide.card_rows(src, settings, units), pictures)
+    carded = held | card_decide.card_rows(src, settings, units)
+    walls = find_walls(src, nearest, drawn_focal(job, scene), settings.walls.texel, carded, pictures)
+    walls = with_hidden_cut_outs(src, walls, settings.walls.texel, carded)
     for wall in walls:
         held[wall.rows] = True
     return walls, [replace(unit, flush=True) if held[unit.triangles].any() else unit for unit in units]

@@ -363,7 +363,8 @@ A wall is a connected upright stretch in one plane, whatever objects it is built
 from. The panes, blinds and frames its outline closes around go with it, each
 welded part whole; a part that sticks out stays a mesh, and so does one that
 something staying a mesh rests against. A passage a sight line runs through stays
-open, and a sign that `pictures` took keeps its place. The outline is a drawn
+open, and a sign that `pictures` took keeps its place. A cut-out the picture covers, a curtain
+behind a window, shows in it and leaves the mesh. The outline is a drawn
 pixel off at most where a probe is nearest. The tiles hold the light, `texel`
 long, so a wall shows neither moving light nor relief close up. Walls of one main
 material share pages; a mesh draws 255 at most, signs and textures included.
