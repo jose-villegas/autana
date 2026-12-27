@@ -321,8 +321,10 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
             local = place(shape['positions'] - first.position, first.linear.T, 0.0)
             placed = shape | {'positions': local, 'rule': dict(match=match)}
             args = src, active_group, placed, query
-            return tuple(silhouette_iou(*args, faces, keep_alpha, views.face_lens, targets=targets)
-                         for faces in (views.training, ring))
+            # The ring stands without looking: from behind a wall, a residual cluster is a stray pixel in a gap.
+            least = 1 if retry is None else probes.MIN_PIXELS
+            return (silhouette_iou(*args, views.training, keep_alpha, views.face_lens, targets=targets),
+                    silhouette_iou(*args, ring, keep_alpha, views.face_lens, targets=targets, least=least))
 
         def support(points):
             return probe_weights(points, views.training, query, views.face_lens, near_floor=near_floor, targets=targets)

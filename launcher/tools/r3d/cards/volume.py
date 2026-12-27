@@ -109,14 +109,15 @@ def card_prediction(src, group, shape, targets, keep_alpha):
     return candidate, RayQuery(candidate.p, candidate.tri_v, hit_filter=AlphaTest(candidate, keep_alpha))
 
 
-def silhouette_iou(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None, prediction=None):
+def silhouette_iou(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None, prediction=None, least=1):
     """Mean silhouette overlap over faces where either mesh shows the group."""
-    report = score_views(src, group, shape, query, faces, keep_alpha, face_lens, targets=targets, prediction=prediction)
+    report = score_views(src, group, shape, query, faces, keep_alpha, face_lens, targets=targets, prediction=prediction,
+                         least=least)
     return None if report is None else report['iou']
 
 
-def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None, prediction=None):
-    """Silhouette IoU by view, plus pooled hit counts, precision and recall."""
+def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None, prediction=None, least=1):
+    """Silhouette IoU by view that shows `least` pixels or more, plus pooled hit counts, precision and recall."""
     if not len(faces):
         return None
     if targets is None:
@@ -156,7 +157,7 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targe
             end = start + (side ** 2 if selected is None else len(selected))
             common = int(np.count_nonzero(expected[start:end] & actual[start:end]))
             either = int(np.count_nonzero(expected[start:end] | actual[start:end]))
-            if either:
+            if either >= least:
                 by_view.append(common / either)
             intersection += common
             union += either

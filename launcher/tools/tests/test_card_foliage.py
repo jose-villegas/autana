@@ -11,11 +11,12 @@ from unittest.mock import patch
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from r3d.cards import CARD_LIMIT, CARD_RADIUS, CARD_SPILL_MAX, choose, decide, emit, foliage
-from r3d.fit.held_parts import EXACT, PINNED
+from r3d.cards import CARD_LIMIT, CARD_RADIUS, CARD_SPILL_MAX, choose, decide, emit, foliage, volume
+from r3d.fit.held_parts import EXACT, FREE, PINNED
 from r3d.source import selection
 from r3d.source.selection import StandInOwnership
 from r3d.thin import AGGREGATE_PIECES_MIN
+from r3d.views import probes
 from r3d.views.probes import ProbeViews
 from tests.r3d_env import needs_llvm
 
@@ -242,7 +243,7 @@ class ResidualTest(unittest.TestCase):
         self.plan.selected = {2: {}}
         self.assertEqual(list(foliage.partial(self.src, self.plan)), [])
 
-    def test_one_fit_per_component_shares_planes_and_original_samples(self):
+    def test_each_component_has_all_planes_and_the_original_samples(self):
         group, _, _ = self.parent
         proposals = list(foliage.components(self.src, self.plan, self.parent))
         points = np.arange(72).reshape(24, 3)
@@ -256,7 +257,7 @@ class ResidualTest(unittest.TestCase):
             np.testing.assert_array_equal(p, points[sub.triangles])
             np.testing.assert_array_equal(hits, np.arange(len(sub.triangles)))
             attempts.append((limit, gen.random()))
-            return None, dict(candidates=min(limit, 2))
+            return None, dict(candidates=limit)
 
         self.pricing.settings = NS(cards=None, seed=12, alpha_keep=.5)
         self.pricing.query = None
@@ -266,7 +267,7 @@ class ResidualTest(unittest.TestCase):
             list(foliage.fits(self.pricing, self.parent, [(p, views) for p in proposals]))
         self.assertEqual(sample.call_count, 1)
         np.testing.assert_array_equal(sample.call_args.args[1], group.triangles)
-        self.assertEqual([a[0] for a in attempts], [3, 1])
+        self.assertEqual([a[0] for a in attempts], [CARD_LIMIT, CARD_LIMIT])
         self.assertEqual(attempts[0][1], attempts[1][1])
 
     def test_compare_against_real_rows_and_commit_only_the_winner(self):
@@ -285,13 +286,15 @@ class ResidualTest(unittest.TestCase):
             with patch.object(foliage, 'training', return_value=[]), \
                     patch.object(foliage, 'fits', return_value=[(group, shape, row)]), \
                     patch.object(foliage, 'progressed') as progressed, \
+                    patch.object(foliage, 'stand_body') as stand_body, \
                     patch.object(foliage, 'beats_leaves', return_value=better):
                 foliage.recover(self.pricing, self.plan, [self.parent], claim)
             progressed.assert_called_once()
+            return stand_body.call_count
 
         for row, better in [(report.copy(), False), (dict(report, spill=CARD_SPILL_MAX + .01), True),
                             (dict(report, object_coverage={1: .8, 2: .5}), True)]:
-            run(row, better)
+            self.assertEqual(run(row, better), 1)
             self.assertIs(rest.shown, before)
             self.assertEqual(self.plan.accepted, [self.parent])
             np.testing.assert_array_equal(self.plan.ownership.claimed, claimed)
@@ -302,7 +305,7 @@ class ResidualTest(unittest.TestCase):
         run(report.copy(), True)  # As many triangles as the leaves it would replace.
         self.assertEqual(self.plan.accepted, [self.parent])
         shape['tris'] = dense
-        run(report, True)
+        self.assertEqual(run(report, True), 0)
         self.assertEqual(self.plan.accepted[-1][2]['geometry_drawn'], 6)
         self.assertEqual(self.plan.accepted[-1][2]['thinned_by_owner'], {1: 3, 2: 3})
         self.assertEqual(self.plan.reports['fern']['drawn'], 4)
@@ -314,7 +317,7 @@ class ResidualTest(unittest.TestCase):
         self.assertEqual(self.plan.meshes, ['existing floor'])
 
     @needs_llvm
-    def test_two_separate_checker_leaves_share_the_remaining_planes(self):
+    def test_a_spent_first_fit_leaves_planes_for_every_separate_plant(self):
         from r3d.mesh_source import load_source
         from tests.test_cards import SIDE, card_settings, leaf_import, quads
 
@@ -334,7 +337,7 @@ class ResidualTest(unittest.TestCase):
         poses = [np.array([x, 0., -SIDE, 0., 0., 1.]) for x in offsets[1:]]
         record = dict(region=scene.region, spacing=SIDE)
         inputs = NS(src=src, settings=settings, scene=scene, query=emit.source_query(src, settings))
-        parent = group, {}, dict(self.parent[2], candidates=CARD_LIMIT - 2, probes=record)
+        parent = group, {}, dict(self.parent[2], candidates=CARD_LIMIT, probes=record)
         rows = np.arange(len(t), len(triangles))
         shown = rows[::3]
         plan = self.plan
@@ -352,8 +355,90 @@ class ResidualTest(unittest.TestCase):
                 np.testing.assert_array_equal(np.flatnonzero(match), sub.triangles)
                 target.ownership.claim(sub.triangles, 'new')
 
+        self.assertEqual(len(list(foliage.partial(src, plan))), 1)
         foliage.recover(inputs, plan, [parent], claim)
-        self.assertEqual([r['candidates'] for _, _, r in plan.accepted], [CARD_LIMIT - 2, 1, 1])
+        self.assertEqual([r['candidates'] for _, _, r in plan.accepted], [CARD_LIMIT, 1, 1])
         self.assertEqual(len(plan.rest.shown[0]), 0)
         self.assertTrue(plan.ownership.claimed[:-1].all())
         self.assertFalse(plan.ownership.claimed[-1])
+
+@needs_llvm
+class BodyTest(unittest.TestCase):
+    """Plants without a card: a solid body inside loose leaves, of which thinning kept a few and enlarged them."""
+
+    SIZE = 60.
+    LEAF = 6.
+
+    def recovered(self, body_size):
+        from r3d.mesh_source import load_source
+        from tests.test_cards import card_settings, leaf_import
+
+        corners = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float) / 2
+        # Open at the bottom, where the plant stands on its pot.
+        box = np.array([[2, 3, 7], [2, 7, 6], [0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 2, 6], [0, 6, 4],
+                        [1, 5, 7], [1, 7, 3]])
+        rng = np.random.default_rng(3)
+        centres = rng.uniform(-.5, .5, (40, 3))
+        side = rng.integers(3, size=len(centres))
+        centres[np.arange(len(centres)), side] = np.sign(centres[np.arange(len(centres)), side]) / 2
+        leaf = np.array([[-1., -1., 0.], [1., -1., 0.], [0., 1., 1.]])
+        leaves = centres[:, None] * self.SIZE + leaf * self.LEAF / 2
+        points = np.vstack([corners * body_size, leaves.reshape(-1, 3)])
+        tris = np.vstack([box, len(corners) + np.arange(3 * len(leaves)).reshape(-1, 3)])
+        with tempfile.TemporaryDirectory() as directory:
+            settings = card_settings(leaf_import(pathlib.Path(directory), points, tris, np.full((len(points), 2), .1)))
+            src = load_source(settings)
+        src.tri_o = np.r_[np.zeros(len(tris), int), 1]
+        src.object_names = ['plant', 'wall']
+        scene = NS(camera=NS(components={'camera': NS(near_z=.1)}), region=([-300.] * 3, [300.] * 3))
+        rows = np.arange(len(tris))
+        group = decide.CardGroup(0, .6, (decide.Instance('0', np.eye(3), np.zeros(3), False, 0.),), rows)
+        kept = leaves[::8]
+        grown = kept.mean(axis=1, keepdims=True) + 6 * (kept - kept.mean(axis=1, keepdims=True))
+        shown = len(src.p) + np.arange(3 * len(kept)).reshape(-1, 3)
+        same = np.zeros(len(kept), int)
+        rest = NS(points=np.vstack([src.p, grown.reshape(-1, 3)]), shown=(shown, same, same, same + EXACT),
+                  visible_rows=rows, drawn_elsewhere=np.array([], int))
+        plan = NS(rest=rest, keep=np.ones(len(src.tri_v), bool), accepted=[], reports={})
+        report = dict(probes=dict(region=scene.region), objects_kept=[0], object_coverage={0: 0.})
+        inputs = NS(src=src, settings=settings, scene=scene, query=emit.source_query(src, settings))
+        with patch.object(foliage, 'components', return_value=[group]), patch.object(foliage, 'training'), \
+                patch.object(foliage, 'fits', return_value=[(group, None, report)]):
+            foliage.recover(inputs, plan, [None], self.fail)
+        tris, materials, owners, hold = rest.shown
+        return rest.points[tris], hold, src.p[src.tri_v[:len(box)]], grown
+
+    def test_the_solid_body_replaces_a_few_huge_leaves(self):
+        drawn, hold, body, _ = self.recovered(.9 * self.SIZE)
+        np.testing.assert_allclose(drawn, body)
+        self.assertTrue((hold == FREE).all())
+
+    def test_a_largest_piece_that_hardly_shows_does_not_stand_for_the_plant(self):
+        drawn, hold, _, leaves = self.recovered(.25 * self.SIZE)
+        np.testing.assert_allclose(drawn, leaves)
+        self.assertTrue((hold == EXACT).all())
+
+
+class RingTest(unittest.TestCase):
+    def test_a_view_that_shows_a_stray_pixel_has_no_say(self):
+        side = probes.SELECT_SIZE
+        shown = [(4 * probes.MIN_PIXELS, 0), (1, 1)]  # Pixels of the source and how far the card lies beside them, by view.
+
+        def hits(which):
+            view = iter(shown)
+
+            def first_hits(origins, directions):
+                count, shift = next(view)
+                hit = np.zeros(side ** 2, bool)
+                start = shift * count * which
+                hit[start:start + count] = True
+                return hit, np.ones(len(hit)), np.zeros(len(hit), int)
+            return NS(first_hits=first_hits)
+
+        def overlap(**options):
+            return volume.score_views(NS(textures=[None]), NS(unit=None), None, hits(0), np.eye(2, 6) + np.eye(2, 6, 3), .5, 1.,
+                                      targets=np.ones(1, bool), prediction=(NS(tri_m=np.ones(1, int)), hits(1)),
+                                      **options)['iou']
+
+        self.assertEqual(overlap(), .5)
+        self.assertEqual(overlap(least=probes.MIN_PIXELS), 1.)
