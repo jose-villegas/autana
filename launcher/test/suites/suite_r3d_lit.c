@@ -374,6 +374,51 @@ canvases_clear(void) {
     TEST_ASSERT_NOT_NULL(canvases);
 }
 
+/* What draws the Bistro sliver. */
+typedef enum { SLIVER_SHADED, SLIVER_SOLID, SLIVER_MEAN, SLIVER_KINDS } sliver_kind_t;
+
+static void
+draw_sliver(sliver_kind_t kind, const r3d_span_target_t* target, const r3d_span_vertex_t v[R3D_SPAN_CORNERS]) {
+    switch (kind) {
+        case SLIVER_SHADED:
+            r3d_span_capped_triangle(target, &v[0], &v[1], &v[2], R3D_SPAN_FACE_NONE);
+            r3d_span_triangle_write(target, &v[0], &v[1], &v[2], false);
+            break;
+        case SLIVER_SOLID:
+            r3d_span_capped_triangle(target, &v[0], &v[1], &v[2], DOOR_FACE);
+            r3d_span_triangle_write(target, &v[0], &v[1], &v[2], true);
+            break;
+        case SLIVER_MEAN: r3d_span_triangle_mean(target, &v[0], &v[1], &v[2]); break;
+        case SLIVER_KINDS: break;
+    }
+}
+
+/* The sliver again in windows of columns side by side, so steep and cut at
+ * once: the whole draw's colour, depth and tags, which CANVAS_PLAIN and
+ * CANVAS_REST's depth hold. */
+static void
+check_sliver_in_windows(sliver_kind_t kind, const r3d_span_target_t* whole,
+                        const r3d_span_vertex_t v[R3D_SPAN_CORNERS]) {
+    static const int edges[] = {0, 7, 15, 22, W};
+#if R3D_PATHS
+    const uint64_t before = r3d_path_hits("span.cut_left");
+#endif
+    for (size_t k = 0; k + 1 < sizeof edges / sizeof edges[0]; k++) {
+        r3d_span_target_t window = *whole;
+        window.rows.attachment[GFX_ATTACHMENT_COLOR].pixels = canvases[CANVAS_DOOR].color;
+        window.rows.attachment[GFX_ATTACHMENT_DEPTH].pixels = canvases[CANVAS_DOOR].depth;
+        window.rows.attachment[GFX_ATTACHMENT_FURTHER].pixels = canvases[CANVAS_REST].color;
+        r3d_span_set_columns(&window, edges[k], edges[k + 1]);
+        draw_sliver(kind, &window, v);
+    }
+#if R3D_PATHS
+    TEST_ASSERT_GREATER_THAN_UINT64(before, r3d_path_hits("span.cut_left"));
+#endif
+    TEST_ASSERT_EQUAL_MEMORY(canvases[CANVAS_PLAIN].depth, canvases[CANVAS_DOOR].depth, sizeof(uint16_t) * W * H);
+    TEST_ASSERT_EQUAL_MEMORY(canvases[CANVAS_PLAIN].color, canvases[CANVAS_DOOR].color, sizeof(uint16_t) * W * H);
+    TEST_ASSERT_EQUAL_MEMORY(canvases[CANVAS_REST].depth, canvases[CANVAS_REST].color, sizeof(uint16_t) * W * H);
+}
+
 static void
 test_bistro_sliver_writer_matches_fill_coverage(void) {
     /* Projected corners of the sliver at frame 44 of Bistro's camera path. */
@@ -392,18 +437,12 @@ test_bistro_sliver_writer_matches_fill_coverage(void) {
         translated[k].y -= ORIGIN_Y * R3D_SUBPIXEL;
     }
 
-    enum { SHADED, SOLID, MEAN };
-
-    const uint16_t face = RGB565BE(0xc0a080);
     const uint16_t mean = r3d_span_mean_rgb(&translated[0], &translated[1], &translated[2]);
     const uint16_t limit = r3d_span_depth_limit(v[2].z);
-    const r3d_span_vertex_t* a = &translated[0];
-    const r3d_span_vertex_t* b = &translated[1];
-    const r3d_span_vertex_t* c = &translated[2];
     const uint16_t tag = 1;
     const r3d_span_writer_t writer = {
         .span = raster_attachment_tag, .attachment = GFX_ATTACHMENT_FURTHER, .value = tag};
-    for (int kind = SHADED; kind <= MEAN; kind++) {
+    for (sliver_kind_t kind = SLIVER_SHADED; kind < SLIVER_KINDS; kind++) {
         canvases_clear();
         r3d_span_target_t target = canvas_target(CANVAS_PLAIN);
         uint16_t* const tags = canvases[CANVAS_REST].depth;
@@ -412,28 +451,19 @@ test_bistro_sliver_writer_matches_fill_coverage(void) {
         target.writer_count = 1;
         target.rows.count++;
         target.rows.attachment[GFX_ATTACHMENT_FURTHER] = (image_t){tags, IMAGE_U16, W, H, IMAGE_PITCH(IMAGE_U16, W)};
-        switch (kind) {
-            case SHADED:
-                r3d_span_capped_triangle(&target, a, b, c, R3D_SPAN_FACE_NONE);
-                r3d_span_triangle_write(&target, a, b, c, false);
-                break;
-            case SOLID:
-                r3d_span_capped_triangle(&target, a, b, c, face);
-                r3d_span_triangle_write(&target, a, b, c, true);
-                break;
-            case MEAN: r3d_span_triangle_mean(&target, a, b, c); break;
-        }
+        draw_sliver(kind, &target, translated);
         int covered = 0;
         for (int i = 0; i < W * H; i++) {
             const uint16_t z = canvases[CANVAS_PLAIN].depth[i];
             TEST_ASSERT_LESS_OR_EQUAL_UINT16(limit, z);
             TEST_ASSERT_EQUAL_UINT16(z != R3D_DEPTH_EMPTY ? tag : 0, tags[i]);
-            if (z != R3D_DEPTH_EMPTY && kind != SHADED) {
-                TEST_ASSERT_EQUAL_HEX16(kind == SOLID ? face : mean, canvases[CANVAS_PLAIN].color[i]);
+            if (z != R3D_DEPTH_EMPTY && kind != SLIVER_SHADED) {
+                TEST_ASSERT_EQUAL_HEX16(kind == SLIVER_SOLID ? DOOR_FACE : mean, canvases[CANVAS_PLAIN].color[i]);
             }
             covered += z != R3D_DEPTH_EMPTY;
         }
         TEST_ASSERT_GREATER_THAN_INT(0, covered);
+        check_sliver_in_windows(kind, &target, translated);
     }
 }
 
@@ -1044,7 +1074,7 @@ draw_cut_fill(cut_fill_t fill, r3d_span_target_t* target, const r3d_span_vertex_
 
 /* Triangles over each other, drawn whole and into three windows of columns
  * side by side: the same colour, depth and tags after each. A whole draw
- * moves no triangle's planes for a margin; the windows do. */
+ * cuts no triangle; the windows do. */
 static void
 test_windows_of_columns_match_a_whole_draw_which_cuts_no_triangle(void) {
     static const int edges[] = {0, 21, 40, W}; /* odd, even, none a tile's */
@@ -1652,6 +1682,36 @@ slanted_quad(screen_mesh_t* m, r3d_pipeline_vertex_t cs[4], r3d_pipeline_rows_t*
     r3d_pipeline_transform(&mesh, &lens, visible, 1, cs, rows, true);
     return mesh;
 }
+
+#if R3D_PATHS
+/* A mesh beside a window of columns changes no pixel wherever it is dropped,
+ * so the counters tell: with rows its cluster goes no further, without them
+ * each of its triangles stops at the first test. */
+static void
+test_a_mesh_beside_a_window_is_dropped_before_its_fill(void) {
+    /* Every column; then right of the quad, so it lies on the left; then left of it. */
+    static const int windows[][2] = {{0, W}, {58, W}, {0, 6}};
+    screen_mesh_t m;
+    r3d_pipeline_vertex_t cs[4];
+    r3d_pipeline_rows_t rows;
+    const r3d_lit_mesh_t mesh = slanted_quad(&m, cs, &rows);
+    const uint16_t visible[1] = {0};
+    const r3d_lens_t lens = r3d_pixel_lens(W, H);
+    for (size_t k = 0; k < sizeof windows / sizeof windows[0]; k++) {
+        const bool whole = k == 0;
+        r3d_span_target_t target = fixture();
+        r3d_span_set_columns(&target, windows[k][0], windows[k][1]);
+        const uint64_t clusters = r3d_path_hits("draw.clusters_in_window");
+        r3d_pipeline_draw(&mesh, &lens, visible, 1, cs, &rows, &target, pipeline_work());
+        TEST_ASSERT_EQUAL_UINT64(whole ? 1 : 0, r3d_path_hits("draw.clusters_in_window") - clusters);
+        const uint64_t triangles = r3d_path_hits("draw.triangles_in_window");
+        r3d_pipeline_draw(&mesh, &lens, visible, 1, cs, NULL, &target, pipeline_work());
+        TEST_ASSERT_EQUAL_UINT64(whole ? mesh.triangle_count : 0,
+                                 r3d_path_hits("draw.triangles_in_window") - triangles);
+        TEST_ASSERT_EQUAL(whole, covered() > 0);
+    }
+}
+#endif
 
 /* Every depth a cluster's fill writes stays at or below the limit its rows carry. */
 static void
@@ -3721,6 +3781,9 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_a_window_holding_a_few_rows_of_a_tall_sliver_draws_them_as_the_whole_does);
     RUN_TEST(test_a_triangle_with_corners_past_the_snap_range_fills_its_centres);
     RUN_TEST(test_a_triangle_whose_only_centre_is_at_a_window_edge_is_drawn);
+#if R3D_PATHS
+    RUN_TEST(test_a_mesh_beside_a_window_is_dropped_before_its_fill);
+#endif
     RUN_TEST(test_a_cluster_writes_no_depth_nearer_than_its_limit);
     RUN_TEST(test_a_cluster_behind_drawn_depth_is_hidden_and_draws_nothing);
     RUN_TEST(test_an_unbounded_cluster_is_never_hidden);

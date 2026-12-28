@@ -76,9 +76,9 @@ r3d_span_end_column(const r3d_span_target_t* target) {
     return target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
 }
 
-/* Narrows `target` to columns [first, end) of its rows. The end is the
- * attachments' width, so it costs a fill nothing; only a triangle the first
- * column cuts pays for it. */
+/* Narrows `target` to columns [first, end) of its rows, the end as its
+ * attachments' width. A shaded or solid triangle that starts inside them is
+ * filled as in a whole draw; one the first column cuts takes a slower walk. */
 static inline void
 r3d_span_set_columns(r3d_span_target_t* target, int first, int end) {
     target->first_column = first;

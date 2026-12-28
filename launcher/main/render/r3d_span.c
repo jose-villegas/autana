@@ -73,7 +73,7 @@ typedef struct {
     int32_t dy[ATTRIBUTES];
     int x_origin;
     bool in_range;      /* every plane stays inside its range across the whole box, and depth under its cap */
-    uint16_t depth_cap; /* nonzero: walk_checked_rows() walks it, clamping depth to this */
+    uint16_t depth_cap; /* nonzero, from cap_steep_depth() or uncut_box(): walk_checked_rows() clamps depth to it */
 } gradients_t;
 
 static inline int32_t
@@ -1108,7 +1108,7 @@ set_up_capped_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* con
     return true;
 }
 
-/* `box` as a whole draw has it. A triangle a narrowed window cuts on the left
+/* `box` with its left side as a whole draw has it. A triangle a narrowed window cuts on the left
  * is set up over all its columns, so its planes round as they do uncut, and
  * takes the walk that starts at the window. */
 static inline __attribute__((always_inline)) recti_t
