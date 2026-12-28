@@ -14,7 +14,7 @@ import numpy as np
 from asset.asset_pack import build_pack, parse_pack
 from asset.engine_frame import to_engine
 from bake import bake, produce
-from docs.figures import gif_from_avi
+from docs.figures import animation_from_avis
 from render.check_avi import read_video
 from PIL import Image
 from r3d import sh_probe_asset as shpr, sh_probe_bake as sh
@@ -195,7 +195,7 @@ def main():
     render(binary, args.scene, movie.with_suffix(".bmp"), "--pose-json", poses, *timing, "--video", movie,
            view="shaded", assets=assets)
     args.out.mkdir(parents=True, exist_ok=True)
-    gif_from_avi(movie, args.out / f"{args.stem}.gif", MS_PER_SECOND / args.dt_ms)
+    animation_from_avis([movie], args.out / f"{args.stem}.gif", MS_PER_SECOND / args.dt_ms)
     folders = matched_stills(movie, poses, args.times_ms or pose_times(args.duration_ms), args.dt_ms,
                              args.entity, args.work)
     for term, asset_dir in copies.items():

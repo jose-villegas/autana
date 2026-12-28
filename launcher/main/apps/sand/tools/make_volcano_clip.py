@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 HERE = Path(__file__).resolve().parent
 DEFAULT_OUTPUT = HERE.parents[4] / "docs/images/overview/sand-simulation.gif"
 sys.path.insert(0, str(HERE.parents[3] / "tools"))
-from docs.figures import save_gif  # noqa: E402
+from docs.figures import save_animation  # noqa: E402
 from render.check_avi import read_video  # noqa: E402
 
 FRAME_STEP = 6  # every sixth rendered frame, one GIF frame
@@ -75,7 +75,7 @@ def main() -> None:
             args.contact.parent.mkdir(parents=True, exist_ok=True)
             contact.save(args.contact)
         sequence = images + images[-2:0:-1]
-        save_gif(sequence, args.output, FRAME_MS)
+        save_animation(sequence, args.output, FRAME_MS)
         print(f"{args.output}: {len(sequence)} frames, {args.output.stat().st_size} bytes")
 
 

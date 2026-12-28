@@ -43,7 +43,7 @@ from tracked import tracked_files  # noqa: E402
 
 ERROR, WARN = "ERROR", "WARN"
 
-BINARY_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".bmp", ".otf", ".ttf",
+BINARY_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".otf", ".ttf",
                      ".woff", ".woff2", ".xcf", ".bin", ".elf", ".o", ".a", ".exe",
                      ".dll", ".pyc", ".gz", ".zip", ".wav", ".mp3", ".mp4", ".pdf", ".glb"}
 

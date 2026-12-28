@@ -137,7 +137,22 @@ and write. Its ID and private key are `secrets.DOC_REFRESH_APP_ID` and
 | `overview/launcher-home.png` | the launcher listing the release build's apps, read from the app folders |
 | `overview/launcher-home.gif` | the same, rocking the board either way |
 | `overview/boot-anim.gif` | the boot animation in landscape orientation |
+| `overview/boot-launcher.webp` | a power-on: boot dissolving into the launcher at its own timing, the board then rocking; a fade closes the loop |
 | `ui/*.png` | each face example in its states, and the States tables of `docs/ui/` (`ui_examples_render_host.sh`, `ui_examples_doc.py`); source uses the [usage example rule](Generated-Files.md#usage-examples) |
+
+### Flight videos
+
+The README's Bistro and Sponza clips show the whole camera path, one image
+pixel for each rendered one. The same render at full size and the path's own
+speed is an MP4, too large for git's history: it is an asset of the
+[`videos` release](https://github.com/jose-villegas/autana/releases/tag/videos),
+which the `doc-images` workflow replaces on each run on main. A browser
+downloads a release asset instead of playing it in the page.
+
+| Video | Shows |
+|---|---|
+| `bistro-flight.mp4` | the Bistro street's path, textured |
+| `sponza-flight.mp4` | Sponza's flythrough, textured |
 
 Measured CPU tables are refreshed with the images. `doc_images_demo.sh` and
 the dynamic-resolution report write one Markdown table per block name into

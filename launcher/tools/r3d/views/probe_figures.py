@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "launcher/tools"))
 from build.c_header import read_define  # noqa: E402
-from docs.figures import rgb, save_gif, save_png  # noqa: E402
+from docs.figures import rgb, save_animation, save_png  # noqa: E402
 from docs.plot_style import DPI, LABEL_SIZE, MUTED, SLOTS, figure, save  # noqa: E402
 from r3d.fitted_variant import placed_variant  # noqa: E402
 from r3d.geometry import face_normals, hit_barycentrics  # noqa: E402
@@ -302,8 +302,9 @@ def stills(probe_set, out):
 
 def orbit(probe_set, out):
     eyes = orbit_views(*probe_set.record["region"], probe_set.lens)
-    save_gif([picture(probe_set, eye, forward, size=ORBIT_SIZE) for eye, forward in eyes], out / f"{probe_set.name}-probes-orbit.gif",
-             ORBIT_FRAME_MS)
+    save_animation([picture(probe_set, eye, forward, size=ORBIT_SIZE) for eye, forward in eyes],
+                   out / f"{probe_set.name}-probes-orbit.gif",
+                   ORBIT_FRAME_MS)
 
 
 def main(argv=None):

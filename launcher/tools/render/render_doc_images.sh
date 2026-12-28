@@ -39,8 +39,8 @@
 # generated_blocks.py rewrites the matching named blocks; --check compares
 # them without writing.
 #
-# Every GIF is drawn from the one palette in figures.py, so its pixels are
-# the same on every OS.
+# A GIF is drawn from the one palette in figures.py and a WebP by the encoder the
+# pinned Pillow carries, so an animation's pixels are the same on every OS.
 
 set -eu
 
@@ -283,7 +283,7 @@ attempt "$PYTHON" launcher/tools/docs/figures.py png "$L/release.bmp" "$OUT/over
 # The board rocking either way.
 attempt "$L/launcher_home_render" --quarter 1 --tilt-sweep "$@" --frames 250 --dt 16 \
     -o "$L/sweep.bmp" --video "$L/sweep.avi" 2> "$WORK/launcher_home_sweep.log"
-attempt "$PYTHON" launcher/tools/docs/figures.py gif "$L/sweep.avi" "$OUT/overview/launcher-home.gif" --fps 15
+attempt "$PYTHON" launcher/tools/docs/figures.py clip "$L/sweep.avi" "$OUT/overview/launcher-home.gif" --fps 15
 
 # The boot animation draws in panel orientation; turn it to the landscape the
 # other overview clips use.
@@ -292,7 +292,14 @@ attempt sh launcher/tools/render/scenes/boot_anim_render_host.sh --build-only -o
 boot_ms=$(sed -n 's/^#define BOOT_ANIM_MS \([0-9]*\).*/\1/p' launcher/main/boot/boot_anim_timeline.h)
 attempt "$B/boot_anim_render" 0 "$@" --frames "$(((boot_ms + 15) / 16 + 1))" --dt 16 \
     -o "$B/boot.bmp" --video "$B/boot.avi" 2> "$WORK/boot_anim_video.log"
-attempt "$PYTHON" launcher/tools/docs/figures.py gif "$B/boot.avi" "$OUT/overview/boot-anim.gif" --quarter 1 --fps 15
+attempt "$PYTHON" launcher/tools/docs/figures.py clip "$B/boot.avi" "$OUT/overview/boot-anim.gif" --quarter 1 --fps 15
+# As a power-on runs: boot dissolves into the home screen it paints under itself
+# (boot_anim_draw_frame), which then rocks. Only the loop back to boot is made
+# up, a fade. Both render at 16 ms, and the clip shows every fourth frame.
+attempt "$B/boot_anim_render" --quarter 1 0 "$@" --frames "$((boot_ms / 16))" --dt 16 \
+    -o "$B/boot-landscape.bmp" --video "$B/boot-landscape.avi" 2> "$WORK/boot_anim_landscape.log"
+attempt "$PYTHON" launcher/tools/docs/figures.py clip "$B/boot-landscape.avi" "$L/sweep.avi" \
+    "$OUT/overview/boot-launcher.webp" --fps 125/8 --fade 2
 
 # UI render tables; source embedding: docs/tools/Generated-Files.md#usage-examples.
 U=$WORK/ui_examples
@@ -460,7 +467,8 @@ for cull in "launcher/demo/bistro/bistro.scene.toml street_fitted_full cull-bist
     attempt "$PYTHON" launcher/tools/render/cull_figures.py --scene "$scene" --object "$object" --camera camera --stem "$stem" \
         --label "$label" --level "$CULL_LEVEL" --out "$OUT/render" --tables "$OUT/tables" --work "$WORK/cull" \
         "$@" > "$WORK/$stem.log"
-    attempt "$PYTHON" launcher/tools/docs/figures.py gif "$WORK/cull/$stem-chase.avi" "$OUT/render/$stem-chase.gif" --rate "$CULL_GIF_FPS" --fps "$CULL_GIF_FPS"
+    attempt "$PYTHON" launcher/tools/docs/figures.py clip "$WORK/cull/$stem-chase.avi" \
+        "$OUT/render/$stem-chase.gif" --rate "$CULL_GIF_FPS" --fps "$CULL_GIF_FPS"
 done
 # --orphans scans this runner: cull-bistro-sheet.png, cull-bistro-counts.png, cull-bistro-chase.gif,
 # overdraw-bistro-sheet.png, cull-sponza-sheet.png, cull-sponza-counts.png, cull-sponza-chase.gif

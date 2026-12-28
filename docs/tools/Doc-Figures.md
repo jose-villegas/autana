@@ -1,6 +1,6 @@
 # Doc figures: producers and their runner
 
-The plots, GIFs and renders under `docs/images/` are made by producers:
+The plots, animations and renders under `docs/images/` are made by producers:
 scripts kept beside the code they explain. A producer states in its own
 source which images it makes and how it is run.
 [`figures_runner.py`](../../launcher/tools/docs/figures_runner.py) reads
@@ -43,9 +43,27 @@ holds the one way to write each kind of file:
 | Helper | Does |
 |---|---|
 | `save_png(picture, out)` | writes a PNG without metadata, so one picture always gives one file; `figures.py png` from a shell script |
-| `save_gif(frames, out, frame_ms)` | writes a looping GIF on the global palette: each pixel takes the entry nearest it in OKLab, without dithering; `delays=` gives each frame its own delay instead of one `frame_ms` |
-| `gif_from_avi(avi, out, fps, ...)` | writes a host render's AVI as such a GIF, resampled, cut and turned; `figures.py gif` from a shell script |
+| `save_animation(frames, out, frame_ms)` | writes a looping [GIF or WebP](#gif-or-webp), by `out`'s suffix; `delays=` gives each frame its own delay instead of one `frame_ms` |
+| `animation_from_avis(avis, out, fps, ...)` | writes host renders' AVIs, one after another, as such an animation: resampled, cut, turned, reduced to the rendered pixels, with fades through black; `figures.py clip` from a shell script |
 | `render_scene(scene, *flags, log=...)` | runs the scene viewer and returns its output |
+
+### GIF or WebP
+
+The name a script gives decides the format, so moving a figure to the other
+one is a change of its output name and of the pages that show it.
+
+| | GIF | WebP |
+|---|---|---|
+| Colours | the nearest of 256 in OKLab, without dithering | all of them |
+| Frame times | whole centiseconds | whole milliseconds |
+| Encoding | one | lossless, or lossy where that is smaller and close enough |
+
+"Close enough" is measured against the frames the script passed in: no
+frame's mean OKLab distance may exceed 0.02, the just noticeable difference of
+[CSS Color 4](https://www.w3.org/TR/css-color-4/#gamut-mapping). A plot
+(`plot_style.save_animation`) is always lossless. The quality settings are
+fixed in `figures.py`, and one Pillow version writes one file for one set of
+frames, on every OS.
 
 Every doc GIF shares one 256-colour palette, so a colour has the same index
 everywhere: white, black and the
@@ -118,11 +136,11 @@ read from the tracked pages and the producer declarations.
 | Image | Picture on the page |
 |---|---|
 | a still | the image itself, at most the thumbnail width |
-| a GIF | a copy at that width under `docs/tools/figure-thumbnails/`, made from the GIF on the global palette by `shrink_gif`, with fewer frames and the same length |
+| an animation | a copy at that width under `docs/tools/figure-thumbnails/`, in the same format, made from it by `shrink_animation`, with fewer frames and the same length |
 
 The page's generated-block check runs `index --check`, which fails when:
 
-- the page or a copy no longer matches the images, or a copy's GIF is gone;
+- the page or a copy no longer matches the images, or a copy's animation is gone;
 - an image under `docs/images/` is shown by no page;
 - a tracked page shows a picture that is not a tracked file.
 

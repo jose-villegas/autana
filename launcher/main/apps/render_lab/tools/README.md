@@ -707,6 +707,9 @@ be checked to have measured the same thing.
 | Image | Shows |
 |---|---|
 | `render-lab-sponza.gif` | the start of the Sponza flythrough, on the fitted full mesh with its textures |
+| `render-lab-bistro-flight.webp` | the Bistro street's whole camera path at twice its speed, textured; its [full-size video](../../../../../docs/tools/Render-Harness.md#flight-videos) keeps the path's speed |
+| `render-lab-sponza-flight.webp` | Sponza's whole flythrough, textured, with a full-size video too |
+| `render-lab-capybaras.webp` | the capybara's run down the textured atrium, then the herd, through black |
 | `render-lab-herd.gif` | the biggest herd (`herd-8`) walking for 12 s, each clip at the pace of its ground speed, as the camera turns a fifth of the way round it from closer than its home view (`render_lab.orbit_zoom`) |
 | `render-lab-water.gif` | the water scene's swing (`render water swing`): rocked side to side, hard and then calmer, flipped over and straight back twice on the way, leaned back so the surface shows, in the `FAST - DITHER` small fill; landscape, as the other clips |
 
