@@ -3,7 +3,7 @@
  * registered per lab under its name: "<name>.scale", "<name>.present",
  * "<name>.layout", "<name>.orbit_ms", "<name>.orbit_zoom" and the finger's
  * settings, "<name>.pan", ".zoom", ".turn_strong", ".pan_strong",
- * ".zoom_strong" and ".hold_ms".
+ * ".zoom_strong" and ".home_ms".
  */
 #pragma once
 
@@ -34,9 +34,9 @@
 #define LAB_STRONG_TRAVEL   4
 
 /* How long a still finger is held for home. */
-#define LAB_HOLD_MIN_MS     600
-#define LAB_HOLD_DEFAULT_MS 1500
-#define LAB_HOLD_MAX_MS     3000
+#define LAB_HOME_MIN_MS     600
+#define LAB_HOME_DEFAULT_MS 1500
+#define LAB_HOME_MAX_MS     3000
 
 /* The framebuffer layout a lab asks for when it enters a scene. */
 typedef enum {
@@ -60,7 +60,7 @@ typedef enum {
     LAB_VIEW_TURN_STRONG, /* the strong intensity's factor for each drag */
     LAB_VIEW_PAN_STRONG,
     LAB_VIEW_ZOOM_STRONG,
-    LAB_VIEW_HOLD_MS, /* how long a still finger is held for home; taken as it lands */
+    LAB_VIEW_HOME_MS, /* how long a still finger is held for home; taken as it lands */
     LAB_VIEW_COUNT,
 } lab_view_tunable_t;
 
@@ -95,4 +95,4 @@ float lab_view_orbit_zoom(const lab_view_t* view);
 float lab_view_pace(const lab_view_t* view, lab_view_tunable_t pace);
 /* A LAB_VIEW_*_STRONG factor. */
 float lab_view_strong(const lab_view_t* view, lab_view_tunable_t strong);
-uint32_t lab_view_hold_ms(const lab_view_t* view);
+uint32_t lab_view_home_ms(const lab_view_t* view);

@@ -662,7 +662,7 @@ steer_scene(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     const viewport_t panel = {GFX_WIDTH, GFX_HEIGHT, display_quarter_now()};
     orbit_motion_touch_drag_t drag = drag_now(lab);
     if (input->pressed && (s->finger_paused || lab_path_ended(lab))) {
-        drag.home_ms = lab_view_hold_ms(lab->view);
+        drag.home_ms = lab_view_home_ms(lab->view);
     }
     const orbit_motion_input_t steering =
         orbit_motion_touch_step(&s->touch, input, dt_ms, panel, shell_home_edge(), &drag);

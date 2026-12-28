@@ -54,7 +54,7 @@ may turn about (`lab_path_t.orbit`); one with neither leaves the finger nothing.
 | long press | puts the camera back on the path and the scene goes on from the paused moment; an ended path plays again from its start | springs the camera home, and the scene goes on |
 | single tap | nothing | nothing |
 
-A long press is `<name>.hold_ms` of a finger that has not moved since it landed.
+A long press is `<name>.home_ms` of a finger that has not moved since it landed.
 The HUD shows it coming from 0.5 s on, so one can let go. While the scene plays
 with its camera at home it does nothing, even if the path ends under the finger.
 

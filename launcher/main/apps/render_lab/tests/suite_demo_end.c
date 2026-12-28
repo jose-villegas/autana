@@ -366,7 +366,7 @@ double_tap(void) {
 }
 
 /* Frames after the one it lands on until a still finger asks for home. */
-#define LONG_PRESS_FRAMES ((LAB_HOLD_DEFAULT_MS + (int)FRAME_MS - 1) / (int)FRAME_MS)
+#define LONG_PRESS_FRAMES ((LAB_HOME_DEFAULT_MS + (int)FRAME_MS - 1) / (int)FRAME_MS)
 
 /* Ends on the frame it fires, the finger still down. */
 static void
@@ -490,10 +490,10 @@ hold_still(uint32_t ms) {
 static void
 test_a_long_press_while_the_scene_plays_does_nothing(void) {
     fixture();
-    idle(PATH_MS - LAB_HOLD_DEFAULT_MS);
+    idle(PATH_MS - LAB_HOME_DEFAULT_MS);
     const char* title = probe_lab.state.title;
     land();
-    hold_still(2 * LAB_HOLD_DEFAULT_MS);
+    hold_still(2 * LAB_HOME_DEFAULT_MS);
     TEST_ASSERT_EQUAL_PTR(title, probe_lab.state.title);
     TEST_ASSERT_TRUE(lab_path_ended(&probe_lab));
     TEST_ASSERT_EQUAL_INT(0, probe.plays);
@@ -527,10 +527,10 @@ test_the_long_press_takes_the_labs_hold_time(void) {
     fixture();
     idle(FLOWN_MS);
     swipe();
-    demo_end_view.value[LAB_VIEW_HOLD_MS] = LAB_HOLD_MAX_MS;
+    demo_end_view.value[LAB_VIEW_HOME_MS] = LAB_HOME_MAX_MS;
     land();
-    demo_end_view.value[LAB_VIEW_HOLD_MS] = LAB_HOLD_DEFAULT_MS;
-    hold_still(LAB_HOLD_MAX_MS - FRAME_MS);
+    demo_end_view.value[LAB_VIEW_HOME_MS] = LAB_HOME_DEFAULT_MS;
+    hold_still(LAB_HOME_MAX_MS - FRAME_MS);
     TEST_ASSERT_TRUE(probe_lab.state.finger_paused);
     hold_still(2 * FRAME_MS);
     TEST_ASSERT_EQUAL_STRING("Home", probe_lab.state.title);

@@ -31,7 +31,7 @@ sphere. Other surfaces have no protection.
 | `render_lab.pan`, `render_lab.zoom` | 60 | 1 to 1000 | how far a drag across the picture's shorter side pans or walks, in thousandths of the longest side of the scene's box |
 | `render_lab.pan_strong`, `render_lab.zoom_strong` | 4 | 1 to 20 | how many times as far the strong setting goes |
 | `render_lab.turn_strong` | 2 | 1 to 20 | the same for a turn |
-| `render_lab.hold_ms` | 1500 | 600 to 3000 | how long to hold still for home, in ms |
+| `render_lab.home_ms` | 1500 | 600 to 3000 | how long to hold still for home, in ms |
 
 Round a subject a pan follows the finger at the subject's depth instead, and
 only the strong factors apply.

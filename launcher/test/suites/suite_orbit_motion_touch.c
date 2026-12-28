@@ -18,16 +18,16 @@
 #define FRAME_MS     16
 #define DRAG_PX      40
 #define TURN_EPSILON 1.0E-5F
-#define HOLD_MS      1500
+#define HOME_MS      1500
 #define HOME_EDGE    GESTURE_EDGE_BOTTOM
 #define CENTRE_X     (GFX_WIDTH / 2)
 #define CENTRE_Y     (GFX_HEIGHT / 2)
 #define INSIDE_STRIP (GESTURE_HOME_ZONE_DEPTH / 2)
 
 static const viewport_t PORTRAIT = {GFX_WIDTH, GFX_HEIGHT, 0};
-static const orbit_motion_touch_drag_t TURNS = {ORBIT_MOTION_TOUCH_TURN, 1.0F, 1.0F, 1.0F, HOLD_MS};
-static const orbit_motion_touch_drag_t PANS = {ORBIT_MOTION_TOUCH_PAN, 1.0F, 1.0F, 1.0F, HOLD_MS};
-static const orbit_motion_touch_drag_t ZOOMS = {ORBIT_MOTION_TOUCH_ZOOM, 1.0F, 1.0F, 1.0F, HOLD_MS};
+static const orbit_motion_touch_drag_t TURNS = {ORBIT_MOTION_TOUCH_TURN, 1.0F, 1.0F, 1.0F, HOME_MS};
+static const orbit_motion_touch_drag_t PANS = {ORBIT_MOTION_TOUCH_PAN, 1.0F, 1.0F, 1.0F, HOME_MS};
+static const orbit_motion_touch_drag_t ZOOMS = {ORBIT_MOTION_TOUCH_ZOOM, 1.0F, 1.0F, 1.0F, HOME_MS};
 
 /* What a drag does in the test running; start_over() sets it turning. */
 static const orbit_motion_touch_drag_t* drag_does;
@@ -371,8 +371,8 @@ test_orbit_motion_touch_a_zooming_drag_needs_no_tap_and_takes_only_the_vertical(
 /* Each factor scales its own action, the tap-drag's zoom too. */
 static void
 test_orbit_motion_touch_each_action_moves_its_factor_times_as_far(void) {
-    static const orbit_motion_touch_drag_t strong[] = {{ORBIT_MOTION_TOUCH_TURN, 2.0F, 3.0F, 4.0F, HOLD_MS},
-                                                       {ORBIT_MOTION_TOUCH_PAN, 2.0F, 3.0F, 4.0F, HOLD_MS}};
+    static const orbit_motion_touch_drag_t strong[] = {{ORBIT_MOTION_TOUCH_TURN, 2.0F, 3.0F, 4.0F, HOME_MS},
+                                                       {ORBIT_MOTION_TOUCH_PAN, 2.0F, 3.0F, 4.0F, HOME_MS}};
     orbit_motion_touch_t t;
     start_over(&t);
     drag_does = &strong[0];
@@ -478,8 +478,8 @@ static void
 test_orbit_motion_touch_a_still_finger_asks_for_home_once_and_never_early(void) {
     drag_does = &TURNS;
     for (size_t f = 0; f < FRAME_TIMES; f++) {
-        const int late_ms = HOLD_MS + (2 * (int)frame_times[f]);
-        const contact_t early = {0, HOLD_MS, 0};
+        const int late_ms = HOME_MS + (2 * (int)frame_times[f]);
+        const contact_t early = {0, HOME_MS, 0};
         const contact_t held = {0, 3 * late_ms, 0};
         for (int phase = 0; phase < (int)frame_times[f]; phase += 5) {
             TEST_ASSERT_EQUAL_INT(0, play(&early, 1, frame_times[f], phase).homes);
@@ -519,17 +519,17 @@ test_orbit_motion_touch_a_still_finger_says_home_is_coming(void) {
     TEST_ASSERT_FALSE_MESSAGE(t.home_coming, "a lift takes it back");
 
     land_at_centre(&t);
-    TEST_ASSERT_FALSE(rest(&t, HOLD_MS - (2 * FRAME_MS)));
+    TEST_ASSERT_FALSE(rest(&t, HOME_MS - (2 * FRAME_MS)));
     TEST_ASSERT_TRUE(t.home_coming);
     const input_t moved = finger(false, true, false, CENTRE_X, CENTRE_Y, CENTRE_X + DRAG_PX, CENTRE_Y);
     TEST_ASSERT_LESS_THAN_FLOAT(0.0F, step(&t, &moved, FRAME_MS, PORTRAIT, HOME_EDGE).yaw_turn);
     TEST_ASSERT_FALSE_MESSAGE(t.home_coming, "a drag takes it back");
-    TEST_ASSERT_FALSE_MESSAGE(rest(&t, 2 * HOLD_MS), "back where it landed it has still strayed");
+    TEST_ASSERT_FALSE_MESSAGE(rest(&t, 2 * HOME_MS), "back where it landed it has still strayed");
     TEST_ASSERT_FALSE(t.home_coming);
     (void)lift_at(&t, CENTRE_X, CENTRE_Y, CENTRE_X, CENTRE_Y);
 
     land_at_centre(&t);
-    TEST_ASSERT_TRUE(rest(&t, HOLD_MS + FRAME_MS));
+    TEST_ASSERT_TRUE(rest(&t, HOME_MS + FRAME_MS));
     TEST_ASSERT_FALSE(t.home_coming);
 }
 
@@ -541,9 +541,9 @@ test_orbit_motion_touch_home_is_on_or_off_from_the_landing(void) {
     start_over(&t);
     drag_does = &never;
     land_at_centre(&t);
-    TEST_ASSERT_FALSE(rest(&t, HOLD_MS));
+    TEST_ASSERT_FALSE(rest(&t, HOME_MS));
     drag_does = &TURNS;
-    TEST_ASSERT_FALSE(rest(&t, 2 * HOLD_MS));
+    TEST_ASSERT_FALSE(rest(&t, 2 * HOME_MS));
     TEST_ASSERT_FALSE(t.home_coming);
     const input_t moved = finger(false, true, false, CENTRE_X, CENTRE_Y, CENTRE_X + DRAG_PX, CENTRE_Y);
     TEST_ASSERT_LESS_THAN_FLOAT(0.0F, step(&t, &moved, FRAME_MS, PORTRAIT, HOME_EDGE).yaw_turn);
@@ -554,7 +554,7 @@ static void
 test_orbit_motion_touch_a_long_press_right_after_a_tap_asks_for_home(void) {
     drag_does = &TURNS;
     for (size_t f = 0; f < FRAME_TIMES; f++) {
-        const contact_t pair[] = {{0, 80, 0}, {200, 200 + (2 * HOLD_MS), 0}};
+        const contact_t pair[] = {{0, 80, 0}, {200, 200 + (2 * HOME_MS), 0}};
         const played_t played = play(pair, 2, frame_times[f], 0);
         TEST_ASSERT_EQUAL_INT(1, played.homes);
         TEST_ASSERT_EQUAL_INT(0, played.doubles);
@@ -568,7 +568,7 @@ test_orbit_motion_touch_a_drag_that_pauses_never_asks_for_home(void) {
     start_over(&t);
     (void)drag_on(&t, PORTRAIT, HOME_EDGE, CENTRE_X, CENTRE_Y, CENTRE_X + DRAG_PX, CENTRE_Y);
     const input_t still = finger(false, true, false, CENTRE_X, CENTRE_Y, CENTRE_X + DRAG_PX, CENTRE_Y);
-    const orbit_motion_input_t out = step(&t, &still, 2 * HOLD_MS, PORTRAIT, HOME_EDGE);
+    const orbit_motion_input_t out = step(&t, &still, 2 * HOME_MS, PORTRAIT, HOME_EDGE);
     TEST_ASSERT_FALSE(out.reset);
     TEST_ASSERT_TRUE(out.held);
 }
@@ -581,7 +581,7 @@ test_orbit_motion_touch_a_long_press_in_the_home_strip_is_the_shells(void) {
     const input_t down = finger(true, true, false, CENTRE_X, y, CENTRE_X, y);
     const input_t still = finger(false, true, false, CENTRE_X, y, CENTRE_X, y);
     (void)step(&t, &down, FRAME_MS, PORTRAIT, HOME_EDGE);
-    TEST_ASSERT_FALSE(step(&t, &still, 2 * HOLD_MS, PORTRAIT, HOME_EDGE).reset);
+    TEST_ASSERT_FALSE(step(&t, &still, 2 * HOME_MS, PORTRAIT, HOME_EDGE).reset);
 }
 
 /* A swipe turns by its whole travel, short of a tap's slop, however few
