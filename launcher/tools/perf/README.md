@@ -372,7 +372,7 @@ Each lane first repeats its own board's last measured anchor.
 | First night ever | The tip only |
 | Rewritten history | A night record tip off the tip's history starts as a first night, keeping owed steps still on it; a board's last measured commit off it gives no anchor; the night logs both |
 | `--from` | History from that commit on; the night keeps no record |
-| Attempted | Measured, skipped as the same image, or failed to build; a failed capture is owed again |
+| Attempted | Measured, skipped as the same image, failed to build, or every table refused; a failed capture is owed again |
 | Unsized override | Each board takes an even run of the queue |
 
 A commit may be measured twice; none is dropped.
@@ -391,6 +391,10 @@ an anchor always measures.
 | Lock wait | `NIGHT_STEP_HANG_SECONDS` in `scripts/lib/local_schedule.py` |
 | Lane process tree | `LANE_HANG_FACTOR` times the lane estimate in `nightly/scoped_chain.py`, and `BOARD_END` |
 | Build, capture and self-test | Their timeout constants in `nightly/scoped_chain.py` |
+
+A table command that refuses a complete capture costs the step that suite's rows only: the board answered,
+so it is no capture failure. The step keeps its other suites' rows (`tables_refused` when it has none),
+its manifest entry names the suite and the reason, and the lane fails with a line for each.
 
 A lane stops after `CAPTURE_FAILURE_LIMIT` consecutive capture failures, when its
 board unplugs, or with `not_run_deadline` steps at the deadline. A returning planned board does not restart.
