@@ -296,7 +296,7 @@ class WaveSheetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             job = albedo_jobs(load_import_settings(write_import(directory, cloth, "cloth", every_material(cloth))))[0]
             region = np.array([[-50.0, -50.0, 150.0], [50.0, 50.0, 250.0]])
-            geometry, built, shaded = unlit_bake_geometry(job, {"region": region}, named_query)
+            geometry, built, shaded = unlit_bake_geometry(job, {"region": region, "camera": None}, named_query)
         far = int((cloth.layer == wave_sheet.BACK).sum())
         drawn = len(geometry.src.tri_v)
         self.assertLessEqual(drawn, len(cloth.tris) - far, "the far skin is still drawn")
