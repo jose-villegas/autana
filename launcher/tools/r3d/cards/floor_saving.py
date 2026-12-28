@@ -6,11 +6,14 @@ import numpy as np
 
 from r3d.geometry import compact, grouped_indices
 from r3d.meshopt import load_library
+from r3d.objects import surface_distance, view_raster
 from r3d.objects.allocate import FLOOR_SHARE, MAX_FLOOR_SHARE, Piece, drawn_floor
 from r3d.worker_pool import worker_pool
 
 # Starting workers costs more than measuring a few small objects locally.
 SERIAL_OBJECTS = 4
+# The coarsest floor decides. The finest is logged beside it.
+SHARES = MAX_FLOOR_SHARE, FLOOR_SHARE
 GEOMETRY = -1
 
 
@@ -24,19 +27,20 @@ def floor_saving(whole: Piece, rest: Piece | None, share: float) -> int:
 
 def object_savings(task):
     """Price all groups on one object against the same unclaimed triangles."""
-    name, positions, triangles, labels, shares = task
+    name, positions, triangles, labels = task
     free = labels == GEOMETRY
     rest = Piece(name, *compact(positions, triangles[free]), 1) if free.any() else None
     savings = {}
     for group in np.unique(labels[~free]):
         whole = Piece(name, *compact(positions, triangles[free | (labels == group)]), 1)
-        savings[group] = [floor_saving(whole, rest, share) for share in shares]
+        savings[group] = [floor_saving(whole, rest, share) for share in SHARES]
     return savings
 
 
-def group_savings(src, rows, costs=None, *, shares=(MAX_FLOOR_SHARE, FLOOR_SHARE)):
-    """Measure every group. Only the cost-only caller returns geometry without a distortion score."""
-    savings = np.zeros((len(rows), len(shares)), dtype=int)
+def group_savings(src, rows, costs):
+    """(savings at SHARES, whether each group frees more than its cost). A rejected group's triangles rejoin the
+    geometry, which changes what the others on its objects free, so those are measured again."""
+    savings = np.zeros((len(rows), len(SHARES)), dtype=int)
     active = np.ones(len(rows), dtype=bool)
     if not rows:
         return savings, active
@@ -49,13 +53,15 @@ def group_savings(src, rows, costs=None, *, shares=(MAX_FLOOR_SHARE, FLOOR_SHARE
     prices = {}
     workers = nullcontext()
     if len(dirty) > SERIAL_OBJECTS:
-        # Build the shared simplifier once before its workers load it.
+        # Build the shared libraries once before the workers load them.
         load_library()
+        surface_distance.load_library()
+        view_raster.load_library()
         workers = worker_pool()
     with workers as pool:
         while dirty:
             order = sorted(dirty, key=lambda obj: -len(objects[obj]))
-            tasks = ((src.object_names[obj], *compact(src.p, src.tri_v[objects[obj]]), labels[objects[obj]], shares)
+            tasks = ((src.object_names[obj], *compact(src.p, src.tri_v[objects[obj]]), labels[objects[obj]])
                      for obj in order)
             results = pool.map(object_savings, tasks) if pool else map(object_savings, tasks)
             prices.update(zip(order, results, strict=True))
@@ -63,8 +69,6 @@ def group_savings(src, rows, costs=None, *, shares=(MAX_FLOOR_SHARE, FLOOR_SHARE
             for prices_by_group in prices.values():
                 for group, price in prices_by_group.items():
                     savings[group] += price
-            if costs is None:
-                break
             rejected = active & (savings[:, 0] <= costs)
             active[rejected] = False
             dirty.clear()

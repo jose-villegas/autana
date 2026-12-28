@@ -11,6 +11,7 @@ import sys
 
 from bake import bake, tool_cache
 from r3d import scene_name, sh_probe_settings
+from r3d.lod import weld_settings
 from r3d.texture import texture_settings
 
 
@@ -74,7 +75,8 @@ class SceneRecord:
     def matches(self, packs, jobs, locked, suffix):
         # Optional readers can return without opening a file.
         probes = self.scene.with_name(scene_name.scene_id(self.scene) + sh_probe_settings.REQUEST_SUFFIX)
-        optional = [bake.LOCK, probes, texture_settings.settings_path(self.scene)]
+        optional = [bake.LOCK, probes, texture_settings.settings_path(self.scene),
+                    weld_settings.settings_path(self.scene)]
         sources = [[name, entry, str(path)] for name, entries in packs.items() for entry, path in entries.items()]
         meshes = [[str(path), str(job.settings.source["path"]), path in locked]
                   for path, (job, _, _) in jobs.items()]

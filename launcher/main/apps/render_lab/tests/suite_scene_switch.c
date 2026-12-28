@@ -142,7 +142,7 @@ sponza_bake_drawn(bool* drawn, bool* textured) {
     for (int i = 0; i < raster_drawn_count(raster); i++) {
         *drawn = *drawn || raster_drawn_at(raster, i)->mesh == mesh;
     }
-    *textured = mesh->texturing != NULL;
+    *textured = mesh->texturing != NULL && !mesh->tiles_plain;
 }
 
 /* The capybara demo draws Sponza's bake textured with render_lab.textures

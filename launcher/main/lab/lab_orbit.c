@@ -2,31 +2,50 @@
 
 #include <math.h>
 
+#include "input/mapping/orbit_motion_touch.h"
 #include "math/scalar/math_const.h"
 #include "math/scalar/units.h"
 #include "scene/camera/camera.h"
 #include "scene/transform/transform.h"
 
+/* Only an axis that ran into something stops: the rest slides along it. */
 static void
 limit_target(orbit_motion_t* m, vec3f_t target) {
-    if (!vec3f_equal(m->target, target)) {
-        m->target = target;
-        m->pan_velocity = vec3f_zero();
-    }
+    m->travel_velocity.x = target.x == m->target.x ? m->travel_velocity.x : 0.0F;
+    m->travel_velocity.y = target.y == m->target.y ? m->travel_velocity.y : 0.0F;
+    m->travel_velocity.z = target.z == m->target.z ? m->travel_velocity.z : 0.0F;
+    m->target = target;
+}
+
+static float
+scene_span(const lab_orbit_t* orbit) {
+    const vec3f_t size = vec3f_sub(orbit->scene.hi, orbit->scene.lo);
+    return fmaxf(size.x, fmaxf(size.y, size.z));
 }
 
 static void
 bound_pan(lab_orbit_t* orbit) {
     orbit_motion_t* m = &orbit->motion;
-    if (orbit->pan_bounds != NULL) {
-        limit_target(m, box3f_closest_point(*orbit->pan_bounds, m->target));
-        return;
+    const box3f_t round = box3f_grow(orbit->scene, LAB_ORBIT_OUTSIDE * scene_span(orbit));
+    const box3f_t bounds = orbit->pan_bounds != NULL ? *orbit->pan_bounds : box3f_union(round, orbit->start);
+    limit_target(m, box3f_closest_point(bounds, m->target));
+}
+
+/* The finger's steering in this orbit's units. */
+static orbit_motion_input_t
+scaled(const lab_orbit_t* orbit, const orbit_motion_input_t* steering) {
+    orbit_motion_input_t out = *steering;
+    if (orbit->walks) {
+        const float span = scene_span(orbit);
+        out.travel = vec3f_scale(steering->travel, orbit->pace.pan * span);
+        out.travel.z = -steering->zoom_turn / ORBIT_MOTION_TOUCH_ZOOM_PER_SHORT_SIDE * orbit->pace.walk * span;
+        out.zoom_turn = 0.0F;
+    } else if (!vec3f_equal(steering->travel, vec3f_zero())) {
+        /* the picture's shorter side, at the focus's depth */
+        const float seen = 2.0F * camera_lens(orbit->camera)->half_fov_short_tan * expf(orbit->motion.at.log_dist);
+        out.travel = vec3f_scale(steering->travel, seen);
     }
-    const vec3f_t offset = vec3f_sub(m->target, m->home_target);
-    const float radius = vec3f_length(offset);
-    if (radius > orbit->pan_radius) {
-        limit_target(m, vec3f_add(m->home_target, vec3f_scale(offset, orbit->pan_radius / radius)));
-    }
+    return out;
 }
 
 static void
@@ -95,7 +114,9 @@ lab_orbit_fit(lab_orbit_t* orbit, entity_t camera, spheref_t subject, const lab_
     orbit->room = NULL;
     orbit->eye_radius = subject.radius + (frame->reach.near_clearance * lens->near_z);
     orbit->pan_bounds = frame->reach.pan_bounds;
-    orbit->pan_radius = subject.radius;
+    orbit->walks = false;
+    orbit->start = box3f_grow(box3f_from_point(subject.centre), subject.radius);
+    orbit->scene = orbit->start;
     place_camera(orbit);
     return true;
 }
@@ -125,18 +146,25 @@ lab_orbit_take(lab_orbit_t* orbit, entity_t camera, vec3f_t focus, const lab_orb
     orbit->room = room;
     orbit->eye_radius = 0.0F;
     orbit->pan_bounds = reach->pan_bounds;
-    orbit->pan_radius = expf(at.log_dist);
+    orbit->walks = reach->walks;
+    orbit->start = box3f_grow(box3f_from_point(focus), expf(at.log_dist));
+    orbit->scene = orbit->start;
     orbit->room_margin = reach->near_clearance * lens->near_z;
     return true;
 }
 
 void
-lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const orbit_motion_input_t* steering, int turn_ms) {
-    const vec3f_t before = orbit->motion.target;
-    orbit_motion_update(&orbit->motion, steering, (float)dt_ms / (float)MATH_MS_PER_S);
-    if (turn_ms > 0) {
-        orbit->motion.at.yaw = fmodf(orbit->motion.at.yaw + (MATH_TAU * (float)dt_ms / (float)turn_ms), MATH_TAU);
+lab_orbit_set_scene(lab_orbit_t* orbit, box3f_t scene) {
+    if (!box3f_is_empty(scene)) {
+        orbit->scene = scene;
     }
+}
+
+/* Holds what the steering moved from `before` to the room, or to a pan's
+ * reach and clear of the subject. Out of line, its frame not under the
+ * steering's. */
+static __attribute__((noinline)) void
+keep_in_reach(lab_orbit_t* orbit, vec3f_t before) {
     if (orbit->room != NULL) {
         keep_in_room(orbit, !orbit->motion.resetting && !vec3f_equal(before, orbit->motion.target));
     } else if (!vec3f_equal(orbit->motion.target, orbit->motion.home_target)) {
@@ -145,6 +173,17 @@ lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const orbit_motion_input_t* 
             clear_subject(&orbit->motion, orbit->eye_radius);
         }
     }
+}
+
+void
+lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const orbit_motion_input_t* steering, int turn_ms) {
+    const vec3f_t before = orbit->motion.target;
+    const orbit_motion_input_t input = scaled(orbit, steering);
+    orbit_motion_update(&orbit->motion, &input, (float)dt_ms / (float)MATH_MS_PER_S);
+    if (turn_ms > 0 && !orbit->motion.resetting) {
+        orbit->motion.at.yaw = fmodf(orbit->motion.at.yaw + (MATH_TAU * (float)dt_ms / (float)turn_ms), MATH_TAU);
+    }
+    keep_in_reach(orbit, before);
     place_camera(orbit);
 }
 
@@ -154,7 +193,7 @@ lab_orbit_hold(lab_orbit_t* orbit, float yaw, bool closest) {
     m->at = (orbit_motion_state_t){yaw, m->home.pitch, closest ? m->limits.log_dist_min : m->home.log_dist};
     m->velocity = (orbit_motion_state_t){0};
     m->target = m->home_target;
-    m->pan_velocity = vec3f_zero();
+    m->travel_velocity = vec3f_zero();
     m->resetting = false;
     place_camera(orbit);
 }

@@ -83,6 +83,13 @@ class RevisionTests(unittest.TestCase):
                 capture.make_table('python3 -c "import sys; sys.exit(\'table exploded\')"',
                                    pathlib.Path(root)/"capture", pathlib.Path(root)/"table")
 
+    def test_a_refused_table_stops_a_comparison(self):
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(capture, "run_stamped", return_value=(2, [(0, "table exploded")], 0)):
+            args = arguments(root)
+            args.project, args.runs, args.suite = args.project_a, 1, [("suite", "-", "tool.py @CAPTURE@ @TABLE@")]
+            with self.assertRaisesRegex(RuntimeError, "table exploded"):
+                capture.run_flash(args, 3, FakeAutana(root))
     def test_two_failures_write_incomplete_summary(self):
         with tempfile.TemporaryDirectory() as root:
             with self.assertRaisesRegex(RuntimeError, "two consecutive"):

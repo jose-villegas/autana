@@ -112,6 +112,7 @@ resident(scene_t* scene, int i) {
 static void
 list_active_renderers(scene_t* scene) {
     scene->active_renderer_count = 0;
+    scene->tints_due = true; /* one newly ACTIVE may wait for its tints */
     for (int i = 0; i < scene->renderer_count; i++) {
         const scene_renderer_t* r = &scene->renderers[i];
         const scene_row_t e = r->entity;

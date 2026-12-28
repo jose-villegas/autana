@@ -15,7 +15,8 @@ from PIL import Image
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from asset.asset_pack import PackError
 from r3d import mesh_bundle, mesh_import, reference_render
-from r3d.cards import CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MAX_SIDE, CARD_SPILL_MAX, decide, emit
+from r3d.cards import (CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MAX_SIDE, CARD_SPILL_MAX,
+                       decide, emit)
 from r3d.cards.units import UNIT_BARS_MIN, find_units
 from r3d.fit.held_parts import PINNED
 from r3d.import_settings import SettingsError, albedo_jobs, lfs_pointer_oid
@@ -118,33 +119,11 @@ class StripTests(unittest.TestCase):
         self.assertLess(along_outline(samples, knots)[1].max(),
                         along_outline(samples, samples[[0, first, -1]])[1].max())
 
-    def test_strip_rate_tie_and_mirrored_storage(self):
-        from r3d.cards.strip import select_strip
-
-        copies = tuple(SimpleNamespace(mirrored=mirror) for mirror in (False, True, False))
-        group = decide.CardGroup(0, None, copies, np.arange(len(emit.QUAD_TRIANGLES)))
-        side = 1 << texture_asset.MASK1_SIZE_LOG2_MIN
-        page = texture_asset.mask_texture(np.ones((side, side), bool), 1)
-        options = []
-        for count, error in ((2, 0.), (1, 1.)):
-            tris = np.tile(emit.QUAD_TRIANGLES, (count, 1))
-            shape = dict(tris=tris, masks=[page] * count, pages=[page], rule=dict(match=count), shift_px=0.)
-            options.append((len(tris) * len(copies), error, shape))
-        fine, cheap = options
-        tie = (cheap[1] - fine[1]) / (fine[0] - cheap[0])
-        for rate, expected in ((0., fine), (tie, cheap), (2 * tie, cheap)):
-            with self.subTest(rate=rate):
-                shape, report = {}, {}
-                self.assertEqual(select_strip(group, shape, report, options, rate), expected[:2])
-                self.assertEqual(report['drawn'], expected[0])
-                self.assertEqual(report['triangles'], len(expected[2]['tris']) * 2)
-                self.assertEqual(report['texture_bytes'], len(texture_asset.pack_ltex(page)) * 2)
-
-
 class LatticeTests(unittest.TestCase):
     def test_floor_refines_merged_openings_or_returns_the_whole_lattice(self):
         from dataclasses import replace
-        from r3d.cards import fidelity
+        from r3d.cards import returned
+        from r3d.objects.allocate import FLOOR_SHARE
 
         mesh = welded_frame()
         unit, = find_parts(mesh)
@@ -157,10 +136,10 @@ class LatticeTests(unittest.TestCase):
         transposed = replace(unit, axes=unit.axes[:, [1, 0, 2]], extents=unit.extents[[1, 0, 2]])
         for lattice in (unit, transposed):
             for finer, expected in ((front, front), (merged, t)):
-                levels = [merged] + [finer] * fidelity.FLOOR_REFINE_STEPS
+                levels = [merged] + [finer] * returned.FLOOR_REFINE_STEPS
                 with self.subTest(axes=lattice.axes, fine=len(finer)), patch.object(
-                        fidelity, 'level', side_effect=levels) as level:
-                    _, _, faces, _ = fidelity.member_floor(p, p, t, 0, lattice, fidelity.FLOOR_SHARE)
+                        returned, 'level', side_effect=levels) as level:
+                    _, _, faces, _ = returned.member_floor(p, p, t, 0, lattice, FLOOR_SHARE)
                     np.testing.assert_array_equal(faces, expected)
                     self.assertGreater(level.call_count, 1)
                     self.assertLess(level.call_args_list[1].args[2], level.call_args_list[0].args[2])
@@ -176,7 +155,8 @@ class LatticeTests(unittest.TestCase):
         self.assertEqual(lattice_members(mask.T, across, along), (BAR_COUNT, STRIPE_KEPT))
 
     def test_a_long_member_cannot_absorb_a_one_quad_neighbour(self):
-        from r3d.cards import fidelity
+        from r3d.cards import returned
+        from r3d.objects.allocate import FLOOR_SHARE
 
         long = soup.box((BAR_WIDTH, BAR_HEIGHT, BAR_DEPTH))
         short = np.column_stack([emit.QUAD_CORNERS + BAR_PITCH, np.zeros(len(emit.QUAD_CORNERS))])
@@ -184,13 +164,13 @@ class LatticeTests(unittest.TestCase):
         t = np.vstack([long.faces, emit.QUAD_TRIANGLES + len(long.vertices)])
         labels = np.zeros(len(t), int)
         src = SimpleNamespace(p=p, tri_v=t, tri_t=t, tri_m=labels, tri_o=labels)
-        with patch.object(fidelity, 'level') as simplify:
-            _, _, faces, _ = fidelity.member_floor(short, short, emit.QUAD_TRIANGLES, 0, None, fidelity.FLOOR_SHARE)
+        with patch.object(returned, 'level') as simplify:
+            _, _, faces, _ = returned.member_floor(short, short, emit.QUAD_TRIANGLES, 0, None, FLOOR_SHARE)
             simplify.assert_not_called()
             np.testing.assert_array_equal(faces, emit.QUAD_TRIANGLES)
-        with patch.object(fidelity, 'albedo_at', return_value=np.ones_like(p)), patch.object(
-                fidelity, 'member_floor', wraps=fidelity.member_floor) as floor:
-            mesh, _ = fidelity.geometry_arm(src, SimpleNamespace(unit=None), np.arange(len(t)), fidelity.FLOOR_SHARE)
+        with patch.object(returned, 'albedo_at', return_value=np.ones_like(p)), patch.object(
+                returned, 'member_floor', wraps=returned.member_floor) as floor:
+            mesh, _ = returned.returned_floor(src, SimpleNamespace(unit=None), np.arange(len(t)), FLOOR_SHARE)
         self.assertEqual(sorted(len(call.args[2]) for call in floor.call_args_list),
                          [len(emit.QUAD_TRIANGLES), len(long.faces)])
         drawn = mesh.positions[mesh.tris]
@@ -243,6 +223,7 @@ class LatticeTests(unittest.TestCase):
         if not BISTRO.is_file() or lfs_pointer_oid(BISTRO) is not None:
             self.skipTest("Bistro source unavailable")
         settings = load_import_settings(BISTRO.parents[1] / "bistro.import.toml")
+        settings.bodies = False  # closed plant shapes need a scene camera and leave lattices alone
         src = load_source(settings, np.float32)
         lattices = [u for u in decide.source_units(src, settings.alpha_keep) if u.lattice]
         copies = list(decide.unit_copies(src, lattices))
@@ -274,17 +255,12 @@ class LatticeTests(unittest.TestCase):
             views = ProbeViews([np.r_[eye, -normal]], [np.r_[eye + group.unit.axes[:, 0] * BAR_HEIGHT, -normal]],
                                {'spacing': distance})
             job, = albedo_jobs(settings)
+            job.settings.walls = None  # Alone and seen from one side, the barrier would be a wall.
             with patch.object(emit.probes, 'select', return_value=views):
                 plan = mesh_import.selection.select_source(job, None, isolated, alpha_tested(src.textures), carve=False)
             report = plan.reports[src.names[group.material]]
             self.assertEqual(report['candidate_triangles'], len(emit.QUAD_TRIANGLES))
-            self.assertGreaterEqual(report['geometry_drawn'], group.unit.bars * BARRIER_COPIES)
-            self.assertEqual(report['accepted'], report['card_de'] - report['geometry_de'] <
-                             report['rate'] * (report['geometry_drawn'] - len(emit.QUAD_TRIANGLES) * BARRIER_COPIES))
-            if not report['accepted']:
-                rest = mesh_import.selection.rest_geometry(job, None, isolated, plan, carve=False,
-                                                           recorder=mesh_import.NULL_RECORDER)
-                self.assertEqual((rest.shown[-1] == PINNED).sum(), report['held_triangles'])
+            self.assertTrue(report['accepted'])
 
 
 
@@ -448,6 +424,9 @@ class ThinUnitTests(unittest.TestCase):
             parts.append(part)
         unit, = find_parts(soup.concatenate(parts))
         self.assertEqual((unit.bars, unit.planar), (1, UNIT_BARS_MIN - 1))
+        # The pickets make it a row, so its one bar gets a floor.
+        bar, = unit.members
+        np.testing.assert_array_equal(np.sort(bar), np.arange(len(parts[0].faces)))
 
     def test_round_bars_keep_their_count(self):
         vertices, faces = cylinder()
@@ -567,21 +546,15 @@ class ThinUnitTests(unittest.TestCase):
         self.assertFalse(any(u.outline is not None for u in find_parts(soup.concatenate(ornaments(dome)))))
 
     @needs_llvm
-    def test_lit_strip_shares_one_picture_and_prices_its_rail(self):
-        from r3d.cards import fidelity
-        from r3d.import_settings import load_bake
+    def test_strip_shares_one_picture_and_takes_the_first_split_near_the_outline(self):
+        from r3d.cards import strip
 
         mesh, _, _ = self.curved_fixture()
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         settings = card_settings(leaf_import(pathlib.Path(directory.name), mesh.vertices, mesh.faces))
-        settings.curves = True
-        job, = albedo_jobs(settings)
-        job.bake = load_bake(dict(ray_offset=.001, colour_merge_step=1))
         src = load_source(settings)
         src.textures = [None] * len(src.names)
-        scene = SimpleNamespace(lights=[soup.sun(direction=(0., 0., 1.))], tonemap_white=1.,
-                                indirect=SimpleNamespace(intensity=1.), camera=None)
         unit, = decide.source_units(src, settings.alpha_keep)
         group, = decide.unit_candidates(src, dict(enumerate(decide.unit_copies(src, [unit]))))
         pose = np.array([0., 0., BAR_COUNT * BAR_PITCH + PROBE_DISTANCE, 0., 0., -1.])
@@ -590,55 +563,20 @@ class ThinUnitTests(unittest.TestCase):
         shape, report = emit.make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
                                         views=views, query=query)
         self.assertEqual(len(shape['pages']), 1)
-        self.assertGreater(len(shape['strips']), 1)
         for key in ('positions', 'vertex_uvs'):
             segments = shape[key].reshape(len(shape['masks']), len(emit.QUAD_CORNERS), -1)
             np.testing.assert_array_equal(segments[:-1, 1::2], segments[1:, ::2])
-        report.update(match=shape['rule']['match'], drawn=len(shape['tris']))
-        pricing = fidelity.CardPricing(src, settings, scene, query, job, probes=views)
-        capture = io.StringIO()
-        with contextlib.redirect_stdout(capture), contextlib.redirect_stderr(capture):
-            _, scores, _, _ = fidelity.score_groups(pricing, [(group, shape, report)], [unit.triangles], [True])
-        self.assertRegex(capture.getvalue(), r'rail [1-9]')
-        self.assertTrue(report['equal_cost'], capture.getvalue())
-        for drawn, errors in report['equal_cost'].items():
-            self.assertEqual(set(errors), {'strip', 'mixed', 'geometry'})
-            self.assertTrue(np.all(np.isfinite(list(errors.values()))))
-            self.assertIn(f'geometry N {drawn} ', capture.getvalue())
-        self.assertTrue(np.all(np.isfinite(scores[0])))
         self.assertTrue(decide.fit_passes(report), report)
-
-        from r3d.cards import strip
-        from r3d.curves import curve_format
-        from r3d.lod.levels_stage import levels
-
-        match, _ = emit.fit_match(src, group, list(group.units))
-        mixed = next(strip.strips(src, group, settings.alpha_keep, emit.unit_pixel(unit, group.copies, views),
-                                  match, ornaments=True))
-        mixed['rails'] = strip.rail_curves(src, group, job, scene, query, None)
-        report.update(match=mixed['rule']['match'], triangles=len(mixed['tris']),
-                      drawn=len(mixed['tris']) + (len(mixed['rails'][0].knots) - 1) * curve_format.SEGMENT_TRIANGLES)
-        mask = decide.replaced_triangles(src, [report['match']], units=[unit])
-        np.testing.assert_array_equal(np.flatnonzero(mask), np.setdiff1d(unit.triangles, unit.rail))
-        folder = pathlib.Path(directory.name)
-        job.renderer.variant.triangles = len(src.tri_v)
-        with patch.object(mesh_import, 'load_source', return_value=src), patch.object(
-                emit, 'carded', return_value=([(group, mixed, report)], {})):
-            baked = mesh_import.bake_geometry(job, scene, carve=True)
-            self.assertEqual(len(baked.tris), 1)
-            mesh_import.write_baked(job, scene, folder, 'bars', baked)
-        start = (folder / f'bars{mesh_bundle.SUFFIX}').read_bytes()
-        entries, copies = mesh_bundle.decode(levels(start, 'bars', True, settings.meshlet_triangles, start=start))
-        self.assertEqual(len(copies), 1)
-        self.assertEqual(sum(kind == curve_format.TYPE for _, kind, _ in entries), 1)
-        baked.ownership.check_bundle(entries, copies)
-        damaged = [(key, kind, blob[:-1] + bytes([blob[-1] ^ 1]) if kind == curve_format.TYPE else blob)
-                   for key, kind, blob in entries]
-        with self.assertRaisesRegex(SettingsError, 'source claims'):
-            baked.ownership.check_bundle(damaged, copies)
-        for wrong in ([], copies + copies):
-            with self.assertRaisesRegex(SettingsError, 'source claims'):
-                baked.ownership.check_bundle(entries, wrong)
+        pixel = emit.unit_pixel(unit, group.copies, views)
+        shifts = [s['shift_px'] for s in strip.strips(src, group, settings.alpha_keep, pixel, shape['rule']['match'])]
+        self.assertGreater(len(shifts), 2)
+        # Between the last two splits' shifts, then below them all: the first that meets it, else the closest.
+        for limit in (np.mean(shifts[:2]), min(shifts) / 2):
+            with self.subTest(limit=limit), patch.object(strip, 'SHIFT_LIMIT_PX', limit):
+                _, report = emit.make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
+                                            views=views, query=query)
+                expected = next((s for s in shifts if s <= limit), min(shifts))
+                self.assertEqual(report['shift_px'], expected)
 
     def test_nonplanar_bars_do_not_make_a_unit(self):
         parts = []
@@ -860,7 +798,6 @@ class ThinUnitTests(unittest.TestCase):
                 patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
                 patch.object(emit, 'make_shape', side_effect=make), \
                 patch('r3d.source.selection.probe_views'), \
-                patch('r3d.cards.fidelity.score_groups', return_value=(0., {0: (len(railing_rows), 1., 0.)}, [], [])), \
                 patch.object(mesh_import.selection, 'thin', wraps=mesh_import.selection.thin) as thin, \
                 patch.object(mesh_import, 'simplify', side_effect=InterruptedError), self.assertRaises(InterruptedError):
             mesh_import.bake_geometry(job, None)
@@ -946,6 +883,8 @@ class ThinUnitTests(unittest.TestCase):
                 source.p[vertices[-1], 0] -= BAR_PITCH
                 source.p[vertices, 1] *= index + 1
             back[:] = back[:, ::-1]
+            mirrored = slice(4 * index + 2, 4 * index + 4)
+            source.tri_t[mirrored] = source.tri_t[mirrored, ::-1]
 
         def fit(src, group, *_args, **_kwargs):
             shape, report = self.quad_fit(src, settings, group)
@@ -1041,55 +980,98 @@ class ThinUnitTests(unittest.TestCase):
             self.assertEqual(batch[key], sum(row[key] for row in singles))
         self.assertEqual(batch['iou'], np.mean([row['iou'] for row in singles]))
 
-    @needs_llvm
-    def test_probe_comparison_scores_mask_holes_and_ignores_invisible_views(self):
-        from r3d.cards.fidelity import CardPricing, score_groups
-
-        settings, count = self.source_fixture(masked=True)
-        src = load_source(settings)
-        unit, = decide.source_units(src, settings.alpha_keep)
-        group, = decide.unit_candidates(src, dict(enumerate(decide.unit_copies(src, [unit]))))
-        pose = np.array([0., 0., PROBE_DISTANCE, 0., 0., -1.])
-        hidden = pose.copy()
-        hidden[-1] *= -1
-        views = ProbeViews([pose], [hidden, pose], {'spacing': PROBE_DISTANCE})
-        query = emit.RayQuery(src.p, src.tri_v, hit_filter=emit.AlphaTest(src, settings.alpha_keep))
-        shape, report = emit.make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
-                                        views=views, query=query)
-        side = emit.probes.PROBE_FACE
-        with patch.object(emit.probes, 'select', return_value=views), \
-                patch.object(query, 'hit_rounds', wraps=query.hit_rounds) as trace:
-            pricing = CardPricing(src, settings, None, query)
-            _, scores, _, _ = score_groups(pricing, [(group, shape, report)], [unit.triangles], np.array([True]))
-        drawn, card, geometry = scores[0]
-        self.assertEqual(drawn, count)
-        self.assertLess(card, geometry)
-        self.assertEqual(sum(len(call.args[0]) for call in trace.call_args_list), side ** 2)
-
-    @needs_llvm
-    def test_rate_logs_the_sweep_step(self):
-        from r3d.cards.fidelity import RATE_STEP_SHARE
-        from tests.test_r3d_detail import sphere
-
+    def slab_fits(self, outcome, *, pixel_share=.25):
+        """Fit the railing with `outcome(scale)` -> (passes, triangles) standing in for the masks at each slab depth.
+        Returns the shape, the report, the first fit's report and the scales tried."""
         settings, count = self.source_fixture()
-        settings.simplify = SimpleNamespace(dense_edge=BAR_HEIGHT, colour_deviation=1., seal_seams=False)
         src = load_source(settings)
-        p, t = sphere(radius=BAR_HEIGHT)
-        src.tri_v = np.vstack([src.tri_v[:count], t + len(src.p)])
-        src.p = np.vstack([src.p, p + [0, 0, -BAR_HEIGHT * 2]])
-        src.tri_t = np.vstack([src.tri_t[:count], np.zeros_like(t)])
-        src.tri_o = src.tri_m = np.r_[np.zeros(count, int), np.ones(len(t), int)]
-        job, = albedo_jobs(settings)
-        budget = job.renderer.variant.triangles = len(t) // 2
-        pose = np.array([0., 0., PROBE_DISTANCE, 0., 0., -1.])
-        views = ProbeViews([pose], [pose], {'spacing': PROBE_DISTANCE})
-        with patch.object(emit.probes, 'select', return_value=views), contextlib.redirect_stderr(io.StringIO()) as log:
-            plan = mesh_import.selection.select_source(job, None, src, alpha_tested(src.textures), carve=False)
-        self.assertIn(f"budget {budget}, step {int(np.ceil(budget * RATE_STEP_SHARE))}", log.getvalue())
-        self.assertIn("rate", plan.reports["leaf"])
+        units = decide.source_units(src, settings.alpha_keep)
+        group, = decide.unit_candidates(src, dict(enumerate(decide.unit_copies(src, units))))
+        views = ProbeViews(np.array([[0., 0., PROBE_DISTANCE, 0., 0., -1.]]), [], {'spacing': PROBE_DISTANCE})
+        pixel = pixel_share * group.unit.extents[2]
+        own = emit.unit_epsilon(group.unit, pixel)
+        tried, reports = [], []
+
+        def bake(*args, **_options):
+            epsilon = args[7]
+            scale = min((1., .25, .5, 2., 4.), key=lambda s: abs(emit.unit_epsilon(group.unit, pixel * s) - epsilon))
+            tried.append(scale)
+            passes, triangles = outcome(scale)
+            shape = dict(tris=np.zeros((triangles, 3), int), positions=np.zeros((4, 3)), normals=np.eye(3)[[2] * 4])
+            reports.append(dict(covered=1., spill=0. if passes else 1., silhouette=1., ring_iou=1., epsilon=epsilon,
+                                cards=triangles // 2, triangles=triangles))
+            return shape, reports[-1]
+
+        query = SimpleNamespace(first_hits=None)
+        weights = lambda _group, sampled, *_: (np.ones(len(sampled[0])), {}, None)
+        with patch.object(emit, 'bake_shape', bake), patch.object(emit, 'unit_pixel', return_value=pixel), \
+                patch.object(emit, 'sample_weights', weights), patch.object(emit, 'RayQuery'), \
+                patch.object(emit, 'ring_views', return_value=[]), contextlib.redirect_stderr(io.StringIO()):
+            shape, report = emit.make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
+                                            views=views, query=query)
+        self.assertEqual(reports[0]['epsilon'], own)
+        self.assertGreater(count, 8)
+        return shape, report, reports[0], tried
 
     @needs_llvm
-    def test_rd_rejection_returns_all_bars_and_masked_copies_without_scored_floors(self):
+    def test_a_unit_that_fits_at_its_own_depth_tries_no_other(self):
+        shape, report, first, tried = self.slab_fits(lambda scale: (True, 8))
+        self.assertEqual(tried, [1.])
+        self.assertIs(report, first)
+
+    @needs_llvm
+    def test_a_missed_gate_or_cap_keeps_the_passing_depth_with_the_fewest_triangles(self):
+        for own in ((False, 2), (True, 10 ** 4)):
+            with self.subTest(own=own):
+                made = {1.: own, 2.: (True, 8), 4.: (True, 4)}
+                shape, report, _, tried = self.slab_fits(made.__getitem__)
+                self.assertEqual(tried, [1., 2., 4.])
+                self.assertEqual((len(shape['tris']), report['triangles']), (4, 4))
+
+    @needs_llvm
+    def test_thinner_slabs_are_tried_only_when_no_thicker_one_passes(self):
+        made = {1.: (False, 2), 2.: (False, 2), 4.: (True, 10 ** 4), .5: (True, 6), .25: (True, 8)}
+        shape, _, _, tried = self.slab_fits(made.__getitem__)
+        self.assertEqual(tried, [1., 2., 4., .5, .25])
+        self.assertEqual(len(shape['tris']), 6)
+
+    @needs_llvm
+    def test_a_unit_no_depth_fits_reports_its_own_depth(self):
+        shape, report, first, tried = self.slab_fits(lambda scale: (False, 8))
+        self.assertEqual(tried, [1., 2., 4., .5, .25])
+        self.assertIs(report, first)
+
+    @needs_llvm
+    def test_a_fit_past_its_cap_is_rejected_whether_it_stops_there_or_finishes(self):
+        settings, _ = self.source_fixture()
+        settings.cards.never = ['leaf']
+        source = load_source(settings)
+        for passes in (True, False):
+            for stopped in (True, False):
+                with self.subTest(passes=passes, stopped=stopped):
+
+                    def make(group):
+                        shape, report = self.quad_fit(source, settings, group)
+                        cap = decide.unit_triangle_cap(group.unit, len(source.tri_v), len(source.tri_v))
+                        shape['tris'] = np.zeros((cap + 1, 3), int)
+                        report.update(triangles=cap + 1, spill=0. if passes else 1.)
+                        if stopped:
+                            shape = None
+                            report.update(silhouette=None)
+                        return shape, report
+
+                    accepted, reports = decide.carded(source, settings, {}, make, budget=len(source.tri_v))
+                    self.assertEqual(accepted, [])
+                    expected = 'triangle cap' if passes or stopped else 'coverage, spill or silhouette'
+                    self.assertEqual({row['rejection'] for row in reports.values()}, {expected})
+
+    @needs_llvm
+    def test_depths_past_the_units_own_are_tried_once(self):
+        _, _, _, tried = self.slab_fits(lambda scale: (False, 8), pixel_share=1.)
+        self.assertEqual(tried, [1., .5, .25])
+
+    @needs_llvm
+    def test_cards_that_draw_no_less_return_as_held_floors_or_their_own_masked_quads(self):
         for kind in ('barred', 'material', 'fallback'):
             masked = kind != 'barred'
             settings, count = self.source_fixture(masked=masked, offsets=(0., 2 * BAR_COUNT * BAR_PITCH))
@@ -1112,24 +1094,89 @@ class ThinUnitTests(unittest.TestCase):
             with self.subTest(kind=kind), contextlib.redirect_stderr(io.StringIO()) as capture, \
                     patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
                     patch.object(emit, 'make_shape', side_effect=fit), \
-                    patch('r3d.source.selection.probe_views'), \
-                    patch('r3d.cards.fidelity.score_groups', return_value=(0., {0: (count, 1., 0.)}, [], [])):
+                    patch('r3d.source.selection.probe_views'):
                 cut = alpha_tested(source.textures)
                 plan = mesh_import.selection.select_source(job, None, source, cut, carve=False)
-                self.assertEqual(len(plan.accepted), 0)
-                self.assertFalse(plan.ownership.claimed.any())
+                if kind == 'material':
+                    # Geometry would draw the group's openings solid.
+                    self.assertEqual((len(plan.accepted), len(plan.meshes), plan.returned.any()), (1, 0, False))
+                    self.assertEqual(plan.reports['leaf']['drawn'], count)
+                    continue
+                quads = kind == 'fallback'
+                self.assertEqual((len(plan.accepted), len(plan.meshes)), (1, 0) if quads else (0, 1))
                 self.assertEqual(plan.reports['leaf']['drawn'], 0)
+                self.assertEqual(plan.returned[:count].all(), not quads)
                 self.assertIn(f'drawn card triangles={count} -> 0', capture.getvalue())
                 rest = plan.rest or mesh_import.selection.rest_geometry(
                     job, None, source, plan, carve=False, recorder=mesh_import.NULL_RECORDER)
-                np.testing.assert_array_equal(rest.shown[0], source.tri_v)
-                self.assertFalse(rest.shown[-1].any())
+                drawn, _, _, hold = rest.shown
+                self.assertEqual((hold == PINNED).sum(), 0 if quads else plan.reports['leaf']['held_triangles'])
+                if quads:
+                    np.testing.assert_array_equal(np.flatnonzero(plan.ownership.claimed), np.arange(count))
+                else:
+                    corners = lambda p, faces: np.unique(p[faces].reshape(-1, 3), axis=0)
+                    np.testing.assert_allclose(corners(rest.points, drawn), corners(source.p, source.tri_v))
                 if masked:
                     self.assertIn(f'fallback share={count} spent=0 accepted=0', capture.getvalue())
 
     @needs_llvm
+    def test_a_masked_quad_whose_card_fails_returns_as_its_own_quad(self):
+        for seen in (True, False):
+            settings, count = self.source_fixture(masked=True, offsets=(0., 2 * BAR_COUNT * BAR_PITCH))
+            settings.cards.never = ['leaf']
+            settings.simplify = SimpleNamespace(dense_edge=BAR_HEIGHT, colour_deviation=1., seal_seams=False)
+            source = load_source(settings)
+            job, = albedo_jobs(settings)
+            job.renderer.variant.triangles = round(count / CARD_FALLBACK_SHARE)
+
+            def fit(src, group, *_args, **_kwargs):
+                shape, report = self.quad_fit(src, settings, group)
+                report['spill'] = 1.
+                return shape if seen else None, report
+
+            with self.subTest(seen=seen), contextlib.redirect_stderr(io.StringIO()), \
+                    patch.object(emit, 'RayQuery'), patch.object(emit, 'material_views', return_value=(None, None)), \
+                    patch.object(emit, 'make_shape', side_effect=fit), patch('r3d.source.selection.probe_views'):
+                plan = mesh_import.selection.select_source(job, None, source, alpha_tested(source.textures), carve=False)
+            (group, _, report), = plan.accepted
+            self.assertEqual((len(group.copies), report['drawn']), (2, count))
+            np.testing.assert_array_equal(plan.ownership.claimed, source.tri_m == source.names.index('leaf'))
+            self.assertFalse(plan.reports['leaf']['accepted'])
+
+    @needs_llvm
+    def test_a_masked_unit_keeps_its_card_when_geometry_would_fill_its_openings(self):
+        settings, count = self.source_fixture(masked=True, offsets=(0., 2 * BAR_COUNT * BAR_PITCH))
+        source = load_source(settings)
+        units = decide.source_units(source, settings.alpha_keep)
+        quads, = decide.unit_candidates(source, dict(enumerate(decide.unit_copies(source, units))))
+        panel = SimpleNamespace(unit=quads.unit, units=quads.units, material=quads.material, triangles=np.arange(count))
+        settings.cards.always = ['leaf']
+        fence, = decide.candidates(source, settings, {})
+        cut = decide.alpha_dropped(source, settings.alpha_keep)
+        whole = np.zeros_like(cut)
+        for group, dropped, kept in ((panel, cut, True), (panel, whole, False), (quads, cut, False),
+                                     (fence, cut, True), (fence, whole, False)):
+            shape, report = self.quad_fit(source, settings, group)
+            report.update(match=shape['rule']['match'], drawn=count, accepted=True)
+            returned = np.zeros(len(cut), bool)
+            with self.subTest(kept=kept, unit=group.unit is not None, triangles=len(group.triangles)), \
+                    patch.object(decide, 'group_savings', return_value=(np.zeros((1, 2), int), np.array([False]))):
+                priced = decide.price_cards(source, [(group, shape, report)], units, returned, [], dropped)
+                self.assertEqual((len(priced), report['accepted'], returned.any()), (int(kept), kept, not kept))
+
+    @needs_llvm
+    def test_masked_copies_share_a_card_only_with_their_texture_the_same_way(self):
+        settings, count = self.source_fixture(masked=True, offsets=(0., 2 * BAR_COUNT * BAR_PITCH))
+        source = load_source(settings)
+        turned = np.unique(source.tri_t[count // 2:count])
+        source.uv[turned, 0] = source.uv[turned, 0].min() + source.uv[turned, 0].max() - source.uv[turned, 0]
+        units = dict(enumerate(decide.unit_copies(source, decide.source_units(source, settings.alpha_keep))))
+        self.assertEqual([len(group.copies) for group in decide.unit_candidates(source, units)], [1, 1])
+
+    @needs_llvm
     def test_masked_geometry_draws_bars_and_leaves_openings_at_probe_distance(self):
-        from r3d.cards.fidelity import card_arm
+        from r3d.cards.bake import KEEP_COVERAGE
+        from r3d.cards.volume import replace_with_cards
 
         settings, count = self.source_fixture(masked=True)
         settings.cards.never = ['leaf']
@@ -1144,9 +1191,9 @@ class ThinUnitTests(unittest.TestCase):
         src = load_source(settings)
         unit, = decide.source_units(src, settings.alpha_keep)
         group, = decide.unit_candidates(src, dict(enumerate(decide.unit_copies(src, [unit]))))
-        masks = [(group, shape, None) for shape in geometry.shapes or ()]
-        geometry.shapes = []
-        _, query = card_arm(src, masks, geometry)
+        shape, = geometry.shapes
+        drawn = replace_with_cards(src, shape, group.copies, np.zeros(len(src.tri_v), bool), nearest=True)
+        query = emit.RayQuery(drawn.p, drawn.tri_v, hit_filter=emit.AlphaTest(drawn, KEEP_COVERAGE))
         x = (np.arange(1, 2 * BAR_COUNT) - BAR_COUNT) * BAR_PITCH / 2
         rays = np.column_stack([x, np.full_like(x, -BAR_HEIGHT / 4), np.full_like(x, -PROBE_DISTANCE)])
         hits, _, _ = query.first_hits(np.tile(pose[:3], (len(x), 1)), rays)

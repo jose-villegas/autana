@@ -179,7 +179,9 @@ def main(argv=None):
     fit = job.renderer.fit
     name = reference_member(fit, args.frame, args.dt)
     far_name = reference_member(fit, args.far_frame, args.dt) if args.far_frame is not None else None
-    folder = produce.held_out_set(job, scene, bake.default_cache())
+    cache = bake.default_cache()
+    cards = produce.start_cards(bake.locked_fit(args.scene, job.object.name), cache, bake.read_lock())
+    folder = produce.held_out_set(job, scene, cache, hidden_cards=cards)
     with tempfile.TemporaryDirectory() as scratch:
         work = pathlib.Path(scratch)
         plain, textured = (draw(args, value, work, f"draw{value}") for value, _ in DRAWS)

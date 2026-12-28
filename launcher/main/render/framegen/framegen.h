@@ -29,6 +29,12 @@ typedef struct {
     int width, height;
 } framegen_target_t;
 
+/* The app-heap bytes of a target; its rows are in fast RAM. */
+static inline size_t
+framegen_target_bytes(int width, int height) {
+    return 2U * (size_t)width * (size_t)height * sizeof(uint16_t);
+}
+
 /* Allocates `out` for a raster of `width` x `height`; false, with `out` empty,
  * when there is no memory. */
 bool framegen_target_alloc(framegen_target_t* out, int width, int height);

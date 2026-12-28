@@ -64,6 +64,13 @@ def bake_card(card, query, **sampling):
     return (trimmed, mask, albedo, coverage) if mask.any() else None
 
 
+def quad_points(index, u, v):
+    """(face, barycentric weights) of points `u`, `v` across quad `index`, in QUAD_TRIANGLES order."""
+    upper = u + v > 1
+    weights = np.where(upper[:, None], np.column_stack([1 - u, 1 - v, u + v - 1]), np.column_stack([1 - u - v, u, v]))
+    return index * len(QUAD_TRIANGLES) + upper, weights
+
+
 def opaque_samples(masks, count):
     """Equal-area strata of opaque texels per quad, in QUAD_TRIANGLES order."""
     samples = []
@@ -80,11 +87,7 @@ def opaque_samples(masks, count):
         phase = (np.arange(size) / golden_ratio + .5) % 1
         ids = ((np.arange(size) + phase) * len(opaque) / size).astype(int)
         y, x = np.unravel_index(opaque[ids], mask.shape)
-        u, v = (x + .5) / mask.shape[1], (y + .5) / mask.shape[0]
-        upper = u + v > 1
-        weights = np.where(upper[:, None], np.column_stack([1 - u, 1 - v, u + v - 1]),
-                           np.column_stack([1 - u - v, u, v]))
-        samples.append((index * len(QUAD_TRIANGLES) + upper, weights))
+        samples.append(quad_points(index, (x + .5) / mask.shape[1], (y + .5) / mask.shape[0]))
     return tuple(map(np.concatenate, zip(*samples)))
 
 

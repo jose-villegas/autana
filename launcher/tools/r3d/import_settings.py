@@ -289,8 +289,8 @@ def load_process(process, steps):
 
 def load_geometry(table, steps):
     """The optional steps that decide which source triangles remain."""
-    check_keys(table, (), "geometry", optional=("alpha_mask", "cards", "thin", "curves", "simplify", "meshlet_triangles", "lod", "morph",
-                                                "probes"))
+    check_keys(table, (), "geometry", optional=("alpha_mask", "bodies", "cards", "thin", "curves", "simplify", "meshlet_triangles", "lod", "morph",
+                                                "pictures", "probes", "walls"))
     steps.curves = boolean(table.get("curves", False), "geometry.curves")
     steps.meshlet_triangles = count(table.get("meshlet_triangles", MESHLET_TRIANGLES), "geometry.meshlet_triangles")
     steps.lod = boolean(table.get("lod", LOD), "geometry.lod")
@@ -331,6 +331,18 @@ def load_geometry(table, steps):
     steps.fit = SimpleNamespace(probes=load_probes(table["probes"]) if "probes" in table else None)
     if steps.fit.probes is not None and not steps.simplify:
         raise SettingsError("geometry.probes shapes a fit, which needs geometry.simplify")
+    steps.pictures = boolean(table.get("pictures", False), "geometry.pictures")
+    if steps.pictures and steps.fit.probes is None:
+        raise SettingsError("geometry.pictures judges faces from the probes, which need geometry.probes")
+    steps.bodies = boolean(table.get("bodies", False), "geometry.bodies")
+    if steps.bodies and (steps.fit.probes is None or steps.alpha_keep is None):
+        raise SettingsError("geometry.bodies stands for cut-out plants, which need geometry.alpha_mask and geometry.probes")
+    steps.walls = load_fields(table["walls"], {"texel": number}, "geometry.walls") if "walls" in table else None
+    if steps.walls is not None:
+        if steps.walls.texel <= 0:
+            raise SettingsError("geometry.walls.texel must be above 0")
+        if steps.fit.probes is None:
+            raise SettingsError("geometry.walls judges walls from the probes, which need geometry.probes")
 
 
 def load_probes(table, where="geometry.probes"):
@@ -487,7 +499,7 @@ def load_import_settings(path):
         meshes=meshes,
         meshlet_triangles=steps.meshlet_triangles, lod=steps.lod, morph=steps.morph, fit=steps.fit,
         variants=variants, skin_lighting=lighting,
-        cards=steps.cards)
+        bodies=steps.bodies, cards=steps.cards, pictures=steps.pictures, walls=steps.walls)
 
 
 def source_files(settings):

@@ -384,8 +384,80 @@ test_orbit_motion_a_finger_cancels_a_reset(void) {
     TEST_ASSERT_FALSE(orbit.resetting);
 }
 
+#define STEEP_PITCH (70.0F * MATH_RADIANS_PER_DEGREE)
+#define TRAVEL      3.0F
+
+static void
+travel(orbit_motion_t* orbit, vec3f_t by, int frames) {
+    const orbit_motion_input_t input = {.held = true, .travel = by};
+    for (int i = 0; i < frames; i++) {
+        orbit_motion_update(orbit, &input, FRAME_S);
+    }
+}
+
+/* Up is the world's and right is level, however steeply the pose looks down. */
+static void
+test_orbit_motion_travel_keeps_to_the_worlds_axes_at_a_steep_pitch(void) {
+    orbit_motion_t orbit = orbit_at(0.7F, STEEP_PITCH);
+    const vec3f_t eye = orbit_motion_pose(&orbit).position;
+    travel(&orbit, (vec3f_t){0.0F, TRAVEL, 0.0F}, 1);
+    vec3f_expect_within(STATE_EPSILON, vec3f_add(eye, (vec3f_t){0.0F, TRAVEL, 0.0F}),
+                        orbit_motion_pose(&orbit).position);
+    const float height = orbit.target.y;
+    const vec3f_t before = orbit.target;
+    travel(&orbit, (vec3f_t){TRAVEL, 0.0F, 0.0F}, 1);
+    TEST_ASSERT_EQUAL_FLOAT(height, orbit.target.y);
+    TEST_ASSERT_FLOAT_WITHIN(STATE_EPSILON, TRAVEL, vec3f_length(vec3f_sub(orbit.target, before)));
+}
+
+/* Along the view, eye and target together; back again is where it began. */
+static void
+test_orbit_motion_travel_along_the_view_keeps_the_distance_and_undoes_itself(void) {
+    orbit_motion_t orbit = orbit_at(0.7F, 0.4F);
+    const orbit_motion_state_t at = orbit.at;
+    const transformf_t from = orbit_motion_pose(&orbit);
+    const vec3f_t ahead = quatf_rotate(from.rotation, vec3f_unit_z());
+    travel(&orbit, (vec3f_t){0.0F, 0.0F, TRAVEL}, DRAG_FRAMES);
+    vec3f_expect_within(STATE_EPSILON * DRAG_FRAMES, vec3f_madd(ahead, TRAVEL * DRAG_FRAMES, from.position),
+                        orbit_motion_pose(&orbit).position);
+    TEST_ASSERT_EQUAL_MEMORY(&at, &orbit.at, sizeof at);
+    travel(&orbit, (vec3f_t){0.0F, 0.0F, -TRAVEL}, DRAG_FRAMES);
+    vec3f_expect_within(STATE_EPSILON, TARGET, orbit.target);
+}
+
+static void
+test_orbit_motion_a_releases_last_stretch_moves_and_leaves_the_fling_its_speed(void) {
+    orbit_motion_t orbit = orbit_at(0.0F, 0.0F);
+    drag(&orbit, DRAG_TURN, 0.0F, DRAG_FRAMES);
+    orbit_motion_t plain = orbit;
+    const orbit_motion_input_t last = {.yaw_turn = DRAG_TURN};
+    orbit_motion_update(&orbit, &last, FRAME_S);
+    coast(&plain, FRAME_S, 1);
+    TEST_ASSERT_FLOAT_WITHIN(STATE_EPSILON, plain.at.yaw + DRAG_TURN, orbit.at.yaw);
+    TEST_ASSERT_EQUAL_FLOAT(plain.velocity.yaw, orbit.velocity.yaw);
+}
+
+static void
+test_orbit_motion_a_travel_fling_moves_the_same_in_one_step_as_in_many_and_a_reset_returns(void) {
+    orbit_motion_t one = orbit_at(0.3F, 0.2F);
+    travel(&one, (vec3f_t){0.05F, 0.02F, 0.03F}, DRAG_FRAMES);
+    orbit_motion_t many = one;
+    const vec3f_t lifted = one.target;
+    coast(&one, FLING_S, 1);
+    coast(&many, FLING_S, FINE_STEPS);
+    vec3f_expect_within(STATE_EPSILON * 10.0F, one.target, many.target);
+    TEST_ASSERT_GREATER_THAN_FLOAT(STATE_EPSILON, vec3f_length(vec3f_sub(one.target, lifted)));
+    start_reset(&one);
+    coast(&one, SETTLE_S, FINE_STEPS);
+    TEST_ASSERT_TRUE(vec3f_equal(TARGET, one.target));
+}
+
 void
 run_orbit_motion_suite(void) {
+    RUN_TEST(test_orbit_motion_travel_keeps_to_the_worlds_axes_at_a_steep_pitch);
+    RUN_TEST(test_orbit_motion_travel_along_the_view_keeps_the_distance_and_undoes_itself);
+    RUN_TEST(test_orbit_motion_a_releases_last_stretch_moves_and_leaves_the_fling_its_speed);
+    RUN_TEST(test_orbit_motion_a_travel_fling_moves_the_same_in_one_step_as_in_many_and_a_reset_returns);
     RUN_TEST(test_orbit_motion_fit_keeps_the_sphere_inside_the_padded_portrait_picture_from_every_angle);
     RUN_TEST(test_orbit_motion_fit_lets_the_shorter_axis_bind_when_the_picture_is_held_landscape);
     RUN_TEST(test_orbit_motion_pose_stands_at_the_distance_looking_at_the_target_and_level);

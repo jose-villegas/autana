@@ -1,6 +1,7 @@
 /* frame_record: see frame_record.h; the bytes are frame_record_format.h's. */
 #include "render/record/frame_record.h"
 
+#include <float.h>
 #include <string.h>
 
 #include "asset/asset_store.h"
@@ -11,6 +12,7 @@
 #include "hash/crc32.h"
 #include "profile/frame_cost.h"
 #include "render/record/frame_record_format.h"
+#include "render/texture/r3d_texture_tint.h"
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 
@@ -59,7 +61,9 @@ typedef struct {
     const void* colours;
     const void* batch;
     mat4f_t model;
-    bool placed, textured, backdrop;
+    bool placed, backdrop;
+    uint8_t textured; /* frame_record_textured_t */
+    float tints_merged;
 } recorded_slot_t;
 
 typedef struct {
@@ -453,8 +457,8 @@ record_curves(const r3d_lit_mesh_t* mesh) {
     return record_once(FRAME_RECORD_CURVES, &c, sizeof c, curve_parts, mesh);
 }
 
-_Static_assert(sizeof(frame_record_material_t) == 3 + sizeof(((r3d_texture_t*)0)->colormap),
-               "a recorded material is its format, size and levels, then the texture's colormap");
+_Static_assert(sizeof(frame_record_material_t) == 4 + sizeof(((r3d_texture_t*)0)->colormap),
+               "a recorded material is its format, size, levels and mark, then the texture's colormap");
 
 static size_t
 texturing_code_bytes(const r3d_lit_mesh_t* mesh) {
@@ -467,7 +471,7 @@ texturing_parts(const r3d_lit_mesh_t* mesh, part_t part, void* user) {
     const r3d_mesh_texturing_t* t = mesh->texturing;
     for (int m = 0; m < t->material_count; m++) {
         const r3d_texture_t* texture = &t->materials[m];
-        const uint8_t shape[] = {texture->format, texture->size_log2, texture->levels};
+        const uint8_t shape[] = {texture->format, texture->size_log2, texture->levels, texture->always};
         part(shape, sizeof shape, user);
         part(texture->colormap, sizeof texture->colormap, user);
         for (int l = 0; l < texture->levels; l++) {
@@ -534,8 +538,11 @@ slot_of(const r3d_instance_t* instance, const void* batch) {
                              .batch = batch,
                              .model = instance->model != NULL ? *instance->model : mat4f_identity(),
                              .placed = instance->model != NULL,
-                             .textured = mesh->texturing != NULL,
-                             .backdrop = instance->backdrop};
+                             .textured = mesh->texturing == NULL ? FRAME_RECORD_TEXTURED_NONE
+                                         : mesh->tiles_plain     ? FRAME_RECORD_TEXTURED_ALWAYS
+                                                                 : FRAME_RECORD_TEXTURED_ALL,
+                             .backdrop = instance->backdrop,
+                             .tints_merged = mesh->tints != NULL ? mesh->tints->merged : FLT_MAX};
 }
 
 static bool
@@ -546,7 +553,8 @@ moved(int index, const recorded_slot_t* now) {
     recorded_slot_t* slot = &rec->slots[index];
     const bool same = slot->mesh == now->mesh && slot->positions == now->positions && slot->colours == now->colours
                       && slot->batch == now->batch && slot->placed == now->placed && slot->textured == now->textured
-                      && slot->backdrop == now->backdrop && memcmp(&slot->model, &now->model, sizeof now->model) == 0;
+                      && slot->backdrop == now->backdrop && slot->tints_merged == now->tints_merged
+                      && memcmp(&slot->model, &now->model, sizeof now->model) == 0;
     if (!rec->sizing) {
         *slot = *now;
     }
@@ -630,7 +638,8 @@ record_mesh_place(int index, const recorded_slot_t* now, const r3d_batch_t* batc
                              .placed = now->placed,
                              .faces = mesh->face_colors != NULL,
                              .textured = now->textured,
-                             .backdrop = now->backdrop};
+                             .backdrop = now->backdrop,
+                             .tints_merged = now->tints_merged};
     m.positions = where(positions);
     m.colours = where(now->colours);
     m.batch = where(batch != NULL ? (const void*)batch->places : NULL);

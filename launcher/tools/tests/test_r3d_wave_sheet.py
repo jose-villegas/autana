@@ -296,13 +296,14 @@ class WaveSheetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             job = albedo_jobs(load_import_settings(write_import(directory, cloth, "cloth", every_material(cloth))))[0]
             region = np.array([[-50.0, -50.0, 150.0], [50.0, 50.0, 250.0]])
-            geometry, built, shaded = unlit_bake_geometry(job, {"region": region}, named_query)
+            geometry, built, shaded = unlit_bake_geometry(job, {"region": region, "camera": None}, named_query)
         far = int((cloth.layer == wave_sheet.BACK).sum())
         drawn = len(geometry.src.tri_v)
         self.assertLessEqual(drawn, len(cloth.tris) - far, "the far skin is still drawn")
         self.assertTrue(shaded and all(query is geometry.intersector for query in shaded))
         self.assertEqual(geometry.intersector.name, f"query of {drawn}", "the light meets more than the sheet")
 
+    @needs_llvm
     def test_the_import_keeps_an_open_double_sided_sheet_whole(self):
         sheet = wave_sheet.sheet(CLOTH_COUNT, **CLOTH)
         placed, bare = imported(sheet, every_material(sheet)), imported(sheet, every_material(sheet), scene=False)

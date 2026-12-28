@@ -60,6 +60,7 @@ class SelectionTests(unittest.TestCase):
 
 class WiringTests(unittest.TestCase):
     def test_only_probe_fit_passes_geometry_views_to_optimise(self):
+        from r3d.fit import reach
         from r3d.fit.copies import CopyCut, PlacedCopies
 
         mesh = appearance_simplify.FitMesh(np.zeros((3, 3)), np.zeros((3, 3)), np.array([[0, 1, 2]]),
@@ -73,7 +74,8 @@ class WiringTests(unittest.TestCase):
             job = SimpleNamespace(settings=SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=shaping)))
             with self.subTest(probes=shaping), mock.patch.multiple(appearance_simplify,
                     load_scene=mock.DEFAULT, start_mesh=mock.DEFAULT, placed_copy_cuts=mock.DEFAULT,
-                    load_views=mock.DEFAULT, match_meshes=mock.DEFAULT, optimise=mock.DEFAULT) as patches, \
+                    load_views=mock.DEFAULT, match_meshes=mock.DEFAULT, optimise=mock.DEFAULT,
+                    eyes_and_focal=mock.DEFAULT) as patches, \
                     mock.patch("r3d.reference_render.source_for", return_value=(source, job)), \
                     mock.patch.object(geometry_views, "select", return_value=selected) as select:
                 patches["load_scene"].return_value = scene
@@ -82,12 +84,14 @@ class WiringTests(unittest.TestCase):
                 patches["placed_copy_cuts"].return_value = PlacedCopies(cut, (cut,))
                 patches["load_views"].return_value = ([], (8, 8))
                 patches["match_meshes"].return_value = [0]
+                patches["eyes_and_focal"].return_value = ([[0., 0., 5.]], 10.)
                 patches["optimise"].side_effect = RuntimeError("fit boundary")
                 with self.assertRaisesRegex(RuntimeError, "fit boundary"):
                     appearance_simplify.main(["--scene", "scene", "--start", "mesh.bundle", "--poses", "poses",
                                               "--reference", "ref", "--out", "out", "--copies", "copies",
                                               "--copy-poses", "held", "--object", "object"])
                 kwargs = patches["optimise"].call_args.kwargs
+                np.testing.assert_allclose(kwargs["reach"], [reach.MOVE_PIXELS * 5 / 10] * 3)
                 if shaping is None:
                     select.assert_not_called()
                     self.assertNotIn("geometry_views", kwargs)

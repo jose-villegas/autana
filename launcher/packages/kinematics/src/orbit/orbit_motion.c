@@ -35,21 +35,42 @@ orbit_motion_init(orbit_motion_t* orbit, vec3f_t target, orbit_motion_state_t ho
     orbit->at = orbit->home;
 }
 
-/* Held steering moves the angles itself; their velocity follows its speed,
- * for the fling when it lets go. */
-static void
-steer(orbit_motion_t* orbit, const orbit_motion_input_t* input, float dt) {
+static bool
+steers(const orbit_motion_input_t* input) {
+    return input->held || input->yaw_turn != 0.0F || input->pitch_turn != 0.0F || input->zoom_turn != 0.0F
+           || !vec3f_equal(input->travel, vec3f_zero());
+}
+
+/* `travel` over the world's axes. The pose's right is level, so only the
+ * world's up and the view change the height. */
+static vec3f_t
+travel_in_world(const orbit_motion_t* orbit, vec3f_t travel) {
+    const quatf_t facing = orbit_motion_pose(orbit).rotation;
+    const vec3f_t right = quatf_rotate(facing, vec3f_unit_x());
+    const vec3f_t along = vec3f_scale(quatf_rotate(facing, vec3f_unit_z()), travel.z);
+    return (vec3f_t){(right.x * travel.x) + along.x, travel.y + along.y, (right.z * travel.x) + along.z};
+}
+
+/* Moves the pose by the frame's steering; returns the target's move. */
+static vec3f_t
+steer(orbit_motion_t* orbit, const orbit_motion_input_t* input) {
     vec3f_t travel = vec3f_zero();
-    if (!vec2f_equal(input->pan, vec2f_zero())) {
-        travel = quatf_rotate(orbit_motion_pose(orbit).rotation, (vec3f_t){input->pan.x, input->pan.y, 0.0F});
-        orbit->target = vec3f_add(orbit->target, vec3f_scale(travel, expf(orbit->at.log_dist)));
+    if (!vec3f_equal(input->travel, travel)) {
+        travel = travel_in_world(orbit, input->travel);
+        orbit->target = vec3f_add(orbit->target, travel);
     }
     orbit->at.yaw += input->yaw_turn;
     orbit->at.pitch += input->pitch_turn;
     orbit->at.log_dist += input->zoom_turn;
+    return travel;
+}
+
+/* The velocities follow held steering's speed, for the fling when it lets go. */
+static void
+follow_steering(orbit_motion_t* orbit, const orbit_motion_input_t* input, vec3f_t travel, float dt) {
     if (dt > 0.0F) {
         const float k = 1.0F - smooth_decay(dt, orbit->drag_velocity_half_life_s);
-        orbit->pan_velocity = vec3f_lerp(orbit->pan_velocity, vec3f_scale(travel, 1.0F / dt), k);
+        orbit->travel_velocity = vec3f_lerp(orbit->travel_velocity, vec3f_scale(travel, 1.0F / dt), k);
         orbit->velocity.yaw += (input->yaw_turn / dt - orbit->velocity.yaw) * k;
         orbit->velocity.pitch += (input->pitch_turn / dt - orbit->velocity.pitch) * k;
         orbit->velocity.log_dist += (input->zoom_turn / dt - orbit->velocity.log_dist) * k;
@@ -65,15 +86,16 @@ static bool
 spring_target(orbit_motion_t* orbit, float dt) {
     const float distance = expf(orbit->home.log_dist);
     vec3f_t e = vec3f_scale(vec3f_sub(orbit->target, orbit->home_target), 1.0F / distance);
-    vec3f_t* v = &orbit->pan_velocity;
-    follow_spring(&e.x, &v->x, dt, orbit->reset_time_s);
-    follow_spring(&e.y, &v->y, dt, orbit->reset_time_s);
-    follow_spring(&e.z, &v->z, dt, orbit->reset_time_s);
-    if (settled(e.x, v->x) && settled(e.y, v->y) && settled(e.z, v->z)) {
+    vec3f_t v = vec3f_scale(orbit->travel_velocity, 1.0F / distance);
+    follow_spring(&e.x, &v.x, dt, orbit->reset_time_s);
+    follow_spring(&e.y, &v.y, dt, orbit->reset_time_s);
+    follow_spring(&e.z, &v.z, dt, orbit->reset_time_s);
+    if (settled(e.x, v.x) && settled(e.y, v.y) && settled(e.z, v.z)) {
         orbit->target = orbit->home_target;
-        *v = vec3f_zero();
+        orbit->travel_velocity = vec3f_zero();
         return true;
     }
+    orbit->travel_velocity = vec3f_scale(v, distance);
     orbit->target = vec3f_add(orbit->home_target, vec3f_scale(e, distance));
     return false;
 }
@@ -96,26 +118,34 @@ spring_home(orbit_motion_t* orbit, float dt) {
     }
 }
 
-/* follow_coast(), stopped dead below ORBIT_MOTION_COAST_REST. */
+/* follow_coast(), stopped dead below `rest`. */
 static void
-coast(float* x, float* v, float dt, float half_life) {
+coast(float* x, float* v, float dt, float half_life, float rest) {
     follow_coast(x, v, dt, half_life);
-    if (fabsf(*v) < ORBIT_MOTION_COAST_REST) {
+    if (fabsf(*v) < rest) {
         *v = 0.0F;
     }
 }
 
 static void
 coast_target(orbit_motion_t* orbit, float dt) {
-    vec3f_t* v = &orbit->pan_velocity;
+    vec3f_t* v = &orbit->travel_velocity;
     if (vec3f_equal(*v, vec3f_zero())) {
         return;
     }
-    vec3f_t travel = vec3f_zero();
-    coast(&travel.x, &v->x, dt, orbit->fling_half_life_s);
-    coast(&travel.y, &v->y, dt, orbit->fling_half_life_s);
-    coast(&travel.z, &v->z, dt, orbit->fling_half_life_s);
-    orbit->target = vec3f_add(orbit->target, vec3f_scale(travel, expf(orbit->at.log_dist)));
+    const float rest = ORBIT_MOTION_COAST_REST * expf(orbit->at.log_dist);
+    coast(&orbit->target.x, &v->x, dt, orbit->fling_half_life_s, rest);
+    coast(&orbit->target.y, &v->y, dt, orbit->fling_half_life_s, rest);
+    coast(&orbit->target.z, &v->z, dt, orbit->fling_half_life_s, rest);
+}
+
+static void
+coast_all(orbit_motion_t* orbit, float dt) {
+    const float half_life = orbit->fling_half_life_s;
+    coast_target(orbit, dt);
+    coast(&orbit->at.yaw, &orbit->velocity.yaw, dt, half_life, ORBIT_MOTION_COAST_REST);
+    coast(&orbit->at.pitch, &orbit->velocity.pitch, dt, half_life, ORBIT_MOTION_COAST_REST);
+    coast(&orbit->at.log_dist, &orbit->velocity.log_dist, dt, half_life, ORBIT_MOTION_COAST_REST);
 }
 
 /* Keeps yaw in one turn and stops whatever runs into a limit. */
@@ -134,21 +164,25 @@ hold_to_limits(orbit_motion_t* orbit) {
 
 void
 orbit_motion_update(orbit_motion_t* orbit, const orbit_motion_input_t* input, float dt_s) {
-    if (input->held) {
-        orbit->resetting = false;
-        steer(orbit, input, dt_s);
+    orbit->resetting = !steers(input) && (orbit->resetting || input->reset);
+    if (orbit->resetting) {
+        spring_home(orbit, dt_s);
     } else {
-        orbit->resetting = orbit->resetting || input->reset;
-        if (orbit->resetting) {
-            spring_home(orbit, dt_s);
+        const vec3f_t travel = steer(orbit, input);
+        if (input->held) {
+            follow_steering(orbit, input, travel, dt_s);
         } else {
-            coast_target(orbit, dt_s);
-            coast(&orbit->at.yaw, &orbit->velocity.yaw, dt_s, orbit->fling_half_life_s);
-            coast(&orbit->at.pitch, &orbit->velocity.pitch, dt_s, orbit->fling_half_life_s);
-            coast(&orbit->at.log_dist, &orbit->velocity.log_dist, dt_s, orbit->fling_half_life_s);
+            coast_all(orbit, dt_s);
         }
     }
     hold_to_limits(orbit);
+}
+
+bool
+orbit_motion_at_home(const orbit_motion_t* orbit) {
+    return vec3f_equal(orbit->target, orbit->home_target) && settled(turn_between(orbit->at.yaw, orbit->home.yaw), 0.0F)
+           && settled(orbit->at.pitch - orbit->home.pitch, 0.0F)
+           && settled(orbit->at.log_dist - orbit->home.log_dist, 0.0F);
 }
 
 /* Stands at the target's +z side facing it, tilts by pitch about its own

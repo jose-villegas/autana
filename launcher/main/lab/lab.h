@@ -28,7 +28,9 @@
 #include "math/linear/transformf.h"
 
 /* The longest console word, its NUL included. */
-#define LAB_WORD_MAX 16
+#define LAB_WORD_MAX       16
+/* The longest drag mode the HUD flashes, its strong factor and NUL included. */
+#define LAB_MODE_TITLE_MAX 16
 
 /* What the app adds around the lab's own steps; every hook is optional. */
 typedef struct {
@@ -61,13 +63,17 @@ typedef struct {
     size_t scene_mark; /* the app arena's use before the scene was entered */
     uint32_t title_ms; /* how long the scene title still shows */
     const char* title;
+    bool ui_shown;       /* the last frame showed some UI, still on the picture */
     uint32_t layout_gen; /* ui_layout_generation() at the last frame */
     uint32_t fps_frames; /* frames in the fps window so far */
     uint32_t fps_window_ms;
     float fps;
     orbit_motion_touch_t touch;
+    int drag;    /* what a drag does: an index into the lab's drag modes */
+    bool strong; /* every drag moves its strong factor times as far */
+    char mode_title[LAB_MODE_TITLE_MAX];
     /* A drag has paused the scene, its clocks and its update() with it, until
-     * a double tap. A path's camera then turns on path_orbit and goes back to
+     * a long press. A path's camera then turns on path_orbit and goes back to
      * `track`, where the pause found it; a fitted orbit is the scene's own,
      * and path_orbit has no camera. */
     bool finger_paused;
@@ -133,9 +139,11 @@ bool lab_menu_open(const lab_t* lab);
  * scenes' ("MY"). */
 const char* lab_reply_tag(const lab_t* lab);
 
-/* "scenes" lists keys; "scene <key>" switches next frame. "pose <ms>" holds
- * the path there; "pose play" resumes it. "drag" reports Turn or Pan;
- * "drag toggle" switches modes. Other words go to hooks.console, then to
+/* "scenes" lists keys; "scene <key>" switches next frame. "eye" reports the
+ * drawn camera's world position and view direction. "pose <ms>" holds
+ * the path there; "pose play" resumes it. "drag" reports what a drag does and
+ * how strongly; "drag toggle" goes on to the next mode, "drag strong" and
+ * "drag normal" set the intensity. Other words go to hooks.console, then to
  * the showing scene's console. */
 bool lab_console(lab_t* lab, const char* args);
 
@@ -153,5 +161,5 @@ bool lab_seek_path(lab_t* lab, uint32_t t_ms);
 void lab_play_path(lab_t* lab);
 
 /* Whether the showing scene's path reports a playback (lab_path_t.at_ms) that
- * has reached its end: a double tap then plays it again from its start. */
+ * has reached its end: a long press then plays it again from its start. */
 bool lab_path_ended(const lab_t* lab);

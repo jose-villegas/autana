@@ -33,7 +33,7 @@ its tint, from black at level 0 up to `R3D_TEXTURE_LIGHT_LEVELS - 1`.
 A pixel takes only the vertex light's brightness, so the hue comes from the
 colormap a triangle picks.
 
-When textures turn on, an INDEX4 material's triangles group by their
+Before the first draw with textures, an INDEX4 material's triangles group by their
 vertex light's hue, up to `R3D_TEXTURE_TINTS` groups (k-means). Groups too
 close to tell apart merge. Each group gets a copy of the material, its
 colormap lit in that hue, and a triangle draws with its group's copy, so a
@@ -43,6 +43,13 @@ A mesh makes its tints from the colours it draws, so renderers sharing
 textures in other light each draw their own hue. A triangle darker than
 `R3D_TEXTURE_TINT_DARK` keeps its material's own tint, and so does a batch
 whose copies draw in more than one colour set.
+
+A tint takes about 1 KB of PSRAM, so a scene makes them last, once its meshes,
+its texels and the draw's scratch have their memory, and leaves
+`SCENE_TINTS_RESERVE_BYTES` free. Where they do not fit, groups merge until
+they do: over every drawn renderer the merge that moves the least lit area by
+the least hue goes first, and a material's last group may go too, into the
+material's own hue. The log says how many fit.
 
 | | INDEX4 | MASK1 |
 |---|---|---|

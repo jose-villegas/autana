@@ -23,6 +23,7 @@ import unittest
 import urllib.error
 import zipfile
 from http import HTTPStatus
+from types import SimpleNamespace
 from unittest import mock
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
@@ -594,7 +595,7 @@ class StageTests(unittest.TestCase):
         for stage in ('mesh', 'reference', 'reference_pose'):
             units, _ = bake.stage_units(stage)
             reached = {name for unit in units for name in unit.names}
-            self.assertTrue({'allocated_geometry', 'score_groups', 'marginal_rate', 'probe_views', 'hit_albedo'}
+            self.assertTrue({'allocated_geometry', 'price_cards', 'group_savings', 'probe_views', 'returned_floor'}
                             <= reached, stage)
 
     def test_reference_reproduces_the_card_allocation_limits(self):
@@ -610,6 +611,25 @@ class StageTests(unittest.TestCase):
         after = bake.stage_keys(job, scene, TOOL_KEYS)
         for stage in ('reference', 'reference_pose'):
             self.assertNotEqual(before[stage], after[stage])
+
+    def test_a_reference_judges_pictures_and_bodies_at_the_size_its_mesh_is_scored_in(self):
+        from r3d.reference_set import reference_inputs
+        from r3d.source.selection import drawn_focal
+
+        job, scene = fitted_job()
+        job.settings.cards = types.SimpleNamespace()
+        focals, keys = [], []
+        for size in ((184, 224), (368, 448)):
+            sized = copy.deepcopy(job)
+            sized.renderer.fit.score.size = size
+            inputs = reference_inputs(sized, scene)
+            self.assertEqual(drawn_focal(inputs.job(), inputs.scene()), drawn_focal(sized, scene))
+            focals.append(drawn_focal(sized, scene))
+            keys.append(bake.stage_keys(sized, scene, TOOL_KEYS))
+        self.assertNotEqual(*focals)
+        for stage in ("reference", "reference_pose"):
+            self.assertNotEqual(keys[0][stage], keys[1][stage], stage)
+        self.assertEqual(keys[0]["traced_pose"], keys[1]["traced_pose"], "a pose is found by the faces its rays cross")
 
     def test_a_stage_counts_its_entries_and_what_they_import(self):
         self.assertTrue({"r3d/mesh_import.py", "r3d/light.py", "r3d/__init__.py"} <= self.names("mesh"))
@@ -640,8 +660,7 @@ class StageTests(unittest.TestCase):
         units, _ = bake.stage_units("traced_pose")
         reached = {name for unit in units for name in unit.names}
         self.assertTrue({"load_source", "unique_source", "traceable", "crossed_faces", "write_pose"} <= reached)
-        choice = {"select_source", "price_cards", "card_wins", "sweep_rate", "compare_group", "score_groups",
-                  "price_strips", "find_units"}
+        choice = {"select_source", "price_cards", "group_savings", "returned_floor", "make_strip", "find_units"}
         self.assertFalse(choice & reached, "the choice of cards keys no traced pose")
         chosen, _ = bake.stage_units("reference_pose")
         self.assertLessEqual(choice, {name for unit in chosen for name in unit.names})
@@ -654,6 +673,12 @@ class StageTests(unittest.TestCase):
         after = bake.stage_keys(cheaper, scene, TOOL_KEYS)
         self.assertNotEqual(after["reference_pose"], before["reference_pose"])
         self.assertEqual(after["traced_pose"], before["traced_pose"])
+        flatter = copy.deepcopy(job)
+        flatter.settings.pictures, flatter.settings.bodies = True, True
+        flatter.settings.walls = SimpleNamespace(texel=4.5)
+        after = bake.stage_keys(flatter, scene, TOOL_KEYS)
+        self.assertNotEqual(after["reference_pose"], before["reference_pose"])
+        self.assertEqual(after["traced_pose"], before["traced_pose"], "pictures, walls and bodies only choose what hides")
         resampled = copy.deepcopy(job)
         resampled.renderer.fit.samples += 1
         self.assertNotEqual(bake.stage_keys(resampled, scene, TOOL_KEYS)["traced_pose"], before["traced_pose"])
@@ -678,6 +703,34 @@ class StageTests(unittest.TestCase):
         for stage in bake.STAGES:
             self.assertFalse(any(name.startswith("bake/") for name in self.names(stage)), stage)
             self.assertNotIn("r3d/build_pack.py", self.names(stage), stage)
+
+    def test_pictures_key_the_start_on_what_judges_them(self):
+        job, scene = fitted_job()
+        job.settings.simplify.seal_seams, job.settings.cards, job.renderer.visibility = False, None, None
+        job.settings.pictures, job.settings.walls, job.settings.bodies = False, None, False
+
+        def start(job, scene):
+            return bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())["start"]
+
+        nearer = copy.deepcopy(scene)
+        nearer.camera.components["camera"].half_fov_short_tan *= 2
+        probes = copy.deepcopy(job)
+        probes.settings.fit.probes.face = 7
+        plain = start(job, scene)
+        self.assertEqual(plain, start(probes, scene))
+        self.assertNotEqual(plain, start(job, nearer), "a simplified start is checked from the camera")
+        for item in (job, probes):
+            item.settings.pictures = True
+        self.assertEqual(len({plain, start(job, scene), start(job, nearer), start(probes, scene)}), 4)
+        for item in (job, probes):
+            item.settings.pictures, item.settings.walls = False, None
+        self.assertEqual(plain, start(job, scene), "walls left off change no key")
+        for item in (job, probes):
+            item.settings.walls = SimpleNamespace(texel=4.5)
+        self.assertEqual(len({plain, start(job, scene), start(job, nearer), start(probes, scene)}), 4)
+        for item in (job, probes):
+            item.settings.walls, item.settings.bodies = None, True
+        self.assertEqual(len({plain, start(job, scene), start(job, nearer), start(probes, scene)}), 4)
 
     def test_a_fit_edit_rekeys_the_fit_alone(self):
         job, scene = fitted_job()
@@ -1039,6 +1092,28 @@ class FittedBakeTests(FittedBakeCase):
             textured = [colours({**known, waiting.texture.key: sha256}).key for sha256 in (MADE_SHA256, LOCKED_SHA256)]
         self.assertEqual(len({*textured, colour.key}), 3)
 
+    def test_levels_key_on_the_textures_only_where_they_name_a_material(self):
+        fit = self.fit(LOCKED_SHA256)
+        known = {self.start.key: LOCKED_SHA256, self.reference.key: REFERENCE_SHA256, fit.key: FIT_SHA256}
+
+        def level(fill, materials=("Brick",)):
+            textures = SimpleNamespace(materials=list(materials), size=64, fill=fill)
+            with mock.patch("r3d.texture.texture_settings.renderer_textures", return_value=textures):
+                return next(item for item in self.bakes(known) if item.kind == "levels")
+
+        plain, filled = level(16.0, ()), level(8.0)
+        self.assertEqual(plain.key, self.level(LOCKED_SHA256).key)
+        self.assertEqual(len({plain.key, filled.key, level(4.0).key}), 3)
+        self.assertEqual(filled.stages["textures"].fill, 8.0)
+
+    def test_an_import_with_pictures_bakes_their_pages_without_a_textures_file(self):
+        self.assertNotIn("texture", [item.kind for item in self.bakes({})])
+        path = next(self.root.rglob("*.import.toml"))
+        path.write_text(path.read_text().replace("[geometry]\n", "[geometry]\npictures = true\n", 1))
+        items = {item.kind: item for item in self.bakes({})}
+        self.assertEqual(items["texture"].stages["textures"].materials, [])
+        self.assertIs(items["colours"].texture, items["texture"])
+
     def test_a_lock_row_whose_output_was_renamed_takes_the_new_name_and_keeps_its_bytes(self):
         level = self.level(LOCKED_SHA256)
         row = {**row_of(level, FIT_SHA256, run=RUN), "output": "before.bundle"}
@@ -1283,21 +1358,17 @@ class PosesTests(FittedBakeCase):
             self.assertIsNotNone(before[stage], stage)
         self.assertEqual(after, before)
 
-    def test_a_sealed_start_is_keyed_by_the_camera_without_the_path(self):
+    def test_a_simplified_start_is_keyed_by_the_camera_without_the_path(self):
         from anim_probe import write_camera_clip
 
         self.job.renderer.visibility = None
         self.job.settings.simplify.seal_seams = False
-        unsealed = self.keys()
+        before = self.keys()
         self.scene.camera.components["camera"].near_z += 1.0
-        self.assertEqual(unsealed["start"], self.keys()["start"], "an unsealed start without visibility reads no camera")
-        self.job.settings.simplify.seal_seams = True
-        sealed = self.keys()
-        self.scene.camera.components["camera"].near_z += 1.0
-        self.assertNotEqual(sealed["start"], self.keys()["start"], "the probes stand by the camera's near plane")
-        sealed = self.keys()
+        self.assertNotEqual(before["start"], self.keys()["start"], "the probes stand by the camera's near plane")
+        before = self.keys()
         write_camera_clip(self.root, reach=2.0)
-        self.assertEqual(sealed["start"], self.keys()["start"], "the seal samples probes in the region")
+        self.assertEqual(before["start"], self.keys()["start"], "openings are looked for from probes in the region")
 
     def test_a_sealed_albedo_mesh_is_keyed_by_the_camera_too(self):
         self.job.bake = None
@@ -1310,9 +1381,25 @@ class PosesTests(FittedBakeCase):
         self.assertNotEqual(moved, bake.mesh_recipe(self.job, self.scene, TOOL_KEYS),
                             "the seal's probes stand by the camera whether the mesh is lit or not")
 
+    def test_a_start_that_measures_impostors_is_keyed_by_the_picture_they_are_measured_in(self):
+        self.job.settings.pictures = False
+        self.job.renderer.fit.score = types.SimpleNamespace(size=(368, 448))
+
+        def starts():
+            keys = []
+            for size in ((368, 448), (184, 224)):
+                self.job.renderer.fit.score.size = size
+                keys.append(bake.mesh_recipe(self.job, self.scene, TOOL_KEYS))
+            return keys
+
+        self.scene.region = None
+        self.assertEqual(*starts(), "without a camera region no switch is measured")
+        self.scene.region = ((-1, -1, -1), (1, 1, 1))
+        self.assertNotEqual(*starts())
+
     def test_a_double_sided_mesh_is_keyed_by_the_camera_region_alone(self):
         self.job.renderer.visibility = None
-        self.job.settings.simplify.seal_seams = False
+        self.job.settings.simplify = None
 
         def start_after(change):
             before = self.keys()["start"]
@@ -1482,11 +1569,43 @@ class GpuRowTests(FittedBakeCase):
                     mock.patch.object(produce, "reference_set", return_value=self.root), \
                     mock.patch.object(produce, "input_file", return_value=start):
                 if baked:
-                    self.assertEqual(produce.produce_reference(item, self.cache, None)["gpu"], self.GPU)
+                    self.assertEqual(produce.produce_reference(item, self.cache, {}, None)["gpu"], self.GPU)
                 else:
                     with self.assertRaisesRegex(bake.SettingsError, "cuda_ad_rgb only.*optix_env"):
-                        produce.produce_reference(item, self.cache, None)
+                        produce.produce_reference(item, self.cache, {}, None)
                 self.assertEqual(produce.produce_fit(fit, self.cache, {})["gpu"], self.GPU)
+
+    def test_a_reference_set_hides_the_cards_its_start_chose(self):
+        from r3d import mesh_bundle
+
+        tree = self.root / "start.bundle"
+        tree.write_bytes(b"start")
+        start = bake_of("s" * 64, tree)
+        item = dataclasses.replace(bake_of("r" * 64, self.root / "set.tar.xz", kind="reference"), start=start)
+        copies = [{"mesh": "leaf", "match": {"material": "leaf"}},
+                  {"mesh": "tree" + mesh_bundle.FAR_SUFFIX, "match": {"objects": ["tree"]}}]
+        self.assertIsNone(produce.start_cards(item, self.cache, {}), "no start yet")
+        self.assertIsNone(produce.start_cards(dataclasses.replace(item, start=None), self.cache, {}))
+        row = {"key": start.key, "seeded": True}
+        self.assertIsNone(produce.start_cards(item, self.cache, {start.key: row}), "older code may have made its bytes")
+        produce.record(start, tree, self.cache)
+        with mock.patch.object(mesh_bundle, "decode", side_effect=lambda data: (data, copies)), \
+                mock.patch.object(mesh_bundle, "masked_copies", side_effect=lambda entries, rows: rows):
+            self.assertEqual(produce.start_cards(item, self.cache, {start.key: row}), ({"material": "leaf"},))
+
+    def test_a_held_out_set_hides_the_cards_it_is_given(self):
+        job, scene = fitted_job()
+        cards, rendered = ({"material": "leaf"},), []
+        modules = {"r3d.reference_render": types.SimpleNamespace(
+            render_sets=lambda *args, hidden_cards=None, **options: rendered.append(hidden_cards))}
+        with mock.patch.dict(sys.modules, modules), \
+                mock.patch.object(bake, "held_out_key", return_value="h" * 64), \
+                mock.patch.object(bake, "stage_keys", return_value={"reference_pose": "p", "traced_pose": "t"}), \
+                mock.patch.object(produce, "trace_machine", return_value=[]), \
+                mock.patch.object(produce, "read_references"), \
+                mock.patch("r3d.reference_set.held_out_rows", return_value=(1, 1, 1.0, 1.0, [])):
+            produce.held_out_set(job, scene, self.cache, {}, camera_flight=(scene.camera, None), hidden_cards=cards)
+        self.assertEqual(rendered, [cards])
 
     def test_a_rerun_adopts_a_gpu_row_only_on_the_same_gpu_and_a_cpu_row_on_any(self):
         here = {"host": f"{platform.system()} {platform.machine()}", "cpu_vendor": "AuthenticAMD"}
@@ -2249,7 +2368,7 @@ class ProduceTests(unittest.TestCase):
     def test_a_run_made_again_renders_each_reference_set_once_and_logs_which(self):
         renders, told = [], []
 
-        def prepare(inputs, partial, store=None, progress=None):
+        def prepare(inputs, partial, store=None, progress=None, *, hidden_cards=None):
             renders.append(inputs)
             progress()  # one traced pose, with or without a pose store
             (partial / "frame.png").write_bytes(b"frame")

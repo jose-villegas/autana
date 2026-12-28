@@ -175,6 +175,12 @@ $`\eta_k = \eta_0 \cdot 0.1^{k/K}`$ over $K$ steps. After each, colours are
 clamped to $[0, 1]$ and every free point is held within `MOVE_REACH` of its
 shortest start edge from its start (a seam-held point follows its target): the
 fit refines the start in place, and a corner cannot slide across its own face.
+It is also held within `MOVE_PIXELS` drawn pixels
+([`fit/reach.py`](../../../launcher/tools/r3d/fit/reach.py)) at the nearest any
+of the fit's views comes to its triangles, so a cornice whose edges are metres
+long keeps its shape too. A border point snaps onto a neighbour within the same
+limit. The stored mesh is measured against its start, and one past the limit
+fails the bake.
 Where nothing is drawn the renderer shows the scene's clear colour, as the
 device and reference do.
 

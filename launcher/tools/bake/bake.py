@@ -77,6 +77,7 @@ import tempfile
 import time
 import tokenize
 import tomllib
+from types import SimpleNamespace
 import urllib.error
 import urllib.request
 import zipfile
@@ -134,12 +135,15 @@ GPU_QUERY_TIMEOUT_S = 10
 # Each stage's entry scripts. Its code is their import closure (see stage_files), the C and the
 # submodules its files compile, and the requirements beside them. An entry named `file.py:function` keys only
 # the code that function and the closure's import-time statements reach (see stage_units).
-# Both the import and hidden-card references price alternatives on the same probes.
+# Both the import and hidden-card references choose cards on the same probes.
 CARD_PROBES = ("r3d/reference_set.py:probe_views", "r3d/reference_set.py:probe_face")
 CARD_ALLOCATION = "r3d/mesh_import.py:allocated_geometry"
 STAGES = {
     "poses": ("anim/track_host.py", "anim/keys_file.py", "anim/tracks_asset.py"),
     "mesh": ("r3d/mesh_import.py:write_baked", *CARD_PROBES),
+    # The parts of a mesh bake a stopped run keeps (r3d/bake_stages.py), each made from the ones before it.
+    "mesh_simplified": ("r3d/mesh_import.py:simplified_source", *CARD_PROBES),
+    "mesh_far_level": ("r3d/mesh_import.py:bake_far_level", *CARD_PROBES),
     "reference": ("r3d/reference_set.py:prepare_references", "r3d/reference_set.py:pack_references",
                   "r3d/reference_set.py:reference_inputs", "r3d/reference_set.py:canonical",
                   "r3d/reference_set.py:poses_text", "r3d/reference_render.py:render_sets",
@@ -153,6 +157,8 @@ STAGES = {
                     "r3d/reference_render.py:crossed_faces", "r3d/reference_render.py:REFERENCE_NORMALS",
                     "r3d/reference_render.py:write_pose"),
     "fit": ("r3d/fit/stage.py:fit", "r3d/reference_set.py:unpack_references"),
+    # Part of a levels bake where <scene>.weld.toml names the renderer: it has no file or lock row of its own.
+    "weld": ("r3d/lod/colour_steps.py:welded_fit",),
     "levels": ("r3d/lod/levels_stage.py:levels",),
     "colours": ("r3d/colours/colours_stage.py:colours", "r3d/reference_set.py:unpack_references"),
     "blend": ("gltf/blend_skin_to_glb.py",),
@@ -216,7 +222,7 @@ class Bake:
     scene: object = dataclasses.field(default=None, compare=False, repr=False)
     stages: dict = dataclasses.field(default=None, compare=False, repr=False)
     packed: bool = dataclasses.field(default=True, compare=False)  # a pack holds it: not an export, a fit's start or its levels
-    start: object = dataclasses.field(default=None, compare=False, repr=False)  # a fit's start Bake
+    start: object = dataclasses.field(default=None, compare=False, repr=False)  # a fit's or its reference set's start Bake
     reference: object = dataclasses.field(default=None, compare=False, repr=False)  # a fit's reference set Bake
     texture: object = dataclasses.field(default=None, compare=False, repr=False)  # the texture Bake colours draw with
 
@@ -765,7 +771,8 @@ def import_recipe(settings, tools):
     """An import's settings without paths and its sources by content: a credit line or a moved file does not
     rebake, and a .blend counts by its export's key. Its `fit` shapes only fits, so only fit keys count it."""
     recipe = {name: canonical(value) for name, value in vars(settings).items()
-              if name not in ("path", "source", "out_dir", "mesh_dir", "named", "variants", "fit")}
+              if name not in ("path", "source", "out_dir", "mesh_dir", "named", "variants", "fit")
+              and (name != "walls" or value is not None)}
     return recipe, {"blend": blend_key(settings, tools)} if is_blend(settings) else source_digest(settings)
 
 
@@ -786,11 +793,27 @@ def mesh_recipe(job, scene, tools):
     if job.settings.cards is not None:
         recipe["card_probes"] = canonical(job.settings.fit.probes)
         recipe["card_fit_reserve"] = job.renderer.fit is not None
-    if visibility or ((job.settings.cards is not None or (simplify and simplify.seal_seams))
+    measured_size = canonical(getattr(getattr(job.renderer.fit, "score", None), "size", None))
+    if job.settings.pictures or job.settings.walls or job.settings.bodies:
+        recipe["picture_probes"] = canonical(job.settings.fit.probes)
+        recipe["picture_size"] = measured_size
+    elif simplify and scene is not None and scene.region is not None:
+        recipe["switch_size"] = measured_size  # the picture an impostor's switch is measured in
+    if visibility or ((job.settings.cards is not None or job.settings.pictures or job.settings.walls
+                        or job.settings.bodies or simplify)
                       and scene is not None and scene.camera is not None):
         recipe["camera"] = camera_inputs(scene)
         recipe["region"] = canonical(scene.region)
     return recipe
+
+
+def mesh_stage_key(bake, stage, tools):
+    """What a stage a stopped mesh bake keeps is made from: the recipe and the code of it and the stages before it.
+    `geometry` has every step before the file in it, so it goes by the bake's own key."""
+    if stage == "geometry":
+        return bake.key
+    code = [tools["mesh_simplified"], *([tools["mesh_far_level"]] if stage == "far_level" else [])]
+    return digest(["mesh stage", stage, mesh_recipe(bake.job, bake.scene, tools), code])
 
 
 def fit_recipe(fit):
@@ -820,8 +843,8 @@ def pose_recipe(recipe):
 
 
 # What decides which faces the cards hide, and nothing else a traced pose reads.
-CARD_CHOICE = ("triangle_budget", "triangle_ceiling", "visibility", "probes")
-CARD_CHOICE_SETTINGS = ("cards", "simplify")
+CARD_CHOICE = ("triangle_budget", "triangle_ceiling", "visibility", "probes", "score_size")
+CARD_CHOICE_SETTINGS = ("bodies", "cards", "pictures", "simplify", "walls")
 
 
 def traced_recipe(recipe):
@@ -831,12 +854,14 @@ def traced_recipe(recipe):
     return kept
 
 
-def stage_keys(job, scene, tools, starts=None):
+def stage_keys(job, scene, tools, starts=None, textures=None, weld=False):
     """A mesh key or the start, reference, fit and levels keys of a fitted renderer. `starts` maps
     dependency keys to locked byte digests; each later key waits while its inputs' bytes are unknown.
-    References name their own inputs, so fits with different starts may share them."""
+    References name their own inputs, so fits with different starts may share them. The levels of a mesh with
+    `textures` (r3d/texture/texture_settings) read those and the import's sources, and with weld the weld's code."""
     start = digest(["mesh", mesh_recipe(job, scene, tools), tools["mesh"]])
     keys = {"mesh": start}
+    textured = bool(getattr(textures, "materials", None))
     if job.renderer.fit is not None:
         from r3d.reference_set import reference_inputs
 
@@ -858,10 +883,13 @@ def stage_keys(job, scene, tools, starts=None):
             ["fit", reference_sha256, start_sha256, fit_settings, tools["fit"]])
         fit_sha256 = None if starts is None or fit is None else starts.get(fit)
         levels = None if fit_sha256 is None else digest(
-            ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), camera, tools["levels"]])
+            ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), camera,
+             tools["levels"], *([canonical(textures), import_recipe(job.settings, tools)[1]] if textured else []),
+             *([["weld", tools["weld"]]] if weld else [])])
         keys = {"start": start, "start_sha256": start_sha256, "reference": reference, "reference_pose": reference_pose,
                 "traced_pose": traced_pose,
-                "reference_sha256": reference_sha256, "fit": fit, "fit_sha256": fit_sha256, "levels": levels}
+                "reference_sha256": reference_sha256, "fit": fit, "fit_sha256": fit_sha256, "levels": levels,
+                "textures": textures, "weld": weld}
     return keys
 
 
@@ -950,6 +978,7 @@ def bakes_in(packs, jobs, starts=None):
     a reference bake, which no pack holds; the fit's key reads their bytes from `starts` ({key: sha256}, the
     lock's when None)."""
     from audio import sound_asset
+    from r3d.lod.weld_settings import welds
     from r3d.texture.texture_settings import renderer_textures
 
     if starts is None:
@@ -988,9 +1017,14 @@ def bakes_in(packs, jobs, starts=None):
                     output=probe_output, source=asker, holder=job.settings.path.stem, kind="sh_probes",
                     key=probe_key, suffix=SUFFIX, tree=scene.path.with_name(probe_output),
                     job=job, scene=scene, packed=True))
-            keys = stage_keys(job, scene, tools, starts)
-            kind = "fit" if "fit" in keys else "mesh"
             holder = job.object.name if job.object is not None else job.renderer.variant.name
+            textures = renderer_textures(asker, holder) if job.object is not None else None
+            if textures is None and job.object is not None and (job.settings.pictures or job.settings.walls
+                                                               or job.settings.bodies):
+                textures = SimpleNamespace(materials=[], size=0, fill=None)
+            weld = job.object is not None and welds(asker, holder)
+            keys = stage_keys(job, scene, tools, starts, textures, weld)
+            kind = "fit" if "fit" in keys else "mesh"
             start = None
             suffix = source.suffix
             start_suffix = START_MARKER + suffix
@@ -1006,7 +1040,7 @@ def bakes_in(packs, jobs, starts=None):
                     tree=source.with_name(f"{entry}{REFERENCE_MARKER}{REFERENCE_SUFFIX}"), job=job, scene=scene,
                     stages={"reference": keys["reference"], "reference_pose": keys["reference_pose"],
                             "traced_pose": keys["traced_pose"]},
-                    packed=False))
+                    start=start, packed=False))
                 fitted = Bake(output=f"{entry}{FIT_MARKER}{suffix}", source=asker, holder=holder, kind="fit",
                               key=keys["fit"], suffix=suffix, tree=source.with_name(f"{entry}{FIT_MARKER}{suffix}"),
                               job=job, scene=scene, stages=keys, start=start, reference=reference, packed=False)
@@ -1019,7 +1053,6 @@ def bakes_in(packs, jobs, starts=None):
                         key=keys[kind], suffix=suffix, tree=source, job=job, scene=scene, stages=keys, start=start,
                         packed=not fitted)
             found.append(mesh)
-            textures = renderer_textures(asker, holder) if job.object is not None else None
             texture = None if textures is None else texture_bake(mesh, entry, textures, starts, tools)
             if texture is not None:
                 found.append(texture)

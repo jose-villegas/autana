@@ -2,7 +2,8 @@
  * On the board: the audit RUN_TEST wraps around every test on the board (the
  * leak check and the frame watch) holds for a test that ends in
  * TEST_PASS(), which leaves by longjmp, and does not count a task the test
- * ended as a leak, and a test gfx refused a layout fails. On the host: the deferred cleanups a fixture registers
+ * ended as a leak, a test gfx refused a layout fails, and what a cleanup frees
+ * is no frame's work. On the host: the deferred cleanups a fixture registers
  * run in reverse, once each, even when the test bailed.
  */
 
@@ -21,6 +22,7 @@
 #include "gfx/present/gfx_mode.h"
 #include "gfx/present/gfx_present.h"
 #include "test_harness.h"
+#include "testkit/cleanup.h"
 #include "unity.h"
 
 #define LEAK_BYTES       64
@@ -29,6 +31,8 @@
 /* Long enough for the warm-up and then a whole window. */
 #define WATCHED_PRESENTS (FRAME_WATCH_WARMUP + FRAME_WATCH_WINDOW)
 #define TASK_STACK_BYTES 2048
+/* More than the watch holds between two presents. */
+#define CHAIN_BLOCKS     (FRAME_WATCH_PENDING_MAX + 1)
 
 static void* leaked[RUNS_MAX];
 static int leaks;
@@ -37,6 +41,8 @@ static volatile bool escaped;
 static atomic_bool spinning;
 /* The task count with the spinner and without the ended task. */
 static UBaseType_t spin_tasks;
+/* Heap blocks, each holding the address of the next. */
+static void** chain;
 
 static void
 fixture(void) {
@@ -71,6 +77,41 @@ allocate_every_present_then_pass(void) {
         gfx_present();
     }
     TEST_PASS();
+}
+
+static void
+free_chain(void) {
+    while (chain != NULL) {
+        void** const next = *chain;
+        free(chain);
+        chain = next;
+    }
+}
+
+/* The chain is made in the warm-up, so only freeing it can be judged. */
+static void
+hold_a_chain_past_the_warmup(void) {
+    for (int i = 0; i < CHAIN_BLOCKS; i++) {
+        void** const block = malloc(sizeof *block);
+        TEST_ASSERT_NOT_NULL(block);
+        *block = chain;
+        chain = block;
+    }
+    for (int i = 0; i <= FRAME_WATCH_WARMUP; i++) {
+        gfx_present();
+    }
+}
+
+static void
+free_a_chain_in_the_body(void) {
+    hold_a_chain_past_the_warmup();
+    free_chain();
+}
+
+static void
+free_a_chain_in_the_cleanup(void) {
+    suite_set_test_cleanup(free_chain);
+    hold_a_chain_past_the_warmup();
 }
 
 /* An index image with no cells has no storage to allocate, so gfx refuses
@@ -171,9 +212,30 @@ test_a_layout_gfx_refuses_is_caught(void) {
 }
 
 static void
+test_more_frees_than_the_watch_holds_are_caught_in_the_body(void) {
+    fixture();
+    run_trapped(free_a_chain_in_the_body);
+    TEST_ASSERT_FALSE(escaped);
+    TEST_ASSERT_GREATER_THAN_UINT32(0, verdict.watch.dropped);
+}
+
+/* A scene's unload frees hundreds of blocks, once. */
+static void
+test_what_a_cleanup_frees_is_no_frames_work(void) {
+    fixture();
+    run_trapped(free_a_chain_in_the_cleanup);
+    TEST_ASSERT_FALSE(escaped);
+    TEST_ASSERT_NULL_MESSAGE(chain, "the cleanup ran");
+    TEST_ASSERT_GREATER_THAN_UINT32(0, verdict.watch.frames);
+    TEST_ASSERT_EQUAL_UINT32(0, verdict.watch.dropped);
+}
+
+static void
 suite_test_harness(void) {
     RUN_TEST(test_a_leak_in_a_test_that_ends_in_test_pass_is_caught);
     RUN_TEST(test_a_repeat_in_a_test_that_ends_in_test_pass_is_caught);
+    RUN_TEST(test_more_frees_than_the_watch_holds_are_caught_in_the_body);
+    RUN_TEST(test_what_a_cleanup_frees_is_no_frames_work);
     RUN_TEST(test_a_layout_gfx_refuses_is_caught);
     RUN_TEST(test_a_task_the_test_ended_is_not_a_leak);
 }

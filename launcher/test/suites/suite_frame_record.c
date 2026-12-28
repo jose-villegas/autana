@@ -8,6 +8,7 @@
  * source) in every instance drawing it, its note giving way when full or
  * when its block is made over. */
 
+#include <float.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -25,6 +26,7 @@
 #include "render/record/frame_record.h"
 #include "render/record/frame_record_format.h"
 #include "render/texture/r3d_texture.h"
+#include "render/texture/r3d_texture_tint.h"
 
 #ifndef DEVICE_BUILD
 #include <stdio.h>
@@ -581,6 +583,51 @@ test_mesh_records_follow_texturing_changes(void) {
 }
 
 static void
+test_a_mesh_with_plain_tiles_records_that_only_some_textures_draw(void) {
+    static const uint8_t cluster_material[][R3D_TEXTURE_CHARTS] = {{R3D_TEXTURE_NONE}};
+    static const r3d_mesh_texturing_t texturing = {.cluster_material = cluster_material};
+    open_recording(-1);
+    rig->quad[0].mesh.texturing = &texturing;
+    draw_frame();
+    rig->quad[0].mesh.tiles_plain = true;
+    draw_frame();
+    find_records();
+    const found_t* changed = mesh_record(1, FRAME_RECORD_MESH, 0);
+    TEST_ASSERT_NOT_NULL(changed);
+    frame_record_mesh_t mesh;
+    memcpy(&mesh, changed->body, sizeof mesh);
+    TEST_ASSERT_EQUAL_UINT8(FRAME_RECORD_TEXTURED_ALWAYS, mesh.textured);
+}
+
+/* A mesh's record says how far its tints were merged, and that it drew without any; made anew to less room, it is
+ * recorded again. */
+static void
+test_mesh_records_follow_the_merge_of_its_tints(void) {
+    static const uint8_t cluster_material[][R3D_TEXTURE_CHARTS] = {{R3D_TEXTURE_NONE}};
+    static const r3d_mesh_texturing_t texturing = {.cluster_material = cluster_material};
+    static const uint8_t row[RECORDS_MAX];
+    r3d_texture_tints_t tints = {.row = row, .merged = R3D_TEXTURE_TINTS_WHOLE};
+    open_recording(-1);
+    rig->quad[0].mesh.texturing = &texturing;
+    rig->quad[0].mesh.tints = &tints;
+    draw_frame();
+    tints.merged = 2.5F;
+    draw_frame();
+    rig->quad[0].mesh.tints = NULL;
+    draw_frame();
+    find_records();
+
+    const float merged[] = {R3D_TEXTURE_TINTS_WHOLE, 2.5F, FLT_MAX};
+    for (int f = 0; f < 3; f++) {
+        const found_t* record = mesh_record(f, FRAME_RECORD_MESH, 0);
+        TEST_ASSERT_NOT_NULL(record);
+        frame_record_mesh_t mesh;
+        memcpy(&mesh, record->body, sizeof mesh);
+        TEST_ASSERT_EQUAL_FLOAT(merged[f], mesh.tints_merged);
+    }
+}
+
+static void
 test_mesh_records_follow_backdrop_changes(void) {
     open_recording(-1);
     rig->instance[0].backdrop = true;
@@ -749,6 +796,7 @@ static const r3d_texture_t one_material = {.texels = {texel_level},
                                            .format = R3D_TEXTURE_INDEX4,
                                            .size_log2 = TEXTURED_SIZE_LOG2,
                                            .levels = 1,
+                                           .always = true,
                                            .colormap = {[1] = {0x1234, 0x5678}}};
 static const uint8_t cluster_charts[TEXTURED_CLUSTERS][R3D_TEXTURE_CHARTS] = {
     {0, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}};
@@ -787,7 +835,7 @@ test_a_built_meshs_texturing_goes_as_its_material_then_charts_shifts_and_codes(v
     TEST_ASSERT_EQUAL_UINT32(rows, head.cluster_rows);
     TEST_ASSERT_EQUAL_UINT32(codes, head.code_bytes);
     const uint8_t* at = sent->body + sizeof head;
-    const uint8_t shape[] = {R3D_TEXTURE_INDEX4, TEXTURED_SIZE_LOG2, 1};
+    const uint8_t shape[] = {R3D_TEXTURE_INDEX4, TEXTURED_SIZE_LOG2, 1, true};
     TEST_ASSERT_EQUAL_MEMORY(shape, at, sizeof shape);
     at += sizeof shape;
     TEST_ASSERT_EQUAL_MEMORY(one_material.colormap, at, sizeof one_material.colormap);
@@ -1267,6 +1315,8 @@ run_frame_record_suite(void) {
     RUN_TEST(test_a_mesh_in_no_pack_is_named_by_no_pack_and_no_pack_is_named);
     RUN_TEST(test_a_mesh_lit_per_face_is_recorded_as_lit_per_face);
     RUN_TEST(test_mesh_records_follow_texturing_changes);
+    RUN_TEST(test_a_mesh_with_plain_tiles_records_that_only_some_textures_draw);
+    RUN_TEST(test_mesh_records_follow_the_merge_of_its_tints);
     RUN_TEST(test_mesh_records_follow_backdrop_changes);
 #ifndef DEVICE_BUILD
     RUN_TEST(test_a_pack_mounted_in_a_freed_slot_between_keyframes_is_named_again);

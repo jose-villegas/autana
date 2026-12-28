@@ -205,7 +205,7 @@ class MeshPolicyTests(unittest.TestCase):
                               renderer=SimpleNamespace(visibility=None, variant=SimpleNamespace(name="mesh", triangles=len(faces))),
                               bake=SimpleNamespace(indirect=None, ray_offset=0.01, ao=None, colour_merge_step=6))
         scene = SimpleNamespace(lights=[{'type': 'directional', 'mode': LIGHT_MODE_BAKED, 'direction': [1, 0, 0], 'color': [1, 1, 1], 'intensity': 1}],
-                                tonemap_white=1, indirect=SimpleNamespace(intensity=1))
+                                tonemap_white=1, indirect=SimpleNamespace(intensity=1), camera=None)
         query = Open()
         with patch.object(mesh_import, 'load_source', return_value=src), \
              patch.object(mesh_import.selection, 'RayQuery', return_value=query) as rays, \
@@ -257,6 +257,17 @@ class MeshPolicyTests(unittest.TestCase):
         half = len(out) // 2
         np.testing.assert_array_equal(out[:half][:, ::-1] + n, out[half:])
         self.assertFalse(np.array_equal(c[:n], c[n:]))
+
+    def test_a_mesh_without_a_shared_shape_is_lit_on_its_final_faces(self):
+        points, faces = sphere(8)
+
+        def shade(q, c, out, labels, **_):
+            return (q, np.full_like(q, 200), out, labels), np.arange(len(out))
+        allocation = Allocation(tri_o=np.zeros(len(faces), dtype=int), object_names=('floor',), material_names=('plain',),
+                                shade_shared=shade)
+        _, colours, _, _ = simplify(points, np.full_like(points, 5), faces, np.zeros(len(faces), dtype=int),
+                                    len(faces) // 2, colour_deviation=1, allocation=allocation)
+        self.assertEqual(colours.min(), 200)
 
     @staticmethod
     def _retriangulated_copies(shape, seam='free', touching=None, mirrored=False):

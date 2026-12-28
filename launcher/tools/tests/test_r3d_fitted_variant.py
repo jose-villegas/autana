@@ -233,7 +233,8 @@ class SweepTests(unittest.TestCase):
             return []
         with tempfile.TemporaryDirectory() as directory, \
                 mock.patch.object(bake, "held_out_key", return_value="score-key"), \
-                mock.patch.object(produce, "held_out_set", return_value=pathlib.Path("score")), \
+                mock.patch.object(produce, "held_out_set", return_value=pathlib.Path("score")) as held_out, \
+                mock.patch.object(produce, "bundle_cards", return_value=("card",)), \
                 mock.patch.object(fitted_variant, "load_scene"), \
                 mock.patch.object(fitted_variant, "placed_variant", return_value=job), \
                 mock.patch.object(fitted_variant, "sweep_references"), \
@@ -250,6 +251,7 @@ class SweepTests(unittest.TestCase):
             fitted_variant.sweep_main([str(scene), "--variant", "paint", "--out", directory])
         self.assertEqual(build.call_args.args[0], pathlib.Path(__file__).resolve().parents[1] / "render/scene_viewer.sh")
         self.assertEqual(build.call_args.args[2], scene)
+        self.assertEqual(held_out.call_args.kwargs, {"hidden_cards": ("card",)})
         references = pathlib.Path(directory).resolve() / "references"
         self.assertEqual(fit.call_args.kwargs["inputs"], references)
         self.assertEqual(fit.call_args.kwargs["start"], references / "gallery.paint.bundle")

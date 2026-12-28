@@ -10,7 +10,7 @@ Card shapes carry [LUVS](../../assets/formats/LUVS.md) page coordinates and
 has its own clusters; chart zero names the page and every triangle uses it.
 
 Cards use corner colours through LCOL and have no coarser levels. Loading a
-renderer whose LUVS names MASK1 opens its cutting textures automatically,
+renderer whose LUVS names MASK1 opens its textures automatically,
 including carved copies identified by their shape id.
 
 ## Clusters and the tree
@@ -30,6 +30,12 @@ A vertex carries one sRGB colour, baked light times albedo. With
 `shading = { flat = ... }` each triangle instead has one RGB565 colour
 (`light.face_colours()`) averaged over the points `shading.flat` sets, and
 vertices weld by position alone.
+
+A point where two colours meet stores a vertex for each, and a meshlet holds few vertices, so many small colour
+steps make many small clusters. For the fitted renderers a scene's `<scene>.weld.toml` names, the levels bake first
+draws the colours that meet at a point as one where every channel spans at most 16 of 255
+([`colour_steps.py`](../../../launcher/tools/r3d/lod/colour_steps.py)). They take the middle, so no channel moves by
+more than 8, one RGB565 step of red or blue. Textured triangles keep their light.
 
 ## Meshlets
 

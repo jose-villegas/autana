@@ -5,10 +5,9 @@
 
 #include "core/memory.h"
 #include "render/texture/r3d_texture.h"
-#include "render/texture/r3d_texture_tint.h"
 #include "scene/scene_internal.h"
 
-static bool renderer_cuts(const scene_renderer_t* r);
+static bool always_textured(const scene_renderer_t* r);
 
 /* The index of the entity's renderer in its scene `*scene`, or -1. */
 static int
@@ -115,12 +114,13 @@ renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
         return false;
     }
     /* Textures `mesh` brings, the caller's, draw as given. The scene's stay
-     * open: a cut draws on, the swap refused when it does not fit the mesh
-     * or the mesh has face colours; others wait to be asked for again. */
+     * open: those that always draw do so on, the swap refused when they do
+     * not fit the mesh or the mesh has face colours; its tiles wait to be
+     * asked for again. */
     r3d_mesh_textures_t* block = r->texturing;
     const bool given = mesh->texturing != NULL && (block == NULL || mesh->texturing != &block->texturing);
-    const bool cuts = !given && renderer_cuts(r);
-    if (cuts && (mesh->face_colors != NULL || !r3d_texture_texturing_fits(&block->texturing, mesh))) {
+    const bool always = !given && always_textured(r);
+    if (always && (mesh->face_colors != NULL || !r3d_texture_texturing_fits(&block->texturing, mesh))) {
         return false;
     }
     const size_t words = r3d_lod_instance_words(mesh);
@@ -130,9 +130,10 @@ renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh) {
     r->mesh = *mesh;
     r->resident_arrays = SCENE_RESIDENT_ALL; /* the caller's arrays, drawn where they are */
     if (!given) {
-        r->mesh.texturing = cuts ? &block->texturing : NULL;
+        r->mesh.texturing = always ? &block->texturing : NULL;
+        r->mesh.tiles_plain = always;
     }
-    if (cuts) {
+    if (always) {
         tint_mesh(scene, r);
     }
     scene_renderer_bound(r);
@@ -256,45 +257,18 @@ copy_texels(r3d_mesh_textures_t* block) {
     return true;
 }
 
-/* `scene`'s tint grouping scratch of at least `bytes`, kept with the
- * scene, so a frame turning textures on for every renderer takes one
- * block each; NULL out of memory. A kept lender gives nothing back until
- * the scene goes, so the scratch at least doubles when it grows: what it
- * leaves behind stays under what it holds. */
-static void*
-tint_scratch(scene_t* scene, size_t bytes) {
-    if (scene->tint_scratch_bytes < bytes) {
-        const size_t grown = bytes > scene->tint_scratch_bytes * 2 ? bytes : scene->tint_scratch_bytes * 2;
-        scene_free_kept(scene->tint_scratch);
-        scene->tint_scratch = scene_allocate_kept(grown);
-        scene->tint_scratch_bytes = scene->tint_scratch == NULL ? 0 : grown;
-    }
-    return scene->tint_scratch;
-}
-
-/* Gives renderer `r`'s mesh its tints (r3d_texture_tint.h), made from the
- * colours it draws now, as a mesh swap may bring others. The colours'
- * address is the key: tints made for it are kept, and colours rewritten in
- * place keep their tints. A renderer holding
- * more than one colour set draws copies in other light, which one set's
- * tints cannot follow, and out of memory the tints are left out: either
- * way its triangles draw their materials. */
+/* Has renderer `r`'s mesh draw its tints, and has the next draw make them
+ * (scene_tints_fit()) when they were not made from the colours it draws now,
+ * as a mesh swap may bring others. The colours' address is the key: colours
+ * rewritten in place keep their tints. */
 static void
 tint_mesh(scene_t* scene, scene_renderer_t* r) {
-    if (r->tints == NULL || r->tints_colors != r->mesh.colors) {
-        memory_free(r->tints);
-        r->tints = NULL;
-        const r3d_mesh_texturing_t* t = &r->texturing->texturing;
-        const size_t scratch_bytes = r->colour_sets == 1 ? r3d_texture_tints_scratch_bytes(t, &r->mesh) : 0;
-        void* scratch = scratch_bytes == 0 ? NULL : tint_scratch(scene, scratch_bytes);
-        const size_t bytes = scratch == NULL ? 0 : r3d_texture_tints_group(t, &r->mesh, scratch);
-        void* block = bytes == 0 ? NULL : scene_allocate(bytes, MEMORY_APP);
-        if (block != NULL) {
-            r->tints = r3d_texture_tints_make(t, &r->mesh, scratch, block);
-        }
-        r->tints_colors = r->mesh.colors;
+    const bool made = r->tints != NULL && r->tints_colors == r->mesh.colors;
+    r->mesh.tints = made ? r->tints : NULL;
+    if (!made) {
+        r->tints_colors = NULL;
+        scene->tints_due = true;
     }
-    r->mesh.tints = r->tints;
 }
 
 /* The textures another renderer of `scene` opened for renderer `i`'s pack mesh, or NULL. */
@@ -344,7 +318,7 @@ open_texturing(scene_t* scene, int i, scene_failure_t* why) {
     return scene_report(why, SCENE_OK, ASSET_OK, mesh_id);
 }
 
-/* Draws renderer `i` of `scene` with its pack mesh's textures, or plain. */
+/* Draws renderer `i` of `scene` with its pack mesh's textures, or with only those that always draw. */
 static bool
 set_textured(scene_t* scene, int i, bool on, scene_failure_t* why) {
     scene_renderer_t* r = &scene->renderers[i];
@@ -353,15 +327,18 @@ set_textured(scene_t* scene, int i, bool on, scene_failure_t* why) {
         return false;
     }
     r3d_mesh_textures_t* block = r->texturing;
-    /* A cut (MASK1) is coverage: drawn plain it fills the whole card, so it
-     * never turns off, and a flat-shaded mesh, which draws plain, cannot take
-     * one. Opened before a mesh swap, they must still fit the mesh. */
-    if ((renderer_cuts(r) && (!on || r->mesh.face_colors != NULL))
-        || (on && !r3d_texture_texturing_fits(&block->texturing, &r->mesh))) {
+    /* Drawn plain a cut (MASK1) fills its whole card and a picture is blank,
+     * so they never turn off, and a flat-shaded mesh, which draws plain,
+     * cannot take one. Opened before a mesh swap, they must still fit the
+     * mesh. */
+    const bool always = always_textured(r);
+    if ((always && r->mesh.face_colors != NULL)
+        || ((on || always) && !r3d_texture_texturing_fits(&block->texturing, &r->mesh))) {
         return scene_report(why, SCENE_ERR_ASSET, ASSET_ERR_FORMAT, mesh_id);
     }
     /* Textures are lit by vertex colours: a flat-shaded mesh draws plain. */
-    r->mesh.texturing = on && r->mesh.face_colors == NULL ? &block->texturing : NULL;
+    r->mesh.texturing = (on || always) && r->mesh.face_colors == NULL ? &block->texturing : NULL;
+    r->mesh.tiles_plain = r->mesh.texturing != NULL && !on;
     if (r->mesh.texturing != NULL) {
         tint_mesh(scene, r);
     }
@@ -383,11 +360,11 @@ renderer_has_textures(entity_t entity) {
     return r3d_texture_open_uvs(scene->pack, scene->asset.renderers[i].mesh, &uvs) == ASSET_OK && uvs.data != NULL;
 }
 
-/* Whether `r`'s opened textures cut. */
+/* Whether any of `r`'s opened textures always draws. */
 static bool
-renderer_cuts(const scene_renderer_t* r) {
+always_textured(const scene_renderer_t* r) {
     const r3d_mesh_textures_t* block = r->texturing;
-    return block != NULL && r3d_texture_texturing_cuts(&block->texturing);
+    return block != NULL && r3d_texture_texturing_always(&block->texturing);
 }
 
 bool
@@ -402,8 +379,7 @@ renderer_set_textured(entity_t entity, bool on, scene_failure_t* why) {
     }
     for (entity_t e = entity_next(entity, ENTITY_NONE); !handle_is_none(e); e = entity_next(entity, e)) {
         const int i = renderer_of(e, &scene);
-        const bool takes = renderer_has_textures(e) && (on || !renderer_cuts(&scene->renderers[i]));
-        if (takes && !set_textured(scene, i, on, why)) {
+        if (renderer_has_textures(e) && !set_textured(scene, i, on, why)) {
             return false;
         }
     }
@@ -411,17 +387,17 @@ renderer_set_textured(entity_t entity, bool on, scene_failure_t* why) {
 }
 
 scene_failure_t
-scene_renderer_open_cuts(scene_t* scene) {
+scene_renderer_open_always(scene_t* scene) {
     for (int i = 0; i < scene->asset.renderer_count; i++) {
         scene_renderer_t* r = &scene->renderers[i];
         const char* mesh_id = scene->asset.renderers[i].mesh;
-        /* Only cuts are open yet: a mesh id with textures open cuts. */
-        bool cuts = shared_texturing(scene, i) != NULL;
-        const asset_status_t status = cuts ? ASSET_OK : r3d_texture_mesh_cuts(scene->pack, mesh_id, &cuts);
+        /* Only such textures are open yet: a mesh id with any open has them. */
+        bool always = shared_texturing(scene, i) != NULL;
+        const asset_status_t status = always ? ASSET_OK : r3d_texture_mesh_always(scene->pack, mesh_id, &always);
         if (status != ASSET_OK) {
             return scene_failure_make(SCENE_ERR_ASSET, status, mesh_id);
         }
-        if (!cuts) {
+        if (!always) {
             continue;
         }
         scene_failure_t why;
@@ -432,6 +408,7 @@ scene_renderer_open_cuts(scene_t* scene) {
             return why;
         }
         r->mesh.texturing = &r->texturing->texturing;
+        r->mesh.tiles_plain = true;
         tint_mesh(scene, r);
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);

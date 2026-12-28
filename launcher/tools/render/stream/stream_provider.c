@@ -3,6 +3,7 @@
 
 #include "collections/mem.h"
 
+#include <float.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -495,7 +496,7 @@ where_entry(frame_record_where_t where, asset_entry_t* entry, size_t bytes) {
 
 static bool open_mesh_texturing(r3d_lit_mesh_t* mesh, void** textures, size_t* bytes, const asset_pack_t* pack,
                                 const char* mesh_id);
-static bool tint_mesh(r3d_lit_mesh_t* mesh, void** tints, size_t* bytes, uint32_t sets);
+static bool tint_mesh(r3d_lit_mesh_t* mesh, void** tints, size_t* bytes, uint32_t sets, float merged);
 
 /* The colour sets a batch's copies name: one past the highest. */
 static uint32_t
@@ -510,7 +511,8 @@ batch_colour_sets(const r3d_batch_t* batch) {
 /* Opens batch `m`'s impostor from `pack` as the scene does: its colour set 0, checked
  * against every copy's, and its cut textures, which a cut mesh always draws. */
 static bool
-open_batch_far(stream_mesh_t* m, const scene_asset_t* asset, const scene_asset_far_t* far, const asset_pack_t* pack) {
+open_batch_far(stream_mesh_t* m, const scene_asset_t* asset, const scene_asset_far_t* far, const asset_pack_t* pack,
+               float merged) {
     const char* name = asset->renderers[far->renderer].mesh;
     const uint32_t sets = mathi_max((int)batch_colour_sets(&m->batch), m->batch.copy_count);
     asset_view_t uvs;
@@ -521,7 +523,7 @@ open_batch_far(stream_mesh_t* m, const scene_asset_t* asset, const scene_asset_f
     }
     if (r3d_texture_open_uvs(pack, name, &uvs) == ASSET_OK && uvs.data != NULL
         && (!open_mesh_texturing(&m->far, &m->own.far_textures, &m->own.far_texture_bytes, pack, name)
-            || !tint_mesh(&m->far, &m->own.far_tints, &m->own.far_tint_bytes, sets))) {
+            || !tint_mesh(&m->far, &m->own.far_tints, &m->own.far_tint_bytes, sets, merged))) {
         return false;
     }
     m->batch.far = &m->far;
@@ -531,7 +533,7 @@ open_batch_far(stream_mesh_t* m, const scene_asset_t* asset, const scene_asset_f
 }
 
 static bool
-open_batch(stream_mesh_t* m, frame_record_where_t where, const asset_pack_t* pack) {
+open_batch(stream_mesh_t* m, frame_record_where_t where, const asset_pack_t* pack, float merged) {
     asset_entry_t entry;
     scene_asset_t asset;
     if (!where_entry(where, &entry, sizeof(r3d_copy_place_t)) || scene_asset_open(entry.view, &asset) != ASSET_OK) {
@@ -543,7 +545,7 @@ open_batch(stream_mesh_t* m, frame_record_where_t where, const asset_pack_t* pac
         if (asset.places + row->first_copy == address) {
             m->batch = scene_asset_batch(&asset, i, &m->mesh, asset.chunks);
             /* A checked row names no far or one of the scene's. */
-            return row->far >= asset.far_count || open_batch_far(m, &asset, &asset.fars[row->far], pack);
+            return row->far >= asset.far_count || open_batch_far(m, &asset, &asset.fars[row->far], pack, merged);
         }
     }
     return refuse("batch place does not name a batch row");
@@ -669,6 +671,7 @@ attach_texturing(stream_mesh_t* m, uint32_t id, const int16_t (*uvs)[2]) {
         texture->format = material.format;
         texture->size_log2 = material.size_log2;
         texture->levels = material.levels;
+        texture->always = material.always != 0;
         memcpy(texture->colormap, material.colormap, sizeof texture->colormap);
         for (int l = 0; l < material.levels; l++) {
             texture->texels[l] = at;
@@ -783,12 +786,14 @@ set_backs(stream_mesh_t* m, const asset_entry_t* colours, const frame_record_mes
 }
 
 /* Gives `mesh` its tints in `*tints`, from its colours as now opened, in
- * memory kept from keyframe to keyframe; none for a mesh drawn in `sets`
- * colour sets, as the scene gives none (renderer.c). */
+ * memory kept from keyframe to keyframe, its groups merged up to `merged` as
+ * the board merged them; none for a mesh drawn in `sets` colour sets, as the
+ * scene gives none (scene/renderer/tints.c). */
 static bool
-tint_mesh(r3d_lit_mesh_t* mesh, void** tints, size_t* bytes, uint32_t sets) {
+tint_mesh(r3d_lit_mesh_t* mesh, void** tints, size_t* bytes, uint32_t sets, float merged) {
     mesh->tints = NULL;
-    const size_t scratch_bytes = sets == 1 ? r3d_texture_tints_scratch_bytes(mesh->texturing, mesh) : 0;
+    const size_t scratch_bytes =
+        sets == 1 && merged < FLT_MAX ? r3d_texture_tints_scratch_bytes(mesh->texturing, mesh) : 0;
     if (scratch_bytes == 0) {
         return true;
     }
@@ -796,7 +801,12 @@ tint_mesh(r3d_lit_mesh_t* mesh, void** tints, size_t* bytes, uint32_t sets) {
     if (stream.tint_scratch == NULL) {
         return false;
     }
-    const size_t need = r3d_texture_tints_group(mesh->texturing, mesh, stream.tint_scratch);
+    size_t need = r3d_texture_tints_group(mesh->texturing, mesh, stream.tint_scratch);
+    if (need > 0 && merged > R3D_TEXTURE_TINTS_WHOLE) {
+        r3d_texture_tints_price(mesh->texturing, mesh, stream.tint_scratch);
+        need = r3d_texture_tints_bytes(mesh->texturing, mesh,
+                                       r3d_texture_tints_merge(mesh->texturing, stream.tint_scratch, merged));
+    }
     if (need == 0) {
         return true;
     }
@@ -860,11 +870,11 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
     if (row->textured && !open_mesh_texturing(&m->mesh, &m->own.textures, &m->own.texture_bytes, pack, entry.name)) {
         return false;
     }
-    if (row->kind == FRAME_RECORD_BATCH && !open_batch(m, row->batch, pack)) {
+    if (row->kind == FRAME_RECORD_BATCH && !open_batch(m, row->batch, pack, row->tints_merged)) {
         return false;
     }
     const uint32_t sets = row->kind == FRAME_RECORD_BATCH ? mathi_max((int)batch_colour_sets(&m->batch), 1) : 1U;
-    if (row->textured && !tint_mesh(&m->mesh, &m->own.tints, &m->own.tint_bytes, sets)) {
+    if (row->textured && !tint_mesh(&m->mesh, &m->own.tints, &m->own.tint_bytes, sets, row->tints_merged)) {
         return false;
     }
     if (row->kind > FRAME_RECORD_BUILT) {
@@ -905,6 +915,9 @@ resolve_mesh(stream_mesh_t* m) {
     m->mesh.curve_errors = NULL;
     m->batch = (r3d_batch_t){0};
     memcpy(&m->model, row.model, sizeof m->model);
+    if (row.textured > FRAME_RECORD_TEXTURED_ALWAYS) {
+        return refuse("unknown MESH textured %u", row.textured);
+    }
     m->placed = row.placed != 0;
     m->backdrop = row.backdrop != 0;
     const handle_t identity_pack = where_handle(row.positions);
@@ -921,6 +934,7 @@ resolve_mesh(stream_mesh_t* m) {
     if (!(row.kind == FRAME_RECORD_BUILT ? build_mesh(m) : open_mesh(m, &row)) || !mesh_lod(m, row.kind, changed)) {
         return false;
     }
+    m->mesh.tiles_plain = row.textured == FRAME_RECORD_TEXTURED_ALWAYS;
     m->identity = row.positions;
     m->identity_pack = identity_pack;
     m->dirty = false;
@@ -1041,7 +1055,7 @@ read_data(uint16_t type, size_t at, size_t length) {
             memcpy(&material, body + expected, sizeof material);
             if ((material.format != R3D_TEXTURE_INDEX4 && material.format != R3D_TEXTURE_MASK1)
                 || material.levels > R3D_TEXTURE_LEVELS_MAX || material.size_log2 > R3D_TEXTURE_SIZE_LOG2_MAX
-                || material.levels > material.size_log2 + 1) {
+                || material.levels > material.size_log2 + 1 || material.always > 1) {
                 return refuse("invalid TEXTURING material");
             }
             expected += sizeof material;

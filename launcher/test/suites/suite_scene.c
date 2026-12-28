@@ -48,6 +48,8 @@
 #include "render/llod_format.h"
 #include "render/lmor_format.h"
 #include "render/texture/r3d_texture.h"
+#include "render/texture/r3d_texture_scale.h"
+#include "render/texture/r3d_texture_tint.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
@@ -3292,6 +3294,18 @@ test_a_backdrop_hides_what_is_beyond_twice_its_distance(void) {
     show("test_backdrop_far");
     frame(16);
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
+}
+
+/* The box a viewer goes round leaves out what only stands behind the scene. */
+static void
+test_bounds_without_the_backdrop_hold_the_rest_alone(void) {
+    fixture();
+    show("test_backdrop_far");
+    const box3f_t all = scene_bounds(camera_active());
+    const box3f_t rest = scene_bounds_no_backdrop(camera_active());
+    TEST_ASSERT_LESS_THAN_FLOAT(CAMERA_DISTANCE, all.lo.z);
+    TEST_ASSERT_GREATER_THAN_FLOAT(CAMERA_DISTANCE, rest.lo.z);
+    TEST_ASSERT_EQUAL_FLOAT(all.hi.z, rest.hi.z);
 }
 
 static void
@@ -9604,8 +9618,9 @@ enum {
         + (((1 << (2 * TEXTURED_TEX_LOG2)) + (1 << (2 * (TEXTURED_TEX_LOG2 - 1)))) / R3D_TEXTURE_MASK1_PER_BYTE)
 };
 
-/* Whether the red quad's material is the INDEX4 pattern or the MASK1 cut. */
-typedef enum { TEXTURE_PATTERN, TEXTURE_CUT } texture_kind_t;
+/* Whether the red quad's material is the INDEX4 pattern, the MASK1 cut, or
+ * the pattern as a picture that always draws. */
+typedef enum { TEXTURE_PATTERN, TEXTURE_CUT, TEXTURE_PICTURE } texture_kind_t;
 
 static void
 make_textured_ltex(uint8_t* b) {
@@ -9664,6 +9679,7 @@ add_material(test_pack_t* pack, const char* name, texture_kind_t kind) {
         make_cut_ltex(entry);
     } else {
         make_textured_ltex(entry);
+        entry[R3D_TEXTURE_AT_ALWAYS] = kind == TEXTURE_PICTURE;
     }
 }
 
@@ -9789,37 +9805,237 @@ check_textures_draw_the_material_without_tints(entity_t red) {
     TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
 }
 
-/* Out of memory for its tints, textures still turn on and draw their
- * material. The textures open with the grouping's scratch refused, then
- * the tints' block is refused, with the scratch, which the scene holds
- * for its renderers, taken; refused again, nothing more is kept. The next
- * pass with memory makes the tints. */
+/* Takes the app heap until no block of `least` bytes is free; the blocks taken, chained through their first word. */
+static void*
+take_app_heap(size_t least) {
+    void* chain = NULL;
+    while (memory_largest_block(MEMORY_APP) >= least) {
+        const size_t largest = memory_largest_block(MEMORY_APP);
+        void** block = memory_alloc(largest - (largest / 16), MEMORY_APP); /* TLSF rounds a request up */
+        TEST_ASSERT_NOT_NULL(block);
+        *block = chain;
+        chain = block;
+    }
+    return chain;
+}
+
+static void
+give_app_heap(void* chain) {
+    while (chain != NULL) {
+        void* next = *(void**)chain;
+        memory_free(chain);
+        chain = next;
+    }
+}
+
+/* Refused its tints' block, or with no room left to group for them, a
+ * renderer draws its material, holds nothing for them and is not asked again
+ * until its textures turn on again. */
 static void
 test_textures_without_memory_for_tints_draw_the_material(void) {
-    enum { ALLOCATION_LIMIT = 8, BLOCK_AFTER_SCRATCH = 1, BLOCK_FIRST = 0 };
+    enum { AFTER_GROUPING = 1 };
 
     entity_t red;
     show_textured_pair(&red);
-    bool on = false;
-    for (int allocation = 0; allocation < ALLOCATION_LIMIT && !on; allocation++) {
-        scene_fail_allocation_after = allocation;
-        on = renderer_set_textured(red, true, NULL);
-        scene_fail_allocation_after = -1;
-    }
-    TEST_ASSERT_TRUE(on);
-    check_textures_draw_the_material_without_tints(red);
-    scene_fail_allocation_after = BLOCK_AFTER_SCRATCH;
     TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
-    scene_fail_allocation_after = -1;
-    check_textures_draw_the_material_without_tints(red);
     const size_t free_before = memory_free_bytes(MEMORY_APP);
-    scene_fail_allocation_after = BLOCK_FIRST;
-    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    scene_fail_allocation_after = AFTER_GROUPING;
+    render_textured_pair();
     scene_fail_allocation_after = -1;
+    check_textures_draw_the_material_without_tints(red);
     TEST_ASSERT_EQUAL_size_t(free_before, memory_free_bytes(MEMORY_APP));
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    void* taken = take_app_heap(R3D_TEXTURE_TINTS * sizeof(int32_t));
+    render_textured_pair();
+    give_app_heap(taken);
     check_textures_draw_the_material_without_tints(red);
     TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
     TEST_ASSERT_NOT_NULL(renderer_mesh(red)->tints);
+}
+
+/* The red quad textured with a triangle in red and one towards blue, so with two tints. */
+static void
+show_two_hues(entity_t* red) {
+    static const uint8_t colours[QUAD_VERTICES][3] = {
+        {UINT8_MAX, 0, 0}, {UINT8_MAX, 0, 0}, {UINT8_MAX, 0, 0}, {0, 0, UINT8_MAX}};
+    show_textured_pair(red);
+    r3d_lit_mesh_t two = *renderer_mesh(*red);
+    two.colors = colours;
+    TEST_ASSERT_TRUE(renderer_set_mesh(*red, &two));
+    render_textured_pair();
+    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+    TEST_ASSERT_TRUE(renderer_set_textured(*red, true, NULL));
+}
+
+static int
+tints_of(entity_t e) {
+    const struct r3d_texture_tints* tints = renderer_mesh(e)->tints;
+    return tints == NULL ? 0 : tints->first[1];
+}
+
+/* Leaves the app heap `bytes` over what a draw with tints keeps free, at most
+ * SPARE more; the blocks taken, for give_app_heap(). In pieces: on the board
+ * TLSF rounds a request up by as much as 1/32 of it. */
+static void*
+leave_for_tints(size_t bytes) {
+    enum { SPARE = 128 };
+
+    const size_t kept = SCENE_TINTS_RESERVE_BYTES + bytes;
+    void* chain = NULL;
+    while (memory_free_bytes(MEMORY_APP) > kept + SPARE) {
+        const size_t over = memory_free_bytes(MEMORY_APP) - kept;
+        void** block = memory_alloc(over - (over / 16) - (SPARE / 2), MEMORY_APP);
+        TEST_ASSERT_NOT_NULL(block);
+        *block = chain;
+        chain = block;
+    }
+    return chain;
+}
+
+/* A mesh with the caller's textures has none of the scene's to group: it is passed over. */
+static void
+test_tints_pass_over_a_mesh_with_its_own_textures(void) {
+    static r3d_mesh_texturing_t own;
+    entity_t red;
+    show_two_hues(&red);
+    own = *renderer_mesh(red)->texturing;
+    const entity_t green = entity_find(entity_parent(red), name_hash("green"));
+    r3d_lit_mesh_t mesh = *renderer_mesh(green);
+    mesh.texturing = &own;
+    TEST_ASSERT_TRUE(renderer_set_mesh(green, &mesh));
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(2, tints_of(red));
+    TEST_ASSERT_NULL(renderer_mesh(green)->tints);
+}
+
+/* More hues than there is room for: as many tints as fit, none at the least,
+ * and the textures draw all the same. */
+static void
+test_tints_merge_to_the_room_left(void) {
+    entity_t red;
+    show_two_hues(&red);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(2, tints_of(red));
+    const r3d_lit_mesh_t* mesh = renderer_mesh(red);
+    const size_t one = r3d_texture_tints_bytes(mesh->texturing, mesh, 1);
+    const size_t rooms[] = {one + (sizeof(r3d_texture_t) / 2), one / 2};
+    for (int i = 0; i < 2; i++) {
+        release_fixture();
+        show_two_hues(&red);
+        void* taken = leave_for_tints(rooms[i]);
+        render_textured_pair();
+        give_app_heap(taken);
+        TEST_ASSERT_EQUAL_INT(1 - i, tints_of(red));
+        TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+    }
+}
+
+/* A draw that comes to want the tints' memory gets it: they are made anew to the room it leaves. */
+static void
+test_tints_give_way_to_a_draw_that_wants_more(void) {
+    entity_t red;
+    show_two_hues(&red);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(2, tints_of(red));
+    void* taken = leave_for_tints(0);
+    render_context_drop_scratch(render_context_main());
+    give_app_heap(taken);
+    taken = leave_for_tints(1); /* no room beside the scratch the next draw takes again */
+    render_textured_pair();
+    give_app_heap(taken);
+    TEST_ASSERT_EQUAL_INT(0, tints_of(red));
+    TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+}
+
+/* Tints made anew for other colours take the place of the old, which go back to the heap. */
+static void
+test_a_mesh_swap_gives_its_old_tints_back(void) {
+    static const uint8_t swapped[QUAD_VERTICES][3] = {
+        {0, 0, UINT8_MAX}, {0, 0, UINT8_MAX}, {0, 0, UINT8_MAX}, {UINT8_MAX, 0, 0}};
+    entity_t red;
+    show_two_hues(&red);
+    render_textured_pair();
+    const int tints = tints_of(red);
+    const size_t free_before = memory_free_bytes(MEMORY_APP);
+    r3d_lit_mesh_t other = *renderer_mesh(red);
+    other.colors = swapped;
+    TEST_ASSERT_TRUE(renderer_set_mesh(red, &other));
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(tints, tints_of(red));
+    TEST_ASSERT_EQUAL_size_t(free_before, memory_free_bytes(MEMORY_APP));
+}
+
+/* Has the red quad's tints made anew with no room for any. */
+static void
+lose_tints(entity_t red) {
+    render_context_drop_scratch(render_context_main());
+    /* In pieces: a checkpoint's blocks part the heap. */
+    void* chain = NULL;
+    while (memory_free_bytes(MEMORY_APP) > SCENE_TINTS_RESERVE_BYTES) {
+        const size_t largest = memory_largest_block(MEMORY_APP);
+        const size_t over = memory_free_bytes(MEMORY_APP) - SCENE_TINTS_RESERVE_BYTES;
+        void** block = memory_alloc(sizeof *block + (over < largest / 2 ? over : largest / 2), MEMORY_APP);
+        TEST_ASSERT_NOT_NULL(block);
+        *block = chain;
+        chain = block;
+    }
+    render_textured_pair();
+    give_app_heap(chain);
+    TEST_ASSERT_EQUAL_INT(0, tints_of(red));
+}
+
+/* A checkpoint restored after the tints it was taken with were freed draws
+ * its own picture again, as often as it is restored: as many tints as were
+ * held, all of them or merged to the room there was, whatever there is now. */
+static void
+test_a_checkpoint_draws_the_tints_it_was_taken_with(void) {
+    for (int held = 2; held >= 1; held--) {
+        entity_t red;
+        show_two_hues(&red);
+        const size_t one = r3d_texture_tints_bytes(renderer_mesh(red)->texturing, renderer_mesh(red), 1);
+        void* taken = held == 2 ? NULL : leave_for_tints(one + (sizeof(r3d_texture_t) / 2));
+        render_textured_pair();
+        give_app_heap(taken);
+        TEST_ASSERT_EQUAL_INT(held, tints_of(red));
+        memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+        checkpoint_t saved = {0};
+        scene_shell_checkpoint_capture(&saved);
+        TEST_ASSERT_FALSE(saved.failed);
+        for (int again = 0; again < 2; again++) {
+            lose_tints(red);
+            TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+            TEST_ASSERT_TRUE(scene_shell_checkpoint_prepare(&saved));
+            TEST_ASSERT_TRUE(checkpoint_restore(&saved));
+            render_context_forget(render_context_main());
+            render_textured_pair();
+            TEST_ASSERT_EQUAL_INT(held, tints_of(red));
+            TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+        }
+        checkpoint_clear(&saved);
+        release_fixture();
+    }
+}
+
+/* Without the memory for the tints it was taken with a checkpoint is
+ * refused, and the scene draws on. */
+static void
+test_a_checkpoint_whose_tints_do_not_fit_is_refused(void) {
+    entity_t red;
+    show_two_hues(&red);
+    render_textured_pair();
+    checkpoint_t saved = {0};
+    scene_shell_checkpoint_capture(&saved);
+    TEST_ASSERT_FALSE(saved.failed);
+    lose_tints(red);
+    scene_fail_allocation_after = 0;
+    const bool prepared = scene_shell_checkpoint_prepare(&saved);
+    scene_fail_allocation_after = -1;
+    checkpoint_clear(&saved);
+    TEST_ASSERT_FALSE(prepared);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(2, tints_of(red));
 }
 
 /* A renderer whose pack mesh has an LUVS sibling has textures before any is
@@ -10008,19 +10224,37 @@ test_a_mesh_whose_textures_cut_draws_them_as_it_loads(void) {
     TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
 }
 
+/* Turned off and on, `red` keeps the picture it draws now. */
 static void
-test_textures_that_cut_never_turn_off(void) {
+check_switch_changes_nothing(entity_t red) {
+    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+    for (int on = 0; on <= 1; on++) {
+        TEST_ASSERT_TRUE(renderer_set_textured(red, on != 0, NULL));
+        TEST_ASSERT_EQUAL(on == 0, renderer_mesh(red)->tiles_plain);
+        render_textured_pair();
+        TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+    }
+}
+
+static void
+test_the_switch_leaves_a_cut_drawn(void) {
     entity_t red;
     show_cut_pair(&red);
-    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
-    scene_failure_t why = {0};
-    TEST_ASSERT_FALSE(renderer_set_textured(red, false, &why));
-    TEST_ASSERT_EQUAL_INT(SCENE_ERR_ASSET, why.status);
-    TEST_ASSERT_EQUAL_INT(ASSET_ERR_FORMAT, why.asset);
-    TEST_ASSERT_NOT_NULL(renderer_mesh(red)->texturing);
+    check_switch_changes_nothing(red);
+}
+
+/* A picture stands in for geometry the bake removed: plain, its quad would
+ * be blank. It draws as the scene loads, and the switch leaves it. */
+static void
+test_a_picture_that_always_draws_does_as_it_loads_and_with_the_switch_off(void) {
+    entity_t red;
+    show_textured_pair(&red);
+    scene_unload_all();
+    make_textured_pack(TEXTURE_PICTURE);
+    red = entity_find(show("test_pair"), name_hash("red"));
     render_textured_pair();
-    TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
-    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+    check_switch_changes_nothing(red);
 }
 
 /* Face colours leave no vertex colour to light a cut, and a mesh of other
@@ -10262,6 +10496,12 @@ run_scene_suite(void) {
     RUN_TEST(test_textures_draw_the_quad_other_than_plain);
     RUN_TEST(test_a_textured_quad_keeps_its_lights_hue_over_a_grey_tint);
     RUN_TEST(test_textures_without_memory_for_tints_draw_the_material);
+    RUN_TEST(test_tints_pass_over_a_mesh_with_its_own_textures);
+    RUN_TEST(test_tints_merge_to_the_room_left);
+    RUN_TEST(test_tints_give_way_to_a_draw_that_wants_more);
+    RUN_TEST(test_a_mesh_swap_gives_its_old_tints_back);
+    RUN_TEST(test_a_checkpoint_draws_the_tints_it_was_taken_with);
+    RUN_TEST(test_a_checkpoint_whose_tints_do_not_fit_is_refused);
     RUN_TEST(test_has_textures_reads_the_pack_mesh);
     RUN_TEST(test_textures_turn_on_and_off_for_a_renderer_under_the_entity);
     RUN_TEST(test_a_renderer_without_textures_under_the_entity_is_passed_over);
@@ -10271,7 +10511,8 @@ run_scene_suite(void) {
     RUN_TEST(test_a_mesh_of_the_same_counts_opens_its_textures_again_after_the_swap);
     RUN_TEST(test_a_mesh_with_face_colours_draws_textured_triangles_plain);
     RUN_TEST(test_a_mesh_whose_textures_cut_draws_them_as_it_loads);
-    RUN_TEST(test_textures_that_cut_never_turn_off);
+    RUN_TEST(test_the_switch_leaves_a_cut_drawn);
+    RUN_TEST(test_a_picture_that_always_draws_does_as_it_loads_and_with_the_switch_off);
     RUN_TEST(test_a_mesh_that_cannot_take_the_cut_is_refused_and_one_that_can_takes_it);
     RUN_TEST(test_a_textured_mesh_set_back_draws_plain_until_asked_again);
     RUN_TEST(test_a_mesh_drawn_with_its_own_textures_keeps_them);
@@ -10507,6 +10748,7 @@ run_scene_suite(void) {
     RUN_TEST(test_leaving_the_app_unloads_every_scene_and_frees_the_scratch);
     RUN_TEST(test_a_backdrop_loses_to_what_is_within_twice_its_distance);
     RUN_TEST(test_a_backdrop_hides_what_is_beyond_twice_its_distance);
+    RUN_TEST(test_bounds_without_the_backdrop_hold_the_rest_alone);
     RUN_TEST(test_a_surface_on_a_backdrop_wins_within_one_depth_step);
     RUN_TEST(test_a_turned_non_square_scene_places_the_coloured_instance);
     RUN_TEST(test_a_scaled_context_preserves_the_non_square_views_destination);

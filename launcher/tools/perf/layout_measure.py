@@ -170,6 +170,14 @@ def capture_refusal(lines):
     return "\n".join(dict.fromkeys(refused))
 
 
+class TableRefused(RuntimeError):
+    """A table command exited non-zero over a complete capture. `reason` is its last line."""
+
+    def __init__(self, command, lines):
+        super().__init__(f"table command {command}: " + "\n".join(lines))
+        self.reason = next((line.strip() for line in reversed(lines) if line.strip()), "no output")
+
+
 def make_table(template, capture, table, project=None, timeout=1800):
     if template == "-":
         return capture
@@ -179,7 +187,7 @@ def make_table(template, capture, table, project=None, timeout=1800):
     with open(table.with_suffix(".command.log"), "w", encoding="utf-8") as log:
         code, lines, _ = run_stamped(command, log, timeout)
     if code:
-        raise RuntimeError(f"table command {command}: " + "\n".join(line for _, line in lines))
+        raise TableRefused(command, [line for _, line in lines])
     return table
 
 
@@ -312,12 +320,14 @@ def booted_build_id(project, lines):
 
 
 def run_flash(args, seed, runner=None):
-    """Capture repeated suites on one seeded image with status and identity checks."""
+    """Capture repeated suites on one seeded image with status and identity checks. A refused table raises;
+    with `args.drop_refused_tables` it costs that suite its rows, and `refused` holds the reason by suite."""
     runner = runner or run_stamped
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     project = Path(getattr(args, "project", REPO))
-    record = {"seed": seed, "suites": {}}
+    refused = {}
+    record = {"seed": seed, "suites": {}, "refused": refused}
     override = getattr(args, "autana", None)
     attempts = [int(match.group(1)) for path in out.iterdir()
                 if (match := re.match(r"flash_(\d+)(?:[_.])", path.name))]
@@ -361,11 +371,20 @@ def run_flash(args, seed, runner=None):
                 runs = []
                 for number, capture in enumerate(captures):
                     require_complete_capture(capture)
-                    table = make_table(template, capture, out / f"{stem}_{name}_{index}_{number + 1}.md", project, getattr(args, "timeout", 1800))
+                    try:
+                        table = make_table(template, capture, out / f"{stem}_{name}_{index}_{number + 1}.md", project, getattr(args, "timeout", 1800))
+                    except TableRefused as refusal:
+                        if not getattr(args, "drop_refused_tables", False):
+                            raise
+                        refused[name] = refusal.reason
+                        break
                     rows = parse_report(table)
                     owners, instructions = capture_metadata(capture, rows)
                     runs.append(dict(capture=str(capture), table=str(table), rows=rows,
                                      owners=owners, instructions=instructions, listed_tests=capture_tests(capture, include_ignored=False), inventory=capture_tests(capture) if tests == "-" else []))
+                if name in refused:
+                    record["suites"].pop(name, None)
+                    continue
                 if name not in record["suites"]:
                     record["suites"][name] = dict(tests=tests, run_seconds=seconds, runs=runs)
                 else:

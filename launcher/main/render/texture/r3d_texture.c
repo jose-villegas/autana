@@ -7,10 +7,11 @@
 #include "collections/bytes.h"
 #include "math/scalar/mathi.h"
 #include "render/r3d_span_internal.h"
+#include "render/texture/r3d_texture_scale.h"
 
 /* Level l lights colour i as a vertex colour of the tint's hue and
  * luminance l * 255 / (LEVELS - 1) would: the tint, scaled to that
- * luminance, times the pattern. */
+ * luminance, times the pattern, its palette shifted up by the scale. */
 static void
 build_colormap(r3d_texture_t* t, const uint8_t* palette, const uint8_t tint[3]) {
     const int tint_luma = mathi_max(r3d_texture_luma(tint[0], tint[1], tint[2]), 1);
@@ -19,7 +20,8 @@ build_colormap(r3d_texture_t* t, const uint8_t* palette, const uint8_t tint[3]) 
             int32_t channel[3];
             for (int k = 0; k < 3; k++) {
                 /* tint (0..255) * pattern * l * 255 / (LEVELS - 1) / tint_luma */
-                const int64_t albedo = (int64_t)tint[k] * palette[(i * R3D_TEXTURE_PALETTE_STRIDE) + k];
+                const int pattern = palette[(i * R3D_TEXTURE_PALETTE_STRIDE) + k] << t->scale;
+                const int64_t albedo = (int64_t)tint[k] * pattern;
                 const int64_t lit =
                     (albedo * l * UINT8_MAX) / ((int64_t)R3D_TEXTURE_ONE * (R3D_TEXTURE_LIGHT_LEVELS - 1) * tint_luma);
                 channel[k] = (int32_t)mathi_min((int)lit, UINT8_MAX) << R3D_SPAN_COLOR_FRAC_BITS;
@@ -31,6 +33,7 @@ build_colormap(r3d_texture_t* t, const uint8_t* palette, const uint8_t tint[3]) 
 
 void
 r3d_texture_light(r3d_texture_t* texture, const uint8_t tint[3]) {
+    memcpy(texture->tint, tint, sizeof texture->tint);
     build_colormap(texture, texture->palette, tint);
 }
 
@@ -46,11 +49,12 @@ r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture) {
     const unsigned format = bytes_read_u16(data + R3D_TEXTURE_AT_FORMAT);
     const int size_log2 = data[R3D_TEXTURE_AT_SIZE_LOG2];
     const int levels = data[R3D_TEXTURE_AT_LEVELS];
+    const int scale = data[R3D_TEXTURE_AT_SCALE];
     const int smallest = format == R3D_TEXTURE_MASK1 ? R3D_TEXTURE_MASK1_SIZE_LOG2_MIN : R3D_TEXTURE_SIZE_LOG2_MIN;
     if ((format != R3D_TEXTURE_INDEX4 && format != R3D_TEXTURE_MASK1) || size_log2 < smallest
         || size_log2 > R3D_TEXTURE_SIZE_LOG2_MAX || levels < 1 || size_log2 - (levels - 1) < smallest
-        || !asset_entry_zero(*asset, R3D_TEXTURE_AT_TINT + R3D_TEXTURE_TINT_RGB,
-                             R3D_TEXTURE_AT_TINT + R3D_TEXTURE_TINT_BYTES)) {
+        || scale > R3D_TEXTURE_SCALE_MAX || data[R3D_TEXTURE_AT_ALWAYS] > 1
+        || !asset_entry_zero(*asset, R3D_TEXTURE_AT_RESERVED, R3D_TEXTURE_AT_RESERVED + R3D_TEXTURE_RESERVED_BYTES)) {
         return ASSET_ERR_FORMAT;
     }
     const uint32_t palette_off = bytes_read_u32(data + R3D_TEXTURE_AT_PALETTE_OFF);
@@ -72,8 +76,10 @@ r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture) {
     texture->format = (uint8_t)format;
     texture->size_log2 = (uint8_t)size_log2;
     texture->levels = (uint8_t)levels;
+    texture->scale = (uint8_t)scale;
+    texture->always = format == R3D_TEXTURE_MASK1 || data[R3D_TEXTURE_AT_ALWAYS] != 0;
     texture->palette = data + palette_off;
-    build_colormap(texture, texture->palette, data + R3D_TEXTURE_AT_TINT);
+    r3d_texture_light(texture, data + R3D_TEXTURE_AT_TINT);
     return ASSET_OK;
 }
 
@@ -272,8 +278,8 @@ r3d_texture_open_uvs(const asset_pack_t* pack, const char* mesh_id, asset_view_t
 }
 
 asset_status_t
-r3d_texture_mesh_cuts(const asset_pack_t* pack, const char* mesh_id, bool* cuts) {
-    *cuts = false;
+r3d_texture_mesh_always(const asset_pack_t* pack, const char* mesh_id, bool* always) {
+    *always = false;
     asset_view_t uvs;
     asset_status_t status = r3d_texture_open_uvs(pack, mesh_id, &uvs);
     if (status != ASSET_OK || uvs.data == NULL) {
@@ -291,16 +297,19 @@ r3d_texture_mesh_cuts(const asset_pack_t* pack, const char* mesh_id, bool* cuts)
             status =
                 asset_entry_validate(view, R3D_TEXTURE_VERSION, R3D_TEXTURE_AT_VERSION, R3D_TEXTURE_HEADER_SIZE, 4U);
         }
-        found = found || (status == ASSET_OK && bytes_read_u16(view.data + R3D_TEXTURE_AT_FORMAT) == R3D_TEXTURE_MASK1);
+        found = found
+                || (status == ASSET_OK
+                    && (bytes_read_u16(view.data + R3D_TEXTURE_AT_FORMAT) == R3D_TEXTURE_MASK1
+                        || view.data[R3D_TEXTURE_AT_ALWAYS] != 0));
     }
-    *cuts = status == ASSET_OK && found;
+    *always = status == ASSET_OK && found;
     return status;
 }
 
 bool
-r3d_texture_texturing_cuts(const r3d_mesh_texturing_t* texturing) {
+r3d_texture_texturing_always(const r3d_mesh_texturing_t* texturing) {
     for (int k = 0; k < texturing->material_count; k++) {
-        if (texturing->materials[k].format == R3D_TEXTURE_MASK1) {
+        if (texturing->materials[k].always) {
             return true;
         }
     }

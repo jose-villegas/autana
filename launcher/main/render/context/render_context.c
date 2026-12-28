@@ -339,11 +339,10 @@ scratch_bytes_with_view(render_context_t* c) {
     return needed + RENDER_COMPOSE_AGAIN_ROW_BYTES;
 }
 
-/* Dynamic resolution needs the finest step's scratch so a step never
- * allocates. False when the scratch is too small for this draw and no larger
- * one could be had. */
-static bool
-fit_scratch(render_context_t* c) {
+/* The scratch this draw needs. Dynamic resolution needs the finest step's,
+ * so a step never allocates. */
+static size_t
+scratch_needed(render_context_t* c) {
     const int width = c->raster.width;
     const int height = c->raster.height;
     if (c->policy != RENDER_FIXED) {
@@ -353,6 +352,14 @@ fit_scratch(render_context_t* c) {
     const size_t needed = scratch_bytes_with_view(c);
     c->raster.width = width;
     c->raster.height = height;
+    return needed;
+}
+
+/* False when the scratch is too small for this draw and no larger
+ * one could be had. */
+static bool
+fit_scratch(render_context_t* c) {
+    const size_t needed = scratch_needed(c);
     if (needed > c->scratch_bytes) {
         /* A taken block cannot grow or be freed: a larger need takes a new
          * one and abandons the old to its lender. The need grows with the
@@ -783,6 +790,19 @@ render_context_shown(render_context_t* c, int64_t now_us, int64_t waited_us) {
     c->priced = false;
 }
 
+size_t
+render_context_draw_takes(render_context_t* c, const r3d_instance_t* instances, int count, const render_view_t* view) {
+    const raster_t last = c->raster; /* the draw compares its view with the last frame's raster */
+    aim_raster(c, instances, count, view, last.clear);
+    const size_t needed = scratch_needed(c);
+    size_t takes = needed > c->scratch_bytes ? needed : 0;
+    if (c->generating && (c->framegen.width != c->raster.width || c->framegen.height != c->raster.height)) {
+        takes += framegen_target_bytes(c->raster.width, c->raster.height);
+    }
+    c->raster = last;
+    return takes;
+}
+
 bool
 render_context_draw(render_context_t* c, const r3d_instance_t* instances, int count, const render_view_t* view,
                     uint16_t clear) {
@@ -1077,7 +1097,7 @@ render_context_checkpoint_capture(checkpoint_t* saved, render_context_t* context
     render_settle_checkpoint_capture(saved, &context->settle);
     const render_debug_view_t* row = render_context_debug_view(context->debug_view);
     if (row != NULL) {
-        checkpoint_capture_at(saved, &context->debug_view_state, row->state_bytes);
+        checkpoint_capture(saved, context->debug_view_state, row->state_bytes);
     }
     const size_t bytes = (size_t)context->framegen.width * context->framegen.height * sizeof(uint16_t);
     checkpoint_capture_at(saved, &context->framegen.colour, bytes);
@@ -1102,6 +1122,21 @@ render_context_checkpoint_prepare(checkpoint_t* saved, render_context_t* context
     if (take != context->take) {
         return false;
     }
+    /* The view may have changed since, so the captured state goes to memory
+     * of its own view's size. Found before any block moves to that address. */
+    int debug_view;
+    CHECKPOINT_FIELD_GET(block, render_context_t, debug_view, debug_view);
+    checkpoint_block_t* view_state =
+        checkpoint_find(saved, checkpoint_pointer(block->data + offsetof(render_context_t, debug_view_state)));
+    render_context_set_debug_view(context, debug_view);
+    if (context->debug_view != debug_view) {
+        return false;
+    }
+    if (view_state != NULL) {
+        view_state->destination = context->debug_view_state;
+    }
+    CHECKPOINT_FIELD_SET(block, render_context_t, debug_view_state, context->debug_view_state);
+    CHECKPOINT_FIELD_SET(block, render_context_t, debug_view_attachment, context->debug_view_attachment);
     /* Before the scratch block moves: its new address may be the one the captured tiles had. */
     render_settle_t settle;
     CHECKPOINT_FIELD_GET(block, render_context_t, settle, settle);
@@ -1120,11 +1155,6 @@ render_context_checkpoint_prepare(checkpoint_t* saved, render_context_t* context
         memory_free(context->scratch);
         context->scratch = scratch;
         context->scratch_bytes = scratch_bytes;
-    }
-    int debug_view;
-    CHECKPOINT_FIELD_GET(block, render_context_t, debug_view, debug_view);
-    if (debug_view == RENDER_DEBUG_VIEW_SHADED) {
-        free_view_state(context);
     }
     /* The checkpoint is byte storage. Only the fields that refer to the
      * scratch block need rewriting when its destination changes. */
