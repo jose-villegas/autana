@@ -769,7 +769,10 @@ r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, const 
     if (curves != NULL) {
         for (int i = 0; i < curves->count; i++) {
             const r3d_curve_segment_t* segment = &curves->segments[curves->order[i]];
-            draw_split_add(weight, height, segment->first_row, segment->end_row - 1, 1);
+            /* A thin line along the bottom edge ends a row past the picture. */
+            const int first = mathi_min(segment->first_row, height - 1);
+            const int last = mathi_min(segment->end_row, height) - 1;
+            draw_split_add(weight, height, first, last, 1);
         }
     }
     if (out_weight != NULL) {
