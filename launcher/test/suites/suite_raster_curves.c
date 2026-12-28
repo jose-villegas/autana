@@ -1005,6 +1005,19 @@ test_draw_split_adds_cluster_and_ribbon_rows(void) {
     TEST_ASSERT_LESS_THAN_INT(long_ribbon, curve_only);
 }
 
+/* A thin line along the bottom edge ends a row past the picture. */
+static void
+test_draw_split_takes_a_line_past_the_last_row(void) {
+    r3d_curve_segment_t segment = {.first_row = SIZE / 2, .end_row = SIZE};
+    uint16_t order = 0;
+    const r3d_curve_draw_list_t list = {&segment, &order, 1};
+    const int to_the_last = r3d_pipeline_draw_split(NULL, 0, &list, SIZE, JOB_SHARE_EVEN, NULL);
+    segment.end_row = SIZE + 1;
+    TEST_ASSERT_EQUAL_INT(to_the_last, r3d_pipeline_draw_split(NULL, 0, &list, SIZE, JOB_SHARE_EVEN, NULL));
+    segment.first_row = SIZE;
+    TEST_ASSERT_EQUAL_INT(SIZE - 1, r3d_pipeline_draw_split(NULL, 0, &list, SIZE, JOB_SHARE_EVEN, NULL));
+}
+
 #ifndef DEVICE_BUILD
 /* The wall's batch and the line's stub batch each weigh too little to fork
  * their draw, so their shares hold; the line's ribbon, drawn in the last
@@ -1183,6 +1196,7 @@ suite_raster_curves(void) {
     RUN_TEST(test_curve_hysteresis_keeps_state_across_culled_frames);
     RUN_TEST(test_widened_curves_reach_both_edge_rows);
     RUN_TEST(test_draw_split_adds_cluster_and_ribbon_rows);
+    RUN_TEST(test_draw_split_takes_a_line_past_the_last_row);
 #ifndef DEVICE_BUILD
     RUN_TEST(test_a_batch_with_curves_forks_its_draw);
 #endif
