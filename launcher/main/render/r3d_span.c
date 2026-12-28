@@ -201,6 +201,13 @@ clip_row(const r3d_span_target_t* target, const fill_t* f, size_t offset, const 
     return true;
 }
 
+/* The columns of a row starting at `column` that `span` leaves out on the left. An uncut
+ * walk only ever loses those left of the screen, a test against zero. */
+static inline __attribute__((always_inline)) int
+columns_skipped(int column, const row_span_t* span, bool cut_left) {
+    return cut_left ? span->first - column : (column < 0 ? -column : 0);
+}
+
 static inline __attribute__((always_inline)) void
 solid_pixel(uint16_t* depth, uint16_t* color, uint16_t z, uint16_t face) {
     if (z > *depth) {
@@ -490,12 +497,13 @@ fill_gouraud(uint16_t* depth, uint16_t* color, int count, const uint32_t value[A
 
 static inline __attribute__((always_inline)) void
 fill_clipped_gouraud(const gradients_t* g, const uint32_t row[ATTRIBUTES], int column, const row_span_t* span,
-                     bool capped) {
+                     bool capped, bool cut_left) {
     uint32_t value[ATTRIBUTES];
     int32_t step[ATTRIBUTES];
     for (int k = 0; k < ATTRIBUTES; k++) {
         int32_t start;
-        span_start(g, row[k], k, span->first - column, span->last - span->first, &start, &step[k], capped);
+        span_start(g, row[k], k, columns_skipped(column, span, cut_left), span->last - span->first, &start, &step[k],
+                   capped);
         value[k] = (uint32_t)start;
     }
     fill_gouraud(span->depth, span->color, span->last - span->first + 1, value, step);
@@ -531,12 +539,12 @@ flat_rows(const r3d_span_target_t* target, const fill_t* f, int y0, int y1, r3d_
 
 static inline __attribute__((always_inline)) void
 fill_carried_span(const r3d_span_target_t* target, const fill_t* f, const uint32_t row[ATTRIBUTES], int y, int column,
-                  const row_span_t* span, int n, bool writing, bool capped, unsigned coverage) {
+                  const row_span_t* span, int n, bool writing, bool capped, bool cut_left, unsigned coverage) {
     const gradients_t* g = f->g;
     if (n == 1) {
         int32_t z;
         int32_t dz;
-        span_start(g, row[0], 0, span->first - column, span->last - span->first, &z, &dz, capped);
+        span_start(g, row[0], 0, columns_skipped(column, span, cut_left), span->last - span->first, &z, &dz, capped);
         if (writing) {
             write_span(target, y, span->first, span->last, z, dz);
         } else {
@@ -547,12 +555,12 @@ fill_carried_span(const r3d_span_target_t* target, const fill_t* f, const uint32
                 fill_solid(span->depth, span->color, span->last - span->first + 1, z, dz, f->flat_color);
             }
         }
-    } else if (g->in_range && column == span->first) {
+    } else if (g->in_range && (cut_left ? column == span->first : column >= 0)) {
         R3D_PATH_HIT(walk_gouraud);
         fill_gouraud(span->depth, span->color, span->last - span->first + 1, row, g->dx);
     } else {
         R3D_PATH_HIT(walk_gouraud_clipped);
-        fill_clipped_gouraud(g, row, column, span, capped);
+        fill_clipped_gouraud(g, row, column, span, capped, cut_left);
     }
 }
 
@@ -574,7 +582,7 @@ carried_rows(const r3d_span_target_t* target, const fill_t* f, uint32_t row[ATTR
         const int y = y1 - remaining;
         row_span_t span;
         if (clip_row(target, f, offset, left, right, cut_left, &span)) {
-            fill_carried_span(target, f, row, y, left->q, &span, n, writing, capped, coverage);
+            fill_carried_span(target, f, row, y, left->q, &span, n, writing, capped, cut_left, coverage);
         }
         const uint32_t* advance = increment;
         if (r3d_span_walk_edge_step(left)) {
