@@ -502,8 +502,8 @@ class LeakProbeTests(unittest.TestCase):
             with self.subTest(double=double, cover=cover is not None, both=both, holed=holed):
                 fronts = leaks.FrontFaces(double, cover, both)
                 probes = leaks.LeakProbes(self.pos, self.tris, *CAMERA, fronts=fronts, materials=materials)
-                self.assertEqual(probes.holes(self.pos, self.tris, materials=materials), [])
-                holes = probes.holes(self.pos, turned, materials=materials)
+                self.assertEqual(probes.openings(self.pos, self.tris, 1.0, materials=materials), [])
+                holes = probes.openings(self.pos, turned, 1.0, materials=materials)
                 self.assertEqual(bool(holes), holed)
                 self.assertLessEqual({row for seen in holes for row in seen}, {inside, inside + 1})
 
@@ -523,7 +523,7 @@ class LeakProbeTests(unittest.TestCase):
                                       position_scale=POSITION_SCALE,
                                       allocation=Allocation(camera=CAMERA, openings=openings, report=report))
                 results.append((len(leaks.LeakProbes(self.pos, self.tris, *CAMERA, fronts=leaks.FrontFaces(()),
-                                                     materials=materials).holes(p, t, materials=m)), len(t)))
+                                                     materials=materials).openings(p, t, budget.error, materials=m)), len(t)))
         (open_before, count_before), (open_after, count_after) = results
         self.assertGreater(open_before, 0, "the fixture shows no opening without the repair")
         self.assertEqual(open_after, 0)
