@@ -5,7 +5,7 @@
  * a dynamic-resolution controller's steps and cost model are sized from.
  * The first camera path supplies the offline fit. Then each policy flies
  * every named camera path through the scene manager at a fixed frame step,
- * one record per frame, against two budgets. Logs include frame costs,
+ * one record per frame, against the frame target. Logs include frame costs,
  * chosen predictions, the refit's final scale and offset and its cost.
  * launcher/tools/r3d/dynres_report.py reads the capture.
  *
@@ -33,6 +33,7 @@
 #include "apps/render_lab/tests/one_core_draw.h"
 #include "asset/asset_store.h"
 #include "collections/strbuf.h"
+#include "core/app_heap.h"
 #include "core/memory.h"
 #include "core/timing.h"
 #include "display/viewport.h"
@@ -49,6 +50,7 @@
 #include "render/resolution/resolution.h"
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
+#include "scene/entity/entity.h"
 #include "scene/renderer/renderer.h"
 #include "scene/scene.h"
 #include "scene/scene_shell.h"
@@ -414,13 +416,46 @@ log_refit(const char* camera, const ladder_t* ladder, const resolution_config_t*
              (long)config->budget_us, (double)refit->scale, (double)refit->offset_us, perf_quarter->name);
 }
 
+/* Too big for the frame task's stack. */
+typedef struct {
+    resolution_config_t config;
+    resolution_model_t model;
+} fitted_t;
+
+/* What the policy test holds; static, so a failed one gives it back too. */
+static struct {
+    fitted_t* fitted; /* each ladder's */
+    uint16_t* picture;
+    gfx_color_t* half;
+    frame_record_t* records;
+    scene_suite_t flown;
+} flights;
+
+static void
+release_flights(void) {
+    render_context_set_dynamic_resolution(render_context_main(), NULL, NULL, 0);
+    scene_suite_release(&flights.flown);
+    memory_free(flights.records);
+    memory_free(flights.half);
+    memory_free(flights.picture);
+    memory_free(flights.fitted);
+    flights.fitted = NULL;
+    flights.picture = NULL;
+    flights.half = NULL;
+    flights.records = NULL;
+    entity_set_enabled(scene, true);
+}
+
 /* The path flown through the scene manager at FRAME_DT_MS a frame: at the
  * camera's half scale when `config` is NULL, else under the policy. */
 static __attribute__((noinline)) void
 fly(const char* camera, const char* policy, const ladder_t* ladder, const resolution_config_t* config,
-    const resolution_model_t* model, uint16_t* picture, frame_record_t* records) {
-    entity_t flown = scene_load(SPONZA_SCENE);
-    TEST_ASSERT_EQUAL_INT(PENDING_READY, scene_state(flown));
+    const resolution_model_t* model) {
+    ESP_LOGI(TAG, "dynres_heap: %s %s %s free %u" LAB_PERF_QUARTER_FORMAT, camera, policy,
+             ladder == NULL ? "half" : ladder->name, (unsigned)app_heap_free_bytes(), perf_quarter->name);
+    flights.flown = scene_suite_load(SPONZA_SCENE);
+    const entity_t flown = flights.flown.scene;
+    TEST_ASSERT_FALSE(handle_is_none(flown));
     const name_hash_t camera_name = name_hash(camera);
     const entity_t flown_camera = entity_find(flown, camera_name);
     TEST_ASSERT_TRUE(camera_activate(entity_find(flown, camera_name)));
@@ -431,10 +466,8 @@ fly(const char* camera, const char* policy, const ladder_t* ladder, const resolu
     TEST_ASSERT_TRUE(frames > 0 && frames <= FRAMES_MAX);
     render_lab_apply_raster_settings();
     render_context_set_dynamic_resolution(render_context_main(), config, model, ladder == NULL ? 0 : ladder->half);
-    scene_target_t target = {picture, GFX_WIDTH, GFX_HEIGHT, NULL, NULL};
-    gfx_color_t* half = memory_alloc(sizeof(*half) * (GFX_WIDTH / 2) * (GFX_HEIGHT / 2), MEMORY_APP);
-    TEST_ASSERT_NOT_NULL(half);
-    target.half_pixels = half;
+    scene_target_t target = {flights.picture, GFX_WIDTH, GFX_HEIGHT, NULL, NULL};
+    target.half_pixels = flights.half;
     /* Timed here, around the scene's own two calls, so every policy and the
      * fixed scale (which the context does not time) are timed alike. */
     for (int i = 0; i < frames; i++) {
@@ -443,16 +476,15 @@ fly(const char* camera, const char* policy, const ladder_t* ladder, const resolu
         const int64_t drawn_us = timing_now_us();
         scene_compose(FRAME_DT_MS, perf_quarter->quarter, &target);
         const int64_t composed_us = timing_now_us();
-        record_frame(&records[i], began_us, drawn_us, composed_us);
+        record_frame(&flights.records[i], began_us, drawn_us, composed_us);
     }
     if (model != NULL) {
         log_refit(camera, ladder, config);
     }
     render_context_set_dynamic_resolution(render_context_main(), NULL, NULL, 0);
-    memory_free(half);
-    scene_release(flown);
-    log_frames(camera, policy, ladder == NULL ? "half" : ladder->name, config == NULL ? 0 : config->budget_us, records,
-               frames);
+    scene_suite_release(&flights.flown);
+    log_frames(camera, policy, ladder == NULL ? "half" : ladder->name, config == NULL ? 0 : config->budget_us,
+               flights.records, frames);
 }
 
 /* A ladder's config at `budget_us`; not inlined, so the config it returns is
@@ -487,43 +519,34 @@ fit_ladder(const ladder_t* ladder, int32_t budget_us, resolution_config_t* confi
     log_fit(ladder, config, model);
 }
 
-static const int32_t budgets_us[] = {RENDER_LAB_FRAME_TARGET_MS * MATH_US_PER_MS, 75000};
+#define BUDGET_US (RENDER_LAB_FRAME_TARGET_MS * MATH_US_PER_MS)
 
 void
 test_dynamic_resolution_policies_along_the_path(void) {
     TEST_ASSERT_FALSE_MESSAGE(handle_is_none(scene), "the scene did not load: see the log above");
-
-    /* Each ladder's config and fitted model: too big for the frame task's stack. */
-    typedef struct {
-        resolution_config_t config;
-        resolution_model_t model;
-    } fitted_t;
-
-    fitted_t* fitted = memory_alloc(sizeof(*fitted) * LADDER_COUNT, MEMORY_APP);
-    uint16_t* picture = memory_alloc(GFX_FRAMEBUFFER_BYTES, MEMORY_APP);
-    frame_record_t* records = memory_alloc(sizeof(*records) * FRAMES_MAX, MEMORY_APP);
-    TEST_ASSERT_NOT_NULL(fitted);
-    TEST_ASSERT_NOT_NULL(picture);
-    TEST_ASSERT_NOT_NULL(records);
+    flights.flown = (scene_suite_t){ENTITY_NONE, app_arena_mark()};
+    suite_set_test_cleanup(release_flights);
+    flights.fitted = memory_alloc(sizeof(*flights.fitted) * LADDER_COUNT, MEMORY_APP);
+    flights.picture = memory_alloc(GFX_FRAMEBUFFER_BYTES, MEMORY_APP);
+    flights.half = memory_alloc(sizeof(*flights.half) * (GFX_WIDTH / 2) * (GFX_HEIGHT / 2), MEMORY_APP);
+    flights.records = memory_alloc(sizeof(*flights.records) * FRAMES_MAX, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(flights.fitted);
+    TEST_ASSERT_NOT_NULL(flights.picture);
+    TEST_ASSERT_NOT_NULL(flights.half);
+    TEST_ASSERT_NOT_NULL(flights.records);
+    const fitted_t* fitted = flights.fitted;
     for (int i = 0; i < LADDER_COUNT; i++) {
-        fit_ladder(&ladders[i], budgets_us[0], &fitted[i].config, &fitted[i].model);
+        fit_ladder(&ladders[i], BUDGET_US, &flights.fitted[i].config, &flights.fitted[i].model);
     }
+    /* Every enabled scene draws: the suite's own would double each flight's. */
+    entity_set_enabled(scene, false);
     for (int camera = 0; camera < SPONZA_CAMERA_COUNT; camera++) {
         const char* name = sponza_cameras[camera];
-        fly(name, "fixed", NULL, NULL, NULL, picture, records);
-        for (int b = 0; b < (int)(sizeof budgets_us / sizeof budgets_us[0]); b++) {
-            for (int i = 0; i < LADDER_COUNT; i++) {
-                fitted[i].config.budget_us = budgets_us[b];
-            }
-            fly(name, "stepped", &ladders[0], &fitted[0].config, NULL, picture, records);
-            fly(name, "predicted", &ladders[0], &fitted[0].config, &fitted[0].model, picture, records);
-            fly(name, "predicted", &ladders[1], &fitted[1].config, &fitted[1].model, picture, records);
-        }
+        fly(name, "fixed", NULL, NULL, NULL);
+        fly(name, "stepped", &ladders[0], &fitted[0].config, NULL);
+        fly(name, "predicted", &ladders[0], &fitted[0].config, &fitted[0].model);
+        fly(name, "predicted", &ladders[1], &fitted[1].config, &fitted[1].model);
     }
-    memory_free(records);
-    memory_free(picture);
-    memory_free(fitted);
-    TEST_PASS();
 }
 
 static void
@@ -533,7 +556,7 @@ test_dynamic_resolution_refit_cost(void) {
     resolution_config_t* config = memory_alloc(sizeof(*config), MEMORY_INTERNAL);
     TEST_ASSERT_NOT_NULL(predict);
     TEST_ASSERT_NOT_NULL(config);
-    configure(&ladders[0], budgets_us[0], config);
+    configure(&ladders[0], BUDGET_US, config);
     resolution_predict_init(predict, config, &prior, 0);
     int64_t total_us = 0;
     int64_t max_us = 0;

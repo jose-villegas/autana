@@ -159,8 +159,9 @@ run_body(void (*body)(void), suite_test_verdict_t* verdict) {
 
     frame_watch_test_begin();
     call_protected(body);
-    call_protected(suite_run_test_cleanup);
+    /* Before the cleanup: unloading a scene is no frame's work, and frees more than the watch holds between two. */
     verdict->watch = frame_watch_test_end();
+    call_protected(suite_run_test_cleanup);
     verdict->stack_free = uxTaskGetStackHighWaterMark(NULL);
     verdict->stack_deepened = verdict->stack_free < stack_free_before;
 
