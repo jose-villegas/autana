@@ -38,11 +38,11 @@ The GPU stage rebuilds the fit's start and the fit from the
 scene's recipe and scores them against held-out poses. These are scratch
 outputs; the board table measures the committed asset.
 
-<!-- generated: sponza-gpu sha256=ceec6141c68921b93ae967041fa584e14cde2cdd889b0784fa5734911721ae6a -->
+<!-- generated: sponza-gpu sha256=e936427eabc8471c9b879153493ba9632379c3f053132208c0c7900a62400550 -->
 | Mesh | Triangles | Mean dE76 | p95 dE76 | Blurred dE76 | Mean FLIP | Luma SSIM | Normal angle | Predicted ms |
 |---|---|---|---|---|---|---|---|---|
-| start | 23836 | 7.645 | 23.138 | 3.828 | 0.1860 | 0.6704 | 18.145 | 63.394 |
-| fit | 24494 | 5.868 | 17.771 | 2.586 | 0.1383 | 0.7493 | 17.421 | 64.575 |
+| start | 23836 | 8.999 | 26.200 | 5.526 | 0.2050 | 0.6409 | 18.521 | 63.694 |
+| fit | 24392 | 5.816 | 17.287 | 2.573 | 0.1360 | 0.7520 | 17.510 | 64.618 |
 
 ![appearance-indirect](../../images/render/gpu/appearance-indirect.png)
 ![appearance-indirect.crops](../../images/render/gpu/appearance-indirect.crops.png)
@@ -53,11 +53,11 @@ outputs; the board table measures the committed asset.
 The cost sweep varies the cost weight and compares held-out error against
 predicted frame time. Predictions use the board's cost model.
 
-<!-- generated: sponza-budget sha256=2676d51a9123d8028c2b712dc2e4315975bfd4451af171c08d814b9cb026123c -->
+<!-- generated: sponza-budget sha256=5f06ffb328310ecfd93beeedb6a264e0672d32d64e1a87e4eb5b3bd65abc1392 -->
 | Cost weight | Triangles | Mean dE76 | Blurred dE76 | Mean FLIP | Luma SSIM | Predicted ms |
 |---|---|---|---|---|---|---|
-| 0.0 | 24494 | 5.868 | 2.586 | 0.1383 | 0.7493 | 64.575 |
-| 0.1 | 24506 | 5.881 | 2.602 | 0.1387 | 0.7482 | 63.964 |
+| 0.0 | 24392 | 5.816 | 2.573 | 0.1360 | 0.7520 | 64.618 |
+| 0.1 | 24394 | 5.810 | 2.572 | 0.1361 | 0.7509 | 63.833 |
 
 ![Cost weight sweep](../../images/render/gpu/appearance-pareto.png)
 <!-- /generated: sponza-budget -->
@@ -65,13 +65,13 @@ predicted frame time. Predictions use the board's cost model.
 The normal sweep varies only the recipe's normal term; the heatmaps show where
 the geometry's normals leave the source's.
 
-<!-- generated: sponza-normal sha256=90395ab33f5504f814fd23a6a136fd6de5bcd17d2d943e3cef38a6649403ad58 -->
+<!-- generated: sponza-normal sha256=56fe567e365f4d8be09bf23067f0d5592278bfeb91fc7cb6676cc2b17e9d88fd -->
 | Normal weight | Triangles | Mean dE76 | p95 dE76 | Blurred dE76 | Mean FLIP | Luma SSIM | Normal angle | Predicted ms |
 |---|---|---|---|---|---|---|---|---|
-| normal-0 | 24506 | 5.866 | 17.831 | 2.585 | 0.1384 | 0.7485 | 17.831 | 64.627 |
-| normal-0.1 | 24505 | 5.865 | 17.837 | 2.575 | 0.1381 | 0.7484 | 17.732 | 64.607 |
-| normal-0.3 | 24512 | 5.874 | 17.840 | 2.588 | 0.1382 | 0.7491 | 17.839 | 64.469 |
-| normal-1 | 24494 | 5.868 | 17.771 | 2.586 | 0.1383 | 0.7493 | 17.421 | 64.575 |
+| normal-0 | 24391 | 5.823 | 17.312 | 2.576 | 0.1361 | 0.7515 | 17.936 | 64.682 |
+| normal-0.1 | 24394 | 5.830 | 17.317 | 2.583 | 0.1361 | 0.7519 | 17.914 | 64.658 |
+| normal-0.3 | 24355 | 5.824 | 17.291 | 2.586 | 0.1363 | 0.7510 | 17.775 | 64.431 |
+| normal-1 | 24392 | 5.816 | 17.287 | 2.573 | 0.1360 | 0.7520 | 17.510 | 64.618 |
 
 ![Normal angle heatmaps](../../images/render/gpu/appearance-normal-heat.png)
 <!-- /generated: sponza-normal -->

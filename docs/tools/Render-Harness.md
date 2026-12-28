@@ -403,6 +403,8 @@ table size, ordered signatures and layout against `render_library.h` before
 calling a slot. Set the pack folder before opening a run. One loaded image
 has one host: close the run and free its checkpoints before the next open,
 and call `render_library_shutdown()` before the last unload.
+`transform_set_local()` moves a camera on; a host that jumps it, as one does
+redrawing a paused frame from a new pose, calls `camera_cut()` too.
 
 Declare each slot once in `RENDER_EXPORTS`. A changed signature, order or
 meaning needs a new `AUTANA_RENDER_INTERFACE` and a matching consumer.
@@ -410,7 +412,9 @@ Keep the first two words fixed. For shared structs list each accessed
 field in `render_layout`, including nested fields and the enum values the
 consumer interprets. Include size and alignment for values and storage
 the caller supplies, not private tails behind borrowed pointers. Bump the
-interface for an incompatible layout. Run `ctest --test-dir build/render-host`
+interface for an incompatible layout. The number of debug views is not part
+of it: a consumer lists them by calling `render_context_debug_view_name()`
+from `RENDER_DEBUG_VIEW_SHADED` up until it returns NULL. Run `ctest --test-dir build/render-host`
 after the standalone build to check loading and reopening.
 
 Scene builds use CMake under their output folder. `--deps` reads a temporary

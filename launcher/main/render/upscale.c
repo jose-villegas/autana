@@ -32,6 +32,15 @@ upscale_path_for(int source_width, int source_height, int destination_width, int
     return integer ? UPSCALE_BLOCKS : UPSCALE_MAPPED;
 }
 
+/* The source each of `destination_size` pixels or rows shows: its block's, or the nearest. */
+static void
+fill_map(uint16_t* map, int destination_size, int source_size, bool blocks) {
+    const int factor = destination_size / source_size;
+    for (int i = 0; i < destination_size; i++) {
+        map[i] = blocks ? (uint16_t)(i / factor) : nearest_source(i, destination_size, source_size);
+    }
+}
+
 bool
 upscale_init(upscale_t* scale, int source_width, int source_height, int destination_width, int destination_height,
              uint16_t* columns, uint16_t* rows) {
@@ -47,12 +56,9 @@ upscale_init(upscale_t* scale, int source_width, int source_height, int destinat
     scale->path = upscale_path_for(source_width, source_height, destination_width, destination_height);
     scale->columns = columns;
     scale->rows = rows;
-    for (int x = 0; x < destination_width; x++) {
-        columns[x] = nearest_source(x, destination_width, source_width);
-    }
-    for (int y = 0; y < destination_height; y++) {
-        rows[y] = nearest_source(y, destination_height, source_height);
-    }
+    const bool blocks = scale->path == UPSCALE_BLOCKS;
+    fill_map(columns, destination_width, source_width, blocks);
+    fill_map(rows, destination_height, source_height, blocks);
     const int run = destination_height / source_height;
     scale->scanline_run = 0;
     if ((scale->path == UPSCALE_KEPT || scale->path == UPSCALE_DOUBLED) && destination_height % source_height == 0
