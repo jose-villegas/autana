@@ -313,7 +313,7 @@ class RegionTests(unittest.TestCase):
         self.assertFalse(seen[owners == 1].any())
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(shade, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
-            geometry = mesh_import.bake_geometry(job, SimpleNamespace(region=region), carve=True)
+            geometry = mesh_import.bake_geometry(job, SimpleNamespace(region=region, camera=None), carve=True)
         return geometry, box_minimum(points, tris[owners == 1])
 
     def test_import_emits_the_floor_for_a_fully_hidden_object(self):
