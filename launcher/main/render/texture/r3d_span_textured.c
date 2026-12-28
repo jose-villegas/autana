@@ -281,11 +281,11 @@ pick_level(const r3d_span_texture_setup_t* su, const r3d_texture_t* texture) {
 }
 
 /* Whether mip `level` is an INDEX4 level from target->texture_far_level on
- * (0: none), drawn untextured. */
+ * (0: none), drawn untextured unless its texture always draws. */
 static inline bool
 is_far(const r3d_span_target_t* target, const r3d_texture_t* texture, int level) {
     const int far = target->texture_far_level;
-    return texture->format == R3D_TEXTURE_INDEX4 && far != 0 && level >= far;
+    return texture->format == R3D_TEXTURE_INDEX4 && !texture->always && far != 0 && level >= far;
 }
 
 /* What set_up() left: nothing to draw, a far level for r3d_span_triangle_mean(), or
