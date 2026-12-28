@@ -303,6 +303,7 @@ class WaveSheetTests(unittest.TestCase):
         self.assertTrue(shaded and all(query is geometry.intersector for query in shaded))
         self.assertEqual(geometry.intersector.name, f"query of {drawn}", "the light meets more than the sheet")
 
+    @needs_llvm
     def test_the_import_keeps_an_open_double_sided_sheet_whole(self):
         sheet = wave_sheet.sheet(CLOTH_COUNT, **CLOTH)
         placed, bare = imported(sheet, every_material(sheet)), imported(sheet, every_material(sheet), scene=False)

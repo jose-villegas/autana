@@ -35,12 +35,16 @@ def card(centre, half=1.0, away=False):
     return corners, faces
 
 
-def scene(*cards):
+def placed(*cards):
     positions, tris = [], []
     for corners, faces in cards:
         tris += [[len(positions) + i for i in face] for face in faces]
         positions += corners
-    positions, tris = np.array(positions, dtype=float), np.array(tris)
+    return np.array(positions, dtype=float), np.array(tris)
+
+
+def scene(*cards):
+    positions, tris = placed(*cards)
     return positions, tris, soup.rays(soup.Soup(positions, tris))
 
 
@@ -90,7 +94,7 @@ class ImportWiringTests(unittest.TestCase):
     def hidden_curtains(self):
         """Six flat pieces in one plane, two high, of one unseen object."""
         pieces = [card([4 * x, 3 * y, 0]) for x in range(3) for y in range(2)]
-        positions, tris, _ = scene(*pieces, *pieces[:1])
+        positions, tris = placed(*pieces, *pieces[:1])
         source = SimpleNamespace(p=positions, tri_v=tris[:-2], tri_o=np.zeros(len(tris) - 2, int),
                                  tri_m=np.zeros(len(tris) - 2, int), object_names=["curtains"], two_sided=False,
                                  names=["m"], materials={}, textures=[None], colors=None, uv=None, tri_t=None)
