@@ -41,8 +41,10 @@ whatever no other bracket claimed. A stage that did not run in a window is
 not listed. A bracket is two clock reads, about a microsecond each: around a
 stage, never around a pixel. `FRAME_COST_SLOTS` bounds the names; a
 report flags a further one with ` +N dropped`, and a charge from any task but
-the frame loop's own with ` +N foreign`. On a host and in release the
-brackets compile to nothing.
+the frame loop's own with ` +N foreign`. In release the brackets compile to
+nothing. So they do on a host, unless the build defines `FRAME_COST_HOST` and
+adds [`frame_cost_host.c`](../../launcher/tools/render/frame_cost_host.c): a host
+test then sees the names a frame opens, and which ones found no slot.
 
 The animation step brackets are `anim.pose` (clips and poses),
 `anim.light` (normal palettes and world lights), `anim.skin` and

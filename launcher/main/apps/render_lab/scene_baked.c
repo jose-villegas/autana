@@ -37,12 +37,11 @@ static const scene_baked_t* shown_family;
 static entity_t loaded;
 static entity_t bake;
 /* A finger's orbit about the point ahead of the camera: down to 15 degrees
- * below it, in to half and out to one and a half times as far, so an eye at
- * walking height stays above the ground. */
+ * below it, so an eye at walking height stays above the ground. A zoom walks
+ * through the scene. */
 static box3f_t room;
 static lab_path_orbit_t path_orbit = {
-    .reach = {
-        .pitch_min = -15.0F * MATH_RADIANS_PER_DEGREE, .zoom_in = 0.5F, .zoom_out = 1.5F, .near_clearance = 2.0F}};
+    .reach = {.pitch_min = -15.0F * MATH_RADIANS_PER_DEGREE, .walks = true, .near_clearance = 2.0F}};
 /* Whether the bake has textures, and whether they are drawn: render_lab.textures as last applied. */
 static bool texturable;
 static bool textured;

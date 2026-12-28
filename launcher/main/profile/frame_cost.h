@@ -393,7 +393,7 @@ frame_cost_external_report(frame_cost_external_t* slot, char* out, size_t capaci
     return (int)line.length;
 }
 
-#if defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT
+#if (defined(ESP_PLATFORM) && CONFIG_LAUNCHER_DEVELOPMENT) || defined(FRAME_COST_HOST)
 #define FRAME_COST_ENABLED 1
 #else
 #define FRAME_COST_ENABLED 0

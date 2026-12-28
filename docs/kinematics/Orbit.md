@@ -14,6 +14,7 @@ A transform orbits a target, with direct steering, a decaying fling and a critic
 | `orbit_motion_input_t` | One frame of steering |
 | `orbit_motion_init` | At home, still, with default half-lives; clamps home to limits |
 | `orbit_motion_update` | Advances by seconds; held steering cancels a reset |
+| `orbit_motion_at_home` | Whether it stands at home, as closely as a reset settles |
 | `orbit_motion_pose` | Transform with +z facing the target and +x level |
 | `orbit_motion_state_from` | The state whose pose stands at a given eye: the inverse of `orbit_motion_pose` |
 | `orbit_motion_fit_distance` | Distance that fits a sphere in the lens with padding around each half-axis |
@@ -50,16 +51,28 @@ each angle stepped by `follow_coast` ([Follow](Follow.md#coast)). A speed below
 Zoom stores $`\ell=\ln d`$. A zoom turn $`z`$ adds to $`\ell`$, so
 $`d_{\mathrm{new}}/d_{\mathrm{old}}=e^z`$ at any starting distance.
 
-### Pan
+### Travel
 
-`orbit_motion_input_t.pan` moves the target and eye together along the camera's
-right and up axes, in multiples of the orbit distance. A turn or zoom then
-uses the new target.
+`orbit_motion_input_t.travel` moves the target and eye together, in the
+target's units. The distance stays, so a later turn uses the new target.
+
+| Axis | Moves |
+|---|---|
+| `x` | level, along the pose's right: the height does not change |
+| `y` | along the world's up, whatever the pitch |
+| `z` | along the view: forward above 0, and the same back undoes it |
 
 For an upright drag $`(x,y)`$ in pixels (right and down), a lens half-angle
-$`\theta`$ and a short side of $`s`$ pixels, pass
-$`(-x,y)\,2\tan(\theta)/s`$. A point at target depth follows the finger at
-any zoom. Pan speed uses the same smoothing, coast and rest rule as a turn.
+$`\theta`$, a distance $`d`$ and a short side of $`s`$ pixels, pass
+$`(-x,y)\,2d\tan(\theta)/s`$. A point at target depth then follows the finger
+sideways at any zoom, and up and down in a level view.
+
+Travel speed uses the same smoothing and coast as a turn, held over the world's
+axes, so a caller can stop one axis at a limit and let the others slide on. An
+axis rests below `ORBIT_MOTION_COAST_REST` distances a second.
+
+A frame that steers without `held` is a release's last stretch: the pose
+follows it and the fling keeps the speed it had.
 
 ### Reset
 
