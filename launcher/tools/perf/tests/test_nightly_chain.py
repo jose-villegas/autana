@@ -288,6 +288,71 @@ class NightlyTests(unittest.TestCase):
                 self.assertEqual(results[0].outcome, "capture_failed")
                 self.assertFalse(results[0].report)
 
+    REFUSAL = "a frame-cost window dropped 46 brackets: config=base row=rest"
+
+    def tables(self, refused=()):
+        """The nightly runs `suite` and `tabled`, whose table command refuses the step numbers in `refused`."""
+        self.args.suite = [("suite", "-", "-"), ("tabled", "-", "tool.py @CAPTURE@ @TABLE@")]
+        numbers = iter(range(len(self.commits)))
+
+        def run(command, log, timeout):
+            if next(numbers) in refused:
+                return 2, [(0, "usage: tool.py CAPTURE TABLE"), (0, "tool.py: error: " + self.REFUSAL)], 0
+            Path(command[2]).write_text("tabled_row both cores: mean 7us\n")
+            return 0, [], 0
+        for patched in (patch.object(layout_measure, "run_stamped", side_effect=run),
+                        patch.object(chain, "step_suites", side_effect=lambda worktree, suites: suites)):
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def reported_suites(self, result):
+        """The suites whose rows a step's LNT report holds."""
+        report = json.loads(next((self.args.data / "scoped").glob("*/*/" + result.report)).read_text())
+        return {test["name"].split("/")[0] for test in report["tests"]}
+
+    def test_a_refused_table_loses_only_its_suites_rows(self):
+        self.record_through(self.commits[0])
+        self.tables(refused=(0, 1, 2))
+        steps = self.steps((1, 2, 3, 4))
+        results, _, writes = self.run_chain(steps)
+        self.assertEqual([r.outcome for r in results], ["measured"] * 4)
+        self.assertIsNone(writes[-1]["stop_reason"])
+        self.assertEqual([self.reported_suites(r) for r in results], [{"suite"}] * 3 + [{"suite", "tabled"}])
+        # The board answered and every step is settled: the next night moves past them.
+        self.assertTrue(lnt.night_ran(writes[-1]))
+        owed = {step.commit for step in chain.night_queue(self.repo, "HEAD", self.args.data)}
+        self.assertFalse(owed & {step.commit for step in steps})
+
+    def test_a_refused_table_fails_the_lane_and_names_its_suite(self):
+        self.tables(refused=(1,))
+        _, _, writes = self.run_chain(self.steps((1, 2)))
+        self.assertEqual(chain.lane_failures(writes[-1]),
+                         [f"step 3 {self.commits[2][:12]}: tabled lost its rows: tool.py: error: {self.REFUSAL}"])
+
+    def test_a_step_whose_every_table_is_refused_is_settled_without_being_measured(self):
+        self.record_through(self.commits[0])
+        self.args.previous = dict(last_measured=self.commits[0], last_attempted=self.commits[0], machine=MACHINE)
+        self.tables(refused=(0, 1, 2))
+        self.args.suite = self.args.suite[1:]
+        steps = self.steps((1, 2, 3))
+        results, _, writes = self.run_chain(steps)
+        self.assertEqual([r.outcome for r in results], ["tables_refused"] * 3)
+        self.assertEqual([r.report for r in results], [None] * 3)
+        self.assertEqual(writes[-1]["last_measured"], self.commits[0])
+        self.assertEqual(writes[-1]["last_attempted"], self.commits[3])
+        self.assertTrue(lnt.night_ran(writes[-1]))
+        self.assertEqual(len(chain.lane_failures(writes[-1])), 3)
+        owed = {step.commit for step in chain.night_queue(self.repo, "HEAD", self.args.data)}
+        self.assertFalse(owed & {step.commit for step in steps})
+
+    def test_a_board_that_does_not_answer_still_stops_a_lane_with_refused_tables(self):
+        self.tables(refused=(0,))
+        # A capture that fails ends its step's suites; the first step runs both.
+        results, _, writes = self.run_chain(self.steps((1, 2, 3, 4)), captures=(False, False, True, True))
+        self.assertEqual([r.outcome for r in results],
+                         ["measured", "capture_failed", "capture_failed", "not_run_stopped"])
+        self.assertEqual(writes[-1]["stop_reason"], "capture_failures")
+
     def test_lane_timestamps_and_timeline(self):
         marker = self.clock.now().isoformat()
         _, _, writes = self.run_chain()
