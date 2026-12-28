@@ -38,10 +38,10 @@ The GPU stage rebuilds the fit's start and the fit from the
 scene's recipe and scores them against held-out poses. These are scratch
 outputs; the board table measures the committed asset.
 
-<!-- generated: sponza-gpu sha256=e936427eabc8471c9b879153493ba9632379c3f053132208c0c7900a62400550 -->
+<!-- generated: sponza-gpu sha256=b3b8857a1ce04370b6f2c1398d1caddb1c557d12a188b46c94d436e147571b95 -->
 | Mesh | Triangles | Mean dE76 | p95 dE76 | Blurred dE76 | Mean FLIP | Luma SSIM | Normal angle | Predicted ms |
 |---|---|---|---|---|---|---|---|---|
-| start | 23836 | 8.999 | 26.200 | 5.526 | 0.2050 | 0.6409 | 18.521 | 63.694 |
+| start | 23836 | 8.981 | 26.118 | 5.487 | 0.2041 | 0.6436 | 18.521 | 63.694 |
 | fit | 24392 | 5.816 | 17.287 | 2.573 | 0.1360 | 0.7520 | 17.510 | 64.618 |
 
 ![appearance-indirect](../../images/render/gpu/appearance-indirect.png)
