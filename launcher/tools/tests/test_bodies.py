@@ -7,6 +7,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 import numpy as np
+import shapely
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -15,11 +16,12 @@ from asset.asset_pack import parse_pack  # noqa: E402
 from r3d import mesh_bundle  # noqa: E402
 from r3d.geometry import BOX_FACES, face_normals  # noqa: E402
 from r3d.import_settings import SettingsError, load_import_settings  # noqa: E402
-from r3d.lit_mesh import read_bundle_mesh  # noqa: E402
+from r3d.lit_mesh import build_lit_mesh, bundle_entries, read_bundle_mesh  # noqa: E402
 from r3d.lod.levels_stage import levels  # noqa: E402
 from r3d.mesh_source import load_source  # noqa: E402
 from r3d.source import bodies  # noqa: E402
-from r3d.texture import held_pages, scaled_texture, texture_stage, uv_transfer  # noqa: E402
+from r3d.texture import (held_pages, scaled_texture, source_charts, texture_asset, texture_stage,  # noqa: E402
+                         uv_transfer)
 from r3d.views.probes import ProbeViews  # noqa: E402
 from tests.r3d_env import baked_start, import_job, needs_llvm  # noqa: E402
 
@@ -169,6 +171,25 @@ class ViewTests(unittest.TestCase):
             low = np.array([-7.0, 3.0, 11.0])
             high = low + size
             self.assertEqual(bodies.view_rays(low, high, CELL), len(bodies._views(low, high, CELL).origins))
+
+
+class PageTests(unittest.TestCase):
+    def test_a_picture_that_repeats_around_a_shape_draws_on_all_of_it(self):
+        side = [np.full((bodies.PAGE >> k,) * 2, 1).tolist() for k in range(4)]
+        page = scaled_texture.pack(scaled_texture.Scaled(texture_asset.Indexed(
+            (255,) * 3, [(i, i, i) for i in range(16)], side), 1))
+        for sides, radius, profile in ((6, 40, ((0.0, 0.0), (120.0, 0.0))), (8, 40, ((0.0, 0.0), (120.0, 0.0))),
+                                       (12, 80, ((0.0, 10.0), (30.0, 0.0), (60.0, 20.0)))):
+            turn = np.arange(sides) * 2 * np.pi / sides
+            footprint = shapely.Polygon(radius * np.column_stack([np.cos(turn), np.sin(turn)]))
+            points, faces, uv = bodies._raised(footprint, profile, TEXEL)
+            none = np.zeros(len(faces), int)
+            entries = [*bundle_entries("m", build_lit_mesh(points, np.full((len(points), 3), 90), faces, none, position_scale=4)),
+                       held_pages.entry("m", held_pages.hold(points, faces, uv, none, [page], 4))]
+            done = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", True, 64))[0]
+            rows = source_charts.source_entries(read_bundle_mesh(done, "m"), "m", None, None, [], pages=held_pages.read(done))
+            luvs = uv_transfer.decode({name: blob for name, _, blob in rows}[uv_transfer.name_for_mesh("m")])
+            self.assertTrue((luvs.codes != uv_transfer.PLAIN).all())
 
 
 class LightTests(unittest.TestCase):
