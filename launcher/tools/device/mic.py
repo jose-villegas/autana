@@ -81,8 +81,10 @@ def read_mic(port, ms, settle=None, timeout=TRANSFER_TIMEOUT_S, at=()):
     port.write((command + '\n').encode('ascii'))
     frame = MicFrame()
     pending = b''
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    now = time.monotonic()
+    deadline = now + timeout
+    while now < deadline:
+        now = time.monotonic()  # before the read, so a stall never drops what is waiting
         pending += board_serial.read_ready(port)
         while b'\n' in pending:
             line, pending = pending.split(b'\n', 1)
