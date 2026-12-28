@@ -101,7 +101,7 @@ and copies manifest, including when no shapes are carved.
 | CPU start | `<entry>.start.bundle` | Source and import recipe |
 | GPU reference set | `<entry>.reference.tar.xz` | Source, scene light and camera, pose size and spacing |
 | GPU fit | `<entry>.fit.bundle` | Locked start and reference set bytes; rest without levels |
-| CPU levels | `<entry>.levels.bundle` | Locked fit and start bytes, `lod`, meshlet size, and the camera region and near plane |
+| CPU levels | `<entry>.levels.bundle` | Locked fit and start bytes, `lod`, meshlet size, and the camera region and near plane; welded first where `<scene>.weld.toml` names the renderer |
 | CPU texture, with `textures` | `<entry>.texture.pack` | Locked levels bytes, the textures and the source |
 | CPU colours | `<entry>.bundle` | Locked levels, reference set and texture bytes |
 

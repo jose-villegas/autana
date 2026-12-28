@@ -157,6 +157,8 @@ STAGES = {
                     "r3d/reference_render.py:crossed_faces", "r3d/reference_render.py:REFERENCE_NORMALS",
                     "r3d/reference_render.py:write_pose"),
     "fit": ("r3d/fit/stage.py:fit", "r3d/reference_set.py:unpack_references"),
+    # Part of a levels bake where <scene>.weld.toml names the renderer: it has no file or lock row of its own.
+    "weld": ("r3d/lod/colour_steps.py:welded_fit",),
     "levels": ("r3d/lod/levels_stage.py:levels",),
     "colours": ("r3d/colours/colours_stage.py:colours", "r3d/reference_set.py:unpack_references"),
     "blend": ("gltf/blend_skin_to_glb.py",),
@@ -852,11 +854,11 @@ def traced_recipe(recipe):
     return kept
 
 
-def stage_keys(job, scene, tools, starts=None, textures=None):
+def stage_keys(job, scene, tools, starts=None, textures=None, weld=False):
     """A mesh key or the start, reference, fit and levels keys of a fitted renderer. `starts` maps
     dependency keys to locked byte digests; each later key waits while its inputs' bytes are unknown.
     References name their own inputs, so fits with different starts may share them. The levels of a mesh with
-    `textures` (r3d/texture/texture_settings) read those and the import's sources."""
+    `textures` (r3d/texture/texture_settings) read those and the import's sources, and with weld the weld's code."""
     start = digest(["mesh", mesh_recipe(job, scene, tools), tools["mesh"]])
     keys = {"mesh": start}
     textured = bool(getattr(textures, "materials", None))
@@ -882,11 +884,12 @@ def stage_keys(job, scene, tools, starts=None, textures=None):
         fit_sha256 = None if starts is None or fit is None else starts.get(fit)
         levels = None if fit_sha256 is None else digest(
             ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), camera,
-             tools["levels"], *([canonical(textures), import_recipe(job.settings, tools)[1]] if textured else [])])
+             tools["levels"], *([canonical(textures), import_recipe(job.settings, tools)[1]] if textured else []),
+             *([["weld", tools["weld"]]] if weld else [])])
         keys = {"start": start, "start_sha256": start_sha256, "reference": reference, "reference_pose": reference_pose,
                 "traced_pose": traced_pose,
                 "reference_sha256": reference_sha256, "fit": fit, "fit_sha256": fit_sha256, "levels": levels,
-                "textures": textures}
+                "textures": textures, "weld": weld}
     return keys
 
 
@@ -975,6 +978,7 @@ def bakes_in(packs, jobs, starts=None):
     a reference bake, which no pack holds; the fit's key reads their bytes from `starts` ({key: sha256}, the
     lock's when None)."""
     from audio import sound_asset
+    from r3d.lod.weld_settings import welds
     from r3d.texture.texture_settings import renderer_textures
 
     if starts is None:
@@ -1018,7 +1022,8 @@ def bakes_in(packs, jobs, starts=None):
             if textures is None and job.object is not None and (job.settings.pictures or job.settings.walls
                                                                or job.settings.bodies):
                 textures = SimpleNamespace(materials=[], size=0, fill=None)
-            keys = stage_keys(job, scene, tools, starts, textures)
+            weld = job.object is not None and welds(asker, holder)
+            keys = stage_keys(job, scene, tools, starts, textures, weld)
             kind = "fit" if "fit" in keys else "mesh"
             start = None
             suffix = source.suffix
