@@ -37,7 +37,7 @@
  * each round by up to a raster pixel. */
 #define NEAR_PX     (2.0F * (float)RASTER_PX)
 /* Samples this far from an edge's ends are clear of the edges meeting there. */
-#define END_PX      12.0F
+#define NEAR_END_PX 12.0F
 
 static render_context_t* context;
 static gfx_color_t* shaded;
@@ -146,13 +146,13 @@ line_near(float x, float y) {
     return false;
 }
 
-/* Every sample of `e` on the picture and at least END_PX from its ends has a
+/* Every sample of `e` on the picture and at least NEAR_END_PX from its ends has a
  * line by it, but those inside `hiding` (NULL: nothing hides any). */
 static int
 check_edge_is_lined(edge_t e, const recti_t* hiding) {
     const float length = vec2f_length((vec2f_t){e.b.x - e.a.x, e.b.y - e.a.y});
     int checked = 0;
-    for (float at = END_PX; at < length - END_PX; at += 1.0F) {
+    for (float at = NEAR_END_PX; at < length - NEAR_END_PX; at += 1.0F) {
         const vec2f_t p = vec2f_lerp(e.a, e.b, at / length);
         const bool on = p.x >= 0.0F && p.y >= 0.0F && p.x < (float)GFX_WIDTH && p.y < (float)GFX_HEIGHT;
         if (!on || (hiding != NULL && recti_contains(*hiding, (int)p.x, (int)p.y))) {
