@@ -147,12 +147,13 @@ pixel for each rendered one. The same render at full size and the path's own
 speed is an MP4, too large for git's history: it is an asset of the
 [`videos` release](https://github.com/jose-villegas/autana/releases/tag/videos),
 which the `doc-images` workflow replaces on each run on main. A browser
-downloads a release asset instead of playing it in the page.
+downloads a release asset, so the Pages build copies both to pages that play
+them; a new render shows there from the site's next build, a day at most.
 
-| Video | Shows |
-|---|---|
-| `bistro-flight.mp4` | the Bistro street's path, textured |
-| `sponza-flight.mp4` | Sponza's flythrough, textured |
+| Video | Plays at | Shows |
+|---|---|---|
+| `bistro-flight.mp4` | [flights/bistro](https://jose-villegas.github.io/autana/flights/bistro.html) | the Bistro street's path, textured |
+| `sponza-flight.mp4` | [flights/sponza](https://jose-villegas.github.io/autana/flights/sponza.html) | Sponza's flythrough, textured |
 
 Measured CPU tables are refreshed with the images. `doc_images_demo.sh` and
 the dynamic-resolution report write one Markdown table per block name into
