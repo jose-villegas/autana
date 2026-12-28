@@ -68,6 +68,18 @@ def texel(made, x, y):
 
 class WallTests(unittest.TestCase):
     @needs_llvm
+    def test_walls_far_apart_in_one_plane_are_drawn_apart(self):
+        """A street's facades share planes: the image of a stretch must not span all of them."""
+        from PIL import Image
+
+        scene, far = house(steps=3), 1e5
+        grid(scene, (far, 0, far + WIDE, HIGH), 0.0, 12, 2)
+        with patch.object(Image, "new", wraps=Image.new) as made:
+            _, both = found(scene)
+        self.assertEqual(len(both), 2)
+        self.assertLess(max(np.prod(call.args[1]) for call in made.call_args_list), 4 * WIDE * HIGH / LAYER ** 2)
+
+    @needs_llvm
     def test_a_wall_of_a_source_without_uvs_shows_its_colours(self):
         src = house().source()
         src.uv = src.tri_t = None

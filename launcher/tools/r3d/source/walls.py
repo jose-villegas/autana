@@ -42,6 +42,7 @@ DEEP = 72.0
 STEEP = 0.1  # the most a wall's normal leans
 FLAT_ANGLE = np.radians(8.0)
 CLOSE = 3    # cells closed between a wall's stretches: a string course or a downpipe's shadow
+NEAR = 8     # cells a side of the blocks that part far stretches: more than two closings reach
 SEED_AREA = 7.875
 LEAST_AREA = 632.8125
 # The widest joint an outline closes, half of it, and how far it may then lie off its triangles.
@@ -128,6 +129,22 @@ class Turned:
                             & (np.abs(self.centre[side] @ normal - plane) < distance)])
 
 
+def _near_seed(cells, seed):
+    """The mask of the (t, 3, 2) triangles `cells` that blocks of NEAR cells may join to the cell `seed`: any other lies
+    too far from them for closed cells to meet."""
+    from scipy import ndimage
+
+    low, high = (np.floor(edge(axis=1) / NEAR).astype(int) for edge in (cells.min, cells.max))
+    low, high = np.vstack([low, seed // NEAR]), np.vstack([high, seed // NEAR])
+    # Each box adds one at its low corner and takes it off past its others, so the sums count the boxes on a block.
+    blocks = np.zeros(high.max(axis=0) + 2, dtype=int)
+    for x, y, one in ((low, low, 1), (low, high + 1, -1), (high + 1, low, -1), (high + 1, high + 1, 1)):
+        np.add.at(blocks, (x[:, 0], y[:, 1]), one)
+    joined = ndimage.label(blocks.cumsum(axis=0).cumsum(axis=1) > 0, structure=np.ones((3, 3)))[0]
+    own = joined[low[:, 0], low[:, 1]]
+    return own[:-1] == own[-1]
+
+
 def _stretch(corners, turned, area, free, seed, normals, cell, flatness):
     """(rows, axes, plane) of the connected stretch of near-coplanar triangles around `seed`."""
     from PIL import Image, ImageDraw
@@ -143,13 +160,22 @@ def _stretch(corners, turned, area, free, seed, normals, cell, flatness):
         flat = corners[rows] @ axes[:2].T
         low = flat.min(axis=(0, 1)) - 2 * CLOSE * cell
         size = np.ceil(np.ptp(flat, axis=(0, 1)) / cell).astype(int) + 4 * CLOSE + 1
-        image = Image.new("1", tuple(size.tolist()))
-        draw = ImageDraw.Draw(image)
-        for triangle in (flat - low) / cell:
-            draw.polygon([tuple(q) for q in triangle.tolist()], fill=1)
-        parts = ndimage.label(ndimage.binary_closing(np.asarray(image), iterations=CLOSE))[0]
         middle = corners[np.r_[seed, rows]].mean(axis=1)
         own = np.clip(((middle @ axes[:2].T - low) / cell).astype(int), 0, size - 1)
+        cells = (flat - low) / cell
+        near = _near_seed(cells, own[0])
+        if not near.any():
+            return None
+        rows, cells, own = rows[near], cells[near], own[np.r_[True, near]]
+        # Whole cells off, so every triangle covers the cells it would in an image of them all.
+        corner = np.minimum(np.floor(cells.min(axis=(0, 1))).astype(int) - 2 * CLOSE, own[0])
+        size = np.maximum(np.ceil(cells.max(axis=(0, 1))).astype(int) + 2 * CLOSE, own[0]) + 1 - corner
+        image = Image.new("1", tuple(size.tolist()))
+        draw = ImageDraw.Draw(image)
+        for triangle in cells - corner:
+            draw.polygon([tuple(q) for q in triangle.tolist()], fill=1)
+        parts = ndimage.label(ndimage.binary_closing(np.asarray(image), iterations=CLOSE))[0]
+        own = own - corner
         own = parts[own[:, 1], own[:, 0]]
         rows = rows[own[1:] == own[0]] if own[0] else rows[:0]
         if not len(rows):
