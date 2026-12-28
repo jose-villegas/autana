@@ -187,14 +187,16 @@ def cluster_charts(tris, uv, material, area, vertices, side, page_sides=(), firs
 def local_codes(tris, material, uv, area, side, page_sides=(), first_page=NONE):
     """cluster_charts()'s code per triangle of one cluster, `tris` any vertex numbers."""
     vertices, local = np.unique(tris, return_inverse=True)
-    return cluster_charts(local.reshape(-1, 3), uv, np.asarray(material), area, len(vertices), side, page_sides, first_page)[0]
+    return cluster_charts(local.reshape(-1, 3), uv, np.asarray(material), area, len(vertices), side,
+                          page_sides=page_sides, first_page=first_page)[0]
 
 
 def chart_parts(tris, material, uv, area, side, page_sides=(), first_page=NONE):
     """The rows of one cluster in the parts whose charts draw every triangle that has a material and spans an area, but
     for those no chart can store."""
     def parts(rows):
-        codes = local_codes(tris[rows], material[rows], uv[rows], area[rows], side, page_sides, first_page)
+        codes = local_codes(tris[rows], material[rows], uv[rows], area[rows], side, page_sides=page_sides,
+                            first_page=first_page)
         drawn = (codes != PLAIN) | (material[rows] == NONE) | (area[rows] == 0)
         if drawn.all() or not (codes != PLAIN).any():
             return [rows]
@@ -288,7 +290,7 @@ def _used_pages(mesh, held):
     number = np.full(len(held.pages) + 1, -1)
     number[used] = np.arange(len(used))
     drawn = [held.pages[k] for k in used]
-    return drawn, (number[page], uv, held_pages.sides(drawn))
+    return drawn, (number[page], uv, held_pages.page_sides(drawn))
 
 
 def _check_pictures(mesh, mesh_id, codes, page):

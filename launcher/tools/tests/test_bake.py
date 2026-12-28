@@ -612,6 +612,25 @@ class StageTests(unittest.TestCase):
         for stage in ('reference', 'reference_pose'):
             self.assertNotEqual(before[stage], after[stage])
 
+    def test_a_reference_judges_pictures_and_bodies_at_the_size_its_mesh_is_scored_in(self):
+        from r3d.reference_set import reference_inputs
+        from r3d.source.selection import drawn_focal
+
+        job, scene = fitted_job()
+        job.settings.cards = types.SimpleNamespace()
+        focals, keys = [], []
+        for size in ((184, 224), (368, 448)):
+            sized = copy.deepcopy(job)
+            sized.renderer.fit.score.size = size
+            inputs = reference_inputs(sized, scene)
+            self.assertEqual(drawn_focal(inputs.job(), inputs.scene()), drawn_focal(sized, scene))
+            focals.append(drawn_focal(sized, scene))
+            keys.append(bake.stage_keys(sized, scene, TOOL_KEYS))
+        self.assertNotEqual(*focals)
+        for stage in ("reference", "reference_pose"):
+            self.assertNotEqual(keys[0][stage], keys[1][stage], stage)
+        self.assertEqual(keys[0]["traced_pose"], keys[1]["traced_pose"], "a pose is found by the faces its rays cross")
+
     def test_a_stage_counts_its_entries_and_what_they_import(self):
         self.assertTrue({"r3d/mesh_import.py", "r3d/light.py", "r3d/__init__.py"} <= self.names("mesh"))
         self.assertTrue({"r3d/appearance_simplify.py", "r3d/fit/stage.py", "r3d/fit/copies.py"} <= self.names("fit"))
@@ -654,6 +673,12 @@ class StageTests(unittest.TestCase):
         after = bake.stage_keys(cheaper, scene, TOOL_KEYS)
         self.assertNotEqual(after["reference_pose"], before["reference_pose"])
         self.assertEqual(after["traced_pose"], before["traced_pose"])
+        flatter = copy.deepcopy(job)
+        flatter.settings.pictures, flatter.settings.bodies = True, True
+        flatter.settings.walls = SimpleNamespace(texel=4.5)
+        after = bake.stage_keys(flatter, scene, TOOL_KEYS)
+        self.assertNotEqual(after["reference_pose"], before["reference_pose"])
+        self.assertEqual(after["traced_pose"], before["traced_pose"], "pictures, walls and bodies only choose what hides")
         resampled = copy.deepcopy(job)
         resampled.renderer.fit.samples += 1
         self.assertNotEqual(bake.stage_keys(resampled, scene, TOOL_KEYS)["traced_pose"], before["traced_pose"])
@@ -1567,6 +1592,20 @@ class GpuRowTests(FittedBakeCase):
         with mock.patch.object(mesh_bundle, "decode", side_effect=lambda data: (data, copies)), \
                 mock.patch.object(mesh_bundle, "masked_copies", side_effect=lambda entries, rows: rows):
             self.assertEqual(produce.start_cards(item, self.cache, {start.key: row}), ({"material": "leaf"},))
+
+    def test_a_held_out_set_hides_the_cards_it_is_given(self):
+        job, scene = fitted_job()
+        cards, rendered = ({"material": "leaf"},), []
+        modules = {"r3d.reference_render": types.SimpleNamespace(
+            render_sets=lambda *args, hidden_cards=None, **options: rendered.append(hidden_cards))}
+        with mock.patch.dict(sys.modules, modules), \
+                mock.patch.object(bake, "held_out_key", return_value="h" * 64), \
+                mock.patch.object(bake, "stage_keys", return_value={"reference_pose": "p", "traced_pose": "t"}), \
+                mock.patch.object(produce, "trace_machine", return_value=[]), \
+                mock.patch.object(produce, "read_references"), \
+                mock.patch("r3d.reference_set.held_out_rows", return_value=(1, 1, 1.0, 1.0, [])):
+            produce.held_out_set(job, scene, self.cache, {}, camera_flight=(scene.camera, None), hidden_cards=cards)
+        self.assertEqual(rendered, [cards])
 
     def test_a_rerun_adopts_a_gpu_row_only_on_the_same_gpu_and_a_cpu_row_on_any(self):
         here = {"host": f"{platform.system()} {platform.machine()}", "cpu_vendor": "AuthenticAMD"}

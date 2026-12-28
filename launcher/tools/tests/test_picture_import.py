@@ -149,6 +149,15 @@ class PictureImportTests(unittest.TestCase):
         pages = held_pages.read(mesh_bundle.decode(data)[0])
         self.assertEqual(len(pages.rows), geometry.mesh_report["picture_triangles"])
 
+    @needs_llvm
+    def test_a_mesh_whose_walls_show_nothing_holds_no_page(self):
+        job = self.job(on=False, budget=300)
+        job.settings.walls = SimpleNamespace(texel=1.0)
+        with patch.object(mesh_import, "wall_pictures", return_value=[]):
+            geometry, data = self.baked(job)
+        self.assertNotIn("picture_triangles", geometry.mesh_report)
+        self.assertIsNone(held_pages.read(mesh_bundle.decode(data)[0]))
+
     def test_walls_of_one_material_share_a_page_and_a_mesh_draws_only_so_many(self):
         tile, points = np.full((64, 128, 3), 0.4), np.array([(0, 0, 0), (128, 0, 0), (128, 64, 0)], float)
 
@@ -165,6 +174,19 @@ class PictureImportTests(unittest.TestCase):
             with patch.object(mesh_import.uv_transfer, "MATERIALS_MAX", 1), \
                     self.assertRaisesRegex(SettingsError, "geometry.walls"):
                 mesh_import.shade_flat(rest, job, None, src, None, None)
+
+        # The texture stage numbers the source's own textures beside the pages.
+        job.object, scene = SimpleNamespace(name="street"), SimpleNamespace(path="street.scene.toml")
+        src.names, src.textures = ["brick", "stone"], [1, 1]
+        with patch.object(mesh_import, "wall_pictures", shown), \
+                patch("r3d.texture.texture_settings.renderer_textures", return_value=SimpleNamespace(materials=["*"])):
+            for limit in (4, 3):
+                with patch.object(mesh_import.uv_transfer, "MATERIALS_MAX", limit):
+                    if limit == 4:
+                        self.assertEqual(len(mesh_import.shade_flat(rest, job, scene, src, None, None)[-1]), 2)
+                    else:
+                        with self.assertRaisesRegex(SettingsError, "2 picture pages and 2 textured materials"):
+                            mesh_import.shade_flat(rest, job, scene, src, None, None)
 
     def test_walls_are_off_unless_asked_and_need_probes(self):
         path = self.job(on=False).settings.path

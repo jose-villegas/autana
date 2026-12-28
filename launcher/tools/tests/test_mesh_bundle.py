@@ -89,7 +89,8 @@ class MeshBundleTests(unittest.TestCase):
             _, _, geometry, job, scene = bundle_fixture(work, fit=object())
             job.renderer.variant = SimpleNamespace(name="hall_fitted_full")
             job.settings.source = {"path": work / "hall.obj"}
-            bake = SimpleNamespace(job=job, scene=scene, suffix=mesh_bundle.SUFFIX, output="hall.bundle", source=work / "hall.obj")
+            bake = SimpleNamespace(job=job, scene=scene, suffix=mesh_bundle.SUFFIX, output="hall.bundle", source=work / "hall.obj",
+                                   key="k" * 64, stages={})
             prepared = work / "prepare"
             with mock.patch.object(mesh_import, "bake_geometry", return_value=geometry), \
                  mock.patch.object(fitted_variant, "reference_inputs"), \

@@ -2,6 +2,7 @@
 import pathlib
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -214,6 +215,30 @@ class HeldPageTests(unittest.TestCase):
         rows = source_charts.source_entries(read_bundle_mesh(done, "m"), "m", None, None, [], pages=hold)
         luvs = uv_transfer.decode({name: blob for name, _, blob in rows}[uv_transfer.name_for_mesh("m")])
         self.assertTrue((luvs.codes != uv_transfer.PLAIN).all())
+
+    def test_a_page_repeating_across_a_cluster_takes_one_chart(self):
+        """One picture over three triangles, each stored whole sides from the next."""
+        points = np.array([[0, 0, 0], [10, 0, 0], [0, 10, 0], [-10, 0, 0], [0, -10, 0]], dtype=float)
+        tris = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]])
+        texels = points[tris][..., :2] + SIDE * np.arange(3)[:, None, None]
+        hold = held_pages.hold(points, tris, texels, np.ones(3, int), [page(1), page(2)], SCALE)
+        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
+                              position_scale=SCALE)
+        entries = [*bundle_entries("m", mesh), held_pages.entry("m", hold)]
+        with np.errstate(all="raise"):
+            done, _ = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", False, 64))
+        self.assertEqual(len(read_bundle_mesh(done, "m").clusters), 1)
+
+    def test_the_levels_refuse_more_textures_than_a_mesh_draws(self):
+        """A textures file may change after the start that holds the pages."""
+        points, tris = wall()
+        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int), position_scale=SCALE)
+        data = mesh_bundle.encode([*bundle_entries("m", mesh), held_pages.entry("m", held())], [])
+        source = SimpleNamespace(names=["brick", "stone"], textures=[1, 1])
+        with mock.patch("r3d.mesh_source.load_source", return_value=source), \
+                mock.patch.object(uv_transfer, "MATERIALS_MAX", 3), \
+                self.assertRaisesRegex(ValueError, "2 picture pages and 2 textured materials"):
+            levels(data, "m", False, 64, textures=SimpleNamespace(materials=["*"], size=64, fill=16.0), settings=None)
 
     def test_a_picture_that_would_draw_plain_stops_the_bake(self):
         apart = np.vstack([QUAD + [12 * i, 0, 0] for i in range(3)])

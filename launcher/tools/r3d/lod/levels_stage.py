@@ -13,6 +13,7 @@ from r3d.lod.bake_levels import bake_lit_mesh
 from r3d.lod.morph import morph_blob
 from r3d.lod.seen_triangles import cull_scene
 from r3d.texture import held_pages
+from r3d.texture.uv_transfer import check_count
 
 
 def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, textures=None, settings=None, **options):
@@ -46,7 +47,7 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, textu
     rest, _ = rest_bundle_entries(name, q / mesh.position_scale, rgb, tris, double, position_scale=mesh.position_scale,
                                   meshlet_triangles=meshlet_triangles, face_rgb=face, lod=lod, mesh_builder=bake_lit_mesh,
                                   morph=build_morph if camera is None else None,
-                                  parts_of=_parts_of(textures, settings),
+                                  parts_of=_parts_of(textures, settings, 0 if pages is None else len(pages.pages)),
                                   pictures_of=None if pages is None else partial(held_pages.pictures, pages),
                                   **options)
     entries = [row for row in entries if row[0] not in replaced]
@@ -69,13 +70,15 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, textu
     return result
 
 
-def _parts_of(textures, settings):
+def _parts_of(textures, settings, pages):
     if textures is None or not textures.materials:
         return None
     from r3d.mesh_source import load_source
-    from r3d.texture.source_charts import filling
+    from r3d.texture.source_charts import filling, textured_materials
 
-    return filling(load_source(settings, np.float32), textures)
+    source = load_source(settings, np.float32)
+    check_count(pages, len(textured_materials(source, textures.materials)))
+    return filling(source, textures)
 
 
 def _fitted_copy_colours(data, entries, copies):

@@ -40,7 +40,8 @@ def held_out_sets(fit, cache, work, *, camera_flight=None):
             for poses, pictures in reference_inputs(fit.job, fit.scene).sets().held_out]
     camera_flight = flight_camera(fit.scene) if camera_flight is None else camera_flight
     if camera_flight is not None:
-        path = produce.held_out_set(fit.job, fit.scene, cache, camera_flight=camera_flight)
+        path = produce.held_out_set(fit.job, fit.scene, cache, camera_flight=camera_flight,
+                                    hidden_cards=produce.start_cards(fit, cache, bake.read_lock()))
         sets.append(("path", path / HELD_OUT[0], path / HELD_OUT[1]))
     return sets
 
