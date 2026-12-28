@@ -160,14 +160,11 @@ lab_orbit_set_scene(lab_orbit_t* orbit, box3f_t scene) {
     }
 }
 
-void
-lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const orbit_motion_input_t* steering, int turn_ms) {
-    const vec3f_t before = orbit->motion.target;
-    const orbit_motion_input_t input = scaled(orbit, steering);
-    orbit_motion_update(&orbit->motion, &input, (float)dt_ms / (float)MATH_MS_PER_S);
-    if (turn_ms > 0 && !orbit->motion.resetting) {
-        orbit->motion.at.yaw = fmodf(orbit->motion.at.yaw + (MATH_TAU * (float)dt_ms / (float)turn_ms), MATH_TAU);
-    }
+/* Holds what the steering moved from `before` to the room, or to a pan's
+ * reach and clear of the subject. Out of line, its frame not under the
+ * steering's. */
+static __attribute__((noinline)) void
+keep_in_reach(lab_orbit_t* orbit, vec3f_t before) {
     if (orbit->room != NULL) {
         keep_in_room(orbit, !orbit->motion.resetting && !vec3f_equal(before, orbit->motion.target));
     } else if (!vec3f_equal(orbit->motion.target, orbit->motion.home_target)) {
@@ -176,6 +173,17 @@ lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const orbit_motion_input_t* 
             clear_subject(&orbit->motion, orbit->eye_radius);
         }
     }
+}
+
+void
+lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const orbit_motion_input_t* steering, int turn_ms) {
+    const vec3f_t before = orbit->motion.target;
+    const orbit_motion_input_t input = scaled(orbit, steering);
+    orbit_motion_update(&orbit->motion, &input, (float)dt_ms / (float)MATH_MS_PER_S);
+    if (turn_ms > 0 && !orbit->motion.resetting) {
+        orbit->motion.at.yaw = fmodf(orbit->motion.at.yaw + (MATH_TAU * (float)dt_ms / (float)turn_ms), MATH_TAU);
+    }
+    keep_in_reach(orbit, before);
     place_camera(orbit);
 }
 

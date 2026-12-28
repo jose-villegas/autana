@@ -843,6 +843,18 @@ test_the_finger_leaves_a_camera_the_app_has_taken(void) {
     expect_at(TARGET_FROM, "the app's camera stays put");
 }
 
+/* `centre` is DRAG_PX right of and above the picture's centre. Out of line, its
+ * frame not under a scene's update. */
+static __attribute__((noinline)) void
+expect_dragged(vec3f_t centre) {
+    const transformf_t pose = transform_local(probe.camera);
+    const vec3f_t point = vec3f_sub(centre, pose.position);
+    const float depth = vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_z()));
+    const float px = GFX_WIDTH / (2.0F * camera_lens(probe.camera)->half_fov_short_tan * depth);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, DRAG_PX, px * vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_x())));
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, DRAG_PX, px * vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_y())));
+}
+
 static void
 test_pan_keeps_the_focus_under_the_finger_at_both_zooms(void) {
     fixture_on(FITTED_KEY);
@@ -859,14 +871,7 @@ test_pan_keeps_the_focus_under_the_finger_at_both_zooms(void) {
         const orbit_motion_state_t before = m->at;
         const input_t moved = finger(false, true, false, DRAG_PX, -DRAG_PX);
         step(&moved);
-        const transformf_t pose = transform_local(probe.camera);
-        const vec3f_t point = vec3f_sub(centre, pose.position);
-        const float depth = vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_z()));
-        const float px = GFX_WIDTH / (2.0F * camera_lens(probe.camera)->half_fov_short_tan * depth);
-        TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, DRAG_PX,
-                                 px * vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_x())));
-        TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, DRAG_PX,
-                                 px * vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_y())));
+        expect_dragged(centre);
         TEST_ASSERT_EQUAL_MEMORY(&before, &m->at, sizeof before);
         const vec3f_t held = m->target;
         const input_t up = finger(false, false, true, DRAG_PX, -DRAG_PX);
@@ -977,16 +982,22 @@ static const box3f_t STREET = {{-10.0F, -1.0F, -60.0F}, {10.0F, 20.0F, 60.0F}};
 
 static lab_orbit_t street;
 
-/* The camera at the origin looking along +z, its focus AHEAD of it. */
-static void
-stand_in_street(const box3f_t* room) {
-    fixture_on(FLIGHT_KEY);
+/* Out of line, its frame not under the scene's load. */
+static __attribute__((noinline)) void
+take_street(const box3f_t* room) {
     transform_set_local(probe.camera, transformf_identity());
     lab_orbit_reach_t reach = REACH;
     reach.walks = true;
     TEST_ASSERT_TRUE(lab_orbit_take(&street, probe.camera, (vec3f_t){0.0F, 0.0F, AHEAD}, &reach, room));
     lab_orbit_set_scene(&street, STREET);
     street.pace = (lab_orbit_pace_t){STREET_PACE, STREET_PACE};
+}
+
+/* The camera at the origin looking along +z, its focus AHEAD of it. */
+static void
+stand_in_street(const box3f_t* room) {
+    fixture_on(FLIGHT_KEY);
+    take_street(room);
 }
 
 static void
