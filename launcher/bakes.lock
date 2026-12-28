@@ -10,6 +10,15 @@ run = 52334793427
 host = "Linux x86_64"
 
 [[bake]]
+output = "bistro.street_fitted_full.bundle"
+source = "launcher/demo/bistro/bistro.scene.toml"
+key = "5fda8389e72a44c218b5eb56fdc79eaa7f204023c5276a7c57a979da85b56366"
+sha256 = "cbee59f34cf69f890f8f43cd8d3f7bb86c019df5f3b8d7dfee24a466dc490eae"
+size = 3459264
+run = 52345253131
+host = "Linux x86_64"
+
+[[bake]]
 output = "bistro.street_fitted_full.fit.bundle"
 source = "launcher/demo/bistro/bistro.scene.toml"
 key = "4008ace3a02106f710ef9682e8628fb477fba348424c32f9b33a1f9ae1dce599"
@@ -18,6 +27,15 @@ size = 2469968
 run = 52343698319
 host = "Linux x86_64"
 gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
+
+[[bake]]
+output = "bistro.street_fitted_full.levels.bundle"
+source = "launcher/demo/bistro/bistro.scene.toml"
+key = "e451314d503d41b3cdc953edf905029c5aa5465562aa0007f2414521ee4e0678"
+sha256 = "845bf9a4804b904052c46add79c89de7f8dfeab0915bcecdf6cbb95287c6d802"
+size = 3459264
+run = 52345253131
+host = "Linux x86_64"
 
 [[bake]]
 output = "bistro.street_fitted_full.reference.tar.xz"
@@ -36,6 +54,15 @@ key = "d8dfcc38deea32f277cf002f9f0f92dda3040b8946b0487d563897192ee64ef7"
 sha256 = "ca1fe56adb533b5a13a428143312663b7369ac6dc68c7201d7a9c342b5d3a81c"
 size = 3256880
 run = 52334793427
+host = "Linux x86_64"
+
+[[bake]]
+output = "bistro.street_fitted_full.texture.pack"
+source = "launcher/demo/bistro/bistro.scene.toml"
+key = "dc2f813c23e409d896e19f5bf361859128813483c756b5c2900ad697c11e1b41"
+sha256 = "3429a23b8eee888a103afffa2c499615cc1f9a8a8f4863360447a71a5142e114"
+size = 2110191
+run = 52345253131
 host = "Linux x86_64"
 
 [[bake]]
