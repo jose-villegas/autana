@@ -855,11 +855,11 @@ def traced_recipe(recipe):
 def stage_keys(job, scene, tools, starts=None, textures=None):
     """A mesh key or the start, reference, fit and levels keys of a fitted renderer. `starts` maps
     dependency keys to locked byte digests; each later key waits while its inputs' bytes are unknown.
-    References name their own inputs, so fits with different starts may share them. The levels of `textures`
-    (r3d/texture/texture_settings) with a fill read those and the import's sources."""
+    References name their own inputs, so fits with different starts may share them. The levels of a mesh with
+    `textures` (r3d/texture/texture_settings) read those and the import's sources."""
     start = digest(["mesh", mesh_recipe(job, scene, tools), tools["mesh"]])
     keys = {"mesh": start}
-    filled = getattr(textures, "fill", None) is not None
+    textured = bool(getattr(textures, "materials", None))
     if job.renderer.fit is not None:
         from r3d.reference_set import reference_inputs
 
@@ -882,7 +882,7 @@ def stage_keys(job, scene, tools, starts=None, textures=None):
         fit_sha256 = None if starts is None or fit is None else starts.get(fit)
         levels = None if fit_sha256 is None else digest(
             ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), camera,
-             tools["levels"], *([canonical(textures), import_recipe(job.settings, tools)[1]] if filled else [])])
+             tools["levels"], *([canonical(textures), import_recipe(job.settings, tools)[1]] if textured else [])])
         keys = {"start": start, "start_sha256": start_sha256, "reference": reference, "reference_pose": reference_pose,
                 "traced_pose": traced_pose,
                 "reference_sha256": reference_sha256, "fit": fit, "fit_sha256": fit_sha256, "levels": levels,

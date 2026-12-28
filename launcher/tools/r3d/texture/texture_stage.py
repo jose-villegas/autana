@@ -7,7 +7,7 @@ from r3d import mesh_bundle
 from r3d.lit_mesh import read_bundle_mesh
 from r3d.mesh_source import load_source
 from r3d.texture import held_pages
-from r3d.texture.source_charts import ERROR_LIMIT, source_entries, source_layout
+from r3d.texture.source_charts import source_entries, source_layout
 
 
 def texture(bundle, job, textures):
@@ -24,4 +24,4 @@ def texture(bundle, job, textures):
                        for row in source_entries(read_bundle_mesh(entries, part),
                                                  mesh_bundle.part_name(job.asset_name, index),
                                                  source, layout, textures.materials, pages,
-                                                 ERROR_LIMIT if textures.fill is None else textures.fill)])
+                                                 textures.fill)])

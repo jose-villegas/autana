@@ -20,7 +20,7 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, textu
 
     Fitted copy colours require the start's copy layout. Keep the rest's morph targets.
     With `camera`, cut finest rest and copy-shape triangles no free-space probe sees, keeping each
-    cluster nonempty. `textures` (texture_settings) with a fill cut the clusters over the source `settings` import."""
+    cluster nonempty. `textures` (texture_settings) cut the clusters over the source `settings` import."""
     if start is not None:
         entries, copies = mesh_bundle.decode(start)
     try:
@@ -70,7 +70,7 @@ def levels(data, name, lod, meshlet_triangles, start=None, *, camera=None, textu
 
 
 def _parts_of(textures, settings):
-    if textures is None or textures.fill is None:
+    if textures is None or not textures.materials:
         return None
     from r3d.mesh_source import load_source
     from r3d.texture.source_charts import filling

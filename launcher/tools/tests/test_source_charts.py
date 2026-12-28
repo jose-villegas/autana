@@ -196,8 +196,8 @@ class SourceChartsTests(unittest.TestCase):
         right = luvs.texel_uvs(source, SIZE)
         for sides in range(1, 20):
             off = right + np.array([[sides, 0], [0, 0], [0, 0]]) * SIZE
-            error = source_charts._texels_off(source.p[mesh.tris], off, layout)
-            self.assertGreater(error.min(), source_charts.ERROR_LIMIT, sides)
+            held = source_charts._holds(source.p[mesh.tris], off, right, layout, SIZE * source_charts.FILL_SHARE)
+            self.assertFalse(held.any(), sides)
 
     def test_zero_area_triangles_stay_plain(self):
         # The second material's: the first holds no triangle, so a search by area alone would return to it for ever.
@@ -246,8 +246,8 @@ class SourceChartsTests(unittest.TestCase):
         mesh = baked(p[[0, columns, columns + 1, 2 * columns + 1]], grid_tris(1))
         layout = source_charts.source_layout(textured(p, tris, uv, tris), SIZE)
         codes = [source_charts.source_luvs(mesh, layout, [0], limit=limit).codes.tolist()
-                 for limit in (source_charts.ERROR_LIMIT, 8.0, 4.0)]
-        self.assertEqual(codes, [[luvs.PLAIN] * 2, [1, 1], [luvs.PLAIN] * 2])
+                 for limit in (2.0, 8.0, None)]
+        self.assertEqual(codes, [[luvs.PLAIN] * 2, [1, 1], [1, 1]])
 
     def test_parts_give_every_triangle_a_chart(self):
         """A fan round one vertex whose five triangles each start the texture elsewhere, and one that has none."""
