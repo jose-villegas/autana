@@ -255,7 +255,8 @@ def shade_pictures(found, job, scene, occluder, bounce, *, lit=False):
 
 def shade_flat(rest, job, scene, src, occluder, bounce, others=None):
     """shade_pictures() of the signs and of the walls in `rest`, and shade_bodies() of its plants, joined. Walls of one
-    main material share pages: a mesh draws no more than MATERIALS_MAX. `others` masks the triangles that neither a wall nor the mesh draws."""
+    main material share pages: a mesh draws no more than MATERIALS_MAX. `others` masks the triangles that neither a wall
+    nor the mesh draws. None where nothing shows."""
     held = np.isin(np.arange(len(src.tri_v)), [row for picture in rest.pictures for row in picture.rows])
     made = [shade_pictures(rest.pictures, job, scene, occluder, bounce)] if rest.pictures else []
     alike = {}
@@ -272,6 +273,8 @@ def shade_flat(rest, job, scene, src, occluder, bounce, others=None):
     if first[-1] > uv_transfer.MATERIALS_MAX:
         raise SettingsError(f"{first[-1]} picture pages, and a mesh draws {uv_transfer.MATERIALS_MAX}: geometry.walls "
                             "needs a longer texel")
+    if not made:
+        return None
     outlines, owners, texels, pages, entries = zip(*made)
     return (join_passes(outlines), np.concatenate(owners), np.concatenate(texels),
             np.concatenate([page + base for page, base in zip(pages, first)]), [e for own in entries for e in own])
@@ -381,10 +384,12 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
             others = ownership.claimed
             for wall in rest.walls:
                 others[wall.rows] = False
-            outlines, picture_owners, texels, page, entries = shade_flat(rest, job, scene, source, occluder, bounce, others)
-            picture_count = len(picture_owners)
-            represented.update(part_rows(picture_owners, outlines[3]))
-            mesh_report['picture_triangles'] = picture_count
+            flat = shade_flat(rest, job, scene, source, occluder, bounce, others)
+            if flat is not None:
+                outlines, picture_owners, texels, page, entries = flat
+                picture_count = len(picture_owners)
+                represented.update(part_rows(picture_owners, outlines[3]))
+                mesh_report['picture_triangles'] = picture_count
         missing = required_parts - represented
         missing_objects = np.setdiff1d(required_owners, [obj for obj, _ in represented])
         stand_ins = {}

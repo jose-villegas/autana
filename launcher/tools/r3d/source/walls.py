@@ -524,7 +524,8 @@ def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None, o
 
     def view(mask):
         rows = np.flatnonzero(mask)
-        drawn = with_triangles(src, src.tri_v[rows], src.tri_t[rows], src.tri_m[rows])
+        uv = None if src.tri_t is None else src.tri_t[rows]
+        drawn = with_triangles(src, src.tri_v[rows], uv, src.tri_m[rows])
         return (rows, RayQuery(src.p, drawn.tri_v, hit_filter=AlphaTest(drawn, job.settings.alpha_keep)),
                 face_normals(src.p, drawn.tri_v)[0])
 
