@@ -176,7 +176,7 @@ report_path(const profile_run_t* state) {
     const char* row = scenario_row();
     const char* quarter = lab_perf_quarters[quarter_index].name;
     frame_profile_log(TAG, row, p, quarter);
-    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, p->frames, "frame profile failed");
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, p->frames, p->failure);
     /* The harness can repeat a case to check for leaks. */
     const int count = frame_profile_peaks(&played, NULL, 0);
     suite_add_test_cleanup(release_report);
