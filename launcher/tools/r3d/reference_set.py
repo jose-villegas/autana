@@ -92,13 +92,15 @@ class ReferenceInputs:
     triangle_ceiling: int | None = None
     triangle_budget: int | None = None  # The start budget can change which units hide on camera rays.
     visibility: SimpleNamespace | None = None
+    score_size: tuple | None = None  # The start judges flat pictures and plant bodies at this size.
 
     def sets(self):
         return fit_sets()
 
     def job(self):
         variant = SimpleNamespace(triangles=self.triangle_budget, ceiling=self.triangle_ceiling)
-        renderer = SimpleNamespace(variant=variant, visibility=self.visibility, fit=True)
+        score = None if self.score_size is None else SimpleNamespace(size=self.score_size)
+        renderer = SimpleNamespace(variant=variant, visibility=self.visibility, fit=SimpleNamespace(score=score))
         return SimpleNamespace(settings=self.settings, bake=self.bake, renderer=renderer)
 
     def scene(self):
@@ -115,7 +117,9 @@ def reference_inputs(job, scene):
                            probes=job.settings.fit.probes,
                            triangle_ceiling=getattr(renderer.variant, "ceiling", None) if job.settings.cards else None,
                            triangle_budget=renderer.variant.triangles if job.settings.cards is not None else None,
-                           visibility=renderer.visibility if job.settings.cards and job.settings.simplify else None)
+                           visibility=renderer.visibility if job.settings.cards and job.settings.simplify else None,
+                           score_size=(getattr(getattr(renderer.fit, "score", None), "size", None)
+                                       if job.settings.cards is not None else None))
 
 
 def prepare_references(inputs, work, store=None, progress=None, *, hidden_cards=None):

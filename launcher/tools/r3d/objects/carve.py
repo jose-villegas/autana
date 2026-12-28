@@ -18,19 +18,22 @@ def touching(pos, tri_v, tri_o, candidates, position_scale):
             for obj in (edge.a, edge.b) if obj in candidates}
 
 
-def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked=()):
-    """{object: FREE_REPEAT} for shapes with at least MIN_COPIES copies and no touching copies.
-    Objects in `selected` or with a triangle of a `masked` (alpha-tested) material are ineligible."""
+def repeat_contacts(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked=()):
+    """Owner IDs grouped by rigid shape and the set of copies touching any source object."""
     names = [str(i) for i in range(len(object_names))]
     cut = tri_o[np.isin(tri_m, masked)]
     rest = ~np.isin(tri_o, [*selected, *cut])
-    shapes = [shape for shape in match_instances(source_objects(pos, tri_v[rest], tri_m[rest], tri_o[rest], names))
+    groups = [tuple(int(copy.object_name) for copy in shape.instances)
+              for shape in match_instances(source_objects(pos, tri_v[rest], tri_m[rest], tri_o[rest], names))
               if len(shape.instances) >= MIN_COPIES]
-    copies = {int(instance.object_name) for shape in shapes for instance in shape.instances}
-    touched = touching(pos, tri_v, tri_o, copies, position_scale)
-    return {int(instance.object_name): FREE_REPEAT for shape in shapes
-            if not any(int(instance.object_name) in touched for instance in shape.instances)
-            for instance in shape.instances}
+    copies = {obj for group in groups for obj in group}
+    return groups, touching(pos, tri_v, tri_o, copies, position_scale)
+
+
+def free_repeats(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked=()):
+    """{object: FREE_REPEAT} for every copy of a shape with no touching copies."""
+    groups, touched = repeat_contacts(pos, tri_v, tri_m, tri_o, object_names, selected, position_scale, masked)
+    return {obj: FREE_REPEAT for group in groups if touched.isdisjoint(group) for obj in group}
 
 
 def rule_groups(selected):

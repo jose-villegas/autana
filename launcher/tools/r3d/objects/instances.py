@@ -22,6 +22,8 @@ class SourceObject:
     positions: np.ndarray
     triangles: np.ndarray
     materials: np.ndarray
+    # Texture coordinates per triangle corner, when a copy must also carry its texture the same way.
+    corner_uvs: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,7 @@ class Shape:
     triangles: np.ndarray
     materials: np.ndarray
     instances: tuple[Instance, ...]
+    corner_uvs: np.ndarray | None = None
 
 
 def source_objects(positions, tri_v, tri_m, tri_o, object_names) -> list[SourceObject]:
@@ -155,7 +158,17 @@ def rigid_fit(local, target, reflected=False):
     return linear, position, residual
 
 
-def match_object(shape, obj, tolerance):
+def texture_lands(shape, obj, mapping, order, tolerance):
+    """Whether a placed shape's texture falls on the object's, whole tiles aside, within `tolerance` of its span."""
+    if shape.corner_uvs is None or obj.corner_uvs is None:
+        return True
+    order = list(order)
+    corner = (mapping[shape.triangles][:, :, None] == obj.triangles[order][:, None]).argmax(axis=2)
+    off = np.take_along_axis(obj.corner_uvs[order], corner[:, :, None], axis=1) - shape.corner_uvs
+    return np.abs(off - np.round(off[0, 0])).max() <= tolerance * np.ptp(shape.corner_uvs, axis=(0, 1)).max()
+
+
+def match_object(shape, obj, tolerance, texture_tolerance=0.):
     """Try corresponding topology first, then signed PCA frames and a bijective vertex map."""
     limit = tolerance * bounds_diagonal(obj.positions)
     target_faces = triangle_materials(obj.triangles, obj.materials)
@@ -172,6 +185,8 @@ def match_object(shape, obj, tolerance):
                 indices.setdefault(key, []).append(index)
             order = tuple(indices[(oriented(face), int(material))].pop()
                           for face, material in zip(faces, shape.materials))
+            if not texture_lands(shape, obj, mapping, order, texture_tolerance):
+                return None
             return Instance(obj.name, linear, position, reflected, residual, order)
         return None
 
@@ -187,14 +202,23 @@ def match_object(shape, obj, tolerance):
     _, axes_local = np.linalg.eigh(local.T @ local)
     _, axes_target = np.linalg.eigh(target.T @ target)
     tree = cKDTree(target)
+    slots = None
     for signs in product((-1, 1), repeat=3):
         placed = local @ axes_local @ np.diag(signs) @ axes_target.T
         _, mapping = tree.query(placed)
-        if len(np.unique(mapping)) == len(target):
-            mappings.append(mapping)
-            instance = fitted(mapping, False)
-            if instance is not None:
-                return instance
+        if len(np.unique(mapping)) != len(target):
+            # A seam can have several vertex slots at one point. Pair equal runs in first-use order.
+            if slots is None:
+                _, slots, counts = np.unique(obj.positions, axis=0, return_inverse=True, return_counts=True)
+                distinct = len(np.unique(shape.positions, axis=0))
+            hits = slots[mapping]
+            if distinct != len(counts) or not np.array_equal(np.bincount(hits), counts):
+                continue
+            mapping[np.argsort(hits, kind='stable')] = np.argsort(slots, kind='stable')
+        mappings.append(mapping)
+        instance = fitted(mapping, False)
+        if instance is not None:
+            return instance
     for mapping in mappings:
         instance = fitted(mapping, True)
         if instance is not None:
@@ -202,8 +226,9 @@ def match_object(shape, obj, tolerance):
     return None
 
 
-def match_instances(objects, tolerance=MATCH_TOLERANCE) -> list[Shape]:
-    """Deterministic rigid matches in source order. Scaled copies remain separate shapes."""
+def match_instances(objects, tolerance=MATCH_TOLERANCE, texture_tolerance=0.) -> list[Shape]:
+    """Deterministic rigid matches in source order. Scaled copies remain separate shapes, and so do objects with
+    `corner_uvs` whose texture no placement brings within `texture_tolerance` of the shape's."""
     if not np.isfinite(tolerance) or tolerance < 0:
         raise ValueError('tolerance must be finite and nonnegative')
     # Each copy's vertex lies within tolerance x diagonal of its shape's once fitted, and so does its centroid, so
@@ -227,7 +252,7 @@ def match_instances(objects, tolerance=MATCH_TOLERANCE) -> list[Shape]:
             if np.abs(spreads[index] - spread).max() > limit:
                 continue
             shape = shapes[index]
-            instance = match_object(shape, obj, tolerance)
+            instance = match_object(shape, obj, tolerance, texture_tolerance)
             if instance is not None:
                 shapes[index] = replace(shape, instances=(*shape.instances, instance))
                 break
@@ -239,5 +264,5 @@ def match_instances(objects, tolerance=MATCH_TOLERANCE) -> list[Shape]:
             means.insert(at, mean)
             indices.insert(at, len(shapes))
             spreads.append(spread)
-            shapes.append(Shape(obj.positions - centre, obj.triangles, obj.materials, (first,)))
+            shapes.append(Shape(obj.positions - centre, obj.triangles, obj.materials, (first,), obj.corner_uvs))
     return shapes

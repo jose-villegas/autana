@@ -17,16 +17,20 @@ The importer gives each source triangle to at most one replacement. It
 removes those faces from the remaining mesh before fitting curves or
 simplifying. The full source still casts shadows and bounces light.
 
-1. **Rows and lattices.** The importer treats a row of bars or a lattice
+1. **Dense plants.** With [`geometry.bodies`](Mesh-Import.md#bodies) on, a
+   clipped hedge leaves as a closed shape with a picture of its leaves, so
+   no card is fitted to it.
+2. **Rows and lattices.** The importer treats a row of bars or a lattice
    as one unit. It looks for repeated slender bars and regular gaps.
    It projects a welded lattice through its full depth onto one plane.
-   For a curved railing it wraps adjoining quads along the bend and
-   also tries a separate [curve](Mesh-Import.md#curves) for the rail.
+   For a curved railing it wraps adjoining quads along the bend.
    A grille that barely shifts against its window across probe views
    stays with the window.
-2. **Cut-out materials.** The importer fits [clouds of cards](#leaves-at-different-depths)
+3. **Clumps.** The importer replaces a plant modelled leaf by leaf with
+   [crossed cards in colour layers](#loose-leaves).
+4. **Cut-out materials.** The importer fits [clouds of cards](#leaves-at-different-depths)
    to the remaining faces, favouring visible area across [probes](Mesh-Import.md#probes).
-3. **Fully masked parts.** The [alpha mask](Mesh-Import.md#alpha_mask) can
+5. **Fully masked parts.** The [alpha mask](Mesh-Import.md#alpha_mask) can
    drop both triangles of a fence even when its texture contains visible
    bars. Unclaimed parts get another chance, ranked by visible training
    pixels per drawn triangle within `CARD_FALLBACK_SHARE` of the budget.
@@ -50,6 +54,7 @@ the bars keeps continuous columns at the same coverage.
 The importer packs the masks into [MASK1 pages](../../assets/formats/LTEX.md)
 with [UV coordinates](../../assets/formats/LUVS.md). Rigid copies of the
 same handedness share the shape and pages, with separate baked lighting.
+Masked copies also need their texture the same way round.
 Cards use mask mips and keep the same triangles at every distance.
 
 ## Leaves at different depths
@@ -74,6 +79,81 @@ green nor the orange linden group got cards. For leaves left as geometry,
 triangles. Optional [thinning](Mesh-Import.md#thin) keeps a share of the
 remaining pieces and enlarges them to preserve area.
 
+### Plants left without a card
+
+One fit covers all the leaves of a material, and may cover only some of its
+plants well enough. Thinning would draw the others as a few enlarged leaves.
+`foliage.recover` joins them into clusters within `CARD_RADIUS` of each other
+and gives each cluster cards of its own, from up to `CARD_LIMIT` planes,
+whatever the other clusters spent. Rigid copies share one set. The cards must
+pass the usual checks, draw fewer triangles than the thinned leaves, and be
+nearer the source than those in outline and depth, from eyes one object
+diagonal away. Otherwise the thinned leaves stay. The ring counts only views
+that show the cluster in `MIN_PIXELS` or more, since a ring eye can stand
+behind a building.
+
+### Covered branches
+
+The region test cannot see the cover of a leaf that left the mesh for a
+card. A simplified probe fit with region visibility checks that cover in
+the training and held-out views. It uses the source textures, not solid
+rectangles around their leaves.
+
+The test applies to solid object/material parts with at least
+`AGGREGATE_PIECES_MIN` separate pieces. Count their pixels without cutouts,
+then trace those rays again with cutouts. Cover counts within two cutout
+triangle diagonals, not across the scene.
+
+If that cover hides at least `CARD_SEE_THROUGH_MIN` of the pixels, omit
+pieces with no visible pixel. One pixel through a gap keeps the connected
+stem for ordinary simplification. Leaf selection and thinning stay the same.
+
+## Loose leaves
+
+A potted plant can be modelled as a hundred or more loose solid pieces with
+no mask. Simplification has too few triangles to keep each piece and leaves
+pale scraps. The importer calls such an object a *clump* when three
+measurements agree:
+
+| Measurement | Limit |
+|---|---|
+| Loose pieces | `AGGREGATE_PIECES_MIN` or more |
+| Area in pieces that are small beside the object | `SMALL_AREA_MIN` or more |
+| Area that faces the object's three main directions | `DIRECTED_AREA_MAX` or less |
+
+Built parts face a few ways and leaves face every way, so chairs and railings
+stay out. The cut-out leaves of an object that holds a clump, such as the
+strands of a hanging plant, form a second clump.
+
+Upright planes cross at the centre with one level plane. The importer adds an
+upright plane only while the outline improves by `OUTLINE_GAIN`. On each
+plane, every colour layer has its own quad, and a texel belongs to one layer.
+Each layer gets the share of texels its pieces show from the plane's two
+sides, so rare blossoms keep their share. A page draws in one hue, so the
+layers have separate pages.
+
+The planes cross in the plant's own shade. Each texel therefore takes its light
+at the piece it shows, once from the front and once from behind.
+
+Clumps have looser spill and silhouette limits than other cards,
+`CLUMP_SPILL_MAX` and `CLUMP_SILHOUETTE_MIN`, set by what the simplified
+geometry of such plants reaches. A copy that no training view sees takes the
+cards of the other copies.
+
+A clump is judged from eyes of its own (`probes.object_views`), so the size of
+the scene does not change the result. The eyes stand on a grid fixed to the
+world, `PROBE_SPACING_NEAR_PLANES` near planes apart, in `EYE_OCTAVES` rings
+that start `EYE_DIAGONALS` object diagonals out and double in distance. Each
+ring gives each copy at most `OCTAVE_EYES` training eyes and as many held-out
+ones, in free space inside the camera region and aimed at the copy. Coverage,
+spill, silhouette and the ring's radius all use them. A group that none of its
+eyes sees is reported as `unseen` and stays geometry.
+
+For scoring only, `clumps.apart` moves the colour layers of a plane
+`LAYER_GAP_STEPS` ray steps off each other. In one plane, a ray that passes a
+cut-out texel would step past the other layers too. The baked quads stay in one
+plane.
+
 ## Card price
 
 First compare silhouettes against the [alpha-tested source](Bake-Method.md#fidelity-against-a-reference).
@@ -82,15 +162,16 @@ how much of the card fills empty space. The importer checks intersection
 over union on training views and, when available, a ring of side views.
 Material groups must also cover each object they replace.
 
-For groups that pass, the fit chooses the lower **error + price × drawn
-triangles**. Geometry wins ties.<sup>[[174]](../../Citations.md#shoham-1988)</sup><sup>[[175]](../../Citations.md#sullivan-1998)</sup>
-Error sums blurred CIE76 colour differences on held-out probe faces.
-The price estimates how much error one more triangle saves near the
-scene budget. Each copy counts. If the selection exceeds the budget,
-the importer retries at a higher price, then falls back to the all-card
-allocation it already verified.
+A group that passes stays a card when its cards draw fewer triangles than
+the geometry they replace, counting every copy. That geometry is counted at
+its [coarsest floor](Mesh-Import.md#simplify), so the saving is real however
+the scene's budget settles. Geometry wins ties, and gets that floor held out
+of the shared simplification. A curved railing splits until its panels stay
+within 2 px of the outline, or takes its closest split.
 
-A masked quad that wins as geometry keeps its original two triangles
-and gets a mask sampled at its source UVs. For unclaimed rows, the
-importer can reserve a two-sided rectangle per visible bar so the
-shared simplification budget cannot erase the whole row.
+A masked quad that wins as geometry, or whose card fails the checks,
+keeps its original two triangles and gets a mask sampled at its source UVs.
+Any other flat masked unit keeps its card, and so does a masked material
+group that wins as geometry, since geometry would fill the openings. For unclaimed rows, the importer can reserve a two-sided
+rectangle per visible bar so the shared simplification budget cannot
+erase the whole row.

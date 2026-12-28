@@ -35,12 +35,16 @@ def card(centre, half=1.0, away=False):
     return corners, faces
 
 
-def scene(*cards):
+def placed(*cards):
     positions, tris = [], []
     for corners, faces in cards:
         tris += [[len(positions) + i for i in face] for face in faces]
         positions += corners
-    positions, tris = np.array(positions, dtype=float), np.array(tris)
+    return np.array(positions, dtype=float), np.array(tris)
+
+
+def scene(*cards):
+    positions, tris = placed(*cards)
     return positions, tris, soup.rays(soup.Soup(positions, tris))
 
 
@@ -82,10 +86,33 @@ class ImportWiringTests(unittest.TestCase):
                     np.testing.assert_array_equal(points[faces], source.p[source.tri_v])
                     self.assertEqual(boxes, [])
                 else:
-                    corners, box_faces = oriented_box(source.p[np.unique(source.tri_v)])
+                    corners, box_faces = oriented_box(source.p[np.unique(source.tri_v[:stand_ins.BOX_TRIANGLES])])
                     self.assertEqual(len(faces), stand_ins.BOX_TRIANGLES)
                     np.testing.assert_array_equal(points[faces], corners[box_faces])
                     self.assertEqual(boxes, source.object_names)
+
+    def hidden_curtains(self):
+        """Six flat pieces in one plane, two high, of one unseen object."""
+        pieces = [card([4 * x, 3 * y, 0]) for x in range(3) for y in range(2)]
+        positions, tris = placed(*pieces, *pieces[:1])
+        source = SimpleNamespace(p=positions, tri_v=tris[:-2], tri_o=np.zeros(len(tris) - 2, int),
+                                 tri_m=np.zeros(len(tris) - 2, int), object_names=["curtains"], two_sided=False,
+                                 names=["m"], materials={}, textures=[None], colors=None, uv=None, tri_t=None)
+        job = SimpleNamespace(bake=None, settings=SimpleNamespace(double_sided=set()))
+        return source, lambda: mesh_import._missing_stand_ins(source, {(0, 0)}, {0}, [], job, None, None, None)[0]
+
+    def test_an_unseen_objects_stand_in_covers_one_of_its_pieces(self):
+        """A box around all of them is a sheet across the gaps, out through any door the wall leaves open."""
+        source, emit = self.hidden_curtains()
+        self.assertEqual(len(source.tri_v), stand_ins.BOX_TRIANGLES)
+        points, _, faces, _ = emit()
+        self.assertLessEqual(np.ptp(points[np.unique(faces)], axis=0).max(), 2.0)
+
+    def test_a_stand_in_past_the_piece_it_stands_for_stops_the_bake(self):
+        _, emit = self.hidden_curtains()
+        with mock.patch.object(mesh_import, "largest_piece", side_effect=lambda points, faces: np.arange(len(faces))), \
+                self.assertRaisesRegex(SettingsError, "curtains"):
+            emit()
 
     def test_unseen_allocation_floor_matches_emitted_triangle_count(self):
         for count in (2, stand_ins.BOX_TRIANGLES - 1, stand_ins.BOX_TRIANGLES, 19):
@@ -290,7 +317,7 @@ class RegionTests(unittest.TestCase):
         self.assertFalse(seen[owners == 1].any())
         with mock.patch.object(mesh_import, "load_source", return_value=source), \
                 mock.patch.object(shade, "shade_unlit", side_effect=lambda src, m, p, t, d: (p, np.ones_like(p), t)):
-            geometry = mesh_import.bake_geometry(job, SimpleNamespace(region=region), carve=True)
+            geometry = mesh_import.bake_geometry(job, SimpleNamespace(region=region, camera=None), carve=True)
         return geometry, box_minimum(points, tris[owners == 1])
 
     def test_import_emits_the_floor_for_a_fully_hidden_object(self):

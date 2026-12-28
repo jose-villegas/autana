@@ -251,6 +251,11 @@ class CrowdedLevelsTest(unittest.TestCase):
         finest = lit_mesh.finest(mesh)
         self.assertTrue(len(mesh.groups) and not finest.all(), "no coarser level was kept")
 
+    def test_levels_left_out_are_logged_with_the_limit(self):
+        with mock.patch("r3d.lod.bake_levels.log") as log:
+            bake_lit_mesh(*wavy_grid(CROWDED_GRID), lod=True)
+        self.assertRegex(log.call_args.args[0], rf"\d+ of \d+ level groups .* {MAX_VERTICES} vertices")
+
 
 class CoarseColoursTest(unittest.TestCase):
     def test_a_bright_face_with_dark_coarse_corners_stays_lit(self):

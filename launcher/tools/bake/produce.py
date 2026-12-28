@@ -16,6 +16,7 @@ deleted.
 """
 
 import copy
+import functools
 import hashlib
 import importlib.metadata
 import json
@@ -33,6 +34,7 @@ from bake import bake as keys
 KEY_INDEX = "keys"
 REFERENCES = "reference"
 REFERENCE_POSES = "reference-poses"
+MESH_STAGES = "mesh-stages"
 DONE = "done"
 PRUNED = ".pruned"
 REFERENCE_KEEP_DAYS = 14
@@ -133,6 +135,7 @@ def with_source(job, path):
 
 
 def produce_mesh(bake, cache, lock):
+    from r3d.bake_stages import Stages
     from r3d.mesh_bundle import start_file
     from r3d.mesh_import import write_baked
 
@@ -141,8 +144,13 @@ def produce_mesh(bake, cache, lock):
         job = with_source(job, export_file(job.settings, lock, cache))
     with tempfile.TemporaryDirectory() as work:
         start = start_file(job, work)
-        write_baked(job, bake.scene, work, job.asset_name)
-        return record(bake, start, cache)
+        # One folder an output and host: a changed recipe or code finds nothing there under its key.
+        folder = pathlib.Path(cache) / MESH_STAGES / keys.digest([bake.output, keys.relative(bake.source), maker()])
+        stages = Stages(folder, functools.cache(lambda stage: keys.mesh_stage_key(bake, stage, keys.ToolDigests())))
+        write_baked(job, bake.scene, work, job.asset_name, stages=stages)
+        row = record(bake, start, cache)
+        stages.clear()
+        return row
 
 
 def blender_program(given=None):
@@ -196,7 +204,7 @@ def prune_references(cache, now=None):
     runs it before it reads any. Each is renamed aside first, so a delete cut short never leaves one that looks done;
     one that cannot be moved (a file held open) is left for a later bake."""
     now = time.time() if now is None else now
-    for folder in sorted(path for kind in (REFERENCES, REFERENCE_POSES) for path in (pathlib.Path(cache) / kind).glob("*")):
+    for folder in sorted(path for kind in (REFERENCES, REFERENCE_POSES, MESH_STAGES) for path in (pathlib.Path(cache) / kind).glob("*")):
         pruned = folder if folder.name.endswith(PRUNED) else folder.with_name(folder.name + PRUNED)
         try:
             if now - folder.stat().st_mtime <= REFERENCE_KEEP_DAYS * DAY_S:
@@ -265,12 +273,36 @@ class PoseStore:
         return self.root / keys.digest(["reference pose", self.key, poses_text(width, height, lens, near, [pose])])
 
 
-def reference_set(key, job, scene, cache, fresh=None, pose_key=None, trace_key=None):
+def start_cards(bake, cache, lock):
+    """The source triangles a reference `bake` hides from its camera rays, as the card matches of its fit's start, or
+    None when neither this cache nor the lock has that start: choosing them takes the start's whole import.
+    A seeded row's bytes may come from older code, so it is not read."""
+    start = bake.start
+    if start is None:
+        return None
+    row = made(start.key, cache) or lock.get(start.key)
+    if row is None or row.get("seeded"):
+        return None
+    return bundle_cards(keys.fetch_all([start], {start.key: row}, cache)[start])
+
+
+def bundle_cards(path):
+    """The card matches of the start at `path`."""
+    from r3d import mesh_bundle
+
+    entries, copies = mesh_bundle.decode(pathlib.Path(path).read_bytes())
+    # A far impostor stands for its object only at a distance, so the references keep that object.
+    return tuple(copy["match"] for copy in mesh_bundle.masked_copies(entries, copies)
+                 if not copy["mesh"].endswith(mesh_bundle.FAR_SUFFIX))
+
+
+def reference_set(key, job, scene, cache, fresh=None, pose_key=None, trace_key=None, *, hidden_cards=None):
     """The reference set of `job`'s fit under its reference `key` in this cache, prepared there when it has none; or,
     given `fresh`, a run's own folder, in that one, so a run made again never replaces a set another may be
     reading. Given `pose_key` and no `fresh`, its poses come from this cache's PoseStore; without one (a doc stage's
-    or objects report's set, keyed apart from a bake's) every pose is traced. The log says whether it was rendered
-    or reused. Each pose traced is progress for the stage's guard: a set traces for hours, and one still tracing is
+    or objects report's set, keyed apart from a bake's) every pose is traced. `hidden_cards` are the card matches
+    to hide (start_cards); without them the set chooses the cards itself. The log says whether it was rendered or
+    reused. Each pose traced is progress for the stage's guard: a set traces for hours, and one still tracing is
     never taken for hung."""
     from process_tree import progressed
     from r3d.reference_set import prepare_references, reference_inputs
@@ -279,16 +311,17 @@ def reference_set(key, job, scene, cache, fresh=None, pose_key=None, trace_key=N
     reused = (folder / DONE).is_file()
     store = PoseStore(cache, pose_key, trace_key) if pose_key and not fresh else None
 
-    keyed_folder(folder, lambda partial: prepare_references(reference_inputs(job, scene), partial, store, progressed))
+    keyed_folder(folder, lambda partial: prepare_references(reference_inputs(job, scene), partial, store, progressed,
+                                                            hidden_cards=hidden_cards))
     read_references(folder)
     print(f"reference {key}: {'reused' if reused else 'rendered'}", flush=True)
     return folder
 
 
-def held_out_set(job, scene, cache, tools=None, poses=None, camera_flight=None):
+def held_out_set(job, scene, cache, tools=None, poses=None, camera_flight=None, *, hidden_cards=None):
     """Trace the camera path's held-out rows into their scoring cache folder (bake.held_out_key under the tool
     digests `tools`, every stage's when None, with `poses` memoizing the sampled rows), each pose shared through
-    the pose store of the job's reference poses. Returns the folder."""
+    the pose store of the job's reference poses. `hidden_cards` as reference_set takes them. Returns the folder."""
     from process_tree import progressed
     from r3d.import_settings import flight_camera
     from r3d.reference_render import render_sets
@@ -308,7 +341,7 @@ def held_out_set(job, scene, cache, tools=None, poses=None, camera_flight=None):
         camera, flight = camera_flight
         rows = held_out_rows(flight, camera.components["camera"], job.renderer.fit.score)
         poses.write_text(poses_text(*rows))
-        render_sets(inputs, [(poses, reference)], store=store, progress=progressed)
+        render_sets(inputs, [(poses, reference)], store=store, progress=progressed, hidden_cards=hidden_cards)
 
     keyed_folder(folder, render)
     read_references(folder)
@@ -328,12 +361,15 @@ def input_file(bake, cache, lock, dependency=None):
     return keys.fetch_all([given], {given.key: row}, cache)[given]
 
 
-def produce_reference(bake, cache, fresh_references):
+def produce_reference(bake, cache, lock, fresh_references):
     from r3d.reference_set import pack_references, reference_inputs
 
     require_reference_variant(bake.output)
+    cards = start_cards(bake, cache, lock)
+    print(f"reference {bake.key}: " + ("no start to take cards from; choosing them again" if cards is None
+                                       else f"hides the {len(cards)} cards of its start"), flush=True)
     folder = reference_set(bake.key, bake.job, bake.scene, cache, fresh_references, bake.stages.get("reference_pose"),
-                           bake.stages.get("traced_pose"))
+                           bake.stages.get("traced_pose"), hidden_cards=cards)
     with tempfile.TemporaryDirectory() as work:
         target = pathlib.Path(work) / bake.output
         target.write_bytes(pack_references(folder, reference_inputs(bake.job, bake.scene).sets()))
@@ -399,16 +435,21 @@ def produce(bake, cache, lock=None, blender=None, fresh_references=None):
         check_environment(("sound",))
         return produce_sound(bake, cache)
     if bake.kind == "levels":
-        check_environment(("levels",))
+        check_environment(("levels", "weld") if bake.stages["weld"] else ("levels",))
         from r3d.import_settings import seal_camera
         from r3d.lod.levels_stage import levels
         with tempfile.TemporaryDirectory() as work:
             target = pathlib.Path(work) / bake.output
-            fit = input_file(bake, cache, lock or {})
+            fit = input_file(bake, cache, lock or {}).read_bytes()
+            if bake.stages["weld"]:
+                from r3d.lod.colour_steps import welded_fit
+
+                fit = welded_fit(fit, bake.stages["textures"], bake.job.settings)
             start = input_file(bake.start, cache, lock or {})
-            target.write_bytes(levels(fit.read_bytes(), bake.job.asset_name, bake.job.settings.lod,
+            target.write_bytes(levels(fit, bake.job.asset_name, bake.job.settings.lod,
                                       bake.job.settings.meshlet_triangles, start=start.read_bytes(),
-                                      camera=seal_camera(bake.scene)))
+                                      camera=seal_camera(bake.scene), textures=bake.stages["textures"],
+                                      settings=bake.job.settings))
             return record(bake, target, cache)
     if bake.kind == "texture":
         check_environment(("texture",))
@@ -422,7 +463,7 @@ def produce(bake, cache, lock=None, blender=None, fresh_references=None):
         return produce_colours(bake, cache, lock or {})
     if bake.kind == "reference":
         check_environment(("mesh", "reference"))
-        return produce_reference(bake, cache, fresh_references)
+        return produce_reference(bake, cache, lock or {}, fresh_references)
     check_environment(("mesh", "fit") if bake.kind == "fit" else ("mesh",))
     if bake.kind == "fit":
         return produce_fit(bake, cache, lock or {})

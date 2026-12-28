@@ -18,8 +18,8 @@ bool renderer_reserve_lod(entity_t entity, size_t words);
  * call again when a rebuild changes its counts. A mesh with no nodes draws
  * nothing. False when the entity has no renderer or a skinned one, whose
  * mesh its animator writes, when `mesh` has more levels of detail than the
- * coarse bits opened for the loaded mesh hold, or when a cut (MASK1), which
- * stays on, cannot take `mesh`. Textures `mesh` brings draw. */
+ * coarse bits opened for the loaded mesh hold, or when textures that always
+ * draw cannot take `mesh`. Textures `mesh` brings draw. */
 bool renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh);
 
 /* Skins the entity's renderer with the pack's skin `skin_id`, posed by its
@@ -29,10 +29,11 @@ bool renderer_set_skin(entity_t entity, const char* skin_id, scene_failure_t* wh
 
 /* Draws the entity's static renderer, and every textured one under it (a mesh
  * packed in parts is a renderer a part), with its pack mesh's textures
- * (render/texture/) when `on`, else plain; under it a cut stays on. Textures
- * stay open until the scene unloads. False, with the reason in `why` unless
- * NULL, when the entity has no static renderer or textures, its own cut would
- * draw plain, or some do not open or fit; those before keep the change. */
+ * (render/texture/) when `on`, else plain but for those that always draw: a
+ * cut (MASK1) and a picture standing in for geometry. Textures stay open
+ * until the scene unloads. False, with the reason in `why` unless NULL, when
+ * the entity has no static renderer or textures, or some do not open or fit;
+ * those before keep the change. */
 bool renderer_set_textured(entity_t entity, bool on, scene_failure_t* why);
 
 /* Whether the entity's static renderer's pack mesh has textures for

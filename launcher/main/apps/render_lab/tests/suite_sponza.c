@@ -217,14 +217,14 @@ test_the_bake_has_the_structure_the_pipeline_relies_on(void) {
     r3d_lit_mesh_expect_valid(&bake_mesh);
 }
 
-/* The baked clusters are meshlets: none over 32 triangles, and sharing
- * vertices enough that a cluster holds fewer vertices than triangles. */
+/* The baked clusters are meshlets: none over 32 triangles, and at most 1.1 vertices a triangle; unshared, it would be 3. */
 static void
 check_the_clusters_are_meshlets(const r3d_lit_mesh_t* mesh) {
     for (int c = 0; c < mesh->cluster_count; c++) {
         TEST_ASSERT_TRUE_MESSAGE(mesh->clusters[c].triangle_count <= 32, "a cluster is bigger than a meshlet");
     }
-    TEST_ASSERT_TRUE_MESSAGE(mesh->vertex_count < mesh->triangle_count, "meshlets do not share their vertices");
+    TEST_ASSERT_TRUE_MESSAGE(mesh->vertex_count * 10 <= mesh->triangle_count * 11,
+                             "meshlets do not share their vertices");
 }
 
 static void

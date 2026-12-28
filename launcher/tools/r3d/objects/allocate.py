@@ -4,7 +4,7 @@ import math
 from bisect import bisect_right
 from contextlib import ExitStack
 from dataclasses import dataclass
-from functools import cache, cached_property
+from functools import cache, cached_property, lru_cache
 from multiprocessing import get_all_start_methods, get_context, set_forkserver_preload
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,6 +19,7 @@ from r3d.geometry import bounds_diagonal
 from r3d.import_settings import SettingsError
 from r3d.mapped_file import read_mapped, write_mapped
 from r3d.meshopt import load_library
+from r3d.objects import surface_distance, view_raster
 from r3d.objects.detail import SourceSurface, level
 from r3d.objects.view_raster import coverage_width, mask_iou, outline_fill, outline_spill, outline_thickness, polygon_depth
 from r3d.worker_pool import worker_pool
@@ -80,7 +81,7 @@ REFINE_SLACK = 0.01
 # placed 8 times matches at 460 triangles three halvings past the grid's 753.
 FLOOR_REFINE_STEPS = 3
 REFINE_STEPS = 8
-_worker_pieces = ()
+_worker_files = ()
 
 
 @dataclass(frozen=True)
@@ -303,18 +304,32 @@ class SharedError:
     floor_share: float = FLOOR_SHARE
 
 
-def _init_worker(path, layout):
-    global _worker_pieces
-    _worker_pieces = read_mapped(path, layout)
+def _write_pieces(directory, pieces):
+    """One file per piece, so a worker can open and drop each alone; the path and layout of each."""
+    paths = [directory / str(index) for index in range(len(pieces))]
+    return [(path, write_mapped(path, piece)) for path, piece in zip(paths, pieces)]
+
+
+def _init_worker(files):
+    global _worker_files
+    _worker_files = files
+    _worker_piece.cache_clear()
+
+
+@lru_cache(maxsize=1)
+def _worker_piece(index):
+    """The piece a worker is on. Its depth views, distances and searches go with it when the next one opens: kept for
+    every piece of a large scene, they fill each worker's memory."""
+    return read_mapped(*_worker_files[index])
 
 
 def _count_point(task):
     index, error = task
-    return _worker_pieces[index]._sample(error)
+    return _worker_piece(index)._sample(error)
 
 
 def _outline_piece(index):
-    return _worker_pieces[index]._outline_floor
+    return _worker_piece(index)._outline_floor
 
 
 def _measure(pieces, limits, pool=None):
@@ -419,7 +434,7 @@ def _refine(pieces, below, best):
     return calls
 
 
-def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), floor_share=None) -> SharedError:
+def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits()) -> SharedError:
     """Solve the floor and shared error, allowing estimated costs to overrun. `fixed` holds the (drawn, stored)
     triangles outside the pieces; each trial also charges both totals the split reserve of its rest."""
     pieces = tuple(pieces)
@@ -441,8 +456,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
     def fits(result):
         return within(result[1], result[2], drawn, stored)
 
-    shares = FLOOR_SHARES if floor_share is None else (floor_share,)
-    full = trial(0.0, shares[0], full=True)
+    full = trial(0.0, FLOOR_SHARES[0], full=True)
     if fits(full):
         return full[0]
 
@@ -452,12 +466,14 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
         @cache
         def pool():
             load_library()
+            surface_distance.load_library()
+            view_raster.load_library()
             method = "forkserver" if "forkserver" in get_all_start_methods() else "spawn"
             if method == "forkserver":
                 set_forkserver_preload([__name__, "r3d.simplify"])
             directory = stack.enter_context(TemporaryDirectory(prefix="r3d-allocation-"))
-            path = Path(directory) / "pieces"
-            return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(path, write_mapped(path, pieces)),
+            files = _write_pieces(Path(directory), pieces)
+            return stack.enter_context(worker_pool(initializer=_init_worker, initargs=(files,),
                                                    context=get_context(method)))
 
         need_outlines = sorted((i for i, piece in enumerate(pieces)
@@ -467,7 +483,7 @@ def allocate(pieces, drawn, stored, fixed=(0, 0), costs=None, splits=Splits(), f
             for index, floor in zip(need_outlines, pool().map(_outline_piece, need_outlines)):
                 pieces[index].__dict__["_outline_floor"] = floor
 
-        for share in shares:
+        for share in FLOOR_SHARES:
             caps = [cap(piece, share) for piece in pieces]
             high = max(caps, default=0.0)
             _measure(pieces, caps, pool)

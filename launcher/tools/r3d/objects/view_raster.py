@@ -1,14 +1,20 @@
 """Raster coverage and depth in orthographic image space."""
 
+import ctypes
+import functools
+import pathlib
+
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import distance_transform_edt
 from scipy.spatial import ConvexHull
 
-# Pixels of triangle bounding boxes rasterised at once.
-DEPTH_BATCH_PIXELS = 1 << 19
-DEPTH_EDGE_TOLERANCE = 1e-6
-PIXEL_HALF = 0.5
+from native.shared_library import build_shared, find_compiler
+from r3d import log
+
+HERE = pathlib.Path(__file__).resolve().parent
+SOURCE = HERE / "view_depth.c"
+CACHE = HERE.parent / ".cache"
 # A spill ignores its farthest 5% of pixels, and a thickness its thinnest 90%.
 SPILL_PERCENTILE = 95
 THICKNESS_PERCENTILE = 90
@@ -23,62 +29,28 @@ def polygon_mask(pixels, side):
     return np.asarray(image)
 
 
+@functools.cache
+def load_library():
+    """Load the compiled depth rasteriser, building the shared cache if necessary."""
+    lib = build_shared("view_depth", CACHE, (SOURCE,), find_compiler("CC", ("cc", "gcc", "clang"), "C"),
+                       flags=("-ffp-contract=off",), libraries=("-lm",), log=log)
+    pointer = ctypes.c_void_p
+    lib.view_depth_draw.restype = None
+    lib.view_depth_draw.argtypes = pointer, pointer, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, pointer, pointer
+    return lib
+
+
 def polygon_depth(pixels, depths, side, *, conservative=False):
     """Rasterise both nearest depths, optionally sampling edges crossing each pixel."""
-    front = np.full(side * side, np.inf)
-    back = np.full(side * side, -np.inf)
-    a, b, c = np.moveaxis(pixels, 1, 0)
-    ab, ac = b - a, c - a
-    area = ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0]
-    reach = PIXEL_HALF if conservative else 0.0
-    low = np.maximum(np.ceil(pixels.min(axis=1) - 0.5 - reach), 0).astype(int)
-    high = np.minimum(np.floor(pixels.max(axis=1) - 0.5 + reach), side - 1).astype(int)
-    widths, heights = np.maximum(high - low + 1, 0).T
-    visible = np.flatnonzero((conservative | (area != 0)) & (widths > 0) & (heights > 0))
-    batch = np.cumsum(widths[visible] * heights[visible]) // DEPTH_BATCH_PIXELS
-    for indices in np.split(visible, np.flatnonzero(np.diff(batch)) + 1):
-        sizes = widths[indices] * heights[indices]
-        starts = np.cumsum(sizes) - sizes
-        tri = np.repeat(indices, sizes)
-        offset = np.arange(len(tri)) - np.repeat(starts, sizes)
-        y, x = np.divmod(offset, widths[tri])
-        x += low[tri, 0]
-        y += low[tri, 1]
-
-        samples = np.column_stack((x, y)) + 0.5
-        dx, dy = (samples - a[tri]).T
-        denom = np.where(area[tri] != 0, area[tri], 1)
-        u = (dx * ac[tri, 1] - dy * ac[tri, 0]) / denom
-        v = (ab[tri, 0] * dy - ab[tri, 1] * dx) / denom
-        w = 1 - u - v
-        inside = ((area[tri] != 0) & (u >= -DEPTH_EDGE_TOLERANCE)
-                  & (v >= -DEPTH_EDGE_TOLERANCE) & (w >= -DEPTH_EDGE_TOLERANCE))
-        dst = y * side + x
-        za, zb, zc = depths[tri[inside]].T
-        depth = w[inside] * za + u[inside] * zb + v[inside] * zc
-        np.minimum.at(front, dst[inside], depth)
-        np.maximum.at(back, dst[inside], depth)
-        if conservative:
-            _edge_depth(samples[~inside], pixels[tri[~inside]], depths[tri[~inside]], dst[~inside], front, back)
-    return front.reshape(side, side), back.reshape(side, side)
-
-
-def _edge_depth(samples, corners, depths, dst, front, back):
-    # Edge-on triangles and subpixel strips still cover the pixels their edges pass through.
-    for a, b in ((0, 1), (1, 2), (2, 0)):
-        edge = corners[:, b] - corners[:, a]
-        delta = samples - corners[:, a]
-        varying = edge != 0
-        start = np.divide(delta - PIXEL_HALF, edge, out=np.full_like(edge, -np.inf), where=varying)
-        end = np.divide(delta + PIXEL_HALF, edge, out=np.full_like(edge, np.inf), where=varying)
-        enter = np.maximum(np.minimum(start, end).max(axis=1), 0)
-        leave = np.minimum(np.maximum(start, end).min(axis=1), 1)
-        hit = (enter <= leave) & np.all(varying | (np.abs(delta) <= PIXEL_HALF), axis=1)
-        step = depths[hit, b] - depths[hit, a]
-        first = depths[hit, a] + enter[hit] * step
-        last = depths[hit, a] + leave[hit] * step
-        np.minimum.at(front, dst[hit], np.minimum(first, last))
-        np.maximum.at(back, dst[hit], np.maximum(first, last))
+    pixels = np.ascontiguousarray(pixels, dtype=np.float64).reshape(-1, 3, 2)
+    depths = np.ascontiguousarray(depths, dtype=np.float64).reshape(-1, 3)
+    if len(pixels) != len(depths):
+        raise ValueError("each triangle needs three depths")
+    front = np.full((side, side), np.inf)
+    back = np.full((side, side), -np.inf)
+    load_library().view_depth_draw(pixels.ctypes.data, depths.ctypes.data, len(pixels), side, conservative,
+                                   front.ctypes.data, back.ctypes.data)
+    return front, back
 
 
 def mask_iou(source, drawn):

@@ -21,6 +21,7 @@
 #include "render/r3d_span_internal.h"
 #include "render/texture/r3d_span_textured_internal.h"
 #include "render/texture/r3d_texture.h"
+#include "render/texture/r3d_texture_scale.h"
 #include "render/texture/r3d_texture_tint.h"
 #include "suites.h"
 #include "test_alloc.h"
@@ -458,6 +459,17 @@ test_a_level_before_far_level_reads_its_texels(void) {
     draw_corner_far(2, FAR_GREY, minified, LEVEL_2);
     TEST_ASSERT_FALSE_MESSAGE(memcmp(buffers, buffers + (4 * PIXELS), PIXELS * sizeof *buffers) == 0,
                               "the far level drew its texels");
+}
+
+/* A picture that always draws reads its texels from far_level on too: plain, it is blank. */
+static void
+test_a_far_level_of_a_texture_that_always_draws_reads_its_texels(void) {
+    fixture();
+    texture->always = true;
+    clear();
+    draw_corner_far(0, FAR_GREY, minified, 0);
+    draw_corner_far(1, FAR_GREY, minified, LEVEL_2);
+    TEST_ASSERT_EQUAL_UINT16_ARRAY(buffers, buffers + (2 * PIXELS), 2 * PIXELS);
 }
 
 /* Moved texels draw what the entry's did, and the entry is no longer read:
@@ -1799,6 +1811,34 @@ test_a_cluster_without_charts_uses_the_plain_loop(void) {
         TEST_ASSERT_EQUAL_HEX16_ARRAY(depths_of(0), depths_of(1), PIXELS);
     }
 }
+
+/* With the mesh's tiles plain, a cluster leaves the plain loop only for a
+ * chart whose material always draws, on either chart. */
+static void
+test_with_tiles_plain_only_a_cluster_with_a_picture_leaves_the_plain_loop(void) {
+    static const struct {
+        uint8_t charts[R3D_TEXTURE_CHARTS];
+        unsigned plain;
+    } clusters[] = {{{0, R3D_TEXTURE_NONE}, 1}, {{0, 0}, 1}, {{1, R3D_TEXTURE_NONE}, 0}, {{1, 0}, 0}, {{0, 1}, 0}};
+
+    scene_t* s = scene_fixture_pair();
+    place_two_triangles(s, 1);
+    for (size_t k = 0; k < sizeof clusters / sizeof clusters[0]; k++) {
+        const uint8_t codes =
+            clusters[k].charts[1] == R3D_TEXTURE_NONE ? code_at(0, 1) | code_at(1, 1) : code_at(0, 1) | code_at(1, 2);
+        scene_mesh_with(s, SCENE_TRIANGLES, codes, clusters[k].charts, 2);
+        clear();
+        draw_scene(s, 0, false);
+        s->mesh.tiles_plain = true;
+        const uint64_t before = r3d_path_hits("draw.plain_clusters");
+        draw_scene(s, 1, true);
+        TEST_ASSERT_EQUAL_UINT(clusters[k].plain, r3d_path_hits("draw.plain_clusters") - before);
+        if (clusters[k].plain != 0) {
+            TEST_ASSERT_EQUAL_HEX16_ARRAY(colours_of(0), colours_of(1), PIXELS);
+            TEST_ASSERT_EQUAL_HEX16_ARRAY(depths_of(0), depths_of(1), PIXELS);
+        }
+    }
+}
 #endif
 
 /* An unmarked cluster, one without charts and a marked one draw together as
@@ -2890,14 +2930,69 @@ test_in_a_dither_band_a_mask1_chart_draws_whole_and_cut(void) {
                                   "the INDEX4 triangle drew past its band");
 }
 
-/* Whether mesh MESH_ID cuts follows its materials' formats; a mesh with no
+/* The mixed mesh's left triangle is a picture standing in for geometry: its
+ * INDEX4 material always draws. Under a writer, in a blend and with the
+ * mesh's tiles plain it draws as it does textured. */
+static void
+test_an_index4_picture_draws_under_a_writer_in_a_blend_and_with_tiles_plain(void) {
+    scene_t* s = mixed_scene_drawn();
+    s->material[0].always = true;
+    background(2);
+    r3d_span_target_t target = target_at(2);
+    r3d_span_writer_t writer;
+    with_marking_writer(&target, &writer);
+    draw_scene_into(s, &target, true);
+    expect_columns_equal(2, 1, 0, SIDE, "a picture under a writer is not the textured one");
+    background(2);
+    draw_blended_into(s, 2, HALF_WEIGHT, false);
+    expect_columns_equal(2, 1, 0, SIDE, "a picture in a morph is not the textured one");
+    background(2);
+    draw_blended_into(s, 2, HALF_BAND, true);
+    expect_columns_equal(2, 1, 0, SIDE, "a picture in a dither band is not the whole textured one");
+    background(2);
+    s->mesh.tiles_plain = true;
+    draw_scene(s, 2, true);
+    expect_columns_equal(2, 1, 0, SIDE, "a picture beside plain tiles is not the textured one");
+}
+
+/* With its tiles plain a mesh still draws its MASK1 chart cut; its INDEX4 tile draws as the plain mesh does. */
+static void
+test_with_tiles_plain_a_tile_is_plain_and_a_mask1_triangle_is_cut(void) {
+    scene_t* s = mixed_scene_drawn();
+    background(2);
+    s->mesh.tiles_plain = true;
+    draw_scene(s, 2, true);
+    expect_columns_equal(2, 0, 0, LEFT_COLUMNS, "the tile is not the plain one");
+    expect_columns_equal(2, 1, LEFT_COLUMNS, SIDE, "the MASK1 triangle is not the textured one");
+}
+
+/* An entry's byte marks a picture that always draws; a MASK1 one does without it, and another value is refused. */
+static void
+test_an_entry_marks_a_texture_that_always_draws(void) {
+    fixture();
+    asset_view_t view = {.data = ltex, .size = TEX_BYTES};
+    TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, texture));
+    TEST_ASSERT_FALSE(texture->always);
+    ltex[R3D_TEXTURE_AT_ALWAYS] = 1;
+    TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, texture));
+    TEST_ASSERT_TRUE(texture->always);
+    ltex[R3D_TEXTURE_AT_ALWAYS] = 2;
+    TEST_ASSERT_EQUAL(ASSET_ERR_FORMAT, r3d_texture_from_asset(&view, texture));
+    ltex[R3D_TEXTURE_AT_ALWAYS] = 0;
+    const uint32_t mask_bytes = mask_texture_open();
+    view = (asset_view_t){.data = mask_ltex, .size = mask_bytes};
+    TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_from_asset(&view, texture));
+    TEST_ASSERT_TRUE(texture->always);
+}
+
+/* Whether mesh MESH_ID always draws textures follows its materials' formats and marks; a mesh with no
  * LUVS does not, and a material whose header is malformed is reported. */
 static void
-test_a_mesh_cuts_when_its_luvs_names_a_mask1_material(void) {
+test_a_mesh_always_draws_textures_when_its_luvs_names_such_a_material(void) {
     fixture();
     const uint32_t mask_bytes = mask_texture_open();
     const uint32_t uvs_bytes = R3D_TEXTURE_UVS_HEADER_SIZE;
-    for (int material = 0; material <= 2; material++) {
+    for (int material = 0; material <= 3; material++) {
         void* raw;
         uint8_t* base = test_alloc_aligned(PACK_BYTES, ASSET_PACK_BASE_ALIGN, &raw);
         TEST_ASSERT_NOT_NULL(base);
@@ -2912,12 +3007,13 @@ test_a_mesh_cuts_when_its_luvs_names_a_mask1_material(void) {
         if (material == 2) {
             bytes_write_u16(entry + R3D_TEXTURE_AT_VERSION, R3D_TEXTURE_VERSION + 1);
         }
+        entry[R3D_TEXTURE_AT_ALWAYS] = material == 3;
         asset_pack_t pack;
         TEST_ASSERT_EQUAL(ASSET_OK, asset_pack_open(&pack, base, test_pack_finish(&built)));
         bool cuts = true;
-        TEST_ASSERT_EQUAL(material == 2 ? ASSET_ERR_VERSION : ASSET_OK, r3d_texture_mesh_cuts(&pack, MESH_ID, &cuts));
-        TEST_ASSERT_EQUAL(cut, cuts);
-        TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_mesh_cuts(&pack, "other", &cuts));
+        TEST_ASSERT_EQUAL(material == 2 ? ASSET_ERR_VERSION : ASSET_OK, r3d_texture_mesh_always(&pack, MESH_ID, &cuts));
+        TEST_ASSERT_EQUAL(cut || material == 3, cuts);
+        TEST_ASSERT_EQUAL(ASSET_OK, r3d_texture_mesh_always(&pack, "other", &cuts));
         TEST_ASSERT_FALSE(cuts);
         test_free_aligned(raw);
     }
@@ -2930,11 +3026,13 @@ test_a_mesh_cuts_when_its_luvs_names_a_mask1_material(void) {
 #define TINT_DARK_GREY     10                             /* a corner under R3D_TEXTURE_TINT_DARK */
 #define TINT_MID_LEVEL     (R3D_TEXTURE_LIGHT_LEVELS / 2) /* under where a saturated hue clips */
 #define TINT_MID_GREY      (R3D_TEXTURE_COLOURS / 2)
+#define TINT_SIDE          16 /* a triangle's two square sides, ticks */
 
 typedef struct {
     r3d_lit_mesh_t mesh;
     r3d_mesh_texturing_t* texturing;
     r3d_texture_t* material; /* the texturing's one */
+    int16_t (*positions)[3];
     const r3d_texture_tints_t* tints;
 } tint_case_t;
 
@@ -2947,6 +3045,7 @@ tint_case_open(tint_case_t* c, const uint8_t (*colours)[3], int count) {
     }
     uint8_t (*corner)[3] = suite_test_calloc((size_t)count * 3, sizeof *corner);
     uint16_t (*triangle)[3] = suite_test_calloc((size_t)count, sizeof *triangle);
+    int16_t (*position)[3] = suite_test_calloc((size_t)count * 3, sizeof *position);
     r3d_lit_cluster_t* cluster = suite_test_calloc(1, sizeof *cluster);
     uint8_t* codes = suite_test_calloc((size_t)count, sizeof *codes);
     uint8_t (*charts)[R3D_TEXTURE_CHARTS] = suite_test_calloc(1, sizeof *charts);
@@ -2955,12 +3054,17 @@ tint_case_open(tint_case_t* c, const uint8_t (*colours)[3], int count) {
             memcpy(corner[(t * 3) + k], colours[t], sizeof corner[0]);
             triangle[t][k] = (uint16_t)((t * 3) + k);
         }
+        position[(t * 3) + 1][0] = TINT_SIDE;
+        position[(t * 3) + 2][1] = TINT_SIDE;
     }
     memset(codes, TINT_CODES_ALL, (size_t)count);
     memset(charts[0], R3D_TEXTURE_NONE, sizeof charts[0]);
     charts[0][0] = 0;
     *cluster = (r3d_lit_cluster_t){.vertex_count = (uint16_t)(count * 3), .triangle_count = (uint16_t)count};
-    c->mesh = (r3d_lit_mesh_t){.colors = (const uint8_t (*)[3])corner,
+    c->positions = position;
+    c->mesh = (r3d_lit_mesh_t){.positions = (const int16_t (*)[3])position,
+                               .position_scale = 1,
+                               .colors = (const uint8_t (*)[3])corner,
                                .triangles = (const uint16_t (*)[3])triangle,
                                .clusters = cluster,
                                .vertex_count = count * 3,
@@ -3078,6 +3182,91 @@ test_a_dark_triangle_keeps_its_material(void) {
     TEST_ASSERT_NULL(dark.tints);
 }
 
+/* `c`'s tints made with its groups merged up to `limit`; the groups left. */
+static int
+tint_merged(tint_case_t* c, float limit) {
+    void* scratch = suite_test_calloc(1, r3d_texture_tints_scratch_bytes(c->texturing, &c->mesh));
+    TEST_ASSERT_NOT_EQUAL(0, r3d_texture_tints_group(c->texturing, &c->mesh, scratch));
+    r3d_texture_tints_price(c->texturing, &c->mesh, scratch);
+    const int priced = r3d_texture_tints_left(c->texturing, scratch, limit);
+    const int left = r3d_texture_tints_merge(c->texturing, scratch, limit);
+    TEST_ASSERT_EQUAL_INT(priced, left);
+    c->tints = r3d_texture_tints_make(c->texturing, &c->mesh, scratch,
+                                      suite_test_calloc(1, r3d_texture_tints_bytes(c->texturing, &c->mesh, 1 + left)));
+    return left;
+}
+
+/* The least limit that leaves `count` groups or fewer. */
+static float
+tint_limit(const tint_case_t* c, int count) {
+    void* scratch = suite_test_calloc(1, r3d_texture_tints_scratch_bytes(c->texturing, &c->mesh));
+    (void)r3d_texture_tints_group(c->texturing, &c->mesh, scratch);
+    r3d_texture_tints_price(c->texturing, &c->mesh, scratch);
+    float limit = 1.0F;
+    while (r3d_texture_tints_left(c->texturing, scratch, limit) > count) {
+        limit *= 1.1F;
+    }
+    return limit;
+}
+
+/* Below every cost each group keeps its tint, as without merging. */
+static void
+test_a_merge_under_every_cost_changes_no_tint(void) {
+    const uint8_t colours[4][3] = {{200, 40, 40}, {40, 60, 200}, {190, 60, 40}, {40, 180, 50}};
+    tint_case_t whole;
+    tint_case(&whole, colours, 4);
+    tint_case_t c;
+    tint_case_open(&c, colours, 4);
+    TEST_ASSERT_EQUAL_INT(tint_count(&whole), tint_merged(&c, -1.0F));
+    for (int t = 0; t < 4; t++) {
+        TEST_ASSERT_EQUAL_UINT(tint_of(&whole, t), tint_of(&c, t));
+        for (int k = 0; k < 3; k++) {
+            TEST_ASSERT_EQUAL_UINT(tint_channel(&whole, t, k), tint_channel(&c, t, k));
+        }
+    }
+}
+
+/* Two reds and a blue: the reds share a tint first, the blue keeps its own. */
+static void
+test_the_nearest_hues_merge_first(void) {
+    const uint8_t colours[3][3] = {{200, 40, 40}, {40, 60, 200}, {190, 60, 40}};
+    tint_case_t c;
+    tint_case_open(&c, colours, 3);
+    TEST_ASSERT_EQUAL_INT(2, tint_merged(&c, tint_limit(&c, 2)));
+    TEST_ASSERT_EQUAL_UINT(tint_of(&c, 0), tint_of(&c, 2));
+    TEST_ASSERT_NOT_EQUAL(tint_of(&c, 0), tint_of(&c, 1));
+    TEST_ASSERT_GREATER_THAN(tint_channel(&c, 1, 0), tint_channel(&c, 1, 2));
+}
+
+/* Of two hues as far from the material's own, the small triangle's gives way,
+ * whichever of the two it is, and draws the material. */
+static void
+test_the_larger_area_keeps_its_hue(void) {
+    const uint8_t colours[2][3] = {{200, 40, 40}, {40, 60, 200}};
+    for (int large = 0; large < 2; large++) {
+        tint_case_t c;
+        tint_case_open(&c, colours, 2);
+        memset(c.material->tint, 128, sizeof c.material->tint);
+        c.positions[(large * 3) + 1][0] = TINT_SIDE * 100;
+        c.positions[(large * 3) + 2][1] = TINT_SIDE * 100;
+        TEST_ASSERT_EQUAL_INT(1, tint_merged(&c, tint_limit(&c, 1)));
+        TEST_ASSERT_NOT_EQUAL(0, tint_of(&c, large));
+        TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, 1 - large));
+    }
+}
+
+/* Past every cost no tint is left: every triangle draws its material. */
+static void
+test_a_merge_over_every_cost_leaves_the_material(void) {
+    const uint8_t colours[2][3] = {{200, 40, 40}, {40, 60, 200}};
+    tint_case_t c;
+    tint_case_open(&c, colours, 2);
+    TEST_ASSERT_EQUAL_INT(0, tint_merged(&c, tint_limit(&c, 0)));
+    TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, 0));
+    TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, 1));
+    TEST_ASSERT_EQUAL_size_t(0, r3d_texture_tints_bytes(c.texturing, &c.mesh, 0));
+}
+
 /* A mesh with no vertex colours takes no tints. */
 static void
 test_a_mesh_without_vertex_colours_takes_no_tints(void) {
@@ -3102,6 +3291,73 @@ test_a_mesh_without_an_index4_palette_takes_no_scratch(void) {
     TEST_ASSERT_EQUAL_size_t(0, r3d_texture_tints_scratch_bytes(c.texturing, &c.mesh));
 }
 
+/* Opens the fixture's entry again with `scale` in its header. */
+static asset_status_t
+open_scaled(int scale, r3d_texture_t* out) {
+    ltex[R3D_TEXTURE_AT_SCALE] = (uint8_t)scale;
+    const asset_view_t view = {ltex, TEX_BYTES};
+    return r3d_texture_from_asset(&view, out);
+}
+
+/* Each palette channel shifted down by the scale lights as the unscaled one. */
+static void
+test_a_scaled_palette_lights_as_the_unscaled_one(void) {
+    fixture();
+    r3d_texture_t* scaled = suite_test_calloc(1, sizeof *scaled);
+    uint8_t* palette = suite_test_calloc(TEXELS_OFF - PALETTE_OFF, 1);
+    memcpy(palette, ltex + PALETTE_OFF, TEXELS_OFF - PALETTE_OFF);
+    for (int scale = 0; scale <= 4; scale++) {
+        for (size_t i = 0; i < TEXELS_OFF - PALETTE_OFF; i++) {
+            ltex[PALETTE_OFF + i] = (uint8_t)(palette[i] >> scale);
+        }
+        TEST_ASSERT_EQUAL(ASSET_OK, open_scaled(scale, scaled));
+        TEST_ASSERT_EQUAL_MEMORY(texture->colormap, scaled->colormap, sizeof scaled->colormap);
+    }
+}
+
+/* A scale carries a colour past twice the mean, and white clamps. */
+static void
+test_a_scale_carries_a_colour_past_twice_the_mean(void) {
+    fixture();
+    const int level = R3D_TEXTURE_LIGHT_LEVELS / 8;
+    memset(ltex + PALETTE_OFF + R3D_TEXTURE_PALETTE_STRIDE, UINT8_MAX, R3D_TEXTURE_TINT_RGB);
+    r3d_texture_t* scaled = suite_test_calloc(1, sizeof *scaled);
+    for (int scale = 0; scale <= R3D_TEXTURE_SCALE_MAX; scale++) {
+        TEST_ASSERT_EQUAL(ASSET_OK, open_scaled(scale, scaled));
+        const int lit = ((UINT8_MAX << scale) * level * UINT8_MAX) / (R3D_TEXTURE_ONE * (R3D_TEXTURE_LIGHT_LEVELS - 1));
+        const uint16_t native = rgb565_swap(scaled->colormap[level][1]);
+        TEST_ASSERT_INT_WITHIN(1, mathi_min(lit, UINT8_MAX) >> 2, (int)rgb565_g6(native));
+    }
+}
+
+/* Lighting a scaled texture again, or a copy of it, keeps its scale. */
+static void
+test_a_scaled_texture_keeps_its_scale_when_lit_again(void) {
+    fixture();
+    r3d_texture_t* scaled = suite_test_calloc(1, sizeof *scaled);
+    TEST_ASSERT_EQUAL(ASSET_OK, open_scaled(1, scaled));
+    r3d_texture_t* copy = suite_test_calloc(1, sizeof *copy);
+    *copy = *scaled;
+    r3d_texture_light(copy, ltex + R3D_TEXTURE_AT_TINT);
+    TEST_ASSERT_TRUE(memcmp(texture->colormap, copy->colormap, sizeof copy->colormap) != 0);
+    TEST_ASSERT_EQUAL_MEMORY(scaled->colormap, copy->colormap, sizeof copy->colormap);
+}
+
+/* A scale past the last, or a byte set after it, is refused. */
+static void
+test_a_scale_past_the_last_and_the_reserved_bytes_are_refused(void) {
+    fixture();
+    TEST_ASSERT_EQUAL(ASSET_OK, open_scaled(R3D_TEXTURE_SCALE_MAX, texture));
+    TEST_ASSERT_EQUAL(ASSET_ERR_FORMAT, open_scaled(R3D_TEXTURE_SCALE_MAX + 1, texture));
+    TEST_ASSERT_EQUAL(ASSET_ERR_FORMAT, open_scaled(UINT8_MAX, texture));
+    for (int i = 0; i < (int)R3D_TEXTURE_RESERVED_BYTES; i++) {
+        ltex[R3D_TEXTURE_AT_RESERVED + i] = 1;
+        TEST_ASSERT_EQUAL(ASSET_ERR_FORMAT, open_scaled(0, texture));
+        ltex[R3D_TEXTURE_AT_RESERVED + i] = 0;
+    }
+    TEST_ASSERT_EQUAL(ASSET_OK, open_scaled(0, texture));
+}
+
 void
 run_r3d_texture_suite(void) {
 #if R3D_PATHS
@@ -3118,11 +3374,16 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_gentle_triangle_draws_the_expected_depth_plane);
     RUN_TEST(test_sliver_writes_constant_depth);
     RUN_TEST(test_a_level_before_far_level_reads_its_texels);
+    RUN_TEST(test_a_far_level_of_a_texture_that_always_draws_reads_its_texels);
     RUN_TEST(test_a_mask1_triangle_at_the_far_level_keeps_its_holes);
     RUN_TEST(test_writers_mark_exactly_the_pixels_a_far_fill_drew);
     RUN_TEST(test_moved_texels_draw_without_the_entry);
     RUN_TEST(test_texel_at_the_mean_draws_the_vertex_colour);
     RUN_TEST(test_entry_rejects_bad_headers);
+    RUN_TEST(test_a_scaled_palette_lights_as_the_unscaled_one);
+    RUN_TEST(test_a_scale_carries_a_colour_past_twice_the_mean);
+    RUN_TEST(test_a_scaled_texture_keeps_its_scale_when_lit_again);
+    RUN_TEST(test_a_scale_past_the_last_and_the_reserved_bytes_are_refused);
     RUN_TEST(test_mask1_entry_opens_with_its_format_levels_and_texels);
     RUN_TEST(test_mask1_level_0_side_below_4_is_refused);
     RUN_TEST(test_mask1_last_level_below_4_is_refused);
@@ -3170,6 +3431,7 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_luvs_names_a_material_the_pack_lacks);
 #if R3D_PATHS
     RUN_TEST(test_a_cluster_without_charts_uses_the_plain_loop);
+    RUN_TEST(test_with_tiles_plain_only_a_cluster_with_a_picture_leaves_the_plain_loop);
 #endif
     RUN_TEST(test_a_draw_goes_from_plain_clusters_back_to_a_textured_one);
     RUN_TEST(test_only_triangles_on_a_chart_draw_textured);
@@ -3200,11 +3462,18 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_under_a_writer_a_mesh_with_no_vertex_colours_draws_plain);
     RUN_TEST(test_in_a_morph_a_mask1_chart_is_cut_and_an_index4_one_is_plain);
     RUN_TEST(test_in_a_dither_band_a_mask1_chart_draws_whole_and_cut);
-    RUN_TEST(test_a_mesh_cuts_when_its_luvs_names_a_mask1_material);
+    RUN_TEST(test_an_index4_picture_draws_under_a_writer_in_a_blend_and_with_tiles_plain);
+    RUN_TEST(test_with_tiles_plain_a_tile_is_plain_and_a_mask1_triangle_is_cut);
+    RUN_TEST(test_an_entry_marks_a_texture_that_always_draws);
+    RUN_TEST(test_a_mesh_always_draws_textures_when_its_luvs_names_such_a_material);
     RUN_TEST(test_two_hues_on_a_material_take_a_tint_each);
     RUN_TEST(test_one_hue_takes_one_tint);
     RUN_TEST(test_a_material_takes_at_most_its_tints);
     RUN_TEST(test_a_dark_triangle_keeps_its_material);
+    RUN_TEST(test_a_merge_under_every_cost_changes_no_tint);
+    RUN_TEST(test_the_nearest_hues_merge_first);
+    RUN_TEST(test_the_larger_area_keeps_its_hue);
+    RUN_TEST(test_a_merge_over_every_cost_leaves_the_material);
     RUN_TEST(test_a_mesh_without_vertex_colours_takes_no_tints);
     RUN_TEST(test_a_mesh_without_an_index4_palette_takes_no_scratch);
 }

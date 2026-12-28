@@ -27,6 +27,7 @@ class PathLight:
         """`indirect` is the scene's `[bake].indirect` (bounces, rays) and `albedo_boost` its `[indirect]` boost, which
         belongs to the exported materials. Pure transport: the intensity is applied where the light is summed.
         Ambient has no transport meaning and stays with `light.light`."""
+        self.built_from = source, lights, double_sided, indirect, albedo_boost, variant
         emitters = [item for item in baked_lights(lights) if item["type"] != "ambient"]
         source.corner_normals = corner_normals(source.p, source.tri_v)
         variant = variant or ray_query.VARIANT
@@ -36,6 +37,10 @@ class PathLight:
         # Mitsuba counts the ray itself as depth 1, so each bounce adds one.
         self.integrator = self.mi.load_dict(integrator(indirect.bounces + 1, self.scene.masked))
         self.rays = indirect.rays
+
+    def __reduce__(self):
+        """Pickled as what it is built from: the exported scene is built again."""
+        return type(self), self.built_from
 
     def bounce(self, points, normals, ray_offset, frame=fixed_frame):
         """device_bounce for NumPy points and unit normals."""

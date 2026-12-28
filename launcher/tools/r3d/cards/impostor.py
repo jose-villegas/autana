@@ -317,19 +317,17 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
             return RayQuery(model.p, model.tri_v, variant=view.query.variant,
                             hit_filter=AlphaTest(model, cutoff, masked)), owners
 
-        drawn = {}
-
-        def level_version(pixels):
+        def level_mesh(pixels):
+            """The cut drawn at `pixels`, placed, and its triangles: one array object per cut."""
             level_points, level_tris = levels[object_id](view.tolerance * 2 * radius / pixels)
-            key = id(level_tris)
-            if key not in drawn:
-                level_points = place(level_points, copy.linear, copy.position)
-                level = with_triangles(src, np.concatenate([src.tri_v[keep], level_tris + len(src.p)]),
-                                       np.concatenate([src.tri_t[keep], np.zeros_like(level_tris)]),
-                                       np.concatenate([src.tri_m[keep], np.full(len(level_tris), len(src.textures))]),
-                                       p=np.concatenate([src.p, level_points]), textures=[*src.textures, None])
-                drawn[key] = version(level, len(level_tris), alpha), level_points
-            return drawn[key]
+            return place(level_points, copy.linear, copy.position), level_tris
+
+        def level_version(level_points, level_tris):
+            level = with_triangles(src, np.concatenate([src.tri_v[keep], level_tris + len(src.p)]),
+                                   np.concatenate([src.tri_t[keep], np.zeros_like(level_tris)]),
+                                   np.concatenate([src.tri_m[keep], np.full(len(level_tris), len(src.textures))]),
+                                   p=np.concatenate([src.p, level_points]), textures=[*src.textures, None])
+            return version(level, len(level_tris), alpha)
 
         cards = {}
 
@@ -355,12 +353,18 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
             return cards[index]
 
         versions = [(view.query, src.tri_o), None, None]
-        level_points = np.concatenate([level_version(pixels)[1] for pixels in steps])
+        level_points = np.concatenate([level_mesh(pixels)[0] for pixels in steps])
         card_points = [place(shape['positions'], copy.linear, copy.position) for shape in impostor.shapes()]
         points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), *card_points, level_points])
         extent = np.linalg.norm(points - source_centre, axis=1).max() * scale
+        shown_level = None
         for pixels, views in zip(steps, eyes):
-            versions[1] = level_version(pixels)[0]
+            # Each version holds the whole source and its textures. A lower height never draws a finer cut again, so
+            # one version is kept at a time.
+            mesh = level_mesh(pixels) if len(views) else None
+            if mesh is not None and mesh[1] is not shown_level:
+                shown_level, versions[1] = mesh[1], None
+                versions[1] = level_version(*mesh)
             for eye in views:
                 toward = eye if to_source is None else place(eye[None], *to_source)[0]
                 shown = card_version(impostor.view(np.linalg.solve(copy.linear, toward - source_centre)))

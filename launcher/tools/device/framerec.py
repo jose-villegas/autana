@@ -54,12 +54,12 @@ HEADER = struct.Struct(f"<HHHH{read_define(FORMAT_HEADER, 'FRAME_RECORD_BUILD_ID
 PACK = struct.Struct("<BI32s")
 FRAME = struct.Struct("<IIBHHI")
 CHOICE = struct.Struct("<hBBHHH")
-MESH = struct.Struct("<HBBBBB" + "BII" * 3 + "16f")
+MESH = struct.Struct("<HBBBBB" + "BII" * 3 + "16f" + "f")
 POSE = struct.Struct("<HHH" + "BII")
 DYNMESH = struct.Struct("<HBBiIIBII")
 CURVES = struct.Struct("<IHIB")
 TEXTURING = struct.Struct("<IIIIIIIB")
-MATERIAL = struct.Struct("<BBB512H")
+MATERIAL = struct.Struct("<BBBB512H")
 BLOB = struct.Struct("<10fB")
 TUNE = struct.Struct("<32si")
 CHECK = struct.Struct("<IHHI")
@@ -135,7 +135,8 @@ def decode_mesh(body):
     kinds = {number: name for name, number in MESH_KINDS.items()}
     return {"index": index, "kind": kinds.get(kind, kind), "placed": bool(placed), "faces": bool(faces),
             "textured": bool(textured), "backdrop": bool(backdrop),
-            "positions": where[0], "colours": where[1], "batch": where[2], "model": list(fields[15:])}
+            "positions": where[0], "colours": where[1], "batch": where[2], "model": list(fields[15:31]),
+            "tints_merged": fields[31]}
 
 
 def framed_records(data):

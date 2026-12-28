@@ -12,6 +12,7 @@ try:
     from r3d import geometry, meshopt
     from r3d.lod.levels import build_levels
     from r3d.objects import detail
+    from r3d.objects.surface_distance import SurfaceDistance
     from test_r3d_lod import wavy_grid
 except ImportError:
     np = None
@@ -41,6 +42,17 @@ def sphere(radius=1.0, rings=RINGS):
 @unittest.skipIf(np is None, "needs the r3d environment")
 class LevelTest(unittest.TestCase):
 
+    def test_native_distance_matches_the_array_search_bit_for_bit(self):
+        rng = np.random.default_rng(7)
+        for case in range(60):
+            scale = 10. ** (case % 6 - 2)
+            points = rng.normal(size=(40, 3)) * scale + 30. * scale * (case % 2)
+            if case % 3 == 0:
+                points = np.round(points / scale) * scale
+            corners = points[rng.integers(0, len(points), (1 + case, 3))]
+            queries = np.concatenate([points, rng.normal(size=(40, 3)) * scale])
+            expected = geometry.nearest_triangles(queries, geometry.triangle_search(corners))[2].max()
+            self.assertEqual(SurfaceDistance(corners).farthest(queries), expected, case)
     def test_curved_sheet_simplifies_with_both_flaps_intact(self):
         size = 12
         positions, tris = wavy_grid(n=size)

@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from r3d.cards import decide, CARD_RING_VIEWS
+from r3d.cards import clumps, decide, CARD_RING_VIEWS
 from r3d.cards.bake import silhouette_rule
 from r3d.cards.choose import card_from, plane_axes
 from r3d.cards.switch_inputs import bake_inputs
@@ -47,7 +47,7 @@ def bounded_card(card, bounds, up):
     return dict(card, a=a, b=b, lo=lo, hi=hi) if (hi > lo).all() else card
 
 
-def crossed_cards(points, area, bounds, *, bounded=False):
+def crossed_cards(points, area, bounds, *, bounded=False, upright=CROSSED_VERTICAL_CARDS):
     """Silhouette cards through the opaque centroid, with depth reaching the source vertices."""
     if not area.sum():
         return []
@@ -63,7 +63,7 @@ def crossed_cards(points, area, bounds, *, bounded=False):
         # the principal axes, the one facing across the shape first, keep its widest and its side outline whole.
         normals = np.stack([tangent, principal])
     else:
-        angles = np.linspace(0., np.pi, CROSSED_VERTICAL_CARDS, endpoint=False)
+        angles = np.linspace(0., np.pi, upright, endpoint=False)
         normals = np.outer(np.cos(angles), principal) + np.outer(np.sin(angles), tangent)
     # Ray origins and mesh vertices are stored as float32 by the tracer.
     padding = np.spacing(np.float32(np.abs(bounds).max()))
@@ -103,18 +103,21 @@ def ring_views(points, area, copies, training, camera_floor):
 
 def card_prediction(src, group, shape, targets, keep_alpha):
     """One occluding scene for all views of a placement."""
+    if group.clump:
+        shape = shape | {'positions': clumps.apart(shape['positions'], group.copies)}
     candidate = replace_with_cards(src, shape, group.copies, ~targets, nearest=group.unit is not None)
     return candidate, RayQuery(candidate.p, candidate.tri_v, hit_filter=AlphaTest(candidate, keep_alpha))
 
 
-def silhouette_iou(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None, prediction=None):
+def silhouette_iou(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None, prediction=None, least=1):
     """Mean silhouette overlap over faces where either mesh shows the group."""
-    report = score_views(src, group, shape, query, faces, keep_alpha, face_lens, targets=targets, prediction=prediction)
+    report = score_views(src, group, shape, query, faces, keep_alpha, face_lens, targets=targets, prediction=prediction,
+                         least=least)
     return None if report is None else report['iou']
 
 
-def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None, prediction=None):
-    """Silhouette IoU by view, plus pooled hit counts, precision and recall."""
+def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targets=None, prediction=None, least=1):
+    """Silhouette IoU by view that shows `least` pixels or more, plus pooled hit counts, precision and recall."""
     if not len(faces):
         return None
     if targets is None:
@@ -154,7 +157,7 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targe
             end = start + (side ** 2 if selected is None else len(selected))
             common = int(np.count_nonzero(expected[start:end] & actual[start:end]))
             either = int(np.count_nonzero(expected[start:end] | actual[start:end]))
-            if either:
+            if either >= least:
                 by_view.append(common / either)
             intersection += common
             union += either

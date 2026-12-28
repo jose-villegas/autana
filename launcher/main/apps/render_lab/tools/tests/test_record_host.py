@@ -2,7 +2,7 @@
 
     python -m unittest discover -s launcher/main/apps/render_lab/tools/tests
 
-Builds the render lab's host renderer once, records three scenes and parses
+Builds the render lab's host renderer once, records its scenes and parses
 each stream: one FRAME per frame drawn, a keyframe every keyframe_every
 frames carrying a MESH for every drawn mesh and naming its packs (a scene's
 resident copies of pack meshes by the entries they copy), a CHECK
@@ -42,6 +42,8 @@ RECORDED = {
     "contacts": ["--scene", "capybara-sponza"],
     # A held camera: settle refines quiet rows between keyframes.
     "held": ["--scene", "stress-curve-dense"],
+    # The scene with the most texture tints.
+    "tints": ["--scene", "bistro", "--set", "render_lab.textures=1"],
 }
 BUILT_DATA = ("curves", "textured", "foliage", "contacts", "held")
 
@@ -122,6 +124,24 @@ class RecordHost(unittest.TestCase):
                                str(path.with_suffix(".bmp")), *args],
                               capture_output=True, text=True, timeout=600,
                               env=dict(os.environ, AUTANA_ASSET_DIR=str(self.out / "assets")))
+
+    def test_replay_merges_tints_as_far_as_the_stream_says(self):
+        self.stream("tints")
+        data = bytearray((self.out / "tints.frec").read_bytes())
+        at = tinted = 0
+        while at < len(data):
+            kind, length = framerec.HEAD.unpack_from(data, at)
+            body = at + framerec.HEAD.size
+            if kind == framerec.RECORD_TYPES["MESH"]:
+                *fields, merged = framerec.MESH.unpack_from(data, body)
+                if merged < 0:
+                    framerec.MESH.pack_into(data, body, *fields, 1e30)
+                    tinted += 1
+            at = body + length
+        self.assertGreater(tinted, 0)
+        path = self.out / "tints-merged.frec"
+        path.write_bytes(data)
+        self.assertIn("DIFFERS", self.replay(path, "--check").stderr)
 
     def from_keyframe(self, name, keep=lambda kind: True):
         """The stream's header, then its frames from its second keyframe on, records `keep` passes."""

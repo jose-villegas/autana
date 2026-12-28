@@ -18,6 +18,7 @@
 #include "display/display.h"
 #include "gfx/gfx.h"
 #include "render/context/render_context.h"
+#include "render/r3d_lit_mesh.h"
 #include "render/texture/r3d_texture.h"
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
@@ -89,9 +90,10 @@ check_room(const char* scene, size_t largest, const visit_bytes_t* visit) {
     TEST_ASSERT_TRUE_MESSAGE(largest >= needed, line);
 }
 
-/* The bake keeps its meshes' copies until the scene closes, so a bake that
- * grows any of them takes from a visit: this names the family, the need and
- * the room, where the visit itself would only fail to draw. */
+/* The bake keeps its meshes' copies, and its texels once its textures are on,
+ * until the scene closes, so a bake that grows any of them takes from a
+ * visit: this names the family, the need and the room, where the visit
+ * itself would only fail to draw. Measured with textures on, which holds the most. */
 static void
 test_every_family_leaves_a_profiled_visit_its_room(void) {
     for (int f = 0; f < BAKED_FAMILY_COUNT; f++) {
@@ -102,6 +104,11 @@ test_every_family_leaves_a_profiled_visit_its_room(void) {
         (void)scene_bounds(scene); /* resolves the scene: the bake takes its copies */
         scene_failure_t why;
         TEST_ASSERT_FALSE_MESSAGE(scene_failure(scene, &why), family->scene);
+        const entity_t bake = entity_find(scene, name_hash(family->bake));
+        TEST_ASSERT_FALSE_MESSAGE(handle_is_none(bake), family->bake);
+        if (renderer_has_textures(bake)) {
+            TEST_ASSERT_TRUE_MESSAGE(renderer_set_textured(bake, true, NULL), family->scene);
+        }
         const size_t largest = memory_largest_block(MEMORY_APP);
         const visit_bytes_t visit = measure_visit(scene, family);
         scene_suite_release(&loaded);
@@ -109,18 +116,23 @@ test_every_family_leaves_a_profiled_visit_its_room(void) {
     }
 }
 
+/* Whether `e` draws its tiles, not only the textures that always draw, such as a leaf card. */
+static bool
+draws_tiles(entity_t e) {
+    const r3d_lit_mesh_t* mesh = renderer_mesh(e);
+    return mesh->texturing != NULL && !mesh->tiles_plain;
+}
+
 /* Turns `bake`'s textures `on` and asserts every part under it took the
- * setting; returns how many. A cut, such as a leaf card, draws either way. */
+ * setting; returns how many. */
 static int
 check_parts_textured(entity_t bake, bool on) {
     int parts = 0;
     TEST_ASSERT_TRUE_MESSAGE(renderer_set_textured(bake, on, NULL), entity_name(bake));
-    TEST_ASSERT_EQUAL_MESSAGE(on, renderer_mesh(bake)->texturing != NULL, entity_name(bake));
+    TEST_ASSERT_EQUAL_MESSAGE(on, draws_tiles(bake), entity_name(bake));
     for (entity_t e = entity_next(bake, ENTITY_NONE); !handle_is_none(e); e = entity_next(bake, e)) {
-        const r3d_mesh_texturing_t* drawn = renderer_has_textures(e) ? renderer_mesh(e)->texturing : NULL;
-        const bool cuts = drawn != NULL && r3d_texture_texturing_cuts(drawn);
-        if (renderer_has_textures(e) && !cuts) {
-            TEST_ASSERT_EQUAL_MESSAGE(on, drawn != NULL, entity_name(e));
+        if (renderer_has_textures(e)) {
+            TEST_ASSERT_EQUAL_MESSAGE(on, draws_tiles(e), entity_name(e));
             parts++;
         }
     }

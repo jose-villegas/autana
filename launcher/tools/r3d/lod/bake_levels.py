@@ -3,13 +3,14 @@ clusters with their colours, and the group records the device's pick reads
 (render/r3d_lit_mesh.h, docs/render/frame/Levels-of-Detail.md).
 
 Each sidedness gets its own hierarchy (levels.py), welded and position-only,
-with the positions both share locked so the two never part. clusterlod's
+with the positions both share locked so the two never part. Triangles on a
+picture page join neither, and every level draws them as they are. clusterlod's
 finest clusters are level 0 and keep the bake's own triangles and colours. A
 coarser cluster's vertices are a subset of the finer ones; its group's inner
 vertices are pushed outward until no finer vertex lies outside it, at most by
-the group's error, so a coarser level covers what the finer one covered, short
-of rounding to ticks and of a point next to the locked border. Its
-border stays where the finer level put it, and neighbours never crack. A
+what the simplifier moved them, so a coarser level covers what the finer one
+covered, short of rounding to ticks and of a point next to the locked border.
+Its border stays where the finer level put it, and neighbours never crack. A
 coarse cluster fits its vertex colours to samples across its faces. Each
 sample reads the nearest level-0 point facing its way, as does the middle
 of each flat triangle.
@@ -20,17 +21,18 @@ at least its error. A group that would not fit the format's int16 bounds or
 uint16 error is dropped with every group above it: its finer clusters stay
 drawn at every distance. Groups join finest first, and the first whose
 clusters would take the mesh past the format's vertex, triangle or cluster
-count is dropped with every coarser one.
+count is dropped with every coarser one. Every group left out is logged.
 """
 
 from collections import defaultdict
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import numpy as np
 from scipy.spatial import cKDTree
 
 from r3d.geometry import closest_point_on_triangles, edge_uses, face_normals, vertex_normals
-from r3d import face_fit, lit_mesh
+from r3d import face_fit, lit_mesh, log
 from r3d.lit_mesh import oriented
 from r3d.lod.levels import build_levels
 from r3d.mesh_asset import LOD_ENCLOSE_MARGIN, LOD_NONE
@@ -155,18 +157,18 @@ class Level0:
         return self.face[self.nearest(points, normals)[0]]
 
 
-def quantised_groups(sphere, error, sources):
+def quantised_groups(sphere, error, sources, pushed=0.0):
     """(rows, kept): each group's (centre, radius, error) in ticks, rounded
     outward and up and grown to hold every group in `sources[g]` (all of a
-    lower id) with LOD_ENCLOSE_MARGIN to spare, and whether it fits the
-    format; a group over a dropped one is dropped."""
+    lower id) with LOD_ENCLOSE_MARGIN to spare and vertices `pushed` out of it,
+    and whether it fits the format; a group over a dropped one is dropped."""
     rows = np.zeros((len(sphere), 5), dtype=np.int64)
+    pushed = np.broadcast_to(pushed, len(sphere))
     kept = np.ones(len(sphere), dtype=bool)
     for g in range(len(sphere)):
         centre = np.rint(sphere[g, :3]).astype(np.int64)
         shift = np.linalg.norm(sphere[g, :3] - centre)
-        # The push moves a vertex by at most the error, outward of the sphere clusterlod measured.
-        radius = int(np.ceil(sphere[g, 3] + shift + error[g]))
+        radius = int(np.ceil(sphere[g, 3] + shift + pushed[g]))
         err = int(np.ceil(error[g]))
         for s in sources[g]:
             kept[g] &= kept[s]
@@ -190,13 +192,28 @@ def within_format(rows, kept, cost, used):
     return kept
 
 
-def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster):
+def log_left_out(rows, representable, kept):
+    """Log the level groups the mesh goes without, and which of the format's limits each count is for."""
+    def count(left_out, why):
+        if left_out.any():
+            log(f"levels: {left_out.sum()} of {len(rows)} level groups left out, from an error of "
+                f"{rows[left_out, 4].min()} ticks up: {why}")
+
+    count(~representable, "bounds or error past the format's 16 bits, or over such a group")
+    count(representable & ~kept, f"the mesh would pass {lit_mesh.MAX_VERTICES} vertices, "
+                                 f"{lit_mesh.MAX_TRIANGLES} triangles or {lit_mesh.MAX_CLUSTERS} clusters")
+
+
+def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, pictures=None, coarse_parts=None):
     """The levels of a welded bake (q ticks, col and face colours or None,
     tris rows into q, double per triangle), clusters of at most
     meshlet_triangles; triangles whose corners share a position draw nothing
     and are left out. `cluster`, per row and ascending, is the plain bake's
     cluster each triangle sits in: those clusters, in that order and their
-    rows in order, are the finest level."""
+    rows in order, are the finest level. Those on `pictures`
+    (held_pages.Pictures) are in no group, so every level draws them as they
+    are, and the levels hold every vertex one has a corner at. `coarse_parts`
+    (source_charts.filling(), over ticks) cuts the coarser levels' clusters."""
     welded, wid = np.unique(q, axis=0, return_inverse=True)
     wid = wid.reshape(-1)
     wt = wid[tris]
@@ -206,13 +223,18 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster):
     for side in (0, 1):
         used[side, wt[keep & (double == side)].reshape(-1)] = True
     shared = used[0] & used[1]
+    paged = np.zeros(len(tris), dtype=bool)
+    if pictures is not None:
+        paged = pictures.page >= 0
+        shared[wid[pictures.corner]] = True
     level0 = Level0(q, col, tris[keep], None if face is None else np.asarray(face)[keep])
-    entries, coarse, spheres, errors, sources = [], [], [], [], []
+    entries = [_entry(tris, face, double[rows[0]], rows) for rows in _runs(np.flatnonzero(keep & paged), cluster)]
+    coarse, spheres, errors, sources, pushed = [], [], [], [], []
     for side in (0, 1):
-        member = np.flatnonzero(keep & (double == side))
+        member = np.flatnonzero(keep & (double == side) & ~paged)
         if len(member):
             levels = build_levels(welded, wt[member], meshlet_triangles, shared,
-                                  np.unique(cluster[member], return_counts=True)[1])
+                                  np.unique(cluster[member], return_counts=True)[1], two_sided=bool(side))
             side_entries, side_coarse, side_groups = side_levels(levels, welded, wt, tris, face, member, side,
                                                                  len(spheres))
             entries += side_entries
@@ -220,22 +242,50 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster):
             spheres += side_groups[0]
             errors += side_groups[1]
             sources += side_groups[2]
+            pushed += side_groups[3]
     # The plain bake's clusters in its order, both sidednesses together.
     entries = [{k: v for k, v in e.items() if k != "rows"} for e in sorted(entries, key=lambda e: int(e["rows"][0]))]
-    rows, kept = quantised_groups(np.array(spheres).reshape(-1, 4), np.array(errors), sources)
+    rows, kept = quantised_groups(np.array(spheres).reshape(-1, 4), np.array(errors), sources, np.array(pushed))
+    if coarse_parts is not None:
+        coarse = _coarse_parted(coarse, coarse_parts)
     cost = np.zeros((len(rows), 3), dtype=np.int64)
     for e in coarse:
         cost[e["own"]] += (len(np.unique(e["corners"].reshape(-1, 3), axis=0)), len(e["corners"]), 1)
     used = np.sum([(len(np.unique(e["tris"])), len(e["tris"]), 1) for e in entries], axis=0)
-    kept = within_format(rows, kept, cost, used)
+    representable = kept
+    kept = within_format(rows, representable, cost, used)
+    log_left_out(rows, representable, kept)
     return finish(q, col, level0, entries, coarse, rows, kept)
+
+
+def _coarse_parted(coarse, parts_of):
+    """The coarse clusters, each in the parts `parts_of` cuts it into."""
+    if not coarse:
+        return coarse
+    corners = np.concatenate([e["corners"] for e in coarse])
+    points, point = np.unique(corners.reshape(-1, 3), axis=0, return_inverse=True)
+    ends = np.cumsum([len(e["corners"]) for e in coarse])[:-1]
+    return [dict(e, corners=e["corners"][rows])
+            for e, parts in zip(coarse, parts_of(points, np.split(point.reshape(-1, 3), ends)), strict=True)
+            for rows in parts]
+
+
+def _runs(rows, cluster):
+    """The ascending `rows`, split by the cluster each is in."""
+    return np.split(rows, np.flatnonzero(np.diff(cluster[rows])) + 1) if len(rows) else []
+
+
+def _entry(tris, face, side, rows, parent=LOD_NONE):
+    """A finest cluster's entry for lit_mesh.assemble(), with its rows."""
+    return {"double": side, "rows": rows, "tris": tris[rows], "face": None if face is None else np.asarray(face)[rows],
+            "own": LOD_NONE, "parent": parent}
 
 
 def side_levels(levels, welded, wt, tris, face, member, side, group_base):
     """One sidedness's level-0 entries, its coarse clusters (welded corner ids
     and drawn corner positions), and its groups that have simplified
-    clusters: their spheres, errors and source groups, numbered from
-    group_base."""
+    clusters: their spheres, errors, source groups and the most their vertices
+    were pushed, numbered from group_base."""
     first, count = levels.cluster_first, levels.cluster_triangles
     corner_ids = [levels.indices[first[c]:first[c] + 3 * count[c]].reshape(-1, 3) for c in range(len(first))]
     by_shape = defaultdict(list)
@@ -257,17 +307,15 @@ def side_levels(levels, welded, wt, tris, face, member, side, group_base):
         # The given cluster's rows in their own order, whatever order clusterlod hands them back in.
         rows = np.sort([by_shape[oriented(t)].pop() for t in corner_ids[c]])
         drawn[c] = welded[corner_ids[c]]
-        entries.append({"double": side, "rows": rows, "tris": tris[rows],
-                        "face": None if face is None else np.asarray(face)[rows],
-                        "own": LOD_NONE, "parent": group_id(levels.cluster_group[c])})
-    spheres, errors, sources = [], [], []
+        entries.append(_entry(tris, face, side, rows, group_id(levels.cluster_group[c])))
+    spheres, errors, sources, pushed = [], [], [], []
     for g in np.flatnonzero(produced):
         inputs = np.flatnonzero(levels.cluster_group == g)
         outputs = np.flatnonzero(levels.cluster_refined == g)
-        error = float(levels.own_error[outputs[0]])
+        cap = float(levels.own_moved[outputs[0]])
         moved = push_outward(np.concatenate([corner_ids[c] for c in inputs]),
                              np.concatenate([drawn[c] for c in inputs]),
-                             np.concatenate([corner_ids[c] for c in outputs]), error)
+                             np.concatenate([corner_ids[c] for c in outputs]), cap)
         at = 0
         for c in outputs:
             drawn[c] = moved[at:at + len(corner_ids[c])]
@@ -275,9 +323,10 @@ def side_levels(levels, welded, wt, tris, face, member, side, group_base):
             coarse.append({"double": side, "corners": drawn[c], "own": group_id(g),
                            "parent": group_id(levels.cluster_group[c])})
         spheres.append(levels.own_sphere[outputs[0]])
-        errors.append(error)
+        errors.append(float(levels.own_error[outputs[0]]))
+        pushed.append(cap)
         sources.append(sorted({group_id(levels.cluster_refined[c]) for c in inputs} - {LOD_NONE}))
-    return entries, coarse, (spheres, errors, sources)
+    return entries, coarse, (spheres, errors, sources, pushed)
 
 
 def finish(q, col, level0, entries, coarse, rows, kept):
@@ -325,14 +374,15 @@ def finish(q, col, level0, entries, coarse, rows, kept):
 
 def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triangles=None,
                   meshlet_triangles=None, face_rgb=None, lod=True, vertex_uvs=None, vertex_pages=None,
-                  back_rgb=None, back_face_rgb=None):
+                  back_rgb=None, back_face_rgb=None, pictures_of=None, parts_of=None):
     """Assemble a plain mesh or its CPU-built hierarchy from the same welded triangles; back colours ride every
     level beside the front ones (lit_mesh.both_sides())."""
     position_scale = lit_mesh.POSITION_SCALE if position_scale is None else position_scale
     leaf_triangles = lit_mesh.LEAF_TRIANGLES if leaf_triangles is None else leaf_triangles
     meshlet_triangles = lit_mesh.MESHLET_TRIANGLES if meshlet_triangles is None else meshlet_triangles
     plain = lit_mesh.bake_lit_mesh(positions, rgb, tris, double, position_scale, leaf_triangles,
-                                  meshlet_triangles, face_rgb, vertex_uvs, vertex_pages, back_rgb, back_face_rgb)
+                                  meshlet_triangles, face_rgb, vertex_uvs, vertex_pages, back_rgb, back_face_rgb,
+                                  pictures_of, parts_of)
     if not lod or vertex_uvs is not None:
         return plain
     q, col, tris, double, face = lit_mesh.finest_triangles(plain)
@@ -344,7 +394,10 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triang
     rows = np.concatenate([np.arange(starts[c], starts[c] + counts[c]) for c in by_cut])
     tris, double = tris[rows], double[rows]
     face = None if face is None else face[rows]
-    levels = bake_levels(q, col, tris, double, face, meshlet_triangles, np.repeat(np.arange(len(counts)), counts[by_cut]))
+    pictures = None if pictures_of is None else pictures_of(SimpleNamespace(pos=q, tris=tris))
+    levels = bake_levels(q, col, tris, double, face, meshlet_triangles,
+                         np.repeat(np.arange(len(counts)), counts[by_cut]), pictures,
+                         None if parts_of is None else lambda ticks, own: parts_of(ticks / position_scale, own))
     if not len(levels.groups):
         return plain
     sided = (plain.back_rgb if face is None else plain.back_face_colors) is not None

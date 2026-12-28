@@ -505,6 +505,14 @@ post_draw(const r3d_span_target_t* target, const r3d_lens_t* lens, void* work, v
     }
 }
 
+/* The tints, once all else the draw needs is known; its frame is gone before
+ * the draw's chain starts. */
+static __attribute__((noinline)) void
+fit_tints(int count) {
+    scene_tints_fit(drawn_scenes, drawn_scene_count,
+                    render_context_draw_takes(render_context_main(), drawn.instances, count, &drawn_view));
+}
+
 static void
 draw_active(uint32_t dt_ms, int quarter, int width, int height) {
     scene_t* scene = active.scene;
@@ -530,6 +538,7 @@ draw_active(uint32_t dt_ms, int quarter, int width, int height) {
         raster->light_transfer = scene->light_transfer;
         raster->tonemap_white = scene->tonemap_white;
         render_context_set_batches(render_context_main(), drawn.batch_draws, batches);
+        fit_tints(count);
         rendered = render_context_draw(render_context_main(), drawn.instances, count, &drawn_view, camera->clear);
         if (rendered) {
             render_context_record_frame(render_context_main(), dt_ms);
@@ -618,5 +627,16 @@ scene_draw_checkpoint_capture(checkpoint_t* saved) {
             scene_checkpoint_capture(saved, scene);
         }
     }
+}
+
+bool
+scene_draw_checkpoint_prepare(checkpoint_t* saved) {
+    for (int i = 0; i < SCENE_ROOTS_MAX; i++) {
+        scene_t* scene = scene_ready_at(i);
+        if (scene != NULL && !scene_tints_checkpoint_prepare(saved, scene)) {
+            return false;
+        }
+    }
+    return true;
 }
 #endif

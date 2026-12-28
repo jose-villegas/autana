@@ -1,7 +1,9 @@
 #include "render/texture/r3d_texture_tint.h"
 
+#include <float.h>
 #include <string.h>
 
+#include "math/linear/vec3f.h"
 #include "math/scalar/mathi.h"
 
 /* Rounds of k-means after the seeds: more moves no triangle a JND. */
@@ -20,8 +22,10 @@ typedef struct {
     int32_t (*centre)[CHANNELS];
     int32_t (*sum)[CHANNELS + 1]; /* the channels' sums, then the triangles summed */
     int32_t* bright;              /* each material's triangles that take a tint */
-    int32_t* seen;                /* each material's passed while seeding */
+    int32_t* seen;                /* each material's passed while seeding; then whether a group went into its own hue */
     uint16_t* first;              /* each material's first group; material_count + 1 */
+    float* weight;                /* each group's lit area, once priced */
+    float* cost;                  /* what the merge each group goes in costs, once priced */
     bool* kept;                   /* each group's: made into a tint */
 } groups_t;
 
@@ -57,6 +61,15 @@ chroma_of(const r3d_lit_mesh_t* mesh, int tri, int32_t out[CHANNELS]) {
         out[k] = (s[k] << CHROMA_FRAC) / luma;
     }
     return true;
+}
+
+/* The hue `material`'s own colormap is lit in, as chromaticity. */
+static void
+own_chroma(const r3d_texture_t* material, int32_t out[CHANNELS]) {
+    const int luma = mathi_max(r3d_texture_luma(material->tint[0], material->tint[1], material->tint[2]), 1);
+    for (int i = 0; i < CHANNELS; i++) {
+        out[i] = (material->tint[i] << CHROMA_FRAC) / luma;
+    }
 }
 
 static int32_t
@@ -169,7 +182,8 @@ keep(const r3d_mesh_texturing_t* t, const groups_t* g) {
 /* The grouping's scratch for `groups` groups over `materials` materials. */
 static size_t
 scratch_bytes(int materials, int groups) {
-    return ((size_t)groups * (sizeof(int32_t[CHANNELS]) + sizeof(int32_t[CHANNELS + 1]) + sizeof(bool)))
+    return ((size_t)groups
+            * (sizeof(int32_t[CHANNELS]) + sizeof(int32_t[CHANNELS + 1]) + (2U * sizeof(float)) + sizeof(bool)))
            + ((size_t)materials * 2U * sizeof(int32_t)) + ((size_t)(materials + 1) * sizeof(uint16_t));
 }
 
@@ -181,6 +195,10 @@ scratch_at(void* scratch, int materials, int groups) {
     at += (size_t)groups * sizeof *g.centre;
     g.sum = (int32_t (*)[CHANNELS + 1])(void*)at;
     at += (size_t)groups * sizeof *g.sum;
+    g.weight = (float*)(void*)at;
+    at += (size_t)groups * sizeof *g.weight;
+    g.cost = (float*)(void*)at;
+    at += (size_t)groups * sizeof *g.cost;
     g.bright = (int32_t*)(void*)at;
     at += (size_t)materials * sizeof *g.bright;
     g.seen = (int32_t*)(void*)at;
@@ -222,14 +240,22 @@ tints_bytes(int materials, int tints, int triangles) {
 typedef struct {
     const uint16_t* first;
     const int16_t (*chroma)[CHANNELS];
+    const r3d_texture_t* materials;
+    const int32_t* own; /* each material's: whether its own hue took a group in */
     uint8_t* row;
 } row_t;
 
-/* Gives triangle `tri` its nearest tint of its material's. */
+/* Gives triangle `tri` its nearest tint of its material's, or 0 where its
+ * material's own hue took a group in and is as near. */
 static void
 pick(void* context, int tri, int m, const int32_t chroma[CHANNELS]) {
     const row_t* r = context;
     int32_t best_d = INT32_MAX;
+    if (r->own[m] != 0) {
+        int32_t own[CHANNELS];
+        own_chroma(&r->materials[m], own);
+        best_d = distance(own, chroma);
+    }
     for (int k = r->first[m]; k < r->first[m + 1]; k++) {
         const int32_t centre[CHANNELS] = {r->chroma[k][0], r->chroma[k][1], r->chroma[k][2]};
         const int32_t d = distance(centre, chroma);
@@ -274,10 +300,167 @@ make_tints(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, const grou
     }
     first[t->material_count] = (uint16_t)n;
     memset(row, 0, (size_t)mesh->triangle_count);
-    row_t r = {first, (const int16_t (*)[CHANNELS])chroma, row};
+    row_t r = {first, (const int16_t (*)[CHANNELS])chroma, t->materials, g->seen, row};
     for_each_lit(t, mesh, pick, &r);
-    *out = (r3d_texture_tints_t){.tinted = tinted, .first = first, .row = row};
+    *out = (r3d_texture_tints_t){.tinted = tinted, .first = first, .row = row, .merged = R3D_TEXTURE_TINTS_WHOLE};
     return out;
+}
+
+/* Twice triangle `tri`'s area in model units, times its light. */
+static float
+lit_area(const r3d_lit_mesh_t* mesh, int tri) {
+    const uint16_t* v = mesh->triangles[tri];
+    const int16_t* p[CORNERS] = {mesh->positions[v[0]], mesh->positions[v[1]], mesh->positions[v[2]]};
+    const vec3f_t a = {(float)(p[1][0] - p[0][0]), (float)(p[1][1] - p[0][1]), (float)(p[1][2] - p[0][2])};
+    const vec3f_t b = {(float)(p[2][0] - p[0][0]), (float)(p[2][1] - p[0][1]), (float)(p[2][2] - p[0][2])};
+    int32_t light = 0;
+    for (int i = 0; i < CORNERS; i++) {
+        const uint8_t* c = mesh->colors[v[i]];
+        light += r3d_texture_luma(c[0], c[1], c[2]);
+    }
+    const float scale = (float)mesh->position_scale;
+    return vec3f_length(vec3f_cross(a, b)) * (float)light / (scale * scale);
+}
+
+typedef struct {
+    const r3d_lit_mesh_t* mesh;
+    const groups_t* groups;
+} weigh_t;
+
+/* Adds triangle `tri`'s lit area to the kept group nearest it. */
+static void
+weigh(void* context, int tri, int m, const int32_t chroma[CHANNELS]) {
+    const weigh_t* w = context;
+    const groups_t* g = w->groups;
+    int best = -1;
+    for (int k = g->first[m]; k < g->first[m + 1]; k++) {
+        if (g->kept[k] && (best < 0 || distance(g->centre[k], chroma) < distance(g->centre[best], chroma))) {
+            best = k;
+        }
+    }
+    if (best >= 0) {
+        g->weight[best] += lit_area(w->mesh, tri);
+    }
+}
+
+/* One material's groups while they merge. */
+typedef struct {
+    float centre[R3D_TEXTURE_TINTS][CHANNELS];
+    float weight[R3D_TEXTURE_TINTS];
+    bool stands[R3D_TEXTURE_TINTS];
+    float own[CHANNELS]; /* the material's own hue */
+    int count;
+} merging_t;
+
+/* Group `gone` merged into group `into`, or into the own hue when negative. */
+typedef struct {
+    float cost;
+    int gone;
+    int into;
+} merge_step_t;
+
+static void
+load_merging(merging_t* s, const r3d_texture_t* material, const groups_t* g, int m) {
+    const int first = g->first[m];
+    s->count = g->first[m + 1] - first;
+    int32_t hue[CHANNELS];
+    own_chroma(material, hue);
+    for (int i = 0; i < CHANNELS; i++) {
+        s->own[i] = (float)hue[i];
+    }
+    for (int k = 0; k < s->count; k++) {
+        s->stands[k] = g->kept[first + k];
+        s->weight[k] = g->weight[first + k];
+        for (int i = 0; i < CHANNELS; i++) {
+            s->centre[k][i] = (float)g->centre[first + k][i];
+        }
+    }
+}
+
+/* The lit area moved times its hue's step squared (Ward's). */
+static float
+merge_cost(const merging_t* s, int k, int into) {
+    const float* to = into < 0 ? s->own : s->centre[into];
+    float step = 0.0F;
+    for (int i = 0; i < CHANNELS; i++) {
+        step += (s->centre[k][i] - to[i]) * (s->centre[k][i] - to[i]);
+    }
+    if (into < 0) {
+        return s->weight[k] * step;
+    }
+    const float both = s->weight[k] + s->weight[into];
+    const float moved = both > 0.0F ? s->weight[k] * s->weight[into] / both : 0.0F;
+    return moved * step;
+}
+
+/* The cheapest merge left; `gone` is negative without any. */
+static merge_step_t
+cheapest_merge(const merging_t* s) {
+    merge_step_t best = {FLT_MAX, -1, -1};
+    for (int k = 0; k < s->count; k++) {
+        for (int j = -1; s->stands[k] && j < k; j++) {
+            if (j >= 0 && !s->stands[j]) {
+                continue;
+            }
+            const float cost = merge_cost(s, k, j);
+            if (cost < best.cost) {
+                best = (merge_step_t){cost, k, j};
+            }
+        }
+    }
+    return best;
+}
+
+static void
+apply_merge(merging_t* s, merge_step_t step) {
+    s->stands[step.gone] = false;
+    if (step.into < 0) {
+        return;
+    }
+    const float* from = s->centre[step.gone];
+    float* to = s->centre[step.into];
+    const float both = s->weight[step.gone] + s->weight[step.into];
+    for (int i = 0; i < CHANNELS && both > 0.0F; i++) {
+        to[i] = ((from[i] * s->weight[step.gone]) + (to[i] * s->weight[step.into])) / both;
+    }
+    s->weight[step.into] = both;
+}
+
+static void
+store_merging(const merging_t* s, const groups_t* g, int first) {
+    for (int k = 0; k < s->count; k++) {
+        g->kept[first + k] = s->stands[k];
+        for (int i = 0; i < CHANNELS; i++) {
+            g->centre[first + k][i] = (int32_t)(s->centre[k][i] + 0.5F);
+        }
+    }
+}
+
+/* Merges the cheapest pair of material `m`'s standing groups, or its cheapest
+ * group into the material's own hue, while that costs at most `limit`. A merge
+ * costs no less than the one before it. Each group that goes keeps its cost. */
+static void
+merge_material(const r3d_texture_t* material, const groups_t* g, int m, float limit) {
+    const int first = g->first[m];
+    const bool keeps = limit < FLT_MAX; /* or only prices the merges */
+    merging_t s;
+    load_merging(&s, material, g, m);
+    float paid = 0.0F;
+    for (;;) {
+        const merge_step_t step = cheapest_merge(&s);
+        paid = step.cost > paid ? step.cost : paid;
+        if (step.gone < 0 || paid > limit) {
+            break;
+        }
+        apply_merge(&s, step);
+        g->cost[first + step.gone] = paid;
+        if (step.into < 0 && keeps) {
+            g->seen[m] = 1;
+        }
+    }
+    if (keeps) {
+        store_merging(&s, g, first);
+    }
 }
 
 size_t
@@ -309,7 +492,50 @@ r3d_texture_tints_group(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mes
     }
     g.first[materials] = (uint16_t)groups;
     group(t, mesh, &g);
+    memset(g.seen, 0, (size_t)materials * sizeof *g.seen);
     return tints_bytes(materials, keep(t, &g), mesh->triangle_count);
+}
+
+void
+r3d_texture_tints_price(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, void* scratch) {
+    const int materials = t->material_count;
+    const groups_t g = scratch_at(scratch, materials, materials * R3D_TEXTURE_TINTS);
+    memset(g.weight, 0, (size_t)g.first[materials] * sizeof *g.weight);
+    weigh_t w = {mesh, &g};
+    for_each_lit(t, mesh, weigh, &w);
+    for (int m = 0; m < materials; m++) {
+        merge_material(&t->materials[m], &g, m, FLT_MAX);
+    }
+}
+
+int
+r3d_texture_tints_left(const r3d_mesh_texturing_t* t, void* scratch, float limit) {
+    const int materials = t->material_count;
+    const groups_t g = scratch_at(scratch, materials, materials * R3D_TEXTURE_TINTS);
+    int left = 0;
+    for (int k = 0; k < g.first[materials]; k++) {
+        left += g.kept[k] && g.cost[k] > limit;
+    }
+    return left;
+}
+
+size_t
+r3d_texture_tints_bytes(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, int tints) {
+    return tints == 0 ? 0 : tints_bytes(t->material_count, tints, mesh->triangle_count);
+}
+
+int
+r3d_texture_tints_merge(const r3d_mesh_texturing_t* t, void* scratch, float limit) {
+    const int materials = t->material_count;
+    const groups_t g = scratch_at(scratch, materials, materials * R3D_TEXTURE_TINTS);
+    int left = 0;
+    for (int m = 0; m < materials; m++) {
+        merge_material(&t->materials[m], &g, m, limit);
+        for (int k = g.first[m]; k < g.first[m + 1]; k++) {
+            left += g.kept[k];
+        }
+    }
+    return left;
 }
 
 r3d_texture_tints_t*

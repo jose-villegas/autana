@@ -22,6 +22,12 @@ def grouped_indices(keys):
     return dict(zip(found.tolist(), np.split(order, starts[1:])))
 
 
+def largest_piece(p, tris):
+    """The rows of `tris` in the connected piece with the most area."""
+    pieces = object_groups(p, tris, np.arange(len(tris)))
+    return np.flatnonzero(pieces == np.bincount(pieces, triangle_areas(p, tris)).argmax())
+
+
 def bounds_diagonal(positions):
     """Length of the axis-aligned bounds diagonal, including degenerate objects."""
     return float(np.linalg.norm(np.ptp(positions, axis=0)))

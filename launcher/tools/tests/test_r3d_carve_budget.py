@@ -72,7 +72,7 @@ class DerivedDetailTests(unittest.TestCase):
             flat = mesh_import.bake_geometry(job, None, carve=False)
             self.assertIsNone(flat.shapes)
             self.assertEqual(len(flat.tris), 2)
-            carved = mesh_import.bake_geometry(job, NS(), carve=True)
+            carved = mesh_import.bake_geometry(job, NS(camera=None), carve=True)
             self.assertIsNotNone(carved.shapes)
             self.assertEqual(len(carved.shapes), 1)
             self.assertEqual(len(carved.shapes[0]['copies']), 2)
@@ -81,7 +81,7 @@ class DerivedDetailTests(unittest.TestCase):
     def test_the_ceiling_pays_a_prototype_once_however_many_copies_draw_it(self):
         with tempfile.TemporaryDirectory() as directory:
             job = self.two_copies_job(directory, 2, 1)
-            carved = mesh_import.bake_geometry(job, NS(), carve=True)
+            carved = mesh_import.bake_geometry(job, NS(camera=None), carve=True)
         self.assertEqual(len(carved.shapes[0]['copies']), 2)
         self.assertEqual(carved.mesh_report['scene_total'], 2, "two copies draw the one stored triangle")
         self.assertEqual(carved.mesh_report['stored_total'], 1)

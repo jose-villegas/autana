@@ -57,6 +57,12 @@ main(int argc, char** argv) {
         || memcmp(api->layout, render_layout, sizeof render_layout) != 0) {
         return 1;
     }
+    const r3d_texture_t tile = {.format = R3D_TEXTURE_INDEX4}, picture = {.format = R3D_TEXTURE_INDEX4, .always = true};
+    if (api->r3d_texture_texturing_always(&(r3d_mesh_texturing_t){.materials = &tile, .material_count = 1})
+        || !api->r3d_texture_texturing_always(&(r3d_mesh_texturing_t){.materials = &picture, .material_count = 1})) {
+        fprintf(stderr, "a texturing's materials that always draw are misread\n");
+        return 1;
+    }
     if (argc > 1) {
         return check_camera_jump(api, argv[1]) ? 0 : 1;
     }

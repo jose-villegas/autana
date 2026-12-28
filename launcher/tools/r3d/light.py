@@ -73,8 +73,11 @@ class SurfaceTable:
     def __init__(self, source, mi):
         import drjit as dr
 
-        self.source, self.mi, self.dr, self.variant = source, mi, dr, mi.variant()
+        # Not the source itself: the source holds this table, and a pair that holds each other stays in memory, device
+        # arrays included, until Python looks for such pairs.
+        self.mi, self.dr, self.variant = mi, dr, mi.variant()
         self.inputs = table_inputs(source)
+        self.source_textures, self.nearest = source.textures, getattr(source, "nearest_textures", ())
         tri_t = np.asarray(source.tri_t)
         uv = np.asarray(getattr(source, "uv", ()), np.float32).reshape(-1, 2)
         self.uv = None if not len(uv) else [mi.Point2f(mi.Float(uv[tri_t[:, corner], 0]),
@@ -99,11 +102,15 @@ class SurfaceTable:
         self.colors = None if colors is None else vectors(mi.Color3f, colors)
         self.tri_v = None if colors is None else mi.UInt32(np.asarray(source.tri_v, np.uint32).ravel())
 
+    def __reduce__(self):
+        """Pickled as None: `surface_table` builds a loaded source's table again."""
+        return type(None), ()
+
     def texture(self, material):
         if material not in self.textures:
-            level = np.asarray(self.source.textures[material].levels[0], np.float32)
+            level = np.asarray(self.source_textures[material].levels[0], np.float32)
             filters = self.dr.FilterMode
-            mode = filters.Nearest if material in getattr(self.source, "nearest_textures", ()) else filters.Linear
+            mode = filters.Nearest if material in self.nearest else filters.Linear
             self.textures[material] = self.mi.Texture2f(self.mi.TensorXf(level), filter_mode=mode,
                                                         wrap_mode=self.dr.WrapMode.Repeat, use_accel=False)
         return self.textures[material]
@@ -123,11 +130,11 @@ class SurfaceTable:
         """Level-zero linear RGBA at hits on triangles `prim` with barycentric weights `bary`, for the textured
         materials `materials` selects (every one by default); white elsewhere. One dispatch over the materials."""
         dr, mi = self.dr, self.mi
-        chosen = [index for index, texture in enumerate(self.source.textures)
+        chosen = [index for index, texture in enumerate(self.source_textures)
                   if texture is not None and (materials is None or materials[index])]
         if not chosen or self.uv is None:
             return mi.Vector4f(1.0)
-        slot = np.zeros(len(self.source.textures), np.uint32)
+        slot = np.zeros(len(self.source_textures), np.uint32)
         slot[chosen] = np.arange(1, len(chosen) + 1)
         slots = self.upload(("slots", tuple(chosen)), slot, mi.UInt32)
         uv = self.interpolate(self.uv, prim, bary, active)
@@ -157,7 +164,8 @@ class SurfaceTable:
         return normal / self.dr.maximum(self.dr.norm(normal), 1e-12)
 
 
-TABLE_INPUTS = ("tri_v", "tri_t", "tri_m", "uv", "textures", "names", "materials", "corner_normals", "twin", "colors")
+TABLE_INPUTS = ("tri_v", "tri_t", "tri_m", "uv", "textures", "nearest_textures", "names", "materials",
+                "corner_normals", "twin", "colors")
 
 
 def table_inputs(source):
@@ -167,9 +175,9 @@ def table_inputs(source):
 
 def surface_table(source, mi):
     """The source's SurfaceTable on Mitsuba's current variant, built once and built again when the variant changes
-    or any array it reads is replaced. A copy of the source builds its own."""
+    or any array it reads is replaced."""
     table = vars(source).get("_surface_table")
-    if (table is None or table.source is not source or table.variant != mi.variant()
+    if (table is None or table.variant != mi.variant()
             or any(old is not new for old, new in zip(table.inputs, table_inputs(source)))):
         table = vars(source)["_surface_table"] = SurfaceTable(source, mi)
     return table
@@ -202,6 +210,9 @@ class AlphaTest:
                        else np.zeros(len(source.textures), bool))
         self.hidden = None if hidden is None or not np.any(hidden) else np.asarray(hidden, bool)
         self._masks = {}
+
+    def __getstate__(self):
+        return {**vars(self), "_masks": {}}
 
     def device(self, query):
         """solid(prim, where, active) for hits of `query`, a RayQuery over this source's triangles; None when every
@@ -349,6 +360,25 @@ def visible_from_region(p, tri_v, double, intersector, rounds, seed, lo, hi, *, 
             gathered = gathered[:, keep].copy()
             gathered_double = gathered_double[keep]
     log(f"visible from the region: {np.count_nonzero(seen)} of {len(tri_v)} triangles")
+    return seen
+
+
+def points_seen(points, normals, double, intersector, rounds, seed, lo, hi):
+    """Whether each surface point sees a random point of the box lo..hi from its front, or either side where `double`,
+    in any of `rounds` tries."""
+    rng, lo, hi = np.random.default_rng(seed), np.array(lo), np.array(hi)
+    seen = np.zeros(len(points), dtype=bool)
+    for _ in range(rounds):
+        todo = np.flatnonzero(~seen)
+        ray = lo + rng.random((len(points), 3))[todo] * (hi - lo) - points[todo]
+        distance = np.linalg.norm(ray, axis=1)
+        ray /= np.maximum(distance, 1e-12)[:, None]
+        side = np.einsum("ij,ij->i", ray, normals[todo])
+        facing = np.flatnonzero((side > 0.01) | double)
+        todo, ray, distance = todo[facing], ray[facing], distance[facing]
+        origin = points[todo] + normals[todo] * np.where(side[facing] >= 0, 0.5, -0.5)[:, None]
+        hit, reach, _ = intersector.first_hits(origin, ray)
+        seen[todo[~np.asarray(hit) | (np.asarray(reach) >= distance - 1.0)]] = True
     return seen
 
 

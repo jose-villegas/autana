@@ -8,6 +8,7 @@ import numpy as np
 
 from build.c_header import read_define
 from r3d.geometry import face_normals, nearest_triangles, triangle_search
+from r3d.import_settings import SettingsError
 from r3d.texture import luvs_layout, texture_asset
 from r3d.texture.luvs_layout import (CHARTS, HEADER, MATERIALS_MAX, NAME_SUFFIX, NONE, OWNER, PAIR, TEXTURE_SUFFIX,
                                      TRIANGLES_PER_BYTE, VERSION, name_for_mesh, texture_name)
@@ -31,6 +32,13 @@ class Luvs:
     codes: np.ndarray      # (triangles,) uint8, PLAIN or 1 + the chart it draws with
     vertex_count: int
     material_count: int    # its materials' LTEX entries are the mesh's siblings texture_name(mesh, 0..count-1)
+
+
+def check_count(pages, textured):
+    """Raise where a mesh's picture pages and textured source materials are more than its LUVS entry numbers."""
+    if pages + textured > MATERIALS_MAX:
+        raise SettingsError(f"{pages} picture pages and {textured} textured materials, and a mesh draws {MATERIALS_MAX}: "
+                            "geometry.walls needs a longer texel")
 
 
 def matched(names, patterns):

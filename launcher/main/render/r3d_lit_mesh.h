@@ -123,6 +123,7 @@ typedef struct {
      * every cluster draws its vertex colours alone. Lit by vertex colours,
      * so set only on a mesh without face colours. */
     const struct r3d_mesh_texturing* texturing;
+    bool tiles_plain; /* with texturing: only its materials that always draw do, the others plain */
 
     /* Its LCRV sibling's rows, their knots after them in the entry (r3d_lit_mesh_curves()); none: 0, NULL. */
     const r3d_curve_t* curves;

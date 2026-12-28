@@ -1,0 +1,3 @@
+# The fitted renderers of sponza.scene.toml whose small colour steps are drawn as one colour before their levels;
+# launcher/tools/r3d/lod/weld_settings.py reads it.
+objects = ["atrium_fitted_full"]

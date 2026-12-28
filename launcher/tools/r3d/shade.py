@@ -3,13 +3,17 @@
 import numpy as np
 
 from r3d import face_fit
-from r3d.cards.bake import QUAD_TRIANGLES, opaque_samples
+from r3d.cards.bake import QUAD_TRIANGLES, opaque_samples, quad_points
 from r3d.curves.curve_fit import light_curve
 from r3d.geometry import compact, corner_normals, face_normals, vertex_normals
-from r3d.light import encode_srgb8, light, merge_matching_colours, sample_albedo, to_srgb8
+from r3d.light import encode_srgb8, light, merge_matching_colours, points_seen, sample_albedo, to_srgb8
 from r3d.lit_mesh import POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK
-from r3d.objects.instances import place_triangles
+from r3d.objects.instances import place, place_triangles
 from r3d.source import midsurface
+
+
+# A sample no camera sees weighs this share of its area in the colour fit: enough for a face with no other sample.
+COVERED_WEIGHT = 1e-3
 
 
 def vertex_spacing(vpos, vtris):
@@ -73,9 +77,9 @@ def lit_colour(src, job, scene, points, normals, albedo, spacing, double, query,
 
 def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *, labels, preserve_corners=False):
     """Vertices split along creases and lit on their own normals, near colours merged. With `preserve_corners`,
-    for geometry already simplified, the colours are fitted to its faces instead (face_fit) and no vertex merges. In a scene with a
-    double-sided material (src.two_sided) colours have six channels: the front, lit on the normal, and the back,
-    lit on the reversed normal, zero for a single-sided material."""
+    for geometry already simplified, the colours are fitted to what the camera's region sees of its faces instead
+    (face_fit) and no vertex merges. In a scene with a double-sided material (src.two_sided) colours have six channels:
+    the front, lit on the normal, and the back, lit on the reversed normal, zero for a single-sided material."""
     normals = corner_normals(mp, mt)
     corner_pos, corner_n = mp[mt].reshape(-1, 3), normals.reshape(-1, 3)
     grid = WELD_PER_TICK * (job.settings.position_scale or POSITION_SCALE)
@@ -90,6 +94,11 @@ def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *,
     if preserve_corners:
         face, weights, area, points, normals, spacing = face_fit.face_points(vpos, vn, vtris, intersector,
                                                                              job.bake.ray_offset)
+        region = getattr(scene, "region", None)
+        if job.renderer.visibility is not None and region is not None and len(points):
+            seen = points_seen(points, normals, double, intersector, job.renderer.visibility.rounds, job.settings.seed,
+                               *region)
+            area = np.where(seen, area, area * COVERED_WEIGHT)
         vrgb = face_fit.vertex_colours(len(vpos), vtris, face, weights, area, lit(points, normals, spacing))
         return corner_pos, vrgb[inverse], np.arange(len(corner_pos)).reshape(-1, 3), labels
     welded = np.unique(np.round(vpos * grid).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1)
@@ -123,8 +132,12 @@ def shade_curve(curve, src, part, job, scene, occluder, bounce):
 def shade_cards(src, job, scene, group, shape, occluder, bounce):
     """Place and light a shared card shape at each copy's world transform."""
     albedo = shape['albedo']
+    lit_at = shape.get('lit_at')
     if job.bake:
-        if 'masks' in shape:
+        if lit_at is not None:
+            face, weights = map(np.concatenate, zip(*(quad_points(k, *at.T) for k, (at, _) in enumerate(lit_at))))
+            spots = np.concatenate([views for _, views in lit_at], axis=1)
+        elif 'masks' in shape:
             face, weights = opaque_samples(shape['masks'], len(QUAD_TRIANGLES) * face_fit.SAMPLES_PER_MEAN_FACE)
         else:
             face, weights = face_fit.face_points(shape['positions'], shape['normals'], shape['tris'])[:2]
@@ -139,7 +152,14 @@ def shade_cards(src, job, scene, group, shape, occluder, bounce):
             points = np.einsum("ij,ijk->ik", weights, p[corners])
             normals = face_normals(p, faces)[0][face]
             both = np.ones(len(points), bool)
-            if src.names[group.material] in job.settings.double_sided:
+            if lit_at is not None:
+                # Each side of a texel takes the light that falls on the piece it shows there.
+                thin = np.full(len(points), src.names[group.material] in job.settings.double_sided)
+                lit = np.hstack([to_srgb8(samples * light(
+                    place(view[:, 0], instance.linear, instance.position), place(view[:, 1], instance.linear, 0.0), thin,
+                    occluder, scene.lights, job.bake.ray_offset, bounce=bounce, ao=job.bake.ao,
+                    bounce_intensity=scene.indirect.intensity), scene.tonemap_white) for view in spots])
+            elif src.names[group.material] in job.settings.double_sided:
                 # Leaves on one card face every way, so both faces share the brighter light at each sample.
                 radiance = light(points, normals, both, occluder, scene.lights, job.bake.ray_offset,
                                  bounce=bounce, ao=job.bake.ao, bounce_intensity=scene.indirect.intensity)

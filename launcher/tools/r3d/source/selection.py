@@ -13,25 +13,29 @@ from r3d import log, mesh_bundle
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.bake import KEEP_ANY_COVERAGE
 from r3d.cards.choose import probe_rays
-from r3d.cards import fidelity
+from r3d.cards import foliage
 from r3d.cards.flush import flush_units
+from r3d.cards.returned import returned_floor
 from r3d.cards.units import UNIT_SLENDERNESS
 from r3d.curves.thin_parts import thin_parts_at
 from r3d.fit.held_parts import EXACT, FREE, PINNED
 from r3d.geometry import closed_shells, edge_uses, face_normals, grouped_indices, weld_keeping
-from r3d.import_settings import SettingsError, far_skin_region, thinned_triangles
+from r3d.import_settings import (CAMERA_HALF_FOV_SHORT_TAN, SettingsError, far_skin_region, seal_camera,
+                                 thinned_triangles)
 from r3d.light import mean_area, visible_from_region
 from r3d.lit_mesh import POSITION_SCALE
-from r3d.mesh_source import path_light_for, with_triangles
+from r3d.mesh_source import with_triangles
 from r3d.objects import stand_ins
-from r3d.objects.allocate import BudgetError
-from r3d.objects.carve import free_repeats
+from r3d.objects.carve import FREE_REPEAT, free_repeats
 from r3d.objects.stacked_copies import stacked_copies, unique_source
 from r3d.poses import focal_px
 from r3d.ray_query import RayQuery
 from r3d.reference_set import probe_face, probe_views
 from r3d.repair import seal_tolerance
 from r3d.source import midsurface
+from r3d.source.bodies import find_bodies
+from r3d.source.pictures import carried, find_pictures, nearest_seen
+from r3d.source.walls import find_walls, open_views, outline_triangles, with_cut_outs, with_hidden_cut_outs
 from r3d.thin import pieces, thin, thin_keep
 from r3d.worker_pool import NULL_RECORDER
 
@@ -156,6 +160,13 @@ class StandInOwnership:
                                 f"extra cards {cards - self.cards}, curves {curves} expected {self.curves}")
 
 
+def seen_body(body, visibility, scene, drawn, seed, unit):
+    """`body` without the faces that `drawn` hides from the camera's whole region."""
+    seen = visible_triangles(visibility, scene, body.points, body.faces, np.zeros(len(body.faces), dtype=bool), drawn, seed,
+                             unit)
+    return body._replace(faces=body.faces[seen], uv=body.uv[seen])
+
+
 def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
     """A shared object floor can spend every triangle on the wall behind a row of bars."""
     local = np.full(len(plan.returned), -1)
@@ -237,6 +248,9 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
     if settings.curves and settings.cards is not None and units:
         rest_bars = card_decide.barred_triangles(src, units)
     src = with_triangles(kept_src, tri_v, tri_t, tri_m)
+    ends = [end.rows for picture in plan.pictures for end in picture.ends]
+    if ends:
+        src = with_triangles(src, tri_v, tri_t, tri_m, p=carried(src.p, plan.pictures))
     # A closed double-sided shell, cloth built as two skins, collapses to one sheet halfway between them, drawn
     # from both sides: the skin the camera region faces moves onto it, the far skin and the rim where the two meet
     # leave the geometry, and the far skin stays what the sheet shows from behind.
@@ -312,11 +326,20 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                                                                          zip((tri_v, tri_t, tri_m), light_only)))
         occluder = intersector if light_only is None or not job.bake else RayQuery(src.p, light_src.tri_v)
         double_names = settings.double_sided
-        seen = np.ones(len(tri_v), dtype=bool)
+        seen, bodies = np.ones(len(tri_v), dtype=bool), plan.bodies
         if visibility and len(tri_v):
             double = np.array([src.names[material] in double_names for material in tri_m])
-            seen = visible_triangles(visibility, scene, src.p, tri_v, double, intersector, settings.seed,
+            drawn = intersector
+            if plan.walls or plan.bodies:
+                # A wall's picture hides what is behind it, and a plant's shape what is inside.
+                sheets = np.concatenate([*(wall.placed(points)[faces].reshape(-1, 3) for wall in plan.walls
+                                           for points, faces in [outline_triangles(wall.shape)]),
+                                         *(body.points[body.faces].reshape(-1, 3) for body in plan.bodies)])
+                drawn = RayQuery(np.vstack([src.p, sheets]),
+                                 np.vstack([tri_v, len(src.p) + np.arange(len(sheets)).reshape(-1, 3)]))
+            seen = visible_triangles(visibility, scene, src.p, tri_v, double, drawn, settings.seed,
                                      visibility_unit)
+            bodies = [seen_body(body, visibility, scene, drawn, settings.seed, visibility_unit) for body in bodies]
         visible_rows = rest_rows[seen & ~excluded]
         visibility_culled = set(np.setdiff1d(src.tri_o, src.tri_o[seen]).tolist()) if visibility else set()
         step["triangles_out"] = int(seen.sum())
@@ -343,6 +366,8 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
             kept, points, tri_v = thin(src.p, tri_v, piece, keep, np.random.default_rng(settings.seed))
             seen &= kept
             held = np.where(keep < 1, EXACT, FREE)
+        if ends:
+            held[np.isin(rest_rows, np.concatenate(ends))] = PINNED
         if selected:
             carved = np.isin(src.tri_o, list(selected))
             seen[carved] = (carved_keep | returned)[carved]
@@ -356,12 +381,94 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
             ownership.claim(rest_rows[rows], 'bar floor')
         for rows, _, _ in plan.meshes:
             ownership.claim(rows, 'geometry floor')
+        # Count the original rows for thinning. Only the subsequent geometry floors see the reduction.
+        if visibility and settings.simplify and getattr(settings, 'fit', None) and settings.alpha_keep is not None:
+            hidden = plan.covered_branches()[rest_rows]
+            hidden &= (held == FREE) & ~returned & ~ownership.claimed[rest_rows]
+            hidden &= ~np.isin(src.tri_o, [obj for obj, rule in selected.items() if rule != FREE_REPEAT])
+            if hidden.any():
+                seen &= ~hidden
+                visible_rows = np.setdiff1d(visible_rows, rest_rows[hidden])
+                covered = np.setdiff1d(src.tri_o[hidden], src.tri_o[~hidden])
+                drawn_elsewhere = np.union1d(drawn_elsewhere, covered)
+                log(f"cutouts: {hidden.sum()} hidden triangles, {len(covered)} whole objects")
         points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects)
         step["triangles_out"] = len(shown[0])
-    return SimpleNamespace(src=src, light_src=light_src, occluder=occluder, selected=selected, curve_parts=curve_parts,
+    return SimpleNamespace(src=src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
-                           points=points, shown=shown, visible_rows=visible_rows, bars=bars,
-                           aggregates=aggregates)
+                           points=points, shown=shown, visible_rows=visible_rows, bars=bars, pictures=plan.pictures, walls=plan.walls,
+                           bodies=bodies, aggregates=aggregates)
+
+
+def drawn_focal(job, scene):
+    """The pixels a unit of slope covers where the renderer's fit is scored, or drawn by default."""
+    from r3d.cards.switch_inputs import bake_inputs as switch_inputs
+
+    score = getattr(getattr(job.renderer, "fit", None), "score", None)
+    size = switch_inputs()[0] if score is None else score.size
+    camera = getattr(scene, "camera", None)
+    lens = CAMERA_HALF_FOV_SHORT_TAN if camera is None else camera.components["camera"].half_fov_short_tan
+    return focal_px(*size, lens)
+
+
+def source_pictures(job, scene, src, units, bar_views, query):
+    """(the source's Pictures, a report row per face looked at): the faces of `src` that leave the mesh as textured
+    outlines (source/pictures.py). A card or bar unit keeps its triangles."""
+    views, _ = bar_views()
+    in_unit = np.zeros(len(src.tri_v), dtype=bool)
+    for unit in units:
+        in_unit[unit.triangles] = True
+    found, report = find_pictures(src, nearest_seen(query(), views.training, views.face_lens), drawn_focal(job, scene),
+                                  in_unit)
+    kept = []
+    for picture, row in zip(found, (row for row in report if row["status"] == "picture"), strict=True):
+        if in_unit[picture.rows].any():
+            row.update(status="kept", reason="in a unit")
+        else:
+            kept.append(picture)
+    for row in report:
+        if row["status"] == "picture":
+            log(f"picture: {row['object']} / {row['material']}: {row['triangles']} -> {row['outline']} triangles, "
+                f"{row['texels']} texels, contrast {row['contrast']}, {row['reason'] or 'the face alone'}")
+    log(f"pictures: {len(kept)} of {len(report)} faces; kept in the mesh: "
+        + ", ".join(f"{reason} {count}" for reason, count in
+                    sorted(Counter(row["reason"] for row in report if row["status"] == "kept").items())))
+    return kept, report
+
+
+def source_walls(job, scene, src, units, pictures, bar_views, query):
+    """(the source's Walls, `units` with those a wall takes a part of marked `flush`, so no card draws them).
+    They take nothing a sign has or a material's card may. A card may still draw what it may own and no wall took."""
+    settings = job.settings
+    views, _ = bar_views()
+    held = np.zeros(len(src.tri_v), dtype=bool)
+    for picture in pictures:
+        held[picture.rows] = True
+        for end in picture.ends:
+            held[end.rows] = True
+    nearest = nearest_seen(query(), open_views(src, views.training, settings.double_sided), views.face_lens)
+    carded = held | card_decide.card_rows(src, settings, units)
+    walls = find_walls(src, nearest, drawn_focal(job, scene), settings.walls.texel, carded, pictures)
+    walls = with_hidden_cut_outs(src, walls, settings.walls.texel, carded)
+    for wall in walls:
+        held[wall.rows] = True
+    return walls, [replace(unit, flush=True) if held[unit.triangles].any() else unit for unit in units]
+
+
+def source_bodies(job, scene, src, units, query, held):
+    """(the source's Bodies, a report row per plant shape, `units` with those of their leaves marked `flush`). They take
+    nothing in the mask `held`."""
+    settings = job.settings
+    camera = seal_camera(scene)
+    if camera is None:
+        raise SettingsError("geometry.bodies measures plants in the camera's near planes, which need a scene camera")
+    never = [i for i, name in enumerate(src.names) if name in {*settings.cards.never, *settings.cards.always}]
+    bodies, report = find_bodies(src, settings.alpha_keep, query(), 1 / drawn_focal(job, scene), camera[1],
+                                 ~held & ~np.isin(src.tri_m, never))
+    taken = np.zeros(len(src.tri_v), dtype=bool)
+    for body in bodies:
+        taken[body.rows] = True
+    return bodies, report, [replace(unit, flush=True) if taken[unit.triangles].any() else unit for unit in units]
 
 
 def window_grilles_left(src, settings, units, dropped, bar_views, query):
@@ -399,14 +506,68 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     def bar_views():
         return probe_views(settings, scene, source=src, query=query()), probe_face(settings)
 
+    @cache
+    def covered_branches():
+        return foliage.covered_branches(src, cut, bar_views, query)
+
     units = window_grilles_left(src, settings, units, dropped, bar_views, query)
+    pictures, picture_report = [], None
+    if getattr(settings, "pictures", False):
+        with recorder.step("pictures", len(src.tri_v)) as step:
+            pictures, picture_report = source_pictures(job, scene, src, units, bar_views, query)
+            step["triangles_out"] = sum(len(picture.faces) for picture in pictures)
+
+    walls = []
+    if getattr(settings, "walls", None) is not None:
+        with recorder.step("walls", len(src.tri_v)) as step:
+            walls, units = source_walls(job, scene, src, units, pictures, bar_views, query)
+            step["triangles_out"] = len(src.tri_v) - sum(len(wall.rows) for wall in walls)
+
+    bodies, body_report, taken = [], None, None
+    if getattr(settings, "bodies", False):
+        with recorder.step("bodies", len(src.tri_v)) as step:
+            held = np.zeros(len(src.tri_v), dtype=bool)
+            for rows in [*(picture.rows for picture in pictures), *(wall.rows for wall in walls)]:
+                held[rows] = True
+            bodies, body_report, units = source_bodies(job, scene, src, units, query, held)
+            step["triangles_out"] = sum(len(body.faces) for body in bodies)
+        taken = np.isin(np.arange(len(src.tri_v)), np.concatenate([[], *(body.rows for body in bodies)]))
+
+    def fresh_ownership():
+        ownership = StandInOwnership(len(src.tri_v))
+        for body in bodies:
+            ownership.claim(body.rows, f"shape of {src.object_names[body.owner]}")
+        for wall in walls:
+            ownership.claim(wall.rows, "wall")
+        for picture in pictures:
+            ownership.claim(picture.rows, f"picture of {src.object_names[picture.owner]}")
+        return ownership
 
     plan = SimpleNamespace(source=src, copy_objects=copy_objects, kept=kept, keep=keep,
                            rows=np.arange(len(src.tri_v))[keep], selected=selected, cut=cut,
-                           dropped=dropped, units=units, ownership=StandInOwnership(len(src.tri_v)),
+                           dropped=dropped, units=units, ownership=fresh_ownership(), pictures=pictures, walls=walls,
+                           picture_report=picture_report, bodies=bodies, body_report=body_report,
                            returned=np.zeros(len(src.tri_v), bool), meshes=[], bar_views=bar_views,
+                           covered_branches=covered_branches,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
+
+    def print_cut_outs():
+        """Whether the walls took cut-outs that nothing else draws; the plan's ownership is then out of date."""
+        if not walls:
+            return False
+        taken = plan.ownership.claimed
+        for mask in card_decide.matched_triangles(src, (shape['rule']['match'] for _, shape, _ in plan.accepted),
+                                                  units=units):
+            taken = taken | mask
+        for rows, *_ in plan.meshes:
+            taken[rows] = True
+        before = sum(len(wall.rows) for wall in walls)
+        walls[:] = with_cut_outs(src, walls, settings.walls.texel, taken)
+        return sum(len(wall.rows) for wall in walls) > before
+
     if settings.cards is None:
+        if print_cut_outs():
+            plan.ownership = fresh_ownership()
         return plan
 
     def claim(target, accepted):
@@ -419,14 +580,11 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             match = json.dumps(shape['rule']['match'], sort_keys=True)
             for copy in group.copies:
                 target.ownership.cards[src.object_names[group.owner(copy)], match] += 1
-            if 'rails' in shape:
-                for copy, _ in zip(group.units.values(), shape['rails'], strict=True):
-                    target.ownership.claim(np.asarray(copy.unit.rail), f"curve {label}", curve=True)
 
     claimed = 0
 
     def thinning(accepted):
-        # The thinning decision needs the provisional rest before fallback groups can be priced.
+        # The thinning decision needs the provisional rest before fallback groups can be chosen.
         nonlocal claimed
         claim(plan, accepted)
         claimed = len(accepted)
@@ -436,7 +594,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     def restore(target):
         # A returned card can invalidate both provisional curve claims and the visibility of the rest.
         target.rest = None
-        target.ownership = StandInOwnership(len(src.tri_v))
+        target.ownership = fresh_ownership()
         if np.any(target.returned & dropped):
             target.dropped = dropped & ~target.returned
             target.keep = keep | (target.returned & dropped)
@@ -445,61 +603,49 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
                                           tri_o=src.tri_o[target.keep])
             target.masked_objects = np.setdiff1d(src.tri_o, target.kept.tri_o)
 
-    def allocations(accepted, rejected, offsets, held):
-        from r3d.mesh_import import allocated_geometry
-
-        trial = copy(plan)
-        trial.accepted = accepted
-        trial.returned = rejected
-        trial.meshes = held
-        restore(trial)
-        claim(trial, accepted)
-        measured = copy(job)
-        measured.renderer = copy(job.renderer)
-        variant = measured.renderer.variant = copy(job.renderer.variant)
-        # The entire sweep shares visible rows, thinning and the fixed card bill.
-        trial.rest = rest_geometry(measured, scene, src, trial, carve=carve, recorder=NULL_RECORDER)
-        floor_share = None
-        for extra in offsets:
-            variant.triangles = job.renderer.variant.triangles + extra
-            if getattr(variant, 'ceiling', None) is not None:
-                variant.ceiling = job.renderer.variant.ceiling + extra
-            # Missing-object floors claim rows during each allocation.
-            selection = copy(trial)
-            selection.ownership = deepcopy(trial.ownership)
-            try:
-                geometry = allocated_geometry(measured, scene, src, selection, carve, measure=True, floor_share=floor_share)
-            except BudgetError as error:
-                if not extra:
-                    raise
-                log(f"cards: sweep budget {variant.triangles} infeasible: {error}")
-                continue
-            floor_share = geometry.mesh_report.get('floor_share')
-            yield geometry
-            del geometry
-
-    masked = []
-
-    def price(accepted, rows, keep):
-        nonlocal masked
-        bounce = path_light_for(src, job, scene) if job.bake else None
-        pricing = fidelity.CardPricing(src, settings, scene, query(), job, bounce, bar_views()[0],
-                                       job.renderer.variant.triangles)
-        rate, scores, plan.meshes, masked = fidelity.score_groups(pricing, accepted, rows, keep, allocations)
-        return rate, scores
-
+    lost = [] if settings.simplify else None
+    scale = None
+    if carve and settings.simplify and scene is not None:
+        scale = settings.position_scale or POSITION_SCALE
     plan.accepted, plan.reports = card_emit.carded(
         src, settings, scene, selected, get_query=query, budget=job.renderer.variant.triangles, units=units,
-        thinning=thinning if settings.simplify else None, returned=plan.returned, recorder=recorder,
-        price=price if settings.simplify else None)
-    for group, _, _ in masked:
-        for member in group.units.values():
-            plan.returned[member.unit.triangles] = False
-    plan.accepted.extend(masked)
-    if plan.returned.any() or masked or any('rails' in shape for _, shape, _ in plan.accepted):
+        thinning=thinning if settings.simplify else None, returned=plan.returned, taken=taken, recorder=recorder,
+        lost=lost, position_scale=scale)
+    # A masked quad goes back as its own two faces with their cutout. The rest keep a separately reduced floor, except
+    # a unit without a fitted card: an opaque one never left the geometry, and a masked one would come back solid.
+    held = False
+    for group, shape, report, rows in lost or ():
+        if shape is None and not dropped[rows].any():
+            continue
+        rule = dict(match=card_emit.fit_match(src, group, list(group.units))[0]) if shape is None else shape['rule']
+        masked = card_emit.masked_floor(src, group, rule, settings.alpha_keep)
+        if masked is None and shape is None:
+            continue
+        held = True
+        if masked is not None:
+            plan.returned[rows] = False
+            plan.accepted.append(masked)
+            report['held_triangles'] = masked[2]['drawn']
+        else:
+            floor, owners = returned_floor(src, group, rows)
+            plan.meshes.append((rows, floor, owners))
+            report['held_triangles'] = len(floor.tris)
+    if print_cut_outs() or plan.returned.any() or held:
         restore(plan)
         claimed = 0
     claim(plan, plan.accepted[claimed:])
+    if plan.accepted and settings.simplify and getattr(settings, 'fit', None) and scene is not None:
+        parents = list(foliage.partial(src, plan, settings.thin))
+        if parents:
+            # Preparing the rest can itself claim curves and held floors.
+            trial = copy(plan)
+            trial.accepted = plan.accepted.copy()
+            trial.reports = plan.reports.copy()
+            trial.ownership = deepcopy(plan.ownership)
+            trial.rest = plan.rest or rest_geometry(job, scene, src, trial, carve=carve, recorder=recorder)
+            inputs = SimpleNamespace(src=src, settings=settings, scene=scene, query=query())
+            if foliage.recover(inputs, trial, parents, claim):
+                plan = trial
     if copy_names is not None:
         for group, shape, _ in plan.accepted:
             for copies in group.placed().prototypes().values():

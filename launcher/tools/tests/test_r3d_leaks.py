@@ -316,7 +316,7 @@ class LeakProbeTests(unittest.TestCase):
         inside = 2 * (ARC_SEGMENTS + ARC_SEGMENTS // 2)
         locked = []
 
-        def collapse(piece, error, held, accepts=None):
+        def collapse(piece, error, held, accepts=None, count=None):
             faces = piece.triangles
             labels = piece.labels
             if len(faces) == wall_budget:
@@ -486,6 +486,137 @@ class LeakProbeTests(unittest.TestCase):
             simplify(self.pos, rgb, self.tris, np.zeros(len(self.tris), dtype=int), BUDGET, colour_deviation=1.0,
                      position_scale=POSITION_SCALE, allocation=Allocation(camera=CAMERA))
             self.simplified(Allocation())
+
+    def test_a_face_turned_away_covers_nothing_unless_its_material_is_double_sided(self):
+        materials = np.zeros(len(self.tris), dtype=int)
+        inside = 2 * (ARC_SEGMENTS + ARC_SEGMENTS // 2)
+        turned = self.tris.copy()
+        turned[[inside, inside + 1]] = turned[[inside, inside + 1], ::-1]
+        self.assertEqual(self.probes.holes(self.pos, turned), [], "both sides cover without fronts")
+        faces = self.pos[self.tris[[inside, inside + 1]]]
+        # Three times as large and a unit behind, so no slit shows beside it at a shallow angle.
+        behind = faces * 3 - faces.mean(axis=(0, 1)) * 2 - [1.0, 0.0, 0.0]
+        away = behind[:, ::-1]
+        for double, cover, both, holed in (((), None, False, True), ((0,), None, False, False), ((), behind, False, False),
+                                           ((), away, False, True), ((), away, True, False)):
+            with self.subTest(double=double, cover=cover is not None, both=both, holed=holed):
+                fronts = leaks.FrontFaces(double, cover, both)
+                probes = leaks.LeakProbes(self.pos, self.tris, *CAMERA, fronts=fronts, materials=materials)
+                self.assertEqual(probes.openings(self.pos, self.tris, 1.0, materials=materials), [])
+                holes = probes.openings(self.pos, turned, 1.0, materials=materials)
+                self.assertEqual(bool(holes), holed)
+                self.assertLessEqual({row for seen in holes for row in seen}, {inside, inside + 1})
+
+    def test_closing_openings_adds_triangles_and_takes_none_from_a_part(self):
+        from r3d.geometry import bounds_diagonal
+
+        owner = simplify_module.allocate
+        budget = owner.SharedError(ARCH_ERROR_SHARE * bounds_diagonal(self.pos), {"0": BUDGET})
+        rgb = np.full((len(self.pos), 3), 128.0)
+        materials = np.zeros(len(self.tris), dtype=int)
+        results = []
+        with (mock.patch.object(owner, "allocate", return_value=budget), mock.patch.object(owner, "within", return_value=True),
+              mock.patch.object(owner, "check"), mock.patch.object(leaks, "OPENING_PIXELS", 1)):
+            for openings in (None, leaks.FrontFaces(())):
+                report = {}
+                p, _, t, m = simplify(self.pos, rgb, self.tris, materials, len(self.tris), colour_deviation=1.0,
+                                      position_scale=POSITION_SCALE,
+                                      allocation=Allocation(camera=CAMERA, openings=openings, report=report))
+                results.append((len(leaks.LeakProbes(self.pos, self.tris, *CAMERA, fronts=leaks.FrontFaces(()),
+                                                     materials=materials).openings(p, t, budget.error, materials=m)), len(t)))
+        (open_before, count_before), (open_after, count_after) = results
+        self.assertGreater(open_before, 0, "the fixture shows no opening without the repair")
+        self.assertEqual(open_after, 0)
+        self.assertGreater(count_after, count_before)
+        self.assertGreater(report["passes"][0]["leak_locks"], 0)
+
+    def test_a_sealed_import_looks_between_its_probes_only_at_what_the_device_draws(self):
+        looked = []
+        nearer = leaks.LeakProbes.nearer
+
+        def record(probes, *mesh):
+            looked.append(probes.fronts)
+            return nearer(probes, *mesh)
+
+        fronts = leaks.FrontFaces(())
+        with mock.patch.object(leaks.LeakProbes, "nearer", record):
+            self.simplified(Allocation(camera=CAMERA, openings=fronts), budget=2 * len(self.tris))
+        self.assertEqual(looked, [fronts])
+
+    # A region deep enough for a probe to see two missing triangles as a few pixels.
+    DEEP = ((np.array([10.0, 5.0, -150.0]), np.array([1200.0, 250.0, 150.0])), CAMERA[1]) if np is not None else None
+
+    def far_view(self, distance=650.0, floor=0.0, double=()):
+        """(probes with one view, at two missing triangles from `distance`, the triangles without them, their rows). Eyes
+        stand over a floor at that height."""
+        corners = np.array([[0.0, floor, -400.0], [0.0, floor, 400.0], [1300.0, floor, 400.0], [1300.0, floor, -400.0]])
+        self.tris = np.vstack([self.tris, np.array([[0, 1, 2], [0, 2, 3]]) + len(self.pos)])
+        self.pos = np.vstack([self.pos, corners])
+        inside = 2 * (ARC_SEGMENTS + ARC_SEGMENTS // 2)
+        rows = [inside, inside + 1]
+        eye = self.pos[self.tris[rows]].mean(axis=(0, 1)) + [distance, 0.0, 0.0]
+        view = (leaks.probes.PROBE_FACE, leaks.probes.PROBE_FACE, leaks.probes.FACE_LENS, np.r_[eye, -1.0, 0.0, 0.0])
+        probes = leaks.LeakProbes(self.pos, self.tris, *self.DEEP, fronts=leaks.FrontFaces(double),
+                                  materials=np.zeros(len(self.tris), dtype=int), views=[view])
+        return probes, np.delete(self.tris, rows, axis=0), rows
+
+    def test_an_opening_the_probes_miss_is_judged_from_eyes_between_them(self):
+        probes, holed, rows = self.far_view()
+        materials = np.zeros(len(holed), dtype=int)
+        self.assertEqual(probes.openings(self.pos, holed, 1.0, materials=materials), [])
+        near = probes.nearer(self.pos, holed, materials)
+        found = near.openings(self.pos, holed, 1.0, materials=materials)
+        self.assertLessEqual(set(rows), {row for region in found for row in region})
+        (lo, hi), _ = self.DEEP
+        eyes = np.array([pose[:3] for *_, pose in near.views])
+        self.assertTrue(np.all(eyes >= lo) and np.all(eyes <= hi))
+        again = probes.nearer(self.pos, holed, materials)
+        np.testing.assert_array_equal([pose for *_, pose in near.views], [pose for *_, pose in again.views])
+
+    def test_a_result_without_openings_adds_no_views(self):
+        probes, _, _ = self.far_view()
+        self.assertIsNone(probes.nearer(self.pos, self.tris, np.zeros(len(self.tris), dtype=int)))
+
+    def test_openings_in_leaves_or_far_above_every_floor_add_no_views(self):
+        for scene in (dict(double=(0,)), dict(floor=-200.0)):
+            with self.subTest(**scene):
+                pos, tris = self.pos, self.tris
+                probes, holed, _ = self.far_view(**scene)
+                self.assertIsNone(probes.nearer(self.pos, holed, np.zeros(len(holed), dtype=int)))
+                self.pos, self.tris = pos, tris
+
+    def test_openings_that_show_sky_upwards_come_first(self):
+        probes, holed, _ = self.far_view()
+        rows = np.array([0] * 9 + [1] * 5 + [2] * 3 + [3] * 2)
+        spots = np.repeat([[1.0, 1.0, 1.0], [1.0, 200.0, 1.0], [1.0, 200.0, 1.0], [1.0, 100.0, 1.0]], (9, 5, 3, 2), axis=0)
+        probes.glancing = np.array([[100.0 + 10 * k, 20.0, 0.0] for k in range(4)])
+        with mock.patch.object(probes, "_glimpses", return_value=(rows, spots, spots[:, 1] > 20.0)):
+            views = probes.nearer(self.pos, holed, np.zeros(len(holed), dtype=int)).views
+        np.testing.assert_allclose([(pose[0], (pose[:3] + pose[3:])[1]) for *_, pose in views],
+                                   [(110.0, 200.0), (130.0, 100.0), (100.0, 1.0)])
+
+    def test_the_views_added_for_openings_are_bounded(self):
+        probes, holed, _ = self.far_view()
+        with mock.patch.object(leaks, "NEAR_VIEWS", 2):
+            self.assertEqual(len(probes.nearer(self.pos, holed, np.zeros(len(holed), dtype=int)).views), 2)
+
+    def test_an_opening_the_probes_miss_is_closed_when_there_is_room_for_its_triangles(self):
+        probes, holed, _ = self.far_view()
+        labels, rgb = np.zeros(len(self.tris), dtype=int), np.full_like(self.pos, 128.0)
+
+        def run(pins, added=0):
+            faces = self.tris if len(pins) else holed
+            mesh = self.pos, rgb, faces, labels[:len(faces)]
+            return mesh, dict(output_triangles=len(faces)), [mesh]
+
+        for room, fits, closed in ((1, True, False), (2, True, True), (2, False, False)):
+            with self.subTest(room=room, fits=fits):
+                locks = np.zeros(len(self.pos), dtype=bool)
+                only = simplify_module._Pass(np.arange(len(self.tris)), locks, run, len(holed), grow=True)
+                simplify_module._seal_passes(probes, [only], 1.0)
+                self.assertEqual(len(only.result[2]), len(holed), "the probes see it themselves")
+                simplify_module._seal_between(probes, [only], 1.0, np.array([room, room]), lambda: fits)
+                self.assertEqual(len(only.result[2]), len(self.tris if closed else holed))
 
     def test_region_probes_find_the_same_holes_across_small_batches(self):
         inside = 2 * (ARC_SEGMENTS + ARC_SEGMENTS // 2)
