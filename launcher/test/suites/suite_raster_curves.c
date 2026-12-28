@@ -24,6 +24,7 @@
 #include "render/r3d_span.h"
 #include "render/raster.h"
 #include "render/raster_internal.h"
+#include "render/view/raster_wireframe.h"
 #include "render_view_fixture.h"
 #include "suites.h"
 #include "unity.h"
@@ -673,6 +674,64 @@ test_curve_lod_tint_matches_kept_knot_share(void) {
     TEST_ASSERT_EQUAL_INT(untinted, count_of(raster_color(&s->raster), rgb565be_mix(CLEAR, reduced, cover)));
 }
 
+#ifndef DEVICE_BUILD
+/* The wireframe view draws the curves itself: the same picture, and an opaque
+ * ribbon's pixels carry its own ID where a faded one's keep the ground's. */
+static void
+test_the_wireframe_view_numbers_opaque_curves_and_draws_the_same_picture(void) {
+    enum { LINES = 3 };
+
+    static const curve_line_t lines[LINES] = {
+        {-LINE_HALF, -LINE_HALF, LINE_HALF, LINE_HALF / 2, LINE_Z, THICK, RED},
+        {-LINE_HALF, LINE_HALF, LINE_HALF, -LINE_HALF, LINE_Z, THICK, RED},
+        {0, -LINE_HALF, THICK, LINE_HALF, 2 * LINE_Z, THIN, FADED},
+    };
+    scene_t* s = scene_open();
+    part_lines(&s->curve[0], lines, LINES);
+    place(s, 0, &s->wall, NULL);
+    place(s, 1, &s->curve[0], NULL);
+    scene_raster(s, 2, false);
+    draw(s);
+    const size_t bytes = PIXELS * sizeof(uint16_t);
+    test_block = malloc(2 * bytes);
+    TEST_ASSERT_NOT_NULL(test_block);
+    uint16_t* color = test_block;
+    uint16_t* depth = color + PIXELS;
+    memcpy(color, raster_color(&s->raster), bytes);
+    memcpy(depth, raster_depth(&s->raster), bytes);
+
+    raster_wireframe_t* state = suite_test_calloc(1, sizeof *state);
+    const raster_attachment_t view = raster_wireframe_view(state);
+    const raster_attachment_t* attachments[] = {&view};
+    s->raster.attachments = attachments;
+    s->raster.attachment_count = 1;
+    memory_free(s->raster.scratch);
+    s->raster.scratch = memory_alloc(raster_scratch_bytes(&s->raster), MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(s->raster.scratch);
+    draw(s);
+    TEST_ASSERT_EQUAL_MEMORY(color, raster_color(&s->raster), bytes);
+    TEST_ASSERT_EQUAL_MEMORY(depth, raster_depth(&s->raster), bytes);
+
+    const uint32_t* ids = raster_carve(&s->raster).picture.attachment[GFX_ATTACHMENT_FURTHER].pixels;
+    int seen[LINES] = {0};
+    for (int i = 0; i < PIXELS; i++) {
+        const bool curve = (ids[i] & RASTER_WIREFRAME_CURVE) != 0;
+        TEST_ASSERT_TRUE(ids[i] != 0);
+        /* The faded curve, the nearest, tints the ribbons it crosses. */
+        TEST_ASSERT_TRUE(curve || color[i] != RED);
+        TEST_ASSERT_TRUE(!curve || color[i] != WALL);
+        if (curve) {
+            const uint32_t segment = ids[i] & ~RASTER_WIREFRAME_CURVE;
+            TEST_ASSERT_LESS_THAN_UINT32(LINES, segment);
+            seen[segment]++;
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, seen[0]);
+    TEST_ASSERT_GREATER_THAN_INT(0, seen[1]);
+    TEST_ASSERT_EQUAL_INT(0, seen[2]);
+}
+#endif
+
 static void
 test_curve_only_changes_invalidate_rows_on_pick_frames(void) {
     curve_lod_fixture_t fixture = {0};
@@ -1113,6 +1172,9 @@ suite_raster_curves(void) {
 #if R3D_PATHS
     RUN_TEST(test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve);
     RUN_TEST(test_curve_lod_tint_matches_kept_knot_share);
+#ifndef DEVICE_BUILD
+    RUN_TEST(test_the_wireframe_view_numbers_opaque_curves_and_draws_the_same_picture);
+#endif
     RUN_TEST(test_curve_only_changes_invalidate_rows_on_pick_frames);
     RUN_TEST(test_curve_tolerance_changes_invalidate_rows_and_match_a_fresh_draw);
     RUN_TEST(test_curve_refined_rows_leave_the_kept_rows_alone);

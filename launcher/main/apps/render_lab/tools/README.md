@@ -848,6 +848,9 @@ matching reference views.
 `SPONZA_PERF_POSE_EVERY_MS`: the showcase bake with culling on and off, and
 the bake placed by a moving model. Each frame-cost row reports mean,
 worst, median and p95 before presentation, with stage splits at those same poses.
+The rows draw with the engine's default render settings, thin curves included.
+Captures of builds before db8f32cc6 drew no curves, so their means read 1.2 to
+1.6% lower: that step in a row's history is the curves, not a regression.
 The pixel-equivalence checks in that suite and the camera checks in
 `suite_sponza.c` use `SPONZA_POSE_EVERY_MS`.
 
