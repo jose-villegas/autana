@@ -82,14 +82,23 @@ suite_run_test_cleanup(void) {
     jmp_buf outer;
     memcpy(outer, Unity.AbortFrame, sizeof outer);
     volatile bool failed = false;
+    /* Unity aborts on any equality assertion in a test already failed or
+     * ignored, so each starts as in a clean one. */
+    volatile bool test_failed = Unity.CurrentTestFailed != 0;
+    const bool test_ignored = Unity.CurrentTestIgnored != 0;
     while (cleanup_count > 0) {
         void (*const cleanup)(void) = cleanups[--cleanup_count];
+        Unity.CurrentTestFailed = 0;
+        Unity.CurrentTestIgnored = 0;
         if (TEST_PROTECT()) {
             cleanup();
         } else {
             failed = true;
         }
+        test_failed = test_failed || Unity.CurrentTestFailed != 0;
     }
+    Unity.CurrentTestFailed = test_failed;
+    Unity.CurrentTestIgnored = test_ignored;
     while (allocations != NULL) {
         test_allocation_t* allocation = allocations;
         allocations = allocation->next;
