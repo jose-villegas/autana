@@ -530,6 +530,19 @@ class LeakProbeTests(unittest.TestCase):
         self.assertGreater(count_after, count_before)
         self.assertGreater(report["passes"][0]["leak_locks"], 0)
 
+    def test_a_sealed_import_looks_between_its_probes_only_at_what_the_device_draws(self):
+        looked = []
+        nearer = leaks.LeakProbes.nearer
+
+        def record(probes, *mesh):
+            looked.append(probes.fronts)
+            return nearer(probes, *mesh)
+
+        fronts = leaks.FrontFaces(())
+        with mock.patch.object(leaks.LeakProbes, "nearer", record):
+            self.simplified(Allocation(camera=CAMERA, openings=fronts), budget=2 * len(self.tris))
+        self.assertEqual(looked, [fronts])
+
     # A region deep enough for a probe to see two missing triangles as a few pixels.
     DEEP = ((np.array([10.0, 5.0, -150.0]), np.array([1200.0, 250.0, 150.0])), CAMERA[1]) if np is not None else None
 
