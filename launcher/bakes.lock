@@ -129,6 +129,15 @@ run = 52334793427
 host = "Linux x86_64"
 
 [[bake]]
+output = "sponza.atrium_fitted_full.bundle"
+source = "launcher/demo/sponza/sponza.scene.toml"
+key = "13629afd6958d331054bd0d7d301333068067bfd1f1c2cc5616a18e38c0126cb"
+sha256 = "c0125356f1891d9167af45d89abbceea77e10d0affea796e443bc13694e60ca3"
+size = 1121236
+run = 52356431039
+host = "Linux x86_64"
+
+[[bake]]
 output = "sponza.atrium_fitted_full.fit.bundle"
 source = "launcher/demo/sponza/sponza.scene.toml"
 key = "3b223940a4aa885332d9084536dfb341571ee0d75b54eed6e1f91d6668a46fcb"
@@ -137,6 +146,15 @@ size = 734980
 run = 52349526953
 host = "Linux x86_64"
 gpu = "NVIDIA GeForce RTX 5080 Laptop GPU"
+
+[[bake]]
+output = "sponza.atrium_fitted_full.levels.bundle"
+source = "launcher/demo/sponza/sponza.scene.toml"
+key = "80e3dc9153308ea7cd26c998a98564038a25d62471abcda80ee8e21febc81335"
+sha256 = "316eef88b11034dcd78038ee89ad92a03750adddb19fd96b986320dd5a3030d6"
+size = 1121236
+run = 52356431039
+host = "Linux x86_64"
 
 [[bake]]
 output = "sponza.atrium_fitted_full.reference.tar.xz"
@@ -155,6 +173,15 @@ key = "cc0dcc64f8067e014307fb245459746ff0ec2b9c763cf1cf581ba8814f0ce67d"
 sha256 = "dac9fe9c82984c9fcb1cf4e3b4be57697b3b4219a839966ff4cb8ebc2f3cff57"
 size = 734324
 run = 52334793427
+host = "Linux x86_64"
+
+[[bake]]
+output = "sponza.atrium_fitted_full.texture.pack"
+source = "launcher/demo/sponza/sponza.scene.toml"
+key = "1346afa8878e687b7a4f4199b1c825b5197723396adef7fcbff870c28a434e46"
+sha256 = "0ff12afdb5360f1ecc3aa701c0eef1ee6fff681b5696151b42c7071cb53bb0af"
+size = 277222
+run = 52356431039
 host = "Linux x86_64"
 
 [[bake]]
