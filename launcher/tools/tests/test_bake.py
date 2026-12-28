@@ -673,6 +673,12 @@ class StageTests(unittest.TestCase):
         after = bake.stage_keys(cheaper, scene, TOOL_KEYS)
         self.assertNotEqual(after["reference_pose"], before["reference_pose"])
         self.assertEqual(after["traced_pose"], before["traced_pose"])
+        flatter = copy.deepcopy(job)
+        flatter.settings.pictures, flatter.settings.bodies = True, True
+        flatter.settings.walls = SimpleNamespace(texel=4.5)
+        after = bake.stage_keys(flatter, scene, TOOL_KEYS)
+        self.assertNotEqual(after["reference_pose"], before["reference_pose"])
+        self.assertEqual(after["traced_pose"], before["traced_pose"], "pictures, walls and bodies only choose what hides")
         resampled = copy.deepcopy(job)
         resampled.renderer.fit.samples += 1
         self.assertNotEqual(bake.stage_keys(resampled, scene, TOOL_KEYS)["traced_pose"], before["traced_pose"])
