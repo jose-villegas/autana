@@ -9921,6 +9921,96 @@ test_tints_give_way_to_a_draw_that_wants_more(void) {
     memory_free(taken);
 }
 
+/* Tints made anew for other colours take the place of the old, which go back to the heap. */
+static void
+test_a_mesh_swap_gives_its_old_tints_back(void) {
+    static const uint8_t swapped[QUAD_VERTICES][3] = {
+        {0, 0, UINT8_MAX}, {0, 0, UINT8_MAX}, {0, 0, UINT8_MAX}, {UINT8_MAX, 0, 0}};
+    entity_t red;
+    show_two_hues(&red);
+    render_textured_pair();
+    const int tints = tints_of(red);
+    const size_t free_before = memory_free_bytes(MEMORY_APP);
+    r3d_lit_mesh_t other = *renderer_mesh(red);
+    other.colors = swapped;
+    TEST_ASSERT_TRUE(renderer_set_mesh(red, &other));
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(tints, tints_of(red));
+    TEST_ASSERT_EQUAL_size_t(free_before, memory_free_bytes(MEMORY_APP));
+}
+
+/* Has the red quad's tints made anew with no room for any. */
+static void
+lose_tints(entity_t red) {
+    render_context_drop_scratch(render_context_main());
+    /* In pieces: a checkpoint's blocks part the heap. */
+    void* chain = NULL;
+    while (memory_free_bytes(MEMORY_APP) > SCENE_TINTS_RESERVE_BYTES) {
+        const size_t largest = memory_largest_block(MEMORY_APP);
+        const size_t over = memory_free_bytes(MEMORY_APP) - SCENE_TINTS_RESERVE_BYTES;
+        void** block = memory_alloc(sizeof *block + (over < largest / 2 ? over : largest / 2), MEMORY_APP);
+        TEST_ASSERT_NOT_NULL(block);
+        *block = chain;
+        chain = block;
+    }
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(0, tints_of(red));
+    give_app_heap(chain);
+}
+
+/* A checkpoint restored after the tints it was taken with were freed draws
+ * its own picture again, as often as it is restored: as many tints as were
+ * held, all of them or merged to the room there was, whatever there is now. */
+static void
+test_a_checkpoint_draws_the_tints_it_was_taken_with(void) {
+    for (int held = 2; held >= 1; held--) {
+        entity_t red;
+        show_two_hues(&red);
+        const size_t one = r3d_texture_tints_bytes(renderer_mesh(red)->texturing, renderer_mesh(red), 1);
+        void* taken = held == 2 ? NULL : leave_for_tints(one + (sizeof(r3d_texture_t) / 2));
+        render_textured_pair();
+        memory_free(taken);
+        TEST_ASSERT_EQUAL_INT(held, tints_of(red));
+        memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+        checkpoint_t saved = {0};
+        scene_shell_checkpoint_capture(&saved);
+        TEST_ASSERT_FALSE(saved.failed);
+        for (int again = 0; again < 2; again++) {
+            lose_tints(red);
+            TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+            TEST_ASSERT_TRUE(scene_shell_checkpoint_prepare(&saved));
+            TEST_ASSERT_TRUE(checkpoint_restore(&saved));
+            render_context_forget(render_context_main());
+            render_textured_pair();
+            TEST_ASSERT_EQUAL_INT(held, tints_of(red));
+            TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+        }
+        checkpoint_clear(&saved);
+        release_fixture();
+    }
+}
+
+/* Without the memory for the tints it was taken with a checkpoint is
+ * refused, and the scene draws on. */
+static void
+test_a_checkpoint_whose_tints_do_not_fit_is_refused(void) {
+    entity_t red;
+    show_two_hues(&red);
+    render_textured_pair();
+    checkpoint_t saved = {0};
+    scene_shell_checkpoint_capture(&saved);
+    TEST_ASSERT_FALSE(saved.failed);
+    lose_tints(red);
+    scene_fail_allocation_after = 0;
+    const bool prepared = scene_shell_checkpoint_prepare(&saved);
+    scene_fail_allocation_after = -1;
+    checkpoint_clear(&saved);
+    TEST_ASSERT_FALSE(prepared);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(2, tints_of(red));
+}
+
 /* A renderer whose pack mesh has an LUVS sibling has textures before any is
  * opened and after; one without, and an entity with no renderer, have none. */
 static void
@@ -10381,6 +10471,9 @@ run_scene_suite(void) {
     RUN_TEST(test_textures_without_memory_for_tints_draw_the_material);
     RUN_TEST(test_tints_merge_to_the_room_left);
     RUN_TEST(test_tints_give_way_to_a_draw_that_wants_more);
+    RUN_TEST(test_a_mesh_swap_gives_its_old_tints_back);
+    RUN_TEST(test_a_checkpoint_draws_the_tints_it_was_taken_with);
+    RUN_TEST(test_a_checkpoint_whose_tints_do_not_fit_is_refused);
     RUN_TEST(test_has_textures_reads_the_pack_mesh);
     RUN_TEST(test_textures_turn_on_and_off_for_a_renderer_under_the_entity);
     RUN_TEST(test_a_renderer_without_textures_under_the_entity_is_passed_over);

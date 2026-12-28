@@ -159,6 +159,6 @@ scene_shell_checkpoint_capture(checkpoint_t* saved) {
 
 bool
 scene_shell_checkpoint_prepare(checkpoint_t* saved) {
-    return render_context_checkpoint_prepare(saved, render_context_main());
+    return scene_draw_checkpoint_prepare(saved) && render_context_checkpoint_prepare(saved, render_context_main());
 }
 #endif

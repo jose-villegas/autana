@@ -159,6 +159,22 @@ group(const fit_t* f) {
     return bytes;
 }
 
+/* Makes `r`'s tints of `bytes`, from the colours `mesh` draws and their groups
+ * in `scratch`, in place of any it has; none for 0 bytes or refused them. */
+static void
+take(scene_renderer_t* r, const r3d_lit_mesh_t* mesh, void* scratch, size_t bytes, float limit) {
+    memory_free(r->tints);
+    void* tints = bytes == 0 ? NULL : scene_allocate(bytes, MEMORY_APP);
+    r->tints = tints == NULL ? NULL : r3d_texture_tints_make(&r->texturing->texturing, mesh, scratch, tints);
+    if (r->tints != NULL) {
+        r->tints->merged = limit;
+    }
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    r->tints_merged = limit;
+#endif
+    r->tints_colors = mesh->colors;
+}
+
 /* Makes the tints of the drawn renderers that wait, or with `all` of every
  * one, merged to fit. False when those that wait do not fit unmerged: none
  * is made then. One refused memory draws its materials until its textures
@@ -187,13 +203,7 @@ make(scene_t* const* scenes, int count, size_t wanted, bool all) {
     for (int i = 0; i < f.count && (fits || all); i++) {
         const item_t* item = &f.items[i];
         scene_renderer_t* r = item->renderer;
-        void* tints = item->bytes == 0 ? NULL : scene_allocate(item->bytes, MEMORY_APP);
-        r->tints =
-            tints == NULL ? NULL : r3d_texture_tints_make(&r->texturing->texturing, &r->mesh, item->scratch, tints);
-        if (r->tints != NULL) {
-            r->tints->merged = f.limit;
-        }
-        r->tints_colors = r->mesh.colors;
+        take(r, &r->mesh, item->scratch, item->bytes, f.limit);
         r->mesh.tints = r->tints;
     }
     memory_free(block);
@@ -242,3 +252,68 @@ scene_tints_fit(scene_t* const* scenes, int count, size_t wanted) {
         refuse(scenes, count);
     }
 }
+
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+/* Whether saved `then` draws, or keeps for its textures' next turning on, tints made from its mesh's colours. */
+static bool
+had_tints(const scene_renderer_t* then) {
+    return then->tints != NULL && then->tints_colors == then->mesh.colors;
+}
+
+/* Makes the tints saved `then` had, merged as they were, whatever the room. */
+static bool
+make_again(scene_renderer_t* r, const scene_renderer_t* then) {
+    const r3d_mesh_texturing_t* texturing = &r->texturing->texturing;
+    const r3d_lit_mesh_t* mesh = &then->mesh;
+    void* scratch = scene_allocate(r3d_texture_tints_scratch_bytes(texturing, mesh), MEMORY_APP);
+    if (scratch == NULL) {
+        return false;
+    }
+    size_t bytes = r3d_texture_tints_group(texturing, mesh, scratch);
+    if (then->tints_merged > R3D_TEXTURE_TINTS_WHOLE) {
+        r3d_texture_tints_price(texturing, mesh, scratch);
+        const int left = r3d_texture_tints_merge(texturing, scratch, then->tints_merged);
+        bytes = r3d_texture_tints_bytes(texturing, mesh, left);
+    }
+    take(r, mesh, scratch, bytes, then->tints_merged);
+    memory_free(scratch);
+    return r->tints != NULL;
+}
+
+bool
+scene_tints_checkpoint_prepare(checkpoint_t* saved, scene_t* scene) {
+    checkpoint_block_t* block = checkpoint_find(saved, scene);
+    if (block == NULL) {
+        return true;
+    }
+    uint8_t* renderers = block->data + ((const uint8_t*)scene->renderers - (const uint8_t*)scene);
+    scene_renderer_t then;
+    /* All that differ go first: those made again may need their room. */
+    for (int i = 0; i < scene->renderer_count; i++) {
+        scene_renderer_t* r = &scene->renderers[i];
+        memcpy(&then, renderers + ((size_t)i * sizeof then), sizeof then);
+        const bool held = had_tints(&then) && r->tints != NULL && r->tints_colors == then.tints_colors
+                          && r->tints_merged == then.tints_merged;
+        if (!held && r->tints != NULL) {
+            memory_free(r->tints);
+            r->tints = NULL;
+            r->tints_colors = NULL;
+            r->mesh.tints = NULL;
+            scene->tints_due = true;
+        }
+    }
+    for (int i = 0; i < scene->renderer_count; i++) {
+        scene_renderer_t* r = &scene->renderers[i];
+        memcpy(&then, renderers + ((size_t)i * sizeof then), sizeof then);
+        if (had_tints(&then) && r->tints == NULL && !make_again(r, &then)) {
+            r->tints_colors = NULL;
+            scene->tints_due = true;
+            return false;
+        }
+        then.tints = r->tints;
+        then.mesh.tints = then.mesh.tints != NULL ? r->tints : NULL;
+        memcpy(renderers + ((size_t)i * sizeof then), &then, sizeof then);
+    }
+    return true;
+}
+#endif

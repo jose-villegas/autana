@@ -112,6 +112,7 @@ typedef struct {
     void* resident;          /* its take of copies, or NULL */
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     asset_copies_t* copies; /* resident's arrays' sources, told to the asset store; NULL when none */
+    float tints_merged;     /* what its tints were merged up to: a checkpoint outlives them, and makes them again */
 #endif
 } scene_renderer_t;
 
@@ -498,6 +499,12 @@ int scene_renderer_index(const scene_t* scene, scene_row_t entity);
 void scene_draw_checkpoint_capture(checkpoint_t* saved);
 void scene_world_checkpoint_capture(checkpoint_t* saved);
 void scene_checkpoint_capture(checkpoint_t* saved, scene_t* scene);
+/* Readies `saved` to be restored over tints freed since its capture: every
+ * scene holds the tints it was saved with, made again where they are not
+ * those held now. False when they do not fit; the scene then makes its own at
+ * its next draw. */
+bool scene_draw_checkpoint_prepare(checkpoint_t* saved);
+bool scene_tints_checkpoint_prepare(checkpoint_t* saved, scene_t* scene);
 void scene_animation_checkpoint_capture(checkpoint_t* saved, scene_t* scene);
 #endif
 void scene_animation_release(scene_t* scene);

@@ -628,4 +628,15 @@ scene_draw_checkpoint_capture(checkpoint_t* saved) {
         }
     }
 }
+
+bool
+scene_draw_checkpoint_prepare(checkpoint_t* saved) {
+    for (int i = 0; i < SCENE_ROOTS_MAX; i++) {
+        scene_t* scene = scene_ready_at(i);
+        if (scene != NULL && !scene_tints_checkpoint_prepare(saved, scene)) {
+            return false;
+        }
+    }
+    return true;
+}
 #endif
