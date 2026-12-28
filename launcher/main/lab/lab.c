@@ -16,6 +16,7 @@
 #include "lab/ui/lab_menu_screen.h"
 #include "math/linear/quatf.h"
 #include "math/scalar/units.h"
+#include "render/r3d_lit_mesh.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
@@ -338,6 +339,7 @@ update_fps(lab_state_t* s, uint32_t dt_ms) {
 static void
 toggle_menu(lab_t* lab) {
     lab->state.menu_open = !lab->state.menu_open;
+    orbit_motion_touch_init(&lab->state.touch);
     scene_set_paused(lab->state.menu_open);
     gfx_request_full_redraw();
     if (lab->state.menu_open) {
@@ -518,11 +520,10 @@ scene_box_round(entity_t camera) {
         return world;
     }
     const transformf_t parent = transform_world(entity_parent(camera));
-    box3f_t box = box3f_empty();
-    for (int k = 0; k < BOX3_CORNERS; k++) {
-        box = box3f_extend(box, transformf_inverse_point(&parent, box3f_corner(world, k)));
-    }
-    return box;
+    const transformf_t origin = transformf_identity();
+    const transformf_t in_parent = transformf_relative(&parent, &origin);
+    const mat4f_t model = transformf_compute_matrix(&in_parent);
+    return r3d_box_placed(world, &model);
 }
 
 /* Pauses the scene for the finger; does nothing where it has no camera to
@@ -566,6 +567,15 @@ static __attribute__((noinline)) bool
 finger_steers(const lab_t* lab) {
     return !lab->state.menu_open && (fitted_orbit(lab) != NULL || shown_path(lab).orbit != NULL)
            && !handle_is_none(camera_active());
+}
+
+/* Whether a press landing now may go home: the scene is paused or over, or a
+ * fitted camera stands elsewhere, as when a touch stopped it on its way. */
+static bool
+offers_home(const lab_t* lab) {
+    const lab_orbit_t* fitted = fitted_orbit(lab);
+    const bool away = fitted != NULL && !orbit_motion_at_home(&fitted->motion);
+    return finger_steers(lab) && (lab->state.finger_paused || away || lab_path_ended(lab));
 }
 
 /* The long press in the HUD: coming, come, or let go of. */
@@ -653,6 +663,7 @@ steer_path(lab_t* lab, uint32_t dt_ms, const orbit_motion_input_t* steering) {
 static __attribute__((noinline)) bool
 steer_scene(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     if (lab->hooks.camera_taken != NULL && lab->hooks.camera_taken()) {
+        orbit_motion_touch_init(&lab->state.touch);
         return false;
     }
     lab_state_t* s = &lab->state;
@@ -661,7 +672,7 @@ steer_scene(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     }
     const viewport_t panel = {GFX_WIDTH, GFX_HEIGHT, display_quarter_now()};
     orbit_motion_touch_drag_t drag = drag_now(lab);
-    if (input->pressed && (s->finger_paused || lab_path_ended(lab))) {
+    if (input->pressed && offers_home(lab)) {
         drag.home_ms = lab_view_home_ms(lab->view);
     }
     const orbit_motion_input_t steering =

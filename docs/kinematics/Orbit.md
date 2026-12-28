@@ -14,6 +14,7 @@ A transform orbits a target, with direct steering, a decaying fling and a critic
 | `orbit_motion_input_t` | One frame of steering |
 | `orbit_motion_init` | At home, still, with default half-lives; clamps home to limits |
 | `orbit_motion_update` | Advances by seconds; held steering cancels a reset |
+| `orbit_motion_at_home` | Whether it stands at home, as closely as a reset settles |
 | `orbit_motion_pose` | Transform with +z facing the target and +x level |
 | `orbit_motion_state_from` | The state whose pose stands at a given eye: the inverse of `orbit_motion_pose` |
 | `orbit_motion_fit_distance` | Distance that fits a sphere in the lens with padding around each half-axis |

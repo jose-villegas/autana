@@ -90,6 +90,7 @@ typedef struct {
     lab_path_orbit_t orbit;
     lab_orbit_t fitted;
     bool camera_taken; /* the app holds the camera */
+    bool orbitless;    /* the path gives the finger nothing */
 } probe_t;
 
 static probe_t probe;
@@ -169,7 +170,7 @@ probe_path(void) {
                         .play = probe_play,
                         .duration_ms = PATH_MS,
                         .at_ms = probe.path_ms,
-                        .orbit = &probe.orbit};
+                        .orbit = probe.orbitless ? NULL : &probe.orbit};
 }
 
 /* The stress scene's camera, flown by its director. */
@@ -477,6 +478,17 @@ test_a_long_press_at_the_end_replays_with_no_drag_before_it(void) {
     TEST_ASSERT_FALSE(lab_path_ended(&probe_lab));
 }
 
+/* Nothing to steer, so nothing to go home from. */
+static void
+test_a_long_press_leaves_an_ended_path_without_an_orbit_alone(void) {
+    fixture();
+    probe.orbitless = true;
+    play_to_the_end();
+    long_press();
+    TEST_ASSERT_EQUAL_INT(0, probe.plays);
+    TEST_ASSERT_TRUE(lab_path_ended(&probe_lab));
+}
+
 /* A still finger for `ms` after the frame it landed on. */
 static void
 hold_still(uint32_t ms) {
@@ -753,6 +765,61 @@ test_a_fitted_orbit_pauses_its_subject_and_a_long_press_brings_both_back(void) {
                                      "the clip goes on from there");
     idle(REST_MS);
     expect_at(home, "the camera springs home");
+}
+
+/* The scene plays from the long press on, its camera still on the way: a tap
+ * then stops it off home, and another long press brings it there. */
+static void
+test_a_fitted_camera_stopped_on_its_way_home_can_be_sent_again(void) {
+    fixture_on(FITTED_KEY);
+    idle(FLOWN_MS);
+    const vec3f_t home = eye_now();
+    swipe();
+    long_press();
+    lift(0);
+    idle(4 * FRAME_MS);
+    tap();
+    idle(REST_MS);
+    TEST_ASSERT_GREATER_THAN_FLOAT_MESSAGE(POSE_EPSILON, distance_to(home), "the tap stopped it");
+    TEST_ASSERT_FALSE(probe_lab.state.finger_paused);
+    long_press();
+    idle(REST_MS);
+    expect_at(home, "home after all");
+}
+
+/* A camera that turns on its own gets home first, then turns on. */
+static void
+test_a_turning_camera_reaches_home_and_turns_on(void) {
+    const int32_t turn_ms = 10000;
+    fixture_on(FITTED_KEY);
+    demo_end_view.value[LAB_VIEW_ORBIT_MS] = turn_ms;
+    swipe();
+    long_press();
+    lift(0);
+    idle(REST_MS);
+    const orbit_motion_t* m = &probe.fitted.motion;
+    const bool resetting = m->resetting;
+    const float before = m->at.yaw;
+    idle(FLOWN_MS);
+    demo_end_view.value[LAB_VIEW_ORBIT_MS] = 0;
+    TEST_ASSERT_FALSE(resetting);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, MATH_TAU * (float)FLOWN_MS / (float)turn_ms,
+                             remainderf(m->at.yaw - before, MATH_TAU));
+}
+
+/* A tap before the menu is not the first half of a double tap after it. */
+static void
+test_the_menu_forgets_a_tap_before_it(void) {
+    fixture_on(FITTED_KEY);
+    const input_t boot = {.boot.pressed = true};
+    tap();
+    probe_app.frame(FRAME_MS, &boot);
+    TEST_ASSERT_TRUE(probe_lab.state.menu_open);
+    probe_app.frame(FRAME_MS, &boot);
+    const orbit_motion_state_t before = probe.fitted.motion.at;
+    land();
+    slide(DRAG_PX);
+    TEST_ASSERT_LESS_THAN_FLOAT(before.yaw, probe.fitted.motion.at.yaw);
 }
 
 /* The app's own camera is the app's: a swipe neither pauses the scene under
@@ -1113,6 +1180,7 @@ run_demo_end_suite(void) {
     RUN_TEST(test_the_long_press_takes_the_labs_hold_time);
     RUN_TEST(test_a_long_press_at_the_end_plays_the_path_again);
     RUN_TEST(test_a_long_press_at_the_end_replays_with_no_drag_before_it);
+    RUN_TEST(test_a_long_press_leaves_an_ended_path_without_an_orbit_alone);
     RUN_TEST(test_a_drag_mid_play_pauses_the_path_and_orbits_its_target);
     RUN_TEST(test_a_long_press_mid_play_goes_on_from_the_paused_moment);
     RUN_TEST(test_a_zoom_pauses_the_path);
@@ -1125,6 +1193,9 @@ run_demo_end_suite(void) {
     RUN_TEST(test_a_held_flight_stays_held);
     RUN_TEST(test_the_next_scene_is_not_paused);
     RUN_TEST(test_a_fitted_orbit_pauses_its_subject_and_a_long_press_brings_both_back);
+    RUN_TEST(test_a_fitted_camera_stopped_on_its_way_home_can_be_sent_again);
+    RUN_TEST(test_a_turning_camera_reaches_home_and_turns_on);
+    RUN_TEST(test_the_menu_forgets_a_tap_before_it);
     RUN_TEST(test_the_finger_leaves_a_camera_the_app_has_taken);
 }
 

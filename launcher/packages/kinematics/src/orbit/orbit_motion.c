@@ -178,6 +178,13 @@ orbit_motion_update(orbit_motion_t* orbit, const orbit_motion_input_t* input, fl
     hold_to_limits(orbit);
 }
 
+bool
+orbit_motion_at_home(const orbit_motion_t* orbit) {
+    return vec3f_equal(orbit->target, orbit->home_target) && settled(turn_between(orbit->at.yaw, orbit->home.yaw), 0.0F)
+           && settled(orbit->at.pitch - orbit->home.pitch, 0.0F)
+           && settled(orbit->at.log_dist - orbit->home.log_dist, 0.0F);
+}
+
 /* Stands at the target's +z side facing it, tilts by pitch about its own
  * right, then turns by yaw about the world's up: rigid turns about the
  * target, so it faces the target all the way and its right stays level. */

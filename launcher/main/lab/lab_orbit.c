@@ -165,7 +165,7 @@ lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const orbit_motion_input_t* 
     const vec3f_t before = orbit->motion.target;
     const orbit_motion_input_t input = scaled(orbit, steering);
     orbit_motion_update(&orbit->motion, &input, (float)dt_ms / (float)MATH_MS_PER_S);
-    if (turn_ms > 0) {
+    if (turn_ms > 0 && !orbit->motion.resetting) {
         orbit->motion.at.yaw = fmodf(orbit->motion.at.yaw + (MATH_TAU * (float)dt_ms / (float)turn_ms), MATH_TAU);
     }
     if (orbit->room != NULL) {

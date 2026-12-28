@@ -17,7 +17,7 @@ app_t my_app = {.name = "My Lab", LAB_APP_CALLBACKS(my_lab)};
 
 | File | Owns |
 |---|---|
-| `lab.h` | `lab_t`: entering, switching and leaving scenes, the app arena from a scene's entry on, the menu and HUD, the `scenes` / `scene <key>` / `pose <ms>` console words |
+| `lab.h` | `lab_t`: entering, switching and leaving scenes, the app arena from a scene's entry on, the menu and HUD, the `scenes` / `scene <key>` / `pose <ms>` / `drag` / `eye` console words |
 | `lab_view.h` | the view tunables every lab has, `<name>.scale`, `.present`, `.layout`, `.orbit_ms`, `.orbit_zoom` and the finger's settings, declared once; `LAB_VIEW()` defines and registers one lab's |
 | `lab_scene.h` | `lab_scene_t`, one scene: its hooks (enter, frame, exit, update, orbit, status, controls, console, path) and loading helpers |
 | `lab_orbit.h` | a camera circling one point, fitted to a subject's sphere or taken over where it stands, within a room |

@@ -95,6 +95,9 @@ void orbit_motion_init(orbit_motion_t* orbit, vec3f_t target, orbit_motion_state
 /* Advances dt_s seconds. Steering cancels a reset. */
 void orbit_motion_update(orbit_motion_t* orbit, const orbit_motion_input_t* input, float dt_s);
 
+/* Whether target, angles and distance are home's, as closely as a reset settles; it may be moving through. */
+bool orbit_motion_at_home(const orbit_motion_t* orbit);
+
 /* Where the transform stands, its +z facing the target and its +x level. */
 transformf_t orbit_motion_pose(const orbit_motion_t* orbit);
 

@@ -25,8 +25,8 @@
 typedef struct {
     float pitch_min; /* the lowest the eye goes, radians; a taken orbit also reaches where it stood */
     /* How far a zoom reaches, as multiples of the starting distance: zoom_in
-     * below 1 brings it closer, zoom_out above 1 farther. Not read where a
-     * zoom walks. */
+     * below 1 brings it closer, zoom_out above 1 farther. Leave both 0 where
+     * a zoom walks. */
     float zoom_in, zoom_out;
     bool walks; /* a scene to walk through: a taken orbit's zoom moves along the view */
     /* Eye clearance in near-plane distances. Cover the farthest near-plane
@@ -92,9 +92,9 @@ bool lab_orbit_take(lab_orbit_t* orbit, entity_t camera, vec3f_t focus, const la
 void lab_orbit_set_scene(lab_orbit_t* orbit, box3f_t scene);
 
 /* This frame's steering, as orbit_motion_touch_step() gives it, a pan in the
- * picture's shorter sides; a reset springs it to where it started; then, when
- * `turn_ms` is above 0, a full turn about the subject every `turn_ms`. Places
- * the camera. */
+ * picture's shorter sides; a reset springs it to where it started; otherwise,
+ * when `turn_ms` is above 0, a full turn about the subject every `turn_ms`.
+ * Places the camera. */
 void lab_orbit_steer(lab_orbit_t* orbit, uint32_t dt_ms, const orbit_motion_input_t* steering, int turn_ms);
 
 /* Holds the orbit still at `yaw` and the home pitch, at the zoom-in limit when
