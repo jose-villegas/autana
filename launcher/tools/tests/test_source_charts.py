@@ -74,6 +74,13 @@ def assert_whole_sides_agree(test, uv, expected):
     np.testing.assert_array_equal(moved, np.repeat(moved[:, :1], 3, axis=1))
 
 
+def one_too_large():
+    """Two triangles, the first wider in texels than a chart stores: their vertices, UVs and one texture side."""
+    side = SIZE << luvs.UV_SHIFT
+    uv = np.array([[[0, 0], [70, 0], [70, 1]], [[0, 0], [1, 1], [0, 1]]]) * side
+    return np.array([[0, 1, 2], [0, 2, 3]]), uv, side
+
+
 class SourceChartsTests(unittest.TestCase):
     def luvs_of(self, mesh, source, materials=(0,)):
         charts = source_charts.source_luvs(mesh, source_charts.source_layout(source, SIZE), list(materials))
@@ -127,8 +134,7 @@ class SourceChartsTests(unittest.TestCase):
                 self.assertEqual(self.luvs_of(mesh, source).codes.tolist(), [1, 1])
 
     def test_a_material_too_large_to_store_leaves_the_charts_to_the_others(self):
-        tris, side = np.array([[0, 1, 2], [0, 2, 3]]), SIZE << luvs.UV_SHIFT
-        uv = np.array([[[0, 0], [70, 0], [70, 1]], [[0, 0], [1, 1], [0, 1]]]) * side
+        tris, uv, side = one_too_large()
         codes, charts = source_charts.cluster_charts(tris, uv, np.array([0, 1]), np.array([2.0, 1.0]), 4, side)
         self.assertEqual((codes.tolist(), [material for material, _ in charts]), ([luvs.PLAIN, 1], [1]))
 
@@ -263,8 +269,7 @@ class SourceChartsTests(unittest.TestCase):
             np.testing.assert_array_equal(codes == luvs.PLAIN, material[rows] == luvs.NONE)
 
     def test_a_triangle_no_chart_can_hold_is_not_cut_off_for_ever(self):
-        tris, side = np.array([[0, 1, 2], [0, 2, 3]]), SIZE << luvs.UV_SHIFT
-        uv = np.array([[[0, 0], [70, 0], [70, 1]], [[0, 0], [1, 1], [0, 1]]]) * side
+        tris, uv, side = one_too_large()
         parts = source_charts.chart_parts(tris, np.array([0, 1]), uv, np.array([2.0, 1.0]), side)
         self.assertEqual(sorted(np.concatenate(parts).tolist()), [0, 1])
 

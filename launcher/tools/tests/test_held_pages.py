@@ -39,7 +39,7 @@ def wall():
 
 
 def textured(hold, points, tris):
-    mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int), position_scale=SCALE)
+    mesh = grey_mesh(points, tris)
     entries = bundle_entries("m", mesh)
     stored = read_bundle_mesh(entries, "m")
     rows = source_charts.source_entries(stored, "m", None, None, [], pages=hold)
@@ -63,6 +63,19 @@ def paged_wall():
     hold = held_pages.hold(points, tris[paged], points[tris[paged]][..., :2] / CELL, row[paged] // (WALL // 3),
                            [page(1), page(2), page(3)], SCALE)
     return points, tris, hold
+
+
+def grey_mesh(points, tris, **options):
+    """`tris` over `points` in one material and one colour."""
+    return build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
+                          position_scale=SCALE, **options)
+
+
+def fan_of_three():
+    """Three triangles around one vertex."""
+    points = np.array([[0, 0, 0], [10, 0, 0], [0, 10, 0], [-10, 0, 0], [0, -10, 0]], dtype=float)
+    return points, np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]])
+
 
 class HeldPageTests(unittest.TestCase):
     def test_an_entry_reads_back(self):
@@ -112,8 +125,7 @@ class HeldPageTests(unittest.TestCase):
         signs = (1, 22, 38)
         rows = np.concatenate([[2 * i, 2 * i + 1] for i in signs])
         hold = held_pages.hold(points, tris[rows], np.tile(TEXELS[FACES], (3, 1, 1)), np.zeros(6, int), [page(1)], SCALE)
-        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
-                              position_scale=SCALE, meshlet_triangles=4)
+        mesh = grey_mesh(points, tris, meshlet_triangles=4)
         entries = bundle_entries("m", mesh)
 
         def pictures(entries):
@@ -135,8 +147,7 @@ class HeldPageTests(unittest.TestCase):
         rows = np.concatenate([[2 * i, 2 * i + 1] for i in signs])
         hold = held_pages.hold(points, tris[rows], np.tile(TEXELS[FACES], (len(signs), 1, 1)),
                                np.repeat([0, 1, 1, 2, 2, 3, 3, 0], 2), [page(k) for k in range(1, 5)], SCALE)
-        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
-                              position_scale=SCALE, meshlet_triangles=8)
+        mesh = grey_mesh(points, tris, meshlet_triangles=8)
         entries = [*bundle_entries("m", mesh), held_pages.entry("m", hold)]
         with mock.patch.object(lit_mesh, "MAX_VERTICES", len(mesh.pos) * 3 // 5):
             done, copies = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", False, 8))
@@ -169,8 +180,7 @@ class HeldPageTests(unittest.TestCase):
             tris = np.vstack([FACES + 4 * i for i in range(68)])
             hold = held_pages.hold(apart, tris[:6], np.tile(TEXELS[FACES], (3, 1, 1)), np.repeat([0, 1, 2], 2),
                                    [page(1), page(2), page(3)], SCALE)
-            mesh = build_lit_mesh(apart, np.full((len(apart), 3), 90), tris, np.zeros(len(tris), int),
-                                  position_scale=SCALE)
+            mesh = grey_mesh(apart, tris)
             entries = [*bundle_entries("m", mesh), held_pages.entry("m", hold)]
             done, _ = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", lod, 64))
             stored = read_bundle_mesh(done, "m")
@@ -182,8 +192,7 @@ class HeldPageTests(unittest.TestCase):
     def test_every_level_draws_every_picture_triangle_as_it_is(self):
         """On a flat wall with three pages in its middle, which the levels would otherwise join and simplify."""
         points, tris, hold = paged_wall()
-        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
-                              position_scale=SCALE, meshlet_triangles=WALL_CLUSTER)
+        mesh = grey_mesh(points, tris, meshlet_triangles=WALL_CLUSTER)
         entries = [*bundle_entries("m", mesh), held_pages.entry("m", hold)]
         done, _ = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", True, WALL_CLUSTER))
         stored = read_bundle_mesh(done, "m")
@@ -204,12 +213,10 @@ class HeldPageTests(unittest.TestCase):
 
     def test_a_page_placed_twice_at_one_corner_takes_two_charts(self):
         """Three placements on one page around the middle vertex, so one cluster would need three charts."""
-        points = np.array([[0, 0, 0], [10, 0, 0], [0, 10, 0], [-10, 0, 0], [0, -10, 0]], dtype=float)
-        tris = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]])
+        points, tris = fan_of_three()
         texels = np.stack([TEXELS[:3] + [40 * k, 0] for k in range(3)])
         hold = held_pages.hold(points, tris, texels, np.zeros(3, int), [page(1)], SCALE)
-        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
-                              position_scale=SCALE)
+        mesh = grey_mesh(points, tris)
         entries = [*bundle_entries("m", mesh), held_pages.entry("m", hold)]
         done, _ = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", False, 64))
         rows = source_charts.source_entries(read_bundle_mesh(done, "m"), "m", None, None, [], pages=hold)
@@ -218,12 +225,10 @@ class HeldPageTests(unittest.TestCase):
 
     def test_a_page_repeating_across_a_cluster_takes_one_chart(self):
         """One picture over three triangles, each stored whole sides from the next."""
-        points = np.array([[0, 0, 0], [10, 0, 0], [0, 10, 0], [-10, 0, 0], [0, -10, 0]], dtype=float)
-        tris = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]])
+        points, tris = fan_of_three()
         texels = points[tris][..., :2] + SIDE * np.arange(3)[:, None, None]
         hold = held_pages.hold(points, tris, texels, np.ones(3, int), [page(1), page(2)], SCALE)
-        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
-                              position_scale=SCALE)
+        mesh = grey_mesh(points, tris)
         entries = [*bundle_entries("m", mesh), held_pages.entry("m", hold)]
         with np.errstate(all="raise"):
             done, _ = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", False, 64))
@@ -232,7 +237,7 @@ class HeldPageTests(unittest.TestCase):
     def test_the_levels_refuse_more_textures_than_a_mesh_draws(self):
         """A textures file may change after the start that holds the pages."""
         points, tris = wall()
-        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int), position_scale=SCALE)
+        mesh = grey_mesh(points, tris)
         data = mesh_bundle.encode([*bundle_entries("m", mesh), held_pages.entry("m", held())], [])
         source = SimpleNamespace(names=["brick", "stone"], textures=[1, 1])
         with mock.patch("r3d.mesh_source.load_source", return_value=source), \
