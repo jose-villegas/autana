@@ -848,7 +848,10 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         if len(rest_passes) > 1:
             first, welded = weld_map(np.column_stack([p, c]), tolerance=None)
             p, c, t = p[first], c[first], welded[t]
-        if len(t) and shade is not None and np.any(np.isin(tri_o[rest], list(selected))):
+        # A fit over the final faces is right for any mesh; light at the vertices is only for a shared shape's own rows,
+        # which carry no light yet.
+        if len(t) and (allocation.shade_shared is not None
+                       or shade is not None and np.any(np.isin(tri_o[rest], list(selected)))):
             source_count = len(t)
             (p, c, t, m), source_rows = shade(p, c, t, m)
             owners = owners[source_rows]
