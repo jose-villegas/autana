@@ -29,6 +29,8 @@ from render.colour_maths import BLUR_SIGMA
 
 # One leaf diagonal misses stems inside a crown. Two reach them without counting a hedge in front of a fence.
 COVER_REACH = 2
+# Boxes near_groups() pairs with the others at a time.
+NEAR_BOXES = 64
 
 
 def covered_branches(src, cut, get_views, get_query):
@@ -102,6 +104,26 @@ def members(src, group):
     return np.flatnonzero(emit.fit_match(src, group, [int(copy.object_name) for copy in group.copies])[1])
 
 
+def near_groups(lo, hi, reach):
+    """(count, group per box) of the boxes lo..hi linked by gaps of `reach` or less, numbered by their first box."""
+    import shapely
+    from scipy.sparse import coo_array
+
+    tree = shapely.STRtree(shapely.box(lo[:, 0], lo[:, 2], hi[:, 0], hi[:, 2]))
+    far = reach * (1 + 1e-6)
+    wide = shapely.box(lo[:, 0] - far, lo[:, 2] - far, hi[:, 0] + far, hi[:, 2] + far)
+    labels = np.arange(len(lo))
+    # Pairs join their groups a part at a time: where everything stands close there are as many as boxes squared.
+    for first in range(0, len(lo), NEAR_BOXES):
+        a, b = tree.query(wide[first:first + NEAR_BOXES])
+        a = a + first
+        near = np.linalg.norm(np.maximum(0., lo[a] - hi[b]) + np.maximum(0., lo[b] - hi[a]), axis=1) <= reach
+        links = labels[a[near]], labels[b[near]]
+        graph = coo_array((np.ones(len(links[0]), bool), links), shape=(len(lo), len(lo)))
+        labels = connected_components(graph, directed=False)[1][labels]
+    return int(labels.max()) + 1, labels
+
+
 def components(src, plan, parent):
     """Copies of one shape as one group, wherever they stand: they share a card set and its page. The other objects
     join where one plane reaches from bounds to bounds. Never split an owner's thinning decision."""
@@ -137,8 +159,7 @@ def components(src, plan, parent):
     points = [src.p[src.tri_v[ids[owners == i]]].reshape(-1, 3) for i in remaining]
     lo = np.array([p.min(axis=0) for p in points])
     hi = np.array([p.max(axis=0) for p in points])
-    gap = np.maximum(0., lo[:, None] - hi)
-    count, labels = connected_components(np.linalg.norm(gap + gap.transpose(1, 0, 2), axis=2) <= CARD_RADIUS)
+    count, labels = near_groups(lo, hi, CARD_RADIUS)
     for index in range(count):
         members = remaining[labels == index]
         first = replace(group.copies[0], object_name=str(members[0]))

@@ -3,6 +3,7 @@
 import pathlib
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace as NS
@@ -240,6 +241,42 @@ class ResidualTest(unittest.TestCase):
         self.assertEqual([g.triangles.tolist() for g in (first, second)], [list(range(12, 18)), list(range(6, 12))])
         self.assertEqual(foliage.members(src, first).tolist(), list(range(12, 24)))
         self.assertEqual(foliage.members(src, second).tolist(), list(range(6, 12)))
+
+    def field(self, low, size):
+        """The components() of plants of one shape each, their boxes `size` from `low`, by plant."""
+        count = len(low)
+        corners = low[:, None] + size[:, None] * np.array([[0, 0, 0], [1, 1, 1], [0, 1, 0]])
+        tris = np.arange(3 * count).reshape(-1, 3)
+        owners, zero = np.arange(count), np.zeros(count, int)
+        src = NS(p=corners.reshape(-1, 3), tri_v=tris, tri_m=zero, tri_o=owners, object_names=[''] * count)
+        rest = NS(shown=(tris, zero, owners, np.full(count, EXACT)), aggregates=None, selected={}, copy_objects=[])
+        plan = NS(rest=rest, ownership=StandInOwnership(count), returned=np.zeros(count, bool))
+        single = [NS(instances=[NS(object_name=str(i))]) for i in range(count)]
+        with patch.object(decide, 'card_instances', return_value=single):
+            return [g.triangles.tolist() for g in foliage.components(
+                src, plan, (replace(self.parent[0], triangles=owners), {}, dict(objects_kept=[])))]
+
+    def test_plants_join_where_a_plane_reaches_from_box_to_box(self):
+        rng = np.random.default_rng(0)
+        for count, wide in ((1, 1), (300, 30), (300, 12), (300, 4), (40, .5)):
+            low, size = rng.random((count, 3)) * [wide, 2, wide] * CARD_RADIUS, rng.random((count, 3)) * CARD_RADIUS / 2
+            size[::3, 0] = 0  # A leaf that stands along an axis.
+            gap = np.maximum(0., np.maximum(low[:, None] - low - size, low - low[:, None] - size[:, None]))
+            near = np.linalg.norm(gap, axis=2) <= CARD_RADIUS
+            while not np.array_equal(near, near @ near):
+                near = near @ near
+            want = list(dict.fromkeys(tuple(np.flatnonzero(row).tolist()) for row in near))
+            self.assertEqual([tuple(g) for g in self.field(low, size)], want)
+        row = np.arange(3)[:, None] * [2 * CARD_RADIUS, 0., 0.]
+        self.assertEqual(self.field(row, np.full((3, 3), CARD_RADIUS)), [[0, 1, 2]], 'a gap of the radius is near')
+
+    def test_many_plants_take_no_memory_for_each_pair(self):
+        count = 3000
+        low = np.random.default_rng(0).random((count, 3)) * [100 * CARD_RADIUS, 1, 100 * CARD_RADIUS]
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.field(low, np.full((count, 3), CARD_RADIUS / 2))
+        self.assertLess(tracemalloc.get_traced_memory()[1], 24 * count ** 2 / 10)
 
     def test_excluded_row_and_a_stacked_copy_stay_out_of_the_retry(self):
         group, shape, report = self.parent
