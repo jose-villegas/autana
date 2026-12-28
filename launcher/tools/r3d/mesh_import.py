@@ -253,9 +253,20 @@ def shade_pictures(found, job, scene, occluder, bounce, *, lit=False):
             [scaled_texture.pack(page) for page in packed.pages])
 
 
+def textured_count(job, scene, src):
+    """How many materials of `src` the renderer's textures (texture_settings) draw textured."""
+    from r3d.texture.source_charts import textured_materials
+    from r3d.texture.texture_settings import renderer_textures
+
+    if scene is None or getattr(job, "object", None) is None:
+        return 0
+    textures = renderer_textures(scene.path, job.object.name)
+    return 0 if textures is None else len(textured_materials(src, textures.materials))
+
+
 def shade_flat(rest, job, scene, src, occluder, bounce, others=None):
     """shade_pictures() of the signs and of the walls in `rest`, and shade_bodies() of its plants, joined. Walls of one
-    main material share pages: a mesh draws no more than MATERIALS_MAX. `others` masks the triangles that neither a wall
+    main material share pages: a mesh draws no more than MATERIALS_MAX with its textured materials. `others` masks the triangles that neither a wall
     nor the mesh draws. None where nothing shows."""
     held = np.isin(np.arange(len(src.tri_v)), [row for picture in rest.pictures for row in picture.rows])
     made = [shade_pictures(rest.pictures, job, scene, occluder, bounce)] if rest.pictures else []
@@ -270,9 +281,7 @@ def shade_flat(rest, job, scene, src, occluder, bounce, others=None):
             plants.setdefault(body.material, []).append(body)
     made += [shade_bodies(own, src, job, scene, occluder, bounce) for own in plants.values()]
     first = np.cumsum([0, *(len(entries) for *_, entries in made)])
-    if first[-1] > uv_transfer.MATERIALS_MAX:
-        raise SettingsError(f"{first[-1]} picture pages, and a mesh draws {uv_transfer.MATERIALS_MAX}: geometry.walls "
-                            "needs a longer texel")
+    uv_transfer.check_count(first[-1], textured_count(job, scene, src))
     if not made:
         return None
     outlines, owners, texels, pages, entries = zip(*made)

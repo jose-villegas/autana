@@ -2,6 +2,7 @@
 import pathlib
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -227,6 +228,17 @@ class HeldPageTests(unittest.TestCase):
         with np.errstate(all="raise"):
             done, _ = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", False, 64))
         self.assertEqual(len(read_bundle_mesh(done, "m").clusters), 1)
+
+    def test_the_levels_refuse_more_textures_than_a_mesh_draws(self):
+        """A textures file may change after the start that holds the pages."""
+        points, tris = wall()
+        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int), position_scale=SCALE)
+        data = mesh_bundle.encode([*bundle_entries("m", mesh), held_pages.entry("m", held())], [])
+        source = SimpleNamespace(names=["brick", "stone"], textures=[1, 1])
+        with mock.patch("r3d.mesh_source.load_source", return_value=source), \
+                mock.patch.object(uv_transfer, "MATERIALS_MAX", 3), \
+                self.assertRaisesRegex(ValueError, "2 picture pages and 2 textured materials"):
+            levels(data, "m", False, 64, textures=SimpleNamespace(materials=["*"], size=64, fill=16.0), settings=None)
 
     def test_a_picture_that_would_draw_plain_stops_the_bake(self):
         apart = np.vstack([QUAD + [12 * i, 0, 0] for i in range(3)])
