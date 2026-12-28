@@ -254,7 +254,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual((len(hold.pages), len(hold.rows)), (1, 2 * row["triangles"]))
 
         bundle = levels(data, job.asset_name, True, job.settings.meshlet_triangles)
-        pack = parse_pack(texture_stage.texture(bundle, job, NS(materials=[], size=64)))
+        pack = parse_pack(texture_stage.texture(bundle, job, NS(materials=[], size=64, fill=None)))
         mesh = read_bundle_mesh(mesh_bundle.decode(bundle)[0], job.asset_name)
         luvs = uv_transfer.decode(pack[uv_transfer.name_for_mesh(job.asset_name)][1])
         first = np.asarray(mesh.tris)
