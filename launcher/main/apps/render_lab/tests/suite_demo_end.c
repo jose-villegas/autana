@@ -677,19 +677,20 @@ test_a_seek_takes_over_from_the_finger(void) {
     TEST_ASSERT_EQUAL_UINT32(1000 + FRAME_MS, probe.path_ms);
 }
 
-/* Where the camera was when the drag found it; static, off the stack under the skinning chain. */
-static transformf_t found;
+/* Where the camera was when the drag found it; the test's own storage, off the stack under the skinning chain. */
+static transformf_t* found;
 
 static __attribute__((noinline)) vec3f_t
 point_ahead(void) {
-    found = transform_local(probe.camera);
-    return vec3f_add(found.position, vec3f_scale(quatf_rotate(found.rotation, vec3f_unit_z()), AHEAD));
+    found = suite_test_calloc(1, sizeof *found);
+    *found = transform_local(probe.camera);
+    return vec3f_add(found->position, vec3f_scale(quatf_rotate(found->rotation, vec3f_unit_z()), AHEAD));
 }
 
 static __attribute__((noinline)) void
 expect_back(void) {
     const transformf_t back = transform_local(probe.camera);
-    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&found, &back, sizeof found, "the camera is where the flight left it");
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(found, &back, sizeof *found, "the camera is where the flight left it");
 }
 
 /* With no subject the camera turns about the point ahead of where the drag
@@ -706,7 +707,7 @@ test_a_directors_flight_pauses_about_the_point_ahead(void) {
     lift(DRAG_PX);
     idle(REST_MS);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(shown_ms, director_time_ms(probe.camera), "the flight stands still");
-    TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, distance_to(found.position));
+    TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, distance_to(found->position));
     expect_orbiting(point, AHEAD);
 
     land();
@@ -980,7 +981,8 @@ static const box3f_t STREET = {{-10.0F, -1.0F, -60.0F}, {10.0F, 20.0F, 60.0F}};
 /* One drag across the picture's shorter side, down for a zoom in. */
 #define SWIPE_IN      (-ORBIT_MOTION_TOUCH_ZOOM_PER_SHORT_SIDE)
 
-static lab_orbit_t street;
+/* The orbit steered through it, the test's own storage. */
+static lab_orbit_t* street;
 
 /* Out of line, its frame not under the scene's load. */
 static __attribute__((noinline)) void
@@ -988,9 +990,10 @@ take_street(const box3f_t* room) {
     transform_set_local(probe.camera, transformf_identity());
     lab_orbit_reach_t reach = REACH;
     reach.walks = true;
-    TEST_ASSERT_TRUE(lab_orbit_take(&street, probe.camera, (vec3f_t){0.0F, 0.0F, AHEAD}, &reach, room));
-    lab_orbit_set_scene(&street, STREET);
-    street.pace = (lab_orbit_pace_t){STREET_PACE, STREET_PACE};
+    street = suite_test_calloc(1, sizeof *street);
+    TEST_ASSERT_TRUE(lab_orbit_take(street, probe.camera, (vec3f_t){0.0F, 0.0F, AHEAD}, &reach, room));
+    lab_orbit_set_scene(street, STREET);
+    street->pace = (lab_orbit_pace_t){STREET_PACE, STREET_PACE};
 }
 
 /* The camera at the origin looking along +z, its focus AHEAD of it. */
@@ -1004,7 +1007,7 @@ static void
 steer_street(orbit_motion_input_t input, int frames) {
     input.held = true;
     for (int i = 0; i < frames; i++) {
-        lab_orbit_steer(&street, FRAME_MS, &input, 0);
+        lab_orbit_steer(street, FRAME_MS, &input, 0);
     }
 }
 
@@ -1018,12 +1021,12 @@ test_a_walk_and_a_pan_reach_the_far_end_of_a_street(void) {
     const float outside = LAB_ORBIT_OUTSIDE * STREET_LENGTH;
     const int far_enough = (int)((STREET.hi.z + outside) / STREET_SWIPE) + 1;
     steer_street((orbit_motion_input_t){.zoom_turn = SWIPE_IN}, far_enough);
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, STREET.hi.z + outside, street.motion.target.z);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, STREET.hi.z + outside, street->motion.target.z);
     steer_street((orbit_motion_input_t){.yaw_turn = MATH_PI / 2.0F}, 1);
     const float side = quatf_rotate(transform_local(probe.camera).rotation, vec3f_unit_x()).z;
     steer_street((orbit_motion_input_t){.travel = {side > 0.0F ? -1.0F : 1.0F, 0.0F, 0.0F}},
                  (int)((STREET_LENGTH + (2.0F * outside)) / STREET_SWIPE) + 1);
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, STREET.lo.z - outside, street.motion.target.z);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, STREET.lo.z - outside, street->motion.target.z);
 }
 
 /* The pivot goes along: turning looks round where one stands, 30 on as at the start. */
@@ -1046,12 +1049,12 @@ test_a_pan_slides_along_the_limit_it_runs_into(void) {
     stand_in_street(NULL);
     const float top = STREET.hi.y + (LAB_ORBIT_OUTSIDE * STREET_LENGTH);
     steer_street((orbit_motion_input_t){.travel = {0.0F, 1.0F, 0.0F}}, (int)(top / STREET_SWIPE));
-    const vec3f_t before = street.motion.target;
+    const vec3f_t before = street->motion.target;
     steer_street((orbit_motion_input_t){.travel = {0.2F, 1.0F, 0.0F}}, 2);
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, top, street.motion.target.y);
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, 0.4F * STREET_SWIPE, fabsf(street.motion.target.x - before.x));
-    TEST_ASSERT_EQUAL_FLOAT(0.0F, street.motion.travel_velocity.y);
-    TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, fabsf(street.motion.travel_velocity.x));
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, top, street->motion.target.y);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, 0.4F * STREET_SWIPE, fabsf(street->motion.target.x - before.x));
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, street->motion.travel_velocity.y);
+    TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, fabsf(street->motion.travel_velocity.x));
 }
 
 /* One small object seen from afar: its box, grown, ends well inside the
@@ -1061,14 +1064,15 @@ test_a_pan_round_a_small_object_reaches_one_orbit_distance(void) {
     fixture_on(FLIGHT_KEY);
     transform_set_local(probe.camera, transformf_identity());
     const vec3f_t focus = {0.0F, 0.0F, AHEAD};
-    TEST_ASSERT_TRUE(lab_orbit_take(&street, probe.camera, focus, &REACH, NULL));
-    lab_orbit_set_scene(&street, box3f_grow(box3f_from_point(focus), AHEAD / 10.0F));
+    street = suite_test_calloc(1, sizeof *street);
+    TEST_ASSERT_TRUE(lab_orbit_take(street, probe.camera, focus, &REACH, NULL));
+    lab_orbit_set_scene(street, box3f_grow(box3f_from_point(focus), AHEAD / 10.0F));
     steer_street((orbit_motion_input_t){.travel = {1.0F, 1.0F, 0.0F}}, 10);
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, AHEAD, fabsf(street.motion.target.x));
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, AHEAD, street.motion.target.y);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, AHEAD, fabsf(street->motion.target.x));
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, AHEAD, street->motion.target.y);
     steer_street((orbit_motion_input_t){.travel = {-1.0F, -1.0F, 0.0F}}, 20);
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, AHEAD, fabsf(street.motion.target.x));
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, -AHEAD, street.motion.target.y);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, AHEAD, fabsf(street->motion.target.x));
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, -AHEAD, street->motion.target.y);
 }
 
 /* A walk into a wall at a slant stops at it and slides along it, eye and focus inside. */
@@ -1076,16 +1080,16 @@ static void
 test_a_walk_in_a_room_stops_at_a_wall_and_slides_along(void) {
     static const box3f_t HALL = {{-10.0F, -2.0F, -20.0F}, {10.0F, 6.0F, 10.0F}};
     stand_in_street(&HALL);
-    const box3f_t inside = box3f_grow(HALL, POSE_EPSILON - street.room_margin);
+    const box3f_t inside = box3f_grow(HALL, POSE_EPSILON - street->room_margin);
     steer_street((orbit_motion_input_t){.yaw_turn = MATH_PI / 6.0F}, 1);
-    const float before = street.motion.target.x;
+    const float before = street->motion.target.x;
     for (int i = 0; i < 4; i++) {
         steer_street((orbit_motion_input_t){.zoom_turn = SWIPE_IN / 2.0F}, 1);
         TEST_ASSERT_TRUE(box3f_contains_point(inside, eye_now()));
-        TEST_ASSERT_TRUE(box3f_contains_point(inside, street.motion.target));
+        TEST_ASSERT_TRUE(box3f_contains_point(inside, street->motion.target));
     }
-    TEST_ASSERT_FLOAT_WITHIN(2.0F * POSE_EPSILON, HALL.hi.z - street.room_margin, street.motion.target.z);
-    TEST_ASSERT_GREATER_THAN_FLOAT(STREET_SWIPE / 2.0F, fabsf(street.motion.target.x - before));
+    TEST_ASSERT_FLOAT_WITHIN(2.0F * POSE_EPSILON, HALL.hi.z - street->room_margin, street->motion.target.z);
+    TEST_ASSERT_GREATER_THAN_FLOAT(STREET_SWIPE / 2.0F, fabsf(street->motion.target.x - before));
 }
 
 /* Through the lab: PWR twice, then a slanting drag down walks along the view
@@ -1099,10 +1103,10 @@ test_a_drag_in_zoom_mode_walks_along_the_view_alone(void) {
     TEST_ASSERT_EQUAL_STRING("Zoom", probe_lab.state.title);
     land();
     const vec3f_t point = point_ahead();
-    const vec3f_t view = vec3f_scale(vec3f_sub(point, found.position), 1.0F / AHEAD);
+    const vec3f_t view = vec3f_scale(vec3f_sub(point, found->position), 1.0F / AHEAD);
     input_t moved = finger(false, true, false, DRAG_PX, DRAG_PX);
     step(&moved);
-    const vec3f_t walked = vec3f_sub(eye_now(), found.position);
+    const vec3f_t walked = vec3f_sub(eye_now(), found->position);
     TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, vec3f_dot(walked, view));
     TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, vec3f_length(walked), vec3f_dot(walked, view));
     TEST_ASSERT_FLOAT_WITHIN(FACING_EPSILON, 1.0F, facing(vec3f_add(point, walked)));
