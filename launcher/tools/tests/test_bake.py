@@ -1063,16 +1063,16 @@ class FittedBakeTests(FittedBakeCase):
             textured = [colours({**known, waiting.texture.key: sha256}).key for sha256 in (MADE_SHA256, LOCKED_SHA256)]
         self.assertEqual(len({*textured, colour.key}), 3)
 
-    def test_levels_key_on_the_textures_only_where_these_are_filled(self):
+    def test_levels_key_on_the_textures_only_where_they_name_a_material(self):
         fit = self.fit(LOCKED_SHA256)
         known = {self.start.key: LOCKED_SHA256, self.reference.key: REFERENCE_SHA256, fit.key: FIT_SHA256}
 
-        def level(fill):
-            textures = SimpleNamespace(materials=["Brick"], size=64, fill=fill)
+        def level(fill, materials=("Brick",)):
+            textures = SimpleNamespace(materials=list(materials), size=64, fill=fill)
             with mock.patch("r3d.texture.texture_settings.renderer_textures", return_value=textures):
                 return next(item for item in self.bakes(known) if item.kind == "levels")
 
-        plain, filled = level(None), level(8.0)
+        plain, filled = level(16.0, ()), level(8.0)
         self.assertEqual(plain.key, self.level(LOCKED_SHA256).key)
         self.assertEqual(len({plain.key, filled.key, level(4.0).key}), 3)
         self.assertEqual(filled.stages["textures"].fill, 8.0)

@@ -3,9 +3,9 @@
 A chart is one material and one UV per vertex of its cluster. A triangle takes the piece of the source's UV layout
 nearest its centre, and each corner the UV of that piece's surface nearest it, or of the triangle's own source plane
 where a UV seam lies between. Triangles whose shared corners agree share a chart; at a UV seam, a repeat's jump or
-another material they need the cluster's next one. Those left over, and those whose texels lie past ERROR_LIMIT from
-the source's, draw plain; textures with a `fill` (texture_settings.py) take that limit instead, and the levels cut
-their clusters until none is left over (filling()). Reading attributes back off the source after simplification is
+another material they need the cluster's next one. Those left over, and those whose texels lie past the textures'
+`fill` (texture_settings.py) from the source's, draw plain; the levels cut clusters until none is left over
+(filling()). Reading attributes back off the source after simplification is
 Cignoni et al. 1998's. The LUVS entry they go in belongs to uv_transfer.py."""
 from typing import NamedTuple
 
@@ -16,12 +16,14 @@ from r3d.geometry import (TriangleSearch, barycentric, corner_edges, face_normal
                           weld_map)
 from r3d.mesh_asset import LOD_NONE
 from r3d.texture import held_pages, texture_asset
-from r3d.texture.uv_transfer import (CHARTS, ERROR_LIMIT, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs,
+from r3d.texture.uv_transfer import (CHARTS, FILL_SHARE, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs,
                                      drawn_tint, matched, name_for_mesh, pack_luvs, texel_uvs, texture_name)
 
 # Barycentric points inside a triangle; uneven, so a corner off by whole sides is seen at most of the points.
 SAMPLES = np.array([[0.61, 0.23, 0.16], [0.16, 0.61, 0.23], [0.23, 0.16, 0.61], [0.43, 0.38, 0.19], [0.19, 0.43, 0.38],
                     [0.38, 0.19, 0.43], [0.35, 0.33, 0.32]])
+# Texels off a triangle's source's below which its samples alone show its UVs are right.
+SURE_TEXELS = 2.0
 # A corner_uvs() triangle that draws plain.
 UNMAPPED = -1
 # Stored units (1/16 texel) two pieces' UVs at one vertex may differ by and still share a chart: one texel.
@@ -87,8 +89,19 @@ def _texels_off(corners, uv, layout):
     return np.median(np.linalg.norm(off - np.rint(off / layout.size) * layout.size, axis=2), axis=1)
 
 
-def corner_uvs(points, tris, layout, limit=ERROR_LIMIT):
-    """The CornerUvs of the triangles `tris` over `points`, in the source's frame, unmapped past `limit` texels off."""
+def _holds(corners, uv, beside, layout, limit):
+    """Whether each triangle's UVs lie within `limit` texels of its source's. Past SURE_TEXELS they must also keep every
+    corner within half a side of `beside`, its UV on the source plane under the middle: a corner off by whole sides
+    wraps the texture round so often that its samples can look near."""
+    off = _texels_off(corners, uv, layout)
+    whole = (np.abs(uv - beside) < layout.size / 2).all(axis=(1, 2))
+    return (off <= limit) & (whole | (off <= SURE_TEXELS))
+
+
+def corner_uvs(points, tris, layout, limit=None):
+    """The CornerUvs of the triangles `tris` over `points`, in the source's frame, unmapped past `limit` texels off,
+    FILL_SHARE of a texture without one."""
+    limit = layout.size * FILL_SHARE if limit is None else limit
     corners = points[tris]
     near = nearest_triangles(corners.mean(axis=1), layout.search)[0]
     wanted = np.column_stack([np.repeat(layout.piece[near], 3), tris.ravel()])
@@ -111,7 +124,7 @@ def corner_uvs(points, tris, layout, limit=ERROR_LIMIT):
     straight, across = (np.linalg.norm((each - beside).mean(axis=1), axis=1) for each in (uv, moved))
     crossed = (across < straight)[:, None] & (moved != uv).any(axis=2)
     uv = np.where(crossed[:, :, None], beside, uv)
-    return CornerUvs(uv, np.where(_texels_off(corners, uv, layout) <= limit, layout.material[near], UNMAPPED))
+    return CornerUvs(uv, np.where(_holds(corners, uv, beside, layout, limit), layout.material[near], UNMAPPED))
 
 
 class _Chart:
@@ -212,7 +225,7 @@ def _mapped(points, tris, layout, material_ids, limit):
 
 
 def filling(source, textures):
-    """What cuts clusters for `textures` with a fill: called with points in the source's frame and the clusters'
+    """What cuts clusters for `textures` (texture_settings): called with points in the source's frame and the clusters'
     triangles over them, it returns each one's chart_parts()."""
     layout, chosen = source_layout(source, textures.size), textured_materials(source, textures.materials)
 
@@ -227,10 +240,10 @@ def filling(source, textures):
     return parts_of
 
 
-def source_luvs(mesh, layout, material_ids, pages=None, limit=ERROR_LIMIT):
+def source_luvs(mesh, layout, material_ids, pages=None, limit=None):
     """The Luvs of `mesh` (lit_mesh.read_lit_mesh's) over its source's `layout`, in the bake's frame, for source
-    materials `material_ids`, plain past `limit` texels off. `pages` is held_pages.match()'s (page, UVs) per triangle,
-    its pages numbered as the materials after those."""
+    materials `material_ids`, plain past `limit` (corner_uvs()). `pages` is held_pages.match()'s (page, UVs) per
+    triangle, its pages numbered as the materials after those."""
     material_count = len(material_ids) + (0 if pages is None else pages[0].max(initial=-1) + 1)
     if material_count > MATERIALS_MAX:
         raise ValueError(f"{material_count} textured materials; LUVS holds {MATERIALS_MAX}")
@@ -289,10 +302,10 @@ def _check_pictures(mesh, mesh_id, codes, page):
                              f"{np.unique(page[wrong]).tolist()}, in clusters {clusters.tolist()}")
 
 
-def source_entries(mesh, mesh_id, source, layout, patterns, pages=None, limit=ERROR_LIMIT):
+def source_entries(mesh, mesh_id, source, layout, patterns, pages=None, limit=None):
     """The pack rows (name, type, bytes) texturing `mesh_id` over `source` and its `layout`: one LTEX per source
     material matching `patterns` that has a texture, those of the picture `pages` (held_pages.Hold) it draws, and the
-    mesh's LUVS. `limit` is source_luvs()'s."""
+    mesh's LUVS. `limit` is corner_uvs()'s."""
     entries, matches = ([], None) if pages is None else _used_pages(mesh, pages)
     chosen = textured_materials(source, patterns)
     if not chosen and not entries:

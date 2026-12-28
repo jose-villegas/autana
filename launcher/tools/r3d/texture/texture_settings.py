@@ -6,10 +6,9 @@
     materials = ["Brick_*"]           # source materials, matched as objects.meshes match them
     size = 64                         # each texture's side in texels, level 0
     fill = 8.0                        # optional: how far off its source's texels, in texels, a triangle still draws
-                                      # them, and the levels cut clusters until each such triangle has a chart
+                                      # textured; FILL_SHARE of the size without it
 
-The texture bake reads this file, and so do the levels of a renderer with a `fill`: a scene's other bakes keep their
-keys when it changes."""
+The levels and the texture bake read this file, so a scene's other bakes keep their keys when it changes."""
 import functools
 import pathlib
 import tomllib
@@ -17,7 +16,7 @@ from types import SimpleNamespace
 
 from r3d.import_settings import SettingsError, check_keys, count, number, strings, text
 from r3d.texture.texture_asset import size_log2_of
-from r3d.texture.uv_transfer import ERROR_LIMIT
+from r3d.texture.uv_transfer import FILL_SHARE
 
 SCENE_SUFFIX = ".scene.toml"
 SUFFIX = ".textures.toml"
@@ -43,9 +42,9 @@ def load(path):
         name = text(row["object"], f"{where}.object")
         textures = SimpleNamespace(materials=strings(row["materials"], f"{where}.materials"),
                                    size=count(row["size"], f"{where}.size"),
-                                   fill=number(row["fill"], f"{where}.fill") if "fill" in row else None)
-        if textures.fill is not None and textures.fill < ERROR_LIMIT:
-            raise SettingsError(f"{where}.fill must be at least {ERROR_LIMIT}, the limit without one")
+                                   fill=number(row.get("fill", row["size"] * FILL_SHARE), f"{where}.fill"))
+        if textures.fill <= 0:
+            raise SettingsError(f"{where}.fill must be above 0")
         if not textures.materials:
             raise SettingsError(f"{where}.materials must name a material")
         try:
