@@ -208,6 +208,7 @@ static void
 test_a_frame_with_nothing_to_show_leaves_the_ui_alone(void) {
     const input_t idle = {0};
     const input_t boot = {.boot = {.pressed = true}};
+    ui_show_status(false);
     probe_app.enter();
     TEST_ASSERT_TRUE(frame_runs_the_ui(&idle)); /* what showed before the lab */
     TEST_ASSERT_FALSE(frame_runs_the_ui(&idle));
@@ -226,6 +227,20 @@ test_a_frame_with_nothing_to_show_leaves_the_ui_alone(void) {
     probe_app.exit();
 }
 
+/* A status strip repaints over the picture, so with one every frame runs the
+ * UI. */
+static void
+test_a_status_strip_runs_the_ui_every_frame(void) {
+    const input_t idle = {0};
+    ui_show_status(true);
+    probe_app.enter();
+    TEST_ASSERT_TRUE(frame_runs_the_ui(&idle));
+    TEST_ASSERT_TRUE(frame_runs_the_ui(&idle));
+    TEST_ASSERT_TRUE(frame_runs_the_ui(&idle));
+    probe_app.exit();
+    ui_show_status(false);
+}
+
 void
 run_lab_register_suite(void) {
     RUN_TEST(test_registration_sets_the_reply_tag);
@@ -235,6 +250,7 @@ run_lab_register_suite(void) {
     RUN_TEST(test_pose_and_play_reach_the_scene);
     RUN_TEST(test_a_scene_key_finds_its_index_and_an_unknown_one_none);
     RUN_TEST(test_menu_hands_settings_the_showing_scene);
+    RUN_TEST(test_a_status_strip_runs_the_ui_every_frame);
     RUN_TEST(test_a_frame_with_nothing_to_show_leaves_the_ui_alone);
 }
 
