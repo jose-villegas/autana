@@ -12,6 +12,7 @@
 #include "input/mapping/orbit_motion_touch.h"
 #include "input/touch/touch.h"
 #include "input/touch/touch_fsm.h"
+#include "math/scalar/units.h"
 #include "suites.h"
 #include "unity.h"
 
@@ -406,6 +407,40 @@ typedef struct {
     float pitch, zoom;
 } played_t;
 
+/* The contact down at `ms`, NULL between them. */
+static const contact_t*
+contact_at(const contact_t* contacts, int count, int ms) {
+    for (int i = 0; i < count; i++) {
+        if (ms >= contacts[i].from_ms && ms < contacts[i].to_ms) {
+            return &contacts[i];
+        }
+    }
+    return NULL;
+}
+
+/* One poll of the panel at `ms`, `on` the contact it finds; a contact has gone its whole way by its last poll. */
+static void
+poll(touch_fsm_t* fsm, const contact_t* on, int ms) {
+    vec2i_t at = {CENTRE_X, CENTRE_Y};
+    if (on != NULL) {
+        const int last = on->to_ms - SAMPLE_MS - on->from_ms;
+        at.y += last > 0 ? on->down_px * (ms - on->from_ms) / last : 0;
+    }
+    touch_fsm_update(fsm, on != NULL, on == NULL, at, (int64_t)ms * MATH_US_PER_MS);
+}
+
+/* One frame: takes what the polls gathered and adds what it steers to `played`. */
+static void
+play_frame(touch_fsm_t* fsm, orbit_motion_touch_t* t, uint32_t frame_ms, played_t* played) {
+    input_t in = {0};
+    touch_fsm_take(fsm, &in);
+    const orbit_motion_input_t out = step(t, &in, frame_ms, PORTRAIT, HOME_EDGE);
+    played->doubles += t->double_tapped;
+    played->homes += out.reset;
+    played->pitch += out.pitch_turn;
+    played->zoom += out.zoom_turn;
+}
+
 /* `contacts` through the touch poller's own state machine, read by a frame
  * every `frame_ms`, the first at `phase_ms`. */
 static played_t
@@ -419,23 +454,11 @@ play(const contact_t* contacts, int count, uint32_t frame_ms, int phase_ms) {
     const int end_ms = contacts[count - 1].to_ms + TAIL_MS;
     for (int ms = 0; ms < end_ms; ms++) {
         if (ms % SAMPLE_MS == 0) {
-            const contact_t* on = NULL;
-            for (int i = 0; i < count; i++) {
-                on = ms >= contacts[i].from_ms && ms < contacts[i].to_ms ? &contacts[i] : on;
-            }
-            const int last = on == NULL ? 0 : on->to_ms - SAMPLE_MS - on->from_ms;
-            const int sunk = last <= 0 ? 0 : on->down_px * (ms - on->from_ms) / last;
-            touch_fsm_update(&fsm, on != NULL, on == NULL, (vec2i_t){CENTRE_X, CENTRE_Y + sunk}, (int64_t)ms * 1000);
+            poll(&fsm, contact_at(contacts, count, ms), ms);
         }
         if (ms == next_frame) {
             next_frame += (int)frame_ms;
-            input_t in = {0};
-            touch_fsm_take(&fsm, &in);
-            const orbit_motion_input_t out = step(&t, &in, frame_ms, PORTRAIT, HOME_EDGE);
-            played.doubles += t.double_tapped;
-            played.homes += out.reset;
-            played.pitch += out.pitch_turn;
-            played.zoom += out.zoom_turn;
+            play_frame(&fsm, &t, frame_ms, &played);
         }
     }
     return played;
