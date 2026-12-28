@@ -40,7 +40,7 @@ from r3d.lcol_asset import STORED_CHANNEL_MAX  # noqa: E402
 from r3d.geometry import closest_point_on_triangles, corner_edges, open_edges, triangle_areas  # noqa: E402
 from r3d.fit.copies import (NO_BACK_ROW, check_hidden_copies, hidden_cards,  # noqa: E402
                             hidden_copy_pixels, joined, matched, placed_copy_cuts, same_sides, write_colours)
-from r3d.fit import gbuffer, held_parts, seal  # noqa: E402
+from r3d.fit import gbuffer, held_parts, reach as fit_reach, seal  # noqa: E402
 from r3d.import_settings import load_scene, match_meshes, seal_camera, thinned_triangles  # noqa: E402
 from r3d.lit_mesh import RGB_CHANNELS, finest_triangles, read_rest_mesh, turned  # noqa: E402
 from r3d.cost_model import load as load_cost  # noqa: E402
@@ -53,7 +53,8 @@ from colour_maths import lab  # noqa: E402
 FAR = 1.0e5
 # The fit refines a shape in place: no free point leaves its start by more than this many of its shortest start
 # edges (shortest_edge), however rarely the colour views see it, so a corner cannot slide across its own face and
-# widen the outline; a seam-held point follows its target (hold_seams).
+# widen the outline; a seam-held point follows its target (hold_seams). A long edge says nothing about what is seen, so
+# fit/reach.py limits the move in drawn pixels as well.
 MOVE_REACH = 1.0
 SURFACE_QUERY_EVERY = 25
 SURFACE_SAMPLES_PER_TRIANGLE = 6
@@ -409,6 +410,14 @@ def load_views(pairs, scale):
                 normal = np.load(normal_path).astype(np.float32).repeat(scale, axis=0).repeat(scale, axis=1)
             views.append((projection(pose[:3], pose[3:], width, height, lens, near), target, normal, pose[:3]))
     return views, size
+
+
+def eyes_and_focal(job, scene, pairs):
+    """(every eye of the (poses file, reference) pairs, the drawn frame's focal length in pixels): what seen size is
+    measured by (fit/reach.py)."""
+    from r3d.source.selection import drawn_focal
+
+    return [pose[:3] for poses, _reference in pairs for pose in read_poses(poses)[4]], drawn_focal(job, scene)
 
 
 def delta_e76(a, b):
@@ -957,7 +966,7 @@ def surface_loss(samples, centres, normals, scale, margin):
 def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian, seed=1, device="cuda", report=100,
              clear=(0.0, 0.0, 0.0), cost=None, cost_weight=0.0, scale=1, normal_weight=0.0, surface_weight=0.0,
              surface_margin=0.0, source=None, seam_margin=SEAM_MARGIN, copies=None, carved=None, front_weight=0.0,
-             depth_weight=0.0, geometry_views=None, source_exclude=None):
+             depth_weight=0.0, geometry_views=None, source_exclude=None, reach=None):
     """Return fitted rest positions and colours, colour error history, and trained copy colours or None.
     Position steps use bounding diagonals and each vertex's capped local start scale.
     Laplacian drift and the source envelope use capped local start edge scales,
@@ -970,7 +979,8 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     the shared parameters. Each cut also draws the curves with their baked colours.
     `source_exclude` flags source triangles absent from the surface envelope.
     The front and depth terms (fit/gbuffer.py) need the source and `carved`, one flag per source triangle drawn
-    as a copy. `geometry_views` supplies independent probe buffers for these two terms alone."""
+    as a copy. `geometry_views` supplies independent probe buffers for these two terms alone. `reach`, one distance
+    per position, bounds how far each may move or snap onto a seam (fit/reach.py)."""
     import torch
 
     from r3d.appearance_gather import gather
@@ -1003,7 +1013,9 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
     holds = None
     if seam_margin > 0:
         local_scale = point_scale.detach().cpu().numpy()[:, 0]
-        holds = seam_holds(mesh, seam_margin * local_scale, source, point_scale=local_scale)
+        tolerance = seam_margin * local_scale
+        holds = seam_holds(mesh, tolerance if reach is None else np.minimum(tolerance, reach), source,
+                           point_scale=local_scale)
         log(holds.line())
     reference_parts = None
     if held is not None:
@@ -1020,7 +1032,11 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         rows = np.flatnonzero(locked) if flat else np.unique(tris[locked])
         locked_rgb = torch.as_tensor(rows, device=device)
     step_scale = point_scale / point_scale.max()
-    reach = MOVE_REACH * shortest_edge(start, edges) / step_scale
+    farthest = MOVE_REACH * shortest_edge(start, edges)
+    if reach is not None:
+        seen = reach if holds is None else fit_reach.with_seams(reach, points0, holds)
+        farthest = torch.minimum(farthest, torch.as_tensor(seen, dtype=start.dtype, device=device)[:, None])
+    farthest = farthest / step_scale
 
     def held_positions():
         points = start + step_scale * delta
@@ -1183,9 +1199,9 @@ def optimise(mesh, views, size, steps, batch, lr_position, lr_colour, laplacian,
         with torch.no_grad():
             for param in colour_params:
                 param.clamp_(0.0, 1.0)
-            # A point moves step_scale * delta, so a cap of MOVE_REACH shortest edges bounds its row of delta.
+            # A point moves step_scale * delta, so its farthest move bounds its row of delta.
             length = delta.norm(dim=1, keepdim=True)
-            delta.mul_(torch.where(length > reach, reach / length.clamp_min(torch.finfo(length.dtype).tiny), 1.0))
+            delta.mul_(torch.where(length > farthest, farthest / length.clamp_min(torch.finfo(length.dtype).tiny), 1.0))
         history[step] = colour_error.detach()
         finite &= torch.isfinite(loss.detach())
         if (report and step % report == 0) or step == steps - 1:
@@ -1342,6 +1358,12 @@ def main(argv=None):
             geometry["geometry_views"] = select(source, carved, scene.region, camera.near_z,
                                                  job.settings.fit.probes.spacing)
         fit_start = fitted
+        seen_from = None if job is None else eyes_and_focal(job, scene, [*shot, *held_pairs])
+        reach = None
+        if seen_from is not None:
+            reach = fit_reach.points(fit_start.points, fit_start.vertex_point[fit_start.tris], *seen_from)
+            log(f"reach: {fit_reach.MOVE_PIXELS:g} drawn px at the nearest of {len(seen_from[0])} views, "
+                f"median {np.median(reach):.2f} units")
         cost = None if args.cost_model is None else load_cost(args.cost_model)[0]
         points, rgb, history, trained = optimise(fitted, views, size, args.steps, args.batch, args.lr_position, args.lr_colour,
                                         args.laplacian, clear=clear, cost=cost, cost_weight=args.cost_weight,
@@ -1349,7 +1371,7 @@ def main(argv=None):
                                         surface_weight=args.surface_weight, surface_margin=args.surface_margin,
                                         seam_margin=args.seam_margin, copies=placed, carved=carved,
                                         front_weight=args.front_weight, depth_weight=args.depth_weight,
-                                        source_exclude=source_exclude, **geometry)
+                                        source_exclude=source_exclude, reach=reach, **geometry)
         fitted = fitted._replace(points=points, rgb=rgb)
         fitted_copies = copies
         if trained is not None:
@@ -1378,6 +1400,8 @@ def main(argv=None):
                 stored = start_mesh(bundle_dir / start.name)
                 if fit_start.held is not None:
                     held_parts.check(fit_start, stored)
+                if reach is not None:
+                    log(fit_reach.check(fit_start, stored, *seen_from))
                 if held_out:
                     scored = joined(stored, fitted_copies)
                     if args.closure:

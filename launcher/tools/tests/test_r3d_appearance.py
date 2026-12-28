@@ -55,6 +55,8 @@ def cuda(array):
     return torch.as_tensor(array, dtype=torch.float32, device="cuda")
 
 
+# (eyes, focal length in pixels) no move is seen from: eyes_and_focal() for a scene without poses.
+FROM_AFAR = ([[0., 0., 1e9]], 1.)
 # The held bar's colour may drift this far (0-255) toward the shadow drawn beside it.
 HELD_SHADOW_DRIFT = 9
 # A held face's start grey and the grey its own pixels show in the reference.
@@ -645,6 +647,59 @@ class AppearanceMeshTests(unittest.TestCase):
         np.testing.assert_array_less(held, reach * scale * (1 + 1e-4))
         self.assertGreater(held.min(), 0.9 * reach * scale.min())
 
+    def strip(self):
+        """A strip 40 units long and 4 high along a wall, two triangles a quarter, and an eye 5 before its middle."""
+        x = np.repeat(np.linspace(-20., 20., 5), 2)
+        points = np.stack([x, np.tile([0., 4.], 5), np.zeros(10)], axis=1)
+        tris = np.array([row for i in range(0, 8, 2) for row in ((i, i + 2, i + 1), (i + 1, i + 2, i + 3))])
+        return FitMesh(points, np.full((10, 3), .5), tris, np.ones(len(tris)), 64, np.arange(10)), [[3., 2., 5.]], 300.
+
+    @unittest.skipIf(torch is None, "needs PyTorch")
+    def test_a_long_strip_along_a_wall_moves_no_farther_than_is_seen(self):
+        from r3d import appearance_simplify as appearance
+        from r3d.fit import reach
+
+        mesh, eyes, focal = self.strip()
+        views = [(np.eye(4), np.zeros((1, 1, 3), dtype=np.float32))]
+        options = dict(steps=200, batch=1, lr_position=0.05, lr_colour=0, laplacian=0, report=0, device="cpu",
+                       seam_margin=0)
+        # A steady pull off the wall: nothing in the loss stops the points.
+        render = mock.Mock(side_effect=lambda points, colours, *args: (colours.mean(0) + points[:, 2].mean()).reshape(1, 1, 3))
+        limit = reach.points(mesh.points, mesh.tris, eyes, focal)
+        with mock.patch.object(appearance, "Renderer", return_value=render):
+            free = appearance.optimise(mesh, views, (1, 1), **options)[0]
+            held = appearance.optimise(mesh, views, (1, 1), reach=limit, **options)[0]
+        self.assertGreater(np.abs(free[:, 2]).max(), 1)
+        seen = reach.MOVE_PIXELS * 5 / focal
+        # Points 4 to 6 are the triangle the eye faces; its corners stand farther from the eye than its middle does.
+        self.assertLess(np.abs(held[4:7, 2]).max(), seen * (1 + 1e-4))
+        self.assertGreater(np.abs(held[:, 2]).max(), seen)
+        reach.check(mesh, mesh._replace(points=held), eyes, focal)
+        with self.assertRaisesRegex(ValueError, "triangles past it"):
+            reach.check(mesh, mesh._replace(points=free), eyes, focal)
+
+    def test_a_point_off_the_start_by_less_than_an_edge_is_still_refused(self):
+        from r3d.fit import reach
+
+        mesh, eyes, focal = self.strip()
+        for pixels, refused in ((1.5, False), (8, True)):
+            moved = mesh.points.copy()
+            moved[4:6, 2] += pixels * 5 / focal + 0.05
+            with self.subTest(pixels=pixels):
+                if refused:
+                    self.assertRaises(ValueError, reach.check, mesh, mesh._replace(points=moved), eyes, focal)
+                else:
+                    reach.check(mesh, mesh._replace(points=moved), eyes, focal)
+
+    def test_what_a_held_point_follows_moves_only_what_its_snap_left(self):
+        from r3d.appearance_simplify import SeamHolds
+        from r3d.fit import reach
+
+        points = np.array([[0., 0, 0], [1, 0, 0], [0, 1, 0], [.25, .25, .5]])
+        holds = SeamHolds(np.array([3]), np.array([[0, 1, 2]]), np.array([[.5, .25, .25]]), np.array([], dtype=int))
+        np.testing.assert_allclose(reach.with_seams(np.array([5., .1, 5, .75]), points, holds), [.25, .1, .25, .75])
+        np.testing.assert_allclose(reach.with_seams(np.array([5., 5, 5, .4]), points, holds), [0, 0, 0, .4])
+
     @unittest.skipIf(torch is None, "needs PyTorch")
     def test_local_scale_holds_tiny_edges_against_image_pull(self):
         from r3d import appearance_simplify as appearance
@@ -840,7 +895,8 @@ class FitAndCostTests(unittest.TestCase):
                 mock.patch.multiple(appearance, load_scene=mock.Mock(return_value=fit_scene()),
                                     start_mesh=mock.Mock(return_value=mesh),
                                     load_views=mock.Mock(return_value=(["training"], (24, 20))),
-                                    seal_camera=mock.Mock(), **patches) as calls:
+                                    seal_camera=mock.Mock(), eyes_and_focal=mock.Mock(return_value=FROM_AFAR),
+                                    **patches) as calls:
             yield calls
 
     def test_all_scores_use_the_bundle_after_a_flat_split_collapses(self):
@@ -1519,7 +1575,7 @@ class AppearanceFitTests(unittest.TestCase):
             bundle = directory / "copy.bundle"
             bundle.write_bytes(mesh_bundle.encode(entries, rows))
             with mock.patch.object(reference_render, "source_for", return_value=(source, job)), mock.patch.multiple(
-                    appearance, load_scene=mock.Mock(return_value=fit_scene()),
+                    appearance, eyes_and_focal=mock.Mock(return_value=FROM_AFAR), load_scene=mock.Mock(return_value=fit_scene()),
                     load_views=mock.Mock(return_value=(views, size)), match_meshes=mock.Mock(return_value=[0]),
                     seal=stub_seal(mock.Mock()), seal_camera=mock.Mock(),
                     hidden_copy_pixels=mock.Mock(return_value=(np.zeros(1), np.zeros(1)))):
