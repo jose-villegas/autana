@@ -669,7 +669,7 @@ attach_texturing(stream_mesh_t* m, uint32_t id, const int16_t (*uvs)[2]) {
         texture->format = material.format;
         texture->size_log2 = material.size_log2;
         texture->levels = material.levels;
-        texture->always = material.format == R3D_TEXTURE_MASK1;
+        texture->always = material.always != 0;
         memcpy(texture->colormap, material.colormap, sizeof texture->colormap);
         for (int l = 0; l < material.levels; l++) {
             texture->texels[l] = at;
@@ -861,7 +861,6 @@ open_mesh(stream_mesh_t* m, const frame_record_mesh_t* row) {
     if (row->textured && !open_mesh_texturing(&m->mesh, &m->own.textures, &m->own.texture_bytes, pack, entry.name)) {
         return false;
     }
-    m->mesh.tiles_plain = row->textured == FRAME_RECORD_TEXTURED_ALWAYS;
     if (row->kind == FRAME_RECORD_BATCH && !open_batch(m, row->batch, pack)) {
         return false;
     }
@@ -907,6 +906,9 @@ resolve_mesh(stream_mesh_t* m) {
     m->mesh.curve_errors = NULL;
     m->batch = (r3d_batch_t){0};
     memcpy(&m->model, row.model, sizeof m->model);
+    if (row.textured > FRAME_RECORD_TEXTURED_ALWAYS) {
+        return refuse("unknown MESH textured %u", row.textured);
+    }
     m->placed = row.placed != 0;
     m->backdrop = row.backdrop != 0;
     const handle_t identity_pack = where_handle(row.positions);
@@ -923,6 +925,7 @@ resolve_mesh(stream_mesh_t* m) {
     if (!(row.kind == FRAME_RECORD_BUILT ? build_mesh(m) : open_mesh(m, &row)) || !mesh_lod(m, row.kind, changed)) {
         return false;
     }
+    m->mesh.tiles_plain = row.textured == FRAME_RECORD_TEXTURED_ALWAYS;
     m->identity = row.positions;
     m->identity_pack = identity_pack;
     m->dirty = false;
@@ -1043,7 +1046,7 @@ read_data(uint16_t type, size_t at, size_t length) {
             memcpy(&material, body + expected, sizeof material);
             if ((material.format != R3D_TEXTURE_INDEX4 && material.format != R3D_TEXTURE_MASK1)
                 || material.levels > R3D_TEXTURE_LEVELS_MAX || material.size_log2 > R3D_TEXTURE_SIZE_LOG2_MAX
-                || material.levels > material.size_log2 + 1) {
+                || material.levels > material.size_log2 + 1 || material.always > 1) {
                 return refuse("invalid TEXTURING material");
             }
             expected += sizeof material;

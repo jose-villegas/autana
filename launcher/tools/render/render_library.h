@@ -23,7 +23,7 @@
 #include "scene_viewer.h"
 #include "stream/stream_provider.h"
 
-#define AUTANA_RENDER_INTERFACE 3
+#define AUTANA_RENDER_INTERFACE 4
 
 typedef struct {
     int debug_view;
@@ -86,7 +86,7 @@ typedef struct {
     X(const r3d_lit_mesh_t*, renderer_mesh, (entity_t))                                                                \
     X(bool, renderer_has_textures, (entity_t))                                                                         \
     X(bool, renderer_set_textured, (entity_t, bool, scene_failure_t*))                                                 \
-    X(bool, r3d_texture_texturing_cuts, (const r3d_mesh_texturing_t*))                                                 \
+    X(bool, r3d_texture_texturing_always, (const r3d_mesh_texturing_t*))                                               \
     X(render_context_info_t, render_context_info, (const render_context_t*))                                           \
     X(bool, asset_store_set_folder, (const char*))                                                                     \
     X(void, render_library_shutdown, (void))

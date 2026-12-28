@@ -766,6 +766,7 @@ static const r3d_texture_t one_material = {.texels = {texel_level},
                                            .format = R3D_TEXTURE_INDEX4,
                                            .size_log2 = TEXTURED_SIZE_LOG2,
                                            .levels = 1,
+                                           .always = true,
                                            .colormap = {[1] = {0x1234, 0x5678}}};
 static const uint8_t cluster_charts[TEXTURED_CLUSTERS][R3D_TEXTURE_CHARTS] = {
     {0, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}};
@@ -804,7 +805,7 @@ test_a_built_meshs_texturing_goes_as_its_material_then_charts_shifts_and_codes(v
     TEST_ASSERT_EQUAL_UINT32(rows, head.cluster_rows);
     TEST_ASSERT_EQUAL_UINT32(codes, head.code_bytes);
     const uint8_t* at = sent->body + sizeof head;
-    const uint8_t shape[] = {R3D_TEXTURE_INDEX4, TEXTURED_SIZE_LOG2, 1};
+    const uint8_t shape[] = {R3D_TEXTURE_INDEX4, TEXTURED_SIZE_LOG2, 1, true};
     TEST_ASSERT_EQUAL_MEMORY(shape, at, sizeof shape);
     at += sizeof shape;
     TEST_ASSERT_EQUAL_MEMORY(one_material.colormap, at, sizeof one_material.colormap);

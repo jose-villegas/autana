@@ -46,6 +46,13 @@ WATCH_WARMUP = read_define(WATCH_HEADER, "FRAME_WATCH_WARMUP")
 WATCH_WINDOW = read_define(WATCH_HEADER, "FRAME_WATCH_WINDOW")
 VIEW_BASIS = struct.Struct("<" + "3f" * 4 + "5f")
 VIEWPORT = struct.Struct("<iii")
+VIEW_TAIL = struct.Struct("<i?3x2f")  # present, skip_hidden, shift
+TEXTURE_HEADER = ROOT / "launcher/main/render/texture/r3d_texture.h"
+INDEX4 = read_define(TEXTURE_HEADER, "R3D_TEXTURE_INDEX4")
+NO_MATERIAL = read_define(TEXTURE_HEADER, "R3D_TEXTURE_NONE")
+COLOURS = read_define(TEXTURE_HEADER, "R3D_TEXTURE_COLOURS")
+LIGHT_LEVELS = read_define(TEXTURE_HEADER, "R3D_TEXTURE_LIGHT_LEVELS")
+TEXTURED_ALL, TEXTURED_ALWAYS = 1, 2  # frame_record_textured_t
 
 
 def frame_bytes(frame, rows=None, index=None, flags=None):
@@ -54,6 +61,69 @@ def frame_bytes(frame, rows=None, index=None, flags=None):
     body = framerec.FRAME.pack(frame.index if index is None else index, frame.dt_ms,
                               frame.flags if flags is None else flags, frame.instances, frame.batches, len(payload))
     return framerec.HEAD.pack(framerec.RECORD_TYPES["FRAME"], len(body)) + body + payload
+
+
+class BuiltTexturing(unittest.TestCase):
+    """A stream of one built triangle, white by its vertex colours and green by its one material."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = pathlib.Path(tempfile.mkdtemp(prefix="stream_built_"))
+        cls.probe = build_feed_probe(cls.out / "feed-build")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.out, ignore_errors=True)
+
+    def replay(self, textured, always=0):
+        """The probe's run over the triangle recorded `textured`, its material `always`, and its picture's sha256."""
+        width, height = PANEL
+        focal, near, depth, side = float(width), 1.0, 100.0, 40.0
+        texturing_id, clusters = 7, 2  # the triangle's cluster, then the one a build pads its mesh with
+        view = VIEW_BASIS.pack(0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, focal, focal, width / 2, height / 2, near)
+        view += VIEWPORT.pack(width, height, 0) + VIEW_TAIL.pack(0, False, 0, 0)
+        no_place = (NO_PACK, NO_ENTRY, 0)
+        mesh = framerec.MESH.pack(0, framerec.MESH_KINDS["BUILT"], 0, 0, textured, 0, *no_place, *no_place, *no_place,
+                                  *([0.0] * MATRIX_ELEMENTS))
+        green = 0x07E0
+        material = framerec.MATERIAL.pack(INDEX4, 1, 1, always, *([green] * (LIGHT_LEVELS * COLOURS))) + bytes(2)
+        texturing = framerec.TEXTURING.pack(texturing_id, 3, clusters, 1, 3, clusters, 1, 1) + material
+        texturing += bytes([0, NO_MATERIAL]) * clusters + bytes(4) * clusters + bytes([1])
+        built = framerec.DYNMESH.pack(0, 1, 1, 1, 3, 1, 1, 0, texturing_id)
+        built += struct.pack("<9f", -side, -side, depth, side, -side, depth, 0, side, depth)
+        built += bytes([255] * 9) + struct.pack("<3H", 0, 1, 2) + bytes(3 * 4)
+        frame = framerec.Frame(0, 16, framerec.KEYFRAME, 1, 0, 0)
+        rows = [("VIEW", view), ("CHOICE", framerec.CHOICE.pack(0, 0, 100, 0, width, height)),
+                ("TEXTURING", texturing), ("DYNMESH", built), ("MESH", mesh)]
+        header = framerec.HEADER.pack(framerec.VERSION, width, height, 1, b"host")
+        path, picture = self.out / "built.frec", self.out / "built.bmp"
+        path.write_bytes(framerec.HEAD.pack(framerec.RECORD_TYPES["HEADER"], len(header)) + header
+                         + frame_bytes(frame, rows))
+        picture.unlink(missing_ok=True)
+        run = subprocess.run([str(self.probe), str(path), "4096", str(picture)], capture_output=True, text=True,
+                             timeout=600, env=dict(os.environ, AUTANA_ASSET_DIR=str(self.out)))
+        return run, hashlib.sha256(picture.read_bytes()).hexdigest() if picture.exists() else None
+
+    def picture(self, textured, always=0):
+        run, picture = self.replay(textured, always)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr[-4000:])
+        self.assertIsNotNone(picture)
+        return picture
+
+    def test_a_built_mesh_with_plain_tiles_replays_its_tiles_plain_and_its_pictures_textured(self):
+        plain, textured = self.picture(TEXTURED_ALWAYS), self.picture(TEXTURED_ALL)
+        self.assertNotEqual(plain, textured)
+        self.assertEqual(self.picture(TEXTURED_ALWAYS, always=1), textured)
+
+    def test_a_textured_value_the_format_does_not_name_is_refused(self):
+        run, _ = self.replay(TEXTURED_ALWAYS + 1)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("unknown MESH textured", run.stdout + run.stderr)
+
+    def test_a_material_mark_that_is_no_flag_is_refused(self):
+        run, _ = self.replay(TEXTURED_ALL, always=2)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("invalid TEXTURING material", run.stdout + run.stderr)
 
 
 class StreamProvider(unittest.TestCase):

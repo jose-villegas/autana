@@ -461,6 +461,17 @@ test_a_level_before_far_level_reads_its_texels(void) {
                               "the far level drew its texels");
 }
 
+/* A picture that always draws reads its texels from far_level on too: plain, it is blank. */
+static void
+test_a_far_level_of_a_texture_that_always_draws_reads_its_texels(void) {
+    fixture();
+    texture->always = true;
+    clear();
+    draw_corner_far(0, FAR_GREY, minified, 0);
+    draw_corner_far(1, FAR_GREY, minified, LEVEL_2);
+    TEST_ASSERT_EQUAL_UINT16_ARRAY(buffers, buffers + (2 * PIXELS), 2 * PIXELS);
+}
+
 /* Moved texels draw what the entry's did, and the entry is no longer read:
  * wiped after the move, the triangle still draws the same pixels. */
 static void
@@ -1798,6 +1809,34 @@ test_a_cluster_without_charts_uses_the_plain_loop(void) {
         TEST_ASSERT_EQUAL_UINT(1, r3d_path_hits("draw.plain_clusters") - before);
         TEST_ASSERT_EQUAL_HEX16_ARRAY(colours_of(0), colours_of(1), PIXELS);
         TEST_ASSERT_EQUAL_HEX16_ARRAY(depths_of(0), depths_of(1), PIXELS);
+    }
+}
+
+/* With the mesh's tiles plain, a cluster leaves the plain loop only for a
+ * chart whose material always draws, on either chart. */
+static void
+test_with_tiles_plain_only_a_cluster_with_a_picture_leaves_the_plain_loop(void) {
+    static const struct {
+        uint8_t charts[R3D_TEXTURE_CHARTS];
+        unsigned plain;
+    } clusters[] = {{{0, R3D_TEXTURE_NONE}, 1}, {{0, 0}, 1}, {{1, R3D_TEXTURE_NONE}, 0}, {{1, 0}, 0}, {{0, 1}, 0}};
+
+    scene_t* s = scene_fixture_pair();
+    place_two_triangles(s, 1);
+    for (size_t k = 0; k < sizeof clusters / sizeof clusters[0]; k++) {
+        const uint8_t codes =
+            clusters[k].charts[1] == R3D_TEXTURE_NONE ? code_at(0, 1) | code_at(1, 1) : code_at(0, 1) | code_at(1, 2);
+        scene_mesh_with(s, SCENE_TRIANGLES, codes, clusters[k].charts, 2);
+        clear();
+        draw_scene(s, 0, false);
+        s->mesh.tiles_plain = true;
+        const uint64_t before = r3d_path_hits("draw.plain_clusters");
+        draw_scene(s, 1, true);
+        TEST_ASSERT_EQUAL_UINT(clusters[k].plain, r3d_path_hits("draw.plain_clusters") - before);
+        if (clusters[k].plain != 0) {
+            TEST_ASSERT_EQUAL_HEX16_ARRAY(colours_of(0), colours_of(1), PIXELS);
+            TEST_ASSERT_EQUAL_HEX16_ARRAY(depths_of(0), depths_of(1), PIXELS);
+        }
     }
 }
 #endif
@@ -3242,6 +3281,7 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_gentle_triangle_draws_the_expected_depth_plane);
     RUN_TEST(test_sliver_writes_constant_depth);
     RUN_TEST(test_a_level_before_far_level_reads_its_texels);
+    RUN_TEST(test_a_far_level_of_a_texture_that_always_draws_reads_its_texels);
     RUN_TEST(test_a_mask1_triangle_at_the_far_level_keeps_its_holes);
     RUN_TEST(test_writers_mark_exactly_the_pixels_a_far_fill_drew);
     RUN_TEST(test_moved_texels_draw_without_the_entry);
@@ -3298,6 +3338,7 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_luvs_names_a_material_the_pack_lacks);
 #if R3D_PATHS
     RUN_TEST(test_a_cluster_without_charts_uses_the_plain_loop);
+    RUN_TEST(test_with_tiles_plain_only_a_cluster_with_a_picture_leaves_the_plain_loop);
 #endif
     RUN_TEST(test_a_draw_goes_from_plain_clusters_back_to_a_textured_one);
     RUN_TEST(test_only_triangles_on_a_chart_draw_textured);

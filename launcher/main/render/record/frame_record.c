@@ -454,8 +454,8 @@ record_curves(const r3d_lit_mesh_t* mesh) {
     return record_once(FRAME_RECORD_CURVES, &c, sizeof c, curve_parts, mesh);
 }
 
-_Static_assert(sizeof(frame_record_material_t) == 3 + sizeof(((r3d_texture_t*)0)->colormap),
-               "a recorded material is its format, size and levels, then the texture's colormap");
+_Static_assert(sizeof(frame_record_material_t) == 4 + sizeof(((r3d_texture_t*)0)->colormap),
+               "a recorded material is its format, size, levels and mark, then the texture's colormap");
 
 static size_t
 texturing_code_bytes(const r3d_lit_mesh_t* mesh) {
@@ -468,7 +468,7 @@ texturing_parts(const r3d_lit_mesh_t* mesh, part_t part, void* user) {
     const r3d_mesh_texturing_t* t = mesh->texturing;
     for (int m = 0; m < t->material_count; m++) {
         const r3d_texture_t* texture = &t->materials[m];
-        const uint8_t shape[] = {texture->format, texture->size_log2, texture->levels};
+        const uint8_t shape[] = {texture->format, texture->size_log2, texture->levels, texture->always};
         part(shape, sizeof shape, user);
         part(texture->colormap, sizeof texture->colormap, user);
         for (int l = 0; l < texture->levels; l++) {

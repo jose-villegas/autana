@@ -114,8 +114,8 @@ r3d_texture_level_bytes(unsigned format, int side_log2) {
  * is chosen once per triangle from the texels a pixel steps. A MASK1 texel 0
  * leaves its pixel. The target's writers follow each span it drew. Returns
  * false, drawing nothing, for an INDEX4 level from
- * target->texture_far_level on (0: none), which
- * r3d_span_textured_triangle() draws untextured. */
+ * target->texture_far_level on (0: none) of a texture that does not always
+ * draw, which r3d_span_textured_triangle() draws untextured. */
 bool r3d_span_textured_fill(const r3d_span_target_t* target, const r3d_span_vertex_t* a, const r3d_span_vertex_t* b,
                             const r3d_span_vertex_t* c, const vec2f_t uv[3], const r3d_texture_t* texture);
 
