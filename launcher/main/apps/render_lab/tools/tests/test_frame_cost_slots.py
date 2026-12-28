@@ -33,7 +33,7 @@ class FrameCostSlots(host_render.BuiltRenderer):
 
     def scenes(self):
         """Every scene key, from the renderer's refusal of an unknown one."""
-        refused = subprocess.run([str(self.binary), "--scene", "?"], capture_output=True, text=True, timeout=60)
+        refused = subprocess.run([str(self.binary), "--scene", "no-such-scene"], capture_output=True, text=True, timeout=60)
         return refused.stderr.splitlines()[0].partition("--scene is one of ")[2].split()
 
     def test_no_scene_opens_more_brackets_than_the_table_holds(self):
