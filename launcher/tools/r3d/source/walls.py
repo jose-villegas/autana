@@ -10,7 +10,7 @@ from typing import NamedTuple
 import numpy as np
 
 from r3d.geometry import face_normals, weld_map
-from r3d.light import LIGHT_GAMMA, AlphaTest, encode_srgb8, light, to_srgb8
+from r3d.light import LIGHT_GAMMA, AlphaTest, encode_srgb8, light, sky_directions, to_srgb8
 from r3d.mesh_source import with_triangles
 from r3d.obj import alpha_tested
 from r3d.ray_query import RayQuery
@@ -61,6 +61,9 @@ NEAREST = 1500
 HOLLOW = 0.05
 WAYS = 64
 SAMPLES = 4  # rays a texel, per side
+# A point of the wall is covered when what stands within COVER of it leaves no more than OPEN of its light a way out.
+COVER = 18.0
+OPEN = 0.1
 
 
 class Wall(NamedTuple):
@@ -435,6 +438,40 @@ def _without_met(src, corners, walls, own, stays, texel):
     return [wall._replace(rows=np.setdiff1d(wall.rows, left), stays=left) for wall in walls]
 
 
+def _covered(points, wall, texel, kept, everything, offset):
+    """The mask of `points` on `wall` that no eye reaches: something of the RayQuery `kept`, what stays geometry, is
+    right in front, and `everything` closes them in."""
+    out = np.zeros(len(points), dtype=bool)
+    if kept is None or not len(points):
+        return out
+    start, normal, reach = points + offset * wall.axes[2], wall.axes[2], COVER * texel
+    under = np.flatnonzero(kept.blocked(start, np.broadcast_to(normal, start.shape), np.full(len(start), reach)))
+    left = np.zeros(len(under), dtype=int)
+    for way in sky_directions(WAYS) @ wall.axes:
+        left += ~everything.blocked(start[under], np.broadcast_to(way, (len(under), 3)), np.full(len(under), reach))
+    out[under] = left <= OPEN * WAYS
+    return out
+
+
+def _filled(tiles, seen):
+    """The images `tiles`, each a (corner, step, image) whose texels lie on one grid, with those out of the masks `seen`
+    in the colour of the nearest seen one, on another tile too."""
+    from scipy.spatial import cKDTree
+
+    at = [np.stack(np.meshgrid(corner[0] + step[0] * (np.arange(image.shape[1]) + 0.5),
+                               corner[1] - step[1] * (np.arange(image.shape[0]) + 0.5)), axis=-1)
+          for corner, step, image in tiles]
+    near = cKDTree(np.concatenate([own[mask] for own, mask in zip(at, seen)]))
+    colours = np.concatenate([image[mask] for (*_, image), mask in zip(tiles, seen)])
+    out = []
+    for own, mask, (*_, image) in zip(at, seen, tiles):
+        image = image.copy()
+        if not mask.all():
+            image[~mask] = colours[near.query(own[~mask])[1]]
+        out.append(image)
+    return out
+
+
 def outline_triangles(shape):
     """(points, faces) over the polygons of `shape`, counter-clockwise."""
     import shapely
@@ -469,9 +506,8 @@ def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None, o
     """The wall's lit Pictures. Rays go in along its normal from REACH in front, past what sticks out of it and past the
     triangles in the mask `hidden`, which stay geometry. A cut-out behind the wall shows where its texture is solid, a
     curtain behind clear glass; one in front of its plane is ivy, geometry too, or lettering, which shows on its own
-    tiles alone. What the mask `others` says is drawn in some other way it does not print in front of its plane."""
-    from scipy import ndimage
-
+    tiles alone. What the mask `others` says is drawn in some other way it does not print in front of its plane. Wall
+    that geometry covers has no light of its own and takes the nearest colour that shows: coarse geometry bares it."""
     axes, front = wall.axes, wall.plane + REACH * texel
     corners = src.p[src.tri_v] @ axes.T
     low, high = np.reshape(wall.shape.bounds, (2, 2))
@@ -492,11 +528,19 @@ def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None, o
         return (rows, RayQuery(src.p, drawn.tri_v, hit_filter=AlphaTest(drawn, job.settings.alpha_keep)),
                 face_normals(src.p, drawn.tri_v)[0])
 
+    reach = COVER * texel
+    near = (~alpha_tested(src.textures)[src.tri_m] & (corners[..., 2].min(axis=1) < wall.plane + reach)
+            & (corners[..., 2].max(axis=1) > wall.plane - DEEP * texel)
+            & (corners[..., :2].max(axis=1) > low - reach).all(axis=1)
+            & (corners[..., :2].min(axis=1) < high + reach).all(axis=1))
+    kept = near & ~shown & (corners[..., 2].max(axis=1) > wall.plane)
+    kept = RayQuery(src.p, src.tri_v[kept]) if job.bake and kept.any() else None
+    everything = None if kept is None else RayQuery(src.p, src.tri_v[near])
     plain = view(shown & ~letters)
     lettered = view(shown) if wall.prints else plain
     owner = int(np.bincount(src.tri_o[wall.rows]).argmax())
     material = int(np.bincount(src.tri_m[wall.rows]).argmax())
-    out = []
+    made = {}
     for part, length in _tiles(wall, texel):
         rows, query, normals = lettered if length < texel else plain
         low, high = np.reshape(part.bounds, (2, 2))
@@ -518,17 +562,33 @@ def wall_pictures(wall, texel, src, job, scene, occluder, bounce, hidden=None, o
             colour = colour * light(points, turned, np.zeros(len(points), bool), occluder, scene.lights,
                                     job.bake.ray_offset, bounce, ao=job.bake.ao,
                                     bounce_intensity=scene.indirect.intensity)
-        image = np.zeros((len(flat), 3))
+        covered = np.zeros(len(flat), dtype=bool)
+        if job.bake:
+            covered[hit] = _covered(points, wall, texel, kept, everything, job.bake.ray_offset)
+        image, clear = np.zeros((len(flat), 3)), hit & ~covered
         image[hit] = colour
-        image = image.reshape(height, SAMPLES, width, SAMPLES, 3).sum(axis=(1, 3))
-        count = hit.reshape(height, SAMPLES, width, SAMPLES).sum(axis=(1, 3))
-        image /= np.maximum(count, 1)[..., None]
-        if not count.any():
-            continue
-        image = image[tuple(ndimage.distance_transform_edt(count == 0, return_distances=False, return_indices=True))]
-        shades = to_srgb8(image.reshape(-1, 3), scene.tonemap_white) if job.bake else encode_srgb8(image.reshape(-1, 3))
-        tile = (np.clip(shades, 0, BYTE_MAX) / BYTE_MAX).reshape(height, width, 3) ** LIGHT_GAMMA
-        points, faces = outline_triangles(part)
-        out.append(Picture(owner, wall.rows, material, axes, np.array([low[0], high[1], wall.plane]) @ axes, tuple(size),
-                           tile, wall.placed(points), faces, np.full((3, 2), np.nan)))
+
+        def summed(mask):
+            count = mask.reshape(height, SAMPLES, width, SAMPLES).sum(axis=(1, 3))
+            total = (image * mask[:, None]).reshape(height, SAMPLES, width, SAMPLES, 3).sum(axis=(1, 3))
+            return total / np.maximum(count, 1)[..., None], count > 0
+
+        (own, met), (shows, seen) = summed(hit), summed(clear)
+        if met.any():
+            made.setdefault(length, []).append((part, size, met, seen, np.where(seen[..., None], shows, own)))
+    out = []
+    for tiles in made.values():
+        placed = [((part.bounds[0], part.bounds[3]), size / met.shape[::-1], image)
+                  for part, size, met, _, image in tiles]
+        seen = [own for *_, own, _ in tiles]
+        if not any(own.any() for own in seen):
+            seen = [met for _, _, met, *_ in tiles]
+        for (part, size, *_), image in zip(tiles, _filled(placed, seen)):
+            low, high = np.reshape(part.bounds, (2, 2))
+            flat = image.reshape(-1, 3)
+            shades = to_srgb8(flat, scene.tonemap_white) if job.bake else encode_srgb8(flat)
+            tile = (np.clip(shades, 0, BYTE_MAX) / BYTE_MAX).reshape(image.shape) ** LIGHT_GAMMA
+            points, faces = outline_triangles(part)
+            out.append(Picture(owner, wall.rows, material, axes, np.array([low[0], high[1], wall.plane]) @ axes,
+                               tuple(size), tile, wall.placed(points), faces, np.full((3, 2), np.nan)))
     return out

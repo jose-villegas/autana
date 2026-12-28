@@ -343,6 +343,33 @@ class WallTests(unittest.TestCase):
             bare, both = (texel(walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None, others=others), 306, 134)
                           for others in (np.zeros(len(other), bool), other))
             self.assertEqual(np.allclose(bare, both), printed)
+
+    @needs_llvm
+    def test_a_texel_under_a_moulding_takes_the_lit_walls_colour(self):
+        """A coarse moulding bares the wall under it, which no light reached. Under an awning a view does."""
+        for front, below, dark in ((True, True, False), (False, False, True)):
+            scene = grid(house(steps=6, pane=None), WINDOW, -20.0, 1, 1)
+            (x0, y0, x1, y1), out = (300, 60, 420, 100), 5 * TEXEL
+            ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            for k in range(0 if below else 1, 4):
+                a, b = ring[k], ring[(k + 1) % 4]
+                scene.fan([(*a, 0), (*b, 0), (*b, out), (*a, out)], ((0, 0),) * 4, 2, 0)
+            if front:
+                grid(scene, (x0, y0, x1, y1), out, 1, 2)
+            src, (wall,) = found(scene)
+            self.assertFalse((src.tri_o[wall.rows] == 2).any())
+
+            def light(points, *_, **__):
+                inside = (points[:, 0] > x0) & (points[:, 0] < x1) & (points[:, 1] > y0) & (points[:, 1] < y1)
+                return np.where(inside, 0.0, 0.5)[:, None]
+
+            job = SimpleNamespace(settings=JOB.settings, bake=SimpleNamespace(ray_offset=0.01, ao=None))
+            lit = SimpleNamespace(lights=[], indirect=SimpleNamespace(intensity=1.0), tonemap_white=1.0)
+            with self.subTest(front=front), patch.object(walls, "light", light):
+                made = walls.wall_pictures(wall, TEXEL, src, job, lit, None, None)
+                self.assertGreater(texel(made, 280, 80).min(), 0.0)
+                self.assertEqual([texel(made, x, 80).max() == 0 for x in (310, 360, 410)], [dark] * 3)
+
     @needs_llvm
     def test_pictures_cover_the_wall(self):
         src, (wall,) = found(house())
