@@ -7,6 +7,7 @@
 
 #include "app/app_arena.h"
 #include "lab/lab_scene.h"
+#include "render/context/render_context.h"
 #include "scene/scene_internal.h"
 
 typedef struct {
@@ -23,9 +24,12 @@ scene_suite_load(const char* key) {
     return (scene_suite_t){lab_scene_load("scene_suite", failure, sizeof failure, key, key), mark};
 }
 
+/* The frame scratch comes from the arena too, and stays while the suite holds
+ * another scene, so it goes before the rewind. */
 static inline void
 scene_suite_release(scene_suite_t* s) {
     scene_release(s->scene);
+    render_context_drop_scratch(render_context_main());
     app_arena_rewind(s->arena_mark);
     *s = (scene_suite_t){ENTITY_NONE, app_arena_mark()}; /* a second release gives back nothing */
 }
