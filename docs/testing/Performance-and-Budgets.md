@@ -90,7 +90,7 @@ when the watch ran out of room for an event, since a finding could hide there.
 | Where | A frame is | Watched | Fails |
 |---|---|---|---|
 | Every host render scene (`render_all_scenes.sh`, CI) | one `draw()`; a scene with fewer frames than a warm-up and a window keeps drawing, unwritten, until it has them | `malloc`/`calloc`/`realloc`/`free` wrapped at link time, keyed by caller; anything written to stdout (where `ESP_LOG*` goes on a host) | the render. A heap site's `FRAME_WATCH` line carries an `addr2line` command; a stdout one shows what the frame printed |
-| Every on-device test (the `RUN_TEST` wrapper in `test/timing.c`) | the span between two presents | the board's own watch | that test, with the `FRAME_WATCH` lines above its result. `FRAME_WATCH judged N of M tests` ends the run; a test is judged only once it presents more than `FRAME_WATCH_WARMUP` times |
+| Every on-device test (the `RUN_TEST` wrapper in `test/timing.c`) | the span between two presents | the board's own watch, up to the test's cleanup | that test, with the `FRAME_WATCH` lines above its result. `FRAME_WATCH judged N of M tests` ends the run; a test is judged only once it presents more than `FRAME_WATCH_WARMUP` times |
 
 `tools/render/tests/check_frame_watch.sh` proves the host check: a fixture
 doing each kind of work every frame must fail naming that kind; once must
