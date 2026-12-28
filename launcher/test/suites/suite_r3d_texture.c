@@ -2108,6 +2108,97 @@ test_divide_px_0_draws_the_same_at_any_depth(void) {
     TEST_ASSERT_GREATER_THAN_MESSAGE(0, colours_differing(0, 2), "the same floor does not divide when asked");
 }
 
+/* Greys whose light lies above and below the middle of two levels. */
+#define LIGHT_GREY_UP   180.0F
+#define LIGHT_GREY_DOWN 175.0F
+#define LIGHT_ONE       256 /* a light level in the 8.8 the span steps */
+static const float light_greys[] = {LIGHT_GREY_UP, LIGHT_GREY_DOWN};
+#define LIGHT_GREYS (sizeof light_greys / sizeof light_greys[0])
+
+/* The light level `grey` asks for, in 1/LIGHT_ONE of a level. */
+static int
+light_of(float grey) {
+    return (int)(grey * (float)((R3D_TEXTURE_LIGHT_LEVELS - 1) * LIGHT_ONE) / (float)UINT8_MAX);
+}
+
+/* One texel under one light: dithered, each pixel is the level the Bayer
+ * threshold at its place picks of the two around the light; plain, every
+ * pixel is the nearest one. */
+static void
+test_constant_light_dithers_between_two_levels_and_plain_light_takes_the_nearest(void) {
+    fixture();
+    const vec2f_t uv[3] = {{7.5F, 1.5F}, {7.5F, 1.5F}, {7.5F, 1.5F}}; /* a MEAN_INDEX texel */
+    for (size_t k = 0; k < LIGHT_GREYS; k++) {
+        const int light = light_of(light_greys[k]);
+        const int low = light / LIGHT_ONE;
+        const uint16_t two[] = {texture->colormap[low][MEAN_INDEX], texture->colormap[low + 1][MEAN_INDEX]};
+        TEST_ASSERT_NOT_EQUAL_MESSAGE(two[0], two[1], "the two levels look alike");
+        const uint16_t nearest = two[light % LIGHT_ONE >= LIGHT_ONE / 2];
+        clear();
+        draw_corner(0, light_greys[k], uv);
+        r3d_span_target_t plain = target_at(1);
+        plain.texture_plain_light = true;
+        const r3d_span_vertex_t a = vertex(0, 0, 0.5F, light_greys[k]), b = vertex(SIDE, 0, 0.5F, light_greys[k]),
+                                c = vertex(0, SIDE, 0.5F, light_greys[k]);
+        r3d_span_textured_triangle(&plain, &a, &b, &c, uv, texture);
+        int seen[2] = {0};
+        for (int i = 0; i < PIXELS; i++) {
+            if (depths_of(0)[i] == R3D_DEPTH_EMPTY) {
+                continue;
+            }
+            const int threshold = bayer4x4[(i / SIDE) % BAYER4_SIDE][(i % SIDE) % BAYER4_SIDE];
+            const bool up = (light % LIGHT_ONE) + (threshold * LIGHT_ONE / BAYER4_LEVELS) >= LIGHT_ONE;
+            seen[up]++;
+            TEST_ASSERT_EQUAL_HEX16_MESSAGE(two[up], colours_of(0)[i], "a dithered pixel");
+            TEST_ASSERT_EQUAL_HEX16_MESSAGE(nearest, colours_of(1)[i], "a plain pixel");
+        }
+        TEST_ASSERT_GREATER_THAN_MESSAGE(0, mathi_min(seen[0], seen[1]), "the dither drew one level");
+        TEST_ASSERT_EQUAL_UINT16_ARRAY_MESSAGE(depths_of(0), depths_of(1), PIXELS, "plain light moved a depth");
+    }
+}
+
+/* Target `which`'s drawn pixels whose colour is not one of `row`'s. */
+static int
+pixels_off_row(int which, const uint16_t row[R3D_TEXTURE_COLOURS]) {
+    int off = 0;
+    for (int i = 0; i < PIXELS; i++) {
+        bool found = depths_of(which)[i] == R3D_DEPTH_EMPTY;
+        for (int colour = 0; colour < R3D_TEXTURE_COLOURS; colour++) {
+            found = found || colours_of(which)[i] == row[colour];
+        }
+        off += !found;
+    }
+    return off;
+}
+
+/* The fills with a walk of their own, a dividing INDEX4 floor and a MASK1
+ * one, take plain light too: every pixel is of the nearest level's row. */
+static void
+test_plain_light_reaches_the_dividing_and_the_mask1_fill(void) {
+    fixture();
+    mask_texture_open();
+    const r3d_texture_t* textures[] = {texture, mask_texture};
+    const int light = light_of(LIGHT_GREY_UP);
+    r3d_span_vertex_t v[3];
+    vec2f_t uv[3];
+    floor_triangle_sized(v, uv, FLOOR_Z_STEEP, vec2f_zero(), FLOOR_SPAN, FLOOR_SPAN);
+    for (int i = 0; i < 3; i++) {
+        v[i].r = v[i].g = v[i].b = LIGHT_GREY_UP;
+    }
+    for (size_t k = 0; k < sizeof textures / sizeof textures[0]; k++) {
+        const uint16_t* nearest = textures[k]->colormap[(light + (LIGHT_ONE / 2)) / LIGHT_ONE];
+        clear();
+        for (int plain = 0; plain < 2; plain++) {
+            r3d_span_target_t target = target_at(plain);
+            target.texture_plain_light = plain != 0;
+            r3d_span_textured_triangle(&target, &v[0], &v[1], &v[2], uv, textures[k]);
+        }
+        TEST_ASSERT_GREATER_THAN_MESSAGE(COVERED_MIN, covered_pixels(1), "the floor covers too little to tell");
+        TEST_ASSERT_GREATER_THAN_MESSAGE(0, pixels_off_row(0, nearest), "the dither drew one level");
+        TEST_ASSERT_EQUAL_MESSAGE(0, pixels_off_row(1, nearest), "a plain pixel off the nearest level");
+    }
+}
+
 /* What r3d_texture_segment_px() returns as the bend grows by doubling,
  * for a triangle of `side` pixels: affine first, then the longest segments,
  * shortening to divide_px for a strong bend. */
@@ -3441,6 +3532,8 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_a_floor_divides_only_past_the_bend_the_setting_allows);
     RUN_TEST(test_a_floor_reading_a_coarse_level_divides_when_it_bends);
     RUN_TEST(test_divide_px_0_draws_the_same_at_any_depth);
+    RUN_TEST(test_constant_light_dithers_between_two_levels_and_plain_light_takes_the_nearest);
+    RUN_TEST(test_plain_light_reaches_the_dividing_and_the_mask1_fill);
     RUN_TEST(test_the_segment_grows_past_divide_px_for_a_mild_bend_and_no_further_than_the_max);
     RUN_TEST(test_the_segment_stays_put_when_it_cannot_double_and_divide_px_0_is_affine);
     RUN_TEST(test_a_spans_last_pixel_matches_the_truth_at_every_length_around_a_segment);

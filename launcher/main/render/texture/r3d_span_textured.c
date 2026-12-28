@@ -4,7 +4,8 @@
  * u and v packed in one word. An INDEX4 span divides u and v by depth every
  * texture.divide_px pixels or more (render settings) and steps affine
  * between; 0 steps affine across the span. A pixel is one colormap load: the
- * texel's colour at the vertex light's dithered level. An INDEX4 level from
+ * texel's colour at the vertex light's level, dithered, or the nearest one
+ * when target->texture_plain_light. An INDEX4 level from
  * texture.far_level on draws untextured in one colour, its corners' mean:
  * the surface's mean lit colour. A MASK1 texture's span steps affine, skips the
  * pixels whose texel is 0 and draws the rest in its one colour.
@@ -41,6 +42,11 @@
 #define LEVEL_MAX    ((R3D_TEXTURE_LIGHT_LEVELS - 1) << LIGHT_FRAC)
 /* A Bayer threshold, 0..15, in 1/256 of a level. */
 #define DITHER_SHIFT (LIGHT_FRAC - 4)
+/* bayer4x4's place for plain light: half a level at every pixel, so a level
+ * rounds to the nearest and the fill's loop is the same either way. */
+#define HALF         (BAYER4_LEVELS / 2)
+#define HALF_ROW     {HALF, HALF, HALF, HALF}
+static const uint8_t half_level[BAYER4_SIDE][BAYER4_SIDE] = {HALF_ROW, HALF_ROW, HALF_ROW, HALF_ROW};
 /* Affine bends u and v by about the triangle's texel extent times the
  * relative spread of its inverse depth, divided by this. */
 #define BEND_SPREAD  4.0F
@@ -99,9 +105,9 @@ kept(const r3d_span_texture_sampler_t* s, uint32_t uv) {
     return bits8_get(s->texels, texel_offset(s, uv));
 }
 
-/* The colormap row of the level, dithered between levels by the screen's
- * 4x4 Bayer threshold at absolute coordinates; `masked`, only the pixels
- * whose MASK1 texel is kept. */
+/* The colormap row of the level, dithered between levels by the sampler's
+ * 4x4 thresholds at absolute coordinates; `masked`, only the pixels whose
+ * MASK1 texel is kept. */
 static inline __attribute__((always_inline)) void
 fill_with(uint16_t* depth, uint16_t* color, int count, carry_t* c, const r3d_span_texture_sampler_t* s, int x, int y,
           bool masked) {
@@ -111,7 +117,7 @@ fill_with(uint16_t* depth, uint16_t* color, int count, carry_t* c, const r3d_spa
     const int32_t dz = c->dz;
     const uint32_t duv = c->duv;
     const int32_t dlevel = c->dlevel;
-    const uint8_t* threshold = bayer4x4[y & (BAYER4_SIDE - 1)];
+    const uint8_t* threshold = s->thresholds[y & (BAYER4_SIDE - 1)];
     const uint16_t (*colormap)[R3D_TEXTURE_COLOURS] = s->texture->colormap;
     for (int i = 0; i < count; i++) {
         const uint16_t zq = (uint16_t)(z >> R3D_DEPTH_SHIFT);
@@ -381,8 +387,12 @@ set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPA
     su->t = (r3d_span_plane_t){su->t.base * scale, su->t.dx * scale, su->t.dy * scale};
     const int side_log2 = texture->size_log2 - level;
     const uint32_t mask = (1U << side_log2) - 1U;
-    su->sampler = (r3d_span_texture_sampler_t){texture->texels[level], mask, mask << side_log2,
-                                               (uint32_t)(V_INT_SHIFT - side_log2), texture};
+    su->sampler = (r3d_span_texture_sampler_t){texture->texels[level],
+                                               mask,
+                                               mask << side_log2,
+                                               (uint32_t)(V_INT_SHIFT - side_log2),
+                                               texture,
+                                               target->texture_plain_light ? half_level : bayer4x4};
     const float level_scale = (float)LEVEL_MAX / (float)UINT8_MAX;
     su->level = r3d_span_plane_scaled(&f, vertex_luma(v[0]), vertex_luma(v[1]), vertex_luma(v[2]), level_scale);
     return SET_UP_DONE;

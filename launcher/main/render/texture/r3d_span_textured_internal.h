@@ -1,6 +1,7 @@
 /* r3d_span_textured_internal: scratch shared between triangle setup and its span walk. */
 #pragma once
 
+#include "image/pixel/bayer.h"
 #include "render/r3d_span_internal.h"
 #include "render/texture/r3d_texture.h"
 
@@ -11,6 +12,7 @@ typedef struct {
     uint32_t row_mask; /* mask, moved up to v's place in a texel offset */
     uint32_t v_shift;  /* what lands v's integer bits at that place */
     const r3d_texture_t* texture;
+    const uint8_t (*thresholds)[BAYER4_SIDE]; /* what each pixel's light level rounds up from */
 } r3d_span_texture_sampler_t;
 
 /* What the set-up hands the row walk. */

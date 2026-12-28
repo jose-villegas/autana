@@ -51,7 +51,8 @@ typedef struct r3d_span_target {
      * 1/RENDER_TEXTURE_BEND_STEPS texel and far_level. */
     uint8_t texture_divide_px;
     uint8_t texture_bend_steps;
-    uint8_t texture_far_level;
+    uint8_t texture_far_level : 7;
+    bool texture_plain_light  : 1; /* a textured pixel takes its nearest light level, undithered */
 
     const r3d_span_small_fill_t* small_fill;
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
@@ -84,7 +85,7 @@ r3d_span_end_column(const r3d_span_target_t* target) {
 _Static_assert(GFX_ATTACHMENTS_FURTHER_MAX <= UINT16_MAX, "attachment writers fit their count");
 _Static_assert(RENDER_TEXTURE_DIVIDE_PX_MAX <= UINT8_MAX, "texture.divide_px fits its byte");
 _Static_assert(RENDER_TEXTURE_BEND_MAX* RENDER_TEXTURE_BEND_STEPS <= UINT8_MAX, "texture.affine_bend fits its byte");
-_Static_assert(RENDER_TEXTURE_LEVEL_MAX <= UINT8_MAX, "texture.far_level fits its byte");
+_Static_assert(RENDER_TEXTURE_LEVEL_MAX < 1 << 7, "texture.far_level fits its bits");
 
 /* Sets `target`'s textured fill to `texture`. */
 static inline void
