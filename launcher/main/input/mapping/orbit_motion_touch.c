@@ -28,7 +28,8 @@ steer(orbit_motion_touch_t* touch, const input_t* input, viewport_t viewport, co
     }
     const float right = (float)(end.x - start.x) / shorter;
     const float down = (float)(end.y - start.y) / shorter;
-    switch (touch->second ? ORBIT_MOTION_TOUCH_ZOOM : drag->action) {
+    const orbit_motion_touch_action_t action = touch->second ? ORBIT_MOTION_TOUCH_ZOOM : drag->action;
+    switch (action) {
         case ORBIT_MOTION_TOUCH_TURN:
             out->yaw_turn = -right * ORBIT_MOTION_TOUCH_TURN_PER_SHORT_SIDE * drag->turn;
             out->pitch_turn = down * ORBIT_MOTION_TOUCH_TURN_PER_SHORT_SIDE * drag->turn;
