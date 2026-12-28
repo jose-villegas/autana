@@ -26,7 +26,7 @@ profile_preset(const char* key, uint32_t duration_ms) {
     int64_t remainder = 0;
     const frame_profile_t profile = frame_profile_play(&scenario, lab_test_profile_frame, &remainder, NULL);
     frame_profile_log(TAG, key, &profile, display_quarter_name(display_quarter_now()));
-    TEST_ASSERT_GREATER_THAN_INT(0, profile.frames);
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, profile.frames, profile.failure);
     release_fixture();
     suite_clear_test_cleanup();
 }
