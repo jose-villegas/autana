@@ -258,6 +258,17 @@ class MeshPolicyTests(unittest.TestCase):
         np.testing.assert_array_equal(out[:half][:, ::-1] + n, out[half:])
         self.assertFalse(np.array_equal(c[:n], c[n:]))
 
+    def test_a_mesh_without_a_shared_shape_is_lit_on_its_final_faces(self):
+        points, faces = sphere(8)
+
+        def shade(q, c, out, labels, **_):
+            return (q, np.full_like(q, 200), out, labels), np.arange(len(out))
+        allocation = Allocation(tri_o=np.zeros(len(faces), dtype=int), object_names=('floor',), material_names=('plain',),
+                                shade_shared=shade)
+        _, colours, _, _ = simplify(points, np.full_like(points, 5), faces, np.zeros(len(faces), dtype=int),
+                                    len(faces) // 2, colour_deviation=1, allocation=allocation)
+        self.assertEqual(colours.min(), 200)
+
     @staticmethod
     def _retriangulated_copies(shape, seam='free', touching=None, mirrored=False):
         """A vase and a turned copy of it split in four per triangle, in another material (`mirrored`: a reflected
