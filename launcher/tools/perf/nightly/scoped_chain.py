@@ -55,10 +55,12 @@ FIRST_STEP_SECONDS = 23 * 60
 RESCAN_SECONDS = 60
 CAPTURE_FAILURE_LIMIT = 2
 # The step outcomes that settle a commit: the next night moves past them.
-ATTEMPTED = ("measured", "skipped_same_image", "build_failed")
+ATTEMPTED = ("measured", "skipped_same_image", "build_failed", "tables_refused")
 # A lane fails on these step outcomes and these self-test outcomes.
 FAILED_STEPS = ("build_failed", "capture_failed")
 FAILED_SELFTEST = ("failed", "incomplete")
+# How much of a refused table's reason a lane's failure quotes; the step's .command.log holds it whole.
+REFUSAL_CHARS = 200
 # How many of a self-test's failed tests a lane's failure names; its capture holds them all.
 LISTED_FAILURES = 10
 SELFTEST_ALLOWANCE_SECONDS = 120 * 60
@@ -102,14 +104,18 @@ class StepResult:
     build_seconds: float = 0
     measure_seconds: float = 0
     report: str | None = None
+    # The suites whose table command refused their complete capture, with its reason: their rows are lost.
+    refused: dict | None = None
 
 
 def lane_failures(manifest, deadline=None):
-    """Why a lane's night manifest failed, one line per cause: each failed step, an end past the plan's
-    `deadline`, then the self-test with the first failed tests of the capture beside its report. Empty when
+    """Why a lane's night manifest failed, one line per cause: each failed step, each suite whose table was
+    refused, an end past the plan's `deadline`, then the self-test with the first failed tests of the capture beside its report. Empty when
     the lane passed."""
     lines = [f"step {step['position']} {step['commit'][:REPORT_SHA_DIGITS]}: {step['outcome']}"
              for step in manifest["steps"] if step["outcome"] in FAILED_STEPS]
+    lines += [f"step {step['position']} {step['commit'][:REPORT_SHA_DIGITS]}: {suite} lost its rows: {reason[:REFUSAL_CHARS]}"
+              for step in manifest["steps"] for suite, reason in (step.get("refused") or {}).items()]
     late = (datetime.fromisoformat(manifest["ended"]) - datetime.fromisoformat(deadline)
             if deadline and manifest.get("ended") else timedelta())
     if late > timedelta():
@@ -414,6 +420,7 @@ def run_chain(steps, args, runner=None, clock=None):
                         capture_args = SimpleNamespace(project=worktree, out=output / f"{index:0{STEP_INDEX_DIGITS}}-capture",
                                                        suite=step_suites(worktree, args.suite),
                                                        runs=1,
+                                                       drop_refused_tables=True,
                                                        timeout=CAPTURE_TIMEOUT_SECONDS,
                                                        wait=NIGHT_STEP_HANG_SECONDS)
                         record = run_flash(capture_args, seed=LAYOUT_SEED, runner=run_step)
@@ -431,17 +438,21 @@ def run_chain(steps, args, runner=None, clock=None):
                                     raise ValueError(f"{suite}: no timings for {entry['tests']}")
                                 for row, value in run["rows"].items():
                                     rows.setdefault(suite + "/" + row, []).append(value)
-                        if not rows:
+                        result.refused = record.get("refused") or None
+                        if not rows and not result.refused:
                             raise ValueError("capture has no timing rows")
-                        result.report = f"{index:0{STEP_INDEX_DIGITS}}-{step.commit[:REPORT_SHA_DIGITS]}.json"
-                        write_json(manifest.parent / result.report,
-                                   lnt_report(machine, board, step.commit, step.pr, step.role, night,
-                                              record["build_id"], result.image_hash, measure.isoformat(),
-                                              clock.now().isoformat(), rows))
-                        result.outcome = "measured"
-                        if step.position >= positions.get(last_measured, 0):
-                            previous_hash, last_measured = result.image_hash, step.commit
+                        # The board answered either way, so this is no capture failure.
                         failures = 0
+                        result.outcome = "tables_refused"
+                        if rows:
+                            result.report = f"{index:0{STEP_INDEX_DIGITS}}-{step.commit[:REPORT_SHA_DIGITS]}.json"
+                            write_json(manifest.parent / result.report,
+                                       lnt_report(machine, board, step.commit, step.pr, step.role, night,
+                                                  record["build_id"], result.image_hash, measure.isoformat(),
+                                                  clock.now().isoformat(), rows))
+                            result.outcome = "measured"
+                            if step.position >= positions.get(last_measured, 0):
+                                previous_hash, last_measured = result.image_hash, step.commit
                     except (OSError, RuntimeError, ValueError) as error:
                         (output / f"{index:0{STEP_INDEX_DIGITS}}-error.log").write_text(str(error), encoding="utf-8")
                         if gone():
