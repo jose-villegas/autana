@@ -899,7 +899,7 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
             # The room the settled error leaves goes to openings between the probes.
             limits = (triangles, np.inf if allocation.ceiling is None else allocation.ceiling)
             room = (np.array(limits) - (drawn + reserve, stored + reserve)) / (1 + allocation.split_rate)
-            for looking in probes:
+            for looking in (own for own in probes if own.fronts is not None):
                 _seal_between(looking, passes, budget.error, room, fits)
         (shapes, shared, rest_report, rest_mesh, borders, skirted, skirt_triangles, rest_count, rest_budget, drawn, stored, reserve) = tally()
         log(f"  shared error trial {trial + 1}: {budget.error:.6g}, drawn {drawn}/{triangles}, "
