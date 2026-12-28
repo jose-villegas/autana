@@ -1428,6 +1428,45 @@ test_a_checkpoint_neither_holds_nor_restores_the_observer(void) {
     TEST_ASSERT_EQUAL_MEMORY(&elsewhere, &seen, sizeof seen);
 }
 
+/* A checkpoint restored after the person picked another view brings back the
+ * view it was taken under, with that view's own state: the state of the view
+ * picked since may be smaller, and at the same address. */
+static void
+test_a_checkpoint_restores_under_another_view(void) {
+    scene_t* s = scene_open();
+    static const char* const names[] = {"meshlets", "boxes", "wireframe", "depth", "shaded"};
+
+    enum { VIEWS = sizeof names / sizeof names[0] };
+
+    for (int from = 0; from < VIEWS; from++) {
+        for (int to = 0; to < VIEWS; to++) {
+            const int taken = render_context_debug_view_named(names[from]);
+            render_context_set_debug_view(&s->context, taken);
+            scene_draw(s);
+            checkpoint_t held = {0};
+            render_context_checkpoint_capture(&held, &s->context);
+            TEST_ASSERT_FALSE(held.failed);
+            for (int round = 0; round < 2; round++) {
+                render_context_set_debug_view(&s->context, render_context_debug_view_named(names[to]));
+                scene_draw(s);
+                const bool prepared = render_context_checkpoint_prepare(&held, &s->context);
+                /* The view's state is allocated by now: the restore only copies. */
+                const int allocated = s->context.debug_view_state == NULL ? taken : s->context.debug_view;
+                const bool restored = prepared && allocated == taken && checkpoint_restore(&held);
+                if (!restored) {
+                    checkpoint_clear(&held);
+                }
+                TEST_ASSERT_TRUE_MESSAGE(prepared, names[from]);
+                TEST_ASSERT_EQUAL_INT_MESSAGE(taken, allocated, names[from]);
+                TEST_ASSERT_TRUE_MESSAGE(restored, names[from]);
+                TEST_ASSERT_EQUAL_INT(taken, s->context.debug_view);
+                scene_draw(s);
+            }
+            checkpoint_clear(&held);
+        }
+    }
+}
+
 /* A frame generated after an observed one drew no second view, so reports no pose. */
 static void
 test_a_generated_frame_reports_no_observer_pose(void) {
@@ -1585,6 +1624,7 @@ run_raster_cull_view_suite(void) {
     RUN_TEST(test_observer_at_a_spectator_pose_draws_that_spectator);
     RUN_TEST(test_checkpoint_prepare_refuses_a_short_context_block);
     RUN_TEST(test_a_checkpoint_neither_holds_nor_restores_the_observer);
+    RUN_TEST(test_a_checkpoint_restores_under_another_view);
     RUN_TEST(test_a_generated_frame_reports_no_observer_pose);
 #ifndef DEVICE_BUILD
     RUN_TEST(test_overlay_draws_the_frustum_from_the_observer);
