@@ -131,7 +131,8 @@ merge(fit_t* f, size_t room) {
             item->bytes = r3d_texture_tints_bytes(&r->texturing->texturing, &r->mesh, left);
         }
     }
-    ESP_LOGW("scene", "room for %d of %d texture tints (%u KB)", tints, groups, (unsigned)(room / 1024U));
+    ESP_LOGW("scene", "room for %d of %d texture tints (%u KB)", tints, groups,
+             (unsigned)(room / 1024U)); /* magic: bytes in a KB */
 }
 
 /* The app-heap bytes tints may take beside the draw's `wanted`; `lent` more
