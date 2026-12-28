@@ -29,8 +29,7 @@ class SceneViewerEquivalence(unittest.TestCase):
             for frames, dt, quarter, view in ((2, 16, 1, "shaded"), (5, 100, 0, "depth")):
                 with self.subTest(frames=frames, dt=dt, quarter=quarter, view=view):
                     common = ["--frames", str(frames), "--dt", str(dt), "--quarter", str(quarter), "--view", view]
-                    # The app draws curves (render_lab.curves defaults to on); the engine's default does not.
-                    viewer_options = ["--scene", "sponza", "--object", baked_object(), "--curves", "on"]
+                    viewer_options = ["--scene", "sponza", "--object", baked_object()]
                     for binary, options, target in ((app, ["--scene", "sponza", "--no-hud"], "app.bmp"),
                                                     (viewer, viewer_options, "viewer.bmp")):
                         rendered = subprocess.run([str(binary), *options, *common, "-o", str(out / target)],

@@ -15,6 +15,8 @@ typedef struct raster_attachment raster_attachment_t;
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 typedef void (*raster_hidden_report_t)(void* state, int entry, int cluster, unsigned slice);
+struct r3d_curve_draw_list;
+struct r3d_span_target;
 #endif
 
 struct raster_attachment {
@@ -34,6 +36,11 @@ struct raster_attachment {
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     /* One attachment may receive skips on the draw slice that made them. */
     raster_hidden_report_t hidden_skipped;
+    /* Optional. Draws the picture's curves into `target`, to the pixels
+     * r3d_curve_draw_list() draws, and writes its own attachment `index` with
+     * them; `slice` is the draw slice, 0 or 1. One attachment may have it. */
+    void (*curves)(const raster_attachment_t* self, const struct r3d_curve_draw_list* list,
+                   const struct r3d_span_target* target, int index, int slice);
 #endif
     void* state; /* the attachment's own */
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
