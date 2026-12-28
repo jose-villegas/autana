@@ -6,6 +6,7 @@ docstring). No hardware: a FakeConnection stands in for the serial port.
     python -m unittest discover -s launcher/tools/tests
 """
 import base64
+import itertools
 import json
 import os
 import struct
@@ -14,6 +15,7 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS / "device"))
@@ -122,6 +124,19 @@ class ReadScreenshotTests(unittest.TestCase):
         connection = FakeConnection([b"I (1) shell: ordinary log line\n"])
         with self.assertRaisesRegex(RuntimeError, "never saw a"):
             screenshot.read_screenshot(connection, timeout=0.05)
+
+    def test_a_capture_that_waited_out_a_stall_is_read_and_not_asked_for_again(self):
+        """The host stalls once the trigger is sent: past the timeout, or
+        only past the time to send the trigger again."""
+        bmp = build_bmp(1, 1, [[(9, 8, 7)]])
+        for timeout in (1.0, 1000.0):
+            connection = FakeConnection([self.wire_lines(bmp)])
+            clock = itertools.chain([0.0] * 3, itertools.repeat(100.0))
+            with self.subTest(timeout=timeout), \
+                 mock.patch.object(screenshot.time, "monotonic", side_effect=clock):
+                png, unused_state = screenshot.read_screenshot(connection, timeout)
+                self.assertEqual(png, screenshot.bmp_bytes_to_png(bmp))
+                self.assertEqual(connection.writes, [screenshot.TRIGGER])
 
     def test_status_lines_are_reported_as_the_capture_progresses(self):
         bmp = build_bmp(1, 1, [[(1, 2, 3)]])
