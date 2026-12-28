@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from autana_guard import FAKE_AUTANA
 from shell_job import ShellJobTests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -63,7 +64,7 @@ def arguments(root, seeds=(1,)):
                            "--build", "here=" + str(project), "--knob", "r3d_span.small_max_side=2,3,4",
                            "--knob", "r3d_span.flat_max_rows=1,2", "--runs", "2",
                            "--seeds", *map(str, seeds), "--rng-seed", "42",
-                           "--suite", "suite", "counters", "-"])
+                           "--suite", "suite", "counters", "-", "--autana", FAKE_AUTANA])
 
 
 class TunableInputTests(unittest.TestCase):

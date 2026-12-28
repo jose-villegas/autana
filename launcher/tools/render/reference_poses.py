@@ -1,7 +1,7 @@
 """Check render harness camera logs against the corresponding reference poses.
 
 Each render log row gives a camera position and rotation. The reference poses give a
-position and look direction per frame and the projection lens for the reference set.
+position and look direction per frame, plus the reference lens and projection size.
 """
 import csv
 import json
@@ -64,6 +64,12 @@ def capture_poses(path, size=None):
     return width, height, metadata['lens'], metadata['near'], [np.concatenate(drawn[i]) for i in range(len(drawn))]
 
 
+def capture_viewport(path, width, height):
+    """Use the raster size for captures that predate the recorded viewport."""
+    metadata = json.loads((path.parent / 'entries.json').read_text())
+    return metadata.get('viewport_width', width), metadata.get('viewport_height', height)
+
+
 def capture_views(path, size=None):
     """Clip matrices and upright sizes of captured frames, including the logged camera roll."""
     from r3d.appearance_simplify import projection
@@ -75,8 +81,7 @@ def capture_views(path, size=None):
     by_frame = {int(row['frame']): row for row in rows}
     signs = np.asarray(AXIS_SIGNS, dtype=float)
     axes = len(signs)
-    metadata = json.loads((path.parent / 'entries.json').read_text())
-    viewport = metadata.get('viewport_width', width), metadata.get('viewport_height', height)
+    viewport = capture_viewport(path, width, height)
     canonical = projection(np.zeros(axes), ENGINE_FORWARD * signs, *viewport, lens, near)
     result = []
     for frame, pose in enumerate(poses):
@@ -90,10 +95,11 @@ def capture_views(path, size=None):
     return result
 
 
-def checker(video, reference_dir, poses_path=None, *, lens=None):
+def checker(video, reference_dir, poses_path=None, *, lens=None, viewport=None):
     """A check(frame, index) that raises ValueError unless frame `frame` of
     `video` stands at the pose frame `index` of `reference_dir` was traced at,
-    or None when the reference set records no poses. If given, lens must match."""
+    or None when the reference set records no poses. When supplied, the lens
+    and viewport aspect must match the reference."""
     recorded = pathlib.Path(poses_path) if poses_path is not None else pathlib.Path(reference_dir) / REFERENCE_POSES
     if not recorded.is_file():
         return None
@@ -101,9 +107,15 @@ def checker(video, reference_dir, poses_path=None, *, lens=None):
     if drawn is None:
         raise ValueError(f"{video}: no {VIDEO_POSES_SUFFIX} beside it, so it cannot be scored against "
                          f"{reference_dir}, whose frames record their poses: render it through the render harness")
-    _, _, reference_lens, _, traced = read_poses(recorded)
+    rw, rh, reference_lens, _, traced = read_poses(recorded)
     if lens is not None and not np.isclose(lens, reference_lens):
         raise ValueError(f"{video}: capture lens {lens} differs from reference lens {reference_lens} in {recorded}")
+    if viewport is not None:
+        vw, vh = viewport
+        # Allow one pixel of rounding at the larger size.
+        if abs(vw * rh - vh * rw) > max(vw, rw):
+            raise ValueError(f"{video}: render projection aspect {vw}x{vh} differs from "
+                             f"reference projection aspect {rw}x{rh} in {recorded}")
 
     def check(frame, index):
         if frame not in drawn:

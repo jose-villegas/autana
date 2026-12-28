@@ -82,6 +82,19 @@ once when a pushed range changes C or C++ source, a CMake file or a submodule, a
 - The hook uses the scripts of the current worktree.
 - A new remote branch is compared against its merge base with `origin/HEAD`, the remote's default branch, or the empty tree when that ref is missing.
 
+Pre-push ends with `scripts/gates/check-bakes-push.sh`: when a pushed range changes
+`launcher/tools/` or a `*.scene.toml`, it runs `bake.py check` on a temporary copy
+of each such commit, about a minute each. It bakes nothing. A stale lock refuses the
+push and names the bakes. When they were meant to change ([Bakes](../assets/Bakes.md)),
+acknowledge the pushed commit by its full SHA, for that push only, from Git Bash:
+
+```sh
+AUTANA_BAKE_REKEY=$(git rev-parse HEAD) git push
+```
+
+Every other check still runs. One push acknowledges one commit: another stale commit
+in it is refused, and so is a SHA that names no commit the push has checked.
+
 ## The host enforces the device's memory limits
 
 *Reference: skip this section until a host run fails with a stack or heap

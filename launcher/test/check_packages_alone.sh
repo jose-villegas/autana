@@ -10,9 +10,11 @@
 # folders or an undeclared package; this catches the reaches a resolver
 # cannot see: a stub, a vendored component, an ESP-IDF header. PACKAGE-CONFIG
 # requires package-prefixed settings and Kconfig entries, ignoring comments.
-# Each header compiles on its own. Tests and benchmarks also get testkit
-# and Unity, plus their own folder for local headers. Syntax only: nothing
-# is linked and nothing runs.
+# Each header compiles on its own, as C and, inside extern "C", as C++20: a
+# C++ program includes the packages (docs/c-style/Cpp.md). Headers are found by
+# globbing, so a new one is checked with no change here. Tests and benchmarks
+# also get testkit and Unity, plus their own folder for local headers. Syntax
+# only: nothing is linked and nothing runs.
 #
 # Usage: check_packages_alone.sh [<launcher dir>]
 
@@ -30,18 +32,25 @@ if ! CC_BIN=$(find_cc); then
     echo "check_packages_alone: no C compiler found" >&2
     exit 1
 fi
+if ! CXX_BIN=$(find_cxx); then
+    echo "check_packages_alone: no C++ compiler found; set CXX" >&2
+    exit 1
+fi
 
 CFLAGS="-std=c11 -Wall -Wextra -Werror -fsyntax-only"
+CXXFLAGS="-std=c++20 -fsyntax-only"
+ALONE="needs more than its package and its declared packages on the include path"
 
 status=0
 found=0
-check() { # package-dir, file, compile command...
+check() { # package-dir, file, what a failure means, compile command...
     found=$((found + 1))
     package=$(basename "$1")
     file=$2
-    shift 2
+    fault=$3
+    shift 3
     if ! "$@"; then
-        echo "  FAIL $package: $file needs more than its package and its declared packages on the include path"
+        echo "  FAIL $package: $file $fault"
         status=1
     fi
 }
@@ -61,11 +70,15 @@ for include_dir in $(package_include_dirs "$LAUNCHER_DIR"); do
     for header in $(cd "$include_dir" && find . -name '*.h' | sed 's|^\./||' | sort); do
         printf '#include "%s"\n' "$header" >"$UNIT_DIR/unit.c"
         # shellcheck disable=SC2086
-        check "$package_dir" "$header" "$CC_BIN" $CFLAGS $roots "$UNIT_DIR/unit.c"
+        check "$package_dir" "$header" "$ALONE" "$CC_BIN" $CFLAGS $roots "$UNIT_DIR/unit.c"
+        # C11 spells C++'s static_assert _Static_assert.
+        printf '#define _Static_assert static_assert\nextern "C" {\n#include "%s"\n}\n' "$header" >"$UNIT_DIR/unit.cpp"
+        # shellcheck disable=SC2086
+        check "$package_dir" "$header" "does not compile as C++" "$CXX_BIN" $CXXFLAGS $roots "$UNIT_DIR/unit.cpp"
     done
     for source in $(find "$package_dir/src" -name '*.c' 2>/dev/null | sort); do
         # shellcheck disable=SC2086
-        check "$package_dir" "${source#"$package_dir"/}" "$CC_BIN" $CFLAGS $roots "$source"
+        check "$package_dir" "${source#"$package_dir"/}" "$ALONE" "$CC_BIN" $CFLAGS $roots "$source"
     done
     # Tests and benchmarks get testkit with what testkit itself declares.
     test_roots="$roots $(testkit_includes "$LAUNCHER_DIR")"
@@ -76,7 +89,7 @@ for include_dir in $(package_include_dirs "$LAUNCHER_DIR"); do
         [ -d "$package_dir/$folder" ] || continue
         for source in $(find "$package_dir/$folder" -name '*.c' | sort); do
             # shellcheck disable=SC2086
-            check "$package_dir" "${source#"$package_dir"/}" "$CC_BIN" $CFLAGS $test_roots \
+            check "$package_dir" "${source#"$package_dir"/}" "$ALONE" "$CC_BIN" $CFLAGS $test_roots \
                 -I "$package_dir/$folder" "$source"
         done
     done
@@ -86,5 +99,5 @@ if [ "$found" -eq 0 ]; then
     echo "check_packages_alone: found no package to check" >&2
     exit 1
 fi
-[ "$status" -eq 0 ] && echo "check_packages_alone: $found package file(s) compile on their own"
+[ "$status" -eq 0 ] && echo "check_packages_alone: $found compile(s) of package files pass, each on its own"
 exit "$status"

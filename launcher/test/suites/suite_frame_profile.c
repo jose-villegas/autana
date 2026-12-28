@@ -72,7 +72,6 @@ static void
 test_boundaries(void) {
     const int64_t warmups[] = {SAMPLE_US, SAMPLE_US - 1, 2 * SAMPLE_US, SAMPLE_US};
     const int frames[] = {3, 4, 2, SCRIPT_CAPACITY - 1};
-    TEST_ASSERT_EQUAL_INT64(MATH_US_PER_MS, FRAME_PROFILE_MIN_FRAME_US);
     for (size_t c = 0; c < sizeof warmups / sizeof warmups[0]; c++) {
         int64_t times[SCRIPT_CAPACITY], steps[SCRIPT_CAPACITY];
         for (int i = 0; i < SCRIPT_CAPACITY; i++) {
@@ -144,6 +143,78 @@ test_allocation_failure(void) {
     TEST_ASSERT_EQUAL_INT64(0, p.total_us);
 }
 #endif
+
+/* Frames of the ctx's two times in turn, however many the profile asks for. */
+typedef struct {
+    int64_t us[2];
+    int calls;
+} pair_t;
+
+static int64_t
+paired_frame(void* ctx, int64_t dt_us) {
+    (void)dt_us;
+    pair_t* pair = ctx;
+    return pair->us[pair->calls++ % 2];
+}
+
+enum { LONG_PATH_FRAMES = 256, LONG_PATH_US = LONG_PATH_FRAMES * SAMPLE_US };
+
+static void
+test_frames_shorter_than_the_room_fail_and_say_so(void) {
+    pair_t fast = {{SAMPLE_US / 2, SAMPLE_US / 2}, 0};
+    const frame_profile_scenario_t scenario = {"fast", LONG_PATH_US};
+    frame_profile_trace_t trace;
+    const frame_profile_t p = frame_profile_play(&scenario, paired_frame, &fast, &trace);
+    TEST_ASSERT_EQUAL_STRING(FRAME_PROFILE_NO_ROOM, p.failure);
+    TEST_ASSERT_EQUAL_INT(0, p.frames);
+    TEST_ASSERT_EQUAL_INT64(0, p.total_us);
+    TEST_ASSERT_NULL(trace.frame);
+    TEST_ASSERT_EQUAL_INT(0, trace.frames);
+}
+
+/* The room is for the average: single short frames are timed and kept like any other. */
+static void
+test_short_frames_among_long_ones_are_all_kept(void) {
+    pair_t mixed = {{SAMPLE_US / 8, 2 * SAMPLE_US}, 0};
+    const frame_profile_scenario_t scenario = {"mixed", LONG_PATH_US};
+    frame_profile_trace_t trace;
+    const frame_profile_t p = frame_profile_play(&scenario, paired_frame, &mixed, &trace);
+    TEST_ASSERT_NULL(p.failure);
+    TEST_ASSERT_EQUAL_INT(mixed.calls - 1, p.frames); /* all but the warm-up */
+    TEST_ASSERT_EQUAL_INT(p.frames, trace.frames);
+    TEST_ASSERT_EQUAL_INT64(SAMPLE_US / 8, p.frame_us.min);
+    TEST_ASSERT_EQUAL_INT64(2 * SAMPLE_US, p.frame_us.max);
+    frame_profile_trace_free(&trace);
+}
+
+/* A frame that notes the app heap's free bytes while the profile holds its buffers. */
+static int64_t
+heap_noting_frame(void* ctx, int64_t dt_us) {
+    (void)dt_us;
+    *(size_t*)ctx = memory_free_bytes(MEMORY_APP);
+    return SAMPLE_US;
+}
+
+static void
+test_the_bytes_told_are_the_bytes_held(void) {
+    enum { PATH_US = 4096 * SAMPLE_US, HEADERS = 64 };
+
+    const frame_profile_scenario_t scenario = {"script", PATH_US};
+    for (int traced = 0; traced <= 1; traced++) {
+        frame_profile_trace_t trace = {0};
+        size_t free_under = 0;
+        const size_t free_before = memory_free_bytes(MEMORY_APP);
+        const frame_profile_t p =
+            frame_profile_play(&scenario, heap_noting_frame, &free_under, traced != 0 ? &trace : NULL);
+        frame_profile_trace_free(&trace);
+        TEST_ASSERT_GREATER_THAN_INT(0, p.frames);
+        const size_t told = frame_profile_bytes(PATH_US, traced != 0);
+        TEST_ASSERT_GREATER_OR_EQUAL_size_t(told, free_before - free_under);
+        /* The heap gives a block of up to a 32nd more than asked for (memory_unrounded_bytes()). */
+        TEST_ASSERT_LESS_OR_EQUAL_size_t(told + (told / 32) + HEADERS, free_before - free_under);
+    }
+    TEST_ASSERT_EQUAL_size_t(0, frame_profile_bytes(0, true));
+}
 
 static void
 test_trace_is_empty_when_the_profile_fails(void) {
@@ -261,6 +332,9 @@ suite_frame_profile(void) {
     RUN_TEST(test_invalid_frame_times);
     RUN_TEST(test_invalid_duration);
     RUN_TEST(test_sample_capacity_fails_without_overrun);
+    RUN_TEST(test_frames_shorter_than_the_room_fail_and_say_so);
+    RUN_TEST(test_short_frames_among_long_ones_are_all_kept);
+    RUN_TEST(test_the_bytes_told_are_the_bytes_held);
     RUN_TEST(test_trace_is_empty_when_the_profile_fails);
     RUN_TEST(test_peak_split_by_the_wrap_is_one);
     RUN_TEST(test_peak_passes_at_its_prominence_share);

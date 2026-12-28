@@ -53,9 +53,8 @@ ignores the pose's scale and keeps its roll. Poses follow
 [math/linear's conventions](../math/Conventions.md#conventions).
 
 Mesh instances share one depth buffer. With hidden-cluster skipping, the raster
-orders instances by the second nearest of their kept cluster boxes (the
-nearest when fewer than three are kept), so one near box cannot pull an
-instance forward.
+orders instances by the upper median of their kept cluster boxes’ near-plane
+distances, or the nearest box when fewer than three are kept.
 
 Backdrops follow foreground instances, then packed batch copies. Without
 skipping, instances draw in census order.

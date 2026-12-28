@@ -174,6 +174,14 @@ frame_record_take_notes(void) {
     return notes != NULL;
 }
 
+#ifndef ESP_PLATFORM
+void
+frame_record_release_notes(void) {
+    memory_free(notes);
+    notes = NULL;
+}
+#endif
+
 void
 frame_record_note_skin(const r3d_lit_mesh_t* posed, const r3d_lit_mesh_t* bind, const r3d_skin_t* skin,
                        const mat4f_t* palette, int joints) {

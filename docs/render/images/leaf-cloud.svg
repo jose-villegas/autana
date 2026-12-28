@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="924" height="270" viewBox="0 0 924 270"
+     role="img" aria-labelledby="title description">
+  <title id="title">How a cloud of cards keeps foliage visible from another angle</title>
+  <desc id="description">Three groups of leaves at different depths become masks on separate fixed planes. From the side the left plane narrows, the right plane widens and the gaps change.</desc>
+  <defs>
+    <path id="leaf" d="M0 0Q-4-29 34-32Q36-2 0 0"/>
+    <g id="sprig">
+      <use href="#leaf" transform="translate(43 44) rotate(-35) scale(.8)"/>
+      <use href="#leaf" transform="translate(40 50) scale(-1 1)"/>
+      <use href="#leaf" transform="translate(48 56) rotate(12)"/>
+      <use href="#leaf" transform="translate(43 63) rotate(125) scale(.88)"/>
+      <use href="#leaf" transform="translate(36 57) rotate(-135) scale(.7)"/>
+      <use href="#leaf" transform="translate(55 66) rotate(78) scale(.72)"/>
+    </g>
+    <g id="plane">
+      <rect x="0" y="0" width="92" height="108" fill="currentColor" fill-opacity=".08"
+            stroke="currentColor" stroke-width="1.8" stroke-dasharray="5 3"/>
+      <use href="#sprig" fill="currentColor"/>
+    </g>
+    <path id="arrow" d="M0 0h32m-10-10 10 10-10 10" stroke="#34736f" stroke-width="4"
+          fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </defs>
+  <rect width="924" height="270" rx="12" fill="#f3f6fa"/>
+  <g font-family="Arial, sans-serif" text-anchor="middle" fill="#214566">
+    <g font-size="21" font-weight="bold">
+      <text x="146" y="34">Leaf cluster</text>
+      <text x="462" y="34">Fitted cloud</text>
+      <text x="778" y="34">Second view</text>
+    </g>
+    <g font-size="17">
+      <text x="146" y="248">Leaves at different depths</text>
+      <text x="462" y="248">One mask per plane</text>
+      <text x="778" y="248">Same cards, different gaps</text>
+    </g>
+  </g>
+  <g fill="#38734c" transform="translate(40 55)">
+    <use href="#sprig" transform="translate(61 0) rotate(6 46 54)" fill="#87a934"/>
+    <use href="#sprig" transform="translate(4 46) rotate(-15 46 54)" fill="#267c81"/>
+    <use href="#sprig" transform="translate(107 51) rotate(16 46 54)"/>
+  </g>
+  <use href="#arrow" x="285" y="132"/>
+  <use href="#plane" transform="matrix(.92 .12 0 1 420 51)" color="#87a934"/>
+  <use href="#plane" transform="matrix(1 -.14 0 1 364 112)" color="#267c81"/>
+  <use href="#plane" transform="matrix(.72 .24 0 1 478 94)" color="#38734c"/>
+  <use href="#arrow" x="603" y="132"/>
+  <use href="#plane" transform="matrix(.86 -.16 0 1 769 65)" color="#87a934"/>
+  <use href="#plane" transform="matrix(.32 -.31 0 1 699 111)" color="#267c81"/>
+  <use href="#plane" transform="matrix(1 -.04 0 1 738 108)" color="#38734c"/>
+</svg>

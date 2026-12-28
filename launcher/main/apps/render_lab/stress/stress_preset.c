@@ -226,6 +226,8 @@ const stress_params_t stress_presets[STRESS_PRESET_COUNT] = {
      * dither masks; the far ones sit at their coarsest and never blend. */
     [STRESS_CARVED_BLEND] = {STRESS_SHAPE_PLANE, 1, 9, STRESS_LAYOUT_WALL, 160, STRESS_SURFACE_OF(CARVED_BLEND),
                              STRESS_CAMERA_NEAR, 6, .settings = {{TUNE_NAME(render, lod_blend), RENDER_LOD_BLEND_ON}}},
+    [STRESS_BATCH_COPIES] = {STRESS_SHAPE_PLANE, 1, 0, STRESS_LAYOUT_WALL, 100, STRESS_SURFACE_OF(BATCH_COPIES),
+                             STRESS_CAMERA, 6, .scene = "sponza"},
 };
 
 stress_params_t

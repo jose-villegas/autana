@@ -231,7 +231,7 @@ assert_matches_the_maps(const path_case_t* c) {
 
 /* Each destination from a source of its own width and from one of half its
  * width, at a source height giving repeated, uneven and identity row maps;
- * then widths neither kept and even nor doubled. */
+ * then widths neither kept and even nor doubled, the last two by one factor. */
 static void
 test_each_width_takes_its_path_and_matches_the_maps(void) {
     static const int shapes[][3] = {
@@ -243,10 +243,13 @@ test_each_width_takes_its_path_and_matches_the_maps(void) {
         assert_matches_the_maps(&(path_case_t){d[0], d[2], d[0], d[1], UPSCALE_KEPT});
         assert_matches_the_maps(&(path_case_t){d[0] / 2, d[2], d[0], d[1], UPSCALE_DOUBLED});
     }
-    static const path_case_t mapped[] = {
-        {61, 75, 92, 112, UPSCALE_MAPPED}, {6, 4, 15, 10, UPSCALE_MAPPED}, {5, 3, 5, 7, UPSCALE_MAPPED}};
-    for (size_t i = 0; i < sizeof(mapped) / sizeof(mapped[0]); i++) {
-        assert_matches_the_maps(&mapped[i]);
+    static const path_case_t others[] = {{61, 75, 92, 112, UPSCALE_MAPPED},
+                                         {6, 4, 15, 10, UPSCALE_MAPPED},
+                                         {5, 3, 5, 7, UPSCALE_MAPPED},
+                                         {23, 28, 92, 112, UPSCALE_BLOCKS},
+                                         {5, 3, 15, 9, UPSCALE_BLOCKS}};
+    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+        assert_matches_the_maps(&others[i]);
     }
 }
 

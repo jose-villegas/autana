@@ -458,6 +458,7 @@ shown_frame(void* ctx, int64_t dt_us) {
 /* The path played once in real time in the current mode, as a viewer sees it. */
 static __attribute__((noinline)) void
 report_mode(const frame_profile_t* p) {
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, p->frames, p->failure);
     TEST_ASSERT_GREATER_THAN_INT(0, played.drawn);
     TEST_ASSERT_EQUAL_INT(p->frames, played.count);
     ESP_LOGI(TAG, FRAMEGEN_MODES_LINE, scenario->scene->key, mode->generating, mode->budget_ms,

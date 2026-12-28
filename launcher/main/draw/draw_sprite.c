@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <string.h>
 
-#include "asset/asset_bytes.h"
+#include "collections/bytes.h"
 #include "draw/draw.h"
 #include "draw/draw_blend.h"
 #include "draw/draw_image.h"
@@ -24,18 +24,18 @@ read_border(asset_view_t entry, sprite_t* s) {
         return ASSET_ERR_BOUNDS;
     }
     const uint8_t* at = entry.data;
-    if (asset_read_u16(at) != DRAW_SPRITE_VERSION) {
+    if (bytes_read_u16(at) != DRAW_SPRITE_VERSION) {
         return ASSET_ERR_VERSION;
     }
     const uint8_t flat = at[DRAW_SPRITE_AT_FLAT];
-    if (flat > 1 || asset_read_u16(at + DRAW_SPRITE_AT_RESERVED) != 0) {
+    if (flat > 1 || bytes_read_u16(at + DRAW_SPRITE_AT_RESERVED) != 0) {
         return ASSET_ERR_FORMAT;
     }
     const uint8_t* border = at + DRAW_SPRITE_AT_BORDER;
     s->border = (sprite_border_t){border[0], border[1], border[2], border[3]};
     s->flat_centre = flat != 0;
     s->centre_alpha = at[DRAW_SPRITE_AT_CENTRE_ALPHA];
-    s->centre_color = asset_read_u16(at + DRAW_SPRITE_AT_CENTRE_COLOR);
+    s->centre_color = bytes_read_u16(at + DRAW_SPRITE_AT_CENTRE_COLOR);
     return ASSET_OK;
 }
 

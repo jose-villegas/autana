@@ -92,7 +92,7 @@ scripts/gates/format-file-list.sh | xargs scripts/gates/check-format.sh --check 
 | Check | What it runs |
 |---|---|
 | Pre-commit | Format of the *staged* C and C++ files, executable bits, and the workflow steps marked `STAGED_TEXT_GATE` on an index snapshot. Run the text part alone with `scripts/gates/check-text-rules-staged.sh`; install its dependencies with `python -m pip install -r scripts/gates/requirements.txt`. Without ESP-IDF the citation check lists names it cannot verify. |
-| Pre-push | Branch names, and the step marked `PUSH_TEST_GATE` (sanitized host tests) when the range changes C or C++ source; see [Host tests: git hooks](../testing/Host-Tests.md#git-hooks). |
+| Pre-push | Branch names, and the step marked `PUSH_TEST_GATE` (sanitized host tests) when the range changes C or C++ source, then `bake.py check` on each pushed commit whose range changes `launcher/tools/` or a `*.scene.toml`; see [Host tests: git hooks](../testing/Host-Tests.md#git-hooks). |
 | CI | Every listed file on every pull request and push to `main`. Hooks are feedback (`--no-verify` skips them, and they never see merges or CI commits); CI is the gate. |
 
 ### Duplication gates

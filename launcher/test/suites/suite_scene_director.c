@@ -4,8 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "asset/asset_bytes.h"
 #include "asset/asset_file.h"
+#include "collections/bytes.h"
 #include "math/scalar/rng.h"
 #include "math/scalar/units.h"
 
@@ -126,7 +126,7 @@ release_fixture(void) {
 
 static uint8_t*
 part_row(uint8_t* entry, scene_asset_part_t part) {
-    return entry + asset_read_u32(entry + SCENE_ASSET_AT_OFFSETS + part * sizeof(uint32_t));
+    return entry + bytes_read_u32(entry + SCENE_ASSET_AT_OFFSETS + part * sizeof(uint32_t));
 }
 
 static uint8_t*
@@ -1900,6 +1900,7 @@ test_scne_validates_every_new_table(void) {
 
     test_pack_put16(entry, PREVIOUS_VERSION);
     TEST_ASSERT_EQUAL_INT(ASSET_ERR_VERSION, scene_asset_open(view, asset));
+    TEST_ASSERT_EQUAL_INT(ASSET_ERR_VERSION, scene_asset_open(incomplete_header, asset));
     test_pack_put16(entry, SCENE_ASSET_VERSION);
     for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
         uint8_t* count = entry + SCENE_ASSET_AT_COUNTS + parts[i] * sizeof(uint16_t);

@@ -2,7 +2,7 @@
 
 | File | Purpose |
 |---|---|
-| [report_boot_anim_perf.py](report_boot_anim_perf.py) | Formats a boot animation performance capture. |
+| [report_boot_anim_perf.py](report_boot_anim_perf.py) | Formats a boot animation performance capture; its Timings table is what [perf_compare](../perf/README.md) reads. |
 | [report_boot_anim_perf.sh](report_boot_anim_perf.sh) | Captures and reports boot animation performance. |
 | [plane_tilt.py](plane_tilt.py) | Tilts the space toward the camera over a stretch of the boot clip while the t line keeps its place on screen. |
 

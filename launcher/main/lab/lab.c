@@ -102,6 +102,8 @@ static void resume_scene(lab_t* lab);
 
 static void
 enter_scene(lab_t* lab) {
+    orbit_motion_touch_init(&lab->state.touch);
+    lab->state.title = lab_current(lab)->name;
     lab->state.scene_mark = app_arena_mark();
     lab_current(lab)->enter(lab_current(lab));
     if (lab->hooks.scene_settle != NULL) {
@@ -245,13 +247,12 @@ end_scene_ui(void) {
 static void
 draw_hud(const lab_t* lab, const input_t* input) {
     ui_begin(input);
-    const lab_scene_t* scene = lab_current(lab);
     const lab_hud_screen_state_t state = {
-        .scene_title = scene->name,
+        .scene_title = lab->state.title,
         .scene_title_alpha = scene_title_alpha(lab),
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
         .fps_value = lab->state.fps,
-        .status = scene->status != NULL ? scene->status() : NULL,
+        .status = lab_current(lab)->status != NULL ? lab_current(lab)->status() : NULL,
 #endif
     };
     lab_hud_screen_draw(&state);
@@ -506,6 +507,47 @@ resume_scene(lab_t* lab) {
     }
 }
 
+static const char*
+drag_mode(const lab_t* lab) {
+    return lab->state.touch.pan_per_short_side > 0.0F ? "Pan" : "Turn";
+}
+
+static void
+toggle_drag(lab_t* lab) {
+    lab_state_t* s = &lab->state;
+    lab_orbit_t* fitted = fitted_orbit(lab);
+    if (s->menu_open || (fitted == NULL && shown_path(lab).orbit == NULL)) {
+        return;
+    }
+    const lens_t* lens = camera_lens(camera_active());
+    if (lens != NULL) {
+        orbit_motion_t* m = fitted != NULL ? &fitted->motion : &s->path_orbit.motion;
+        if (!m->resetting) {
+            m->velocity.yaw = 0.0F;
+            m->velocity.pitch = 0.0F;
+            m->pan_velocity = vec3f_zero();
+        }
+        s->touch.pan_per_short_side = s->touch.pan_per_short_side > 0.0F ? 0.0F : 2.0F * lens->half_fov_short_tan;
+        s->title = drag_mode(lab);
+        s->title_ms = SCENE_TITLE_MS;
+    }
+}
+
+static bool
+steer_path(lab_t* lab, uint32_t dt_ms, const orbit_motion_input_t* steering) {
+    lab_orbit_t* path = &lab->state.path_orbit;
+    const orbit_motion_t* m = &path->motion;
+    const bool returning = m->resetting || steering->reset;
+    if (lab->state.finger_paused && (!steering->reset || !vec3f_equal(m->target, m->home_target))) {
+        lab_orbit_steer(path, dt_ms, steering, 0);
+    }
+    if (returning && !steering->held && !m->resetting) {
+        resume_scene(lab);
+        return lab_path_ended(lab);
+    }
+    return false;
+}
+
 /* The finger on the showing scene. A drag or a zoom pauses it on the frame
  * shown and turns its camera about the fitted orbit's subject or the path's
  * (lab_path_orbit_t); a double tap lets it go on. A scene with neither orbit
@@ -518,22 +560,25 @@ steer_scene(lab_t* lab, uint32_t dt_ms, const input_t* input) {
         return false;
     }
     lab_state_t* s = &lab->state;
+    if (input->power.pressed && !input->boot.pressed) {
+        toggle_drag(lab);
+    }
     const viewport_t panel = {GFX_WIDTH, GFX_HEIGHT, display_quarter_now()};
     const orbit_motion_input_t steering = orbit_motion_touch_step(&s->touch, input, dt_ms, panel, shell_home_edge());
     lab_orbit_t* fitted = fitted_orbit(lab);
-    const bool moved = steering.yaw_turn != 0.0F || steering.pitch_turn != 0.0F || steering.zoom_turn != 0.0F;
+    const bool moved = steering.yaw_turn != 0.0F || steering.pitch_turn != 0.0F || steering.zoom_turn != 0.0F
+                       || !vec2f_equal(steering.pan, vec2f_zero());
     if (moved && !s->finger_paused && (fitted != NULL || take_path_camera(lab))) {
         s->finger_paused = true;
         scene_hold_time(true);
     }
+    if (fitted == NULL) {
+        return steer_path(lab, dt_ms, &steering);
+    }
     if (steering.reset) {
         resume_scene(lab);
     }
-    if (fitted != NULL) {
-        lab_orbit_steer(fitted, dt_ms, &steering, s->finger_paused ? 0 : lab_view_orbit_ms(lab->view));
-    } else if (s->finger_paused) {
-        lab_orbit_steer(&s->path_orbit, dt_ms, &steering, 0);
-    }
+    lab_orbit_steer(fitted, dt_ms, &steering, s->finger_paused ? 0 : lab_view_orbit_ms(lab->view));
     return steering.reset && lab_path_ended(lab);
 }
 
@@ -601,6 +646,19 @@ request_scene(lab_t* lab, const char* key) {
     (void)fflush(stdout);
 }
 
+static __attribute__((noinline)) bool
+drag_console(lab_t* lab, const char* args) {
+    const bool toggle = strcmp(args, "drag toggle") == 0;
+    if (toggle) {
+        toggle_drag(lab);
+    } else if (strcmp(args, "drag") != 0) {
+        return false;
+    }
+    (void)printf("%s drag=%s\n%s_END\n", lab->reply_tag, drag_mode(lab), lab->reply_tag);
+    (void)fflush(stdout);
+    return true;
+}
+
 bool
 lab_console(lab_t* lab, const char* args) {
     if (strcmp(args, "scenes") == 0) {
@@ -615,7 +673,7 @@ lab_console(lab_t* lab, const char* args) {
         pose_console(lab, args + sizeof POSE_WORD - 1);
         return true;
     }
-    if (lab->hooks.console != NULL && lab->hooks.console(args)) {
+    if (drag_console(lab, args) || (lab->hooks.console != NULL && lab->hooks.console(args))) {
         return true;
     }
     const lab_scene_t* scene = lab_current(lab);

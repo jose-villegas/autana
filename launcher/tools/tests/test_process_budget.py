@@ -144,9 +144,12 @@ class CleanupTests(unittest.TestCase):
                 parent.kill()
                 parent.wait(timeout=5)
                 deadline = time.monotonic() + WORKER_EXIT_SECONDS
-                while alive(pid) and time.monotonic() < deadline:
+                while alive(pid):
+                    if time.monotonic() >= deadline:
+                        return True
                     time.sleep(.05)
-                return alive(pid)
+                pid = None  # Once the worker exits, a later lookup can refer to a different process.
+                return False
             finally:
                 if parent.poll() is None:
                     parent.kill()

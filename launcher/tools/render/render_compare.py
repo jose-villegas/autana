@@ -835,8 +835,13 @@ def reference_video(path, reference_dir, scale=None, heatmaps=None, keep=None, s
         reference = Image.open(references[index])
         if scale is None:
             scale = render.width // reference.width
+        expected = reference.width * scale, reference.height * scale
+        if render.size != expected:
+            raise ValueError(f"{path} frame {position}: render {render.width}x{render.height} does not match "
+                             f"reference {reference.width}x{reference.height} at scale {scale} "
+                             f"(expected {expected[0]}x{expected[1]})")
         if scale != 1:
-            reference = reference.resize((reference.width * scale, reference.height * scale), Image.Resampling.NEAREST)
+            reference = reference.resize(expected, Image.Resampling.NEAREST)
         stats = reference_measure(render, reference)
         if sink is not None:
             sink(fps, index, render, reference)
@@ -943,8 +948,10 @@ def material_id_inputs(scene_path, object_name, poses_path, ids_dir, selectors=(
     source, job, bundle, texture_pack, placement = material_ids.drawn_assets(scene_path, object_name)
     root = pathlib.Path(ids_dir)
     capture_log = root / 'capture.poses.csv'
-    _, _, lens, _, logged = reference_poses.capture_poses(capture_log)
-    check = reference_poses.checker(root / 'capture', pathlib.Path(poses_path).parent, poses_path, lens=lens)
+    width, height, lens, _, logged = reference_poses.capture_poses(capture_log)
+    viewport = reference_poses.capture_viewport(capture_log, width, height)
+    check = reference_poses.checker(root / 'capture', pathlib.Path(poses_path).parent, poses_path,
+                                    lens=lens, viewport=viewport)
     if check is None:
         raise ValueError('reference poses are missing')
     for frame in range(len(logged)):

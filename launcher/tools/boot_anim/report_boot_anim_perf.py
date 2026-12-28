@@ -12,8 +12,13 @@ own build_checkpoints(), rather than this script needing to know what any
 particular one means, so a new checkpoint added to the suite shows up in
 the report with no changes needed here.
 
+The Timings table holds one mean per checkpoint, layout and chosen phase, named
+`<checkpoint>/<layout>/<phase>`, the rows perf_compare reads. It shows the
+whole frame (Total) unless --phase names others: a phase a layout does not
+run logs 0 us, which perf_compare counts as not measured.
+
 Usage:
-    python tools/boot_anim/report_boot_anim_perf.py <raw_capture.txt> <out.md>
+    python tools/boot_anim/report_boot_anim_perf.py <raw_capture.txt> <out.md> [--phase NAME ...]
 
 Exit 2 means the capture has no checkpoint in it to report on.
 """
@@ -47,6 +52,7 @@ AVG_PHASE_RE = re.compile(
 
 PHASE_ORDER = ["Total", "Clear", "Floor", "Axes", "Curve", "Zeros", "Image", "Title", "Present", "Draw", "Wait", "Send"]
 LAYOUT_PHASES = {"Draw", "Wait", "Send"}
+FRAME_PHASE = "Total"
 
 
 def parse_capture(capture_path: str):
@@ -118,10 +124,21 @@ def incomplete_labels(runs, order):
     return missing
 
 
+def timing_lines(runs, order, phases):
+    """One uniquely named mean per run and phase, as a table perf_compare reads."""
+    lines = ["## Timings", "", "| Name | Mean (us) |", "|---|---:|"]
+    for key in order:
+        measured = runs[key]["phases"]
+        lines += [f"| `{key}/{phase}` | {measured[phase]['avg']} |" for phase in phases if phase in measured]
+    return lines + [""]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture_path", help="Raw capture (RUNSUITE run_boot_anim_perf_suite, or a full selftest capture)")
     parser.add_argument("out_path", help="Markdown file to write")
+    parser.add_argument("--phase", action="append", choices=PHASE_ORDER,
+                        help=f"a phase the Timings table lists, repeatable; {FRAME_PHASE} when omitted")
     args = parser.parse_args()
 
     runs, order, duplicates = parse_capture(args.capture_path)
@@ -167,6 +184,8 @@ def main() -> int:
         run = runs[label]
         lines.append(f"| `{label}` | {run['now_ms']} | {run['samples']} |")
     lines.append("")
+
+    lines += timing_lines(runs, order, args.phase or [FRAME_PHASE])
 
     lines.extend(["## PSRAM contention", "", "Draw while sending minus FULL_FB draw with panel idle.", "",
                   "| Checkpoint | Average draw difference (us) |", "|---|---:|"])

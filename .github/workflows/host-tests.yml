@@ -91,7 +91,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cmake -S launcher/tools/render -B build/render-host -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
-          cmake --build build/render-host --parallel
+          cmake --build build/render-host --parallel --target all autana_render
+          ctest --test-dir build/render-host --output-on-failure --no-tests=error
 
       - name: Exhaustive reciprocal-root proof
         if: ${{ !cancelled() }}

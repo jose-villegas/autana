@@ -1,12 +1,16 @@
 """Shell integration fixtures and YAML collection for pytest-embedded."""
+import contextlib
 import functools
 import itertools
 from pathlib import Path
 import re
 import shlex
+import signal
+import subprocess
 import sys
 import time
 
+import pexpect
 import pytest
 import yaml
 
@@ -18,6 +22,9 @@ from device_capture import (BUILD_ID_RE, BUILD_ID_REQUEST, CRASH_LINE_RE, IMU_QU
 
 BOOT_TIMEOUT_S = 120
 REPLY_TIMEOUT_S = 15
+# From QEMU closing its console to its exit code: a crash can dump core in between.
+QEMU_EXIT_S = 5
+QEMU_LAST_LINES = 20
 MILLISECONDS_PER_SECOND = 1000
 
 
@@ -30,6 +37,43 @@ FORBIDDEN = [as_bytes(pattern) for pattern in (CRASH_LINE_RE, RESET_LINE_RE)]
 RESET_CAUSE = as_bytes(RESET_CAUSE_RE)
 RESET_REASON = as_bytes(RESET_REASON_RE)
 ERROR = rb"(?:\b\w+_ERR[^\r\n]*|ignoring line:[^\r\n]*)\r?\n"
+
+
+class QemuDied(Exception):
+    """QEMU's own process ended: not a firmware failure, which the console reports."""
+
+
+def exit_text(code):
+    """An exit code, with the name of the signal a negative one stands for."""
+    names = {-number: f" ({number.name})" for number in signal.Signals if number > 0}
+    return f"{code}{names.get(code, '')}"
+
+
+def log_end(qemu):
+    """Where QEMU's log is and its last lines, or why they cannot be read."""
+    # QEMU writes here itself; the DUT's own log is a copy that can lag.
+    log = getattr(qemu, "_logfile", None)
+    try:
+        lines = Path(log or "").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as unreadable:
+        return f"its log {log} cannot be read: {unreadable}"
+    return "\n".join([f"its log is {log}, ending:", *lines[-QEMU_LAST_LINES:]])
+
+
+@contextlib.contextmanager
+def naming_dead_qemu(dut):
+    """Raises QemuDied, with QEMU's exit code and last output, from a console
+    failure its death explains. Any other failure passes unchanged."""
+    try:
+        yield
+    except (OSError, pexpect.TIMEOUT, pexpect.EOF) as error:
+        code = None
+        if hasattr(dut, "qemu"):
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                code = dut.qemu.wait(QEMU_EXIT_S if isinstance(error, OSError) else 0)
+        if code is None:
+            raise
+        raise QemuDied(f"QEMU ended with returncode {exit_text(code)}; {log_end(dut.qemu)}") from error
 
 
 @pytest.fixture
@@ -59,8 +103,17 @@ def qemu_extra_args(embedded_services, test_case_tempdir):
 
 @pytest.fixture
 def console(dut):
-    original_expect = dut.expect
+    plain_expect, plain_write = dut.expect, dut.write
     boot = hasattr(dut, "qemu")
+
+    def original_expect(pattern, **kwargs):
+        with naming_dead_qemu(dut):
+            return plain_expect(pattern, **kwargs)
+
+    def checked_write(text):
+        with naming_dead_qemu(dut):
+            plain_write(text)
+
     def checked_expect(pattern, **kwargs):
         patterns = pattern if isinstance(pattern, list) else [pattern]
         match = original_expect([*patterns, *FORBIDDEN],
@@ -69,7 +122,7 @@ def console(dut):
             assert not forbidden.search(match[0]), f"firmware crash or reset: {match[0]!r}"
         return match
 
-    dut.expect = checked_expect
+    dut.expect, dut.write = checked_expect, checked_write
     shell = Console(dut)
     if not boot:
         dut.write(BUILD_ID_REQUEST)
@@ -93,11 +146,16 @@ def console(dut):
     shell.quarters = itertools.cycle(range(int(match[2])))
     next(shell.quarters)
     shell.sample_s = int(match[4]) / MILLISECONDS_PER_SECOND
+    qemu_died = False
     try:
         yield shell
         shell.exchange(BUILD_ID_REQUEST, BUILD_ID_RE.pattern)
+    except QemuDied:
+        qemu_died = True
+        raise
     finally:
-        dut.write("IMU release")
+        if not qemu_died:
+            dut.write("IMU release")
 
 
 class Console:

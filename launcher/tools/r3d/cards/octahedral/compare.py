@@ -31,7 +31,7 @@ from r3d.texture import texture_asset  # noqa: E402
 DEFAULT_SIDES = (2, 4, 8, 12, 16)
 CROSSED = 'crossed'
 FIELDS = ('prototype', 'method', 'side', 'hemi', 'page_bytes', 'triangles', 'deviation', 'pop', 'pixels', 'iou',
-          'wrong_order', 'deviation_px', 'pop_px', 'switches')
+          'wrong_order', 'deviation_px', 'pop_px', 'source_pixels', 'summed_source_pixels', 'switches')
 
 
 def prototypes(src, matches, materials):
@@ -97,6 +97,7 @@ def compare(src, scene, job, name, object_id, sides, view):
                              triangles=len(impostor.shape['tris']), deviation=impostor.deviation, pop=pop,
                              pixels=row.pixels, iou=row.iou, wrong_order=row.wrong_order,
                              deviation_px=row.deviation_px, pop_px=pop_px,
+                             source_pixels=row.source_pixels, summed_source_pixels=row.summed_source_pixels,
                              switches=row.switches() and pop_px <= IMPOSTOR_MAX_DEVIATION_PX))
     return rows
 

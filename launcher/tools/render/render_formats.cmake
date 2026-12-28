@@ -1,0 +1,16 @@
+# Write a {"NAME_VERSION", number} row for each format version launcher/main's headers define:
+#     cmake -DMAIN=launcher/main -DOUTPUT=render_formats.inc -P render_formats.cmake
+file(GLOB_RECURSE headers "${MAIN}/*.h")
+set(rows "")
+foreach(header IN LISTS headers)
+    file(STRINGS "${header}" defines REGEX "^#define[ \t]+[A-Z0-9_]+_VERSION[ \t]+[0-9]+U?([ \t]|$)")
+    foreach(define IN LISTS defines)
+        string(REGEX MATCH "^#define[ \t]+([A-Z0-9_]+_VERSION)[ \t]+([0-9]+)" match "${define}")
+        set(name "${CMAKE_MATCH_1}")
+        set(version "${CMAKE_MATCH_2}")
+        if(NOT name MATCHES "_AT_VERSION$|^ASSET_DIRECTORY_HEADER_VERSION$")
+            string(APPEND rows "{\"${name}\", ${version}},\n")
+        endif()
+    endforeach()
+endforeach()
+file(WRITE "${OUTPUT}" "${rows}")

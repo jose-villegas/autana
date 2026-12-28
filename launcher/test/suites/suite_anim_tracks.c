@@ -6,9 +6,9 @@
 #include <string.h>
 #include "anim/anim_tracks.h"
 #include "anim/anim_tracks_format.h"
-#include "asset/asset_bytes.h"
 #include "asset/asset_store.h"
 #include "boot/boot_anim.h"
+#include "collections/bytes.h"
 #include "scene/camera/lens.h"
 #include "suites.h"
 #include "test_alloc.h"
@@ -224,6 +224,42 @@ test_strings_times_and_values(void) {
     }
 }
 
+/* Formats of other versions can have shorter headers, so a version that can be read is reported first. */
+static void
+test_a_readable_version_decides_before_size_and_alignment(void) {
+    enum { OTHER_VERSION = ANIM_TRACKS_VERSION - 1, SHORT_HEADER = ANIM_TRACKS_HEADER_SIZE - 1 };
+
+    static const struct {
+        int version;
+        int shift; /* bytes past an aligned address */
+        uint32_t size;
+        asset_status_t expected;
+    } CASES[] = {
+        {OTHER_VERSION, 0, sizeof(uint16_t) - 1, ASSET_ERR_BOUNDS},
+        {OTHER_VERSION, 0, sizeof(uint16_t), ASSET_ERR_VERSION},
+        {OTHER_VERSION, 0, SHORT_HEADER, ASSET_ERR_VERSION},
+        {OTHER_VERSION, 1, ENTRY_BYTES - 1, ASSET_ERR_VERSION},
+        {ANIM_TRACKS_VERSION, 0, SHORT_HEADER, ASSET_ERR_BOUNDS},
+        {ANIM_TRACKS_VERSION, 1, ENTRY_BYTES - 1, ASSET_ERR_BOUNDS},
+    };
+
+    for (size_t i = 0; i < sizeof CASES / sizeof CASES[0]; i++) {
+        fixture_t f = fixture();
+        uint8_t* entry = f.entry + CASES[i].shift;
+        test_pack_put16(entry + ANIM_TRACKS_AT_VERSION, CASES[i].version);
+        anim_tracks_t tracks = {.base = entry, .count = 1};
+        const asset_status_t status = anim_tracks_open((asset_view_t){entry, CASES[i].size}, &tracks);
+        test_free_aligned(f.raw);
+        char what[32];
+        (void)snprintf(what, sizeof what, "case %u", (unsigned)i);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(CASES[i].expected, status, what);
+        TEST_ASSERT_NULL_MESSAGE(tracks.base, what);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, tracks.count, what);
+    }
+    anim_tracks_t tracks;
+    TEST_ASSERT_EQUAL_INT(ASSET_ERR_BOUNDS, anim_tracks_open((asset_view_t){NULL, ENTRY_BYTES}, &tracks));
+}
+
 static void
 test_version_and_bounds(void) {
     fixture_t f = fixture();
@@ -386,7 +422,7 @@ get_float(const uint8_t* at) {
 /* One reference row: track `index` at `seconds` against the Python sampler. */
 static void
 check_reference_row(const anim_tracks_t* tracks, const uint8_t* row) {
-    const int index = asset_read_u16(row);
+    const int index = bytes_read_u16(row);
     TEST_ASSERT_LESS_THAN_INT(tracks->count, index);
     anim_binding_t binding;
     TEST_ASSERT_EQUAL_INT(ASSET_OK, anim_tracks_binding_at(tracks, index, &binding));
@@ -468,8 +504,8 @@ test_the_probe_clip_samples_as_the_python_sampler(void) {
     TEST_ASSERT_EQUAL_INT(ASSET_OK, anim_tracks_from_pack(&pack, "probe", &tracks, NULL));
     asset_view_t reference;
     TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_find(&pack, "probe_ref", REFERENCE_TYPE, &reference));
-    TEST_ASSERT_EQUAL_UINT32(asset_read_u32(reference.data), tracks.clip.duration_ms);
-    const uint32_t rows = asset_read_u32(reference.data + 4);
+    TEST_ASSERT_EQUAL_UINT32(bytes_read_u32(reference.data), tracks.clip.duration_ms);
+    const uint32_t rows = bytes_read_u32(reference.data + 4);
     TEST_ASSERT_EQUAL_UINT32(8U + (rows * REFERENCE_ROW), reference.size);
     TEST_ASSERT_GREATER_THAN_UINT32(tracks.count * 100U, rows);
     for (uint32_t r = 0; r < rows; r++) {
@@ -502,6 +538,7 @@ suite_anim_tracks(void) {
     RUN_TEST(test_find_node_required_parts_and_default_scale);
     RUN_TEST(test_invalid_fields_and_padding);
     RUN_TEST(test_strings_times_and_values);
+    RUN_TEST(test_a_readable_version_decides_before_size_and_alignment);
     RUN_TEST(test_version_and_bounds);
     RUN_TEST(test_every_clip_in_the_boot_clip_s_pack_opens);
 #ifndef DEVICE_BUILD

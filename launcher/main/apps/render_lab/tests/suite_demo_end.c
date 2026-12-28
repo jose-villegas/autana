@@ -697,8 +697,153 @@ test_the_finger_leaves_a_camera_the_app_has_taken(void) {
     expect_at(TARGET_FROM, "the app's camera stays put");
 }
 
+static void
+test_pan_keeps_the_focus_under_the_finger_at_both_zooms(void) {
+    fixture_on(FITTED_KEY);
+    step(&(input_t){.power.pressed = true});
+    orbit_motion_t* m = &probe.fitted.motion;
+    const vec3f_t centre = m->target;
+    const float zooms[] = {m->limits.log_dist_min, m->limits.log_dist_max};
+    for (int i = 0; i < 2; i++) {
+        m->at.log_dist = zooms[i];
+        land();
+        const orbit_motion_state_t before = m->at;
+        const input_t moved = finger(false, true, false, DRAG_PX, -DRAG_PX);
+        step(&moved);
+        const transformf_t pose = transform_local(probe.camera);
+        const vec3f_t point = vec3f_sub(centre, pose.position);
+        const float depth = vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_z()));
+        const float px = GFX_WIDTH / (2.0F * camera_lens(probe.camera)->half_fov_short_tan * depth);
+        TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, DRAG_PX,
+                                 px * vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_x())));
+        TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, DRAG_PX,
+                                 px * vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_y())));
+        TEST_ASSERT_EQUAL_MEMORY(&before, &m->at, sizeof before);
+        const vec3f_t held = m->target;
+        lift(DRAG_PX);
+        TEST_ASSERT_GREATER_THAN_FLOAT(vec3f_length(vec3f_sub(held, centre)),
+                                       vec3f_length(vec3f_sub(m->target, centre)));
+        double_tap();
+        TEST_ASSERT_TRUE(m->resetting);
+        idle(REST_MS);
+        TEST_ASSERT_TRUE(vec3f_equal(centre, m->target));
+    }
+}
+
+static void
+test_pan_stays_inside_the_room_and_returns_to_the_track(void) {
+    fixture();
+    probe.orbit.room = &ROOM;
+    play_to_the_end();
+    step(&(input_t){.power.pressed = true});
+    swipe();
+    idle(REST_MS);
+    const orbit_motion_t* m = &probe_lab.state.path_orbit.motion;
+    const box3f_t inside = box3f_grow(ROOM, -REACH.near_clearance * camera_lens(probe.camera)->near_z);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, inside.lo.x, m->target.x);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, inside.lo.x, eye_now().x);
+    double_tap();
+    TEST_ASSERT_TRUE(m->resetting);
+    idle(REST_MS);
+    TEST_ASSERT_FALSE(probe_lab.state.finger_paused);
+}
+
+static void
+test_turning_after_a_pan_keeps_the_subject_clear_of_the_near_plane(void) {
+    fixture_on(FITTED_KEY);
+    const spheref_t subject = r3d_lit_mesh_bounding_sphere(renderer_mesh(probe.subject));
+    const float clearance = REACH.near_clearance * camera_lens(probe.camera)->near_z;
+    orbit_motion_t* m = &probe.fitted.motion;
+    m->at.log_dist = m->limits.log_dist_min;
+    step(&(input_t){.power.pressed = true});
+    swipe();
+    idle(REST_MS);
+    const vec3f_t pivot = m->target;
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, subject.radius, vec3f_length(vec3f_sub(pivot, subject.centre)));
+    step(&(input_t){.power.pressed = true});
+    land();
+    slide(GFX_WIDTH / 2);
+    TEST_ASSERT_TRUE(vec3f_equal(pivot, m->target));
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, subject.radius + clearance, distance_to(subject.centre));
+}
+
+static void
+test_a_fitted_pan_box_reaches_beyond_the_subject_without_backing_away(void) {
+    fixture_on(FITTED_KEY);
+    const spheref_t subject = {.centre = vec3f_zero(), .radius = 1.0F};
+    lab_orbit_frame_t frame = {.reach = REACH};
+    frame.reach.pan_bounds = &ROOM;
+    lab_orbit_t* orbit = &probe.fitted;
+    TEST_ASSERT_TRUE(lab_orbit_fit(orbit, probe.camera, subject, &frame, 1.0F));
+    lab_orbit_hold(orbit, 0.0F, true);
+    const float closest = orbit->motion.at.log_dist;
+    const orbit_motion_input_t pan = {.held = true, .pan = {-AHEAD, 0.0F}};
+    lab_orbit_steer(orbit, FRAME_MS, &pan, 0);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, ROOM.hi.x, orbit->motion.target.x);
+    const orbit_motion_input_t turn = {.held = true, .yaw_turn = -MATH_PI / 4.0F};
+    lab_orbit_steer(orbit, FRAME_MS, &turn, 0);
+    TEST_ASSERT_EQUAL_FLOAT(closest, orbit->motion.at.log_dist);
+}
+
+static void
+test_a_roomless_path_can_supply_a_separate_pan_box(void) {
+    fixture();
+    probe.orbit.reach.pan_bounds = &ROOM;
+    play_to_the_end();
+    step(&(input_t){.power.pressed = true});
+    swipe();
+    idle(REST_MS);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, ROOM.lo.x, probe_lab.state.path_orbit.motion.target.x);
+}
+
+static void
+test_zoom_keeps_a_panned_focus_when_the_eye_reaches_a_wall(void) {
+    fixture();
+    probe.orbit.room = &ROOM;
+    play_to_the_end();
+    step(&(input_t){.power.pressed = true});
+    land();
+    for (uint32_t t = 0; t < REST_MS; t += FRAME_MS) {
+        slide(DRAG_PX);
+    }
+    lift(DRAG_PX);
+    const vec3f_t focus = probe_lab.state.path_orbit.motion.target;
+    zoom_out();
+    TEST_ASSERT_TRUE(vec3f_equal(focus, probe_lab.state.path_orbit.motion.target));
+    TEST_ASSERT_FLOAT_WITHIN(FACING_EPSILON, 1.0F, facing(focus));
+}
+
+static void
+test_pan_toggle_ignores_the_menu_and_clears_on_scene_change(void) {
+    fixture();
+    const input_t power = {.power.pressed = true};
+    step(&power);
+    probe_lab.state.menu_open = true;
+    step(&power);
+    probe_lab.state.menu_open = false;
+    land();
+    slide(DRAG_PX);
+    TEST_ASSERT_FALSE(vec3f_equal(probe.orbit.target, probe_lab.state.path_orbit.motion.target));
+    TEST_ASSERT_TRUE(lab_console(&probe_lab, "drag toggle"));
+    TEST_ASSERT_TRUE(lab_console(&probe_lab, "drag"));
+    step(&power);
+    TEST_ASSERT_TRUE(lab_console(&probe_lab, "scene " FITTED_KEY));
+    probe_app.frame(FRAME_MS, &(input_t){0});
+    const orbit_motion_state_t before = probe.fitted.motion.at;
+    land();
+    slide(DRAG_PX);
+    TEST_ASSERT_LESS_THAN_FLOAT(before.yaw, probe.fitted.motion.at.yaw);
+}
+
 void
 run_demo_end_suite(void) {
+    RUN_TEST(test_pan_keeps_the_focus_under_the_finger_at_both_zooms);
+    RUN_TEST(test_pan_stays_inside_the_room_and_returns_to_the_track);
+    RUN_TEST(test_zoom_keeps_a_panned_focus_when_the_eye_reaches_a_wall);
+    RUN_TEST(test_turning_after_a_pan_keeps_the_subject_clear_of_the_near_plane);
+    RUN_TEST(test_a_fitted_pan_box_reaches_beyond_the_subject_without_backing_away);
+    RUN_TEST(test_a_roomless_path_can_supply_a_separate_pan_box);
+    RUN_TEST(test_pan_toggle_ignores_the_menu_and_clears_on_scene_change);
     RUN_TEST(test_the_ended_path_keeps_the_camera_where_it_left_it);
     RUN_TEST(test_a_drag_at_the_end_turns_the_camera_about_the_target);
     RUN_TEST(test_a_released_drag_comes_to_rest);

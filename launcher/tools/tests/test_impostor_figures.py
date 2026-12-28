@@ -26,10 +26,16 @@ from render_compare import CHANGED_MAGENTA  # noqa: E402
 
 def row(method, side, pixels, switches, page_bytes=100, prototype="vase", iou=1.0, deviation_px=0.0, pop_px=0.0):
     return dict(prototype=prototype, method=method, side=side, pixels=pixels, switches=switches, page_bytes=page_bytes,
-                iou=iou, deviation_px=deviation_px, pop_px=pop_px)
+                iou=iou, deviation_px=deviation_px, pop_px=pop_px, source_pixels=1, summed_source_pixels=1)
 
 
 class SwitchRowsTest(unittest.TestCase):
+    def test_comparison_exports_source_counts(self):
+        from r3d.cards.octahedral.compare import FIELDS
+
+        self.assertIn('source_pixels', FIELDS)
+        self.assertIn('summed_source_pixels', FIELDS)
+
     def test_crossed_cards_lead_and_grids_follow_by_side_not_by_name(self):
         rows = [row("octahedral 12", 12, 8, False), row("octahedral 8", 8, 8, False), row("crossed", 0, 8, False)]
         self.assertEqual(impostor_figures.methods(rows), ["crossed", "octahedral 8", "octahedral 12"])

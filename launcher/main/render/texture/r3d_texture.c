@@ -3,8 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "asset/asset_bytes.h"
 #include "asset/asset_entry.h"
+#include "collections/bytes.h"
 #include "math/scalar/mathi.h"
 #include "render/r3d_span_internal.h"
 
@@ -43,7 +43,7 @@ r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture) {
         return status;
     }
     const uint8_t* data = asset->data;
-    const unsigned format = asset_read_u16(data + R3D_TEXTURE_AT_FORMAT);
+    const unsigned format = bytes_read_u16(data + R3D_TEXTURE_AT_FORMAT);
     const int size_log2 = data[R3D_TEXTURE_AT_SIZE_LOG2];
     const int levels = data[R3D_TEXTURE_AT_LEVELS];
     const int smallest = format == R3D_TEXTURE_MASK1 ? R3D_TEXTURE_MASK1_SIZE_LOG2_MIN : R3D_TEXTURE_SIZE_LOG2_MIN;
@@ -53,8 +53,8 @@ r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture) {
                              R3D_TEXTURE_AT_TINT + R3D_TEXTURE_TINT_BYTES)) {
         return ASSET_ERR_FORMAT;
     }
-    const uint32_t palette_off = asset_read_u32(data + R3D_TEXTURE_AT_PALETTE_OFF);
-    const uint32_t texels_off = asset_read_u32(data + R3D_TEXTURE_AT_TEXELS_OFF);
+    const uint32_t palette_off = bytes_read_u32(data + R3D_TEXTURE_AT_PALETTE_OFF);
+    const uint32_t texels_off = bytes_read_u32(data + R3D_TEXTURE_AT_TEXELS_OFF);
     uint64_t texel_bytes = 0;
     for (int l = 0; l < levels; l++) {
         texel_bytes += r3d_texture_level_bytes(format, size_log2 - l);
@@ -122,7 +122,7 @@ r3d_texture_uvs_material_count(const asset_view_t* uvs) {
         != ASSET_OK) {
         return 0;
     }
-    return asset_read_u16(uvs->data + R3D_TEXTURE_UVS_AT_MATERIAL_COUNT);
+    return bytes_read_u16(uvs->data + R3D_TEXTURE_UVS_AT_MATERIAL_COUNT);
 }
 
 /* Whether `count` records of `size` bytes at `offset` lie inside an entry of
@@ -212,14 +212,14 @@ r3d_texture_texturing_from_asset(const asset_view_t* uvs, const asset_pack_t* pa
     if (count == 0 || count > capacity) {
         return ASSET_ERR_FORMAT;
     }
-    const uint32_t vertices = asset_read_u32(data + R3D_TEXTURE_UVS_AT_VERTEX_COUNT);
-    const uint32_t clusters = asset_read_u32(data + R3D_TEXTURE_UVS_AT_CLUSTER_COUNT);
-    const uint32_t triangles = asset_read_u32(data + R3D_TEXTURE_UVS_AT_TRIANGLE_COUNT);
-    const uint32_t uv_count = asset_read_u32(data + R3D_TEXTURE_UVS_AT_UV_COUNT);
-    const uint32_t uvs_off = asset_read_u32(data + R3D_TEXTURE_UVS_AT_UVS_OFF);
-    const uint32_t shifts_off = asset_read_u32(data + R3D_TEXTURE_UVS_AT_SHIFTS_OFF);
-    const uint32_t clusters_off = asset_read_u32(data + R3D_TEXTURE_UVS_AT_CLUSTERS_OFF);
-    const uint32_t triangles_off = asset_read_u32(data + R3D_TEXTURE_UVS_AT_TRIANGLES_OFF);
+    const uint32_t vertices = bytes_read_u32(data + R3D_TEXTURE_UVS_AT_VERTEX_COUNT);
+    const uint32_t clusters = bytes_read_u32(data + R3D_TEXTURE_UVS_AT_CLUSTER_COUNT);
+    const uint32_t triangles = bytes_read_u32(data + R3D_TEXTURE_UVS_AT_TRIANGLE_COUNT);
+    const uint32_t uv_count = bytes_read_u32(data + R3D_TEXTURE_UVS_AT_UV_COUNT);
+    const uint32_t uvs_off = bytes_read_u32(data + R3D_TEXTURE_UVS_AT_UVS_OFF);
+    const uint32_t shifts_off = bytes_read_u32(data + R3D_TEXTURE_UVS_AT_SHIFTS_OFF);
+    const uint32_t clusters_off = bytes_read_u32(data + R3D_TEXTURE_UVS_AT_CLUSTERS_OFF);
+    const uint32_t triangles_off = bytes_read_u32(data + R3D_TEXTURE_UVS_AT_TRIANGLES_OFF);
     if (uv_count < vertices) {
         return ASSET_ERR_FORMAT;
     }
@@ -291,7 +291,7 @@ r3d_texture_mesh_cuts(const asset_pack_t* pack, const char* mesh_id, bool* cuts)
             status =
                 asset_entry_validate(view, R3D_TEXTURE_VERSION, R3D_TEXTURE_AT_VERSION, R3D_TEXTURE_HEADER_SIZE, 4U);
         }
-        found = found || (status == ASSET_OK && asset_read_u16(view.data + R3D_TEXTURE_AT_FORMAT) == R3D_TEXTURE_MASK1);
+        found = found || (status == ASSET_OK && bytes_read_u16(view.data + R3D_TEXTURE_AT_FORMAT) == R3D_TEXTURE_MASK1);
     }
     *cuts = status == ASSET_OK && found;
     return status;

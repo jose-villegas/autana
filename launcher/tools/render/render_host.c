@@ -372,6 +372,12 @@ static struct {
     affine2x_t canvas_from_panel;
 } host;
 
+static void
+drop_frame(void) {
+    free(host.frame_buf);
+    host.frame_buf = NULL;
+}
+
 /* An open that fails after --poses opened gives the file back. */
 static void
 drop_poses(void) {
@@ -538,6 +544,12 @@ render_host_output_path(const char* base, const char* suffix) {
 static bool
 open_host(const frame_provider_t* provider, int argc, char** argv, int* exit_code) {
     memset(&host, 0, sizeof host);
+    settings = RENDER_SETTINGS_DEFAULT;
+    settings_set = false;
+    tune_registry_t* registry = tune_shared();
+    for (const tune_entry_t* entry = registry->first; entry != NULL; entry = entry->next) {
+        (void)tune_reset(registry, entry->name);
+    }
     *exit_code = 1;
     host.provider = provider;
     host.record_keyframe_every = FRAME_RECORD_KEYFRAME_EVERY;
@@ -707,7 +719,7 @@ open_host(const frame_provider_t* provider, int argc, char** argv, int* exit_cod
     if (host.video_path != NULL
         && !render_video_open(&host.video, host.video_path, host.out_w, host.out_h, host.frame.dt_ms)) {
         fprintf(stderr, "%s: cannot write %s\n", host.provider->name, host.video_path);
-        free(host.frame_buf);
+        drop_frame();
         release();
         return false;
     }
@@ -726,7 +738,7 @@ open_host(const frame_provider_t* provider, int argc, char** argv, int* exit_cod
         if (host.video_path != NULL) {
             (void)render_video_close(&host.video);
         }
-        free(host.frame_buf);
+        drop_frame();
         release();
         return false;
     }
@@ -738,19 +750,19 @@ open_host(const frame_provider_t* provider, int argc, char** argv, int* exit_cod
             sprintf(host.console_path, "%s.console", host.out_path);
         }
     }
-    if (!render_watch_start(argv[0], host.console_path)) {
-        fprintf(stderr, "%s: cannot capture stdout in %s\n", host.provider->name, host.console_path);
+    const bool watching = render_watch_start(argv[0], host.console_path);
+    if (!watching || (host.record_path != NULL && !record_start())) {
+        if (watching) {
+            (void)render_watch_finish();
+        } else {
+            fprintf(stderr, "%s: cannot capture stdout in %s\n", host.provider->name, host.console_path);
+        }
         drop_poses();
+        if (host.video_path != NULL) {
+            (void)render_video_close(&host.video);
+        }
         free(host.console_path);
-        free(host.frame_buf);
-        release();
-        return false;
-    }
-
-    if (host.record_path != NULL && !record_start()) {
-        drop_poses();
-        free(host.console_path);
-        free(host.frame_buf);
+        drop_frame();
         release();
         return false;
     }
@@ -912,7 +924,7 @@ render_host_close(void) {
         }
     }
     if (host.failed || !posed || (host.video_path != NULL && !host.video_ok)) {
-        free(host.frame_buf);
+        drop_frame();
         return false;
     }
 
@@ -921,7 +933,7 @@ render_host_close(void) {
         out = fopen(host.out_path, "wb");
         if (out == NULL) {
             fprintf(stderr, "%s: cannot write %s\n", host.provider->name, host.out_path);
-            free(host.frame_buf);
+            drop_frame();
             return false;
         }
     }
@@ -932,7 +944,7 @@ render_host_close(void) {
         box = crop_box(host.drawn, host.provider->crop_margin, host.out_w, host.out_h);
     }
     const bool ok = write_bmp(out, host.frame_buf, host.out_w, host.out_h, box, &size);
-    free(host.frame_buf);
+    drop_frame();
     if (out != stdout) {
         fclose(out);
         /* The shape the caller checks its own declaration against. Only for

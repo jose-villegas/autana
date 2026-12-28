@@ -23,6 +23,7 @@ from r3d.objects import stand_ins
 from r3d.objects.allocate import FLOOR_REFINE_STEPS, FLOOR_SHARE, BudgetError, Piece, cap, sample_error
 from r3d.objects.detail import MAX_ERROR_SHRINK, level
 from r3d.objects.view_raster import polygon_mask
+from r3d.stage_progress import progressed
 from r3d.ray_query import RayQuery
 from r3d.shade import albedo_at, lit_colour, shade_cards, shade_placed, vertex_spacing
 from r3d.reference_set import probe_face, probe_views
@@ -229,7 +230,8 @@ def compare_group(src, group, shape, rows, references, query, geometry, masked, 
 
 
 def score_groups(pricing, accepted, rows, keep, allocations=None):
-    """Return the rate, group scores and the chosen geometry and masked floors."""
+    """Return the rate, group scores and the chosen geometry and masked floors. Each sweep allocation and priced
+    group is progress for a bake stage's guard, which would otherwise take an hours-long sweep for hung."""
     from r3d.cards.emit import masked_floor
 
     src, settings, scene = pricing.src, pricing.settings, pricing.scene
@@ -286,6 +288,7 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
             error, = distortion(references, [arm])
             samples.append((allocated.mesh_report.get('scene_total', len(arm[0].tris)), float(error)))
             del allocated, arm
+            progressed()
         log(f"cards: budget {budget}, step {step}, floor {share:g}, held-out faces {len(views)}, (drawn, D) {samples}")
         rate = sweep_rate(samples, samples[0][0])
 
@@ -315,6 +318,7 @@ def score_groups(pricing, accepted, rows, keep, allocations=None):
             else:
                 errors = compare_group(*args)
             scores[i] = int(savings[i, 0]), *errors
+            progressed()
         return scores, meshes
 
     scores, meshes = prices()

@@ -2,8 +2,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "asset/asset_bytes.h"
 #include "audio/audio_adpcm.h"
+#include "collections/bytes.h"
 #include "sound/sound.h"
 #include "sound/sound_format.h"
 #include "suites.h"
@@ -398,7 +398,7 @@ test_exact_fit_minus_one(void) {
         fixture_t f = fixture((sound_format_t)format);
         /* The directory size, not the aligned pack size, bounds an entry. */
         uint8_t* size = f.bytes + ASSET_PACK_HEADER_SIZE + ASSET_NAME_MAX + sizeof(uint32_t) * 2;
-        test_pack_put32(size, asset_read_u32(size) - 1);
+        test_pack_put32(size, bytes_read_u32(size) - 1);
         reject_fixture(&f, ASSET_ERR_BOUNDS);
     }
 }

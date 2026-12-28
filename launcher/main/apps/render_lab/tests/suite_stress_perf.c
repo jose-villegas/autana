@@ -227,6 +227,8 @@ static const stress_goal_t stress_goals[] = {
     {"stress-curve-dense", "portrait", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-curve-dense", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
     {"stress-curve-dense", "landscape", STRESS_PERF_CURVES_OFF, {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-batch-copies", "portrait", "default", {0, 0, 0, 0, 0}, {0, 0}},
+    {"stress-batch-copies", "landscape", "default", {0, 0, 0, 0, 0}, {0, 0}},
 };
 
 static const char*

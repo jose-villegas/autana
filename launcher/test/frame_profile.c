@@ -12,14 +12,21 @@
 #include "test_harness.h"
 #endif
 
+/* `p` emptied, holding only `why`. */
+static void
+fail(frame_profile_t* p, const char* row, const char* why) {
+    ESP_LOGE("frame_profile", "%s: %s", row, why);
+    *p = (frame_profile_t){.failure = why};
+}
+
 /* Plays the frames into `samples` (and `traced`), counting them and their sum
- * in `p`; zero on a frame time out of range or more frames than `capacity`. */
+ * in `p`; fails on a frame time out of range or more frames than `capacity`. */
 static void
 play(const frame_profile_scenario_t* s, frame_profile_frame_fn frame, void* ctx, int32_t* samples, int capacity,
      frame_profile_frame_t* traced, frame_profile_t* p) {
     int64_t previous_us = frame(ctx, 0);
     if (previous_us <= 0 || previous_us > INT32_MAX) {
-        ESP_LOGE("frame_profile", "%s: invalid warm-up frame time", s->row);
+        fail(p, s->row, FRAME_PROFILE_BAD_FRAME);
         return;
     }
     p->heap_free = memory_free_bytes(MEMORY_APP);
@@ -30,15 +37,13 @@ play(const frame_profile_scenario_t* s, frame_profile_frame_fn frame, void* ctx,
     int64_t elapsed_us = 0;
     while (elapsed_us < s->duration_us) {
         if (p->frames == capacity) {
-            ESP_LOGE("frame_profile", "%s: sample capacity exhausted", s->row);
-            *p = (frame_profile_t){0};
+            fail(p, s->row, FRAME_PROFILE_NO_ROOM);
             return;
         }
         elapsed_us += previous_us;
         const int64_t us = frame(ctx, previous_us);
         if (us <= 0 || us > INT32_MAX) {
-            ESP_LOGE("frame_profile", "%s: invalid frame time", s->row);
-            *p = (frame_profile_t){0};
+            fail(p, s->row, FRAME_PROFILE_BAD_FRAME);
             return;
         }
         if (traced != NULL) {
@@ -50,6 +55,31 @@ play(const frame_profile_scenario_t* s, frame_profile_frame_fn frame, void* ctx,
     }
 }
 
+/* The frames a path of `duration_us` has room for; zero for a duration out of range. */
+static int
+frame_capacity(int64_t duration_us) {
+    if (duration_us <= 0 || duration_us / FRAME_PROFILE_MIN_FRAME_US >= INT_MAX - 1) {
+        return 0;
+    }
+    return (int)((duration_us - 1) / FRAME_PROFILE_MIN_FRAME_US) + 2;
+}
+
+static size_t
+samples_bytes(int capacity) {
+    return (size_t)capacity * sizeof(int32_t);
+}
+
+static size_t
+trace_bytes(int capacity) {
+    return (size_t)capacity * sizeof(frame_profile_frame_t);
+}
+
+size_t
+frame_profile_bytes(int64_t duration_us, bool traced) {
+    const int capacity = frame_capacity(duration_us);
+    return samples_bytes(capacity) + (traced ? trace_bytes(capacity) : 0);
+}
+
 /* One result filled in place: a copy of it would sit on the stack under every played frame. */
 frame_profile_t
 frame_profile_play(const frame_profile_scenario_t* s, frame_profile_frame_fn frame, void* ctx,
@@ -58,15 +88,15 @@ frame_profile_play(const frame_profile_scenario_t* s, frame_profile_frame_fn fra
     if (trace != NULL) {
         *trace = (frame_profile_trace_t){0};
     }
-    if (s->duration_us <= 0 || s->duration_us / FRAME_PROFILE_MIN_FRAME_US >= INT_MAX - 1) {
-        ESP_LOGE("frame_profile", "invalid scenario duration");
+    const int capacity = frame_capacity(s->duration_us);
+    if (capacity == 0) {
+        fail(&p, s->row, FRAME_PROFILE_BAD_DURATION);
         return p;
     }
-    const int capacity = (int)((s->duration_us - 1) / FRAME_PROFILE_MIN_FRAME_US) + 2;
-    int32_t* samples = memory_alloc((size_t)capacity * sizeof *samples, MEMORY_APP);
-    frame_profile_frame_t* traced = trace == NULL ? NULL : memory_alloc((size_t)capacity * sizeof *traced, MEMORY_APP);
+    int32_t* samples = memory_alloc(samples_bytes(capacity), MEMORY_APP);
+    frame_profile_frame_t* traced = trace == NULL ? NULL : memory_alloc(trace_bytes(capacity), MEMORY_APP);
     if (samples == NULL || (trace != NULL && traced == NULL)) {
-        ESP_LOGE("frame_profile", "%s: sample allocation failed", s->row);
+        fail(&p, s->row, FRAME_PROFILE_NO_MEMORY);
         memory_free(samples);
         memory_free(traced);
         return p;

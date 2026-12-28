@@ -36,6 +36,10 @@ import device_lock
 import device_hook
 import device_report
 import autana_config
+from suite_filter import SUITES_HEADER, filter_limits
+
+ENGINE = DEVICE.parents[1]
+SUITES_HEADER_TEXT = (ENGINE / SUITES_HEADER).read_text(encoding="utf-8")
 
 # A board is named by its USB serial number; COM5 is where it enumerates.
 BOARD = "90:70:69:FE:A3:08"
@@ -2122,7 +2126,7 @@ class BatchTests(unittest.TestCase):
                   perf_scope=False, script_text="--diag --dev --perf-scope", out=False,
                   expect_build_id=None, flashed_build_id="abc123-diag", flash=True,
                   test_filter=None, filter_error_run=None, error_class=None,
-                  layout_seed=0, truncated_run=None, console_send=None):
+                  layout_seed=0, truncated_run=None, console_send=None, suites_header=SUITES_HEADER_TEXT):
         real_run_suite = device.run_suite
         calls = {"locks": 0, "build": [], "flash": [], "run_suite": [], "events": [],
                  "suite_args": []}
@@ -2175,6 +2179,9 @@ class BatchTests(unittest.TestCase):
             worktree = Path(directory) / "wt"
             (worktree / "launcher" / "tools" / "build").mkdir(parents=True)
             (worktree / "launcher" / "tools" / "build" / "build.sh").write_text(script_text)
+            if suites_header is not None:
+                (worktree / SUITES_HEADER).parent.mkdir(parents=True)
+                (worktree / SUITES_HEADER).write_text(suites_header, encoding="utf-8")
             calls["worktree"] = str(worktree.resolve())
             out_path = str(Path(directory) / "raw.txt") if out else None
             args = Namespace(owner="agent", purpose="p", wait=0, worktree=str(worktree),
@@ -2194,8 +2201,9 @@ class BatchTests(unittest.TestCase):
                  mock.patch("builtins.print"):
                 try:
                     code = device.batch(args, store, BOARD)
-                except device.TestFilterError:
+                except device.TestFilterError as error:
                     code = "filter error"
+                    calls["filter_error"] = str(error)
                 except RuntimeError:
                     if expect_build_id and expect_build_id != flashed_build_id:
                         calls["flash_connection"].close.assert_called_once_with()
@@ -2244,6 +2252,78 @@ class BatchTests(unittest.TestCase):
         code, calls, _, _ = self.run_batch(test_filter=["has space"])
         self.assertEqual(code, "filter error")
         self.assertEqual(calls["events"], [])
+
+    def assert_refused_untouched(self, named, **batch):
+        """The batch is refused, naming each of `named`, with no lock, build, flash or capture."""
+        code, calls, _, _ = self.run_batch(**batch)
+        self.assertEqual((code, calls["events"]), ("filter error", []))
+        for text in named:
+            self.assertIn(text, calls["filter_error"])
+
+    def test_patterns_at_both_limits_run(self):
+        width, count = filter_limits(ENGINE)
+        patterns = [f"{index}" * width for index in range(count)]
+        for flash in (True, False):
+            with self.subTest(flash=flash):
+                code, calls, _, _ = self.run_batch(runs=1, test_filter=[",".join(patterns)], flash=flash)
+                self.assertEqual(code, 0)
+                self.assertEqual(calls["suite_args"][0].test_filter, patterns)
+
+    def test_a_pattern_one_character_too_long_is_refused_untouched(self):
+        width, _ = filter_limits(ENGINE)
+        for flash in (True, False):
+            with self.subTest(flash=flash):
+                self.assert_refused_untouched(["x" * (width + 1), f"{width + 1} characters", str(width), SUITES_HEADER],
+                                              test_filter=["fire", "x" * (width + 1)], flash=flash)
+
+    def test_one_pattern_too_many_is_refused_untouched(self):
+        _, count = filter_limits(ENGINE)
+        patterns = [f"row_{index}" for index in range(count + 1)]
+        for given in (patterns, [",".join(patterns)]):
+            for flash in (True, False):
+                with self.subTest(given=given, flash=flash):
+                    self.assert_refused_untouched([f"{count + 1} patterns", str(count)], test_filter=given, flash=flash)
+
+    def test_a_refusal_names_every_limit_passed(self):
+        width, count = filter_limits(ENGINE)
+        patterns = [f"{index}" * (width + 1) for index in range(count + 1)]
+        self.assert_refused_untouched([*patterns, f"{count + 1} patterns"], test_filter=patterns)
+
+    def test_a_repeated_pattern_counts_once(self):
+        _, count = filter_limits(ENGINE)
+        patterns = [f"row_{index}" for index in range(count)]
+        code, calls, _, _ = self.run_batch(runs=1, test_filter=[*patterns, patterns[0]])
+        self.assertEqual(code, 0)
+        self.assertEqual(calls["suite_args"][0].test_filter, patterns)
+
+    def test_the_limits_are_those_of_the_project_flashed(self):
+        older = "#define SUITE_FILTER_MAX 2\n#define SUITE_FILTER_LEN 6\n"
+        self.assertEqual(self.run_batch(runs=1, test_filter=["abcde,fghij"], suites_header=older)[0], 0)
+        self.assert_refused_untouched(["abcdef"], test_filter=["abcdef"], suites_header=older)
+        self.assert_refused_untouched(["3 patterns"], test_filter=["a,b,c"], suites_header=older)
+
+    def test_flashing_a_project_without_a_filter_is_refused_untouched(self):
+        for header in (None, "void suites_run_all(void);\n"):
+            with self.subTest(header=header):
+                self.assert_refused_untouched([SUITES_HEADER], test_filter=["fire"], suites_header=header)
+                self.assertEqual(self.run_batch(runs=1, suites_header=header)[0], 0)
+
+    def test_without_a_flash_or_readable_limits_the_board_decides(self):
+        code, calls, _, _ = self.run_batch(runs=1, test_filter=["fire"], suites_header=None, flash=False)
+        self.assertEqual(code, 0)
+        self.assertEqual(calls["suite_args"][0].test_filter, ["fire"])
+
+    def test_the_command_exits_1_naming_the_limit(self):
+        width, _ = filter_limits(ENGINE)
+        with mock.patch.object(device, "board_for_lock", return_value=(BOARD, None)), \
+             mock.patch.object(device.device_lock, "LockStore", return_value=mock_store()) as store, \
+             mock.patch.object(device, "build_image", side_effect=AssertionError("a build started")), \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            code = device.main(["--owner", "a", "batch", "--worktree", str(ENGINE), "--suite", "sand",
+                                "--test", "x" * (width + 1)])
+        self.assertEqual(code, 1)
+        self.assertIn(f"{width + 1} characters", err.getvalue())
+        store.return_value.acquire.assert_not_called()
 
     def test_the_summary_and_manifest_name_the_filter(self):
         _, _, summary, manifest = self.run_batch(runs=2, test_filter=["fire", "gas"])

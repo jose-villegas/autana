@@ -2,7 +2,6 @@
 #include <math.h>
 #include <stdlib.h>
 
-#include "asset/asset_bytes.h"
 #include "asset/asset_store.h"
 #include "audio/audio_adpcm.h"
 #include "math/scalar/rng.h"

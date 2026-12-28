@@ -1,13 +1,7 @@
 /*
- * orbit_motion_touch: one finger on the panel turned into orbit_motion
- * steering. A drag, once it strays further than a tap may, turns whatever
- * orbits with the finger, as if spinning a turntable. A double tap asks for
- * home; tap and then drag the second press up or down instead, and it zooms:
- * down brings it closer. A touch that lands in the strip along the
- * home-gesture edge belongs to the shell, so it never steers, zooms or taps.
- *
- * Pure: the frame's input_t, the panel's size and turn, and which edge holds
- * the home gesture come in; orbit_motion.h's orbit_motion_input_t comes out.
+ * orbit_motion_touch: a drag turns the orbit or pans when pan_per_short_side
+ * is positive. Double-tap for home or drag the second press to zoom (down
+ * brings the eye closer). The home strip belongs to the shell.
  */
 #pragma once
 
@@ -36,13 +30,14 @@
 #define ORBIT_MOTION_TOUCH_DOUBLE_TAP_MS       350
 
 typedef struct {
-    bool steering;         /* the finger down now landed outside the shell's home-edge strip */
-    bool zooming;          /* and it is a tap's second press: it zooms rather than turns */
-    vec2i_t last;          /* where it was last frame, panel pixels */
-    uint32_t down_ms;      /* how long it has been down */
-    bool strayed;          /* it has moved past ORBIT_MOTION_TOUCH_TAP_SLOP_PX */
-    bool tapped;           /* a tap ended ORBIT_MOTION_TOUCH_DOUBLE_TAP_MS or less ago */
-    uint32_t since_tap_ms; /* how long ago, while `tapped` */
+    float pan_per_short_side; /* target travel in orbit distances; zero turns */
+    bool steering;            /* the finger down now landed outside the shell's home-edge strip */
+    bool zooming;             /* and it is a tap's second press: it zooms rather than turns */
+    vec2i_t last;             /* where it was last frame, panel pixels */
+    uint32_t down_ms;         /* how long it has been down */
+    bool strayed;             /* it has moved past ORBIT_MOTION_TOUCH_TAP_SLOP_PX */
+    bool tapped;              /* a tap ended ORBIT_MOTION_TOUCH_DOUBLE_TAP_MS or less ago */
+    uint32_t since_tap_ms;    /* how long ago, while `tapped` */
 } orbit_motion_touch_t;
 
 /* A finger-free start. */

@@ -32,3 +32,14 @@ find_cc() {
     if [ -n "${LOCALAPPDATA:-}" ] && [ -x "$winlibs" ]; then echo "$winlibs"; return 0; fi
     return 1
 }
+
+# The C++ compiler, for checking what a C++ consumer includes: $CXX, else PATH, else winget's MinGW.
+find_cxx() {
+    if [ -n "${CXX:-}" ]; then echo "$CXX"; return 0; fi
+    for c in c++ g++ clang++; do
+        if command -v "$c" >/dev/null 2>&1; then echo "$c"; return 0; fi
+    done
+    winlibs="${LOCALAPPDATA:-}/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin/g++.exe"
+    if [ -n "${LOCALAPPDATA:-}" ] && [ -x "$winlibs" ]; then echo "$winlibs"; return 0; fi
+    return 1
+}

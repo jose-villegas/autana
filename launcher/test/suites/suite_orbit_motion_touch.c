@@ -295,8 +295,42 @@ test_orbit_motion_touch_a_second_press_in_the_home_strip_neither_zooms_nor_turns
     TEST_ASSERT_EQUAL_FLOAT(0.0F, out.zoom_turn);
 }
 
+static void
+test_pan_on_a_turned_panel_preserves_zoom_and_the_home_strip(void) {
+    const viewport_t turned = {GFX_WIDTH, GFX_HEIGHT, 1};
+    orbit_motion_touch_t t = {.pan_per_short_side = 1.0F};
+    const orbit_motion_input_t pan =
+        drag_on(&t, turned, HOME_EDGE, CENTRE_X, CENTRE_Y, CENTRE_X + DRAG_PX, CENTRE_Y + DRAG_PX);
+    const float travel = (float)DRAG_PX / GFX_WIDTH;
+    TEST_ASSERT_FLOAT_WITHIN(TURN_EPSILON, -travel, pan.pan.x);
+    TEST_ASSERT_FLOAT_WITHIN(TURN_EPSILON, -travel, pan.pan.y);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, pan.yaw_turn);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, pan.pitch_turn);
+    const int edge = GFX_HEIGHT - INSIDE_STRIP;
+    TEST_ASSERT_FALSE(drag_on(&t, turned, HOME_EDGE, CENTRE_X, edge, CENTRE_X, CENTRE_Y).held);
+    (void)tap(&t);
+    const orbit_motion_input_t zoom =
+        drag_on(&t, PORTRAIT, HOME_EDGE, CENTRE_X, CENTRE_Y, CENTRE_X, CENTRE_Y + DRAG_PX);
+    const float expected = -DRAG_PX * ORBIT_MOTION_TOUCH_ZOOM_PER_SHORT_SIDE / GFX_WIDTH;
+    TEST_ASSERT_EQUAL_MEMORY(&expected, &zoom.zoom_turn, sizeof expected);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, zoom.pan.y);
+    orbit_motion_touch_init(&t);
+    (void)tap(&t);
+    const orbit_motion_input_t normal =
+        drag_on(&t, PORTRAIT, HOME_EDGE, CENTRE_X, CENTRE_Y, CENTRE_X, CENTRE_Y + DRAG_PX);
+    TEST_ASSERT_EQUAL_MEMORY(&expected, &normal.zoom_turn, sizeof expected);
+    orbit_motion_touch_init(&t);
+    const orbit_motion_input_t turn =
+        drag_on(&t, PORTRAIT, HOME_EDGE, CENTRE_X, CENTRE_Y, CENTRE_X + DRAG_PX, CENTRE_Y + DRAG_PX);
+    const float angle = DRAG_PX * per_px();
+    const float yaw = -angle;
+    TEST_ASSERT_EQUAL_MEMORY(&angle, &turn.pitch_turn, sizeof angle);
+    TEST_ASSERT_EQUAL_MEMORY(&yaw, &turn.yaw_turn, sizeof yaw);
+}
+
 void
 run_orbit_motion_touch_suite(void) {
+    RUN_TEST(test_pan_on_a_turned_panel_preserves_zoom_and_the_home_strip);
     RUN_TEST(test_orbit_motion_touch_a_tap_then_a_drag_down_zooms_in_without_turning);
     RUN_TEST(test_orbit_motion_touch_a_tap_then_a_drag_up_zooms_out_and_never_resets);
     RUN_TEST(test_orbit_motion_touch_a_lone_drag_turns_and_never_zooms);

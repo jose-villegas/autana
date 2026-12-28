@@ -106,6 +106,7 @@ flowchart LR
 | `clear` | the first instance of a picture, on its rows | start its pixels; the only hook colour and depth have |
 | `begin` | once per `raster_draw()`, before anything is drawn | read the `const render_view_t*` and the instances, keep its own state |
 | `writer` | once per instance | return a span writer, or none. The fill calls every writer after each span's colour and depth, with the span's depth, so each writes where that triangle won. With none, the fill runs exactly as without attachments, and the writers' code sits apart from it |
+| `curves` | in place of the thin curves' own draw; development builds | draw them, to the same pixels, and write its map with them: curves call no span writer |
 | `show` | `raster_show()` | paint the colour from it |
 
 A writer finds the pixels its triangle won by their depth equalling the

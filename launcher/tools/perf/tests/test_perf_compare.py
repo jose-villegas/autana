@@ -8,6 +8,7 @@ import random
 import sys
 import tempfile
 import unittest
+from autana_guard import FAKE_AUTANA
 from shell_job import ShellJobTests
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -76,7 +77,7 @@ def arguments(root, cap=16):
     return SimpleNamespace(out=root/'out', project_a=root/'a', project_b=root/'b',
                            suite=[('suite', '-', '-')], max_seeds=cap, alpha=.05,
                            threshold=1., rng_seed=9, timeout=1800, wait=3600, max_minutes=tool.DEFAULT_MAX_MINUTES,
-                           label_a='A', label_b='B')
+                           label_a='A', label_b='B', autana=FAKE_AUTANA)
 
 
 def record_for_rows(args, seed, values):
@@ -296,6 +297,7 @@ class AcquisitionTest(ShellJobTests, unittest.TestCase):
                 self.assertEqual(tool.main([
                     '--out', str(args.out), '--project-a', str(args.project_a), '--project-b', str(args.project_b),
                     '--suite', *args.suite[0], '--max-seeds', str(args.max_seeds), '--set-b', args.set_b[0],
+                    '--autana', FAKE_AUTANA,
                 ]), 0)
             plan = json.loads((args.out / 'plan.json').read_text())
             self.assertIs(plan['hot_tunables'], True)

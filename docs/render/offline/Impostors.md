@@ -55,7 +55,7 @@ flowchart LR
 |---|---|
 | Flat | a flat prototype's crossed cards keep only its own plane: the card draws the same surface again and only loses the baked vertex light |
 | Cost | cards that draw no fewer triangles than the geometry's coarsest cut save nothing; switching to them only pops |
-| Switch test | the impostor draws only where it is indistinguishable from the level it replaces (below) |
+| Switch test | count only heights with visible source pixels in the cumulative sweep; check parallax at every height |
 
 ## The switch test
 
@@ -79,9 +79,13 @@ as its source, as the level drawn there, and as the impostor.
 | Silhouette | the impostor's overlap with the source, summed from the smallest height up, is at least the level's |
 | Depth order | it shows no more pixels in front of or behind the wrong neighbour than the level does |
 
-The impostor switches in at the largest height where all three pass. A prototype that passes at every height
-drops its mesh levels. The runtime holds a copy far while its projected far error stays inside the LOD band, so a
-still camera never flickers between rungs.
+A height is measured if the source shows the copy in at least one pixel at that height or a smaller one.
+The impostor switches in at the largest measured height where all three tests pass. With no measured heights,
+the prototype keeps its mesh.
+
+The prototype drops its mesh levels if it switches at every measured height and meets the parallax bound at
+every height. The runtime holds a copy far while its projected far error stays inside the LOD band, so a still
+camera never flickers between rungs.
 
 ## Switch heights
 

@@ -376,10 +376,6 @@ set_up(const r3d_span_target_t* target, const r3d_span_vertex_t* const v[R3D_SPA
     su->y0 = y0;
     const float depth_scale = (float)R3D_SPAN_DEPTH_MAX;
     su->z = r3d_span_plane_scaled(&f, v[0]->z, v[1]->z, v[2]->z, depth_scale);
-    su->depth_max = R3D_SPAN_DEPTH_MAX;
-    if (target->skip_hidden) {
-        su->depth_max = r3d_span_depth_cap_max(r3d_span_depth_cap(v[0], v[1], v[2]));
-    }
     const float scale = 1.0F / (float)(1U << level);
     su->s = (r3d_span_plane_t){su->s.base * scale, su->s.dx * scale, su->s.dy * scale};
     su->t = (r3d_span_plane_t){su->t.base * scale, su->t.dx * scale, su->t.dy * scale};
@@ -469,6 +465,15 @@ r3d_span_textured_fill_with(const r3d_span_target_t* target, const r3d_span_vert
     const int32_t area2 = r3d_span_area2(a, b, c);
     if (draws_nothing(box, area2)) {
         return true;
+    }
+    su->depth_max = R3D_SPAN_DEPTH_MAX;
+    if (target->skip_hidden) {
+        const uint16_t cap = r3d_span_depth_cap(a, b, c);
+        /* Writers also visit equal depths. Only a colour draw can skip those. */
+        if (target->writer_count == 0 && r3d_span_hidden(target, cap, box)) {
+            return true;
+        }
+        su->depth_max = r3d_span_depth_cap_max(cap);
     }
     const r3d_span_vertex_t* const corners[R3D_SPAN_CORNERS] = {a, b, c};
     const set_up_result_t set = set_up(target, corners, uv, texture, whole, su);

@@ -83,6 +83,26 @@ class ReferencePoses(unittest.TestCase):
         self.drawn(DRAWN)
         self.check(2)
 
+    def test_projection_mismatch_names_both_files_and_sizes(self):
+        self.traced()
+        self.drawn(DRAWN)
+        with self.assertRaisesRegex(ValueError, r"render\.avi.*projection.*12x8.*differs.*8x8.*poses\.txt"):
+            reference_poses.checker(self.video, self.reference, viewport=(12, 8))
+
+    def test_unknown_scaled_and_rounded_viewports_keep_matching_poses(self):
+        self.traced()
+        self.drawn(DRAWN)
+        for viewport in (None, (16, 16), (8, 9)):
+            with self.subTest(viewport=viewport):
+                reference_poses.checker(self.video, self.reference, viewport=viewport)(0, 0)
+
+    def test_projection_allows_one_pixel_of_rounding_but_refuses_two(self):
+        self.traced(TRACED.replace("size 8 8", "size 184 224"))
+        self.drawn(DRAWN)
+        reference_poses.checker(self.video, self.reference, viewport=(369, 448))(0, 0)
+        with self.assertRaisesRegex(ValueError, "370x448.*184x224"):
+            reference_poses.checker(self.video, self.reference, viewport=(370, 448))
+
     def test_a_still_camera_is_refused_naming_the_frame(self):
         self.traced()
         self.drawn(STILL)

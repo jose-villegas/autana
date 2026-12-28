@@ -2,12 +2,13 @@
 import json
 import os
 from pathlib import Path
-import shlex
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+
+from autana_guard import FAKE_AUTANA, guard_path, stand_in_calls, with_path
 
 PERF = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PERF.parents[2] / "scripts/lib"))
@@ -44,6 +45,16 @@ def assert_fakes_ended(case, calls):
     case.assertEqual(alive, [], "fakes outlived their job")
 
 
+def job_environment(root, kind, mode):
+    """A replayed job's environment. GIT_DIR names no repository, so a real git
+    the fake failed to shadow stops at its first call and changes none."""
+    env = dict(os.environ, PERF_JOB_TEST_ROOT=str(root), PERF_JOB_KIND=kind,
+               PERF_JOB_MODE=mode, _AUTANA_DEVICE_LOCK_ROOT=str(root / "locks"),
+               GIT_DIR=(root / "no_repository").as_posix())
+    env.pop(TOKEN_ENV, None)
+    return env
+
+
 def replay(case, kind, mode="ok", extra=(), borrowed=False, script=None, same=False):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -51,8 +62,6 @@ def replay(case, kind, mode="ok", extra=(), borrowed=False, script=None, same=Fa
             header = root / side / "launcher/test/suites.h"
             header.parent.mkdir(parents=True)
             header.write_text("#define SUITE_FILTER_LEN 24\n#define SUITE_FILTER_MAX 4\n")
-        fake = PERF / "tests/fixtures/job_autana.py"
-        override = shlex.join([Path(sys.executable).as_posix(), fake.as_posix()])
         # Only the restore checkout uses git; no real worktree is modified.
         git = root / "bin/git"
         git.parent.mkdir()
@@ -60,10 +69,8 @@ def replay(case, kind, mode="ok", extra=(), borrowed=False, script=None, same=Fa
                        " *'worktree add'*) mkdir -p \"$6\" ;;\n"
                        "esac\nexit 0\n")
         git.chmod(0o755)
-        env = dict(os.environ, PERF_JOB_TEST_ROOT=str(root), PERF_JOB_KIND=kind,
-                   PERF_JOB_MODE=mode, PATH=str(git.parent) + os.pathsep + os.environ["PATH"],
-                   _AUTANA_DEVICE_LOCK_ROOT=str(root / "locks"))
-        env.pop(TOKEN_ENV, None)
+        guard_path(git.parent)
+        env = job_environment(root, kind, mode)
         if borrowed:
             env[TOKEN_ENV] = "outer-token"
         command = ["sh", str(script or PERF / ("perf_" + kind + ".sh"))]
@@ -71,7 +78,8 @@ def replay(case, kind, mode="ok", extra=(), borrowed=False, script=None, same=Fa
             command += [(root / "a").as_posix(), (root / ("a" if same else "b")).as_posix(), "--max-seeds", "8"]
         else:
             command += ["--build", "A=" + (root / "a").as_posix(), "--knob", "knob=1,2", "--runs", "1"]
-        command += ["-o", (root / "out").as_posix(), "--suite", "suite", "-", "-", "--autana", override, *extra]
+        command += ["-o", (root / "out").as_posix(), "--suite", "suite", "-", "-", "--autana", FAKE_AUTANA, *extra]
+        command = with_path(git.parent, command)
         held = mode in ("interrupt", "terminate", "queued")
         launch = command
         if held:
@@ -102,6 +110,7 @@ def replay(case, kind, mode="ok", extra=(), borrowed=False, script=None, same=Fa
             calls_file = root / "calls.jsonl"
             calls = [json.loads(line) for line in calls_file.read_text().splitlines()] if calls_file.exists() else []
             assert_fakes_ended(case, calls)
+            case.assertEqual(stand_in_calls(root), [], "the job reached an installed autana")
         finally:
             # Releases any fake still held, then ends the tree; a fake in a
             # nested session also quits once this directory is gone.
@@ -111,8 +120,11 @@ def replay(case, kind, mode="ok", extra=(), borrowed=False, script=None, same=Fa
                 process.communicate(timeout=STOP_SECONDS)
             except (subprocess.TimeoutExpired, ValueError):
                 pass
+        git_calls = (root / "git.log").read_text() if (root / "git.log").exists() else ""
         if "--no-restore" in extra:
-            case.assertNotIn("origin/main", (root / "git.log").read_text() if (root / "git.log").exists() else "")
+            case.assertNotIn("origin/main", git_calls)
+        elif calls or mode == "checkout_fail":
+            case.assertIn("origin/main", git_calls, "the restore checkout never reached the fake git")
         return result, calls
 
 

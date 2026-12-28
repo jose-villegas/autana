@@ -1,12 +1,19 @@
 """Board transport contracts without opening a physical port."""
+import contextlib
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
+
+import pexpect
+from pytest_embedded.log import DuplicateStdoutPopen
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "launcher/test/device"))
@@ -33,17 +40,218 @@ class RecipeStepTests(unittest.TestCase):
                 console_pytest.run_recipe(mock.Mock(), [step])
 
 
+BOOT_LINES = (b"rst:0xc (RTC_SW_CPU_RST),boot:0x8\n", b"RESET_REASON=POWERON\n",
+              console_pytest.qemu_run.LISTENING.encode(), b"BUILD_ID=host\n",
+              b"IMU_OK quarter=0 quarters=4 sample_ms=20 commit_ms=1580\n")
+QEMU_ASSERTION = "qemu-system-xtensa: ../system/physmem.c:2517: iotlb_to_section: Assertion failed"
+
+
+class Emulator(DuplicateStdoutPopen):
+    """A child process in QEMU's place, run and logged by the class the plugin's
+    QEMU is. It ends with `code` on a line saying die, after writing
+    QEMU_ASSERTION, and on nothing else."""
+
+    CHILD = ("import os, sys\n"
+             "for line in sys.stdin:\n"
+             "    if line.strip() == 'die':\n"
+             f"        print({QEMU_ASSERTION!r}, flush=True)\n"
+             "        os._exit(int(sys.argv[1]))\n"
+             "    print('got ' + line.strip(), flush=True)\n")
+
+    SOURCE = "QEMU"
+    REDIRECT_CLS = None
+
+    def __init__(self, folder, code=7):
+        super().__init__(None, [sys.executable, "-c", self.CHILD, str(code)],
+                         meta=SimpleNamespace(logdir=str(folder), logfile_extension=".log"))
+
+    def die(self):
+        self.write("die")
+        self.wait(PYTEST_TIMEOUT_S)
+
+    def log(self):
+        return Path(self._logfile).read_text()
+
+
+class DeadEmulatorTests(unittest.TestCase):
+    """The emulator's own exit code and last output outlive its death."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.emulator = Emulator(folder.name)
+        self.addCleanup(self.stop)
+        self.dut = mock.Mock(spec=["expect", "write", "qemu", "logfile"])
+        self.dut.qemu = self.emulator
+        self.dut.write.side_effect = self.emulator.write
+        self.expect = self.dut.expect
+        self.expect.side_effect = [[line] for line in BOOT_LINES]
+
+    def stop(self):
+        self.emulator.kill()
+        self.emulator.wait(PYTEST_TIMEOUT_S)
+        self.emulator.close()
+        with contextlib.suppress(OSError):
+            self.emulator.stdin.close()
+
+    def start(self):
+        self.fixture = console_pytest.console.__wrapped__(self.dut)
+        self.addCleanup(self.close_fixture)
+        shell = next(self.fixture)
+        self.expect.side_effect = None
+        self.expect.return_value = [b"BUILD_ID=host\n"]
+        return shell
+
+    def close_fixture(self):
+        with contextlib.suppress(console_pytest.QemuDied):
+            self.fixture.close()
+
+    def assert_names_the_death(self, error):
+        self.assertIn("returncode 7", str(error))
+        self.assertIn(QEMU_ASSERTION, str(error))
+        self.assertIn(self.emulator._logfile, str(error))
+
+    def test_teardown_names_the_exit_code_and_log_of_a_dead_emulator(self):
+        self.start()
+        self.emulator.die()
+        with self.assertRaises(console_pytest.QemuDied) as raised:
+            next(self.fixture)
+        self.assert_names_the_death(raised.exception)
+        self.assertIsInstance(raised.exception.__cause__, OSError)
+
+    def test_a_reply_that_never_comes_from_a_dead_emulator_names_it(self):
+        shell = self.start()
+
+        def die_waiting(*_, **__):
+            self.emulator.die()
+            raise pexpect.TIMEOUT("Not found")
+
+        self.expect.side_effect = die_waiting
+        with self.assertRaises(console_pytest.QemuDied) as raised:
+            shell.exchange("HOME", "HOME_OK")
+        self.assert_names_the_death(raised.exception)
+        self.assertIsInstance(raised.exception.__cause__, pexpect.TIMEOUT)
+
+    def test_a_log_that_cannot_be_read_does_not_hide_the_death(self):
+        shell = self.start()
+        self.emulator.die()
+        log = Path(self.emulator._logfile)
+        for name, path in (("missing", str(log.with_name("gone.log"))), ("a folder", str(log.parent)), ("unset", None)):
+            with self.subTest(name):
+                self.emulator._logfile = path
+                with self.assertRaises(console_pytest.QemuDied) as raised:
+                    shell.exchange("HOME", "HOME_OK")
+                self.assertIn("returncode 7", str(raised.exception))
+                self.assertIn("cannot be read", str(raised.exception))
+                self.assertIsInstance(raised.exception.__cause__, OSError)
+        del self.emulator._logfile
+        with self.assertRaisesRegex(console_pytest.QemuDied, "returncode 7"):
+            shell.exchange("HOME", "HOME_OK")
+
+    def test_an_emulator_that_dies_booting_is_named(self):
+        def die_booting(*_, **__):
+            self.emulator.die()
+            raise pexpect.TIMEOUT("Not found")
+
+        self.expect.side_effect = die_booting
+        with self.assertRaises(console_pytest.QemuDied) as raised:
+            next(console_pytest.console.__wrapped__(self.dut))
+        self.assert_names_the_death(raised.exception)
+
+    def test_an_emulator_that_dies_after_the_last_reply_fails_the_teardown(self):
+        self.start()
+
+        def reply_then_die(*_, **__):
+            self.emulator.die()
+            return [b"BUILD_ID=host\n"]
+
+        self.expect.side_effect = reply_then_die
+        with self.assertRaises(console_pytest.QemuDied) as raised:
+            next(self.fixture)
+        self.assert_names_the_death(raised.exception)
+
+    def test_a_live_emulator_that_does_not_answer_is_still_a_timeout(self):
+        shell = self.start()
+        self.expect.side_effect = pexpect.TIMEOUT("Not found")
+        with self.assertRaises(pexpect.TIMEOUT):
+            shell.exchange("HOME", "HOME_OK")
+        with self.assertRaises(pexpect.TIMEOUT):
+            next(self.fixture)
+        self.assertIsNone(self.emulator.poll())
+
+    def test_a_firmware_crash_is_not_called_the_emulators(self):
+        self.start()
+        self.expect.return_value = [b"Guru Meditation"]
+        self.emulator.die()
+        with self.assertRaisesRegex(AssertionError, "crash or reset"):
+            self.dut.expect("HOME_OK")
+
+    def test_a_healthy_emulator_is_released_and_left_running(self):
+        self.start()
+        with self.assertRaises(StopIteration):
+            next(self.fixture)
+        deadline = time.monotonic() + PYTEST_TIMEOUT_S
+        while "got IMU release" not in self.emulator.log() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.emulator.log().splitlines()[-2:], ["got " + console_pytest.BUILD_ID_REQUEST, "got IMU release"])
+        self.assertIsNone(self.emulator.poll())
+
+    def test_a_signal_is_named_beside_its_number(self):
+        self.assertEqual(console_pytest.exit_text(-signal.SIGSEGV), f"{-signal.SIGSEGV} (SIGSEGV)")
+        self.assertEqual(console_pytest.exit_text(7), "7")
+        self.assertEqual(console_pytest.exit_text(0), "0")
+
+    def test_the_tests_own_failure_is_reported_beside_the_death(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "conftest.py").write_text(textwrap.dedent(f'''
+                import sys
+                from unittest import mock
+                import pytest
+                sys.path[:0] = {[str(ROOT / "launcher/test/device"), str(ROOT / "launcher/test/tests")]!r}
+                import test_board_transport as transport
+                from console_pytest import console
+
+                @pytest.fixture
+                def dut(tmp_path):
+                    emulator = transport.Emulator(tmp_path)
+                    dut = mock.Mock(spec=["expect", "write", "qemu", "logfile"])
+                    dut.qemu = emulator
+                    dut.write.side_effect = emulator.write
+                    dut.expect.side_effect = [[line] for line in transport.BOOT_LINES]
+                    yield dut
+                    emulator.kill()
+                    emulator.wait()
+            '''))
+            (path / "test_inner.py").write_text(textwrap.dedent('''
+                def test_body_fails_then_emulator_dies(console):
+                    console.dut.qemu.die()
+                    assert 1 + 1 == 3, "the body's own failure"
+            '''))
+            result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(path)],
+                                    cwd=path, capture_output=True, text=True, timeout=PYTEST_TIMEOUT_S)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertRegex(result.stdout, r"1 failed,.* 1 error")
+            self.assertIn("the body's own failure", result.stdout)
+            self.assertIn("returncode 7", result.stdout)
+            self.assertIn(QEMU_ASSERTION, result.stdout)
+
+
+def running_qemu_dut():
+    """A mock DUT whose emulator is still running."""
+    dut = mock.Mock(spec=["expect", "write", "qemu"])
+    dut.qemu.wait.side_effect = subprocess.TimeoutExpired("qemu", 0)
+    return dut
+
+
 class BoardTransportTests(unittest.TestCase):
     def test_qemu_waits_for_boot_before_probing(self):
-        dut = mock.Mock(spec=["expect", "write", "qemu"])
-        dut.expect.side_effect = [[line] for line in (
-            b"rst:0xc (RTC_SW_CPU_RST),boot:0x8\n", b"RESET_REASON=POWERON\n",
-            console_pytest.qemu_run.LISTENING.encode(), b"BUILD_ID=host\n",
-            b"IMU_OK quarter=0 quarters=4 sample_ms=20 commit_ms=1580\n")]
-        original_expect = dut.expect
+        dut = running_qemu_dut()
+        dut.expect.side_effect = [[line] for line in BOOT_LINES]
+        original_expect, original_write = dut.expect, dut.write
         fixture = console_pytest.console.__wrapped__(dut)
         next(fixture)
-        self.assertEqual(dut.write.call_args_list[0], mock.call(console_pytest.BUILD_ID_REQUEST))
+        self.assertEqual(original_write.call_args_list[0], mock.call(console_pytest.BUILD_ID_REQUEST))
         self.assertEqual(original_expect.call_count, 5)
         fixture.close()
 
@@ -67,7 +275,7 @@ class BoardTransportTests(unittest.TestCase):
             consumed[0] = first.end()
             return [first.group(0)]
 
-        dut = mock.Mock(spec=["expect", "write", "qemu"])
+        dut = running_qemu_dut()
         dut.expect.side_effect = expect
         fixture = console_pytest.console.__wrapped__(dut)
         next(fixture)
@@ -81,10 +289,11 @@ class BoardTransportTests(unittest.TestCase):
                 dut = mock.Mock(spec=["expect", "write", "serial"])
                 dut.serial = object()
                 dut.expect.return_value = [line]
+                original_write = dut.write
                 fixture = console_pytest.console.__wrapped__(dut)
                 with self.assertRaisesRegex(AssertionError, "crash or reset"):
                     next(fixture)
-                self.assertEqual(dut.write.call_args_list[0], mock.call(console_pytest.BUILD_ID_REQUEST))
+                self.assertEqual(original_write.call_args_list[0], mock.call(console_pytest.BUILD_ID_REQUEST))
 
     def test_board_reset_after_startup_fails_the_exchange(self):
         dut = mock.Mock(spec=["expect", "write", "serial"])

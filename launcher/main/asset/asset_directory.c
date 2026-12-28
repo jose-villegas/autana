@@ -2,8 +2,8 @@
 
 #include <string.h>
 
-#include "asset/asset_bytes.h"
 #include "asset/asset_directory_format.h"
+#include "collections/bytes.h"
 #include "hash/crc32.h"
 
 static const uint8_t*
@@ -23,7 +23,7 @@ asset_directory_size(const void* head, size_t available) {
     if (bytes == NULL || available < ASSET_DIRECTORY_HEADER_SIZE || memcmp(bytes, ASSET_DIRECTORY_MAGIC, 4) != 0) {
         return 0;
     }
-    const uint32_t count = asset_read_u32(bytes + ASSET_DIRECTORY_HEADER_COUNT);
+    const uint32_t count = bytes_read_u32(bytes + ASSET_DIRECTORY_HEADER_COUNT);
     if (count > (UINT32_MAX - ASSET_DIRECTORY_HEADER_SIZE) / ASSET_DIRECTORY_ROW_SIZE) {
         return 0;
     }
@@ -37,8 +37,8 @@ check_rows(const uint8_t* bytes, uint32_t count, uint32_t region) {
     uint32_t end = ASSET_DIRECTORY_HEADER_SIZE + (count * ASSET_DIRECTORY_ROW_SIZE);
     for (uint32_t i = 0; i < count; i++) {
         const uint8_t* row = row_at(bytes, i);
-        const uint32_t offset = asset_read_u32(row + ASSET_DIRECTORY_ROW_OFFSET);
-        const uint32_t size = asset_read_u32(row + ASSET_DIRECTORY_ROW_AT_SIZE);
+        const uint32_t offset = bytes_read_u32(row + ASSET_DIRECTORY_ROW_OFFSET);
+        const uint32_t size = bytes_read_u32(row + ASSET_DIRECTORY_ROW_AT_SIZE);
         if (!name_is_valid(row) || offset % ASSET_MMU_PAGE_SIZE != 0 || offset < end) {
             return ASSET_ERR_BOUNDS;
         }
@@ -68,7 +68,7 @@ asset_directory_open(asset_directory_t* directory, const void* base, size_t size
     if (memcmp(bytes, ASSET_DIRECTORY_MAGIC, 4) != 0) {
         return ASSET_ERR_MAGIC;
     }
-    if (asset_read_u32(bytes + ASSET_DIRECTORY_HEADER_VERSION) != ASSET_DIRECTORY_VERSION) {
+    if (bytes_read_u32(bytes + ASSET_DIRECTORY_HEADER_VERSION) != ASSET_DIRECTORY_VERSION) {
         return ASSET_ERR_VERSION;
     }
     const uint32_t end = asset_directory_size(bytes, size);
@@ -76,10 +76,10 @@ asset_directory_open(asset_directory_t* directory, const void* base, size_t size
         return ASSET_ERR_TRUNCATED;
     }
     if (crc32_update(0, bytes + ASSET_DIRECTORY_HEADER_VERSION, end - ASSET_DIRECTORY_HEADER_VERSION)
-        != asset_read_u32(bytes + ASSET_DIRECTORY_HEADER_CRC)) {
+        != bytes_read_u32(bytes + ASSET_DIRECTORY_HEADER_CRC)) {
         return ASSET_ERR_CRC;
     }
-    const uint32_t count = asset_read_u32(bytes + ASSET_DIRECTORY_HEADER_COUNT);
+    const uint32_t count = bytes_read_u32(bytes + ASSET_DIRECTORY_HEADER_COUNT);
     const asset_status_t rows = check_rows(bytes, count, region);
     if (rows == ASSET_OK) {
         *directory = (asset_directory_t){.base = bytes, .count = count};
@@ -96,8 +96,8 @@ asset_directory_entry(const asset_directory_t* directory, uint32_t index, const 
     }
     const uint8_t* row = row_at(directory->base, index);
     *name = (const char*)row;
-    *slot = (asset_slot_t){.offset = asset_read_u32(row + ASSET_DIRECTORY_ROW_OFFSET),
-                           .size = asset_read_u32(row + ASSET_DIRECTORY_ROW_AT_SIZE)};
+    *slot = (asset_slot_t){.offset = bytes_read_u32(row + ASSET_DIRECTORY_ROW_OFFSET),
+                           .size = bytes_read_u32(row + ASSET_DIRECTORY_ROW_AT_SIZE)};
     return ASSET_OK;
 }
 

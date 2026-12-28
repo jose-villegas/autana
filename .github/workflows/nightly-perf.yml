@@ -25,11 +25,12 @@ permissions:
 
 env:
   NIGHTLY_SUITES: |
+    suite_job|test_empty_fork_join_cost|-
     run_sand_perf_suite|-|python3 launcher/main/apps/sand/tools/report_performance.py @CAPTURE@ @TABLE@ --source @PROJECT@/launcher/main/apps/sand/tests/suite_sand_perf.c
     run_sponza_perf_suite|-|-
     run_render_lab_frame_profile_suite|-|-
     run_capybara_perf_suite|-|python3 launcher/main/apps/render_lab/tools/report_performance.py @CAPTURE@ @TABLE@ --table
-    run_water_perf_suite|-|-
+    run_water_perf_suite|-|python3 launcher/main/apps/render_lab/tools/water_tables.py --perf-table @CAPTURE@ @TABLE@
     run_stress_perf_suite|-|-
   NIGHT_START: ${{ vars.NIGHT_START }}
   NIGHT_ZONE: ${{ vars.NIGHT_ZONE }}
@@ -87,7 +88,8 @@ jobs:
       # A command that reaches other machines' boards (nightly/scoped_chain.py); unset, this machine's only.
       REMOTE_LANE_COMMAND: ${{ vars.REMOTE_LANE_COMMAND }}
     outputs:
-      # True when every lane ran its suites to the end, whatever they reported (scoped_chain.py night).
+      # True when every lane ran its suites to the end, whatever they reported; skipped when boards were seen
+      # but no lane started (scoped_chain.py night). Empty when the night never reported.
       boards_ran: ${{ steps.lanes.outputs.boards_ran }}
     runs-on: [self-hosted, windows, board]
     # Hang guard under the 24 h GITHUB_TOKEN life; work gets a fresh token after the hosted wait.
@@ -265,8 +267,9 @@ jobs:
           persist-credentials: false
 
       # Failed tests (a scene over its frame-time ceiling) leave the nightly red, not the boards down.
+      # A skipped night (boards_ran is skipped) matches no step here: both alarms stay as they are.
       - name: Raise the board-ci-down alarm
-        if: needs.nightly.result == 'cancelled' || (needs.nightly.result != 'skipped' && needs.nightly.outputs.boards_ran != 'true')
+        if: needs.nightly.result == 'cancelled' || (needs.nightly.result != 'skipped' && needs.nightly.outputs.boards_ran != 'true' && needs.nightly.outputs.boards_ran != 'skipped')
         env:
           BOARD_RESULT: ${{ needs.nightly.result }}
         run: python3 scripts/ci/board_alarm.py raise --kind down --errors --reason "nightly job $BOARD_RESULT; the boards did not run every suite"

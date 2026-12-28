@@ -172,7 +172,7 @@ The declaration is one unindented line of bare names; PACKAGE-REQUIRES refuses a
 
 | Rule | Checks |
 |---|---|
-| PACKAGE-INCLUDE | a package reaching into the firmware or into a package it does not declare (directly or through a declared one); `launcher/test/check_packages_alone.sh` compiles each package file with only those include roots |
+| PACKAGE-INCLUDE | a package reaching into the firmware or into a package it does not declare (directly or through a declared one); `launcher/test/check_packages_alone.sh` compiles each package file with only those include roots, and each public header as C++20 too |
 | PACKAGE-REQUIRES | each declared name is another package (it has an `include/`), and none reaches back to the declaring package: dependencies run one way |
 | PACKAGE-CONFIG | `CONFIG_<PACKAGE>_` settings in C/H sources, `CMakeLists.txt` and `Kconfig`, and `<PACKAGE>_` names for Kconfig entries, folder name uppercased; comments are ignored |
 

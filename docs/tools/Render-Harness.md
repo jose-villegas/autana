@@ -397,6 +397,26 @@ A host consumer adds `launcher/tools/render` with `add_subdirectory()` and links
 the chosen target. Its interface sources compile with the consumer's defines;
 package libraries supply their own targets.
 
+`autana_render` builds a host DLL or shared object instead. Loupe calls its
+one export, `autana_render_library()`, and checks the interface number,
+table size, ordered signatures and layout against `render_library.h` before
+calling a slot. Set the pack folder before opening a run. One loaded image
+has one host: close the run and free its checkpoints before the next open,
+and call `render_library_shutdown()` before the last unload.
+`transform_set_local()` moves a camera on; a host that jumps it, as one does
+redrawing a paused frame from a new pose, calls `camera_cut()` too.
+
+Declare each slot once in `RENDER_EXPORTS`. A changed signature, order or
+meaning needs a new `AUTANA_RENDER_INTERFACE` and a matching consumer.
+Keep the first two words fixed. For shared structs list each accessed
+field in `render_layout`, including nested fields and the enum values the
+consumer interprets. Include size and alignment for values and storage
+the caller supplies, not private tails behind borrowed pointers. Bump the
+interface for an incompatible layout. The number of debug views is not part
+of it: a consumer lists them by calling `render_context_debug_view_name()`
+from `RENDER_DEBUG_VIEW_SHADED` up until it returns NULL. Run `ctest --test-dir build/render-host`
+after the standalone build to check loading and reopening.
+
 Scene builds use CMake under their output folder. `--deps` reads a temporary
 build's compile database without compiling or leaving output files.
 The standalone compile check is
@@ -717,7 +737,13 @@ revision: `reference_render.py` draws the poses, `FILE` sampled at the renderer'
 `--dt` by `tools/anim/track_host.py --every`, once per scene, poses and
 `--samples`, and the render's frames are scored against them. The traced
 set keeps its poses in `poses.txt`, and a scored frame whose `.poses.csv` row
-is missing or stands anywhere else is refused (`reference_poses.py`). It writes
+is missing or stands anywhere else is refused (`reference_poses.py`).
+
+Scoring rejects video frames that scale the reference width and height
+unequally and material ID captures whose viewport aspect differs from the
+reference by more than one pixel of rounding.
+
+`render_compare.sh` writes
 `<label>.mp4` (reference, render, error heatmap) at `--fps`
 30, 40, 60 or 80, and one reference line per frame in `summary.txt`. The
 header of `render_compare.sh` has the details. For a direct

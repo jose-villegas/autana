@@ -1,0 +1,96 @@
+# Masked cards
+
+A railing can take hundreds of triangles to model. A flat row of bars can
+fit on two. The importer projects the bars onto a fixed quad and stores a
+one-bit mask. The renderer draws the lit colour where the bit is set and
+leaves the view through the gaps untouched.
+
+![Solid bars project onto a two-triangle quad. Its mask keeps the bars and lets the background show through the gaps.](../images/railing-card.svg)
+
+The [import settings](Mesh-Import.md#cards) control card selection. The
+[card reports](Mesh-Import.md#card-reports) list coverage, silhouette and
+triangle costs by group.
+
+## What replaces the source
+
+The importer gives each source triangle to at most one replacement. It
+removes those faces from the remaining mesh before fitting curves or
+simplifying. The full source still casts shadows and bounces light.
+
+1. **Rows and lattices.** The importer treats a row of bars or a lattice
+   as one unit. It looks for repeated slender bars and regular gaps.
+   It projects a welded lattice through its full depth onto one plane.
+   For a curved railing it wraps adjoining quads along the bend and
+   also tries a separate [curve](Mesh-Import.md#curves) for the rail.
+   A grille that barely shifts against its window across probe views
+   stays with the window.
+2. **Cut-out materials.** The importer fits [clouds of cards](#leaves-at-different-depths)
+   to the remaining faces, favouring visible area across [probes](Mesh-Import.md#probes).
+3. **Fully masked parts.** The [alpha mask](Mesh-Import.md#alpha_mask) can
+   drop both triangles of a fence even when its texture contains visible
+   bars. Unclaimed parts get another chance, ranked by visible training
+   pixels per drawn triangle within `CARD_FALLBACK_SHARE` of the budget.
+
+The importer and camera references identify a `unit` by source object
+name and zero-based index within that object. A material match lists
+units already taken in `exclude_units`.
+
+## Keeping bars visible
+
+The nearest training view sets the sampling scale. Bar width and page size
+limit the texel size. On a unit mask, even one opaque subsample keeps the
+texel.
+
+At half resolution, several blocks can have the same coverage. Ordinary
+Bayer ordering can break a vertical bar into dots. Breaking ties across
+the bars keeps continuous columns at the same coverage.
+
+![Left: source stripes. Middle: Bayer ties produce a checkerboard. Right: ties across the bars preserve stripes at half size.](../images/unit-mask-ties.png)
+
+The importer packs the masks into [MASK1 pages](../../assets/formats/LTEX.md)
+with [UV coordinates](../../assets/formats/LUVS.md). Rigid copies of the
+same handedness share the shape and pages, with separate baked lighting.
+Cards use mask mips and keep the same triangles at every distance.
+
+## Leaves at different depths
+
+A single plane can show a full crown from the front and vanish edge-on.
+The importer fits several fixed planes through the leaves. Each mask
+captures foliage near its plane. Together they form a *billboard cloud*.<sup>[[133]](../../Citations.md#decoret-2003)</sup>
+
+![Leaves at three depths become three masked planes. From a second angle the same planes overlap differently and reveal gaps.](../images/leaf-cloud.svg)
+
+If the best **fitted** cloud misses the silhouette threshold in training
+views or the available ring of views around the plant, the importer tries
+**crossed** planes through the centre. These capture the full depth of
+the cluster. Both attempts face the same coverage, spill and silhouette
+checks. Accepted cards draw at every distance. An [impostor](Impostors.md)
+switches in only when its object appears small enough.
+
+In the [Bistro report](data/bistro-street-fitted-full-cards.csv), fitted
+cards cover four ivy objects; seven stay in the rest mesh. Neither the
+green nor the orange linden group got cards. For leaves left as geometry,
+[alpha filtering](Mesh-Import.md#alpha_mask) drops mostly transparent
+triangles. Optional [thinning](Mesh-Import.md#thin) keeps a share of the
+remaining pieces and enlarges them to preserve area.
+
+## Card price
+
+First compare silhouettes against the [alpha-tested source](Bake-Method.md#fidelity-against-a-reference).
+Coverage measures how much of the source remains visible. Spill measures
+how much of the card fills empty space. The importer checks intersection
+over union on training views and, when available, a ring of side views.
+Material groups must also cover each object they replace.
+
+For groups that pass, the fit chooses the lower **error + price × drawn
+triangles**. Geometry wins ties.<sup>[[174]](../../Citations.md#shoham-1988)</sup><sup>[[175]](../../Citations.md#sullivan-1998)</sup>
+Error sums blurred CIE76 colour differences on held-out probe faces.
+The price estimates how much error one more triangle saves near the
+scene budget. Each copy counts. If the selection exceeds the budget,
+the importer retries at a higher price, then falls back to the all-card
+allocation it already verified.
+
+A masked quad that wins as geometry keeps its original two triangles
+and gets a mask sampled at its source UVs. For unclaimed rows, the
+importer can reserve a two-sided rectangle per visible bar so the
+shared simplification budget cannot erase the whole row.

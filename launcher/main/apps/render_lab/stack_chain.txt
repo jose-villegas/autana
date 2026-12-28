@@ -10,6 +10,7 @@ indirect lab_frame : scene_baked_status
 indirect lab_frame : scene_capybara_frame capybara_status
 indirect lab_update : scene_capybara_sponza_update scene_herd_update scene_stress_update scene_water_update render_lab_fly_frame
 indirect lab.c:steer_scene : scene_capybara_orbit scene_herd_orbit render_lab_flying
+indirect lab.c:toggle_drag : scene_capybara_orbit scene_herd_orbit
 indirect lab_console : scene_capybara_console render_lab_fly_console
 indirect lab_path_duration_ms lab.c:shown_path : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path scene_capybara_sponza_path
 indirect lab_seek_path : scene_baked_path capybara_path scene_herd.c:scene_herd_path scene_stress.c:scene_stress_path scene_capybara_sponza_path scene_herd.c:seek_walk scene_stress.c:seek_flap scene_capybara_sponza.c:seek_run

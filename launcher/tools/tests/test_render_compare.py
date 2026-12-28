@@ -538,6 +538,13 @@ class VideoTest(unittest.TestCase):
         self.assertEqual(seen, [(4.0, 0, (8, 8)), (4.0, 1, (8, 8))])
         self.assertEqual((len(values), total.mean_delta_e), (2, 0.0))
 
+    def test_reference_video_refuses_a_height_that_does_not_match_the_width_scale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            video = self.write_avi(tmp, "a.avi", [Image.new("RGB", (8, 6), DRAWN)])
+            Image.new("RGB", (4, 4), DRAWN).save(Path(tmp) / "0000.png")
+            with self.assertRaisesRegex(ValueError, "frame 0.*8x6.*4x4.*8x8"):
+                render_compare.reference_video(video, tmp)
+
     def test_main_writes_one_reference_line_per_frame_and_their_mean_to_the_summary(self):
         render = Image.new("RGB", (8, 8), DRAWN)
         with tempfile.TemporaryDirectory() as tmp:

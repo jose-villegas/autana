@@ -25,6 +25,7 @@ void
 orbit_motion_init(orbit_motion_t* orbit, vec3f_t target, orbit_motion_state_t home, orbit_motion_limits_t limits) {
     *orbit = (orbit_motion_t){
         .target = target,
+        .home_target = target,
         .home = clamp_state(home, &limits),
         .limits = limits,
         .fling_half_life_s = ORBIT_MOTION_FLING_HALF_LIFE_S,
@@ -38,11 +39,17 @@ orbit_motion_init(orbit_motion_t* orbit, vec3f_t target, orbit_motion_state_t ho
  * for the fling when it lets go. */
 static void
 steer(orbit_motion_t* orbit, const orbit_motion_input_t* input, float dt) {
+    vec3f_t travel = vec3f_zero();
+    if (!vec2f_equal(input->pan, vec2f_zero())) {
+        travel = quatf_rotate(orbit_motion_pose(orbit).rotation, (vec3f_t){input->pan.x, input->pan.y, 0.0F});
+        orbit->target = vec3f_add(orbit->target, vec3f_scale(travel, expf(orbit->at.log_dist)));
+    }
     orbit->at.yaw += input->yaw_turn;
     orbit->at.pitch += input->pitch_turn;
     orbit->at.log_dist += input->zoom_turn;
     if (dt > 0.0F) {
         const float k = 1.0F - smooth_decay(dt, orbit->drag_velocity_half_life_s);
+        orbit->pan_velocity = vec3f_lerp(orbit->pan_velocity, vec3f_scale(travel, 1.0F / dt), k);
         orbit->velocity.yaw += (input->yaw_turn / dt - orbit->velocity.yaw) * k;
         orbit->velocity.pitch += (input->pitch_turn / dt - orbit->velocity.pitch) * k;
         orbit->velocity.log_dist += (input->zoom_turn / dt - orbit->velocity.log_dist) * k;
@@ -52,6 +59,23 @@ steer(orbit_motion_t* orbit, const orbit_motion_input_t* input, float dt) {
 static bool
 settled(float e, float v) {
     return fabsf(e) < ORBIT_MOTION_RESET_SETTLED && fabsf(v) < ORBIT_MOTION_RESET_SETTLED;
+}
+
+static bool
+spring_target(orbit_motion_t* orbit, float dt) {
+    const float distance = expf(orbit->home.log_dist);
+    vec3f_t e = vec3f_scale(vec3f_sub(orbit->target, orbit->home_target), 1.0F / distance);
+    vec3f_t* v = &orbit->pan_velocity;
+    follow_spring(&e.x, &v->x, dt, orbit->reset_time_s);
+    follow_spring(&e.y, &v->y, dt, orbit->reset_time_s);
+    follow_spring(&e.z, &v->z, dt, orbit->reset_time_s);
+    if (settled(e.x, v->x) && settled(e.y, v->y) && settled(e.z, v->z)) {
+        orbit->target = orbit->home_target;
+        *v = vec3f_zero();
+        return true;
+    }
+    orbit->target = vec3f_add(orbit->home_target, vec3f_scale(e, distance));
+    return false;
 }
 
 static void
@@ -64,7 +88,7 @@ spring_home(orbit_motion_t* orbit, float dt) {
     follow_spring(&log_dist, &orbit->velocity.log_dist, dt, orbit->reset_time_s);
     orbit->at =
         (orbit_motion_state_t){orbit->home.yaw + yaw, orbit->home.pitch + pitch, orbit->home.log_dist + log_dist};
-    if (settled(yaw, orbit->velocity.yaw) && settled(pitch, orbit->velocity.pitch)
+    if (spring_target(orbit, dt) && settled(yaw, orbit->velocity.yaw) && settled(pitch, orbit->velocity.pitch)
         && settled(log_dist, orbit->velocity.log_dist)) {
         orbit->at = orbit->home;
         orbit->velocity = (orbit_motion_state_t){0};
@@ -79,6 +103,19 @@ coast(float* x, float* v, float dt, float half_life) {
     if (fabsf(*v) < ORBIT_MOTION_COAST_REST) {
         *v = 0.0F;
     }
+}
+
+static void
+coast_target(orbit_motion_t* orbit, float dt) {
+    vec3f_t* v = &orbit->pan_velocity;
+    if (vec3f_equal(*v, vec3f_zero())) {
+        return;
+    }
+    vec3f_t travel = vec3f_zero();
+    coast(&travel.x, &v->x, dt, orbit->fling_half_life_s);
+    coast(&travel.y, &v->y, dt, orbit->fling_half_life_s);
+    coast(&travel.z, &v->z, dt, orbit->fling_half_life_s);
+    orbit->target = vec3f_add(orbit->target, vec3f_scale(travel, expf(orbit->at.log_dist)));
 }
 
 /* Keeps yaw in one turn and stops whatever runs into a limit. */
@@ -105,6 +142,7 @@ orbit_motion_update(orbit_motion_t* orbit, const orbit_motion_input_t* input, fl
         if (orbit->resetting) {
             spring_home(orbit, dt_s);
         } else {
+            coast_target(orbit, dt_s);
             coast(&orbit->at.yaw, &orbit->velocity.yaw, dt_s, orbit->fling_half_life_s);
             coast(&orbit->at.pitch, &orbit->velocity.pitch, dt_s, orbit->fling_half_life_s);
             coast(&orbit->at.log_dist, &orbit->velocity.log_dist, dt_s, orbit->fling_half_life_s);

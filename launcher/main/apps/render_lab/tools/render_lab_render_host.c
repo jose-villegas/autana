@@ -94,9 +94,7 @@ static FILE* poses;
  * the run took it (render_counts.h). */
 static const char* path_hits_path;
 
-/* --perf-poses, with a stress scene: its perf_poses frames, frame i seeked to
- * i / perf_poses of the way along its camera's clip, the poses
- * suite_stress_perf replays on a board. */
+/* --perf-poses: frame i draws stress suite pose i, including held cameras. */
 static const stress_params_t* perf_poses;
 
 /* --transforms PATH: local transforms after each update, keyed by entity name. */
@@ -364,6 +362,15 @@ options(int argc, char** argv) {
            && tune_options(argc, argv, "--tune");
 }
 
+static void
+seek_perf_pose(int index) {
+    const uint32_t duration_ms = lab_path_duration_ms(&render_lab);
+    if (duration_ms == 0 || !lab_seek_path(&render_lab, stress_pose_ms(perf_poses, duration_ms, index))) {
+        (void)fprintf(stderr, "render_lab_render_host: --perf-poses: the camera's clip did not seek\n");
+        exit(EXIT_FAILURE);
+    }
+}
+
 static bool
 setup(int quarter) {
     const app_t* registered = app_list();
@@ -387,6 +394,9 @@ setup(int quarter) {
     }
     if (!tune_options(option_count, option_args, "--live-tune")) {
         return false;
+    }
+    if (perf_poses != NULL) {
+        seek_perf_pose(0);
     }
     if (pose_path != NULL && (poses = render_rows_open(pose_path, "[", "render_lab_render_host")) == NULL) {
         return false;
@@ -429,16 +439,6 @@ dump_raster(int index) {
                          && fwrite(raster_depth(raster), sizeof(uint16_t), pixels, out) == pixels;
     if (out == NULL || fclose(out) != 0 || !written) {
         (void)fprintf(stderr, "render_lab_render_host: cannot write %s\n", path);
-        exit(EXIT_FAILURE);
-    }
-}
-
-/* --perf-poses: the pose frame `index` replays. */
-static void
-seek_perf_pose(int index) {
-    const uint32_t duration_ms = lab_path_duration_ms(&render_lab);
-    if (duration_ms == 0 || !lab_seek_path(&render_lab, stress_pose_ms(perf_poses, duration_ms, index))) {
-        (void)fprintf(stderr, "render_lab_render_host: --perf-poses: the camera's clip did not seek\n");
         exit(EXIT_FAILURE);
     }
 }
@@ -499,9 +499,9 @@ draw(const provider_frame_t* frame) {
         render_pose_row(&poses, frame);
     }
     ui_clear_band_overlay();
-    /* The frame watch's frames past the image's hold the last pose. */
-    if (perf_poses != NULL && frame->index < frame->count) {
-        seek_perf_pose(frame->index);
+    /* Extra frame-watch frames hold the last measured pose. */
+    if (perf_poses != NULL && frame->index + 1 < frame->count) {
+        seek_perf_pose(frame->index + 1);
     }
     input_t in = tap ? frame->input : (input_t){0};
     in.boot.pressed = menu && frame->index == 0;

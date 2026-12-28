@@ -8,24 +8,43 @@
 #include <stdint.h>
 #include <string.h>
 #include "asset/asset_pack.h"
+#include "collections/bytes.h"
 
 #define ASSET_ENTRY_UNVERSIONED 0U
 
 /* Version zero identifies a format without a version field. */
 static inline asset_status_t
-asset_entry_validate(asset_view_t entry, uint16_t version, uint32_t version_offset, uint32_t header_size,
-                     uint32_t alignment) {
+asset_entry_version(asset_view_t entry, uint16_t version, uint32_t offset) {
+    if (version == ASSET_ENTRY_UNVERSIONED) {
+        return ASSET_OK;
+    }
+    if (entry.data == NULL || offset > entry.size || entry.size - offset < sizeof(uint16_t)) {
+        return ASSET_ERR_BOUNDS;
+    }
+    return bytes_read_u16(entry.data + offset) == version ? ASSET_OK : ASSET_ERR_VERSION;
+}
+
+static inline asset_status_t
+asset_entry_bounds(asset_view_t entry, uint32_t header_size, uint32_t alignment) {
     if (entry.data == NULL || entry.size < header_size || (uintptr_t)entry.data % alignment != 0) {
         return ASSET_ERR_BOUNDS;
     }
-    if (version != ASSET_ENTRY_UNVERSIONED) {
-        uint16_t stored_version;
-        memcpy(&stored_version, entry.data + version_offset, sizeof stored_version);
-        if (stored_version != version) {
-            return ASSET_ERR_VERSION;
-        }
-    }
     return ASSET_OK;
+}
+
+static inline asset_status_t
+asset_entry_validate(asset_view_t entry, uint16_t version, uint32_t version_offset, uint32_t header_size,
+                     uint32_t alignment) {
+    const asset_status_t status = asset_entry_bounds(entry, header_size, alignment);
+    return status == ASSET_OK ? asset_entry_version(entry, version, version_offset) : status;
+}
+
+/* Earlier versions of some formats can have shorter headers. */
+static inline asset_status_t
+asset_entry_validate_version_first(asset_view_t entry, uint16_t version, uint32_t version_offset, uint32_t header_size,
+                                   uint32_t alignment) {
+    const asset_status_t status = asset_entry_version(entry, version, version_offset);
+    return status == ASSET_OK ? asset_entry_bounds(entry, header_size, alignment) : status;
 }
 
 static inline asset_status_t

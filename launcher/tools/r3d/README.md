@@ -197,7 +197,8 @@ It prints a table sorted by mean ΔE.
 ### Material ID differences
 
 Compare a triangle ID capture against the full source from `launcher/`.
-`POSES` must match the capture's camera positions, directions and lens.
+The comparison refuses a capture whose camera positions, directions, lens or
+viewport aspect differ from `POSES`, allowing one pixel of aspect rounding.
 
 ```sh
 render_host --scene ID --object OBJECT --view triangles --ids IDS_DIR -o frame.bmp

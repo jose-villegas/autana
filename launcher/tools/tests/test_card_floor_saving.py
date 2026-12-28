@@ -248,7 +248,8 @@ class CardPriceTest(unittest.TestCase):
         self.priced_choice([(saving, 2., 0.), (saving, 4., 0.)], seen, minimum=0, rates=[1., 3., 1., 3., 1.])
         self.assertEqual(seen, [2, 0])
 
-    def test_scoring_uses_the_all_card_rate_and_checks_the_returned_floor(self):
+    def sphere_scored(self, events=None):
+        """Score one sphere card group under a linear sweep; `events` records allocations, prices and progress."""
         from r3d.cards import fidelity
 
         p, t = sphere()
@@ -259,26 +260,46 @@ class CardPriceTest(unittest.TestCase):
         target = MAX_FLOOR_SHARE
         cost = floor_saving(Piece('sphere', p, t, 1), None, target)
         accepted = [(group, dict(tris=t[:cost], rule={}), dict(drawn=cost))]
+        events = [] if events is None else events
         seen = []
 
         def allocations(selected, returned, offsets, held=()):
             seen.append((len(selected), int(returned.sum()), len(held)))
             for extra in offsets:
                 errors.append([-extra * CROSSED_TRIANGLES])
+                events.append('allocation')
                 yield SimpleNamespace(mesh_report=dict(floor_share=target, scene_total=cost + extra))
+
+        def compare(*_):
+            events.append('priced')
+            return 0., 0.
 
         errors = []
         with patch.object(fidelity, 'probe_views', return_value=views), patch.object(fidelity, 'probe_face'), \
                 patch.object(fidelity, 'probe_source', return_value=[None]), \
                 patch.object(fidelity, 'geometry_arm', return_value=(SimpleNamespace(tris=t), None)), \
-                patch.object(fidelity, 'compare_group', return_value=(0., 0.)), \
+                patch.object(fidelity, 'compare_group', side_effect=compare), \
                 patch.object(fidelity, 'card_arm', return_value=(SimpleNamespace(tris=src.tri_v), None)), \
-                patch.object(fidelity, 'distortion', side_effect=errors):
+                patch.object(fidelity, 'distortion', side_effect=errors), \
+                patch.object(fidelity, 'progressed', side_effect=lambda: events.append('progress')):
             pricing = fidelity.CardPricing(src, SimpleNamespace(alpha_keep=None), None, None, budget=CARD_TRIANGLES)
             rate, scores, _, _ = fidelity.score_groups(pricing, accepted, rows, np.ones(1, bool), allocations)
-        self.assertEqual(seen, [(1, 0, 0), (0, len(t), 1)])
+        return rate, scores, seen, len(t), cost
+
+    def test_scoring_uses_the_all_card_rate_and_checks_the_returned_floor(self):
+        rate, scores, seen, triangles, cost = self.sphere_scored()
+        self.assertEqual(seen, [(1, 0, 0), (0, triangles, 1)])
         self.assertEqual(scores[0][0], cost)
         self.assertEqual(rate, CROSSED_TRIANGLES)
+
+    def test_each_sweep_allocation_and_priced_group_is_stage_progress(self):
+        # A bake stage's guard stops a stage that reports nothing for hours, and a fitted scene's sweep runs that long.
+        events = []
+        self.sphere_scored(events)
+        sweep, rest = events[:-3], events[-3:]
+        self.assertGreater(len(sweep), 2)
+        self.assertEqual(sweep, ['allocation', 'progress'] * (len(sweep) // 2))
+        self.assertEqual(rest, ['priced', 'progress', 'allocation'])
 
     def test_dense_plate_returns_to_geometry_at_break_even(self):
         kept, reports, _ = self.select(*plate())

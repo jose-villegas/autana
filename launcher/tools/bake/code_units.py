@@ -20,6 +20,7 @@ exec and import_module count every unit of the stage."""
 import ast
 import builtins
 import dataclasses
+import functools
 import pathlib
 import symtable
 import sys
@@ -108,12 +109,16 @@ def names_read(nodes):
     return {sub.id for node in nodes for sub in ast.walk(node) if isinstance(sub, ast.Name)}
 
 
+@functools.cache
+def symbol_table(path, tree):
+    return symtable.symtable(path.read_text(encoding="utf-8"), str(path), "exec")
+
+
 class Module:
-    def __init__(self, path, find_module):
+    def __init__(self, path, find_module, tree=None):
         self.path = path
-        source = path.read_text(encoding="utf-8")
-        self.tree = ast.parse(source, str(path))
-        self.table = symtable.symtable(source, str(path), "exec")
+        self.tree = tree or ast.parse(path.read_text(encoding="utf-8"), str(path))
+        self.table = symbol_table(path, self.tree)
         # name -> every target an import anywhere in the module binds it to: ("module", file or None, dotted)
         # or ("name", file of the module or None, name).
         # name -> the top-level package of every import of it (None for a relative import).
@@ -205,11 +210,12 @@ class Module:
 
 
 class Walk:
-    def __init__(self, paths, find_module):
+    def __init__(self, paths, find_module, tree=None):
         """`find_module(path, name, level)` is the file `import name` at relative `level` loads from the
         module at `path`, or None when it is not code of the stage's tools."""
         self.find = find_module
-        self.modules = {path: Module(path, lambda name, level, p=path: find_module(p, name, level))
+        self.modules = {path: Module(path, lambda name, level, p=path: find_module(p, name, level),
+                                     tree(path) if tree else None)
                         for path in paths}
         self.top, self.by_name, self.loose, self.methods, self.subclasses = {}, {}, {}, {}, {}
         for unit in self.everything():

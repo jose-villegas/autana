@@ -48,6 +48,26 @@ def parse_capture(text, quarter="portrait"):
                           quarter=quarter if observed else None)
 
 
+def _integer(fields, name, context):
+    try:
+        return int(fields[name])
+    except (KeyError, ValueError) as error:
+        raise ValueError(f"{context} invalid {name}") from error
+
+
+def _checked_fields(line):
+    """Check each split before a later observation can replace it."""
+    fields = dict(re.findall(r"(\w+)=([^\s]+)", line))
+    stage = fields.get("stage")
+    if stage in (STAGE_SKIN, STAGE_ANIMATE) and fields.get("cores") == CORES_TWO:
+        context = f"{stage} cores={CORES_TWO}"
+        samples = _integer(fields, "samples", context)
+        workers = _integer(fields, "worker_samples", context)
+        if samples <= 0 or workers != samples:
+            raise ValueError(f"{context} ran {workers} of {samples} samples on the worker")
+    return fields
+
+
 def _capture_runs(text):
     runs = {}
     current = None
@@ -60,7 +80,7 @@ def _capture_runs(text):
         elif PREFIX in line:
             if current is None:
                 raise ValueError("measurement has no run")
-            fields = dict(re.findall(r"(\w+)=([^\s]+)", line))
+            fields = _checked_fields(line)
             if "phase" in fields:
                 current[("phase", fields["phase"])] = fields
             elif "stage" in fields:
@@ -92,19 +112,10 @@ def _parse_capture(text, tagged, source=None, quarter=None):
             fields = ("internal_free", "internal_largest") if key[0] == "phase" else ("mean_us",)
             if key in STAGES:
                 fields += ("vertices", "samples")
-            if key in STAGES and key[1] == CORES_TWO:
-                fields += ("worker_samples",)
             if key[0] == STAGE_SKIN:
                 fields += SETUP_FIELDS
             for field in fields:
-                try:
-                    int(run[key][field])
-                except (KeyError, ValueError) as error:
-                    raise ValueError(f"run {number} {key} invalid {field}") from error
-            if key in STAGES and key[1] == CORES_TWO:
-                w, s = int(run[key]["worker_samples"]), int(run[key]["samples"])
-                if w != s:
-                    raise ValueError(f"run {number} {key} ran {w} of {s} samples on the worker")
+                _integer(run[key], field, f"run {number} {key}")
     vertices = {int(run[key]["vertices"]) for run in runs.values() for key in STAGES if key in run}
     samples = {int(run[key]["samples"]) for run in runs.values() for key in STAGES if key in run}
     if len(vertices) != 1 or min(vertices) <= 0 or len(samples) != 1 or min(samples) <= 0:
@@ -335,7 +346,10 @@ def main():
         text = read_capture_text(args.capture)
         if args.table:
             from layout_measure import parse_timings
-            rows = parse_timings("\n".join(line for line in text.splitlines() if PREFIX in line))
+            stages = [line for line in text.splitlines() if PREFIX in line]
+            for line in stages:
+                _checked_fields(line)
+            rows = parse_timings("\n".join(stages))
             if not rows:
                 raise ValueError("capture has no stage timings")
             lines = ["| Name | Mean us |", "|---|---:|"]

@@ -23,6 +23,7 @@
 #include "render/view/raster_overdraw.h"
 #include "render/view/raster_probes.h"
 #include "render/view/raster_show.h"
+#include "render/view/raster_wireframe.h"
 
 static raster_attachment_t
 curve_lod_view(void* state) {
@@ -52,6 +53,10 @@ static const render_debug_view_t views[] = {
     {.name = "copies", .state_bytes = sizeof(raster_copies_t), .attachment = raster_copies_view},
     {.name = "triangles", .state_bytes = sizeof(raster_meshlets_t), .attachment = raster_triangles_view},
     {.name = "curve-lod", .attachment = curve_lod_view, .needs_curves = true},
+    {.name = "wireframe",
+     .state_bytes = sizeof(raster_wireframe_t),
+     .attachment = raster_wireframe_view,
+     .overlay = raster_wireframe_overlay},
 };
 _Static_assert(RENDER_DEBUG_VIEW_COUNT == sizeof views / sizeof views[0], "view table length");
 #endif
@@ -1069,6 +1074,7 @@ void
 render_context_checkpoint_capture(checkpoint_t* saved, render_context_t* context) {
     checkpoint_capture(saved, context, CARRIED_BYTES);
     checkpoint_capture(saved, context->scratch, context->scratch_bytes);
+    render_settle_checkpoint_capture(saved, &context->settle);
     const render_debug_view_t* row = render_context_debug_view(context->debug_view);
     if (row != NULL) {
         checkpoint_capture_at(saved, &context->debug_view_state, row->state_bytes);
@@ -1096,6 +1102,13 @@ render_context_checkpoint_prepare(checkpoint_t* saved, render_context_t* context
     if (take != context->take) {
         return false;
     }
+    /* Before the scratch block moves: its new address may be the one the captured tiles had. */
+    render_settle_t settle;
+    CHECKPOINT_FIELD_GET(block, render_context_t, settle, settle);
+    if (!render_settle_checkpoint_prepare(saved, &settle, &context->settle)) {
+        return false;
+    }
+    CHECKPOINT_FIELD_SET(block, render_context_t, settle, settle);
     if (scratch_bytes != 0 && (context->scratch == NULL || context->scratch_bytes < scratch_bytes)) {
         if (context->take != NULL) {
             return false;

@@ -3,9 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "asset/asset_bytes.h"
 #include "asset/asset_pack.h"
 #include "collections/bits.h"
+#include "collections/bytes.h"
 #include "collections/bytes_write.h"
 #include "core/memory.h"
 #include "image/pixel/bayer.h"
@@ -15,6 +15,7 @@
 #include "r3d_pixel_lens.h"
 #include "raster_rig.h"
 #include "render/lod/r3d_lod.h"
+#include "render/path/r3d_path.h"
 #include "render/r3d_pipeline.h"
 #include "render/r3d_span.h"
 #include "render/r3d_span_internal.h"
@@ -145,6 +146,29 @@ static void
 draw_corner(int which, float grey, const vec2f_t uv[3]) {
     draw_corner_far(which, grey, uv, 0);
 }
+
+#if R3D_PATHS
+static void
+test_a_hidden_texture_skips_the_row_walk(void) {
+    fixture();
+    clear();
+    r3d_span_target_t target = target_at(0);
+    target.skip_hidden = true;
+    const r3d_span_vertex_t a = vertex(0, 0, 0.5F, 128), b = vertex(SIDE, 0, 0.5F, 128), c = vertex(0, SIDE, 0.5F, 128);
+    const vec2f_t uv[3] = {0};
+    uint16_t* depth = buffers + PIXELS;
+    for (int i = 0; i < PIXELS; i++) {
+        depth[i] = R3D_DEPTH_NEAREST;
+    }
+    const uint64_t before = r3d_path_hits("texture.affine");
+    r3d_span_textured_triangle(&target, &a, &b, &c, uv, texture);
+    TEST_ASSERT_EQUAL_UINT(0, r3d_path_hits("texture.affine") - before);
+    depth[0] = R3D_DEPTH_EMPTY;
+    r3d_span_textured_triangle(&target, &a, &b, &c, uv, texture);
+    TEST_ASSERT_EQUAL_UINT(1, r3d_path_hits("texture.affine") - before);
+    TEST_ASSERT_GREATER_THAN_UINT16(R3D_DEPTH_EMPTY, depth[0]);
+}
+#endif
 
 static void
 random_triangle(rng_t* random, r3d_span_vertex_t v[3], vec2f_t uv[3]) {
@@ -1308,7 +1332,7 @@ static void
 draw_scene_into(scene_t* s, const r3d_span_target_t* target, bool textured) {
     const r3d_lens_t lens = r3d_pixel_lens(SIDE, SIDE);
     const uint16_t visible[1] = {0};
-    r3d_pipeline_transform(&s->mesh, &lens, visible, 1, s->cs, s->rows, false);
+    r3d_pipeline_transform(&s->mesh, &lens, visible, 1, s->cs, s->rows, target->skip_hidden);
     s->mesh.texturing = textured ? &s->texturing : NULL;
     r3d_pipeline_draw(&s->mesh, &lens, visible, 1, s->cs, s->rows, target, s->work);
 }
@@ -1441,7 +1465,7 @@ test_luvs_cluster_material_past_the_count_is_refused(void) {
     scene_t* s = scene_fixture();
     const r3d_lit_mesh_t mesh = read_mesh();
     const uint32_t size = write_read_entry(s);
-    const uint32_t clusters_off = asset_read_u32(s->luvs + R3D_TEXTURE_UVS_AT_CLUSTERS_OFF);
+    const uint32_t clusters_off = bytes_read_u32(s->luvs + R3D_TEXTURE_UVS_AT_CLUSTERS_OFF);
     s->luvs[clusters_off + 1] = 1; /* one material: index 1 is past it, NONE is not */
     expect_refused(s, size, &mesh, ASSET_ERR_FORMAT, "material index");
 }
@@ -1449,7 +1473,7 @@ test_luvs_cluster_material_past_the_count_is_refused(void) {
 /* Where each section of the read entry starts, and the bytes a test edits. */
 static uint32_t
 header_word(const scene_t* s, uint32_t at) {
-    return asset_read_u32(s->luvs + at);
+    return bytes_read_u32(s->luvs + at);
 }
 
 static void
@@ -1754,6 +1778,61 @@ expect_drawn_textured(bool marked, int differing_pixels, const char* which) {
     } else {
         TEST_ASSERT_EQUAL_MESSAGE(0, differing_pixels, which);
     }
+}
+
+#if R3D_PATHS
+static void
+test_a_cluster_without_charts_uses_the_plain_loop(void) {
+    scene_t* s = scene_fixture();
+    place_two_triangles(s, 1);
+    const uint8_t none[R3D_TEXTURE_CHARTS] = {R3D_TEXTURE_NONE, R3D_TEXTURE_NONE};
+    scene_mesh_with(s, SCENE_TRIANGLES, 0, none, 1);
+    for (int skip = 0; skip <= 1; skip++) {
+        clear();
+        draw_scene(s, 0, false);
+        r3d_span_target_t target = target_at(1);
+        target.skip_hidden = skip != 0;
+        const uint64_t before = r3d_path_hits("draw.plain_clusters");
+        draw_scene_into(s, &target, true);
+        TEST_ASSERT_EQUAL_UINT(1, r3d_path_hits("draw.plain_clusters") - before);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY(colours_of(0), colours_of(1), PIXELS);
+        TEST_ASSERT_EQUAL_HEX16_ARRAY(depths_of(0), depths_of(1), PIXELS);
+    }
+}
+#endif
+
+/* An unmarked cluster, one without charts and a marked one draw together as
+ * each does alone: a draw's place in one never carries into the next. */
+static void
+test_a_draw_goes_from_plain_clusters_back_to_a_textured_one(void) {
+    scene_t* s = scene_fixture();
+    two_triangles(s, code_at(0, R3D_TEXTURE_PLAIN) | code_at(1, 1), 1);
+    const uint8_t materials[][R3D_TEXTURE_CHARTS] = {
+        {0, R3D_TEXTURE_NONE}, {R3D_TEXTURE_NONE, R3D_TEXTURE_NONE}, {0, R3D_TEXTURE_NONE}};
+    const uint16_t triangle[] = {0, 0, 1};
+    const uint16_t order[] = {0, 1, 2};
+    const int32_t shifts[] = {0, 0, 0};
+    r3d_lit_cluster_t clusters[] = {s->cluster, s->cluster, s->cluster};
+    const int count = (int)(sizeof clusters / sizeof clusters[0]);
+    const r3d_lens_t lens = r3d_pixel_lens(SIDE, SIDE);
+    r3d_pipeline_transform(&s->mesh, &lens, order, 1, s->cs, s->rows, false);
+    for (int i = 0; i < count; i++) {
+        clusters[i].triangle_first = triangle[i];
+        clusters[i].triangle_count = 1;
+    }
+    s->mesh.clusters = clusters;
+    s->texturing.cluster_material = materials;
+    s->texturing.cluster_shift = shifts;
+    clear();
+    const r3d_span_target_t apart = target_at(0);
+    for (int i = 0; i < count; i++) {
+        r3d_pipeline_draw(&s->mesh, &lens, &order[i], 1, s->cs, NULL, &apart, s->work);
+    }
+    const r3d_span_target_t together = target_at(1);
+    r3d_pipeline_draw(&s->mesh, &lens, order, count, s->cs, NULL, &together, s->work);
+    TEST_ASSERT_GREATER_THAN(1, distinct_colours(0));
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(colours_of(0), colours_of(1), PIXELS);
+    TEST_ASSERT_EQUAL_HEX16_ARRAY(depths_of(0), depths_of(1), PIXELS);
 }
 
 static void
@@ -2603,37 +2682,26 @@ test_a_mask1_chart_draws_textured_under_a_writer_marking_only_kept_pixels(void) 
     TEST_ASSERT_EQUAL_INT(drawn, marked_pixels());
 }
 
-/* An INDEX4 chart under a writer is drawn as the plain mesh: the same
- * colours and depth, the writer marking what the plain draw covers; with no
- * writer it does draw textured. */
+/* A writer changes no pixel of an INDEX4 chart, and marks all it covers. */
 static void
-test_an_index4_chart_under_a_writer_draws_exactly_as_plain(void) {
+test_an_index4_chart_draws_textured_under_a_writer(void) {
     scene_t* s = scene_fixture();
     two_triangles(s, code_at(0, 1) | code_at(1, 1), 1);
     clear();
-    r3d_span_target_t plain_target = target_at(0);
-    r3d_span_writer_t plain_writer;
-    with_marking_writer(&plain_target, &plain_writer);
-    draw_scene_into(s, &plain_target, false);
-    const int plain_marks = marked_pixels();
-    memset(marks, 0, PIXELS * sizeof *marks);
-    r3d_span_target_t textured_target = target_at(1);
-    textured_target.writers = &plain_writer;
-    textured_target.writer_count = 1;
-    draw_scene_into(s, &textured_target, true);
-    draw_scene(s, 2, true);
-    TEST_ASSERT_EQUAL_INT(covered_pixels(0), plain_marks);
-    TEST_ASSERT_EQUAL_INT(plain_marks, marked_pixels());
-    for (int i = 0; i < PIXELS; i++) {
-        TEST_ASSERT_EQUAL_HEX16_MESSAGE(colours_of(0)[i], colours_of(1)[i], "a colour differs from the plain draw");
-        TEST_ASSERT_EQUAL_HEX16_MESSAGE(depths_of(0)[i], depths_of(1)[i], "a depth differs from the plain draw");
-    }
+    draw_scene(s, 0, false);
+    draw_scene(s, 1, true);
+    r3d_span_target_t target = target_at(2);
+    r3d_span_writer_t writer;
+    with_marking_writer(&target, &writer);
+    draw_scene_into(s, &target, true);
     int textured_differs = 0;
     for (int i = 0; i < PIXELS; i++) {
-        textured_differs += colours_of(2)[i] != colours_of(0)[i];
+        TEST_ASSERT_EQUAL_HEX16_MESSAGE(colours_of(1)[i], colours_of(2)[i], "a writer changed a colour");
+        TEST_ASSERT_EQUAL_HEX16_MESSAGE(depths_of(1)[i], depths_of(2)[i], "a writer changed a depth");
+        textured_differs += colours_of(1)[i] != colours_of(0)[i];
     }
-    TEST_ASSERT_GREATER_THAN_MESSAGE(0, textured_differs,
-                                     "the writerless draw is not textured: the test tells nothing");
+    TEST_ASSERT_GREATER_THAN_MESSAGE(0, textured_differs, "the draw is not textured: the test tells nothing");
+    TEST_ASSERT_EQUAL_INT(covered_pixels(0), marked_pixels());
 }
 
 /* Whether target `a` and `b` hold the same colour and depth in columns
@@ -2688,18 +2756,16 @@ mixed_scene_drawn(void) {
 }
 
 /* The left triangle on chart 0, an INDEX4 material; the right on chart 1, a
- * MASK1 one. Under a writer the left draws exactly as plain and the right
- * as the textured, cut draw, the writer marking only its kept pixels. */
+ * MASK1 one. A writer changes neither, and marks only the pixels they drew. */
 static void
-test_under_a_writer_a_mask1_triangle_is_cut_and_an_index4_one_is_plain(void) {
+test_under_a_writer_a_mask1_triangle_is_cut_and_an_index4_one_is_whole(void) {
     scene_t* s = mixed_scene_drawn();
     background(2);
     r3d_span_target_t target = target_at(2);
     r3d_span_writer_t writer;
     with_marking_writer(&target, &writer);
     draw_scene_into(s, &target, true);
-    expect_columns_equal(2, 0, 0, LEFT_COLUMNS, "the INDEX4 triangle is not the plain one");
-    expect_columns_equal(2, 1, LEFT_COLUMNS, SIDE, "the MASK1 triangle is not the textured one");
+    expect_columns_equal(2, 1, 0, SIDE, "the writer's draw is not the textured one");
     int left_textured = 0;
     for (int i = 0; i < PIXELS; i++) {
         left_textured += (i % SIDE) < LEFT_COLUMNS && colours_of(1)[i] != colours_of(0)[i];
@@ -3038,6 +3104,9 @@ test_a_mesh_without_an_index4_palette_takes_no_scratch(void) {
 
 void
 run_r3d_texture_suite(void) {
+#if R3D_PATHS
+    RUN_TEST(test_a_hidden_texture_skips_the_row_walk);
+#endif
     RUN_TEST(test_textured_covers_what_plain_covers);
     RUN_TEST(test_shared_edge_neither_cracks_nor_overlaps);
     RUN_TEST(test_affine_samples_the_texel_under_each_centre);
@@ -3099,6 +3168,10 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_luvs_cluster_materials_running_past_the_entry_are_refused);
     RUN_TEST(test_luvs_triangle_codes_running_past_the_entry_are_refused);
     RUN_TEST(test_luvs_names_a_material_the_pack_lacks);
+#if R3D_PATHS
+    RUN_TEST(test_a_cluster_without_charts_uses_the_plain_loop);
+#endif
+    RUN_TEST(test_a_draw_goes_from_plain_clusters_back_to_a_textured_one);
     RUN_TEST(test_only_triangles_on_a_chart_draw_textured);
     RUN_TEST(test_a_triangle_on_chart_1_draws_with_chart_1s_uvs);
     RUN_TEST(test_near_clipped_textured_triangle_keeps_its_coverage_and_its_pattern);
@@ -3121,8 +3194,8 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_the_rasters_far_level_reaches_the_fill);
     RUN_TEST(test_set_texture_keeps_divide_px_and_the_bend_in_steps_and_rounds_a_fine_bend_up);
     RUN_TEST(test_a_mask1_chart_draws_textured_under_a_writer_marking_only_kept_pixels);
-    RUN_TEST(test_an_index4_chart_under_a_writer_draws_exactly_as_plain);
-    RUN_TEST(test_under_a_writer_a_mask1_triangle_is_cut_and_an_index4_one_is_plain);
+    RUN_TEST(test_an_index4_chart_draws_textured_under_a_writer);
+    RUN_TEST(test_under_a_writer_a_mask1_triangle_is_cut_and_an_index4_one_is_whole);
     RUN_TEST(test_under_a_writer_a_cluster_with_no_material_draws_plain);
     RUN_TEST(test_under_a_writer_a_mesh_with_no_vertex_colours_draws_plain);
     RUN_TEST(test_in_a_morph_a_mask1_chart_is_cut_and_an_index4_one_is_plain);
