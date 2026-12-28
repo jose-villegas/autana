@@ -1,9 +1,9 @@
 /* Device suite: the finger on render_lab's scenes. In every kind of scene a
- * swipe pauses it on the frame shown and orbits, and a double tap lets it go
+ * swipe pauses it on the frame shown and orbits, and a long press lets it go
  * on. Once the capybara-in-Sponza run has ended the picture settles
  * (render/settle refines its quiet tiles); a drag turns the camera and
  * nothing settles while it moves; let go, the camera comes to rest and the
- * picture settles again; a double tap runs the demo again from its start. */
+ * picture settles again; a long press runs the demo again from its start. */
 #include "suites.h"
 
 #ifdef DEVICE_BUILD
@@ -73,10 +73,13 @@ idle(uint32_t ms) {
     }
 }
 
+/* Ends on the frame it fires, the finger still down. */
 static void
-tap(void) {
+long_press(void) {
     finger_frame(true, true, false, 0);
-    finger_frame(false, false, true, 0);
+    for (int ms = 0; ms < LAB_HOME_DEFAULT_MS; ms += LAB_TEST_FRAME_MS) {
+        finger_frame(false, true, false, 0);
+    }
 }
 
 /* Whether the last frame refined settle tiles: only a held camera's does. */
@@ -145,10 +148,10 @@ moment(void) {
 }
 
 /* A swipe stops the scene on the frame shown and turns the camera; it stays
- * stopped while the fling runs out and through a second swipe, and a double
- * tap lets it go on from that moment. */
+ * stopped while the fling runs out and through a second swipe, and a long
+ * press lets it go on from that moment. */
 static void
-swipe_pauses_until_a_double_tap(const char* key) {
+swipe_pauses_until_a_long_press(const char* key) {
     lab_test_enter(&saved, &render_lab, key);
     suite_set_test_cleanup(release_fixture);
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, partial_redraw), 1));
@@ -169,38 +172,37 @@ swipe_pauses_until_a_double_tap(const char* key) {
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(paused.clip_ms, again.clip_ms, "the clip stands still");
     TEST_ASSERT_FALSE_MESSAGE(turned.eye.x == again.eye.x && turned.eye.z == again.eye.z, "a second swipe turns it on");
 
-    tap();
-    tap();
+    long_press();
     const moment_t on = moment();
     const uint32_t went_on_ms = shown.path_ms > 0 ? on.path_ms - again.path_ms : on.clip_ms - again.clip_ms;
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(LAB_TEST_FRAME_MS, went_on_ms, "a double tap goes on from that moment");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(LAB_TEST_FRAME_MS, went_on_ms, "a long press goes on from that moment");
     ESP_LOGI(TAG, "%s: paused at path %lu clip %lu ms, went on to %lu and %lu", key, (unsigned long)again.path_ms,
              (unsigned long)again.clip_ms, (unsigned long)on.path_ms, (unsigned long)on.clip_ms);
 }
 
 static void
 test_a_swipe_pauses_bistro(void) {
-    swipe_pauses_until_a_double_tap(scene_bistro.key);
+    swipe_pauses_until_a_long_press(scene_bistro.key);
 }
 
 static void
 test_a_swipe_pauses_sponza(void) {
-    swipe_pauses_until_a_double_tap(scene_sponza.key);
+    swipe_pauses_until_a_long_press(scene_sponza.key);
 }
 
 static void
 test_a_swipe_pauses_the_capybara_run(void) {
-    swipe_pauses_until_a_double_tap(scene_capybara_sponza.key);
+    swipe_pauses_until_a_long_press(scene_capybara_sponza.key);
 }
 
 static void
 test_a_swipe_pauses_the_capybara(void) {
-    swipe_pauses_until_a_double_tap(scene_capybara.key);
+    swipe_pauses_until_a_long_press(scene_capybara.key);
 }
 
 static void
 test_a_swipe_pauses_the_herd(void) {
-    swipe_pauses_until_a_double_tap(scene_herd[0].key);
+    swipe_pauses_until_a_long_press(scene_herd[0].key);
 }
 
 static void
@@ -227,9 +229,8 @@ test_the_ended_demo_orbits_settles_and_replays(void) {
     TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, idle_settling(REST_MS), "let go, the picture settles again");
     TEST_ASSERT_TRUE_MESSAGE(lab_path_ended(&render_lab), "a drag never replays");
 
-    tap();
-    tap();
-    TEST_ASSERT_FALSE_MESSAGE(lab_path_ended(&render_lab), "a double tap runs the demo again");
+    long_press();
+    TEST_ASSERT_FALSE_MESSAGE(lab_path_ended(&render_lab), "a long press runs the demo again");
     idle(LAB_TEST_FRAME_MS);
     expect_eye(start);
 }

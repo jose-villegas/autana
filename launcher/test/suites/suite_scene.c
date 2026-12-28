@@ -3296,6 +3296,18 @@ test_a_backdrop_hides_what_is_beyond_twice_its_distance(void) {
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
 }
 
+/* The box a viewer goes round leaves out what only stands behind the scene. */
+static void
+test_bounds_without_the_backdrop_hold_the_rest_alone(void) {
+    fixture();
+    show("test_backdrop_far");
+    const box3f_t all = scene_bounds(camera_active());
+    const box3f_t rest = scene_bounds_no_backdrop(camera_active());
+    TEST_ASSERT_LESS_THAN_FLOAT(CAMERA_DISTANCE, all.lo.z);
+    TEST_ASSERT_GREATER_THAN_FLOAT(CAMERA_DISTANCE, rest.lo.z);
+    TEST_ASSERT_EQUAL_FLOAT(all.hi.z, rest.hi.z);
+}
+
 static void
 test_the_active_camera_draws_its_scenes_renderers(void) {
     fixture();
@@ -10615,6 +10627,7 @@ run_scene_suite(void) {
     RUN_TEST(test_leaving_the_app_unloads_every_scene_and_frees_the_scratch);
     RUN_TEST(test_a_backdrop_loses_to_what_is_within_twice_its_distance);
     RUN_TEST(test_a_backdrop_hides_what_is_beyond_twice_its_distance);
+    RUN_TEST(test_bounds_without_the_backdrop_hold_the_rest_alone);
     RUN_TEST(test_a_surface_on_a_backdrop_wins_within_one_depth_step);
     RUN_TEST(test_a_turned_non_square_scene_places_the_coloured_instance);
     RUN_TEST(test_a_scaled_context_preserves_the_non_square_views_destination);

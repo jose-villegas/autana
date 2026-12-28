@@ -426,8 +426,8 @@ active_view(const scene_t* scene, const scene_camera_t* camera, viewport_t viewp
     drawn_view = lens_view(&camera->lens, &pose, viewport);
 }
 
-box3f_t
-scene_bounds(entity_t entity) {
+static box3f_t
+renderer_bounds(entity_t entity, bool backdrops) {
     scene_row_t row;
     const scene_root_t* record = scene_entity_lookup(entity, &row);
     scene_t* scene = record == NULL ? NULL : record->scene;
@@ -438,11 +438,21 @@ scene_bounds(entity_t entity) {
     box3f_t bounds = box3f_empty();
     for (int i = 0; i < scene->active_renderer_count; i++) {
         const scene_renderer_t* r = &scene->renderers[scene->active_renderers[i]];
-        if (r->mesh.node_count > 0) {
+        if (r->mesh.node_count > 0 && (backdrops || !r->backdrop)) {
             bounds = box3f_union(bounds, r->world_bounds);
         }
     }
     return bounds;
+}
+
+box3f_t
+scene_bounds(entity_t entity) {
+    return renderer_bounds(entity, true);
+}
+
+box3f_t
+scene_bounds_no_backdrop(entity_t entity) {
+    return renderer_bounds(entity, false);
 }
 
 /* Not inlined: the log's arguments stay out of the draw's frame, which every

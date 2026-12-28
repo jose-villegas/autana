@@ -15,6 +15,12 @@ static const lab_view_spec_t specs[LAB_VIEW_COUNT] = {
     [LAB_VIEW_LAYOUT] = {"layout", LAB_LAYOUT_FULL, LAB_LAYOUT_FULL, LAB_LAYOUT_COUNT - 1},
     [LAB_VIEW_ORBIT_MS] = {"orbit_ms", 0, 0, LAB_ORBIT_MAX_MS},
     [LAB_VIEW_ORBIT_ZOOM] = {"orbit_zoom", LAB_ORBIT_ZOOM_UNIT, 1, LAB_ORBIT_ZOOM_MAX},
+    [LAB_VIEW_PAN] = {"pan", LAB_PACE_DEFAULT, 1, LAB_PACE_UNIT},
+    [LAB_VIEW_ZOOM] = {"zoom", LAB_PACE_DEFAULT, 1, LAB_PACE_UNIT},
+    [LAB_VIEW_TURN_STRONG] = {"turn_strong", LAB_STRONG_TURN, 1, LAB_STRONG_MAX},
+    [LAB_VIEW_PAN_STRONG] = {"pan_strong", LAB_STRONG_TRAVEL, 1, LAB_STRONG_MAX},
+    [LAB_VIEW_ZOOM_STRONG] = {"zoom_strong", LAB_STRONG_TRAVEL, 1, LAB_STRONG_MAX},
+    [LAB_VIEW_HOME_MS] = {"home_ms", LAB_HOME_DEFAULT_MS, LAB_HOME_MIN_MS, LAB_HOME_MAX_MS},
 };
 
 void
@@ -57,4 +63,19 @@ lab_view_orbit_ms(const lab_view_t* view) {
 float
 lab_view_orbit_zoom(const lab_view_t* view) {
     return (float)view->value[LAB_VIEW_ORBIT_ZOOM] / (float)LAB_ORBIT_ZOOM_UNIT;
+}
+
+float
+lab_view_pace(const lab_view_t* view, lab_view_tunable_t pace) {
+    return (float)view->value[pace] / (float)LAB_PACE_UNIT;
+}
+
+float
+lab_view_strong(const lab_view_t* view, lab_view_tunable_t strong) {
+    return (float)view->value[strong];
+}
+
+uint32_t
+lab_view_home_ms(const lab_view_t* view) {
+    return (uint32_t)view->value[LAB_VIEW_HOME_MS];
 }

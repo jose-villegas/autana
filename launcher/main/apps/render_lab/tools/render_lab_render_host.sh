@@ -46,6 +46,13 @@ case "${AUTANA_CURVE_BENCH:-}" in
         ;;
 esac
 
+# AUTANA_FRAME_COST=1 counts the frame's brackets as the board's perf-scope build
+# does and prints their report line (render_lab_render_host.c).
+if [ -n "${AUTANA_FRAME_COST:-}" ]; then
+    scene_sources="$scene_sources tools/render/frame_cost_host.c"
+    scene_defines="$scene_defines -DFRAME_COST_HOST -DCONFIG_LAUNCHER_SELFTEST_SCOPE_PERF=1"
+fi
+
 # The lit-mesh scene's views (--view shaded|depth|tiles|meshlets|cull|overdraw) are raster_show()
 # over the same frame, so each is unpinned for the reason the shaded one is: its
 # camera path is float, so which pixels a triangle reaches is not identical on

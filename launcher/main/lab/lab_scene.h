@@ -16,8 +16,9 @@
 
 /* What a path's camera orbits once the finger has paused the scene: a subject
  * the scene names, or, with `ahead` above 0, the point that far along the
- * camera's view where the pause found it; and how far the orbit may go
- * (lab_orbit_take()). All in the camera's parent's space. */
+ * camera's view where the pause found it; and how far the orbit may go, and
+ * whether its zoom walks (lab_orbit_take()). All in the camera's parent's
+ * space. */
 typedef struct {
     float ahead;
     vec3f_t target; /* read only with no `ahead`; the scene moves it as the path plays */
