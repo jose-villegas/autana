@@ -7,7 +7,7 @@ render writes it with `--record` ([Render harness](Render-Harness.md)).
 
 | Format | Version | Writer (C) | Reader (Python) |
 |---|---|---|---|
-| frame record stream | `FRAME_RECORD_VERSION` 6 | [`frame_record.c`](../../launcher/main/render/record/frame_record.c) | [`framerec.py`](../../launcher/tools/device/framerec.py) |
+| frame record stream | `FRAME_RECORD_VERSION` 7 | [`frame_record.c`](../../launcher/main/render/record/frame_record.c) | [`framerec.py`](../../launcher/tools/device/framerec.py) |
 
 The layout is [`frame_record_format.h`](../../launcher/main/render/record/frame_record_format.h).
 The stream is cut at the renderer's input, not at scene state and not at
@@ -220,7 +220,7 @@ the same frame's `POSE` or `DYNMESH`.
 
 | Offset | Size | Field | Meaning |
 |---:|---:|---|---|
-| 5 | 1 | `textured` (`tex`) | 1 when the mesh drew with texturing, 2 when only the materials that always draw did, 0 otherwise. For a pack mesh, replay opens its LUVS and material siblings in the positions pack. |
+| 5 | 1 | `textured` (`tex`) | 1 when the mesh drew with texturing, 2 when only the materials that always draw did, 0 otherwise; another value is refused. For a pack mesh, replay opens its LUVS and material siblings in the positions pack. |
 | 6 | 1 | `backdrop` | 1 when the instance drew as a backdrop, 0 otherwise. |
 
 `POSE.skin` names the skin entry. Its palette follows the head, then `lit`
@@ -336,7 +336,7 @@ title TEXTURING content head, 29 bytes
 
 | After the head | Size | Holds |
 |---|---|---|
-| each material | 1,027, then its levels' texels | `format`, `size_log2`, `levels`, then the `u16[32][16]` colormap: RGB565 per light level and colour |
+| each material | 1,028, then its levels' texels | `format`, `size_log2`, `levels`, `always` (1 when it never draws plain, else 0), then the `u16[32][16]` colormap: RGB565 per light level and colour |
 | texels | `r3d_texture_level_bytes()` per level | level 0 and each mip, row-major |
 | cluster charts | `cluster_rows` × 2 | each cluster's material per chart, or `R3D_TEXTURE_NONE` |
 | cluster shifts | `cluster_rows` × 4 | where each cluster's chart 1 UVs sit from its vertex index |
