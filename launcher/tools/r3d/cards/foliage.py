@@ -1,4 +1,5 @@
-"""Test leaf cover and compare remaining leaf clusters with the thinned rest mesh."""
+"""Test leaf cover, and give each remaining leaf cluster cards of its own when they are nearer the source than its
+thinned leaves."""
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -83,10 +84,10 @@ def covered_branches(src, cut, get_views, get_query):
 
 
 def partial(src, plan, thin=None):
-    """Only world-space material fits can leave several owners competing for the same planes."""
+    """The world-space material fits that left some of their owners without a card."""
     for group, shape, report in plan.accepted:
         if (group.unit is not None or group.share is None or len(group.copies) != 1
-                or report.get('kind') != 'fit' or report['candidates'] >= CARD_LIMIT
+                or report.get('kind') != 'fit'
                 or (thin is not None and src.names[group.material] == thin.material)):
             continue
         owners = np.unique(src.tri_o[group.triangles])
@@ -94,8 +95,16 @@ def partial(src, plan, thin=None):
             yield group, shape, report
 
 
+def members(src, group):
+    """The source triangles of every copy; `group.triangles` are only the first one's."""
+    if len(group.copies) == 1:
+        return group.triangles
+    return np.flatnonzero(emit.fit_match(src, group, [int(copy.object_name) for copy in group.copies])[1])
+
+
 def components(src, plan, parent):
-    """Join remaining object bounds within one plane's reach. Never split an owner's thinning decision."""
+    """Copies of one shape as one group, wherever they stand: they share a card set and its page. The other objects
+    join where one plane reaches from bounds to bounds. Never split an owner's thinning decision."""
     group, _, report = parent
     rest = plan.rest
     _, mat, owner, hold = rest.shown
@@ -112,8 +121,19 @@ def components(src, plan, parent):
     ids = group.triangles
     owners = src.tri_o[ids]
     remaining = np.array(sorted(thinned.intersection(owners) - blocked), dtype=int)
-    if not len(remaining) or len(remaining) > CARD_LIMIT:
+    if not len(remaining):
         return
+    rows = ids[np.isin(owners, remaining)]
+    single = []
+    for shape in decide.card_instances(src, rows, src.tri_o[rows], [str(i) for i in range(len(src.object_names))]):
+        first = int(shape.instances[0].object_name)
+        if len(shape.instances) > 1:
+            yield replace(group, copies=shape.instances, triangles=ids[owners == first])
+        else:
+            single.append(first)
+    if not single:
+        return
+    remaining = np.array(sorted(single))
     points = [src.p[src.tri_v[ids[owners == i]]].reshape(-1, 3) for i in remaining]
     lo = np.array([p.min(axis=0) for p in points])
     hi = np.array([p.max(axis=0) for p in points])
@@ -126,7 +146,8 @@ def components(src, plan, parent):
 
 
 def training(inputs, parent, groups):
-    """Count first hits per component, so several subpixel leaves can qualify a face together."""
+    """Count first hits per component, so several subpixel leaves can qualify a face together. Copies share the
+    faces of their group evenly: each is seen from its own best ones."""
     camera = seal_camera(inputs.scene)
     if not groups or camera is None:
         return []
@@ -137,19 +158,26 @@ def training(inputs, parent, groups):
     faces, _ = probes.region_poses(query, face_normals(src.p, src.tri_v)[0], *record['region'], spacing,
                                    near, PROBE_SEED)
     lookup = np.full(len(src.tri_v), -1)
-    bounds = []
+    bounds, group_of = [], []
     for i, group in enumerate(groups):
-        lookup[group.triangles] = i
-        points = src.p[src.tri_v[group.triangles]].reshape(-1, 3)
-        bounds.append((points.min(axis=0), points.max(axis=0)))
+        rows = members(src, group)
+        for mine in grouped_indices(src.tri_o[rows]).values() if len(group.copies) > 1 else (slice(None),):
+            lookup[rows[mine]] = len(bounds)
+            points = src.p[src.tri_v[rows[mine]]].reshape(-1, 3)
+            bounds.append((points.min(axis=0), points.max(axis=0)))
+            group_of.append(i)
     counts = probes.object_pixels(query, lookup, bounds, faces)
+    group_of = np.array(group_of)
     out = []
-    for i in np.argsort(-counts.sum(axis=0), kind='stable'):
-        selected = np.flatnonzero(counts[:, i] >= probes.MIN_PIXELS)
-        if not len(selected):
+    for i in np.argsort(-np.bincount(group_of, weights=counts.sum(axis=0)), kind='stable'):
+        mine = counts[:, group_of == i]
+        selected = set()
+        for seen in mine.T:
+            order = np.argsort(-seen, kind='stable')[:max(1, probes.HELD_OUT_FACES // mine.shape[1])]
+            selected.update(order[seen[order] >= probes.MIN_PIXELS].tolist())
+        if not selected:
             continue
-        order = np.argsort(-counts[selected, i], kind='stable')[:probes.HELD_OUT_FACES]
-        poses = [faces[j] for j in np.sort(selected[order])]
+        poses = [faces[j] for j in sorted(selected)]
         selection = dict(spacing=spacing, region=record['region'], camera_floor=record.get('camera_floor'),
                          train=dict(kept=len(poses)))
         out.append((groups[i], probes.ProbeViews(poses, [], selection)))
@@ -157,13 +185,11 @@ def training(inputs, parent, groups):
 
 
 def fits(inputs, parent, proposals):
-    """Reuse the original surface and RNG state. A failed component also consumes its attempted planes."""
+    """Reuse the original surface and RNG state. Each component has CARD_LIMIT planes, whatever the others spent."""
     if not proposals:
         return
     src, settings = inputs.src, inputs.settings
-    original, _, report = parent
-    left = CARD_LIMIT - report['candidates']
-    ids = original.triangles
+    ids = parent[0].triangles
     sub, rng, samples = material_samples(src, ids, settings.alpha_keep, settings.seed)
     for group, views in proposals:
         rows = group.triangles
@@ -174,11 +200,8 @@ def fits(inputs, parent, proposals):
         subset = tuple(a[keep] for a in samples[:-1]) + (np.searchsorted(local, samples[-1][keep]),)
         part = with_triangles(sub, src.tri_v[rows], src.tri_t[rows], src.tri_m[rows])
         shape, result = emit.make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,
-                                        views=views, query=inputs.query, retry=(left, (part, deepcopy(rng), subset)))
-        left -= result['candidates']
+                                        views=views, query=inputs.query, retry=(CARD_LIMIT, (part, deepcopy(rng), subset)))
         yield group, shape, result
-        if left <= 0:
-            break
 
 
 @dataclass(frozen=True)
@@ -209,7 +232,7 @@ def close_views(inputs, group, record):
     lo, hi = record['region']
     _, near = seal_camera(inputs.scene)
     normals = face_normals(src.p, src.tri_v)[0]
-    rows = group.triangles
+    rows = members(src, group)
     owners = src.tri_o[rows]
     objects = np.unique(owners)
     if len(objects) > probes.HELD_OUT_FACES:
@@ -245,17 +268,18 @@ class ThinnedQuery:
 
 
 def compare(inputs, group, card, geometry, faces):
-    """Trace both alternatives in front of the same first non-group source hit."""
+    """The errors of `geometry` and `card`, both traced in front of the same first non-group source hit. None where no
+    face shows the group."""
     side = probe_face(inputs.settings)
     views = [(side, side, probes.FACE_LENS, face) for face in faces]
     targets = np.zeros(len(inputs.src.tri_v), bool)
-    targets[group.triangles] = True
+    targets[members(inputs.src, group)] = True
     scores = [Error(), Error()]
-    visible = 0
+    visible = False
     for batch, _, eyes, rays in view_batches(views, ray_limit=side ** 2 * len(probes.FACES)):
         hit, distance, tri = inputs.query.first_hits(eyes, rays)
         source = hit & targets[np.where(hit, tri, 0)]
-        visible += int(source.sum())
+        visible |= bool(source.any())
         depth = np.where(hit, distance, np.inf)
         background = np.where(source, np.inf, depth)
         active = source.copy()
@@ -274,6 +298,13 @@ def compare(inputs, group, card, geometry, faces):
     return scores if visible else None
 
 
+def drawn_query(inputs, group, p, t):
+    """The group's triangles `t` of `p` as the rest mesh stores and draws them."""
+    settings = inputs.settings
+    scale = settings.position_scale or POSITION_SCALE
+    return ThinnedQuery(np.rint(p * scale) / scale, t, inputs.src.names[group.material] in settings.double_sided)
+
+
 def beats_leaves(inputs, group, shape, report, p, t):
     """Whether the card's outline and depth are closer to the source's than those of the leaves it would replace."""
     src, settings = inputs.src, inputs.settings
@@ -283,39 +314,50 @@ def beats_leaves(inputs, group, shape, report, p, t):
         return False
     rounded = dict(shape, positions=np.rint(shape['positions'] * scale) / scale)
     card = replace_with_cards(src, rounded, group.copies, np.zeros(len(src.tri_v), bool), nearest=True)
-    leaves = ThinnedQuery(np.rint(p * scale) / scale, t, src.names[group.material] in settings.double_sided)
-    scores = compare(inputs, group, RayQuery(card.p, card.tri_v, hit_filter=AlphaTest(card, KEEP_COVERAGE)), leaves, close)
-    if scores is None or not scores[1].beats(scores[0]):
+    query = RayQuery(card.p, card.tri_v, hit_filter=AlphaTest(card, KEEP_COVERAGE))
+    found = compare(inputs, group, query, drawn_query(inputs, group, p, t), close)
+    if found is None:
         return False
-    report.update(geometry_error=vars(scores[0]), card_error=vars(scores[1]))
+    leaves, cards = found
+    if not cards.beats(leaves):
+        return False
+    report.update(geometry_error=vars(leaves), card_error=vars(cards))
     return True
 
 
 def recover(inputs, plan, parents, claim):
-    """Commit only winners, after the card choice and thinning have settled all other claims."""
+    """Commit only winners, after the card choice and thinning have settled all other claims. Returns whether any
+    plant changed."""
+
+    def cards_win(group, shape, report):
+        if (shape is None or not decide.fit_passes(report)
+                or not all(map(decide.coverage_passes, report['object_coverage'].values()))):
+            return False
+        tris, materials, owners, _ = rest.shown
+        rows = (materials == group.material) & np.isin(owners, report['objects_kept'])
+        return (len(shape['tris']) * len(group.copies) < rows.sum()
+                and beats_leaves(inputs, group, shape, report, *compact(rest.points, tris[rows])))
+
     src, rest = inputs.src, plan.rest
+    changed = False
     for parent in parents:
         groups = list(components(src, plan, parent))
         for group, shape, report in fits(inputs, parent, training(inputs, parent, groups)):
             progressed()
-            if (shape is None or not decide.fit_passes(report)
-                    or not all(map(decide.coverage_passes, report['object_coverage'].values()))):
+            if not cards_win(group, shape, report):
                 continue
-            tris, materials, owners, _ = rest.shown
+            changed = True
+            _, materials, owners, _ = rest.shown
             rows = (materials == group.material) & np.isin(owners, report['objects_kept'])
-            count, drawn = int(rows.sum()), len(shape['tris'])
-            if drawn >= count:
-                continue
-            if not beats_leaves(inputs, group, shape, report, *compact(rest.points, tris[rows])):
-                continue
+            count, drawn = int(rows.sum()), len(shape['tris']) * len(group.copies)
             objects, counts = np.unique(owners[rows], return_counts=True)
-            report.update(see_through=group.share, forced=False, accepted=True, copies=1, drawn=drawn,
+            report.update(see_through=group.share, forced=False, accepted=True, copies=len(group.copies), drawn=drawn,
                           match=shape['rule']['match'], geometry_drawn=count,
                           thinned_by_owner=dict(zip(objects.tolist(), counts.tolist())))
             accepted = group, shape, report
             claim(plan, [accepted])
             rest.shown = tuple(a[~rows] for a in rest.shown)
-            rest.visible_rows = np.setdiff1d(rest.visible_rows, group.triangles)
+            rest.visible_rows = np.setdiff1d(rest.visible_rows, members(src, group))
             replaced = np.setdiff1d(report['objects_kept'], owners[~rows])
             rest.drawn_elsewhere = np.union1d(rest.drawn_elsewhere, replaced)
             plan.accepted.append(accepted)
@@ -323,3 +365,4 @@ def recover(inputs, plan, parents, claim):
             previous = plan.reports[name]
             plan.reports[name] = decide.material_report([*previous.get('groups', [previous]), report])
             log(f"cards: {name} thinned {count} -> {drawn} triangles, {report['texture_bytes']} mask bytes")
+    return changed

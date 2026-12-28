@@ -321,18 +321,28 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
             local = place(shape['positions'] - first.position, first.linear.T, 0.0)
             placed = shape | {'positions': local, 'rule': dict(match=match)}
             args = src, active_group, placed, query
-            return tuple(silhouette_iou(*args, faces, keep_alpha, views.face_lens, targets=targets)
-                         for faces in (views.training, ring))
+            # The ring stands without looking: from behind a wall, a residual cluster is a stray pixel in a gap.
+            least = 1 if retry is None else probes.MIN_PIXELS
+            return (silhouette_iou(*args, views.training, keep_alpha, views.face_lens, targets=targets),
+                    silhouette_iou(*args, ring, keep_alpha, views.face_lens, targets=targets, least=least))
+
+        def seen_at(points):
+            return probe_weights(points, views.training, query, views.face_lens, near_floor=near_floor, targets=targets)
+
+        def at_copies(points):
+            if not repeated:
+                return points
+            local = place(points - first.position, first.linear.T, 0.0)
+            return np.concatenate([place(local, copy.linear, copy.position) for copy in active_copies])
 
         def support(points):
-            return probe_weights(points, views.training, query, views.face_lens, near_floor=near_floor, targets=targets)
+            """The weights at each point summed over the copies."""
+            return [weight.reshape(-1, len(points)).sum(axis=0) for weight in seen_at(at_copies(points))]
 
         def measure_spill(points, pixel_area):
             if repeated:
-                local = place(points - first.position, first.linear.T, 0.0)
-                points = np.concatenate([place(local, copy.linear, copy.position) for copy in active_copies])
                 pixel_area = np.tile(pixel_area, len(active_copies))
-            visible, missing = support(points)
+            visible, missing = seen_at(at_copies(points))
             total = visible @ pixel_area
             return float((missing @ pixel_area) / total) if total else 0.0
 
@@ -340,7 +350,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
         if layered is not None:
             layered.query = card_query
         if retry is not None:
-            batches = residual_batches(sampled, rng, weights, owners, epsilon=epsilon, limit=limit,
+            batches = residual_batches(sampled, rng, active_weights, owners, epsilon=epsilon, limit=limit,
                                        extra_planes=crossed_planes(sampled[0], sampled[2]))
         elif epsilon is None:
             planes = crossed_cards if layered is None else layered.planes
@@ -365,6 +375,10 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
     if retry is not None:
         # A residual component gets one slab, without pruning owners or trying another representation.
         shape, report = fit(group_objects, settings.epsilon, 1)
+        local_shape(shape, report, first)
+        # A copy no training face sees has no say, and takes the cards of the others.
+        report['object_coverage'] = {obj: value for obj, value in report['object_coverage'].items()
+                                     if not repeated or by_copy[obj].any()}
         report.update(objects_kept=group_objects, kind='fit', group=src.object_names[group.owner(first)],
                       object_count=len(group_objects), probes=views.record)
         return shape, report
@@ -655,7 +669,7 @@ def source_query(src, settings):
     return RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
 
 
-def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None,
+def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=None, returned=None, taken=None,
            recorder=NULL_RECORDER, lost=None, get_query=None, position_scale=None):
     """Accepted (group, shape, report) rows and reports, sharing the full-source alpha query."""
     if settings.cards is None:
@@ -686,6 +700,8 @@ def carded(src, settings, scene, rules, *, budget=None, units=None, thinning=Non
         options['thinning'] = thinning
     if returned is not None:
         options['returned'] = returned
+    if taken is not None:
+        options['taken'] = taken
     if position_scale is not None:
         options['position_scale'] = position_scale
     return decide.carded(src, settings, rules, make, lost=lost, **options)

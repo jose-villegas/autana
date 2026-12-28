@@ -682,7 +682,7 @@ class StageTests(unittest.TestCase):
     def test_pictures_key_the_start_on_what_judges_them(self):
         job, scene = fitted_job()
         job.settings.simplify.seal_seams, job.settings.cards, job.renderer.visibility = False, None, None
-        job.settings.pictures, job.settings.walls = False, None
+        job.settings.pictures, job.settings.walls, job.settings.bodies = False, None, False
 
         def start(job, scene):
             return bake.stage_keys(job, scene, TOOL_KEYS, AnyStart())["start"]
@@ -701,6 +701,9 @@ class StageTests(unittest.TestCase):
         self.assertEqual(plain, start(job, scene), "walls left off change no key")
         for item in (job, probes):
             item.settings.walls = SimpleNamespace(texel=4.5)
+        self.assertEqual(len({plain, start(job, scene), start(job, nearer), start(probes, scene)}), 4)
+        for item in (job, probes):
+            item.settings.walls, item.settings.bodies = None, True
         self.assertEqual(len({plain, start(job, scene), start(job, nearer), start(probes, scene)}), 4)
 
     def test_a_fit_edit_rekeys_the_fit_alone(self):

@@ -44,3 +44,30 @@ def have_llvm():
 needs_llvm = unittest.skipIf(not have_llvm(), "ray queries run on the LLVM variant: pip install -r "
                                                "launcher/tools/r3d/requirements.txt and libLLVM (not on Windows, "
                                                "whose host LLVM is unpinned and fails to link them: autana-dz1nq)")
+
+
+def import_job(root, name, lines, settings):
+    """The one albedo job of an import file `name` in `root` with the text `settings` and an OBJ of `lines`."""
+    from types import SimpleNamespace
+
+    from r3d.import_settings import albedo_jobs, load_import_settings
+
+    (root / "source.obj").write_text("\n".join(lines))
+    (root / name).write_text(settings)
+    job, = albedo_jobs(load_import_settings(root / name))
+    job.renderer.fit = SimpleNamespace()
+    return job
+
+
+def baked_start(job, scene, view):
+    """(the baked geometry, the bundle's bytes) of `job`, judged from the probe views `view`."""
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from r3d import mesh_bundle, mesh_import
+
+    with patch.object(mesh_import.selection, "probe_views", return_value=view), tempfile.TemporaryDirectory() as folder:
+        geometry = mesh_import.bake_geometry(job, scene)
+        mesh_import.write_baked(job, scene, folder, job.asset_name, geometry)
+        return geometry, mesh_bundle.start_file(job, Path(folder)).read_bytes()

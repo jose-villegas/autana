@@ -26,8 +26,6 @@ SAMPLES = np.array([[0.61, 0.23, 0.16], [0.16, 0.61, 0.23], [0.23, 0.16, 0.61], 
 UNMAPPED = -1
 # Stored units (1/16 texel) two pieces' UVs at one vertex may differ by and still share a chart: one texel.
 JOIN = 1 << UV_SHIFT
-# A picture page's repeat in stored units, past any of its UVs: none is moved by one.
-PAGE_REPEAT = 1 << 15
 # The least sine between two edges of a source triangle that spans an area, in float64.
 SLIVER = 1e-6
 
@@ -146,11 +144,11 @@ class _Chart:
         return np.where(self.held[:, None], self.uv - np.rint(middle / self.side).astype(np.int64) * self.side, 0)
 
 
-def cluster_charts(tris, uv, material, area, vertices, side, first_page=NONE):
+def cluster_charts(tris, uv, material, area, vertices, side, page_sides=(), first_page=NONE):
     """(code per triangle, [(material, stored UVs)]) of one cluster: `tris` index its `vertices` vertices, `uv` are
     stored units and `side` a texture side in them. Each chart takes the material with the most area left, its largest
     triangles first, and grows over the vertices it holds before it starts elsewhere. Materials from `first_page` on are
-    picture pages (held_pages.py), which do not repeat and take their charts first."""
+    picture pages (held_pages.py), each `page_sides` long in stored units, which take their charts first."""
     codes, charts = np.full(len(tris), PLAIN, dtype=np.uint8), []
     while len(charts) < CHARTS:
         left = (codes == PLAIN) & (material != NONE) & (area > 0)
@@ -159,7 +157,7 @@ def cluster_charts(tris, uv, material, area, vertices, side, first_page=NONE):
         paged = left & (material >= first_page)
         left = paged if paged.any() else left
         chosen = int(np.bincount(material[left], area[left]).argmax())
-        chart = _Chart(vertices, side if chosen < first_page else PAGE_REPEAT)
+        chart = _Chart(vertices, side if chosen < first_page else page_sides[chosen - first_page])
         waiting = sorted(np.flatnonzero(left & (material == chosen)), key=lambda t: -area[t])
         while waiting:
             t = waiting.pop(next((i for i, t in enumerate(waiting) if chart.held[tris[t]].any()), 0))
@@ -230,7 +228,7 @@ def filling(source, textures):
 def source_luvs(mesh, layout, material_ids, pages=None, limit=ERROR_LIMIT):
     """The Luvs of `mesh` (lit_mesh.read_lit_mesh's) over its source's `layout`, in the bake's frame, for source
     materials `material_ids`, plain past `limit` texels off. `pages` is held_pages.match()'s (page, UVs) per triangle,
-    its pages numbered as the materials after those."""
+    its pages numbered as the materials after those, and each page's side in stored units."""
     material_count = len(material_ids) + (0 if pages is None else pages[0].max(initial=-1) + 1)
     if material_count > MATERIALS_MAX:
         raise ValueError(f"{material_count} textured materials; LUVS holds {MATERIALS_MAX}")
@@ -251,7 +249,7 @@ def source_luvs(mesh, layout, material_ids, pages=None, limit=ERROR_LIMIT):
     for c, (vb, vc, tb, tc, *_box) in enumerate(mesh.clusters):
         own = slice(tb, tb + tc)
         codes[own], charts = cluster_charts(tris[own] - vb, uv[own], material[own], area[own], vc, side,
-                                            len(material_ids) if pages is not None else NONE)
+                                            *(((), NONE) if pages is None else (pages[2], len(material_ids))))
         for number, (chosen, stored) in enumerate(charts):
             materials[c, number] = chosen
             if number == 0:
@@ -268,12 +266,14 @@ def source_luvs(mesh, layout, material_ids, pages=None, limit=ERROR_LIMIT):
 
 
 def _used_pages(mesh, held):
-    """(the LTEX entries of `held` (held_pages.Hold) that `mesh` draws, held_pages.match()'s numbered over them)."""
+    """(the LTEX entries of `held` (held_pages.Hold) that `mesh` draws, held_pages.match()'s numbered over them and their
+    sides in stored units)."""
     page, uv = held_pages.match(held, mesh.pos, mesh.tris)
     used = np.unique(page[page >= 0])
     number = np.full(len(held.pages) + 1, -1)
     number[used] = np.arange(len(used))
-    return [held.pages[k] for k in used], (number[page], uv)
+    drawn = [held.pages[k] for k in used]
+    return drawn, (number[page], uv, [texture_asset.side_of(entry) << UV_SHIFT for entry in drawn])
 
 
 def _check_pictures(mesh, mesh_id, codes, page):

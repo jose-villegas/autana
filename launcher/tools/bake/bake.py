@@ -792,12 +792,13 @@ def mesh_recipe(job, scene, tools):
         recipe["card_probes"] = canonical(job.settings.fit.probes)
         recipe["card_fit_reserve"] = job.renderer.fit is not None
     measured_size = canonical(getattr(getattr(job.renderer.fit, "score", None), "size", None))
-    if job.settings.pictures or job.settings.walls:
+    if job.settings.pictures or job.settings.walls or job.settings.bodies:
         recipe["picture_probes"] = canonical(job.settings.fit.probes)
         recipe["picture_size"] = measured_size
     elif simplify and scene is not None and scene.region is not None:
         recipe["switch_size"] = measured_size  # the picture an impostor's switch is measured in
-    if visibility or ((job.settings.cards is not None or job.settings.pictures or job.settings.walls or simplify)
+    if visibility or ((job.settings.cards is not None or job.settings.pictures or job.settings.walls
+                        or job.settings.bodies or simplify)
                       and scene is not None and scene.camera is not None):
         recipe["camera"] = camera_inputs(scene)
         recipe["region"] = canonical(scene.region)
@@ -1014,7 +1015,8 @@ def bakes_in(packs, jobs, starts=None):
                     job=job, scene=scene, packed=True))
             holder = job.object.name if job.object is not None else job.renderer.variant.name
             textures = renderer_textures(asker, holder) if job.object is not None else None
-            if textures is None and job.object is not None and (job.settings.pictures or job.settings.walls):
+            if textures is None and job.object is not None and (job.settings.pictures or job.settings.walls
+                                                               or job.settings.bodies):
                 textures = SimpleNamespace(materials=[], size=0, fill=None)
             keys = stage_keys(job, scene, tools, starts, textures)
             kind = "fit" if "fit" in keys else "mesh"

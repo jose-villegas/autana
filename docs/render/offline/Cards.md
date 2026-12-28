@@ -17,17 +17,20 @@ The importer gives each source triangle to at most one replacement. It
 removes those faces from the remaining mesh before fitting curves or
 simplifying. The full source still casts shadows and bounces light.
 
-1. **Rows and lattices.** The importer treats a row of bars or a lattice
+1. **Dense plants.** With [`geometry.bodies`](Mesh-Import.md#bodies) on, a
+   clipped hedge leaves as a closed shape with a picture of its leaves, so
+   no card is fitted to it.
+2. **Rows and lattices.** The importer treats a row of bars or a lattice
    as one unit. It looks for repeated slender bars and regular gaps.
    It projects a welded lattice through its full depth onto one plane.
    For a curved railing it wraps adjoining quads along the bend.
    A grille that barely shifts against its window across probe views
    stays with the window.
-2. **Clumps.** The importer replaces a plant modelled leaf by leaf with
+3. **Clumps.** The importer replaces a plant modelled leaf by leaf with
    [crossed cards in colour layers](#loose-leaves).
-3. **Cut-out materials.** The importer fits [clouds of cards](#leaves-at-different-depths)
+4. **Cut-out materials.** The importer fits [clouds of cards](#leaves-at-different-depths)
    to the remaining faces, favouring visible area across [probes](Mesh-Import.md#probes).
-4. **Fully masked parts.** The [alpha mask](Mesh-Import.md#alpha_mask) can
+5. **Fully masked parts.** The [alpha mask](Mesh-Import.md#alpha_mask) can
    drop both triangles of a fence even when its texture contains visible
    bars. Unclaimed parts get another chance, ranked by visible training
    pixels per drawn triangle within `CARD_FALLBACK_SHARE` of the budget.
@@ -75,6 +78,19 @@ green nor the orange linden group got cards. For leaves left as geometry,
 [alpha filtering](Mesh-Import.md#alpha_mask) drops mostly transparent
 triangles. Optional [thinning](Mesh-Import.md#thin) keeps a share of the
 remaining pieces and enlarges them to preserve area.
+
+### Plants left without a card
+
+One fit covers all the leaves of a material, and may cover only some of its
+plants well enough. Thinning would draw the others as a few enlarged leaves.
+`foliage.recover` joins them into clusters within `CARD_RADIUS` of each other
+and gives each cluster cards of its own, from up to `CARD_LIMIT` planes,
+whatever the other clusters spent. Rigid copies share one set. The cards must
+pass the usual checks, draw fewer triangles than the thinned leaves, and be
+nearer the source than those in outline and depth, from eyes one object
+diagonal away. Otherwise the thinned leaves stay. The ring counts only views
+that show the cluster in `MIN_PIXELS` or more, since a ring eye can stand
+behind a building.
 
 ### Covered branches
 

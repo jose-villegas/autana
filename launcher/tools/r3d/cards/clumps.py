@@ -99,11 +99,16 @@ def clump_rows(src, cards):
     return found
 
 
-def groups(src, cards):
-    """A card group per clump shape: copies are rigid ones whose texture lies the same way."""
+def groups(src, cards, taken=None):
+    """A card group per clump shape without a triangle in the mask `taken`: copies are rigid ones whose texture lies the
+    same way."""
     from r3d.cards.decide import CardGroup
 
     for material, clumps in clump_rows(src, cards).items():
+        if taken is not None:
+            clumps = {owner: own for owner, own in clumps.items() if not taken[own].any()}
+        if not clumps:
+            continue
         rows = np.concatenate(list(clumps.values()))
         owners = src.tri_o[rows]
         objects = source_objects(src.p, src.tri_v[rows], src.tri_m[rows], owners,
