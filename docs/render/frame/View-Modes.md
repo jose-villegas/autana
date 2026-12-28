@@ -1,8 +1,8 @@
 # View Modes
 
 Development builds select one row from the `render_debug_view_t` table in
-`render/context/render_context.c`: depth, tiles, meshlets, cull, boxes, probes, overdraw, copies, triangles
-or curve-lod.
+`render/context/render_context.c`: depth, tiles, meshlets, cull, boxes, probes, overdraw, copies, triangles,
+curve-lod or wireframe.
 
 Every view, drawn at the same pose:
 
@@ -19,6 +19,7 @@ Every view, drawn at the same pose:
 | copies | ![The copies view](../../images/render/sponza-view-copies.png) | each shape drawn more than once in its own hue, the one its boxes view uses; a shape drawn once grey |
 | triangles | ![The triangles view](../../images/render/sponza-view-triangles.png) | a flat hue for each triangle, with disjoint 32-bit IDs for each drawn entry |
 | curve-lod | ![The curve LOD view](../../images/render/sponza-view-curve-lod.png) | untouched but for the [thin curves](../Thin-Curves.md#levels-of-detail): cyan with every knot kept, towards orange as fewer are |
+| wireframe | ![The wireframe view](../../images/render/sponza-view-wireframe.png) | untouched, textures included; its overlay draws a line one composed pixel wide wherever two neighbouring pixels show different triangles, so a hidden edge has none; see [The wireframe view](#the-wireframe-view) |
 
 The depth and depth-tile views along a flythrough:
 
@@ -36,6 +37,7 @@ The depth and depth-tile views along a flythrough:
 flowchart LR
     Render["the draw<br/><i>colour and depth</i>"] --> Show
     Show["raster_show()<br/><i>the attached show hook<br/>repaints colour only</i>"] --> Upscale["raster_upscale()<br/><i>into the destination</i>"]
+    Upscale --> Overlay["render_context_overlay()<br/><i>the row's overlay hook<br/>draws over the composed picture</i>"]
 ```
 
 A row may also carry optional hooks:
@@ -43,14 +45,14 @@ A row may also carry optional hooks:
 | Row hook | What it does |
 |---|---|
 | `second_view` | After the frame's draw and after each draw it asks for, may name another view and fill the census list with the clusters to draw through it, and its depth scale; the frame's stats stay those of the first draw. It is handed the observer, a pose to draw from in place of its own |
-| `overlay` | Draws lines over the composed picture; the shell then composes at full size, not into a half picture |
+| `overlay` | Draws over the composed picture; the shell then composes at full size, not into a half picture |
 
 `render_context_set_observer()` sets that observer, NULL for none, and
 `render_context_observer_pose()` reads where the last second draw was seen
 from. The observer is input like the view pick: a checkpoint neither holds
 nor restores it, and a view with no second draw ignores it.
 
-Overlays draw with `render/view/raster_lines.h`: segments and boxes in a lens's space, cut at the near plane, optionally dimmed or left out where the drawn depth is nearer.
+The cull, boxes and probes overlays draw with `render/view/raster_lines.h`: segments and boxes in a lens's space, cut at the near plane, optionally dimmed or left out where the drawn depth is nearer.
 
 - The ramp is stretched over the range this frame drew: the most detail
   within a frame, not comparable between frames.
@@ -59,3 +61,17 @@ Overlays draw with `render/view/raster_lines.h`: segments and boxes in a lens's 
   empty.
 - The views are at the raster's own size, before upscaling.
 - `r3d_span.h` defines the depth encoding they read.
+
+## The wireframe view
+
+The lines are the drawn triangles' own: the levels picked this frame, after
+culling, copies and skins included. They come from the triangles view's IDs,
+so nothing is projected again.
+
+| Where | What it shows |
+|---|---|
+| Bright or dark ground | Half white where the 5x5 raster pixels around a line are dark on average, half black where they are bright; `wireview.strength` sets that share, 0 to 32 |
+| [Scanline presentation](Dynamic-Resolution.md) | The lines keep their full brightness on the dimmed rows: they are drawn after upscaling, from the raster's own colours |
+| Triangles under about 3 raster pixels wide | The lines fade, and are gone by about 1.3, so a distant facade keeps its shading |
+| [Cutout](../../assets/formats/LUVS.md) cards | The outline of the shape the mask kept, not of the card |
+| [Thin curves](../Thin-Curves.md) | A ribbon at least a raster pixel wide is outlined, by segment; a fainter one is drawn without lines. The view follows `render.curves` |

@@ -8,6 +8,7 @@ indirect writer_rows r3d_span_triangle_write r3d_span_screen_triangle r3d_span_t
 indirect shell_systems_update : scene_shell_render
 indirect instance_writers : raster_meshlets.c:writer raster_cull_view.c:writer raster_overdraw.c:writer raster_copies.c:writer
 indirect report_hidden_skip : raster_cull_view.c:hidden_skipped
+indirect attachment_draws_curves : raster_wireframe.c:curves
 indirect raster_draw raster_draw_culled : raster_meshlets.c:begin raster_cull_view.c:begin raster_copies.c:begin
 indirect raster_draw>job_run_steered : raster.c:transform_slice raster.c:draw_slice raster.c:job_range_run
 indirect raster_draw_culled>job_run_steered : raster.c:transform_slice raster.c:draw_slice
@@ -24,8 +25,8 @@ indirect raster.c:upscale_destination_rows>job_run_steered : raster.c:upscale_sl
 indirect draw_slice : clear_color raster_attachment_clear_zero raster_cull_view.c:clear raster_overdraw.c:clear
 indirect raster_show : raster_meshlets.c:show depth_show tiles_show raster_cull_view.c:show raster_overdraw.c:show raster_copies.c:show
 indirect raster_show_map : raster_meshlets.c:pixel_color raster_overdraw.c:pixel_color raster_copies.c:pixel_color
-indirect render_context_set_debug_view render_context_debug_view_widest : render_context.c:curve_lod_view raster_depth_view raster_depth_tiles_view raster_meshlets_view raster_cull_view raster_boxes_view raster_overdraw_view raster_copies_view
-indirect render_context_overlay : raster_cull_overlay raster_boxes_overlay
+indirect render_context_set_debug_view render_context_debug_view_widest : render_context.c:curve_lod_view raster_depth_view raster_depth_tiles_view raster_meshlets_view raster_cull_view raster_boxes_view raster_overdraw_view raster_copies_view raster_wireframe_view
+indirect render_context_overlay : raster_cull_overlay raster_boxes_overlay raster_wireframe_overlay
 indirect job_run_core1 : finalize_settling_worker mark_liquid_neighbourhoods_worker job_timeout_worker job_inline_worker job_test_increment job_test_count upscale_job
 indirect replay_overlay : shell_frame_overlay ui_replay_band
 indirect job_dispatch job_on_worker_started : frame_watch_add_task
@@ -86,7 +87,7 @@ indirect suite_console.c:console_perf_dispatch : suite_console.c:perf_name_index
 indirect suite_draw_font.c:sim_walk_runs : draw_font_row_run_rect draw_font_row_run_rect_dilated
 indirect suite_draw_font.c:sim_walk_boxes : draw_font_run_box_rect draw_font_run_box_rect_dilated
 indirect suite_raster_attachment.c:test_depth_and_tiles_rows_use_no_scratch : raster_depth_view raster_depth_tiles_view raster_meshlets_view
-indirect suite_raster_attachment.c:test_view_table_and_context_ownership : render_context.c:curve_lod_view raster_depth_view raster_depth_tiles_view raster_meshlets_view raster_cull_view raster_boxes_view raster_overdraw_view raster_copies_view
+indirect suite_raster_attachment.c:test_view_table_and_context_ownership : render_context.c:curve_lod_view raster_depth_view raster_depth_tiles_view raster_meshlets_view raster_cull_view raster_boxes_view raster_overdraw_view raster_copies_view raster_wireframe_view
 indirect suite_ui_icount.c:test_ui_instruction_rows : suite_ui_icount.c:face_alpha suite_ui_icount.c:face_button suite_ui_icount.c:face_caption suite_ui_icount.c:face_color suite_ui_icount.c:face_disabled suite_ui_icount.c:face_dropdown suite_ui_icount.c:face_dropdown_icons suite_ui_icount.c:face_fill suite_ui_icount.c:face_header suite_ui_icount.c:face_icon suite_ui_icount.c:face_next suite_ui_icount.c:face_outline suite_ui_icount.c:face_panel suite_ui_icount.c:face_row suite_ui_icount.c:face_row_centre suite_ui_icount.c:face_scale suite_ui_icount.c:face_screen suite_ui_icount.c:face_scroll_window suite_ui_icount.c:face_slider suite_ui_icount.c:face_swatches suite_ui_icount.c:face_text suite_ui_icount.c:face_text_centre suite_ui_icount.c:face_text_height suite_ui_icount.c:face_text_right suite_ui_icount.c:face_theme suite_ui_icount.c:face_tile suite_ui_icount.c:face_toggle suite_ui_icount.c:face_window suite_ui_icount.c:legacy_button suite_ui_icount.c:legacy_caption suite_ui_icount.c:legacy_dropdown suite_ui_icount.c:legacy_dropdown_icons suite_ui_icount.c:legacy_fill suite_ui_icount.c:legacy_header suite_ui_icount.c:legacy_icon suite_ui_icount.c:legacy_next suite_ui_icount.c:legacy_outline suite_ui_icount.c:legacy_panel suite_ui_icount.c:legacy_row suite_ui_icount.c:legacy_screen suite_ui_icount.c:legacy_slider suite_ui_icount.c:legacy_swatches suite_ui_icount.c:legacy_text suite_ui_icount.c:legacy_text_centre suite_ui_icount.c:legacy_text_right suite_ui_icount.c:legacy_tile suite_ui_icount.c:legacy_toggle suite_ui_icount.c:legacy_window
 
 indirect console_registry_dispatch : suite_console.c:handle_alpha suite_console.c:handle_beta suite_console.c:handle_set suite_console.c:handle_settle suite_console.c:handle_tune suite_console.c:handle_tunes

@@ -605,6 +605,21 @@ copy_aim(picture_lens_t* picture, const r3d_batch_draw_t* copy, batch_item_t* it
     instance_lens(picture, &copy->instance, copy, &item->lens);
 }
 
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+/* Whether an attachment drew the curves itself. Not inlined: a view's hook stays off the draw's frame. */
+static __attribute__((noinline)) bool
+attachment_draws_curves(const slice_t* s, const r3d_curve_draw_list_t* list) {
+    for (int i = 0; i < s->raster->attachment_count; i++) {
+        const raster_attachment_t* a = s->raster->attachments[i];
+        if (a->curves != NULL) {
+            a->curves(a, list, s->target, GFX_ATTACHMENT_FURTHER + i, s->work_index);
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 static __attribute__((noinline)) void
 curve_slice(const slice_t* s) {
     const draw_work_t* work = s->buffers->draw;
@@ -618,7 +633,13 @@ curve_slice(const slice_t* s) {
     target->writer_count = 0;
     target->clear = s->raster->clear;
     FRAME_LAP(R3D_CURVE_FILL_LAP);
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    if (!attachment_draws_curves(s, list)) {
+        r3d_curve_draw_list(list, target);
+    }
+#else
     r3d_curve_draw_list(list, target);
+#endif
     R3D_PATH_CURVES(false);
     FRAME_LAP_END();
 }

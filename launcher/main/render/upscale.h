@@ -11,8 +11,8 @@
 #include "gfx/target/gfx_target.h"
 #include "image/pixel/rgb565.h"
 
-/* How rows are filled, chosen once per size. All but UPSCALE_BLOCKS write
- * what the maps say, pixel for pixel; it repeats each pixel `factor` times. */
+/* How rows are filled, chosen once per size. Every path writes what the maps
+ * say, pixel for pixel. */
 typedef enum {
     UPSCALE_MAPPED,  /* each destination pixel through both maps */
     UPSCALE_KEPT,    /* the width kept and even: two source pixels per 32-bit store */
