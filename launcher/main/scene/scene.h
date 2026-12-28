@@ -65,6 +65,9 @@ void scene_release(entity_t root);
  * any entity below) draws now, its active renderers with a mesh, a sky or
  * backdrop mesh among them; empty when it draws nothing or is not READY. */
 box3f_t scene_bounds(entity_t entity);
+/* scene_bounds() without the backdrops: the part of the scene a viewer goes
+ * round, not the ground or sky that reaches the horizon behind it. */
+box3f_t scene_bounds_no_backdrop(entity_t entity);
 
 /* While paused nothing advances or draws, as if no camera were active, and
  * the camera stays where it was; for an app drawing its own full screen. */

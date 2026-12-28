@@ -4,10 +4,12 @@
  * (the capybara's camera on a track), a director's flight with no subject
  * (the stress scene's swing), and a fitted orbit round an animated subject.
  * In each a drag pauses the scene on the frame shown, its clocks and its
- * update() with it, and turns the camera; a double tap lets it go on from
+ * update() with it, and moves the camera; a long press lets it go on from
  * that moment, the path's camera back on its track, and replays a path that
  * has ended. A wobbling tap and a swipe from the home edge do nothing, and a
- * pose a seek holds stays held.
+ * pose a seek holds stays held. A finger held still while the scene plays does
+ * nothing either. PWR steps through what a drag does, a double
+ * tap through how strongly.
  */
 
 #include <math.h>
@@ -88,6 +90,7 @@ typedef struct {
     lab_path_orbit_t orbit;
     lab_orbit_t fitted;
     bool camera_taken; /* the app holds the camera */
+    bool orbitless;    /* the path gives the finger nothing */
 } probe_t;
 
 static probe_t probe;
@@ -167,7 +170,7 @@ probe_path(void) {
                         .play = probe_play,
                         .duration_ms = PATH_MS,
                         .at_ms = probe.path_ms,
-                        .orbit = &probe.orbit};
+                        .orbit = probe.orbitless ? NULL : &probe.orbit};
 }
 
 /* The stress scene's camera, flown by its director. */
@@ -363,6 +366,23 @@ double_tap(void) {
     tap();
 }
 
+/* Frames after the one it lands on until a still finger asks for home. */
+#define LONG_PRESS_FRAMES ((LAB_HOME_DEFAULT_MS + (int)FRAME_MS - 1) / (int)FRAME_MS)
+
+/* Ends on the frame it fires, the finger still down. */
+static void
+long_press(void) {
+    land();
+    for (int i = 0; i < LONG_PRESS_FRAMES; i++) {
+        slide(0);
+    }
+}
+
+static void
+press_power(void) {
+    step(&(input_t){.power.pressed = true});
+}
+
 /* A tap, then a second press dragged up: a zoom out, still held. */
 static void
 zoom_out(void) {
@@ -436,11 +456,11 @@ test_a_released_drag_comes_to_rest(void) {
 }
 
 static void
-test_a_double_tap_at_the_end_plays_the_path_again(void) {
+test_a_long_press_at_the_end_plays_the_path_again(void) {
     fixture();
     play_to_the_end();
     swipe();
-    double_tap();
+    long_press();
     TEST_ASSERT_EQUAL_INT(1, probe.seeks);
     TEST_ASSERT_EQUAL_UINT32(0, probe.seek_ms);
     TEST_ASSERT_EQUAL_INT(1, probe.plays);
@@ -450,15 +470,85 @@ test_a_double_tap_at_the_end_plays_the_path_again(void) {
 }
 
 static void
-test_a_double_tap_at_the_end_replays_with_no_drag_before_it(void) {
+test_a_long_press_at_the_end_replays_with_no_drag_before_it(void) {
     fixture();
     play_to_the_end();
-    double_tap();
+    long_press();
     TEST_ASSERT_EQUAL_INT(1, probe.plays);
     TEST_ASSERT_FALSE(lab_path_ended(&probe_lab));
 }
 
-/* Nothing moves from the frame the drag lands on until the double tap, and
+/* Nothing to steer, so nothing to go home from. */
+static void
+test_a_long_press_leaves_an_ended_path_without_an_orbit_alone(void) {
+    fixture();
+    probe.orbitless = true;
+    play_to_the_end();
+    long_press();
+    TEST_ASSERT_EQUAL_INT(0, probe.plays);
+    TEST_ASSERT_TRUE(lab_path_ended(&probe_lab));
+}
+
+/* A still finger for `ms` after the frame it landed on. */
+static void
+hold_still(uint32_t ms) {
+    for (uint32_t t = 0; t < ms; t += FRAME_MS) {
+        slide(0);
+    }
+}
+
+/* The camera is home and the scene plays: a resting finger has nothing to ask
+ * for, nor when the path ends under it. */
+static void
+test_a_long_press_while_the_scene_plays_does_nothing(void) {
+    fixture();
+    idle(PATH_MS - LAB_HOME_DEFAULT_MS);
+    const char* title = probe_lab.state.title;
+    land();
+    hold_still(2 * LAB_HOME_DEFAULT_MS);
+    TEST_ASSERT_EQUAL_PTR(title, probe_lab.state.title);
+    TEST_ASSERT_TRUE(lab_path_ended(&probe_lab));
+    TEST_ASSERT_EQUAL_INT(0, probe.plays);
+    TEST_ASSERT_FALSE(probe_lab.state.finger_paused);
+}
+
+/* The HUD warns in time to let go, and the warning goes with the finger. */
+static void
+test_the_hud_says_that_home_is_coming_until_the_finger_lifts_or_moves(void) {
+    fixture();
+    idle(FLOWN_MS);
+    for (int by_moving = 0; by_moving < 2; by_moving++) {
+        swipe();
+        land();
+        hold_still(ORBIT_MOTION_TOUCH_HOME_HINT_MS + FRAME_MS);
+        TEST_ASSERT_EQUAL_STRING("Hold: home", probe_lab.state.title);
+        TEST_ASSERT_GREATER_THAN_UINT32(FRAME_MS, probe_lab.state.title_ms);
+        if (by_moving) {
+            slide(DRAG_PX);
+        } else {
+            lift(0);
+        }
+        TEST_ASSERT_LESS_OR_EQUAL_UINT32_MESSAGE(FRAME_MS, probe_lab.state.title_ms, "gone by the next frame");
+        TEST_ASSERT_TRUE_MESSAGE(probe_lab.state.finger_paused, "and nothing went home");
+    }
+}
+
+/* The time to hold is the lab's tunable. */
+static void
+test_the_long_press_takes_the_labs_hold_time(void) {
+    fixture();
+    idle(FLOWN_MS);
+    swipe();
+    demo_end_view.value[LAB_VIEW_HOME_MS] = LAB_HOME_MAX_MS;
+    land();
+    demo_end_view.value[LAB_VIEW_HOME_MS] = LAB_HOME_DEFAULT_MS;
+    hold_still(LAB_HOME_MAX_MS - FRAME_MS);
+    TEST_ASSERT_TRUE(probe_lab.state.finger_paused);
+    hold_still(2 * FRAME_MS);
+    TEST_ASSERT_EQUAL_STRING("Home", probe_lab.state.title);
+}
+
+/* Nothing moves from the frame the drag lands on until the long press, and
  * further swipes keep turning the camera. */
 static void
 test_a_drag_mid_play_pauses_the_path_and_orbits_its_target(void) {
@@ -484,12 +574,12 @@ test_a_drag_mid_play_pauses_the_path_and_orbits_its_target(void) {
 }
 
 static void
-test_a_double_tap_mid_play_goes_on_from_the_paused_moment(void) {
+test_a_long_press_mid_play_goes_on_from_the_paused_moment(void) {
     fixture();
     idle(FLOWN_MS);
     swipe();
     const uint32_t paused_ms = probe.path_ms;
-    double_tap();
+    long_press();
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, probe.seeks, "it plays on from where it was");
     TEST_ASSERT_EQUAL_UINT32(paused_ms + FRAME_MS, probe.path_ms);
     expect_at(track_at(probe.path_ms), "back on the track at the path's time");
@@ -557,14 +647,14 @@ test_a_room_keeps_the_zoom_inside_its_walls(void) {
 }
 
 /* A pose a seek holds, as "pose <ms>" does, can be looked round, and the
- * double tap puts it back without letting it play. */
+ * long press puts it back without letting it play. */
 static void
 test_the_finger_never_releases_a_held_pose(void) {
     fixture();
     TEST_ASSERT_TRUE(lab_seek_path(&probe_lab, PATH_MS - FRAME_MS));
     swipe();
     expect_orbiting(probe.orbit.target, vec3f_length(TRACK_OFFSET));
-    double_tap();
+    long_press();
     idle(2 * FRAME_MS);
     TEST_ASSERT_TRUE(probe.held);
     TEST_ASSERT_EQUAL_INT(0, probe.plays);
@@ -587,23 +677,24 @@ test_a_seek_takes_over_from_the_finger(void) {
     TEST_ASSERT_EQUAL_UINT32(1000 + FRAME_MS, probe.path_ms);
 }
 
-/* Where the camera was when the drag found it; static, off the stack under the skinning chain. */
-static transformf_t found;
+/* Where the camera was when the drag found it; the test's own storage, off the stack under the skinning chain. */
+static transformf_t* found;
 
 static __attribute__((noinline)) vec3f_t
 point_ahead(void) {
-    found = transform_local(probe.camera);
-    return vec3f_add(found.position, vec3f_scale(quatf_rotate(found.rotation, vec3f_unit_z()), AHEAD));
+    found = suite_test_calloc(1, sizeof *found);
+    *found = transform_local(probe.camera);
+    return vec3f_add(found->position, vec3f_scale(quatf_rotate(found->rotation, vec3f_unit_z()), AHEAD));
 }
 
 static __attribute__((noinline)) void
 expect_back(void) {
     const transformf_t back = transform_local(probe.camera);
-    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&found, &back, sizeof found, "the camera is where the flight left it");
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(found, &back, sizeof *found, "the camera is where the flight left it");
 }
 
 /* With no subject the camera turns about the point ahead of where the drag
- * found it, and the director's clock stands until the double tap. */
+ * found it, and the director's clock stands until the long press. */
 static void
 test_a_directors_flight_pauses_about_the_point_ahead(void) {
     fixture_on(FLIGHT_KEY);
@@ -616,13 +707,15 @@ test_a_directors_flight_pauses_about_the_point_ahead(void) {
     lift(DRAG_PX);
     idle(REST_MS);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(shown_ms, director_time_ms(probe.camera), "the flight stands still");
-    TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, distance_to(found.position));
+    TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, distance_to(found->position));
     expect_orbiting(point, AHEAD);
 
-    tap();
     land();
-    const input_t up = finger(false, false, true, 0, 0);
-    probe_app.update(FRAME_MS, &up);
+    for (int i = 1; i < LONG_PRESS_FRAMES; i++) {
+        slide(0);
+    }
+    const input_t held = finger(false, true, false, 0, 0);
+    probe_app.update(FRAME_MS, &held);
     expect_back();
     scene_render(FRAME_MS, 0, PICTURE_PX, PICTURE_PX);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(shown_ms + FRAME_MS, director_time_ms(probe.camera), "and it flies on");
@@ -634,7 +727,7 @@ test_a_held_flight_stays_held(void) {
     TEST_ASSERT_TRUE(lab_seek_path(&probe_lab, FLOWN_MS));
     const vec3f_t posed = eye_now();
     swipe();
-    double_tap();
+    long_press();
     idle(FLOWN_MS);
     TEST_ASSERT_FALSE(director_playing(probe.camera));
     TEST_ASSERT_EQUAL_UINT32(FLOWN_MS, director_time_ms(probe.camera));
@@ -653,7 +746,7 @@ test_the_next_scene_is_not_paused(void) {
 }
 
 static void
-test_a_fitted_orbit_pauses_its_subject_and_a_double_tap_brings_both_back(void) {
+test_a_fitted_orbit_pauses_its_subject_and_a_long_press_brings_both_back(void) {
     fixture_on(FITTED_KEY);
     idle(FLOWN_MS);
     const vec3f_t home = eye_now();
@@ -668,12 +761,66 @@ test_a_fitted_orbit_pauses_its_subject_and_a_double_tap_brings_both_back(void) {
     TEST_ASSERT_EQUAL_INT(updates, probe.updates);
     TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, distance_to(home));
 
-    tap();
-    tap();
+    long_press();
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(shown_ms + FRAME_MS, scene_suite_clip_ms(probe.subject),
                                      "the clip goes on from there");
     idle(REST_MS);
     expect_at(home, "the camera springs home");
+}
+
+/* The scene plays from the long press on, its camera still on the way: a tap
+ * then stops it off home, and another long press brings it there. */
+static void
+test_a_fitted_camera_stopped_on_its_way_home_can_be_sent_again(void) {
+    fixture_on(FITTED_KEY);
+    idle(FLOWN_MS);
+    const vec3f_t home = eye_now();
+    swipe();
+    long_press();
+    lift(0);
+    idle(4 * FRAME_MS);
+    tap();
+    idle(REST_MS);
+    TEST_ASSERT_GREATER_THAN_FLOAT_MESSAGE(POSE_EPSILON, distance_to(home), "the tap stopped it");
+    TEST_ASSERT_FALSE(probe_lab.state.finger_paused);
+    long_press();
+    idle(REST_MS);
+    expect_at(home, "home after all");
+}
+
+/* A camera that turns on its own gets home first, then turns on. */
+static void
+test_a_turning_camera_reaches_home_and_turns_on(void) {
+    const int32_t turn_ms = 10000;
+    fixture_on(FITTED_KEY);
+    demo_end_view.value[LAB_VIEW_ORBIT_MS] = turn_ms;
+    swipe();
+    long_press();
+    lift(0);
+    idle(REST_MS);
+    const orbit_motion_t* m = &probe.fitted.motion;
+    const bool resetting = m->resetting;
+    const float before = m->at.yaw;
+    idle(FLOWN_MS);
+    demo_end_view.value[LAB_VIEW_ORBIT_MS] = 0;
+    TEST_ASSERT_FALSE(resetting);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, MATH_TAU * (float)FLOWN_MS / (float)turn_ms,
+                             remainderf(m->at.yaw - before, MATH_TAU));
+}
+
+/* A tap before the menu is not the first half of a double tap after it. */
+static void
+test_the_menu_forgets_a_tap_before_it(void) {
+    fixture_on(FITTED_KEY);
+    const input_t boot = {.boot.pressed = true};
+    tap();
+    probe_app.frame(FRAME_MS, &boot);
+    TEST_ASSERT_TRUE(probe_lab.state.menu_open);
+    probe_app.frame(FRAME_MS, &boot);
+    const orbit_motion_state_t before = probe.fitted.motion.at;
+    land();
+    slide(DRAG_PX);
+    TEST_ASSERT_LESS_THAN_FLOAT(before.yaw, probe.fitted.motion.at.yaw);
 }
 
 /* The app's own camera is the app's: a swipe neither pauses the scene under
@@ -697,11 +844,26 @@ test_the_finger_leaves_a_camera_the_app_has_taken(void) {
     expect_at(TARGET_FROM, "the app's camera stays put");
 }
 
+/* `centre` is DRAG_PX right of and above the picture's centre. Out of line, its
+ * frame not under a scene's update. */
+static __attribute__((noinline)) void
+expect_dragged(vec3f_t centre) {
+    const transformf_t pose = transform_local(probe.camera);
+    const vec3f_t point = vec3f_sub(centre, pose.position);
+    const float depth = vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_z()));
+    const float px = GFX_WIDTH / (2.0F * camera_lens(probe.camera)->half_fov_short_tan * depth);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, DRAG_PX, px * vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_x())));
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, DRAG_PX, px * vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_y())));
+}
+
 static void
 test_pan_keeps_the_focus_under_the_finger_at_both_zooms(void) {
     fixture_on(FITTED_KEY);
-    step(&(input_t){.power.pressed = true});
+    press_power();
     orbit_motion_t* m = &probe.fitted.motion;
+    m->home.pitch = 0.0F; /* level, where the world's up is the picture's */
+    m->at.pitch = 0.0F;
+    m->limits.pitch_min = 0.0F;
     const vec3f_t centre = m->target;
     const float zooms[] = {m->limits.log_dist_min, m->limits.log_dist_max};
     for (int i = 0; i < 2; i++) {
@@ -710,20 +872,14 @@ test_pan_keeps_the_focus_under_the_finger_at_both_zooms(void) {
         const orbit_motion_state_t before = m->at;
         const input_t moved = finger(false, true, false, DRAG_PX, -DRAG_PX);
         step(&moved);
-        const transformf_t pose = transform_local(probe.camera);
-        const vec3f_t point = vec3f_sub(centre, pose.position);
-        const float depth = vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_z()));
-        const float px = GFX_WIDTH / (2.0F * camera_lens(probe.camera)->half_fov_short_tan * depth);
-        TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, DRAG_PX,
-                                 px * vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_x())));
-        TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, DRAG_PX,
-                                 px * vec3f_dot(point, quatf_rotate(pose.rotation, vec3f_unit_y())));
+        expect_dragged(centre);
         TEST_ASSERT_EQUAL_MEMORY(&before, &m->at, sizeof before);
         const vec3f_t held = m->target;
-        lift(DRAG_PX);
+        const input_t up = finger(false, false, true, DRAG_PX, -DRAG_PX);
+        step(&up);
         TEST_ASSERT_GREATER_THAN_FLOAT(vec3f_length(vec3f_sub(held, centre)),
                                        vec3f_length(vec3f_sub(m->target, centre)));
-        double_tap();
+        long_press();
         TEST_ASSERT_TRUE(m->resetting);
         idle(REST_MS);
         TEST_ASSERT_TRUE(vec3f_equal(centre, m->target));
@@ -735,14 +891,15 @@ test_pan_stays_inside_the_room_and_returns_to_the_track(void) {
     fixture();
     probe.orbit.room = &ROOM;
     play_to_the_end();
-    step(&(input_t){.power.pressed = true});
+    press_power();
     swipe();
     idle(REST_MS);
     const orbit_motion_t* m = &probe_lab.state.path_orbit.motion;
     const box3f_t inside = box3f_grow(ROOM, -REACH.near_clearance * camera_lens(probe.camera)->near_z);
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, inside.lo.x, m->target.x);
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, inside.lo.x, eye_now().x);
-    double_tap();
+    TEST_ASSERT_TRUE(box3f_contains_point(box3f_grow(inside, POSE_EPSILON), m->target));
+    TEST_ASSERT_TRUE(box3f_contains_point(box3f_grow(inside, POSE_EPSILON), eye_now()));
+    TEST_ASSERT_FALSE(vec3f_equal(m->home_target, m->target));
+    long_press();
     TEST_ASSERT_TRUE(m->resetting);
     idle(REST_MS);
     TEST_ASSERT_FALSE(probe_lab.state.finger_paused);
@@ -755,16 +912,19 @@ test_turning_after_a_pan_keeps_the_subject_clear_of_the_near_plane(void) {
     const float clearance = REACH.near_clearance * camera_lens(probe.camera)->near_z;
     orbit_motion_t* m = &probe.fitted.motion;
     m->at.log_dist = m->limits.log_dist_min;
-    step(&(input_t){.power.pressed = true});
+    press_power();
     swipe();
     idle(REST_MS);
     const vec3f_t pivot = m->target;
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, subject.radius, vec3f_length(vec3f_sub(pivot, subject.centre)));
-    step(&(input_t){.power.pressed = true});
+    TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, vec3f_length(vec3f_sub(pivot, subject.centre)));
+    press_power();
+    press_power(); /* round to turning */
     land();
-    slide(GFX_WIDTH / 2);
-    TEST_ASSERT_TRUE(vec3f_equal(pivot, m->target));
-    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, subject.radius + clearance, distance_to(subject.centre));
+    for (int dx = DRAG_PX; dx <= GFX_WIDTH / 2; dx += DRAG_PX) {
+        slide(dx);
+        TEST_ASSERT_TRUE(vec3f_equal(pivot, m->target));
+        TEST_ASSERT_GREATER_OR_EQUAL_FLOAT(subject.radius + clearance - POSE_EPSILON, distance_to(subject.centre));
+    }
 }
 
 static void
@@ -777,7 +937,7 @@ test_a_fitted_pan_box_reaches_beyond_the_subject_without_backing_away(void) {
     TEST_ASSERT_TRUE(lab_orbit_fit(orbit, probe.camera, subject, &frame, 1.0F));
     lab_orbit_hold(orbit, 0.0F, true);
     const float closest = orbit->motion.at.log_dist;
-    const orbit_motion_input_t pan = {.held = true, .pan = {-AHEAD, 0.0F}};
+    const orbit_motion_input_t pan = {.held = true, .travel = {-AHEAD, 0.0F, 0.0F}};
     lab_orbit_steer(orbit, FRAME_MS, &pan, 0);
     TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, ROOM.hi.x, orbit->motion.target.x);
     const orbit_motion_input_t turn = {.held = true, .yaw_turn = -MATH_PI / 4.0F};
@@ -790,7 +950,7 @@ test_a_roomless_path_can_supply_a_separate_pan_box(void) {
     fixture();
     probe.orbit.reach.pan_bounds = &ROOM;
     play_to_the_end();
-    step(&(input_t){.power.pressed = true});
+    press_power();
     swipe();
     idle(REST_MS);
     TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, ROOM.lo.x, probe_lab.state.path_orbit.motion.target.x);
@@ -801,7 +961,7 @@ test_zoom_keeps_a_panned_focus_when_the_eye_reaches_a_wall(void) {
     fixture();
     probe.orbit.room = &ROOM;
     play_to_the_end();
-    step(&(input_t){.power.pressed = true});
+    press_power();
     land();
     for (uint32_t t = 0; t < REST_MS; t += FRAME_MS) {
         slide(DRAG_PX);
@@ -811,6 +971,182 @@ test_zoom_keeps_a_panned_focus_when_the_eye_reaches_a_wall(void) {
     zoom_out();
     TEST_ASSERT_TRUE(vec3f_equal(focus, probe_lab.state.path_orbit.motion.target));
     TEST_ASSERT_FLOAT_WITHIN(FACING_EPSILON, 1.0F, facing(focus));
+}
+
+/* A long street round the origin, and what a drag across the picture walks and pans in it. */
+static const box3f_t STREET = {{-10.0F, -1.0F, -60.0F}, {10.0F, 20.0F, 60.0F}};
+#define STREET_LENGTH 120.0F
+#define STREET_PACE   0.05F
+#define STREET_SWIPE  (STREET_PACE * STREET_LENGTH)
+/* One drag across the picture's shorter side, down for a zoom in. */
+#define SWIPE_IN      (-ORBIT_MOTION_TOUCH_ZOOM_PER_SHORT_SIDE)
+
+/* The orbit steered through it, the test's own storage. */
+static lab_orbit_t* street;
+
+/* Out of line, its frame not under the scene's load. */
+static __attribute__((noinline)) void
+take_street(const box3f_t* room) {
+    transform_set_local(probe.camera, transformf_identity());
+    lab_orbit_reach_t reach = REACH;
+    reach.walks = true;
+    street = suite_test_calloc(1, sizeof *street);
+    TEST_ASSERT_TRUE(lab_orbit_take(street, probe.camera, (vec3f_t){0.0F, 0.0F, AHEAD}, &reach, room));
+    lab_orbit_set_scene(street, STREET);
+    street->pace = (lab_orbit_pace_t){STREET_PACE, STREET_PACE};
+}
+
+/* The camera at the origin looking along +z, its focus AHEAD of it. */
+static void
+stand_in_street(const box3f_t* room) {
+    fixture_on(FLIGHT_KEY);
+    take_street(room);
+}
+
+static void
+steer_street(orbit_motion_input_t input, int frames) {
+    input.held = true;
+    for (int i = 0; i < frames; i++) {
+        lab_orbit_steer(street, FRAME_MS, &input, 0);
+    }
+}
+
+/* Far past where the camera started: a few swipes reach either end, and the
+ * box, grown, is where it stops. */
+static void
+test_a_walk_and_a_pan_reach_the_far_end_of_a_street(void) {
+    stand_in_street(NULL);
+    steer_street((orbit_motion_input_t){.zoom_turn = SWIPE_IN}, 1);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, STREET_SWIPE, eye_now().z);
+    const float outside = LAB_ORBIT_OUTSIDE * STREET_LENGTH;
+    const int far_enough = (int)((STREET.hi.z + outside) / STREET_SWIPE) + 1;
+    steer_street((orbit_motion_input_t){.zoom_turn = SWIPE_IN}, far_enough);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, STREET.hi.z + outside, street->motion.target.z);
+    steer_street((orbit_motion_input_t){.yaw_turn = MATH_PI / 2.0F}, 1);
+    const float side = quatf_rotate(transform_local(probe.camera).rotation, vec3f_unit_x()).z;
+    steer_street((orbit_motion_input_t){.travel = {side > 0.0F ? -1.0F : 1.0F, 0.0F, 0.0F}},
+                 (int)((STREET_LENGTH + (2.0F * outside)) / STREET_SWIPE) + 1);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, STREET.lo.z - outside, street->motion.target.z);
+}
+
+/* The pivot goes along: turning looks round where one stands, 30 on as at the start. */
+static void
+test_a_turn_after_a_walk_swings_no_farther_than_at_the_start(void) {
+    stand_in_street(NULL);
+    steer_street((orbit_motion_input_t){.zoom_turn = SWIPE_IN}, (int)(30.0F / STREET_SWIPE));
+    const vec3f_t stood = eye_now();
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, 30.0F, stood.z);
+    steer_street((orbit_motion_input_t){.yaw_turn = MATH_PI / 2.0F}, 1);
+    TEST_ASSERT_LESS_OR_EQUAL_FLOAT((AHEAD * sqrtf(2.0F)) + POSE_EPSILON, distance_to(stood));
+    steer_street((orbit_motion_input_t){.yaw_turn = -MATH_PI / 2.0F}, 1);
+    steer_street((orbit_motion_input_t){.zoom_turn = -SWIPE_IN}, (int)(30.0F / STREET_SWIPE));
+    expect_at(vec3f_zero(), "back undoes forward");
+}
+
+/* Into the ceiling of the box while going sideways: only the climb stops. */
+static void
+test_a_pan_slides_along_the_limit_it_runs_into(void) {
+    stand_in_street(NULL);
+    const float top = STREET.hi.y + (LAB_ORBIT_OUTSIDE * STREET_LENGTH);
+    steer_street((orbit_motion_input_t){.travel = {0.0F, 1.0F, 0.0F}}, (int)(top / STREET_SWIPE));
+    const vec3f_t before = street->motion.target;
+    steer_street((orbit_motion_input_t){.travel = {0.2F, 1.0F, 0.0F}}, 2);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, top, street->motion.target.y);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, 0.4F * STREET_SWIPE, fabsf(street->motion.target.x - before.x));
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, street->motion.travel_velocity.y);
+    TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, fabsf(street->motion.travel_velocity.x));
+}
+
+/* One small object seen from afar: its box, grown, ends well inside the
+ * distance the camera stands at, and the pan still goes that far, each way. */
+static void
+test_a_pan_round_a_small_object_reaches_one_orbit_distance(void) {
+    fixture_on(FLIGHT_KEY);
+    transform_set_local(probe.camera, transformf_identity());
+    const vec3f_t focus = {0.0F, 0.0F, AHEAD};
+    street = suite_test_calloc(1, sizeof *street);
+    TEST_ASSERT_TRUE(lab_orbit_take(street, probe.camera, focus, &REACH, NULL));
+    lab_orbit_set_scene(street, box3f_grow(box3f_from_point(focus), AHEAD / 10.0F));
+    steer_street((orbit_motion_input_t){.travel = {1.0F, 1.0F, 0.0F}}, 10);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, AHEAD, fabsf(street->motion.target.x));
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, AHEAD, street->motion.target.y);
+    steer_street((orbit_motion_input_t){.travel = {-1.0F, -1.0F, 0.0F}}, 20);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, AHEAD, fabsf(street->motion.target.x));
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, -AHEAD, street->motion.target.y);
+}
+
+/* A walk into a wall at a slant stops at it and slides along it, eye and focus inside. */
+static void
+test_a_walk_in_a_room_stops_at_a_wall_and_slides_along(void) {
+    static const box3f_t HALL = {{-10.0F, -2.0F, -20.0F}, {10.0F, 6.0F, 10.0F}};
+    stand_in_street(&HALL);
+    const box3f_t inside = box3f_grow(HALL, POSE_EPSILON - street->room_margin);
+    steer_street((orbit_motion_input_t){.yaw_turn = MATH_PI / 6.0F}, 1);
+    const float before = street->motion.target.x;
+    for (int i = 0; i < 4; i++) {
+        steer_street((orbit_motion_input_t){.zoom_turn = SWIPE_IN / 2.0F}, 1);
+        TEST_ASSERT_TRUE(box3f_contains_point(inside, eye_now()));
+        TEST_ASSERT_TRUE(box3f_contains_point(inside, street->motion.target));
+    }
+    TEST_ASSERT_FLOAT_WITHIN(2.0F * POSE_EPSILON, HALL.hi.z - street->room_margin, street->motion.target.z);
+    TEST_ASSERT_GREATER_THAN_FLOAT(STREET_SWIPE / 2.0F, fabsf(street->motion.target.x - before));
+}
+
+/* Through the lab: PWR twice, then a slanting drag down walks along the view
+ * alone, and a long press goes back to the flight. */
+static void
+test_a_drag_in_zoom_mode_walks_along_the_view_alone(void) {
+    fixture_on(FLIGHT_KEY);
+    probe.orbit.reach.walks = true;
+    press_power();
+    press_power();
+    TEST_ASSERT_EQUAL_STRING("Zoom", probe_lab.state.title);
+    land();
+    const vec3f_t point = point_ahead();
+    const vec3f_t view = vec3f_scale(vec3f_sub(point, found->position), 1.0F / AHEAD);
+    input_t moved = finger(false, true, false, DRAG_PX, DRAG_PX);
+    step(&moved);
+    const vec3f_t walked = vec3f_sub(eye_now(), found->position);
+    TEST_ASSERT_GREATER_THAN_FLOAT(POSE_EPSILON, vec3f_dot(walked, view));
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, vec3f_length(walked), vec3f_dot(walked, view));
+    TEST_ASSERT_FLOAT_WITHIN(FACING_EPSILON, 1.0F, facing(vec3f_add(point, walked)));
+    TEST_ASSERT_FLOAT_WITHIN_MESSAGE(POSE_EPSILON, AHEAD, distance_to(probe_lab.state.path_orbit.motion.target),
+                                     "the pivot came along");
+    long_press();
+    TEST_ASSERT_EQUAL_STRING("Home", probe_lab.state.title);
+    idle(REST_MS);
+    TEST_ASSERT_FALSE(probe_lab.state.finger_paused);
+}
+
+/* The turn the same drag makes. */
+static float
+turned_by_a_drag(void) {
+    const float before = probe.fitted.motion.at.yaw;
+    land();
+    slide(DRAG_PX);
+    const float turn = remainderf(probe.fitted.motion.at.yaw - before, MATH_TAU);
+    slide(DRAG_PX);
+    lift(DRAG_PX);
+    idle(REST_MS);
+    return turn;
+}
+
+static void
+test_a_double_tap_changes_the_intensity_until_the_next_one(void) {
+    fixture_on(FITTED_KEY);
+    const float normal = turned_by_a_drag();
+    double_tap();
+    TEST_ASSERT_EQUAL_STRING("Turn x2", probe_lab.state.title);
+    TEST_ASSERT_FLOAT_WITHIN(POSE_EPSILON, LAB_STRONG_TURN * normal, turned_by_a_drag());
+    press_power();
+    TEST_ASSERT_EQUAL_STRING("Pan x4", probe_lab.state.title);
+    double_tap();
+    TEST_ASSERT_EQUAL_STRING("Pan", probe_lab.state.title);
+    TEST_ASSERT_TRUE(lab_console(&probe_lab, "drag strong"));
+    TEST_ASSERT_TRUE(probe_lab.state.strong);
+    TEST_ASSERT_TRUE(lab_console(&probe_lab, "scene " TRACK_KEY));
+    probe_app.frame(FRAME_MS, &(input_t){0});
+    TEST_ASSERT_FALSE_MESSAGE(probe_lab.state.strong, "a new scene starts at normal");
 }
 
 static void
@@ -844,13 +1180,24 @@ run_demo_end_suite(void) {
     RUN_TEST(test_a_fitted_pan_box_reaches_beyond_the_subject_without_backing_away);
     RUN_TEST(test_a_roomless_path_can_supply_a_separate_pan_box);
     RUN_TEST(test_pan_toggle_ignores_the_menu_and_clears_on_scene_change);
+    RUN_TEST(test_a_walk_and_a_pan_reach_the_far_end_of_a_street);
+    RUN_TEST(test_a_turn_after_a_walk_swings_no_farther_than_at_the_start);
+    RUN_TEST(test_a_pan_slides_along_the_limit_it_runs_into);
+    RUN_TEST(test_a_pan_round_a_small_object_reaches_one_orbit_distance);
+    RUN_TEST(test_a_walk_in_a_room_stops_at_a_wall_and_slides_along);
+    RUN_TEST(test_a_drag_in_zoom_mode_walks_along_the_view_alone);
+    RUN_TEST(test_a_double_tap_changes_the_intensity_until_the_next_one);
     RUN_TEST(test_the_ended_path_keeps_the_camera_where_it_left_it);
     RUN_TEST(test_a_drag_at_the_end_turns_the_camera_about_the_target);
     RUN_TEST(test_a_released_drag_comes_to_rest);
-    RUN_TEST(test_a_double_tap_at_the_end_plays_the_path_again);
-    RUN_TEST(test_a_double_tap_at_the_end_replays_with_no_drag_before_it);
+    RUN_TEST(test_a_long_press_while_the_scene_plays_does_nothing);
+    RUN_TEST(test_the_hud_says_that_home_is_coming_until_the_finger_lifts_or_moves);
+    RUN_TEST(test_the_long_press_takes_the_labs_hold_time);
+    RUN_TEST(test_a_long_press_at_the_end_plays_the_path_again);
+    RUN_TEST(test_a_long_press_at_the_end_replays_with_no_drag_before_it);
+    RUN_TEST(test_a_long_press_leaves_an_ended_path_without_an_orbit_alone);
     RUN_TEST(test_a_drag_mid_play_pauses_the_path_and_orbits_its_target);
-    RUN_TEST(test_a_double_tap_mid_play_goes_on_from_the_paused_moment);
+    RUN_TEST(test_a_long_press_mid_play_goes_on_from_the_paused_moment);
     RUN_TEST(test_a_zoom_pauses_the_path);
     RUN_TEST(test_a_single_tap_does_nothing);
     RUN_TEST(test_a_swipe_from_the_home_edge_is_not_the_labs);
@@ -860,7 +1207,10 @@ run_demo_end_suite(void) {
     RUN_TEST(test_a_directors_flight_pauses_about_the_point_ahead);
     RUN_TEST(test_a_held_flight_stays_held);
     RUN_TEST(test_the_next_scene_is_not_paused);
-    RUN_TEST(test_a_fitted_orbit_pauses_its_subject_and_a_double_tap_brings_both_back);
+    RUN_TEST(test_a_fitted_orbit_pauses_its_subject_and_a_long_press_brings_both_back);
+    RUN_TEST(test_a_fitted_camera_stopped_on_its_way_home_can_be_sent_again);
+    RUN_TEST(test_a_turning_camera_reaches_home_and_turns_on);
+    RUN_TEST(test_the_menu_forgets_a_tap_before_it);
     RUN_TEST(test_the_finger_leaves_a_camera_the_app_has_taken);
 }
 
