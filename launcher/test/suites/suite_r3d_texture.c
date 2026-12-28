@@ -3026,11 +3026,13 @@ test_a_mesh_always_draws_textures_when_its_luvs_names_such_a_material(void) {
 #define TINT_DARK_GREY     10                             /* a corner under R3D_TEXTURE_TINT_DARK */
 #define TINT_MID_LEVEL     (R3D_TEXTURE_LIGHT_LEVELS / 2) /* under where a saturated hue clips */
 #define TINT_MID_GREY      (R3D_TEXTURE_COLOURS / 2)
+#define TINT_SIDE          16 /* a triangle's two square sides, ticks */
 
 typedef struct {
     r3d_lit_mesh_t mesh;
     r3d_mesh_texturing_t* texturing;
     r3d_texture_t* material; /* the texturing's one */
+    int16_t (*positions)[3];
     const r3d_texture_tints_t* tints;
 } tint_case_t;
 
@@ -3043,6 +3045,7 @@ tint_case_open(tint_case_t* c, const uint8_t (*colours)[3], int count) {
     }
     uint8_t (*corner)[3] = suite_test_calloc((size_t)count * 3, sizeof *corner);
     uint16_t (*triangle)[3] = suite_test_calloc((size_t)count, sizeof *triangle);
+    int16_t (*position)[3] = suite_test_calloc((size_t)count * 3, sizeof *position);
     r3d_lit_cluster_t* cluster = suite_test_calloc(1, sizeof *cluster);
     uint8_t* codes = suite_test_calloc((size_t)count, sizeof *codes);
     uint8_t (*charts)[R3D_TEXTURE_CHARTS] = suite_test_calloc(1, sizeof *charts);
@@ -3051,12 +3054,17 @@ tint_case_open(tint_case_t* c, const uint8_t (*colours)[3], int count) {
             memcpy(corner[(t * 3) + k], colours[t], sizeof corner[0]);
             triangle[t][k] = (uint16_t)((t * 3) + k);
         }
+        position[(t * 3) + 1][0] = TINT_SIDE;
+        position[(t * 3) + 2][1] = TINT_SIDE;
     }
     memset(codes, TINT_CODES_ALL, (size_t)count);
     memset(charts[0], R3D_TEXTURE_NONE, sizeof charts[0]);
     charts[0][0] = 0;
     *cluster = (r3d_lit_cluster_t){.vertex_count = (uint16_t)(count * 3), .triangle_count = (uint16_t)count};
-    c->mesh = (r3d_lit_mesh_t){.colors = (const uint8_t (*)[3])corner,
+    c->positions = position;
+    c->mesh = (r3d_lit_mesh_t){.positions = (const int16_t (*)[3])position,
+                               .position_scale = 1,
+                               .colors = (const uint8_t (*)[3])corner,
                                .triangles = (const uint16_t (*)[3])triangle,
                                .clusters = cluster,
                                .vertex_count = count * 3,
@@ -3172,6 +3180,91 @@ test_a_dark_triangle_keeps_its_material(void) {
     tint_case_t dark;
     tint_case(&dark, colours, 1);
     TEST_ASSERT_NULL(dark.tints);
+}
+
+/* `c`'s tints made with its groups merged up to `limit`; the groups left. */
+static int
+tint_merged(tint_case_t* c, float limit) {
+    void* scratch = suite_test_calloc(1, r3d_texture_tints_scratch_bytes(c->texturing, &c->mesh));
+    TEST_ASSERT_NOT_EQUAL(0, r3d_texture_tints_group(c->texturing, &c->mesh, scratch));
+    r3d_texture_tints_price(c->texturing, &c->mesh, scratch);
+    const int priced = r3d_texture_tints_left(c->texturing, scratch, limit);
+    const int left = r3d_texture_tints_merge(c->texturing, scratch, limit);
+    TEST_ASSERT_EQUAL_INT(priced, left);
+    c->tints = r3d_texture_tints_make(c->texturing, &c->mesh, scratch,
+                                      suite_test_calloc(1, r3d_texture_tints_bytes(c->texturing, &c->mesh, 1 + left)));
+    return left;
+}
+
+/* The least limit that leaves `count` groups or fewer. */
+static float
+tint_limit(const tint_case_t* c, int count) {
+    void* scratch = suite_test_calloc(1, r3d_texture_tints_scratch_bytes(c->texturing, &c->mesh));
+    (void)r3d_texture_tints_group(c->texturing, &c->mesh, scratch);
+    r3d_texture_tints_price(c->texturing, &c->mesh, scratch);
+    float limit = 1.0F;
+    while (r3d_texture_tints_left(c->texturing, scratch, limit) > count) {
+        limit *= 1.1F;
+    }
+    return limit;
+}
+
+/* Below every cost each group keeps its tint, as without merging. */
+static void
+test_a_merge_under_every_cost_changes_no_tint(void) {
+    const uint8_t colours[4][3] = {{200, 40, 40}, {40, 60, 200}, {190, 60, 40}, {40, 180, 50}};
+    tint_case_t whole;
+    tint_case(&whole, colours, 4);
+    tint_case_t c;
+    tint_case_open(&c, colours, 4);
+    TEST_ASSERT_EQUAL_INT(tint_count(&whole), tint_merged(&c, -1.0F));
+    for (int t = 0; t < 4; t++) {
+        TEST_ASSERT_EQUAL_UINT(tint_of(&whole, t), tint_of(&c, t));
+        for (int k = 0; k < 3; k++) {
+            TEST_ASSERT_EQUAL_UINT(tint_channel(&whole, t, k), tint_channel(&c, t, k));
+        }
+    }
+}
+
+/* Two reds and a blue: the reds share a tint first, the blue keeps its own. */
+static void
+test_the_nearest_hues_merge_first(void) {
+    const uint8_t colours[3][3] = {{200, 40, 40}, {40, 60, 200}, {190, 60, 40}};
+    tint_case_t c;
+    tint_case_open(&c, colours, 3);
+    TEST_ASSERT_EQUAL_INT(2, tint_merged(&c, tint_limit(&c, 2)));
+    TEST_ASSERT_EQUAL_UINT(tint_of(&c, 0), tint_of(&c, 2));
+    TEST_ASSERT_NOT_EQUAL(tint_of(&c, 0), tint_of(&c, 1));
+    TEST_ASSERT_GREATER_THAN(tint_channel(&c, 1, 0), tint_channel(&c, 1, 2));
+}
+
+/* Of two hues as far from the material's own, the small triangle's gives way,
+ * whichever of the two it is, and draws the material. */
+static void
+test_the_larger_area_keeps_its_hue(void) {
+    const uint8_t colours[2][3] = {{200, 40, 40}, {40, 60, 200}};
+    for (int large = 0; large < 2; large++) {
+        tint_case_t c;
+        tint_case_open(&c, colours, 2);
+        memset(c.material->tint, 128, sizeof c.material->tint);
+        c.positions[(large * 3) + 1][0] = TINT_SIDE * 100;
+        c.positions[(large * 3) + 2][1] = TINT_SIDE * 100;
+        TEST_ASSERT_EQUAL_INT(1, tint_merged(&c, tint_limit(&c, 1)));
+        TEST_ASSERT_NOT_EQUAL(0, tint_of(&c, large));
+        TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, 1 - large));
+    }
+}
+
+/* Past every cost no tint is left: every triangle draws its material. */
+static void
+test_a_merge_over_every_cost_leaves_the_material(void) {
+    const uint8_t colours[2][3] = {{200, 40, 40}, {40, 60, 200}};
+    tint_case_t c;
+    tint_case_open(&c, colours, 2);
+    TEST_ASSERT_EQUAL_INT(0, tint_merged(&c, tint_limit(&c, 0)));
+    TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, 0));
+    TEST_ASSERT_EQUAL_UINT(0, tint_of(&c, 1));
+    TEST_ASSERT_EQUAL_size_t(0, r3d_texture_tints_bytes(c.texturing, &c.mesh, 0));
 }
 
 /* A mesh with no vertex colours takes no tints. */
@@ -3377,6 +3470,10 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_one_hue_takes_one_tint);
     RUN_TEST(test_a_material_takes_at_most_its_tints);
     RUN_TEST(test_a_dark_triangle_keeps_its_material);
+    RUN_TEST(test_a_merge_under_every_cost_changes_no_tint);
+    RUN_TEST(test_the_nearest_hues_merge_first);
+    RUN_TEST(test_the_larger_area_keeps_its_hue);
+    RUN_TEST(test_a_merge_over_every_cost_leaves_the_material);
     RUN_TEST(test_a_mesh_without_vertex_colours_takes_no_tints);
     RUN_TEST(test_a_mesh_without_an_index4_palette_takes_no_scratch);
 }

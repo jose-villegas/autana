@@ -339,11 +339,10 @@ scratch_bytes_with_view(render_context_t* c) {
     return needed + RENDER_COMPOSE_AGAIN_ROW_BYTES;
 }
 
-/* Dynamic resolution needs the finest step's scratch so a step never
- * allocates. False when the scratch is too small for this draw and no larger
- * one could be had. */
-static bool
-fit_scratch(render_context_t* c) {
+/* The scratch this draw needs. Dynamic resolution needs the finest step's,
+ * so a step never allocates. */
+static size_t
+scratch_needed(render_context_t* c) {
     const int width = c->raster.width;
     const int height = c->raster.height;
     if (c->policy != RENDER_FIXED) {
@@ -353,6 +352,14 @@ fit_scratch(render_context_t* c) {
     const size_t needed = scratch_bytes_with_view(c);
     c->raster.width = width;
     c->raster.height = height;
+    return needed;
+}
+
+/* False when the scratch is too small for this draw and no larger
+ * one could be had. */
+static bool
+fit_scratch(render_context_t* c) {
+    const size_t needed = scratch_needed(c);
     if (needed > c->scratch_bytes) {
         /* A taken block cannot grow or be freed: a larger need takes a new
          * one and abandons the old to its lender. The need grows with the
@@ -781,6 +788,19 @@ render_context_shown(render_context_t* c, int64_t now_us, int64_t waited_us) {
     c->shown_at_us = now_us;
     c->waited_at_us = waited_us;
     c->priced = false;
+}
+
+size_t
+render_context_draw_takes(render_context_t* c, const r3d_instance_t* instances, int count, const render_view_t* view) {
+    const raster_t last = c->raster; /* the draw compares its view with the last frame's raster */
+    aim_raster(c, instances, count, view, last.clear);
+    const size_t needed = scratch_needed(c);
+    size_t takes = needed > c->scratch_bytes ? needed : 0;
+    if (c->generating && (c->framegen.width != c->raster.width || c->framegen.height != c->raster.height)) {
+        takes += framegen_target_bytes(c->raster.width, c->raster.height);
+    }
+    c->raster = last;
+    return takes;
 }
 
 bool

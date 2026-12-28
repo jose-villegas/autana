@@ -12,6 +12,12 @@
  * triangle darker than R3D_TEXTURE_TINT_DARK keeps its material: its hue
  * is noise.
  *
+ * A tint takes about 1 KB, so an owner short of room merges groups first
+ * (r3d_texture_tints_merge()): of a material's groups the two whose merge
+ * moves the least lit area by the least hue, or a group into the material's
+ * own hue, which takes no copy. Each merge has a cost, comparable between
+ * meshes, so one limit over a scene's meshes takes the cheapest first.
+ *
  * The tints are a fact of the textures and the vertex colours together, so
  * a mesh holds its own (r3d_lit_mesh_t.tints), made from the colours it
  * draws: renderers sharing textures in other light each take theirs.
@@ -39,8 +45,8 @@ typedef struct r3d_texture_tints {
     const uint8_t* row;    /* one a triangle */
 } r3d_texture_tints_t;
 
-/* Making them takes two steps, so the owner places both blocks: the grouping
- * in a scratch it may give back once the tints are made, then the tints.
+/* Making them takes steps, so the owner places both blocks: the grouping in
+ * a scratch it may give back once the tints are made, then the tints.
  * The bytes of the scratch for `texturing`, aligned for int32_t; 0 when the
  * mesh has no vertex colours or no INDEX4 material with a palette. */
 size_t r3d_texture_tints_scratch_bytes(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh);
@@ -50,10 +56,23 @@ size_t r3d_texture_tints_scratch_bytes(const r3d_mesh_texturing_t* texturing, co
  * material with a palette. */
 size_t r3d_texture_tints_group(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh, void* scratch);
 
+/* Prices the merges of the groups in `scratch`, for r3d_texture_tints_left(). */
+void r3d_texture_tints_price(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh, void* scratch);
+
+/* How many priced groups a merge up to cost `limit` leaves: all for a
+ * negative one, none for FLT_MAX. */
+int r3d_texture_tints_left(const r3d_mesh_texturing_t* texturing, void* scratch, float limit);
+
+/* The bytes of a block of `tints` tints; 0 for none. */
+size_t r3d_texture_tints_bytes(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh, int tints);
+
+/* Merges the priced groups up to cost `limit`; how many are left. */
+int r3d_texture_tints_merge(const r3d_mesh_texturing_t* texturing, void* scratch, float limit);
+
 /* Makes the tints grouped in `scratch` into `block`, of the bytes the
- * grouping gave. The tints share the materials' texels and palettes, which
- * must outlive them. Integer arithmetic, so a host replay picks what the
- * board picked. */
+ * grouping, or a merge after it, gave. The tints share the materials' texels and palettes, which
+ * must outlive them. Grouping is integer arithmetic, so a host replay picks
+ * what the board picked where nothing merged. */
 r3d_texture_tints_t* r3d_texture_tints_make(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh,
                                             void* scratch, void* block);
 

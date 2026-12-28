@@ -63,6 +63,7 @@ typedef struct {
     uint8_t levels;                                /* level 0 and its mips, each half the last */
     uint8_t scale;                                 /* the bits its palette is shifted down by */
     bool always;                                   /* never draws plain: MASK1, or marked so in its entry */
+    uint8_t tint[R3D_TEXTURE_TINT_RGB];            /* the hue its colormap is lit in, as display r, g, b */
     const uint8_t* palette;                        /* the asset's, while it stays open; NULL when not known */
     /* Panel RGB565 of each colour's albedo at each light level: a span
      * reads one a pixel. A streamer may point `texels` elsewhere: the span

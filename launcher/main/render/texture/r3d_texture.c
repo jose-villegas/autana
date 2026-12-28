@@ -33,6 +33,7 @@ build_colormap(r3d_texture_t* t, const uint8_t* palette, const uint8_t tint[3]) 
 
 void
 r3d_texture_light(r3d_texture_t* texture, const uint8_t tint[3]) {
+    memcpy(texture->tint, tint, sizeof texture->tint);
     build_colormap(texture, texture->palette, tint);
 }
 
@@ -78,7 +79,7 @@ r3d_texture_from_asset(const asset_view_t* asset, r3d_texture_t* texture) {
     texture->scale = (uint8_t)scale;
     texture->always = format == R3D_TEXTURE_MASK1 || data[R3D_TEXTURE_AT_ALWAYS] != 0;
     texture->palette = data + palette_off;
-    build_colormap(texture, texture->palette, data + R3D_TEXTURE_AT_TINT);
+    r3d_texture_light(texture, data + R3D_TEXTURE_AT_TINT);
     return ASSET_OK;
 }
 

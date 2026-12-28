@@ -237,6 +237,12 @@ int render_context_debug_view_named(const char* name);
 /* Comma-separated names, shaded first, followed by the table order. */
 void render_context_print_debug_views(FILE* out);
 
+/* App-heap bytes render_context_draw() of the same would still take: scratch
+ * it lacks, and frame generation's target while that is on. Call after
+ * render_context_set_batches(). */
+size_t render_context_draw_takes(render_context_t* context, const r3d_instance_t* instances, int count,
+                                 const render_view_t* view);
+
 /* Draws `count` instances through `view`; false when there is no scratch for it. */
 bool render_context_draw(render_context_t* context, const r3d_instance_t* instances, int count,
                          const render_view_t* view, uint16_t clear);

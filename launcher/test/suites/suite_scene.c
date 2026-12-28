@@ -49,6 +49,7 @@
 #include "render/lmor_format.h"
 #include "render/texture/r3d_texture.h"
 #include "render/texture/r3d_texture_scale.h"
+#include "render/texture/r3d_texture_tint.h"
 #include "scene/animator/animator.h"
 #include "scene/camera/camera.h"
 #include "scene/director/director.h"
@@ -9792,37 +9793,120 @@ check_textures_draw_the_material_without_tints(entity_t red) {
     TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
 }
 
-/* Out of memory for its tints, textures still turn on and draw their
- * material. The textures open with the grouping's scratch refused, then
- * the tints' block is refused, with the scratch, which the scene holds
- * for its renderers, taken; refused again, nothing more is kept. The next
- * pass with memory makes the tints. */
+/* Takes the app heap until no block of `least` bytes is free; the blocks taken, chained through their first word. */
+static void*
+take_app_heap(size_t least) {
+    void* chain = NULL;
+    while (memory_largest_block(MEMORY_APP) >= least) {
+        const size_t largest = memory_largest_block(MEMORY_APP);
+        void** block = memory_alloc(largest - (largest / 16), MEMORY_APP); /* TLSF rounds a request up */
+        TEST_ASSERT_NOT_NULL(block);
+        *block = chain;
+        chain = block;
+    }
+    return chain;
+}
+
+static void
+give_app_heap(void* chain) {
+    while (chain != NULL) {
+        void* next = *(void**)chain;
+        memory_free(chain);
+        chain = next;
+    }
+}
+
+/* Refused its tints' block, or with no room left to group for them, a
+ * renderer draws its material, holds nothing for them and is not asked again
+ * until its textures turn on again. */
 static void
 test_textures_without_memory_for_tints_draw_the_material(void) {
-    enum { ALLOCATION_LIMIT = 8, BLOCK_AFTER_SCRATCH = 1, BLOCK_FIRST = 0 };
+    enum { AFTER_GROUPING = 1 };
 
     entity_t red;
     show_textured_pair(&red);
-    bool on = false;
-    for (int allocation = 0; allocation < ALLOCATION_LIMIT && !on; allocation++) {
-        scene_fail_allocation_after = allocation;
-        on = renderer_set_textured(red, true, NULL);
-        scene_fail_allocation_after = -1;
-    }
-    TEST_ASSERT_TRUE(on);
-    check_textures_draw_the_material_without_tints(red);
-    scene_fail_allocation_after = BLOCK_AFTER_SCRATCH;
     TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
-    scene_fail_allocation_after = -1;
-    check_textures_draw_the_material_without_tints(red);
     const size_t free_before = memory_free_bytes(MEMORY_APP);
-    scene_fail_allocation_after = BLOCK_FIRST;
-    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    scene_fail_allocation_after = AFTER_GROUPING;
+    render_textured_pair();
     scene_fail_allocation_after = -1;
+    check_textures_draw_the_material_without_tints(red);
     TEST_ASSERT_EQUAL_size_t(free_before, memory_free_bytes(MEMORY_APP));
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    void* taken = take_app_heap(R3D_TEXTURE_TINTS * sizeof(int32_t));
+    render_textured_pair();
+    give_app_heap(taken);
     check_textures_draw_the_material_without_tints(red);
     TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
     TEST_ASSERT_NOT_NULL(renderer_mesh(red)->tints);
+}
+
+/* The red quad textured with a triangle in red and one towards blue, so with two tints. */
+static void
+show_two_hues(entity_t* red) {
+    static const uint8_t colours[QUAD_VERTICES][3] = {
+        {UINT8_MAX, 0, 0}, {UINT8_MAX, 0, 0}, {UINT8_MAX, 0, 0}, {0, 0, UINT8_MAX}};
+    show_textured_pair(red);
+    r3d_lit_mesh_t two = *renderer_mesh(*red);
+    two.colors = colours;
+    TEST_ASSERT_TRUE(renderer_set_mesh(*red, &two));
+    render_textured_pair();
+    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+    TEST_ASSERT_TRUE(renderer_set_textured(*red, true, NULL));
+}
+
+static int
+tints_of(entity_t e) {
+    const struct r3d_texture_tints* tints = renderer_mesh(e)->tints;
+    return tints == NULL ? 0 : tints->first[1];
+}
+
+/* A block that leaves the app heap `bytes` over what a draw with tints keeps free. */
+static void*
+leave_for_tints(size_t bytes) {
+    void* block = memory_alloc(memory_free_bytes(MEMORY_APP) - SCENE_TINTS_RESERVE_BYTES - bytes, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(block);
+    return block;
+}
+
+/* More hues than there is room for: as many tints as fit, none at the least,
+ * and the textures draw all the same. */
+static void
+test_tints_merge_to_the_room_left(void) {
+    entity_t red;
+    show_two_hues(&red);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(2, tints_of(red));
+    const r3d_lit_mesh_t* mesh = renderer_mesh(red);
+    const size_t one = r3d_texture_tints_bytes(mesh->texturing, mesh, 1);
+    const size_t rooms[] = {one + (sizeof(r3d_texture_t) / 2), one / 2};
+    for (int i = 0; i < 2; i++) {
+        release_fixture();
+        show_two_hues(&red);
+        void* taken = leave_for_tints(rooms[i]);
+        render_textured_pair();
+        TEST_ASSERT_EQUAL_INT(1 - i, tints_of(red));
+        TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+        memory_free(taken);
+    }
+}
+
+/* A draw that comes to want the tints' memory gets it: they are made anew to the room it leaves. */
+static void
+test_tints_give_way_to_a_draw_that_wants_more(void) {
+    entity_t red;
+    show_two_hues(&red);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(2, tints_of(red));
+    void* taken = leave_for_tints(0);
+    render_context_drop_scratch(render_context_main());
+    memory_free(taken);
+    taken = leave_for_tints(1); /* no room beside the scratch the next draw takes again */
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(0, tints_of(red));
+    TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
+    memory_free(taken);
 }
 
 /* A renderer whose pack mesh has an LUVS sibling has textures before any is
@@ -10283,6 +10367,8 @@ run_scene_suite(void) {
     RUN_TEST(test_textures_draw_the_quad_other_than_plain);
     RUN_TEST(test_a_textured_quad_keeps_its_lights_hue_over_a_grey_tint);
     RUN_TEST(test_textures_without_memory_for_tints_draw_the_material);
+    RUN_TEST(test_tints_merge_to_the_room_left);
+    RUN_TEST(test_tints_give_way_to_a_draw_that_wants_more);
     RUN_TEST(test_has_textures_reads_the_pack_mesh);
     RUN_TEST(test_textures_turn_on_and_off_for_a_renderer_under_the_entity);
     RUN_TEST(test_a_renderer_without_textures_under_the_entity_is_passed_over);

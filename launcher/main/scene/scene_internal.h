@@ -104,7 +104,7 @@ typedef struct {
     bool far_only;                    /* its view is drawn through another renderer's batch */
     bool texturing_owner;             /* the renderer that opened them: the scene holds one block per mesh id */
     struct r3d_texture_tints* tints;  /* its mesh's tints (render/texture/r3d_texture_tint.h), or NULL */
-    const uint8_t (*tints_colors)[3]; /* the address of the colours they were made from */
+    const uint8_t (*tints_colors)[3]; /* the colours they were made, or refused, from; NULL while due */
     /* Its static arrays are copied into PSRAM when it is first ACTIVE
      * (scene_mesh_take()); a renderer never shown takes none. */
     uint8_t resident_arrays; /* a bit per array it draws from a copy; SCENE_RESIDENT_ALL: nothing left to copy */
@@ -119,6 +119,17 @@ typedef struct {
 
 /* Drops `r`'s textures, freeing them when it opened them; at the scene's close. */
 void scene_renderer_texturing_free(scene_renderer_t* r);
+
+/* App-heap bytes a draw with tints leaves free: 500 KB once the draw's small blocks are taken too. */
+#define SCENE_TINTS_RESERVE_BYTES (576U * 1024U)
+
+/* Makes the tints that `count` drawn `scenes` wait for, last of all their
+ * memory: `wanted` is what the draw will still take. Where the room, less
+ * that and SCENE_TINTS_RESERVE_BYTES, is short of them, every drawn
+ * renderer's groups merge, the least visible first over all of them, until
+ * they fit; also when a draw comes to want more than the tints left. Without
+ * room for any, or for the grouping, the materials draw in their own hue. */
+void scene_tints_fit(scene_t* const* scenes, int count, size_t wanted);
 
 /* Opens, at load, the textures of every static renderer whose mesh has some
  * that always draw (r3d_texture_mesh_always()), its tiles plain. Fails with
@@ -366,8 +377,7 @@ struct scene {
     scene_field_mask_t* writes;
     uint8_t* flags; /* one per entity: SCENE_FLAG_* */
     scene_renderer_t* renderers;
-    void* tint_scratch; /* its renderers' tint grouping, one at a time, kept with the scene */
-    size_t tint_scratch_bytes;
+    bool tints_due; /* a renderer that may be drawn waits for its tints (scene_tints_fit()) */
     scene_camera_t* cameras;
     const asset_pack_t* pack;
     transformf_t* locals;
