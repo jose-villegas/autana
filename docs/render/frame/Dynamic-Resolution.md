@@ -241,9 +241,9 @@ The split times a full upscale at every size. A live frame half as wide and at m
 
 ## The ladder on every mesh scene
 
-Each scene's camera path is drawn once per step of a height-first ladder, holding the step and advancing the clock a fixed amount per frame, so frame i shows the same pose at every step. The model is fitted on all of these frames.
+Each scene's camera path is drawn once per step of a height-first ladder, holding the step and advancing the clock a fixed amount per frame, so frame i shows the same pose at every step. Water's simulation cannot seek, so its scripted tour restarts at each step and plays the same water. The model is fitted on all of these frames.
 
-On these frames every scene pays about 10 ms outside the draw and the compose, which the replay learns as the context does ([the budget](#the-budget)).
+On these frames a scene pays 11 to 12 ms outside the draw and the compose, and Water about 64 ms, most of it simulation. The replay learns that cost as the context does ([the budget](#the-budget)).
 
 <!-- generated: dynres-steps sha256=909696f662928a495763d13f4ca67148a6c0b2d8cdf0f69662b24c105bf67e67 -->
 | Scenario | 368x448 | 368x358 | 368x298 | 368x224 | 184x224 | 184x179 | 184x149 | 184x112 |
@@ -289,6 +289,8 @@ Whole frame in milliseconds.
 - A scene under budget at the top stays there at its fixed speed.
 - On a scene over budget the predictor spends most frames at the floor, which cuts the mean and cuts the p95 more.
 - Its heaviest frames still run over the target: triangle count binds them, and render size cannot reduce it.
+- Water is over the target at every size: its cost outside the draw alone passes it.
+- One model serves every scene. Fitted to one scene alone it misses that scene by less, which `dynres_replay.py` prints for each, but the live refit is within 5% by the third frame in all of them.
 
 ## The policies on the board
 

@@ -436,7 +436,7 @@ for reference in docs/render/data/upscale-frames/*-reference.png; do
 done
 # Every mesh scene's frame at each ladder step, and the predictor flown over it.
 attempt "$PYTHON" launcher/tools/r3d/dynres_replay.py docs/render/data/dynamic-resolution-steps-board.log --cc "$cc" \
-    --lead bistro-fitted-full --tables "$OUT/tables" --figures "$OUT/render" > "$WORK/dynres_replay.log"
+    --lead bistro --tables "$OUT/tables" --figures "$OUT/render" > "$WORK/dynres_replay.log"
 
 # Frame generation: every mesh scene's warped frames scored on the host.
 attempt sh launcher/tools/r3d/framegen/framegen_docs.sh --out "$OUT/render" "$OUT/tables" > "$WORK/framegen.log" 2>&1
