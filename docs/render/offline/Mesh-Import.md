@@ -377,7 +377,8 @@ whole number of pictures. The picture's mean is 1 and a vertex holds the light
 and colour of the leaves in front of it, so a coarser level keeps the colour.
 
 The mesh report lists every plant shape with its overlap, its triangles and
-how far its outline lies off.
+how far its outline lies off. A plant so large that its views would take more
+than `VIEW_RAYS` rays stays in the mesh as it is, and its row says so.
 [`source/bodies.py`](../../../launcher/tools/r3d/source/bodies.py) holds the
 limits.
 
