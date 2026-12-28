@@ -254,11 +254,13 @@ def sweep_main(argv):
     cache = bake.default_cache()
     tools, poses = bake.tool_digests(), bake.Poses()
     camera_flight = flight_camera(scene)
-    score_work = produce.held_out_set(job, scene, cache, tools, poses, camera_flight)
+
     out = pathlib.Path(args.out).resolve()
     score_dir = out / bake.held_out_key(job, scene, tools, poses, camera_flight=camera_flight)
     reference_work = out / "references"
     sweep_references(scene_path, scene, job, reference_work)
+    score_work = produce.held_out_set(job, scene, cache, tools, poses, camera_flight,
+                                      hidden_cards=produce.bundle_cards(start_file(job, reference_work)))
     host = None
 
     def run_point(point, point_dir):

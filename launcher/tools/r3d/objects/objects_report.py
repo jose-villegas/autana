@@ -358,7 +358,8 @@ def write_error_report(args, scene, job, out):
     bundle = args.fitted or bake.fetch(fit, cache)
     tools, poses = bake.tool_digests(), bake.Poses()
     camera_flight = flight_camera(scene)
-    inputs = produce.held_out_set(job, scene, cache, tools, poses, camera_flight)
+    inputs = produce.held_out_set(job, scene, cache, tools, poses, camera_flight,
+                                  hidden_cards=produce.start_cards(fit, cache, bake.read_lock()))
     work = out / 'held_out'
     work.mkdir(exist_ok=True)
     rows, score, unseen = object_error.held_out_error(args.scene.resolve(), scene, job,

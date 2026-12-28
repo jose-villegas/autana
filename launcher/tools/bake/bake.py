@@ -841,7 +841,7 @@ def pose_recipe(recipe):
 
 
 # What decides which faces the cards hide, and nothing else a traced pose reads.
-CARD_CHOICE = ("triangle_budget", "triangle_ceiling", "visibility", "probes")
+CARD_CHOICE = ("triangle_budget", "triangle_ceiling", "visibility", "probes", "score_size")
 CARD_CHOICE_SETTINGS = ("cards", "simplify")
 
 

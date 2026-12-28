@@ -401,6 +401,7 @@ class HeldOutTests(unittest.TestCase):
                       patch("held_out_reference.flight_camera", return_value=camera),
                       patch.object(produce, "reference_folder", return_value=cached),
                       patch.object(bake, "fetch", return_value=archive),
+                      patch.object(produce, "start_cards", return_value=("card",)),
                       patch.object(produce, "held_out_set", return_value=path) as traced):
                     work = root / "work"
                     unpacked = held_out_sets(fit, None, work)
@@ -412,7 +413,7 @@ class HeldOutTests(unittest.TestCase):
                 self.assertEqual((work / PROBE_HELD_OUT[1] / "0.png").read_bytes(), b"probe image")
                 self.assertEqual(traced.call_count, 2 if camera else 0)
                 if camera:
-                    traced.assert_called_with(fit.job, fit.scene, None, camera_flight=camera)
+                    traced.assert_called_with(fit.job, fit.scene, None, camera_flight=camera, hidden_cards=("card",))
 
 
 class SourceSampleCacheTests(unittest.TestCase):

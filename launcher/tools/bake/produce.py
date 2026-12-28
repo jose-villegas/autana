@@ -277,15 +277,20 @@ def start_cards(bake, cache, lock):
     """The source triangles a reference `bake` hides from its camera rays, as the card matches of its fit's start, or
     None when neither this cache nor the lock has that start: choosing them takes the start's whole import.
     A seeded row's bytes may come from older code, so it is not read."""
-    from r3d import mesh_bundle
-
     start = bake.start
     if start is None:
         return None
     row = made(start.key, cache) or lock.get(start.key)
     if row is None or row.get("seeded"):
         return None
-    entries, copies = mesh_bundle.decode(keys.fetch_all([start], {start.key: row}, cache)[start].read_bytes())
+    return bundle_cards(keys.fetch_all([start], {start.key: row}, cache)[start])
+
+
+def bundle_cards(path):
+    """The card matches of the start at `path`."""
+    from r3d import mesh_bundle
+
+    entries, copies = mesh_bundle.decode(pathlib.Path(path).read_bytes())
     # A far impostor stands for its object only at a distance, so the references keep that object.
     return tuple(copy["match"] for copy in mesh_bundle.masked_copies(entries, copies)
                  if not copy["mesh"].endswith(mesh_bundle.FAR_SUFFIX))
@@ -313,10 +318,10 @@ def reference_set(key, job, scene, cache, fresh=None, pose_key=None, trace_key=N
     return folder
 
 
-def held_out_set(job, scene, cache, tools=None, poses=None, camera_flight=None):
+def held_out_set(job, scene, cache, tools=None, poses=None, camera_flight=None, *, hidden_cards=None):
     """Trace the camera path's held-out rows into their scoring cache folder (bake.held_out_key under the tool
     digests `tools`, every stage's when None, with `poses` memoizing the sampled rows), each pose shared through
-    the pose store of the job's reference poses. Returns the folder."""
+    the pose store of the job's reference poses. `hidden_cards` as reference_set takes them. Returns the folder."""
     from process_tree import progressed
     from r3d.import_settings import flight_camera
     from r3d.reference_render import render_sets
@@ -336,7 +341,7 @@ def held_out_set(job, scene, cache, tools=None, poses=None, camera_flight=None):
         camera, flight = camera_flight
         rows = held_out_rows(flight, camera.components["camera"], job.renderer.fit.score)
         poses.write_text(poses_text(*rows))
-        render_sets(inputs, [(poses, reference)], store=store, progress=progressed)
+        render_sets(inputs, [(poses, reference)], store=store, progress=progressed, hidden_cards=hidden_cards)
 
     keyed_folder(folder, render)
     read_references(folder)

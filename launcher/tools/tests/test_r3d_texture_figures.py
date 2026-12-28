@@ -98,11 +98,15 @@ class MainRefusalTests(unittest.TestCase):
 
     def held_out(self):
         """The scene, its variant and the held-out set, stubbed."""
-        from bake import produce
+        from bake import bake, produce
 
+        for owner, name, value in ((bake, "locked_fit", None), (produce, "start_cards", ("card",))):
+            stub = mock.patch.object(owner, name, return_value=value)
+            stub.start()
+            self.addCleanup(stub.stop)
+        job = SimpleNamespace(renderer=SimpleNamespace(fit=self.FIT), object=SimpleNamespace(name="painting"))
         return (mock.patch.object(texture_figures, "load_scene"),
-                mock.patch.object(texture_figures, "placed_variant",
-                                  return_value=SimpleNamespace(renderer=SimpleNamespace(fit=self.FIT))),
+                mock.patch.object(texture_figures, "placed_variant", return_value=job),
                 mock.patch.object(produce, "held_out_set", return_value=pathlib.Path("held-out")))
 
     def test_a_held_out_frame_with_all_three_far_flags_is_drawn(self):
@@ -122,7 +126,7 @@ class MainRefusalTests(unittest.TestCase):
         with (
             scene,
             variant,
-            held_out,
+            held_out as traced,
             mock.patch.object(texture_figures, "draw"),
             mock.patch.object(texture_figures.Image, "open"),
             mock.patch.object(texture_figures, "reference", side_effect=RuntimeError("read")) as reference,
@@ -130,6 +134,7 @@ class MainRefusalTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 texture_figures.main(["--frame", "4", *self.BASE])
         self.assertEqual(pathlib.Path("held-out"), reference.call_args.args[0])
+        self.assertEqual({"hidden_cards": ("card",)}, traced.call_args.kwargs)
 
 
 if __name__ == "__main__":
