@@ -1097,7 +1097,7 @@ render_context_checkpoint_capture(checkpoint_t* saved, render_context_t* context
     render_settle_checkpoint_capture(saved, &context->settle);
     const render_debug_view_t* row = render_context_debug_view(context->debug_view);
     if (row != NULL) {
-        checkpoint_capture_at(saved, &context->debug_view_state, row->state_bytes);
+        checkpoint_capture(saved, context->debug_view_state, row->state_bytes);
     }
     const size_t bytes = (size_t)context->framegen.width * context->framegen.height * sizeof(uint16_t);
     checkpoint_capture_at(saved, &context->framegen.colour, bytes);
@@ -1122,6 +1122,21 @@ render_context_checkpoint_prepare(checkpoint_t* saved, render_context_t* context
     if (take != context->take) {
         return false;
     }
+    /* The view may have changed since, so the captured state goes to memory
+     * of its own view's size. Found before any block moves to that address. */
+    int debug_view;
+    CHECKPOINT_FIELD_GET(block, render_context_t, debug_view, debug_view);
+    checkpoint_block_t* view_state =
+        checkpoint_find(saved, checkpoint_pointer(block->data + offsetof(render_context_t, debug_view_state)));
+    render_context_set_debug_view(context, debug_view);
+    if (context->debug_view != debug_view) {
+        return false;
+    }
+    if (view_state != NULL) {
+        view_state->destination = context->debug_view_state;
+    }
+    CHECKPOINT_FIELD_SET(block, render_context_t, debug_view_state, context->debug_view_state);
+    CHECKPOINT_FIELD_SET(block, render_context_t, debug_view_attachment, context->debug_view_attachment);
     /* Before the scratch block moves: its new address may be the one the captured tiles had. */
     render_settle_t settle;
     CHECKPOINT_FIELD_GET(block, render_context_t, settle, settle);
@@ -1140,11 +1155,6 @@ render_context_checkpoint_prepare(checkpoint_t* saved, render_context_t* context
         memory_free(context->scratch);
         context->scratch = scratch;
         context->scratch_bytes = scratch_bytes;
-    }
-    int debug_view;
-    CHECKPOINT_FIELD_GET(block, render_context_t, debug_view, debug_view);
-    if (debug_view == RENDER_DEBUG_VIEW_SHADED) {
-        free_view_state(context);
     }
     /* The checkpoint is byte storage. Only the fields that refer to the
      * scratch block need rewriting when its destination changes. */
