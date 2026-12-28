@@ -22,6 +22,7 @@
 #include "image/pixel/rgb565.h"
 #include "math/linear/transformf.h"
 #include "r3d_pixel_lens.h"
+#include "render/path/r3d_path.h"
 #include "render/r3d_lit_mesh.h"
 #include "render/r3d_span_internal.h"
 #include "render/raster_internal.h"
@@ -1018,6 +1019,83 @@ draw_in_two_windows(gfx_color_t* to_color, uint16_t* to_depth, const r3d_span_ve
     const r3d_span_target_t bottom = r3d_span_target(to_color + (split * W), to_depth + (split * W), W, split, H);
     r3d_span_triangle(&top, &v[0], &v[1], &v[2]);
     r3d_span_triangle(&bottom, &v[0], &v[1], &v[2]);
+}
+
+/* The fills a window's columns cut. */
+typedef enum { CUT_SHADED, CUT_SOLID, CUT_CAPPED, CUT_COVERED, CUT_FILLS } cut_fill_t;
+
+/* A picture holds CUT_LAYERS triangles, then starts over, so nearer ones do not hide the rest. */
+enum { CUT_TRIANGLES = 1600, CUT_LAYERS = 80, CUT_COVERAGE = 100 };
+
+/* `v` by `fill`, then its tag wherever it drew. */
+static void
+draw_cut_fill(cut_fill_t fill, r3d_span_target_t* target, const r3d_span_vertex_t v[3]) {
+    const uint16_t face = DOOR_FACE;
+    target->skip_hidden = fill == CUT_CAPPED;
+    switch (fill) {
+        case CUT_SHADED: r3d_span_triangle(target, &v[0], &v[1], &v[2]); break;
+        case CUT_SOLID: r3d_span_triangle_solid(target, &v[0], &v[1], &v[2], face); break;
+        case CUT_CAPPED: r3d_span_capped_triangle(target, &v[0], &v[1], &v[2], R3D_SPAN_FACE_NONE); break;
+        case CUT_COVERED: r3d_span_triangle_cover(target, &v[0], &v[1], &v[2], face, CUT_COVERAGE); return;
+        case CUT_FILLS: return;
+    }
+    r3d_span_triangle_write(target, &v[0], &v[1], &v[2], fill == CUT_SOLID);
+}
+
+/* Triangles over each other, drawn whole and into three windows of columns
+ * side by side: the same colour, depth and tags after each. A whole draw
+ * moves no triangle's planes for a margin; the windows do. */
+static void
+test_windows_of_columns_match_a_whole_draw_which_cuts_no_triangle(void) {
+    static const int edges[] = {0, 21, 40, W}; /* odd, even, none a tile's */
+
+    enum { WINDOWS = sizeof edges / sizeof edges[0] - 1 };
+
+    canvases_clear();
+    const r3d_span_writer_t tag = {.span = raster_attachment_tag, .attachment = GFX_ATTACHMENT_FURTHER, .value = 1};
+    r3d_span_target_t whole = canvas_target(CANVAS_PLAIN);
+    whole.writers = &tag;
+    whole.writer_count = 1;
+    whole.rows.count++;
+    whole.rows.attachment[GFX_ATTACHMENT_FURTHER] =
+        (image_t){canvases[CANVAS_REST].color, IMAGE_U16, W, H, IMAGE_PITCH(IMAGE_U16, W)};
+    r3d_span_target_t window[WINDOWS];
+    for (int k = 0; k < WINDOWS; k++) {
+        window[k] = whole;
+        window[k].rows.attachment[GFX_ATTACHMENT_COLOR].pixels = canvases[CANVAS_DOOR].color;
+        window[k].rows.attachment[GFX_ATTACHMENT_DEPTH].pixels = canvases[CANVAS_DOOR].depth;
+        window[k].rows.attachment[GFX_ATTACHMENT_FURTHER].pixels = canvases[CANVAS_REST].depth;
+        r3d_span_set_columns(&window[k], edges[k], edges[k + 1]);
+    }
+    uint32_t state = 4242u;
+#if R3D_PATHS
+    r3d_path_forget();
+    uint64_t windows_cut = 0;
+#endif
+    for (int i = 0; i < CUT_TRIANGLES; i++) {
+        if (i % CUT_LAYERS == 0) {
+            memset(canvases, 0, CANVASES * sizeof *canvases);
+        }
+        r3d_span_vertex_t v[3];
+        random_overlapping_triangle(&state, v);
+        const cut_fill_t fill = (cut_fill_t)(i % CUT_FILLS);
+        draw_cut_fill(fill, &whole, v);
+#if R3D_PATHS
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(windows_cut, r3d_path_hits("span.cut_left"), "a whole draw cut a triangle");
+#endif
+        for (int k = 0; k < WINDOWS; k++) {
+            draw_cut_fill(fill, &window[k], v);
+        }
+#if R3D_PATHS
+        windows_cut = r3d_path_hits("span.cut_left");
+#endif
+        TEST_ASSERT_EQUAL_MEMORY(canvases[CANVAS_PLAIN].depth, canvases[CANVAS_DOOR].depth, sizeof(uint16_t) * W * H);
+        TEST_ASSERT_EQUAL_MEMORY(canvases[CANVAS_PLAIN].color, canvases[CANVAS_DOOR].color, sizeof(uint16_t) * W * H);
+        TEST_ASSERT_EQUAL_MEMORY(canvases[CANVAS_REST].color, canvases[CANVAS_REST].depth, sizeof(uint16_t) * W * H);
+    }
+#if R3D_PATHS
+    TEST_ASSERT_GREATER_THAN_UINT(0, windows_cut);
+#endif
 }
 
 /* Overlapping triangles drawn in turn: each pixel holds what
@@ -3629,6 +3707,7 @@ run_r3d_lit_suite(void) {
     RUN_TEST(test_every_triangle_covers_exactly_the_centres_the_top_left_rule_gives);
     RUN_TEST(test_small_shaded_triangles_keep_their_planes_in_range_in_any_window);
     RUN_TEST(test_a_mesh_of_small_and_large_triangles_fills_every_pixel_exactly_once);
+    RUN_TEST(test_windows_of_columns_match_a_whole_draw_which_cuts_no_triangle);
     RUN_TEST(test_a_triangle_drawn_over_nearer_depth_writes_exactly_what_it_would_alone);
     RUN_TEST(test_a_guard_band_sliver_draws_its_centres_in_one_window_or_two);
     RUN_TEST(test_the_bound_is_the_greatest_depth_whichever_way_the_plane_slopes);

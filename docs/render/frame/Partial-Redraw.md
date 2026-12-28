@@ -76,7 +76,9 @@ The draw splits the frame's rows between the two cores and, in each core's
 rows, draws and clears only inside each rect: spans, lines, contact shadows
 and the post pass are clipped to the rect's columns. Cull and transform run
 once for the frame; each rect walks the frame's triangles again, so a
-triangle's setup is paid once per rect its rows cross. The upscale rewrites the destination rows the rects
+triangle's setup is paid once per rect its rows cross. A draw of every column
+pays nothing for the clip: only a triangle a rect's left edge cuts takes the
+slower walk that starts at the rect. The upscale rewrites the destination rows the rects
 reach, every column of them; the columns outside the rects come out as they
 were.
 

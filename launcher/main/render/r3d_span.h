@@ -58,7 +58,7 @@ typedef struct r3d_span_target {
     const r3d_hidden_slice_t* hidden;
 #endif
 
-    int16_t margin_left, margin_right; /* columns kept at either edge */
+    int first_column; /* the window's first column; its attachments' width ends it, their pitch still a whole row's */
 
     union {
         gfx_target_t rows;
@@ -68,12 +68,23 @@ typedef struct r3d_span_target {
 
 static inline int
 r3d_span_first_column(const r3d_span_target_t* target) {
-    return target->margin_left;
+    return target->first_column;
 }
 
 static inline int
 r3d_span_end_column(const r3d_span_target_t* target) {
-    return target->rows.attachment[GFX_ATTACHMENT_COLOR].width - target->margin_right;
+    return target->rows.attachment[GFX_ATTACHMENT_COLOR].width;
+}
+
+/* Narrows `target` to columns [first, end) of its rows. The end is the
+ * attachments' width, so it costs a fill nothing; only a triangle the first
+ * column cuts pays for it. */
+static inline void
+r3d_span_set_columns(r3d_span_target_t* target, int first, int end) {
+    target->first_column = first;
+    for (int i = 0; i < target->rows.count; i++) {
+        target->rows.attachment[i].width = end;
+    }
 }
 
 /* The screen mask's bit for pixel (x, y): its place in a 4x4 tile at absolute coordinates. */
