@@ -9874,12 +9874,23 @@ tints_of(entity_t e) {
     return tints == NULL ? 0 : tints->first[1];
 }
 
-/* A block that leaves the app heap `bytes` over what a draw with tints keeps free. */
+/* Leaves the app heap `bytes` over what a draw with tints keeps free, at most
+ * SPARE more; the blocks taken, for give_app_heap(). In pieces: on the board
+ * TLSF rounds a request up by as much as 1/32 of it. */
 static void*
 leave_for_tints(size_t bytes) {
-    void* block = memory_alloc(memory_free_bytes(MEMORY_APP) - SCENE_TINTS_RESERVE_BYTES - bytes, MEMORY_APP);
-    TEST_ASSERT_NOT_NULL(block);
-    return block;
+    enum { SPARE = 128 };
+
+    const size_t kept = SCENE_TINTS_RESERVE_BYTES + bytes;
+    void* chain = NULL;
+    while (memory_free_bytes(MEMORY_APP) > kept + SPARE) {
+        const size_t over = memory_free_bytes(MEMORY_APP) - kept;
+        void** block = memory_alloc(over - (over / 16) - (SPARE / 2), MEMORY_APP);
+        TEST_ASSERT_NOT_NULL(block);
+        *block = chain;
+        chain = block;
+    }
+    return chain;
 }
 
 /* A mesh with the caller's textures has none of the scene's to group: it is passed over. */
@@ -9914,9 +9925,9 @@ test_tints_merge_to_the_room_left(void) {
         show_two_hues(&red);
         void* taken = leave_for_tints(rooms[i]);
         render_textured_pair();
+        give_app_heap(taken);
         TEST_ASSERT_EQUAL_INT(1 - i, tints_of(red));
         TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
-        memory_free(taken);
     }
 }
 
@@ -9929,12 +9940,12 @@ test_tints_give_way_to_a_draw_that_wants_more(void) {
     TEST_ASSERT_EQUAL_INT(2, tints_of(red));
     void* taken = leave_for_tints(0);
     render_context_drop_scratch(render_context_main());
-    memory_free(taken);
+    give_app_heap(taken);
     taken = leave_for_tints(1); /* no room beside the scratch the next draw takes again */
     render_textured_pair();
+    give_app_heap(taken);
     TEST_ASSERT_EQUAL_INT(0, tints_of(red));
     TEST_ASSERT_GREATER_THAN(0, pixels_differing_from(fx.held));
-    memory_free(taken);
 }
 
 /* Tints made anew for other colours take the place of the old, which go back to the heap. */
@@ -9971,8 +9982,8 @@ lose_tints(entity_t red) {
         chain = block;
     }
     render_textured_pair();
-    TEST_ASSERT_EQUAL_INT(0, tints_of(red));
     give_app_heap(chain);
+    TEST_ASSERT_EQUAL_INT(0, tints_of(red));
 }
 
 /* A checkpoint restored after the tints it was taken with were freed draws
@@ -9986,7 +9997,7 @@ test_a_checkpoint_draws_the_tints_it_was_taken_with(void) {
         const size_t one = r3d_texture_tints_bytes(renderer_mesh(red)->texturing, renderer_mesh(red), 1);
         void* taken = held == 2 ? NULL : leave_for_tints(one + (sizeof(r3d_texture_t) / 2));
         render_textured_pair();
-        memory_free(taken);
+        give_app_heap(taken);
         TEST_ASSERT_EQUAL_INT(held, tints_of(red));
         memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
         checkpoint_t saved = {0};
