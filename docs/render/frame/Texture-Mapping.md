@@ -49,8 +49,7 @@ its texels and the draw's scratch have their memory, and leaves
 `SCENE_TINTS_RESERVE_BYTES` free. Where they do not fit, groups merge until
 they do: over every drawn renderer the merge that moves the least lit area by
 the least hue goes first, and a material's last group may go too, into the
-material's own hue. The log says how many fit. A frame record does not carry
-the merge, so a replay of such a scene draws every tint.
+material's own hue. The log says how many fit.
 
 | | INDEX4 | MASK1 |
 |---|---|---|

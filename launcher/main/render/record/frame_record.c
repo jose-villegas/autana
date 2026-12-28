@@ -1,6 +1,7 @@
 /* frame_record: see frame_record.h; the bytes are frame_record_format.h's. */
 #include "render/record/frame_record.h"
 
+#include <float.h>
 #include <string.h>
 
 #include "asset/asset_store.h"
@@ -11,6 +12,7 @@
 #include "hash/crc32.h"
 #include "profile/frame_cost.h"
 #include "render/record/frame_record_format.h"
+#include "render/texture/r3d_texture_tint.h"
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 
@@ -61,6 +63,7 @@ typedef struct {
     mat4f_t model;
     bool placed, backdrop;
     uint8_t textured; /* frame_record_textured_t */
+    float tints_merged;
 } recorded_slot_t;
 
 typedef struct {
@@ -538,7 +541,8 @@ slot_of(const r3d_instance_t* instance, const void* batch) {
                              .textured = mesh->texturing == NULL ? FRAME_RECORD_TEXTURED_NONE
                                          : mesh->tiles_plain     ? FRAME_RECORD_TEXTURED_ALWAYS
                                                                  : FRAME_RECORD_TEXTURED_ALL,
-                             .backdrop = instance->backdrop};
+                             .backdrop = instance->backdrop,
+                             .tints_merged = mesh->tints != NULL ? mesh->tints->merged : FLT_MAX};
 }
 
 static bool
@@ -549,7 +553,8 @@ moved(int index, const recorded_slot_t* now) {
     recorded_slot_t* slot = &rec->slots[index];
     const bool same = slot->mesh == now->mesh && slot->positions == now->positions && slot->colours == now->colours
                       && slot->batch == now->batch && slot->placed == now->placed && slot->textured == now->textured
-                      && slot->backdrop == now->backdrop && memcmp(&slot->model, &now->model, sizeof now->model) == 0;
+                      && slot->backdrop == now->backdrop && slot->tints_merged == now->tints_merged
+                      && memcmp(&slot->model, &now->model, sizeof now->model) == 0;
     if (!rec->sizing) {
         *slot = *now;
     }
@@ -633,7 +638,8 @@ record_mesh_place(int index, const recorded_slot_t* now, const r3d_batch_t* batc
                              .placed = now->placed,
                              .faces = mesh->face_colors != NULL,
                              .textured = now->textured,
-                             .backdrop = now->backdrop};
+                             .backdrop = now->backdrop,
+                             .tints_merged = now->tints_merged};
     m.positions = where(positions);
     m.colours = where(now->colours);
     m.batch = where(batch != NULL ? (const void*)batch->places : NULL);

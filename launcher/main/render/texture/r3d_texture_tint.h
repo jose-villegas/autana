@@ -33,8 +33,11 @@
 
 /* Here, not in r3d_texture.h: the asset tools read that header's defines,
  * and a bake's key hashes them. */
-#define R3D_TEXTURE_TINTS     16 /* tints a material takes at most */
-#define R3D_TEXTURE_TINT_DARK 60 /* a triangle's mean r + g + b under which it keeps its material */
+#define R3D_TEXTURE_TINTS       16 /* tints a material takes at most */
+#define R3D_TEXTURE_TINT_DARK   60 /* a triangle's mean r + g + b under which it keeps its material */
+
+/* A merge limit under every cost: each group keeps its tint. */
+#define R3D_TEXTURE_TINTS_WHOLE (-1.0F)
 
 /* A mesh's tints, in one block its owner gives: material m's are tinted[first[m]]
  * up to tinted[first[m + 1]]; row[t] is triangle t's, 0 for its material,
@@ -43,6 +46,7 @@ typedef struct r3d_texture_tints {
     const r3d_texture_t* tinted;
     const uint16_t* first; /* material_count + 1 */
     const uint8_t* row;    /* one a triangle */
+    float merged;          /* the limit its groups were merged up to, or R3D_TEXTURE_TINTS_WHOLE */
 } r3d_texture_tints_t;
 
 /* Making them takes steps, so the owner places both blocks: the grouping in
@@ -60,7 +64,7 @@ size_t r3d_texture_tints_group(const r3d_mesh_texturing_t* texturing, const r3d_
 void r3d_texture_tints_price(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh, void* scratch);
 
 /* How many priced groups a merge up to cost `limit` leaves: all for a
- * negative one, none for FLT_MAX. */
+ * R3D_TEXTURE_TINTS_WHOLE, none for FLT_MAX. */
 int r3d_texture_tints_left(const r3d_mesh_texturing_t* texturing, void* scratch, float limit);
 
 /* The bytes of a block of `tints` tints; 0 for none. */
@@ -70,7 +74,7 @@ size_t r3d_texture_tints_bytes(const r3d_mesh_texturing_t* texturing, const r3d_
 int r3d_texture_tints_merge(const r3d_mesh_texturing_t* texturing, void* scratch, float limit);
 
 /* Makes the tints grouped in `scratch` into `block`, of the bytes the
- * grouping, or a merge after it, gave. The tints share the materials' texels and palettes, which
+ * grouping gave, or of what a merge after it left. The tints share the materials' texels and palettes, which
  * must outlive them. Grouping is integer arithmetic, so a host replay picks
  * what the board picked where nothing merged. */
 r3d_texture_tints_t* r3d_texture_tints_make(const r3d_mesh_texturing_t* texturing, const r3d_lit_mesh_t* mesh,

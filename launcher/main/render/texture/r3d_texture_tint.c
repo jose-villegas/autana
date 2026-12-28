@@ -302,7 +302,7 @@ make_tints(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, const grou
     memset(row, 0, (size_t)mesh->triangle_count);
     row_t r = {first, (const int16_t (*)[CHANNELS])chroma, t->materials, g->seen, row};
     for_each_lit(t, mesh, pick, &r);
-    *out = (r3d_texture_tints_t){.tinted = tinted, .first = first, .row = row};
+    *out = (r3d_texture_tints_t){.tinted = tinted, .first = first, .row = row, .merged = R3D_TEXTURE_TINTS_WHOLE};
     return out;
 }
 

@@ -16,6 +16,9 @@
 /* The merge limit is searched over a float's bits, which order as it does. */
 #define LIMIT_BITS_NONE (-1)
 #define LIMIT_BITS_ALL  0x7F7FFFFE /* the float under FLT_MAX */
+/* The limit goes this far past the cost it lets through, some 1e-5 of it, so a
+ * replay whose floats round otherwise makes the same merges. */
+#define LIMIT_BITS_PAST 128
 
 typedef struct {
     scene_renderer_t* renderer;
@@ -29,14 +32,16 @@ typedef struct {
     size_t scratch_bytes; /* every item's */
     uint8_t* scratch;     /* the next item's */
     bool all;             /* not only those that wait */
+    float limit;          /* what the groups are merged up to */
 } fit_t;
 
-/* Whether `r` draws with textures its tints can follow: a renderer holding
- * more than one colour set draws copies in other light, which one set's
- * tints cannot. */
+/* Whether `r` may be drawn, on its own or as a batch's far mesh, with textures
+ * its tints can follow: a renderer holding more than one colour set draws
+ * copies in other light, which one set's tints cannot. */
 static bool
-takes_tints(const scene_renderer_t* r) {
-    return r->mesh.texturing != NULL && r->colour_sets == 1 && r->mesh.node_count > 0;
+takes_tints(const scene_t* scene, const scene_renderer_t* r) {
+    const bool drawn = r->far_only || ((scene->flags[r->entity] & SCENE_FLAG_ACTIVE) != 0 && !r->starved);
+    return drawn && r->mesh.texturing != NULL && r->colour_sets == 1 && r->mesh.node_count > 0;
 }
 
 /* Lists the drawn renderers whose tints are to be made. */
@@ -44,9 +49,9 @@ static void
 list(fit_t* f, scene_t* const* scenes, int count) {
     f->count = 0;
     for (int k = 0; k < count; k++) {
-        for (int i = 0; i < scenes[k]->active_renderer_count; i++) {
-            scene_renderer_t* r = &scenes[k]->renderers[scenes[k]->active_renderers[i]];
-            if (!takes_tints(r) || (r->tints_colors != NULL && !f->all)) {
+        for (int i = 0; i < scenes[k]->renderer_count; i++) {
+            scene_renderer_t* r = &scenes[k]->renderers[i];
+            if (!takes_tints(scenes[k], r) || (r->tints_colors != NULL && !f->all)) {
                 continue;
             }
             const size_t bytes =
@@ -80,7 +85,7 @@ bytes_at(const fit_t* f, float limit, int* tints) {
 
 static float
 limit_of(int32_t bits) {
-    float limit = -1.0F;
+    float limit = R3D_TEXTURE_TINTS_WHOLE;
     if (bits > LIMIT_BITS_NONE) {
         memcpy(&limit, &bits, sizeof limit);
     }
@@ -89,7 +94,7 @@ limit_of(int32_t bits) {
 
 /* Merges the listed groups, the cheapest first, until they fit `room`. */
 static void
-merge(const fit_t* f, size_t room) {
+merge(fit_t* f, size_t room) {
     for (int i = 0; i < f->count; i++) {
         const scene_renderer_t* r = f->items[i].renderer;
         if (f->items[i].scratch != NULL) {
@@ -109,12 +114,13 @@ merge(const fit_t* f, size_t room) {
             over = middle;
         }
     }
-    (void)bytes_at(f, limit_of(fits), &tints);
+    f->limit = limit_of(mathi_min(fits, LIMIT_BITS_ALL - LIMIT_BITS_PAST) + LIMIT_BITS_PAST);
+    (void)bytes_at(f, f->limit, &tints);
     for (int i = 0; i < f->count; i++) {
         item_t* item = &f->items[i];
         const scene_renderer_t* r = item->renderer;
         if (item->scratch != NULL) {
-            const int left = r3d_texture_tints_merge(&r->texturing->texturing, item->scratch, limit_of(fits));
+            const int left = r3d_texture_tints_merge(&r->texturing->texturing, item->scratch, f->limit);
             item->bytes = r3d_texture_tints_bytes(&r->texturing->texturing, &r->mesh, left);
         }
     }
@@ -159,7 +165,7 @@ group(const fit_t* f) {
  * turn on again. */
 static bool
 make(scene_t* const* scenes, int count, size_t wanted, bool all) {
-    fit_t f = {.all = all};
+    fit_t f = {.all = all, .limit = R3D_TEXTURE_TINTS_WHOLE};
     list(&f, scenes, count);
     if (f.count == 0) {
         return true;
@@ -184,6 +190,9 @@ make(scene_t* const* scenes, int count, size_t wanted, bool all) {
         void* tints = item->bytes == 0 ? NULL : scene_allocate(item->bytes, MEMORY_APP);
         r->tints =
             tints == NULL ? NULL : r3d_texture_tints_make(&r->texturing->texturing, &r->mesh, item->scratch, tints);
+        if (r->tints != NULL) {
+            r->tints->merged = f.limit;
+        }
         r->tints_colors = r->mesh.colors;
         r->mesh.tints = r->tints;
     }

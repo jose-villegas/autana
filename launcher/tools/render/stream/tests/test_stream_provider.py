@@ -39,6 +39,7 @@ FORMAT_HEADER = ROOT / "launcher/main/render/record/frame_record_format.h"
 NO_PACK = read_define(FORMAT_HEADER, "FRAME_RECORD_NO_PACK")
 NO_ENTRY = read_define(FORMAT_HEADER, "FRAME_RECORD_NO_ENTRY")
 MATRIX_ELEMENTS = read_define(FORMAT_HEADER, "FRAME_RECORD_MATRIX")
+TINTS_WHOLE = -1.0  # R3D_TEXTURE_TINTS_WHOLE
 GFX_HEADER = ROOT / "launcher/main/gfx/gfx.h"
 PANEL = tuple(read_define(GFX_HEADER, name) for name in ("GFX_WIDTH", "GFX_HEIGHT"))
 WATCH_HEADER = ROOT / "launcher/main/profile/frame_watch.h"
@@ -84,7 +85,7 @@ class BuiltTexturing(unittest.TestCase):
         view += VIEWPORT.pack(width, height, 0) + VIEW_TAIL.pack(0, False, 0, 0)
         no_place = (NO_PACK, NO_ENTRY, 0)
         mesh = framerec.MESH.pack(0, framerec.MESH_KINDS["BUILT"], 0, 0, textured, 0, *no_place, *no_place, *no_place,
-                                  *([0.0] * MATRIX_ELEMENTS))
+                                  *([0.0] * MATRIX_ELEMENTS), TINTS_WHOLE)
         green = 0x07E0
         material = framerec.MATERIAL.pack(INDEX4, 1, 1, always, *([green] * (LIGHT_LEVELS * COLOURS))) + bytes(2)
         texturing = framerec.TEXTURING.pack(texturing_id, 3, clusters, 1, 3, clusters, 1, 1) + material
@@ -303,7 +304,7 @@ class StreamProvider(unittest.TestCase):
         frame = self.stream("herd").frames[0]
         no_place = (NO_PACK, NO_ENTRY, 0)
         mesh = framerec.MESH.pack(0, framerec.MESH_KINDS["BUILT"], 0, 0, 0, 0, *no_place, *no_place, *no_place,
-                                 *([0.0] * MATRIX_ELEMENTS))
+                                 *([0.0] * MATRIX_ELEMENTS), TINTS_WHOLE)
         source = framerec.DYNMESH.pack(0, 1, 0, 1, 1, 1, 0, 0, 0)
         source += struct.pack("<3f3B3H", 0, 0, 1, 255, 255, 255, 65535, 65535, 65535)
         rows = [(name, body) for name, body in frame.records if name not in ("MESH", "POSE", "LODSTATE")]
