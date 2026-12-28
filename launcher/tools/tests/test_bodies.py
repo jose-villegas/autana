@@ -233,9 +233,8 @@ class ImportTests(unittest.TestCase):
         return import_job(root, "plant.import.toml", lines, IMPORT)
 
     def baked(self, job):
-        lens = 0.5
-        with patch("r3d.source.selection.drawn_focal", return_value=1.0):
-            near = CELL * bodies.CELLS / bodies.WALK
+        lens, near = 0.5, 6.0
+        with patch("r3d.source.selection.drawn_focal", return_value=near * bodies.WALK / bodies.CELLS / CELL):
             scene = NS(camera=NS(components={"camera": NS(near_z=near, half_fov_short_tan=lens)}),
                        region=([-300.0, 0.0, 100.0], [300.0, 200.0, 500.0]))
             view = ProbeViews([np.array([0.0, 60.0, 400.0, 0.0, 0.0, -1.0])], [], {"spacing": 100.0, "region": scene.region})
@@ -254,7 +253,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual((len(hold.pages), len(hold.rows)), (1, 2 * row["triangles"]))
 
         bundle = levels(data, job.asset_name, True, job.settings.meshlet_triangles)
-        pack = parse_pack(texture_stage.texture(bundle, job, NS(materials=[], size=64)))
+        pack = parse_pack(texture_stage.texture(bundle, job, NS(materials=[], size=64, fill=None)))
         mesh = read_bundle_mesh(mesh_bundle.decode(bundle)[0], job.asset_name)
         luvs = uv_transfer.decode(pack[uv_transfer.name_for_mesh(job.asset_name)][1])
         first = np.asarray(mesh.tris)
