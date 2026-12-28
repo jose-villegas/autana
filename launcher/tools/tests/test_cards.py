@@ -1002,7 +1002,7 @@ class CardTests(unittest.TestCase):
         src.tri_m[::4] = src.names.index('solid')
         with patch.object(mesh_import, 'simplify', side_effect=unsimplified) as simplify, \
                 patch.object(mesh_import, 'densify', side_effect=lambda p, t, labels, _edge: (p, t, labels)):
-            self.bake_repeated_cards(settings, src, CARD_COVERED_MIN, scene=SimpleNamespace())
+            self.bake_repeated_cards(settings, src, CARD_COVERED_MIN, scene=SimpleNamespace(camera=None))
         allocation = simplify.call_args.kwargs['allocation']
         self.assertEqual(allocation.fixed, (2 * len(emit.QUAD_TRIANGLES), len(emit.QUAD_TRIANGLES)))
         self.assertEqual(allocation.selection, {0: FREE_REPEAT, 1: FREE_REPEAT})
@@ -1014,7 +1014,7 @@ class CardTests(unittest.TestCase):
         with patch.object(mesh_import, 'simplify', side_effect=unsimplified) as simplify, \
                 patch.object(mesh_import, 'densify', side_effect=lambda p, t, labels, _edge: (p, t, labels)), \
                 patch.object(emit, 'carded', wraps=emit.carded) as carded:
-            geometry, _ = self.bake_repeated_cards(settings, src, 0., scene=SimpleNamespace(), groups=groups)
+            geometry, _ = self.bake_repeated_cards(settings, src, 0., scene=SimpleNamespace(camera=None), groups=groups)
         allocation = simplify.call_args.kwargs['allocation']
         np.testing.assert_array_equal(geometry.src.tri_m, src.tri_m)
         np.testing.assert_array_equal(geometry.src.tri_o, src.tri_o)
@@ -1102,7 +1102,7 @@ class CardTests(unittest.TestCase):
         settings, src = self.partly_touching_copies()
         with patch.object(mesh_import, 'simplify', side_effect=unsimplified) as simplify, \
                 patch.object(mesh_import, 'densify', side_effect=lambda p, t, labels, _edge: (p, t, labels)):
-            geometry, _ = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN, scene=SimpleNamespace())
+            geometry, _ = self.bake_repeated_cards(settings, src, CARD_COVERED_MIN, scene=SimpleNamespace(camera=None))
         self.assertEqual([[int(copy.object_name) for copy, _ in shape['copies']] for shape in geometry.shapes],
                          [[2, 3], [0, 1]])
         self.assertEqual(simplify.call_args.kwargs['allocation'].selection, {2: FREE_REPEAT, 3: FREE_REPEAT})

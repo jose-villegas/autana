@@ -16,10 +16,12 @@ from types import SimpleNamespace
 
 from r3d.import_settings import SettingsError, check_keys, count, number, strings, text
 from r3d.texture.texture_asset import size_log2_of
-from r3d.texture.uv_transfer import FILL_SHARE
 
 SCENE_SUFFIX = ".scene.toml"
 SUFFIX = ".textures.toml"
+# Share of a texture's side a triangle's UVs may lie from its source's, the median over source_charts.py's SAMPLES, for
+# it to draw textured where its renderer sets no `fill`: close up a shifted pattern shows less than a plain patch.
+FILL_SHARE = 0.25
 
 
 def settings_path(scene_path):

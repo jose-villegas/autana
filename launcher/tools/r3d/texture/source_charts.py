@@ -16,7 +16,8 @@ from r3d.geometry import (TriangleSearch, barycentric, corner_edges, face_normal
                           weld_map)
 from r3d.mesh_asset import LOD_NONE
 from r3d.texture import held_pages, texture_asset
-from r3d.texture.uv_transfer import (CHARTS, FILL_SHARE, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs,
+from r3d.texture.texture_settings import FILL_SHARE
+from r3d.texture.uv_transfer import (CHARTS, INT16, MATERIALS_MAX, NONE, PLAIN, TYPE, UV_SHIFT, Luvs,
                                      drawn_tint, matched, name_for_mesh, pack_luvs, texel_uvs, texture_name)
 
 # Barycentric points inside a triangle; uneven, so a corner off by whole sides is seen at most of the points.

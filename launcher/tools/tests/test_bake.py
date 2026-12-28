@@ -692,7 +692,8 @@ class StageTests(unittest.TestCase):
         probes = copy.deepcopy(job)
         probes.settings.fit.probes.face = 7
         plain = start(job, scene)
-        self.assertEqual({plain}, {start(job, nearer), start(probes, scene)})
+        self.assertEqual(plain, start(probes, scene))
+        self.assertNotEqual(plain, start(job, nearer), "a simplified start is checked from the camera")
         for item in (job, probes):
             item.settings.pictures = True
         self.assertEqual(len({plain, start(job, scene), start(job, nearer), start(probes, scene)}), 4)
@@ -1373,7 +1374,7 @@ class PosesTests(FittedBakeCase):
 
     def test_a_double_sided_mesh_is_keyed_by_the_camera_region_alone(self):
         self.job.renderer.visibility = None
-        self.job.settings.simplify.seal_seams = False
+        self.job.settings.simplify = None
 
         def start_after(change):
             before = self.keys()["start"]

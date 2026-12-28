@@ -223,6 +223,7 @@ class LatticeTests(unittest.TestCase):
         if not BISTRO.is_file() or lfs_pointer_oid(BISTRO) is not None:
             self.skipTest("Bistro source unavailable")
         settings = load_import_settings(BISTRO.parents[1] / "bistro.import.toml")
+        settings.bodies = False  # closed plant shapes need a scene camera and leave lattices alone
         src = load_source(settings, np.float32)
         lattices = [u for u in decide.source_units(src, settings.alpha_keep) if u.lattice]
         copies = list(decide.unit_copies(src, lattices))
