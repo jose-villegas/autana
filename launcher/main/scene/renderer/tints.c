@@ -37,11 +37,13 @@ typedef struct {
 
 /* Whether `r` may be drawn, on its own or as a batch's far mesh, with textures
  * its tints can follow: a renderer holding more than one colour set draws
- * copies in other light, which one set's tints cannot. */
+ * copies in other light, which one set's tints cannot. A mesh that brings its
+ * own textures has none. */
 static bool
 takes_tints(const scene_t* scene, const scene_renderer_t* r) {
     const bool drawn = r->far_only || ((scene->flags[r->entity] & SCENE_FLAG_ACTIVE) != 0 && !r->starved);
-    return drawn && r->mesh.texturing != NULL && r->colour_sets == 1 && r->mesh.node_count > 0;
+    const bool scenes_own = r->texturing != NULL && r->mesh.texturing == &r->texturing->texturing;
+    return drawn && scenes_own && r->colour_sets == 1 && r->mesh.node_count > 0;
 }
 
 /* Lists the drawn renderers whose tints are to be made. */

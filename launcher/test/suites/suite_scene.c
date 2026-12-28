@@ -9882,6 +9882,22 @@ leave_for_tints(size_t bytes) {
     return block;
 }
 
+/* A mesh with the caller's textures has none of the scene's to group: it is passed over. */
+static void
+test_tints_pass_over_a_mesh_with_its_own_textures(void) {
+    static r3d_mesh_texturing_t own;
+    entity_t red;
+    show_two_hues(&red);
+    own = *renderer_mesh(red)->texturing;
+    const entity_t green = entity_find(entity_parent(red), name_hash("green"));
+    r3d_lit_mesh_t mesh = *renderer_mesh(green);
+    mesh.texturing = &own;
+    TEST_ASSERT_TRUE(renderer_set_mesh(green, &mesh));
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(2, tints_of(red));
+    TEST_ASSERT_NULL(renderer_mesh(green)->tints);
+}
+
 /* More hues than there is room for: as many tints as fit, none at the least,
  * and the textures draw all the same. */
 static void
@@ -10469,6 +10485,7 @@ run_scene_suite(void) {
     RUN_TEST(test_textures_draw_the_quad_other_than_plain);
     RUN_TEST(test_a_textured_quad_keeps_its_lights_hue_over_a_grey_tint);
     RUN_TEST(test_textures_without_memory_for_tints_draw_the_material);
+    RUN_TEST(test_tints_pass_over_a_mesh_with_its_own_textures);
     RUN_TEST(test_tints_merge_to_the_room_left);
     RUN_TEST(test_tints_give_way_to_a_draw_that_wants_more);
     RUN_TEST(test_a_mesh_swap_gives_its_old_tints_back);
