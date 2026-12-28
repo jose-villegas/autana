@@ -55,6 +55,11 @@ def mock_store(token="token"):
     return store
 
 
+def ticking_clock():
+    """Each look at the clock is a second later, however slow the machine is."""
+    return mock.patch.object(device.time, "monotonic", side_effect=itertools.count())
+
+
 def suite_args(owner="agent"):
     return Namespace(owner=owner, purpose="test", wait=0, suite="sand", out=None,
                      max_seconds=1, idle_seconds=None, expect_build_id=None)
@@ -707,16 +712,29 @@ class DeviceTests(unittest.TestCase):
         summary = b":1:good:PASS\n1 Tests 0 Failures 0 Ignored\n"
         marker = b"SELFTEST_COMPLETE failures=0 elapsed_ms=42\n"
         for ending in ("idle", "timeout", "complete"):
-            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as directory:
+            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as directory, ticking_clock():
                 chunks = [summary]
                 if ending == "complete":
                     chunks += [b"E (1) selftest: final diagnostic\n", marker]
                 data, reason = device.capture(FakeConnection(chunks),
-                                              Path(directory) / "capture.log", 0.02,
+                                              Path(directory) / "capture.log", 60,
                                               0 if ending == "idle" else None)
                 self.assertEqual(reason, ending)
                 self.assertEqual(marker in data, ending == "complete")
 
+    def test_a_stall_across_a_limit_does_not_lose_what_is_waiting(self):
+        """`calm` is how many times the clock is asked before it jumps."""
+        summary = b":1:good:PASS\n"
+        marker = b"SELFTEST_COMPLETE failures=0 elapsed_ms=42\n"
+        for limit, calm, chunks, limits in (
+                ("deadline", 1, [marker], dict(max_seconds=60, idle_seconds=None)),
+                ("idle", 3, [summary, marker], dict(max_seconds=1000, idle_seconds=5)),
+                ("first byte", 2, [b"", marker], dict(max_seconds=1000, idle_seconds=None, first_byte_seconds=2))):
+            clock = itertools.chain([0.0] * calm, itertools.repeat(100.0))
+            with self.subTest(limit=limit), tempfile.TemporaryDirectory() as directory, \
+                 mock.patch.object(device.time, "monotonic", side_effect=clock):
+                data, reason = device.capture(FakeConnection(chunks), Path(directory) / "capture.log", **limits)
+                self.assertEqual((reason, data), ("complete", b"".join(chunks)))
     def test_shell_chatter_does_not_hide_a_stalled_selftest(self):
         marker = b"SELFTEST_COMPLETE failures=0 elapsed_ms=42\n"
         shell = b"I (1) shell: 12.0 fps\n"
@@ -734,16 +752,15 @@ class DeviceTests(unittest.TestCase):
         marker = b"SELFTEST_COMPLETE failures=0 elapsed_ms=42\n"
         shell = b"I (1) shell: 12.0 fps\n"
         chunks = [progress, shell] * 4 + [marker]
-        with tempfile.TemporaryDirectory() as directory, \
-             mock.patch.object(device.time, "monotonic", side_effect=itertools.count()):
+        with tempfile.TemporaryDirectory() as directory, ticking_clock():
             data, reason = device.capture(FakeConnection(chunks), Path(directory) / "capture.log", 60, 5)
         self.assertEqual(reason, "complete")
         self.assertEqual(data, b"".join(chunks))
 
     def test_console_ready_uses_complete_lines_across_chunks(self):
         chunks = [b"BUILD_ID=expected\nlistening", b" for 'screenshot'\n", b"late output\n"]
-        with tempfile.TemporaryDirectory() as directory:
-            data, reason = device.capture(FakeConnection(chunks), Path(directory) / "capture.log", 1, None,
+        with tempfile.TemporaryDirectory() as directory, ticking_clock():
+            data, reason = device.capture(FakeConnection(chunks), Path(directory) / "capture.log", 60, None,
                                           "expected", complete=device.console_up("expected"))
         self.assertEqual(reason, "complete")
         self.assertEqual(data, b"".join(chunks[:2]))
@@ -753,10 +770,10 @@ class DeviceTests(unittest.TestCase):
             b"BUILD_ID=expected\n",
             b"rebooting\nBUILD_ID=different\n",
         ])
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ticking_clock():
             output = Path(directory) / "capture.log"
             with self.assertRaisesRegex(RuntimeError, "got different"):
-                device.capture(connection, output, 1, None, "expected")
+                device.capture(connection, output, 60, None, "expected")
 
     def test_capture_stops_at_single_suite_completion_and_counts_results(self):
         connection = FakeConnection([
@@ -791,9 +808,9 @@ class DeviceTests(unittest.TestCase):
 
     def test_capture_keeps_what_it_read_when_the_port_goes_away(self):
         connection = VanishingConnection([b":1:test_one:PASS\n"])
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ticking_clock():
             output = Path(directory) / "capture.log"
-            data, reason = device.capture(connection, output, 1, None, suite_name="sand")
+            data, reason = device.capture(connection, output, 60, None, suite_name="sand")
             self.assertEqual(output.read_bytes(), b":1:test_one:PASS\n")
         self.assertEqual(reason, "port lost")
         self.assertEqual(device.count_suite_results(data), (1, 0))
@@ -801,9 +818,9 @@ class DeviceTests(unittest.TestCase):
     def test_capture_echoes_every_chunk_byte_for_byte(self):
         chunks = [b"ordinary\n", b"\xfferror: broken\n"]
         echo = io.BytesIO()
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ticking_clock():
             output = Path(directory) / "capture.log"
-            device.capture(FakeConnection(chunks), output, 0.2, None, echo=echo)
+            device.capture(FakeConnection(chunks), output, 60, None, echo=echo)
             self.assertEqual(output.read_bytes(), b"".join(chunks))
         self.assertEqual(echo.getvalue(), b"".join(chunks))
 
@@ -815,10 +832,10 @@ class DeviceTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), b"before\n")
 
     def test_regular_capture_still_raises_on_interrupt(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ticking_clock():
             output = Path(directory) / "capture.log"
             with self.assertRaises(KeyboardInterrupt):
-                device.capture(InterruptedConnection([b"before\n"]), output, 1, None)
+                device.capture(InterruptedConnection([b"before\n"]), output, 60, None)
             self.assertEqual(output.read_bytes(), b"before\n")
 
     def test_monitor_capture_ignores_test_completion(self):
@@ -954,7 +971,8 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(sum(len(call.args[0]) for call in parsed.call_args_list), len(transcript))
 
     def test_exchange_caps_active_replies_and_does_not_extend_for_unrelated_logs(self):
-        for payload, expected_seconds in ((f"{EXAMPLE_PREFIX} sample\n".encode(), 5.0), (b"I (1) shell: frame\n", 3.0)):
+        # Limits of 5 and 3 s, and the one read that starts at the limit.
+        for payload, expected_seconds in ((f"{EXAMPLE_PREFIX} sample\n".encode(), 6.0), (b"I (1) shell: frame\n", 4.0)):
             with self.subTest(payload=payload):
                 connection = FakeConnection([payload] * 20)
                 clock = [0.0]
@@ -972,6 +990,11 @@ class DeviceTests(unittest.TestCase):
                 self.assertFalse(complete)
                 self.assertEqual(clock[0], expected_seconds)
 
+    def test_exchange_reads_a_reply_that_waited_out_a_stall(self):
+        clock = itertools.chain([0.0], itertools.repeat(100.0))
+        with mock.patch.object(device.time, "monotonic", side_effect=clock):
+            self.assertEqual(device.exchange(FakeConnection([b"EXAMPLE_END\n"]), "example", "EXAMPLE",
+                                             ["EXAMPLE_END"], 3.0), (["EXAMPLE_END"], True, False))
     def test_exchange_partial_reply_returns_cutoff(self):
         with mock.patch.object(device, "open_when_free", return_value=FakeConnection()):
             found, complete, cut_off = device.exchange(FakeConnection([b"EXAMPLE partial"]),
@@ -1009,7 +1032,7 @@ class DeviceTests(unittest.TestCase):
                 with mock.patch.object(connection, "read", side_effect=read), \
                      mock.patch.object(device.time, "monotonic", side_effect=lambda: clock[0]):
                     device.exchange(connection, "example", "EXAMPLE", ["EXAMPLE_END"], 3.0)
-                self.assertEqual(3.0, clock[0])
+                self.assertEqual(4.0, clock[0])  # 3 s and the read that starts at the limit
 
     def test_send_optional_rejects_a_reply_without_its_end(self):
         with self.assertRaisesRegex(RuntimeError, "reply cut off"):
@@ -1472,9 +1495,9 @@ class RunSuiteDefaultPathTests(unittest.TestCase):
             b"rebooting\nBUILD_ID=different\n",
         ])
         args = Namespace(owner="agent", purpose="test", wait=0, suite="sand", out=None,
-                         max_seconds=1, idle_seconds=None, expect_build_id="expected")
+                         max_seconds=60, idle_seconds=None, expect_build_id="expected")
         store = mock_store()
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ticking_clock():
             root = Path(directory) / "records"
             with mock.patch.object(device, "open_serial", return_value=connection), \
                  mock.patch.object(device, "records_root", return_value=root), \
@@ -2164,8 +2187,8 @@ class BatchTests(unittest.TestCase):
             if filter_error_run is not None and len(calls["run_suite"]) == filter_error_run:
                 raise (error_class or device.TestFilterError)("the board cannot filter")
             if truncated_run == len(calls["run_suite"]):
-                args.idle_seconds = 0
-                with mock.patch.object(device, "holding", return_value=contextlib.nullcontext(held_lock)), \
+                args.max_seconds, args.idle_seconds = 60, 0
+                with ticking_clock(), mock.patch.object(device, "holding", return_value=contextlib.nullcontext(held_lock)), \
                      mock.patch.object(device, "open_when_free",
                                        return_value=FakeConnection([b":1:test_one:PASS\n"])):
                     return real_run_suite(args, store, port, held_lock, worktree, commit)
@@ -3261,8 +3284,8 @@ class ListenLifecycleTests(unittest.TestCase):
             return code, output.getvalue(), entries[-1], payload, store
 
     def test_read_interrupt_records_stopped_capture(self):
-        for flags in (["--follow"], ["--seconds", "1"]):
-            with self.subTest(flags=flags):
+        for flags in (["--follow"], ["--seconds", "60"]):
+            with self.subTest(flags=flags), ticking_clock():
                 code, output, entry, payload, store = self.run_listen(
                     InterruptedConnection([b"BUILD_ID=abc123\nerror: broken\n"]), flags)
                 self.assertEqual(code, 0)
@@ -3330,7 +3353,8 @@ class ListenLifecycleTests(unittest.TestCase):
 
     def test_timed_listen_continues_past_test_completion(self):
         connection = InterruptedConnection([b"SELFTEST_COMPLETE failures=0 elapsed_ms=42\n", b"after tests\n"])
-        code, _, entry, payload, _ = self.run_listen(connection, ["--seconds", "1"])
+        with ticking_clock():
+            code, _, entry, payload, _ = self.run_listen(connection, ["--seconds", "60"])
         self.assertEqual(code, 0)
         self.assertEqual(entry["reason"], "stopped")
         self.assertEqual(payload, b"SELFTEST_COMPLETE failures=0 elapsed_ms=42\nafter tests\n")
@@ -3668,9 +3692,9 @@ class SelftestTests(unittest.TestCase):
             root = Path(directory) / "records"
             args = Namespace(owner="agent", purpose="autana selftest", wait=0,
                              worktree=str(worktree), out=None, perf_scope=perf_scope,
-                             max_seconds=5, idle_seconds=None)
+                             max_seconds=60, idle_seconds=None)
             store = mock_store()
-            with mock.patch.object(device, "build_image", fake_build_image), \
+            with ticking_clock(), mock.patch.object(device, "build_image", fake_build_image), \
                  mock.patch.object(device, "write_image", fake_write_image), \
                  mock.patch.object(device, "reset", fake_reset), \
                  mock.patch.object(device, "open_when_free", side_effect=fake_wait), \

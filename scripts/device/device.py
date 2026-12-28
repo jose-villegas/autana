@@ -826,7 +826,10 @@ def tests_done(line):
 def capture(connection, output, max_seconds, idle_seconds, expected_build_id=None,
             suite_name=None, append=False, echo=None, complete=tests_done,
             first_byte_seconds=None):
-    """Capture serial output until the line predicate fires or a deadline expires."""
+    """Capture serial output until the line predicate fires or a deadline expires.
+
+    The clock is read before the port and judged after it, so a host that
+    stalls across a limit still reads what the board had sent by then."""
     data = bytearray()
     pending = b""
     seen_build_id = None
@@ -836,7 +839,8 @@ def capture(connection, output, max_seconds, idle_seconds, expected_build_id=Non
     if suite_name:
         suite_complete = b"RUNSUITE_COMPLETE name=" + suite_name.encode("ascii") + b" "
     with open(output, "ab" if append else "wb") as stream:
-        while deadline is None or time.monotonic() < deadline:
+        while True:
+            now = time.monotonic()
             require_unlost()
             try:
                 chunk = board_serial.read_ready(connection)
@@ -846,7 +850,7 @@ def capture(connection, output, max_seconds, idle_seconds, expected_build_id=Non
                 # then; what was read is still a capture worth reporting.
                 return bytes(data), "port lost"
             if not chunk:
-                if not data and first_byte_seconds is not None and time.monotonic() - last_non_shell >= first_byte_seconds:
+                if not data and first_byte_seconds is not None and now - last_non_shell >= first_byte_seconds:
                     return bytes(data), "silent"
             else:
                 data.extend(chunk)
@@ -880,9 +884,10 @@ def capture(connection, output, max_seconds, idle_seconds, expected_build_id=Non
                             return bytes(data), CAPTURE_COMPLETE
                     if complete is not None and complete(line):
                         return bytes(data), CAPTURE_COMPLETE
-            if idle_seconds is not None and time.monotonic() - last_non_shell >= idle_seconds:
+            if idle_seconds is not None and now - last_non_shell >= idle_seconds:
                 return bytes(data), "idle"
-    return bytes(data), "timeout"
+            if deadline is not None and now >= deadline:
+                return bytes(data), "timeout"
 
 
 def run_resetting(run):
@@ -1840,6 +1845,7 @@ def exchange(connection, line, reply, until, seconds):
 
     Only complete matching reply lines renew the idle deadline; all exchanges have
     an overall cap so a continuously talking device cannot hold the lock forever.
+    The clock is read before the port, as in capture().
     """
     pending = bytearray()
     found = []
@@ -1848,7 +1854,9 @@ def exchange(connection, line, reply, until, seconds):
     started = time.monotonic()
     overall_deadline = started + EXCHANGE_MAX_SECONDS
     deadline = min(started + seconds, overall_deadline)
-    while time.monotonic() < deadline:
+    now = started
+    while now < deadline:
+        now = time.monotonic()
         require_unlost()
         chunk = board_serial.read_ready(connection)
         if not chunk:
