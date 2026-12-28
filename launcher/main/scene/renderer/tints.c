@@ -46,6 +46,20 @@ takes_tints(const scene_t* scene, const scene_renderer_t* r) {
     return drawn && scenes_own && r->colour_sets == 1 && r->mesh.node_count > 0;
 }
 
+/* Counts `r`'s item, and writes it once there is room for the items. */
+static void
+add_item(fit_t* f, scene_renderer_t* r) {
+    const size_t bytes =
+        mathi_size_ceil(r3d_texture_tints_scratch_bytes(&r->texturing->texturing, &r->mesh), alignof(item_t));
+    if (f->items != NULL) {
+        f->items[f->count] = (item_t){r, bytes == 0 ? NULL : f->scratch, 0};
+        f->scratch += bytes;
+    } else {
+        f->scratch_bytes += bytes;
+    }
+    f->count++;
+}
+
 /* Lists the drawn renderers whose tints are to be made. */
 static void
 list(fit_t* f, scene_t* const* scenes, int count) {
@@ -53,18 +67,9 @@ list(fit_t* f, scene_t* const* scenes, int count) {
     for (int k = 0; k < count; k++) {
         for (int i = 0; i < scenes[k]->renderer_count; i++) {
             scene_renderer_t* r = &scenes[k]->renderers[i];
-            if (!takes_tints(scenes[k], r) || (r->tints_colors != NULL && !f->all)) {
-                continue;
+            if (takes_tints(scenes[k], r) && (f->all || r->tints_colors == NULL)) {
+                add_item(f, r);
             }
-            const size_t bytes =
-                mathi_size_ceil(r3d_texture_tints_scratch_bytes(&r->texturing->texturing, &r->mesh), alignof(item_t));
-            if (f->items != NULL) {
-                f->items[f->count] = (item_t){r, bytes == 0 ? NULL : f->scratch, 0};
-                f->scratch += bytes;
-            } else {
-                f->scratch_bytes += bytes;
-            }
-            f->count++;
         }
     }
 }

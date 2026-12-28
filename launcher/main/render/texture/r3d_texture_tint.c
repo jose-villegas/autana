@@ -343,74 +343,123 @@ weigh(void* context, int tri, int m, const int32_t chroma[CHANNELS]) {
     }
 }
 
-/* Merges the cheapest pair of material `m`'s standing groups, or its cheapest
- * group into the material's own hue, while that costs at most `limit`. A
- * merge costs the lit area moved times its hue's step squared (Ward's), and
- * no less than the one before it. Each group that goes keeps its cost. */
-static void
-merge_material(const r3d_texture_t* material, const groups_t* g, int m, float limit) {
-    const int first = g->first[m];
-    const int count = g->first[m + 1] - first;
+/* One material's groups while they merge. */
+typedef struct {
     float centre[R3D_TEXTURE_TINTS][CHANNELS];
     float weight[R3D_TEXTURE_TINTS];
     bool stands[R3D_TEXTURE_TINTS];
+    float own[CHANNELS]; /* the material's own hue */
+    int count;
+} merging_t;
+
+/* Group `gone` merged into group `into`, or into the own hue when negative. */
+typedef struct {
+    float cost;
+    int gone;
+    int into;
+} merge_step_t;
+
+static void
+load_merging(merging_t* s, const r3d_texture_t* material, const groups_t* g, int m) {
+    const int first = g->first[m];
+    s->count = g->first[m + 1] - first;
     int32_t hue[CHANNELS];
     own_chroma(material, hue);
-    const float own[CHANNELS] = {(float)hue[0], (float)hue[1], (float)hue[2]};
-    for (int k = 0; k < count; k++) {
-        stands[k] = g->kept[first + k];
-        weight[k] = g->weight[first + k];
+    for (int i = 0; i < CHANNELS; i++) {
+        s->own[i] = (float)hue[i];
+    }
+    for (int k = 0; k < s->count; k++) {
+        s->stands[k] = g->kept[first + k];
+        s->weight[k] = g->weight[first + k];
         for (int i = 0; i < CHANNELS; i++) {
-            centre[k][i] = (float)g->centre[first + k][i];
+            s->centre[k][i] = (float)g->centre[first + k][i];
         }
     }
+}
+
+/* The lit area moved times its hue's step squared (Ward's). */
+static float
+merge_cost(const merging_t* s, int k, int into) {
+    const float* to = into < 0 ? s->own : s->centre[into];
+    float step = 0.0F;
+    for (int i = 0; i < CHANNELS; i++) {
+        step += (s->centre[k][i] - to[i]) * (s->centre[k][i] - to[i]);
+    }
+    if (into < 0) {
+        return s->weight[k] * step;
+    }
+    const float both = s->weight[k] + s->weight[into];
+    const float moved = both > 0.0F ? s->weight[k] * s->weight[into] / both : 0.0F;
+    return moved * step;
+}
+
+/* The cheapest merge left; `gone` is negative without any. */
+static merge_step_t
+cheapest_merge(const merging_t* s) {
+    merge_step_t best = {FLT_MAX, -1, -1};
+    for (int k = 0; k < s->count; k++) {
+        for (int j = -1; s->stands[k] && j < k; j++) {
+            if (j >= 0 && !s->stands[j]) {
+                continue;
+            }
+            const float cost = merge_cost(s, k, j);
+            if (cost < best.cost) {
+                best = (merge_step_t){cost, k, j};
+            }
+        }
+    }
+    return best;
+}
+
+static void
+apply_merge(merging_t* s, merge_step_t step) {
+    s->stands[step.gone] = false;
+    if (step.into < 0) {
+        return;
+    }
+    const float* from = s->centre[step.gone];
+    float* to = s->centre[step.into];
+    const float both = s->weight[step.gone] + s->weight[step.into];
+    for (int i = 0; i < CHANNELS && both > 0.0F; i++) {
+        to[i] = ((from[i] * s->weight[step.gone]) + (to[i] * s->weight[step.into])) / both;
+    }
+    s->weight[step.into] = both;
+}
+
+static void
+store_merging(const merging_t* s, const groups_t* g, int first) {
+    for (int k = 0; k < s->count; k++) {
+        g->kept[first + k] = s->stands[k];
+        for (int i = 0; i < CHANNELS; i++) {
+            g->centre[first + k][i] = (int32_t)(s->centre[k][i] + 0.5F);
+        }
+    }
+}
+
+/* Merges the cheapest pair of material `m`'s standing groups, or its cheapest
+ * group into the material's own hue, while that costs at most `limit`. A merge
+ * costs no less than the one before it. Each group that goes keeps its cost. */
+static void
+merge_material(const r3d_texture_t* material, const groups_t* g, int m, float limit) {
+    const int first = g->first[m];
+    const bool keeps = limit < FLT_MAX; /* or only prices the merges */
+    merging_t s;
+    load_merging(&s, material, g, m);
     float paid = 0.0F;
     for (;;) {
-        float least = FLT_MAX;
-        int gone = -1;
-        int into = -1;
-        for (int k = 0; k < count; k++) {
-            for (int j = -1; stands[k] && j < k; j++) {
-                if (j >= 0 && !stands[j]) {
-                    continue;
-                }
-                const float* to = j < 0 ? own : centre[j];
-                float step = 0.0F;
-                for (int i = 0; i < CHANNELS; i++) {
-                    step += (centre[k][i] - to[i]) * (centre[k][i] - to[i]);
-                }
-                const float both = j < 0 ? 1.0F : weight[k] + weight[j];
-                const float moved = j < 0 ? weight[k] : both > 0.0F ? weight[k] * weight[j] / both : 0.0F;
-                if (moved * step < least) {
-                    least = moved * step;
-                    gone = k;
-                    into = j;
-                }
-            }
-        }
-        paid = least > paid ? least : paid;
-        if (gone < 0 || paid > limit) {
+        const merge_step_t step = cheapest_merge(&s);
+        paid = step.cost > paid ? step.cost : paid;
+        if (step.gone < 0 || paid > limit) {
             break;
         }
-        stands[gone] = false;
-        g->cost[first + gone] = paid;
-        if (into >= 0) {
-            const float both = weight[gone] + weight[into];
-            for (int i = 0; i < CHANNELS && both > 0.0F; i++) {
-                centre[into][i] = ((centre[gone][i] * weight[gone]) + (centre[into][i] * weight[into])) / both;
-            }
-            weight[into] = both;
-        } else if (limit < FLT_MAX) {
+        apply_merge(&s, step);
+        g->cost[first + step.gone] = paid;
+        if (step.into < 0 && keeps) {
             g->seen[m] = 1;
         }
     }
-    if (limit < FLT_MAX) {
-        for (int k = 0; k < count; k++) {
-            g->kept[first + k] = stands[k];
-            for (int i = 0; i < CHANNELS; i++) {
-                g->centre[first + k][i] = (int32_t)(centre[k][i] + 0.5F);
-            }
-        }
+    if (keeps) {
+        store_merging(&s, g, first);
     }
 }
 
