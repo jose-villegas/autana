@@ -1329,21 +1329,17 @@ class PosesTests(FittedBakeCase):
             self.assertIsNotNone(before[stage], stage)
         self.assertEqual(after, before)
 
-    def test_a_sealed_start_is_keyed_by_the_camera_without_the_path(self):
+    def test_a_simplified_start_is_keyed_by_the_camera_without_the_path(self):
         from anim_probe import write_camera_clip
 
         self.job.renderer.visibility = None
         self.job.settings.simplify.seal_seams = False
-        unsealed = self.keys()
+        before = self.keys()
         self.scene.camera.components["camera"].near_z += 1.0
-        self.assertEqual(unsealed["start"], self.keys()["start"], "an unsealed start without visibility reads no camera")
-        self.job.settings.simplify.seal_seams = True
-        sealed = self.keys()
-        self.scene.camera.components["camera"].near_z += 1.0
-        self.assertNotEqual(sealed["start"], self.keys()["start"], "the probes stand by the camera's near plane")
-        sealed = self.keys()
+        self.assertNotEqual(before["start"], self.keys()["start"], "the probes stand by the camera's near plane")
+        before = self.keys()
         write_camera_clip(self.root, reach=2.0)
-        self.assertEqual(sealed["start"], self.keys()["start"], "the seal samples probes in the region")
+        self.assertEqual(before["start"], self.keys()["start"], "openings are looked for from probes in the region")
 
     def test_a_sealed_albedo_mesh_is_keyed_by_the_camera_too(self):
         self.job.bake = None

@@ -797,7 +797,7 @@ def mesh_recipe(job, scene, tools):
         recipe["picture_size"] = measured_size
     elif simplify and scene is not None and scene.region is not None:
         recipe["switch_size"] = measured_size  # the picture an impostor's switch is measured in
-    if visibility or ((job.settings.cards is not None or job.settings.pictures or job.settings.walls or (simplify and simplify.seal_seams))
+    if visibility or ((job.settings.cards is not None or job.settings.pictures or job.settings.walls or simplify)
                       and scene is not None and scene.camera is not None):
         recipe["camera"] = camera_inputs(scene)
         recipe["region"] = canonical(scene.region)
