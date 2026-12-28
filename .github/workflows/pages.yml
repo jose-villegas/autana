@@ -2,8 +2,9 @@ name: Pages
 
 # Builds the GitHub Pages site: a front page from .github/pages/ in the stock
 # Jekyll theme, the sand app's browser build under /sand/, the C4
-# architecture explorer under /architecture/ and the page that installs the
-# firmware on a board under /flash/. A Pages deploy replaces
+# architecture explorer under /architecture/, the page that installs the
+# firmware on a board under /flash/ and the camera flights' videos under
+# /flights/. A Pages deploy replaces
 # the whole site, so everything on it is built here, in one artifact.
 #
 # The browser build lives on feature/web-pages, but the site has to show
@@ -67,6 +68,15 @@ jobs:
           mkdir -p _site
           cp -r _front/. _site/
           sh launcher/main/apps/sand/tools/web/build_web.sh _site/sand
+      # The pages under flights/ play these. main's Doc Images workflow renders
+      # them into the release, and the site shows them from its next build on.
+      - name: Flight videos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for flight in bistro sponza; do
+            gh release download videos --pattern "$flight-flight.mp4" --dir _site/flights
+          done
       - uses: ./.github/actions/host-tools
       - name: c4tree, the only .dev submodule the explorer reads
         run: git -C .dev submodule update --init --depth 1 third_party/c4tree
