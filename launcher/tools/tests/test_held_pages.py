@@ -215,6 +215,19 @@ class HeldPageTests(unittest.TestCase):
         luvs = uv_transfer.decode({name: blob for name, _, blob in rows}[uv_transfer.name_for_mesh("m")])
         self.assertTrue((luvs.codes != uv_transfer.PLAIN).all())
 
+    def test_a_page_repeating_across_a_cluster_takes_one_chart(self):
+        """One picture over three triangles, each stored whole sides from the next."""
+        points = np.array([[0, 0, 0], [10, 0, 0], [0, 10, 0], [-10, 0, 0], [0, -10, 0]], dtype=float)
+        tris = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]])
+        texels = points[tris][..., :2] + SIDE * np.arange(3)[:, None, None]
+        hold = held_pages.hold(points, tris, texels, np.ones(3, int), [page(1), page(2)], SCALE)
+        mesh = build_lit_mesh(points, np.full((len(points), 3), 90), tris, np.zeros(len(tris), int),
+                              position_scale=SCALE)
+        entries = [*bundle_entries("m", mesh), held_pages.entry("m", hold)]
+        with np.errstate(all="raise"):
+            done, _ = mesh_bundle.decode(levels(mesh_bundle.encode(entries, []), "m", False, 64))
+        self.assertEqual(len(read_bundle_mesh(done, "m").clusters), 1)
+
     def test_a_picture_that_would_draw_plain_stops_the_bake(self):
         apart = np.vstack([QUAD + [12 * i, 0, 0] for i in range(3)])
         tris = np.vstack([FACES + 4 * i for i in range(3)])

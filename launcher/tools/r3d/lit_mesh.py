@@ -246,7 +246,8 @@ def _drawable(entry, pictures, q):
     from r3d.texture.source_charts import chart_parts
 
     area = face_normals(q, entry["tris"])[1]
-    return _cut(entry, chart_parts(entry["tris"], pictures.page, pictures.uv, area, 0, first_page=0))
+    return _cut(entry, chart_parts(entry["tris"], pictures.page, pictures.uv, area, 0, page_sides=pictures.sides,
+                                    first_page=0))
 
 
 def assemble(q, col, entries, position_scale, leaf_triangles, groups=None, vertex_uvs=None):

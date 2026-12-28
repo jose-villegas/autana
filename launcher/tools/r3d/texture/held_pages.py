@@ -9,6 +9,7 @@ import numpy as np
 
 from r3d import lcol_asset, mesh_bundle
 from r3d.lit_mesh import turned
+from r3d.texture import texture_asset
 from r3d.texture.uv_transfer import INT16, UV_SHIFT
 
 DTYPE = "<i4"
@@ -60,6 +61,12 @@ class Pictures(NamedTuple):
     page: np.ndarray    # per triangle, -1 for none
     uv: np.ndarray      # (triangles, 3, 2) corner UVs in 1/16 texel
     corner: np.ndarray  # per point: whether a triangle of the Hold, in this mesh or another, has a corner there
+    sides: list         # each page's side in 1/16 texel
+
+
+def page_sides(pages):
+    """The side of each LTEX entry of `pages` in 1/16 texel, as the UVs are stored."""
+    return [texture_asset.side_of(page) << UV_SHIFT for page in pages]
 
 
 def pictures(held, mesh):
@@ -68,7 +75,7 @@ def pictures(held, mesh):
     points = np.asarray(mesh.pos, dtype=DTYPE)
     _, number = np.unique(np.vstack([own, points]), axis=0, return_inverse=True)
     number = number.ravel()
-    return Pictures(*match(held, points, mesh.tris), np.isin(number[len(own):], number[:len(own)]))
+    return Pictures(*match(held, points, mesh.tris), np.isin(number[len(own):], number[:len(own)]), page_sides(held.pages))
 
 
 def match(held, ticks, tris):
