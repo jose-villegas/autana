@@ -30,6 +30,7 @@
 #include "services/build_id.h"
 #include "shell/shell.h"
 #include "shell/shell_apps.h"
+#include "shell/shell_clock.h"
 #include "shell/shell_frame.h"
 #include "ui/ui.h"
 
@@ -55,9 +56,6 @@
 #include "esp_log.h"
 
 static const char* TAG = "shell";
-
-/* A stall must not reach an app as one long step. */
-#define FRAME_DT_MAX_MS 250
 
 #if CONFIG_LAUNCHER_DEVELOPMENT
 /* Report throughput on TIMER, not frames. CONFIG_LAUNCHER_DEVELOPMENT only */
@@ -451,11 +449,7 @@ shell_run(void) {
 
     while (1) {
         const int64_t now_us = timing_now_us();
-        uint32_t dt_ms = (uint32_t)((now_us - previous_us) / 1000);
-        previous_us = now_us;
-        if (dt_ms > FRAME_DT_MAX_MS) {
-            dt_ms = FRAME_DT_MAX_MS;
-        }
+        const uint32_t dt_ms = shell_clock_step(&previous_us, now_us);
         FRAME_COST_BEGIN(rest_began);
 
 #if CONFIG_LAUNCHER_DEVELOPMENT
