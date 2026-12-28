@@ -68,6 +68,17 @@ the row above or below its light, so a patch averages the light between them.
 Off gives each pixel the nearest row: no pattern, but smooth light shows in
 steps.
 
+![Two places of Bistro's street, enlarged, with the light dither on and off: a grey wall in shade and a pale wall in sun](../../images/render/light-dither-bistro.png)
+
+On the grey wall the light changes slowly. Off cuts it into flat patches with
+hard edges; on hides the edges. The pale wall is nearly flat already, so on
+adds only its checks.
+
+![Two places of Sponza's atrium, enlarged, with the light dither on and off: the floor and a pale brick wall](../../images/render/light-dither-sponza.png)
+
+On Sponza's floor off draws the edge of a light level across the stones. On the
+pale bricks the texture hides both the steps and the pattern.
+
 The fill reads a table of thresholds either way, all half a level when off, so
 its pixel loops are the same and the second table is 16 bytes. More light
 levels would also shrink the steps, but 64 would double every tint's 1 KB:
