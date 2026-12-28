@@ -1420,15 +1420,31 @@ retag(r3d_span_writer_t* writers, const r3d_span_writer_t* given, int count, uin
     }
 }
 
+/* Whether a chart of cluster `cluster` has a material that always draws. */
+static inline __attribute__((always_inline)) bool
+has_always_chart(const r3d_mesh_texturing_t* texturing, int cluster) {
+    for (int chart = 0; chart < R3D_TEXTURE_CHARTS; chart++) {
+        if (texturing->cluster_material[cluster][chart] == R3D_TEXTURE_NONE) {
+            return false;
+        }
+        if (r3d_texture_chart_material(texturing, cluster, chart)->always) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* DRAW_TEXTURED when `mode` has it and cluster `cluster` draws plain: it has
- * no material, or the mesh no vertex colours to light one. A draw clears
- * what this returns from its mode. */
+ * no material, or only tiles while the mesh's are plain, or the mesh has no
+ * vertex colours to light one. A draw clears what this returns from its mode. */
 static inline __attribute__((always_inline)) draw_mode_t
 untextured(const r3d_lit_mesh_t* mesh, int cluster, draw_mode_t mode) {
-    return (mode & DRAW_TEXTURED) != 0
-                   && (mesh->colors == NULL || mesh->texturing->cluster_material[cluster][0] == R3D_TEXTURE_NONE)
-               ? DRAW_TEXTURED
-               : 0U;
+    if ((mode & DRAW_TEXTURED) == 0) {
+        return 0U;
+    }
+    const bool plain = mesh->colors == NULL || mesh->texturing->cluster_material[cluster][0] == R3D_TEXTURE_NONE
+                       || (mesh->tiles_plain && !has_always_chart(mesh->texturing, cluster));
+    return plain ? DRAW_TEXTURED : 0U;
 }
 
 /* The draw for a target with writers, kept out of the hot one's code. */
@@ -1527,7 +1543,7 @@ draw_textured_run(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint
                     DRAW_TEXTURED | DRAW_CALLS_FILL | (target->skip_hidden ? DRAW_SKIPPING : 0U), work, BLEND_NONE);
 }
 
-/* Keep runs without charts in the plain IRAM loops. Runs stay in draw
+/* Keep runs that draw no chart in the plain IRAM loops. Runs stay in draw
  * order because equal depths keep the first colour. This frame is live under
  * every run's, so it holds the loop alone. */
 static __attribute__((noinline, cold)) void
