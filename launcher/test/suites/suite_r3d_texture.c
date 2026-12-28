@@ -1962,7 +1962,7 @@ test_near_clipped_textured_triangle_keeps_its_coverage_and_its_pattern(void) {
 static render_texture_settings_t
 settings_of(int divide_px, float bend) {
     /* every level reads its texels */
-    return (render_texture_settings_t){divide_px, bend, 0};
+    return (render_texture_settings_t){divide_px, bend, 0, true};
 }
 
 #define FLOOR_SPAN 44 /* the floor's width and height in pixels */
@@ -2681,6 +2681,8 @@ static const int16_t rig_floor[4][3] = {{-RIG_FLOOR_X, RIG_FLOOR_Y, RIG_Z_NEAR},
                                         {RIG_FLOOR_X, RIG_FLOOR_Y, RIG_Z_FAR},
                                         {-RIG_FLOOR_X, RIG_FLOOR_Y, RIG_Z_FAR}};
 static const int16_t (*const rig_floors[1])[3] = {rig_floor};
+/* Its corners' light, a ramp: most pixels lie between two light levels. */
+static const uint8_t rig_light[4][3] = {{60, 60, 60}, {100, 100, 100}, {180, 180, 180}, {140, 140, 140}};
 
 /* What the rig's one quad is textured with, held in the rig's own room. */
 typedef struct {
@@ -2724,6 +2726,7 @@ rig_pixels_differing(int scale, render_texture_settings_t a, render_texture_sett
                                           (uint32_t)quad->triangle_count,
                                           (uint32_t)quad->vertex_count};
     r->quad[0].mesh.texturing = &t->texturing;
+    r->quad[0].mesh.colors = rig_light;
     const size_t pixels = (size_t)RIG_W * RIG_H;
     gfx_color_t* drawn[2];
     render_settings_t set = RENDER_SETTINGS_DEFAULT;
@@ -2766,20 +2769,32 @@ test_the_rasters_far_level_reaches_the_fill(void) {
         "the raster's far_level does not reach the textured fill");
 }
 
+static void
+test_the_rasters_light_dither_reaches_the_fill(void) {
+    render_texture_settings_t plain = settings_of(0, RENDER_SETTINGS_DEFAULT.texture.affine_bend);
+    plain.light_dither = false;
+    TEST_ASSERT_GREATER_THAN_MESSAGE(
+        0, rig_pixels_differing(1, settings_of(0, RENDER_SETTINGS_DEFAULT.texture.affine_bend), plain),
+        "the raster's light_dither does not reach the textured fill");
+}
+
 /* r3d_span_set_texture() keeps the settings' exact values in its bytes. */
 static void
 test_set_texture_keeps_divide_px_and_the_bend_in_steps_and_rounds_a_fine_bend_up(void) {
     r3d_span_target_t t = {0};
-    r3d_span_set_texture(&t, &(render_texture_settings_t){RENDER_TEXTURE_DIVIDE_PX_MAX, RENDER_TEXTURE_BEND_MAX, 0});
+    r3d_span_set_texture(&t,
+                         &(render_texture_settings_t){RENDER_TEXTURE_DIVIDE_PX_MAX, RENDER_TEXTURE_BEND_MAX, 0, true});
+    TEST_ASSERT_FALSE(t.texture_plain_light);
     TEST_ASSERT_EQUAL_UINT8(RENDER_TEXTURE_DIVIDE_PX_MAX, t.texture_divide_px);
     TEST_ASSERT_EQUAL_UINT8((int)(RENDER_TEXTURE_BEND_MAX * RENDER_TEXTURE_BEND_STEPS), t.texture_bend_steps);
-    r3d_span_set_texture(&t, &(render_texture_settings_t){1, 1.0F / (2.0F * RENDER_TEXTURE_BEND_STEPS), 0});
+    r3d_span_set_texture(&t, &(render_texture_settings_t){1, 1.0F / (2.0F * RENDER_TEXTURE_BEND_STEPS), 0, true});
     TEST_ASSERT_EQUAL_UINT8(1, t.texture_bend_steps);
-    r3d_span_set_texture(&t, &(render_texture_settings_t){0, 1.0F / (4.0F * RENDER_TEXTURE_BEND_STEPS), 0});
+    r3d_span_set_texture(&t, &(render_texture_settings_t){0, 1.0F / (4.0F * RENDER_TEXTURE_BEND_STEPS), 0, true});
     TEST_ASSERT_EQUAL_UINT8(0, t.texture_bend_steps);
     TEST_ASSERT_EQUAL_UINT8(0, t.texture_divide_px);
     r3d_span_set_texture(&t, &(render_texture_settings_t){.far_level = RENDER_TEXTURE_LEVEL_MAX});
     TEST_ASSERT_EQUAL_UINT8(RENDER_TEXTURE_LEVEL_MAX, t.texture_far_level);
+    TEST_ASSERT_TRUE(t.texture_plain_light);
 }
 
 /* Both triangles on chart 0, a MASK1 texture, the target with a writer: the
@@ -3547,6 +3562,7 @@ run_r3d_texture_suite(void) {
     RUN_TEST(test_a_bent_mask1_triangle_draws_the_same_at_any_divide_px);
     RUN_TEST(test_the_rasters_texture_settings_reach_the_fill);
     RUN_TEST(test_the_rasters_far_level_reaches_the_fill);
+    RUN_TEST(test_the_rasters_light_dither_reaches_the_fill);
     RUN_TEST(test_set_texture_keeps_divide_px_and_the_bend_in_steps_and_rounds_a_fine_bend_up);
     RUN_TEST(test_a_mask1_chart_draws_textured_under_a_writer_marking_only_kept_pixels);
     RUN_TEST(test_an_index4_chart_draws_textured_under_a_writer);

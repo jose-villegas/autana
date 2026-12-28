@@ -27,7 +27,8 @@ fixture(void) {
                                         TUNE_NAME(render_lab, budget),
                                         TUNE_NAME(render_lab, framegen),
                                         TUNE_NAME(render_lab, upscale),
-                                        TUNE_NAME(render_lab, curves)};
+                                        TUNE_NAME(render_lab, curves),
+                                        TUNE_NAME(render_lab, light_dither)};
     for (size_t i = 0; i < sizeof tuned / sizeof tuned[0]; i++) {
         TEST_ASSERT_TRUE(tune_reset(tune_shared(), tuned[i]));
     }
@@ -55,6 +56,26 @@ static void
 test_curves_default_on(void) {
     fixture();
     TEST_ASSERT_TRUE(render_lab_curves_on());
+}
+
+/* render_lab.light_dither, on by default, is the main context's texture.light_dither at the next
+ * apply, and leaves the other texture settings as they were. */
+static void
+test_light_dither_defaults_on_and_apply_hands_it_to_the_context(void) {
+    fixture();
+    render_context_t* context = render_context_main();
+    const render_settings_t before = *render_context_settings(context);
+    TEST_ASSERT_TRUE(render_lab_light_dither_on());
+    for (int on = 0; on < 2; on++) {
+        TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render_lab, light_dither), on));
+        (void)render_lab_apply_camera_settings(ENTITY_NONE);
+        const render_texture_settings_t after = render_context_settings(context)->texture;
+        TEST_ASSERT_EQUAL(on != 0, after.light_dither);
+        TEST_ASSERT_EQUAL_INT(before.texture.divide_px, after.divide_px);
+        TEST_ASSERT_EQUAL_INT(before.texture.far_level, after.far_level);
+    }
+    render_context_set_settings(context, &before);
+    fixture();
 }
 
 static void
@@ -204,28 +225,28 @@ static const lab_scene_t generating = {.name = "Generating", .generates_frames =
 
 static const lab_scene_t still = {.name = "Still"};
 
-/* One menu frame for `showing` under `input`; FRAME GEN's rectangle in `row`, false when it is not drawn. */
+/* One menu frame for `showing` under `input`; the row `label`'s rectangle in `row`, false when it is not drawn. */
 static bool
-frame_gen_menu_frame(const lab_scene_t* showing, const input_t* input, recti_t* row) {
+menu_frame(const lab_scene_t* showing, const input_t* input, const char* label, recti_t* row) {
     ui_begin(input);
     const lab_menu_screen_state_t state = {.showing = showing, .settings = render_lab_settings_draw};
     (void)lab_menu_screen_draw(&state);
     ui_probe_end_frame();
-    return ui_probe_widget(RENDER_LAB_FRAME_GEN_LABEL, row);
+    return ui_probe_widget(label, row);
 }
 
-/* A tap on the FRAME GEN row, as the board's touch reaches the menu. */
+/* A tap on the row `label` at `row`, as the board's touch reaches the menu. */
 static void
-tap_frame_gen(const affine2x_t* transform, recti_t row) {
+tap_row(const affine2x_t* transform, const char* label, recti_t row) {
     const vec2i_t point = affine2x_map_pixel(transform, (vec2i_t){row.x + (row.w / 2), row.y + (row.h / 2)});
     input_t touch = {.down = true, .pressed = true, .point = point};
     recti_t drawn;
-    (void)frame_gen_menu_frame(&generating, &touch, &drawn);
+    (void)menu_frame(&generating, &touch, label, &drawn);
     touch.pressed = false;
-    (void)frame_gen_menu_frame(&generating, &touch, &drawn);
+    (void)menu_frame(&generating, &touch, label, &drawn);
     touch.down = false;
     touch.released = true;
-    (void)frame_gen_menu_frame(&generating, &touch, &drawn);
+    (void)menu_frame(&generating, &touch, label, &drawn);
 }
 
 /* FRAME GEN shows for a scene that generates frames and not for one that
@@ -240,15 +261,64 @@ test_frame_gen_row_shows_and_toggles_for_a_generating_scene(void) {
     ui_set_transform(transform);
     const input_t idle = {0};
     recti_t row;
-    TEST_ASSERT_FALSE(frame_gen_menu_frame(&still, &idle, &row));
+    TEST_ASSERT_FALSE(menu_frame(&still, &idle, RENDER_LAB_FRAME_GEN_LABEL, &row));
     TEST_ASSERT_EQUAL_INT(0, ui_probe_text_count(RENDER_LAB_FRAME_GEN_LABEL));
-    TEST_ASSERT_TRUE(frame_gen_menu_frame(&generating, &idle, &row));
+    TEST_ASSERT_TRUE(menu_frame(&generating, &idle, RENDER_LAB_FRAME_GEN_LABEL, &row));
     TEST_ASSERT_EQUAL_INT(1, ui_probe_text_count(RENDER_LAB_FRAME_GEN_LABEL));
     TEST_ASSERT_FALSE(render_lab_framegen_on());
-    tap_frame_gen(&transform, row);
+    tap_row(&transform, RENDER_LAB_FRAME_GEN_LABEL, row);
     TEST_ASSERT_TRUE(render_lab_framegen_on());
-    tap_frame_gen(&transform, row);
+    tap_row(&transform, RENDER_LAB_FRAME_GEN_LABEL, row);
     TEST_ASSERT_FALSE(render_lab_framegen_on());
+    ui_probe_widgets_stop();
+    suite_clear_test_cleanup();
+    fixture();
+}
+
+/* The menu's last row, `label`, dragged up into view as a finger scrolls it; its rectangle there. */
+static recti_t
+scroll_to_last_row(const affine2x_t* transform, const char* label) {
+    const input_t idle = {0};
+    recti_t row = recti_empty();
+    /* A press scrolls only over content an earlier frame built. */
+    (void)menu_frame(&generating, &idle, label, &row);
+    input_t touch = {.down = true, .pressed = true};
+    touch.point = affine2x_map_pixel(transform, (vec2i_t){ui_width() / 2, ui_height() / 2});
+    (void)menu_frame(&generating, &touch, label, &row);
+    touch.pressed = false;
+    touch.point = affine2x_map_pixel(transform, (vec2i_t){ui_width() / 2, 0});
+    (void)menu_frame(&generating, &touch, label, &row);
+    touch.down = false;
+    touch.released = true;
+    (void)menu_frame(&generating, &touch, label, &row);
+    for (int previous = row.y - 1; previous != row.y;) {
+        previous = row.y;
+        TEST_ASSERT_TRUE(menu_frame(&generating, &idle, label, &row));
+    }
+    return row;
+}
+
+/* LIGHT DITHER, scrolled into view, shows its label whole in both orientations; a tap turns
+ * render_lab.light_dither off, and the next tap on. */
+static void
+test_a_tap_toggles_the_light_dither_row(void) {
+    static const int quarters[] = {DISPLAY_PORTRAIT, DISPLAY_LANDSCAPE};
+    fixture();
+    ui_probe_widgets_start();
+    suite_set_test_cleanup(ui_probe_widgets_stop);
+    for (size_t q = 0; q < sizeof quarters / sizeof quarters[0]; q++) {
+        ui_init();
+        const affine2x_t transform = ui_transform_quarter_turn(quarters[q], GFX_WIDTH, GFX_HEIGHT);
+        ui_set_transform(transform);
+        const recti_t row = scroll_to_last_row(&transform, RENDER_LAB_LIGHT_DITHER_LABEL);
+        recti_t drawn;
+        TEST_ASSERT_TRUE_MESSAGE(ui_probe_text(RENDER_LAB_LIGHT_DITHER_LABEL, &drawn), "the row is off the screen");
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, ui_clipped_text(), "a label is cut short");
+        tap_row(&transform, RENDER_LAB_LIGHT_DITHER_LABEL, row);
+        TEST_ASSERT_FALSE(render_lab_light_dither_on());
+        tap_row(&transform, RENDER_LAB_LIGHT_DITHER_LABEL, row);
+        TEST_ASSERT_TRUE(render_lab_light_dither_on());
+    }
     ui_probe_widgets_stop();
     suite_clear_test_cleanup();
     fixture();
@@ -320,9 +390,11 @@ run_render_size_suite(void) {
 #ifndef ESP_PLATFORM
     RUN_TEST(test_small_fill_labels_fit_their_dropdown);
     RUN_TEST(test_frame_gen_row_shows_and_toggles_for_a_generating_scene);
+    RUN_TEST(test_a_tap_toggles_the_light_dither_row);
 #endif
     RUN_TEST(test_small_fill_ceiling_range);
     RUN_TEST(test_curves_default_on);
+    RUN_TEST(test_light_dither_defaults_on_and_apply_hands_it_to_the_context);
     RUN_TEST(test_render_size_and_percent_follow_and_clamp);
 }
 

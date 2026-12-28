@@ -48,11 +48,11 @@ typedef struct r3d_span_target {
     uint16_t clear;   /* the colour behind empty depth, which a coverage fill mixes over */
     bool skip_hidden; /* enable hidden-cluster tests and bound fill and writer depth */
     /* The draw's render_texture_settings_t: divide_px, affine_bend in
-     * 1/RENDER_TEXTURE_BEND_STEPS texel and far_level. */
+     * 1/RENDER_TEXTURE_BEND_STEPS texel, far_level and light_dither off. */
     uint8_t texture_divide_px;
     uint8_t texture_bend_steps;
     uint8_t texture_far_level : 7;
-    bool texture_plain_light  : 1; /* a textured pixel takes its nearest light level, undithered */
+    bool texture_plain_light  : 1; /* a textured pixel takes its nearest light level */
 
     const r3d_span_small_fill_t* small_fill;
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
@@ -93,6 +93,7 @@ r3d_span_set_texture(r3d_span_target_t* target, const render_texture_settings_t*
     target->texture_divide_px = (uint8_t)texture->divide_px;
     target->texture_bend_steps = (uint8_t)((texture->affine_bend * (float)RENDER_TEXTURE_BEND_STEPS) + 0.5F);
     target->texture_far_level = (uint8_t)texture->far_level;
+    target->texture_plain_light = !texture->light_dither;
 }
 
 /* Colour and depth alone, rows [row0, row1) `width` wide, each buffer
