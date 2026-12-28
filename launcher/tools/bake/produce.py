@@ -435,14 +435,18 @@ def produce(bake, cache, lock=None, blender=None, fresh_references=None):
         check_environment(("sound",))
         return produce_sound(bake, cache)
     if bake.kind == "levels":
-        check_environment(("levels",))
+        check_environment(("levels", "weld") if bake.stages["weld"] else ("levels",))
         from r3d.import_settings import seal_camera
         from r3d.lod.levels_stage import levels
         with tempfile.TemporaryDirectory() as work:
             target = pathlib.Path(work) / bake.output
-            fit = input_file(bake, cache, lock or {})
+            fit = input_file(bake, cache, lock or {}).read_bytes()
+            if bake.stages["weld"]:
+                from r3d.lod.colour_steps import welded_fit
+
+                fit = welded_fit(fit, bake.stages["textures"], bake.job.settings)
             start = input_file(bake.start, cache, lock or {})
-            target.write_bytes(levels(fit.read_bytes(), bake.job.asset_name, bake.job.settings.lod,
+            target.write_bytes(levels(fit, bake.job.asset_name, bake.job.settings.lod,
                                       bake.job.settings.meshlet_triangles, start=start.read_bytes(),
                                       camera=seal_camera(bake.scene), textures=bake.stages["textures"],
                                       settings=bake.job.settings))
