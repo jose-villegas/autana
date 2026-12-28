@@ -363,6 +363,25 @@ def visible_from_region(p, tri_v, double, intersector, rounds, seed, lo, hi, *, 
     return seen
 
 
+def points_seen(points, normals, double, intersector, rounds, seed, lo, hi):
+    """Whether each surface point sees a random point of the box lo..hi from its front, or either side where `double`,
+    in any of `rounds` tries."""
+    rng, lo, hi = np.random.default_rng(seed), np.array(lo), np.array(hi)
+    seen = np.zeros(len(points), dtype=bool)
+    for _ in range(rounds):
+        todo = np.flatnonzero(~seen)
+        ray = lo + rng.random((len(points), 3))[todo] * (hi - lo) - points[todo]
+        distance = np.linalg.norm(ray, axis=1)
+        ray /= np.maximum(distance, 1e-12)[:, None]
+        side = np.einsum("ij,ij->i", ray, normals[todo])
+        facing = np.flatnonzero((side > 0.01) | double)
+        todo, ray, distance = todo[facing], ray[facing], distance[facing]
+        origin = points[todo] + normals[todo] * np.where(side[facing] >= 0, 0.5, -0.5)[:, None]
+        hit, reach, _ = intersector.first_hits(origin, ray)
+        seen[todo[~np.asarray(hit) | (np.asarray(reach) >= distance - 1.0)]] = True
+    return seen
+
+
 def coincident_faces(p, tri_v):
     """(twin, group) per triangle: twin is a face over the same three
     positions wound the other way, or -1, the two sides of a thin wall that a

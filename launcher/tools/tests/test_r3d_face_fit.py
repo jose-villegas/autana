@@ -27,15 +27,16 @@ def square(z=0.0):
 
 @needs_llvm
 class CopyColours(unittest.TestCase):
-    def shade(self, drawn, source, light, two_sided=False):
+    def shade(self, drawn, source, light, two_sided=False, region=None):
         """The colours shade_lit gives the final copy `drawn`, lit by light(points, normals)."""
         p, tris = source
         src = SimpleNamespace(p=p, uv=None, tri_v=tris, tri_t=None, tri_m=np.zeros(len(tris), dtype=int),
                               names=['stone'], materials={}, textures=[None], colors=None, far_skin=None,
                               two_sided=two_sided)
-        job = SimpleNamespace(settings=SimpleNamespace(position_scale=None),
+        job = SimpleNamespace(settings=SimpleNamespace(position_scale=None, seed=1),
+                              renderer=SimpleNamespace(visibility=region and SimpleNamespace(rounds=8)),
                               bake=SimpleNamespace(ray_offset=0.01, ao=None, colour_merge_step=6))
-        scene = SimpleNamespace(lights=[], indirect=SimpleNamespace(intensity=1.0), tonemap_white=0.0)
+        scene = SimpleNamespace(region=region, lights=[], indirect=SimpleNamespace(intensity=1.0), tonemap_white=0.0)
         with patch.object(shade, 'light',
                           side_effect=lambda points, normals, *rest, **options: np.repeat(
                               np.asarray(light(points, normals), float)[:, None], 3, axis=1)):
@@ -83,6 +84,23 @@ class CopyColours(unittest.TestCase):
                 colours = self.shade((p @ rotation.T, tris), (hung[0] @ rotation.T, hung[1]),
                                      lambda points, _normals: (points @ rotation)[:, 2] < 0.5)
                 self.assertGreater(colours.min(), 250)
+
+    def test_what_a_thing_covers_does_not_darken_what_shows_beside_it(self):
+        p, tris = square()
+        lid = box((SIDE / 2, 2 * SIDE, 1.0))  # over x < SIDE / 4, black beneath it
+        source = np.vstack([p, lid.vertices + [0, SIDE / 2, 1.0]]), np.vstack([tris, lid.faces + len(p)])
+
+        def light(points, _normals):
+            return points[:, 0] > SIDE / 4
+        region = [-SIDE, -SIDE, 5 * SIDE], [2 * SIDE, 2 * SIDE, 6 * SIDE]
+        plain, seen = (self.shade((p, tris), source, light, region=each).reshape(-1, 3, 3) for each in (None, region))
+        self.assertLess(plain[0, 0, 0], 150)  # the corner under the lid
+        self.assertGreater(seen.min(), 240)
+
+    def test_a_face_no_camera_sees_keeps_its_own_light(self):
+        region = [0, 0, -2 * SIDE], [SIDE, SIDE, -SIDE]
+        colours = self.shade(square(), square(), lambda points, _normals: np.full(len(points), 0.5), region=region)
+        self.assertGreater(colours.min(), 100)
 
     def test_light_that_changes_across_a_face_is_kept(self):
         colours = self.shade(square(), square(), lambda points, _normals: (points[:, 0] / SIDE) ** 2.2)
