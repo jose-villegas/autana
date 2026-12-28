@@ -17,6 +17,7 @@ from r3d.geometry import BOX_FACES, face_normals  # noqa: E402
 from r3d.import_settings import SettingsError, load_import_settings  # noqa: E402
 from r3d.lit_mesh import read_bundle_mesh  # noqa: E402
 from r3d.lod.levels_stage import levels  # noqa: E402
+from r3d.mesh_source import load_source  # noqa: E402
 from r3d.source import bodies  # noqa: E402
 from r3d.texture import held_pages, scaled_texture, texture_stage, uv_transfer  # noqa: E402
 from r3d.views.probes import ProbeViews  # noqa: E402
@@ -162,6 +163,14 @@ class ShapeTests(unittest.TestCase):
         self.assertTrue(((ratio > 0.4) & (ratio < 1.6)).all(), (ratio.min(), ratio.max()))
 
 
+class ViewTests(unittest.TestCase):
+    def test_the_rays_counted_are_the_rays_made(self):
+        for size in ((50, 50, 50), (301, 90, 17), (0, 40, 333)):
+            low = np.array([-7.0, 3.0, 11.0])
+            high = low + size
+            self.assertEqual(bodies.view_rays(low, high, CELL), len(bodies._views(low, high, CELL).origins))
+
+
 class LightTests(unittest.TestCase):
     def picture(self, dark):
         """leaf_picture() of a square whose leaves are the dark ones where dark(points)."""
@@ -270,6 +279,19 @@ class ImportTests(unittest.TestCase):
         for level in page.indexed.levels:
             got = ((vertex * palette[np.array(level)]) ** 2.2).mean(axis=(0, 1))
             np.testing.assert_allclose(got[:2], want, rtol=0.12)
+
+    @needs_llvm
+    def test_a_plant_too_large_to_judge_stays_as_it_is_and_is_reported(self):
+        job = self.job()
+        src = load_source(job.settings)
+        cell = min(self.SIZE) / 1500
+        with patch.object(bodies, "_views", side_effect=AssertionError("the rays are counted first")):
+            found, report = bodies.find_bodies(src, 0.5, None, 1.0, cell * bodies.CELLS / bodies.WALK,
+                                               np.ones(len(src.tri_v), bool))
+        self.assertEqual(found, [])
+        row, = report
+        self.assertEqual((row["kept"], row["triangles"], row["copies"]), (False, 0, 2))
+        self.assertGreater(row["rays"], bodies.VIEW_RAYS)
 
     def test_the_setting_needs_an_alpha_mask_and_probes(self):
         path = self.job().settings.path

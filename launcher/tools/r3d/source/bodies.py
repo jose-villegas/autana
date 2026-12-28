@@ -58,6 +58,8 @@ NARROW = 0.75
 AZIMUTHS = 8
 SLOPES = 4
 SLOPE = np.radians(25.0)
+# A plant whose views take more rays than this, near 1 GiB of them, is left as it is.
+VIEW_RAYS = 16_000_000
 # Light samples a face, and how far in front of it the rays to its leaves start, in cells.
 FACE_SAMPLES = 256
 REACH = 12
@@ -91,10 +93,9 @@ class _Views(NamedTuple):
     spans: list   # (slice, shape) of each view: from above, AZIMUTHS level ones, SLOPES from above at a slant
 
 
-def _views(low, high, cell):
-    """Parallel views of the box low..high, a ray a cell."""
-    middle, size = (low + high) / 2, high - low
-    far, margin = np.linalg.norm(size) / 2 + 2 * cell, 2 * GAP * cell
+def _looks(low, high, cell):
+    """(way, up, columns, lines) of each parallel view of the box low..high, a ray a cell."""
+    size, margin = high - low, 2 * GAP * cell
     level = np.hypot(size[0], size[2]) + 2 * margin
     looks = [(np.array([0.0, -1.0, 0.0]), np.array([0.0, 0.0, -1.0]), size[0] + 2 * margin, size[2] + 2 * margin)]
     for turn in np.arange(AZIMUTHS) * 2 * np.pi / AZIMUTHS:
@@ -104,9 +105,19 @@ def _views(low, high, cell):
         looks.append((np.array([np.cos(turn) * across, -down, np.sin(turn) * across]),
                       np.array([np.cos(turn) * down, across, np.sin(turn) * down]), level,
                       size[1] * across + level * down))
+    return [(way, up, int(np.ceil(width / cell)), int(np.ceil(height / cell))) for way, up, width, height in looks]
+
+
+def view_rays(low, high, cell):
+    """How many rays _views() makes."""
+    return sum(columns * lines for _, _, columns, lines in _looks(low, high, cell))
+
+
+def _views(low, high, cell):
+    """The rays of the _looks() at the box low..high."""
+    middle, far = (low + high) / 2, np.linalg.norm(high - low) / 2 + 2 * cell
     origins, ways, spans, at = [], [], [], 0
-    for way, up, width, height in looks:
-        columns, lines = int(np.ceil(width / cell)), int(np.ceil(height / cell))
+    for way, up, columns, lines in _looks(low, high, cell):
         x, y = np.meshgrid((np.arange(columns) + 0.5 - columns / 2) * cell, (lines / 2 - np.arange(lines) - 0.5) * cell)
         origins.append(middle - far * way + x.reshape(-1, 1) * np.cross(way, up) + y.reshape(-1, 1) * up)
         ways.append(np.broadcast_to(way, origins[-1].shape))
@@ -403,16 +414,18 @@ def find_bodies(src, keep_alpha, query, pixel, near, free):
                                                for copy in alike.instances for own, leaves, low, high in [seen(copy)])
 
             upright = all(copy.linear[1, 1] > 1 - MATCH_TOLERANCE for copy in alike.instances)
-            fit = fit_body(*seen(first)[1:], cell, texel, floor) if upright else None
+            _, leaves, low, high = seen(first)
+            rays = view_rays(low, high, cell)
+            fit = fit_body(leaves, low, high, cell, texel, floor) if upright and rays <= VIEW_RAYS else None
             row = dict(object=src.object_names[int(first.object_name)], material=src.names[material],
-                       copies=len(alike.instances), source_triangles=len(plants[int(first.object_name)]),
+                       copies=len(alike.instances), source_triangles=len(plants[int(first.object_name)]), rays=rays,
                        overlap=None if fit is None else round(fit.overlap, 3),
                        triangles=0 if fit is None else len(fit.shape[1]),
                        pixels_off=None if fit is None else round(fit.off, 2),
                        best_off=None if fit is None else round(fit.best, 2),
                        kept=fit is not None and fit.overlap >= OVERLAP)
             report.append(row)
-            log(f"body: {row}")
+            log(f"body: {row}" + (f", over {VIEW_RAYS} rays: left as it is" if rays > VIEW_RAYS else ""))
             if not row["kept"]:
                 continue
             points, faces, uv = fit.shape
