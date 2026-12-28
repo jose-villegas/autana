@@ -437,8 +437,14 @@ class _Pass:
         self.added = 0
         self.rounds = 0
 
-    def relock(self, pins, adds=False):
-        """Hold as many of `pins` as fit the pass's count, or raise that count when they may add triangles."""
+    def cost(self, row=None):
+        """(drawn, stored) triangles of the pass."""
+        row = self.row if row is None else row
+        return np.array([row.get(key, row['output_triangles']) for key in ('drawn_triangles', 'stored_triangles')])
+
+    def relock(self, pins, adds=False, room=np.inf):
+        """Hold as many of `pins` as fit the pass's count, or raise that count by up to `room` when they may add
+        triangles."""
         while len(pins):
             together = np.concatenate([self.pins, pins])
             added = self.added + (len(pins) if adds else 0)
@@ -446,7 +452,8 @@ class _Pass:
             if candidate is not None:
                 result, row, meshes = candidate
                 count = row['output_triangles']
-                if adds or count <= self.limit and (not self.exact or count == self.limit):
+                fits = count <= self.limit and (not self.exact or count == self.limit)
+                if np.all(self.cost(row) - self.cost() <= room) if adds else fits:
                     self.limit, self.added = max(self.limit, count), added
                     self.result, self.row, self.meshes = result, row, meshes
                     self.pins = together
@@ -456,10 +463,35 @@ class _Pass:
         return False
 
 
-def _seal_passes(probes, passes, error=0.0):
+def _seal_between(probes, passes, error, room, fits):
+    """Close the openings glimpsed between the probes, the largest first, with at most `room` more triangles. A step after
+    which `fits()` is false is taken back and ends it."""
+    p, _, t, m = join_passes([mesh for run in passes for mesh in run.meshes])
+    near = probes.nearer(p, t, m)
+    if near is None:
+        return
+    most = sum(run.cost() for run in passes) + room
+    left = np.array([run.row['leak_holes'] for run in passes])
+    for some in near.steps():
+        before = [vars(run).copy() for run in passes]
+        _seal_passes(some, passes, error, most)
+        if not fits():
+            for run, state in zip(passes, before):
+                vars(run).update(state)
+            break
+        still = np.array([run.row['leak_holes'] for run in passes])
+        left += still
+        # An opening costs a triangle or more: the room is spent once fewer are left than openings the step could not close.
+        if np.any(most - sum(run.cost() for run in passes) <= still.sum()):
+            break
+    for run, holes_left in zip(passes, left):
+        run.row.update(leak_rounds=run.rounds, leak_locks=len(run.pins), leak_holes=int(holes_left))
+
+
+def _seal_passes(probes, passes, error=0.0, most=np.inf):
     """Hold source vertices until no probe sees a hole, within each pass's count, or with `fronts` until no probe sees an
     opening, adding triangles. Then a round looks only from the views that showed one, and when that finds nothing more
-    to do, every view looks at what changed since it last did."""
+    to do, every view looks at what changed since it last did. All passes together keep to `most` triangles."""
     from .leaks import ROUNDS, changed_bounds, pins
 
     if not passes:
@@ -493,7 +525,7 @@ def _seal_passes(probes, passes, error=0.0):
         previous = {}
         for i, indices in grouped_indices(vertex_pass[pinned]).items():
             meshes = passes[i].meshes
-            if passes[i].relock(pinned[indices], adds):
+            if passes[i].relock(pinned[indices], adds, most - sum(run.cost() for run in passes)):
                 previous[i] = meshes
             else:
                 active.remove(i)
@@ -833,26 +865,43 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
             parts=named_parts, grow=allocation.openings is not None)
         for looking in probes or ():
             _seal_passes(looking, carved_passes + rest_passes, budget.error)
-        shapes, shared = [p.result for p in carved_passes], [p.row for p in carved_passes]
-        emitted, rest_report = [p.result[0] for p in rest_passes], [p.row for p in rest_passes]
-        rest_mesh = join_passes(emitted) if emitted else None
-        borders = None
-        if partners and rest_mesh is not None:
-            # Supporting objects can land in different passes with different caps.
-            owners = np.concatenate([p.result[1] for p in rest_passes])
-            borders = skirts.skirt_edges(rest_mesh[0], rest_mesh[2], owners, partners)
-        skirted = len(borders.adjacent) if borders is not None else 0
-        skirt_triangles = skirted * skirts.TRIANGLES_PER_QUAD
-        for obj, piece in stand_in_pieces.items():
-            count = len(stand_ins[obj][2])
-            rest_report.append(dict(objects=[object_names[obj]], copies=1, budget=budget.counts[piece.name],
-                                    error=allocate.piece_error(piece, budget.error, budget.floor_share),
-                                    output_triangles=count, locked_vertices=0, object_triangles={obj: count}))
-        rest_count = sum(row['output_triangles'] for row in rest_report) + skirt_triangles
-        rest_budget = sum(row['budget'] for row in rest_report)
-        drawn = allocation.fixed[0] + allocation.bar_count + rest_count + sum(row['drawn_triangles'] for row in shared)
-        stored = allocation.fixed[1] + allocation.bar_count + rest_count + sum(row['stored_triangles'] for row in shared)
-        reserve = allocate.split_reserve(rest_count + allocation.bar_count, allocation.split_rate)
+        passes = carved_passes + rest_passes
+
+        def tally():
+            shapes, shared = [p.result for p in carved_passes], [p.row for p in carved_passes]
+            emitted, rest_report = [p.result[0] for p in rest_passes], [p.row for p in rest_passes]
+            rest_mesh = join_passes(emitted) if emitted else None
+            borders = None
+            if partners and rest_mesh is not None:
+                # Supporting objects can land in different passes with different caps.
+                owners = np.concatenate([p.result[1] for p in rest_passes])
+                borders = skirts.skirt_edges(rest_mesh[0], rest_mesh[2], owners, partners)
+            skirted = len(borders.adjacent) if borders is not None else 0
+            skirt_triangles = skirted * skirts.TRIANGLES_PER_QUAD
+            for obj, piece in stand_in_pieces.items():
+                count = len(stand_ins[obj][2])
+                rest_report.append(dict(objects=[object_names[obj]], copies=1, budget=budget.counts[piece.name],
+                                        error=allocate.piece_error(piece, budget.error, budget.floor_share),
+                                        output_triangles=count, locked_vertices=0, object_triangles={obj: count}))
+            rest_count = sum(row['output_triangles'] for row in rest_report) + skirt_triangles
+            rest_budget = sum(row['budget'] for row in rest_report)
+            drawn = allocation.fixed[0] + allocation.bar_count + rest_count + sum(row['drawn_triangles'] for row in shared)
+            stored = allocation.fixed[1] + allocation.bar_count + rest_count + sum(row['stored_triangles'] for row in shared)
+            reserve = allocate.split_reserve(rest_count + allocation.bar_count, allocation.split_rate)
+            return (shapes, shared, rest_report, rest_mesh, borders, skirted, skirt_triangles, rest_count, rest_budget, drawn, stored, reserve)
+
+        def fits():
+            *_, drawn, stored, reserve = tally()
+            return allocate.within(drawn + reserve, stored + reserve, triangles, allocation.ceiling)
+
+        *_, drawn, stored, reserve = tally()
+        if probes and allocation.openings is not None and fits():
+            # The room the settled error leaves goes to openings between the probes.
+            limits = (triangles, np.inf if allocation.ceiling is None else allocation.ceiling)
+            room = (np.array(limits) - (drawn + reserve, stored + reserve)) / (1 + allocation.split_rate)
+            for looking in probes:
+                _seal_between(looking, passes, budget.error, room, fits)
+        (shapes, shared, rest_report, rest_mesh, borders, skirted, skirt_triangles, rest_count, rest_budget, drawn, stored, reserve) = tally()
         log(f"  shared error trial {trial + 1}: {budget.error:.6g}, drawn {drawn}/{triangles}, "
             f"stored {stored}/{allocation.ceiling}, split reserve {reserve}")
         if allocate.within(drawn + reserve, stored + reserve, triangles, allocation.ceiling):

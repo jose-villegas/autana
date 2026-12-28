@@ -707,6 +707,23 @@ its source triangles.
 | `leak_locks` | Source vertices those rounds locked. |
 | `leak_holes` | Holes the views still show in the result. |
 
+A scene with a camera is also checked as the device draws it, one-sided faces
+from their front only. A region of [`OPENING_PIXELS`](../../../launcher/tools/r3d/leaks.py) or more that shows
+sky where the source shows a surface is an opening, and so is one where a wall's
+picture is hidden behind geometry. Closing one may add triangles.
+
+The probes stand too far apart to see every opening, so once the shared error
+is settled a second look spends the triangles it left unused:
+
+| Step | What it does |
+|---|---|
+| Glance | Many more eyes, each within a probe spacing above a floor, look around through small faces. Gaps in double-sided sheets such as leaves are left out. |
+| Order | Openings that show most sky level or upwards come first: down through a gap, a viewer sees the ground. |
+| Close | Each is judged from the eye that sees most of it, [`NEAR_STEP`](../../../launcher/tools/r3d/leaks.py) views at a time. A step that no longer fits the budget is taken back and ends the look. |
+
+The second look never raises the shared error, so openings past the unused
+triangles stay open. The camera path is not read, so editing a flight changes no bake.
+
 The same import with `seal_seams` off against on, at a pose where it shows,
 off above on: a pixel-sized hole that shows the sky is sealed.
 

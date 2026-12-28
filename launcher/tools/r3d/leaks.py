@@ -11,6 +11,8 @@ simplify.py locks the pins and simplifies again until no view has a hole, ROUNDS
 break the pass's budget.
 """
 
+from copy import copy
+
 import numpy as np
 from scipy import ndimage
 
@@ -30,6 +32,19 @@ REACH = 3
 BEHIND = 1.5
 # Openings of fewer probe pixels stay open.
 OPENING_PIXELS = 16
+# Between the probes, eyes at most a probe spacing above a floor glance around through faces of GLANCE_FACE pixels, from
+# a grid of up to GLANCE_EYES cells. An opening they glimpse, except in a double-sided sheet such as leaves, is judged
+# from the one that sees most of it, through a face of NEAR_FACE pixels: at most NEAR_VIEWS. First come those that show
+# most sky level or upwards, since looking down through a gap meets the ground.
+GLANCE_EYES = 32768
+GLANCE_FACE = 32
+# As fine as a probe's face, and half as wide.
+NEAR_FACE, NEAR_LENS = probes.PROBE_FACE // 2, probes.FACE_LENS / 2
+NEAR_VIEWS = 512
+# Those views are closed this many at a time, so that room for few triangles goes to the largest openings.
+NEAR_STEP = 32
+# Least upward part of a floor's normal.
+FLOOR_UP = 0.5
 # A picture is hidden by a surface this share of the shared error in front of it.
 PICTURE_SHARE = 0.01
 # Points of a wrong region whose own source surface is looked up.
@@ -164,12 +179,15 @@ class LeakProbes:
 
     fronts = None
     search = None
+    glancing = None
+    leaves = None
 
     def __init__(self, positions, tris, region, near, reference=None, *, fronts=None, materials=None,
                  views=None):
         self.positions, self.tris = np.asarray(positions, dtype=float), np.asarray(tris)
         lo, hi = region if region is not None else (self.positions.min(axis=0), self.positions.max(axis=0))
-        self.query = RayQuery(self.positions, self.tris)
+        self.region, self.near, self.materials = (np.asarray(lo, dtype=float), np.asarray(hi, dtype=float)), near, materials
+        self.query = self.walls = RayQuery(self.positions, self.tris)
         self.views = views
         if views is None:
             poses, _ = probes.region_poses(self.query, face_normals(self.positions, self.tris)[0], lo, hi,
@@ -283,9 +301,72 @@ class LeakProbes:
                     hit, _, seen = self.query.first_hits(origins, directions)
                     rows = seen[hit]
                 rows = np.unique(rows[rows < len(self.tris)])
+                if self.leaves is not None:
+                    rows = rows[~self.leaves[rows]]
                 if len(rows):
                     found.append(rows)
         return found
+
+    def nearer(self, positions, tris, materials):
+        """Probes at the openings that eyes between these probes glimpse in a result, or None without any."""
+        spacing = probes.PROBE_SPACING_NEAR_PLANES * self.near
+        eye, spot, up = self._glimpses(self.fronts.query(positions, tris, materials))
+        if not len(eye):
+            return None
+        cell = np.floor(spot / spacing).astype(int)
+        seen, group, count = np.unique(np.column_stack([cell, eye]), axis=0, return_inverse=True, return_counts=True)
+        middle = np.column_stack([np.bincount(group.ravel(), weights=axis) for axis in spot.T]) / count[:, None]
+        sky = np.bincount(group.ravel(), weights=up)
+        order = np.lexsort((-count, -sky))
+        _, first = np.unique(seen[order, :3], axis=0, return_index=True)
+        chosen = order[np.sort(first)][:NEAR_VIEWS]
+        eyes = self.glancing[seen[chosen, 3]]
+        views = [(NEAR_FACE, NEAR_FACE, NEAR_LENS, pose) for pose in np.column_stack([eyes, middle[chosen] - eyes])]
+        near = LeakProbes(self.positions, self.tris, self.region, self.near, fronts=self.fronts, materials=self.materials,
+                          views=views)
+        near.leaves = np.isin(self.materials, self.fronts.double)
+        return near
+
+    def steps(self):
+        """These probes, NEAR_STEP views at a time."""
+        for start in range(0, len(self.views), NEAR_STEP):
+            some = copy(self)
+            some.views, some.surfaces = (rows[start:start + NEAR_STEP] for rows in (self.views, self.surfaces))
+            yield some
+
+    def _glimpses(self, result):
+        """(eye row, point on the source, whether it looks level or up) of each glancing ray that meets sky where the
+        source shows a surface, there and in the pixels around it."""
+        if self.glancing is None:
+            lo, hi = self.region
+            spacing = probes.PROBE_SPACING_NEAR_PLANES * self.near
+            wider = max(1.0, (np.prod(np.maximum((hi - lo) / spacing, 1)) / GLANCE_EYES) ** (1 / 3))
+            points, cell = probes.probe_points(lo, hi, spacing * wider, PROBE_SEED)
+            normals = face_normals(self.positions, self.tris)[0]
+            hit, height, below = self.walls.first_hits(points, np.tile([0.0, -1.0, 0.0], (len(points), 1)))
+            points = points[hit & (height <= spacing) & (normals[np.where(hit, below, 0), 1] >= FLOOR_UP)]
+            moved, state = probes.classify(self.walls, normals, points, cell, self.near)
+            self.glancing = moved[state == "kept"]
+        rays = np.concatenate([camera_rays(GLANCE_FACE, GLANCE_FACE, probes.FACE_LENS, np.zeros(3), np.array(face, dtype=float), 1)[1]
+                               for face in probes.FACES])
+        leaves = np.concatenate([np.isin(self.materials, self.fronts.double), np.zeros(len(self.fronts.cover), dtype=bool)])
+        eyes, spots, up = [np.empty(0, dtype=int)], [np.empty((0, 3))], [np.empty(0, dtype=bool)]
+        step = max(LAUNCH // len(rays), 1)
+        for start in range(0, len(self.glancing), step):
+            origins = np.repeat(self.glancing[start:start + step], len(rays), axis=0)
+            directions = np.tile(rays, (len(origins) // len(rays), 1))
+            sky = np.flatnonzero(~result.blocked(origins, directions))
+            if not len(sky):
+                continue
+            hit, distance, seen = self.query.first_hits(origins[sky], directions[sky])
+            solid = np.ones(len(origins), dtype=bool)
+            solid[sky] = hit
+            inside = ndimage.minimum_filter(solid.reshape(-1, GLANCE_FACE, GLANCE_FACE), (1, 3, 3)).ravel()[sky] & hit
+            inside &= ~leaves[np.where(hit, seen, 0)]
+            eyes.append(start + sky[inside] // len(rays))
+            spots.append(origins[sky[inside]] + directions[sky[inside]] * distance[inside, None])
+            up.append(directions[sky[inside], 1] >= 0)
+        return np.concatenate(eyes), np.concatenate(spots), np.concatenate(up)
 
     def _view_holes(self, sky, source, width, height, lens, pose, reach):
         if not np.any(sky & ~source):
