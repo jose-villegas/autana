@@ -21,6 +21,7 @@
 #include "input/input.h"
 #include "lab/lab_quarters.h"
 #include "math/text/math_text.h"
+#include "profile/frame_cost.h"
 #include "render/context/render_context.h"
 #include "render/resolution/resolution.h"
 #include "render/view/raster_overdraw.h"
@@ -492,6 +493,21 @@ dump_transforms(int frame) {
     }
 }
 
+/* The run's brackets on stderr, as the board's perf suites report them: from
+ * the second frame on, the first one untimed. */
+static void
+report_frame_cost(const provider_frame_t* frame) {
+#if FRAME_COST_ENABLED
+    if (frame->index == 0) {
+        frame_cost_take_clear();
+    } else if (frame->index + 1 == frame->count) {
+        char report[FRAME_COST_REPORT_MAX];
+        (void)frame_cost_take_report((uint32_t)frame->index, report, sizeof report);
+        (void)fprintf(stderr, "FRAME_COST %s\n", report);
+    }
+#endif
+}
+
 static void
 draw(const provider_frame_t* frame) {
     /* The shell composed this picture before console commands can seek the next one. */
@@ -531,6 +547,7 @@ draw(const provider_frame_t* frame) {
     if (transforms_path != NULL) {
         dump_transforms(frame->index);
     }
+    report_frame_cost(frame);
 }
 
 static uint32_t

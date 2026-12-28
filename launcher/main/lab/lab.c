@@ -155,7 +155,8 @@ enter_layout(const lab_t* lab) {
 void
 lab_enter(lab_t* lab) {
     assert(lab->scene_count <= LAB_SCENES_MAX);
-    lab->state = (lab_state_t){.scene = start_scene(lab), .requested = -1};
+    /* Whatever showed before the lab counts as UI still to take off. */
+    lab->state = (lab_state_t){.scene = start_scene(lab), .requested = -1, .ui_shown = true};
     enter_layout(lab);
     enter_scene(lab);
     lab->state.layout_gen = ui_layout_generation();
@@ -231,7 +232,7 @@ hud_showing(const lab_t* lab) {
 /* Ends the frame's UI over the scene: over a picture in the full framebuffer
  * it puts the picture back under what of the UI changed and keeps it, so the
  * scene composes only what changed; over any other it paints over what is
- * there. With nothing drawn, a UI that just went comes off the picture. */
+ * there. */
 static void
 end_scene_ui(void) {
     recti_t composed;
@@ -257,6 +258,19 @@ draw_hud(const lab_t* lab, const input_t* input) {
     };
     lab_hud_screen_draw(&state);
     end_scene_ui();
+}
+
+/* A frame that shows no UI: an empty one takes the last frame's off the
+ * picture, and later frames leave the UI alone. A status strip repaints over
+ * the picture an empty one puts back, so with one every frame runs it. */
+static void
+clear_scene_ui(bool ui_shown, const input_t* input) {
+    if (ui_shown || ui_top_inset() > 0) {
+        ui_begin(input);
+        end_scene_ui();
+    } else {
+        scene_shell_keep_picture();
+    }
 }
 
 /* Its lists are static: the menu draws on the main task alone, whose stack
@@ -344,6 +358,7 @@ lab_frame(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     }
     if (lab->state.menu_open) {
         draw_menu(lab, input);
+        lab->state.ui_shown = true;
         return;
     }
     if (BUILD_VARIANT_DEVELOPMENT_OR_HOST) {
@@ -361,9 +376,9 @@ lab_frame(lab_t* lab, uint32_t dt_ms, const input_t* input) {
     if (hud) {
         draw_hud(lab, input);
     } else {
-        ui_begin(input);
-        end_scene_ui();
+        clear_scene_ui(lab->state.ui_shown, input);
     }
+    lab->state.ui_shown = hud;
 }
 
 void
