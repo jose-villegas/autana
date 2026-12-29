@@ -65,10 +65,15 @@ def main(argv):
     objdump = xtensa_tool("objdump")
     bad = []
     count = 0
+    callers = 0
     for obj in objects(build):
         count += 1
-        for function, soft in offenders(calls_by_function(objdump, obj)).items():
+        calls = calls_by_function(objdump, obj)
+        callers += len(calls)
+        for function, soft in offenders(calls).items():
             bad.append("%s: %s calls %s" % (obj.name, function, ", ".join(soft)))
+    if not callers:
+        sys.exit(f"no calls decoded in {count} firmware objects")
     if bad:
         print("soft-double routines called outside logging (the FPU is single precision):")
         print("\n".join("  " + b for b in bad))

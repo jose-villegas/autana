@@ -42,7 +42,7 @@ import subprocess
 import sys
 import tempfile
 
-from tracked import repository
+from tracked import require_inputs, repository
 
 MARKER = "GENERATED FILE - do not edit."
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -232,9 +232,13 @@ def main():
     parser.add_argument("--check-table", action="store_true", help="check only the tables, running no banner")
     args = parser.parse_args()
     root = args.root.resolve()
-    if args.write_table or args.check_table:
-        return int(tables(root, generated_files(root), args.check_table) > 0)
-    names = [pathlib.Path(p).resolve().relative_to(root).as_posix() for p in args.paths] or generated_files(root)
+    tables_only = args.write_table or args.check_table
+    if tables_only or not args.paths:
+        names = require_inputs(generated_files(root), "generated files")
+    else:
+        names = [pathlib.Path(p).resolve().relative_to(root).as_posix() for p in args.paths]
+    if tables_only:
+        return int(tables(root, names, args.check_table) > 0)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(lambda name: check(root, name), names))
     for name, problem in zip(names, results):

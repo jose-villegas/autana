@@ -70,6 +70,8 @@ def hot_functions(root, sources, link):
                     hot.setdefault(caller, []).append((start, end, symbol))
     if missing:
         raise code_layout.LayoutError("hot functions missing from launcher.elf: " + ", ".join(sorted(missing)))
+    if not hot:
+        raise code_layout.LayoutError("no hot functions in launcher.elf")
     return hot
 
 
@@ -98,6 +100,8 @@ def runtime_ranges(map_text, ninja, idf, target, code_sections):
     directory = idf / "components" / "esp_rom" / target / "ld"
     rom = {int(address, 16) for script in scripts
            for address in ROM_ASSIGNMENT.findall((directory / script).read_text(encoding="utf-8"))}
+    if not rom and not ranges:
+        raise code_layout.LayoutError("no runtime addresses in link map or ROM scripts")
     return lambda address: address in rom or any(start <= address < end for start, end in ranges)
 
 
@@ -108,6 +112,8 @@ def linked_calls(objdump, elf, function, ranges, runtime):
         return code_layout.decode(objdump, elf, f"--start-address={start:#x}", f"--stop-address={end:#x}")
 
     decoded = code_layout.skip_pools(decode_from(function.address), decode_from)
+    if not decoded:
+        raise code_layout.LayoutError(f"no instructions decoded for {function.name}")
     for site, target, callee in decoded_calls(decoded):
         if target is not None and runtime(target):
             callee = symbol_base(callee)

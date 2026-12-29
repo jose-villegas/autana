@@ -27,6 +27,8 @@ import pathlib
 import re
 import sys
 
+from tracked import require_inputs
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from c_comments import HEADER_EXTENSIONS, blank_comments, file_header, is_cpp, sources  # noqa: E402
 from check_doc_constants import sentences  # noqa: E402
@@ -72,7 +74,7 @@ def module_of(rp):
     return rp.rsplit(".", 1)[0]
 
 
-def module_problems(root, files):
+def module_problems(root, files, full):
     selected = {module_of(rp) for rp in files} if files is not None else None
     modules = {}
     for path in sources(root):
@@ -80,6 +82,8 @@ def module_problems(root, files):
         if in_scope(rp, root):
             modules.setdefault(module_of(rp), []).append(rp)
     found = []
+    if full:
+        require_inputs(modules, "firmware modules", engine=True)
     for stem, files in sorted(modules.items()):
         if selected is not None and stem not in selected:
             continue
@@ -92,9 +96,12 @@ def module_problems(root, files):
     return found
 
 
-def purpose_problems(root, files):
+def purpose_problems(root, files, full):
     found = []
-    for path in sources(root, extensions=(*HEADER_EXTENSIONS, ".py")):
+    paths = list(sources(root, extensions=(*HEADER_EXTENSIONS, ".py")))
+    if full:
+        require_inputs(paths, "headers or Python modules")
+    for path in paths:
         rp = path.relative_to(root).as_posix()
         if files is not None and rp not in files:
             continue
@@ -103,15 +110,16 @@ def purpose_problems(root, files):
     return found
 
 
-def problems(root=".", files=None):
-    found = module_problems(root, files)
+def problems(root=".", files=None, *, full=False):
+    found = module_problems(root, files, full)
     # A module already named for its missing header is not named again for each file of it.
     named = {module_of(line.split(":", 1)[0]) for line in found}
-    return found + [line for line in purpose_problems(root, files) if module_of(line.split(":", 1)[0]) not in named]
+    return found + [line for line in purpose_problems(root, files, full) if module_of(line.split(":", 1)[0]) not in named]
 
 
 def main():
-    found = problems(files=sys.argv[2:] if sys.argv[1:2] == ["--paths"] else None)
+    files = sys.argv[2:] if sys.argv[1:2] == ["--paths"] else None
+    found = problems(files=files, full=files is None)
     for line in found:
         print(line)
     print(f"{len(found)} file(s) that do not say what they are, or header(s) declaring nothing")

@@ -10,6 +10,10 @@ Every gate checks the repository it is run from, not the one it ships in. A
 repository holding the engine as a submodule runs them by path, for example
 `python third_party/autana/scripts/gates/check_comment_length.py`.
 
+A full scan that finds nothing to check fails, so a moved folder cannot pass unseen.
+Input only the engine must have (firmware modules, models, generated blocks,
+documented constants) may be missing in a repository holding it as a submodule.
+
 | Gate | In another repository |
 |---|---|
 | Format, clang-tidy | `scripts/cpp/style_configs.py` writes the project's `.clang-format` and `.clang-tidy`, each with a generated-file banner; `format-file-list.sh` and `check-format.sh` from the submodule. |

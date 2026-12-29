@@ -29,6 +29,8 @@ import pathlib
 import re
 import sys
 
+from tracked import require_inputs
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "launcher/tools/render"))
 from markdown_fences import fences  # noqa: E402
@@ -105,7 +107,7 @@ def theme_css(body, roles):
     return " ".join(rules + [LABEL_CSS])
 
 
-def filled(page):
+def filled(page, checked=None):
     """The page with every packet diagram's boxes filled by role, and the
     diagrams whose fill or labels were wrong."""
     text = page.read_text(encoding="utf-8")
@@ -118,6 +120,8 @@ def filled(page):
             return body
         new = FIELD.sub(lambda field: f'{field["at"]}: "{unmarked(field["label"])}"', body)
         labels = [field["label"] for field in FIELD.finditer(new)]
+        if checked is not None and labels:
+            checked.add(page)
         roles = [LEGEND[label] if legend else role(label, defines) for label in labels]
         new = CSS_LINE.sub("", new)
         if "\nconfig:\n" not in "\n" + new:
@@ -144,11 +148,13 @@ def main():
     args = parser.parse_args()
     pages = [page.resolve() for page in args.pages] or sorted(PAGES.glob("*.md"))
     wrong = []
+    checked = set()
     for page in pages:
-        text, found = filled(page)
+        text, found = filled(page, checked)
         wrong += found
         if args.write and found:
             page.write_text(text, encoding="utf-8", newline="\n")
+    require_inputs(checked, "packet diagram fields")
     if not args.write:
         print("\n".join(wrong))
     print(f"{len(wrong)} format diagram(s) whose boxes are not filled by role")

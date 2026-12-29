@@ -649,6 +649,8 @@ def check_main_coverage(measured_files):
         cwd=LAUNCHER_DIR, text=True).split("\0")
     sources = sorted(LAUNCHER_DIR / path for path in tracked
                      if path and not is_vendored(str(LAUNCHER_DIR / path)))
+    if not sources:
+        sys.exit("no tracked first-party C files for coverage")
     missing = []
     for path in sources:
         resolved = str(path.resolve())
@@ -803,6 +805,8 @@ def main():
             "\n".join(f"  {m}" for m in missing)
         )
 
+    if not all_sources:
+        sys.exit("no source files in the analysis database")
     files = all_sources
     if args.changed:
         touched = changed_files(args.changed, all_sources)

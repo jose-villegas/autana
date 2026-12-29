@@ -15,7 +15,8 @@ set -eu
 
 cd "$(git rev-parse --show-toplevel)"
 bad=$(git ls-files -s | awk -F'\t' '$1 ~ /^100644/ {print $2}' | tr '\n' '\0' |
-    xargs -0 -r awk 'FNR==1 && /^#!/ {print FILENAME} {nextfile}')
+    xargs -0 awk 'BEGIN {if (ARGC == 1) {print "no tracked regular files: nothing to check" > "/dev/stderr"; exit 1}}
+                  FNR==1 && /^#!/ {print FILENAME} {nextfile}')
 if [ -n "$bad" ]; then
     echo "tracked scripts that are not executable:" >&2
     echo "$bad" | sed 's/^/  /' >&2

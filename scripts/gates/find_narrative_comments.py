@@ -19,7 +19,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from c_comments import SOURCE_EXTENSIONS, scan, sources  # noqa: E402
-from tracked import repository_from_here  # noqa: E402
+from tracked import require_inputs, repository_from_here  # noqa: E402
 
 SIGNS = re.compile(
     r"(a first attempt|an earlier version|was considered|used to |reverted|"
@@ -56,13 +56,17 @@ def find(root, min_chars, files=None):
 
 
 def tombstones(root, files=None):
+    scanned = False
     for p in sources(root, exclude=False, files=files):
         if any(s in p.parts for s in SKIP):
             continue
+        scanned = True
         text = p.read_text(encoding="utf-8", errors="replace")
         for c in scan(p.as_posix(), text):
             if TOMBSTONE.search(" ".join(c.text.split())):
                 yield p.as_posix(), c.line
+    if files is None:
+        require_inputs(scanned, "C/C++ sources")
 
 
 def main():

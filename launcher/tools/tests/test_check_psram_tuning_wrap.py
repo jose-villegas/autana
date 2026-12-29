@@ -45,6 +45,19 @@ INDIRECT_WRAPPER = """
 
 
 class PsramTuningWrapGate(unittest.TestCase):
+    def test_empty_loaded_image_cannot_rule_out_taken_addresses(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            build = pathlib.Path(folder)
+            (build / "launcher.bin").touch()
+            (build / "launcher.elf").touch()
+            with patch.object(gate, "xtensa_tool", return_value="objdump"), \
+                    patch.object(gate.subprocess, "run") as run, patch.object(gate, "sweeps", return_value=True):
+                run.return_value.stdout = WRAPPED
+                with self.assertRaisesRegex(SystemExit, "empty"):
+                    gate.main(["gate", folder])
+
     def test_a_driver_calling_the_wrapper_passes(self):
         self.assertEqual([], gate.problems(WRAPPED, sweeps=True))
 
@@ -76,6 +89,9 @@ class PsramTuningWrapGate(unittest.TestCase):
     def test_a_wrapper_with_no_call_and_no_taken_address_fails(self):
         self.assertEqual(["nothing calls __wrap_mspi_timing_psram_tuning"],
                          gate.problems(INDIRECT_WRAPPER, sweeps=True, image=b""))
+
+    def test_without_a_sweep_the_disassembly_still_needs_functions(self):
+        self.assertTrue(gate.problems("Disassembly of section .text:", sweeps=False))
 
     def test_without_the_sweep_an_unwrapped_driver_passes(self):
         self.assertEqual([], gate.problems(UNWRAPPED, sweeps=False))

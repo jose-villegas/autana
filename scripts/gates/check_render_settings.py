@@ -20,6 +20,8 @@ import re
 import subprocess
 import sys
 
+from tracked import require_inputs
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / "launcher"
 sys.path.insert(0, str(LAUNCHER / "tools/render/settings"))
@@ -96,7 +98,7 @@ def problems(launcher=LAUNCHER, settings_files=None):
             found.append(f"{field} has two owners: render_settings_t and {where}")
     if settings_files is None:
         settings_files = [ROOT / p for p in git_files("*" + render_asset.SUFFIX, ROOT)]
-    for path in settings_files:
+    for path in require_inputs(settings_files, "render settings files"):
         try:
             render_asset.read(path, text(launcher, SETTINGS_HEADER))
         except ValueError as error:

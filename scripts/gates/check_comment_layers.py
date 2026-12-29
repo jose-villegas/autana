@@ -38,7 +38,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from c_comments import sources as comment_sources, scan  # noqa: E402
-from tracked import tracked_files  # noqa: E402
+from tracked import require_inputs, tracked_files  # noqa: E402
 from check_doc_citations import CITATIONS, CITED_BY  # noqa: E402
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "launcher/tools"))
 from build.apps import APP_ROOTS  # noqa: E402
@@ -111,8 +111,10 @@ def blank_block(text, name):
     return text[:start] + re.sub(r"[^\n]", " ", text[start:end]) + text[end:]
 
 
-def problems(root=".", context=False, files=None):
+def problems(root=".", context=False, files=None, *, full=False):
     names = app_names(root)
+    if full:
+        require_inputs(names, "app names")
     word = name_pattern(names)
 
     def hits(text):
@@ -122,7 +124,10 @@ def problems(root=".", context=False, files=None):
         return (pathlib.Path(root) / rp).read_text(encoding="utf-8", errors="replace")
 
     found = []
-    for rp in sources(root):
+    paths = sources(root)
+    if full:
+        paths = require_inputs(list(paths), "sources below apps")
+    for rp in paths:
         if files is not None and rp not in files:
             continue
         for c in scan(rp, read(rp)):
@@ -155,7 +160,7 @@ def problems(root=".", context=False, files=None):
 def main():
     args = sys.argv[1:]
     files = args[args.index("--paths") + 1:] if "--paths" in args else None
-    found = problems(context="--context" in args, files=files)
+    found = problems(context="--context" in args, files=files, full=files is None)
     for line in found:
         print(line)
     count = sum(1 for line in found if not line.startswith(" "))

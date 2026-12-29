@@ -23,7 +23,7 @@ import re
 import shlex
 import sys
 
-from tracked import tracked_files
+from tracked import require_inputs, tracked_files
 
 SERIAL_OPEN_RE = re.compile(r"\bserial\.Serial\s*\(|(?<![.\w])Serial\s*\(")
 SERIAL_IMPORT_RE = re.compile(r"^\s*(import serial\b|from serial\b)", re.MULTILINE)
@@ -191,6 +191,8 @@ def main(argv):
         print("usage: check_device_access.py", file=sys.stderr)
         return 2
     try:
+        require_inputs([path for path in tracked_files(".", ["*.py", "*.sh"]) if not path.startswith(EXEMPT_PREFIXES)],
+                       "Python or shell scripts outside scripts/device/")
         openers = check(".")
     except ValueError as error:
         print(error, file=sys.stderr)
