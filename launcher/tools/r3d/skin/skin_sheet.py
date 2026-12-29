@@ -184,7 +184,7 @@ def main():
         influences, worst = influence_figure(clip, engine, radius)
     for directory in (args.images, args.tables):
         directory.mkdir(parents=True, exist_ok=True)
-    clip.save(args.images / "skin-skeleton.webp", skeleton)
+    clip.save(args.images / "skin-skeleton.webp", skeleton, lossless=True)  # a joint is known by its colour
     clip.save(args.images / "skin-weights.webp", weight_frames)
     save_png(influences, args.images / "skin-influences.png")
     (args.tables / "skin-influence-counts.md").write_text(influence_counts(asset, worst) + "\n", encoding="utf-8")

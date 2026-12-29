@@ -99,8 +99,8 @@ class Clip:
     def frames(self):
         return range(0, len(self.positions), STEP)
 
-    def save(self, path, frames):
-        save_animation(frames, path, 1000.0 * STEP / skin_light_data.FPS)
+    def save(self, path, frames, lossless=False):
+        save_animation(frames, path, 1000.0 * STEP / skin_light_data.FPS, lossless=lossless)
 
 
 def grid(tiles, columns, legend_text=None, legend_end=""):
