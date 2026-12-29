@@ -35,11 +35,6 @@ static uint8_t modes[SAND_BRUSH_COUNT];
 static sand_ui_t ui;
 static bool show_palette;
 
-int
-display_quarter_now(void) {
-    return DISPLAY_PORTRAIT;
-}
-
 static bool
 options(int argc, char** argv) {
     for (int i = 0; i < argc; i++) {
@@ -55,6 +50,7 @@ options(int argc, char** argv) {
 
 static bool
 setup(int quarter) {
+    render_host_set_display_quarter(DISPLAY_PORTRAIT);
     ui_init();
     (void)ui_icon_set_load(&sand_icon_set);
     ui_set_transform(ui_transform_quarter_turn(quarter, GFX_WIDTH, GFX_HEIGHT));
