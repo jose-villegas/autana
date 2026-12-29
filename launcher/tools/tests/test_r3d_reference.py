@@ -87,7 +87,7 @@ def plane_source(*quads):
     source = SimpleNamespace(
         p=np.concatenate([np.array(quad, dtype=float) for quad in quads]), uv=np.zeros((4 * len(quads), 2)), tri_v=tri_v,
         tri_t=tri_v, tri_m=np.zeros(len(tri_v), dtype=int), names=["plane"], materials={"plane": {"Kd": (1.0, 1.0, 1.0)}},
-        textures=[None], colors=None,
+        textures=[None], colors=None, double_sided=(),
     )
     source.corner_normals = corner_normals(source.p, source.tri_v)
     source.twin = coincident_faces(source.p, source.tri_v)[0]
@@ -97,7 +97,7 @@ def plane_source(*quads):
 
 
 def sun_scene(direction):
-    settings = SimpleNamespace(double_sided=set(), seed=1)
+    settings = SimpleNamespace(seed=1)
     job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, ao=None))
     scene = SimpleNamespace(lights=[soup.sun(direction, [1.0, 1.0, 1.0], 1.0)], bake=None)
     return job, scene
@@ -178,7 +178,7 @@ class ReferenceRenderTest(unittest.TestCase):
         # Double-sided and wound to face away from the eye at z = 1: the buffer still turns its normal toward the eye.
         source = plane_source([[-0.5, 0.5, 0.0], [-0.5, 2.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.5, 0.0]])
         job, scene = sun_scene([0.0, 0.0, 1.0])
-        job.settings.double_sided = {"plane"}
+        source.double_sided = {"plane"}
         _linear, _covered, normal = trace(source, job, scene, LOOK_DOWN, 2, 2, 1.0, 2)
         np.testing.assert_allclose(normal[0, 0], [0.0, 0.0, 1.0], atol=1e-12, rtol=0)
         np.testing.assert_allclose(normal[1], 0.0, atol=1e-12, rtol=0)
@@ -193,7 +193,7 @@ class ReferenceRenderTest(unittest.TestCase):
                                                                                             0.1, 1)
         np.testing.assert_array_equal(rays, [0])
         np.testing.assert_allclose(locations[:, 2], [0.0], atol=1e-6)
-        job.settings.double_sided = {"plane"}
+        source.double_sided = {"plane"}
         locations = primary_hits(source, job, LOOK_DOWN, 1, 1, 0.1, 1)[2]
         np.testing.assert_allclose(locations[:, 2], [0.5], atol=1e-6)
 
@@ -603,7 +603,7 @@ class RepeatTests(unittest.TestCase):
         from r3d.ray_query import RayQuery
         from tests.test_r3d_path_bake import SKY, SUN, corridor
 
-        job = SimpleNamespace(settings=SimpleNamespace(double_sided=set()), bake=SimpleNamespace(ray_offset=0.01, ao=None))
+        job = SimpleNamespace(settings=SimpleNamespace(), bake=SimpleNamespace(ray_offset=0.01, ao=None))
         scene = SimpleNamespace(lights=[SUN, SKY], indirect=SimpleNamespace(intensity=1.0))
         poses = ([30.0, 20.0, 0.0, -0.3, -0.4, 0.0], [60.0, 5.0, 20.0, -1.0, -0.1, -0.3], [5.0, 40.0, -30.0, 0.2, -1.0, 0.4])
         renders = []
@@ -626,7 +626,7 @@ class RepeatTests(unittest.TestCase):
         source.twin = coincident_faces(source.p, source.tri_v)[0]
         source.intersector = RayQuery(source.p, source.tri_v)
         source.bounce = None
-        job = SimpleNamespace(settings=SimpleNamespace(double_sided=set()), bake=SimpleNamespace(ray_offset=0.01, ao=None))
+        job = SimpleNamespace(settings=SimpleNamespace(), bake=SimpleNamespace(ray_offset=0.01, ao=None))
         scene = SimpleNamespace(lights=[SUN, SKY], indirect=SimpleNamespace(intensity=1.0))
         view = np.array([30.0, 20.0, 0.0, -0.3, -0.4, 0.0]), 16, 12, 0.6, 2
 

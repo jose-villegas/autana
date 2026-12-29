@@ -70,9 +70,9 @@ class ImportWiringTests(unittest.TestCase):
         faces = mesh.faces[:triangle_count]
         owners = np.zeros(len(faces), dtype=int)
         source = SimpleNamespace(p=mesh.vertices, tri_v=faces, tri_o=owners, tri_m=np.zeros_like(owners),
-                                 object_names=["hidden"], two_sided=False, names=["m"], materials={},
+                                 object_names=["hidden"], two_sided=False, double_sided=(), names=["m"], materials={},
                                  textures=[None], colors=None, uv=None, tri_t=None)
-        job = SimpleNamespace(bake=None, settings=SimpleNamespace(double_sided=set()))
+        job = SimpleNamespace(bake=None, settings=SimpleNamespace())
         boxes = []
         emitted = mesh_import._missing_stand_ins(source, {(0, 0)}, {0}, boxes, job, None, None, None)
         return source, emitted[0], boxes
@@ -96,9 +96,9 @@ class ImportWiringTests(unittest.TestCase):
         pieces = [card([4 * x, 3 * y, 0]) for x in range(3) for y in range(2)]
         positions, tris = placed(*pieces, *pieces[:1])
         source = SimpleNamespace(p=positions, tri_v=tris[:-2], tri_o=np.zeros(len(tris) - 2, int),
-                                 tri_m=np.zeros(len(tris) - 2, int), object_names=["curtains"], two_sided=False,
+                                 tri_m=np.zeros(len(tris) - 2, int), object_names=["curtains"], two_sided=False, double_sided=(),
                                  names=["m"], materials={}, textures=[None], colors=None, uv=None, tri_t=None)
-        job = SimpleNamespace(bake=None, settings=SimpleNamespace(double_sided=set()))
+        job = SimpleNamespace(bake=None, settings=SimpleNamespace())
         return source, lambda: mesh_import._missing_stand_ins(source, {(0, 0)}, {0}, [], job, None, None, None)[0]
 
     def test_an_unseen_objects_stand_in_covers_one_of_its_pieces(self):
@@ -163,7 +163,8 @@ class ImportWiringTests(unittest.TestCase):
                 textures.append(Texture.from_levels([np.zeros_like(pixels)]))
                 materials[first] = 1
         source = SimpleNamespace(p=points, colors=None, uv=uv, tri_v=tris, tri_t=tri_t, tri_o=tri_o,
-                                 tri_m=materials, names=names, textures=textures, object_names=object_names, two_sided=False)
+                                 tri_m=materials, names=names, textures=textures, object_names=object_names, two_sided=False,
+                                 double_sided=())
         settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=0.5 if alpha is not None else None,
                                    thin=None, curves=False, simplify=SimpleNamespace(dense_edge=32.0, colour_deviation=1.0,
                                                                        seal_seams=False), double_sided=set(), meshes=[])
@@ -303,7 +304,7 @@ class RegionTests(unittest.TestCase):
         owners = np.repeat([0, 1], len(faces))
         source = SimpleNamespace(p=points, colors=None, uv=None, tri_v=tris, tri_t=None, tri_o=owners,
                                  tri_m=np.zeros(len(tris), dtype=int), names=["m"], textures=[None],
-                                 object_names=["outer", "inner"], two_sided=False)
+                                 object_names=["outer", "inner"], two_sided=False, double_sided=())
         steps = SimpleNamespace(dense_edge=32.0, colour_deviation=1.0, seal_seams=False)
         settings = SimpleNamespace(cards=None, seed=1, position_scale=None, alpha_keep=None, thin=None, curves=False,
                                    simplify=steps, double_sided=set(), meshes=[])

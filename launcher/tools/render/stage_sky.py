@@ -99,7 +99,7 @@ def main(argv=None):
         parser.error(f"{args.object} is no mesh renderer of {args.scene}")
     source = alpha_kept_source(load_source(job.settings, np.float32), job.settings.alpha_keep)[0]
     stages = [drawn_mesh(path) for path in args.bundles]
-    front, owner = seen_source(source, job.settings.double_sided, [card for mesh in stages for card in mesh.hidden_cards])
+    front, owner = seen_source(source, source.double_sided, [card for mesh in stages for card in mesh.hidden_cards])
     _, _, lens, near, poses = read_poses(args.poses)
     behind, sky = opened(front, [stage_front(mesh) for mesh in stages],
                          [(lens, near, pose) for pose in poses], args.size)

@@ -186,7 +186,7 @@ def main(argv=None):
               "variant": args.variant, "base_depth": args.depths[0], "triangles": int(len(source.tri_v)), "vram_baseline_mib": baseline}
     require_memory(args.min_free_gib, "before the export")
     with VramPeak() as export_peak:
-        path, export_seconds = timed(lambda: mitsuba_reference.prepare(source, scene.lights, job.settings.double_sided, sky,
+        path, export_seconds = timed(lambda: mitsuba_reference.prepare(source, scene.lights, source.double_sided, sky,
                                                                       args.variant))
     result.update(export_seconds=export_seconds, export_peak_mib=export_peak.peak)
     result.update(measure(lambda spp, seed, depth: path.trace(pose, width, height, lens, near, spp, seed, depth), args.depths,

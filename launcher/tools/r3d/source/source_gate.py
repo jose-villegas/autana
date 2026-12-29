@@ -20,12 +20,12 @@ LOST_SHARE = 0.1
 
 
 class Surface:
-    """What a camera sees of a source: front faces and both sides of `double_sided` materials, through cut texels."""
+    """What a camera sees of a source: front faces and both sides of its double-sided materials, through cut texels."""
 
-    def __init__(self, source, double_sided, keep_alpha):
+    def __init__(self, source, keep_alpha):
         self.source = source
         self.normals, _ = face_normals(source.p, source.tri_v)
-        self.two_sided = np.array([name in double_sided for name in source.names])[source.tri_m]
+        self.two_sided = np.array([name in source.double_sided for name in source.names])[source.tri_m]
         self.query = RayQuery(source.p, source.tri_v, hit_filter=AlphaTest(source, keep_alpha))
 
     def first(self, origins, directions):
@@ -107,7 +107,7 @@ def scene_gate(scene_path, original, error):
     width, height = (BOARD_SCALE * side for side in job.renderer.fit.score.size)
     focal = focal_px(width, height, scene.camera.components["camera"].half_fov_short_tan)
     side = round(2 * probes.face_lens * focal)
-    gate = Gate(Surface(source, settings.double_sided, settings.alpha_keep),
+    gate = Gate(Surface(source, settings.alpha_keep),
                 [(side, side, probes.face_lens, pose) for pose in probes.training], error)
     labels, _ = part_labels(source.p, source.tri_v, source.tri_o)
     count = labels.max() + 1
@@ -116,7 +116,7 @@ def scene_gate(scene_path, original, error):
     def fails(positions, uvs, triangles, materials):
         made = SimpleNamespace(**{**vars(source), "p": positions, "uv": uvs, "tri_v": triangles, "tri_t": triangles,
                                   "tri_m": materials})
-        seen, lost = gate.counts(gate.lost(Surface(made, settings.double_sided, settings.alpha_keep)), labels, count)
+        seen, lost = gate.counts(gate.lost(Surface(made, settings.alpha_keep)), labels, count)
         parts = failing(seen, lost, noise)
         print(f"source_gate: {lost.sum() / seen.sum():.3%} of pixels lost, {len(parts)} parts fail", flush=True)
         return parts

@@ -130,7 +130,7 @@ def check_masked_parts(src, settings, scene, units, masked_objects, claimed, *, 
         from r3d.light import AlphaTest
         from r3d.views.probes import seen_triangles
 
-        double = np.array([name in settings.double_sided for name in src.names])[src.tri_m]
+        double = np.array([name in src.double_sided for name in src.names])[src.tri_m]
         for rows in missing:
             double[rows] = True
         seen = seen_triangles(src.p, src.tri_v, double, camera, hit_filter=AlphaTest(src, settings.alpha_keep))

@@ -172,7 +172,8 @@ class PipelineMeasuresTests(unittest.TestCase):
         source = NS(p=np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]]),
                     tri_o=np.zeros(4, dtype=int), object_names=["mesh"],
                     tri_v=np.array([[0, 1, 2], [1, 3, 2], [0, 1, 2], [0, 1, 2]]), tri_t=np.zeros((4, 3), dtype=int),
-                    tri_m=np.array([0, 1, 0, 0]), uv=[], textures={}, names=["surface", "foliage"])
+                    tri_m=np.array([0, 1, 0, 0]), uv=[], textures={}, names=["surface", "foliage"],
+                    double_sided=())
         settings = NS(cards=None, curves=False, seed=5, position_scale=None, alpha_keep=.5, thin=NS(material="foliage", keep=0),
                       simplify=None, double_sided=[], meshes=(), meshlet_triangles=lit_mesh.MESHLET_TRIANGLES, lod=False,
                       morph=False)
