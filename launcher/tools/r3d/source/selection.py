@@ -438,7 +438,7 @@ def source_pictures(job, scene, src, units, bar_views, query):
     for row in report:
         if row["status"] == "picture":
             log(f"picture: {row['object']} / {row['material']}: {row['triangles']} -> {row['outline']} triangles, "
-                f"{row['texels']} texels, contrast {row['contrast']}, {row['reason'] or 'the face alone'}")
+                f"{row['texels']} texels, loss {row['loss']}, {row['reason'] or 'the face alone'}")
     log(f"pictures: {len(kept)} of {len(report)} faces; kept in the mesh: "
         + ", ".join(f"{reason} {count}" for reason, count in
                     sorted(Counter(row["reason"] for row in report if row["status"] == "kept").items())))

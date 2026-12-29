@@ -2,9 +2,9 @@
 
 A face is one flat connected piece of an object, at least SHARE of its surface. It is the object's picture when the
 object is a board around it (BOARD_DEPTH, OUTLINE) and it is flat to a drawn pixel at the nearest view, is opaque, does
-not repeat its texture and has CONTRAST. It leaves the mesh as its own outline, a few triangles, and an upright tile of
-what it shows (texture/picture_pages.py). An object no deeper than a drawn pixel goes onto the picture whole. Every face
-of that size is reported with what kept it out.
+not repeat its texture and would lose more than PLAIN_LOSS in one colour. It leaves the mesh as its own outline, a few
+triangles, and an upright tile of what it shows (texture/picture_pages.py). An object no deeper than a drawn pixel goes
+onto the picture whole. Every face of that size is reported with what kept it out.
 
 A picture takes its whole board with it: the part the face is on, those that close around it and those within their
 outline. Where a view sees the board's edge, each side stays on its own plane with the edge between them; otherwise
@@ -16,7 +16,7 @@ import numpy as np
 
 from r3d.geometry import corner_edges, face_normals, weld_map
 from r3d.light import LIGHT_GAMMA
-from r3d.texture.picture_pages import ALIGN, LUMA, tile_sides
+from r3d.texture.picture_pages import ALIGN, tile_sides
 
 # Of its object's surface: one side of a box is 1/6, less when the box is rounded or trimmed. Smaller faces are not
 # looked at.
@@ -25,8 +25,10 @@ SHARE = 1 / 8
 BOARD_DEPTH = 1 / 2
 # The least share of its object's outline, the convex one seen head-on: a pane is part of a window, not its picture.
 OUTLINE = 1 / 8
-# Display steps of 255, the spread of a picture's luminance away from its edge.
-CONTRAST = 20.0
+# Display steps of 255, in the mean square: what a plainer look may lose before it shows. A picture that loses no more
+# in one colour stays geometry, and a seen back that loses no more takes texels PLAIN_TEXELS times as long.
+PLAIN_LOSS = 12.0
+PLAIN_TEXELS = 2
 # Neighbours whose normals turn less than this lie in one piece.
 FLAT_COS = np.cos(np.radians(10.0))
 # A texture drawn across more than one of itself is a pattern, not a picture; past one by half a texel's rounding.
@@ -43,10 +45,6 @@ CELLS = 8
 STEP_CELLS = 1.5
 # Drawn pixels an end carried to a board's plane stops short of it, so the two never share a depth.
 END_GAP = 0.25
-# A seen back is no picture: its tile takes texels this many times as long where that moves it, in the mean square, by
-# no more than PLAIN_LOSS display steps. Two street signs' backs lose 8 and 10; at four times, 14, and it shows.
-PLAIN_TEXELS = 2
-PLAIN_LOSS = 12.0
 # A part that ends on a board is held whole up to this many triangles: thinned, an arm stops short of its wall. The
 # street's bracket arms have 4 to 27.
 ARM_TRIANGLES = 32
@@ -311,15 +309,6 @@ def _outline(covered, corners, tolerance):
     return points, ear_clipped(points)
 
 
-def _contrast(tile, covered):
-    """The luminance spread, in display steps, of the texels away from the edge."""
-    from scipy import ndimage
-
-    luma = 255 * np.maximum(tile, 0.0) ** (1 / LIGHT_GAMMA) @ LUMA
-    inside = ndimage.binary_erosion(covered, iterations=max(1, min(covered.shape) // 10), border_value=0)
-    return float(luma[inside].std()) if inside.any() else 0.0
-
-
 def _tile_uv(src, piece, low, size, flat, material):
     """The texture coordinates `material` has at the tile's top left, top right and bottom left, NaN unless one
     affine map gives every corner of the flat `piece` its own."""
@@ -506,6 +495,16 @@ def _rim(src, rows, front, depth, lift):
     return tuple(out)
 
 
+def _simplified_count(src, rows, normals, nearest):
+    """The fewest triangles the simplifier may leave of what a view sees of the triangles `rows`."""
+    from r3d.objects import allocate
+
+    rows = rows[np.isfinite(nearest(src.p[src.tri_v[rows]].mean(axis=1), normals[rows]))]
+    used, triangles = np.unique(src.tri_v[rows], return_inverse=True)
+    return allocate.piece_count(allocate.Piece("board", src.p[used], triangles.reshape(-1, 3), 1), np.inf,
+                                allocate.MAX_FLOOR_SHARE)
+
+
 def _flattened(src, whole, sides, normals, nearest, focal, tolerance, held):
     """`sides`, one or two back to back as (Picture, pixel, record), as the Pictures of their whole board. Where a view
     sees its edge deeper than `tolerance` drawn pixels they stay on their own planes, the edge between them; otherwise
@@ -538,6 +537,9 @@ def _flattened(src, whole, sides, normals, nearest, focal, tolerance, held):
         through = (high - low) * axes[2]
         out[1:] = [back._replace(points=out[0].points - through, faces=out[0].faces[:, ::-1]) for back in out[1:]]
         out[0] = out[0]._replace(rim=_rim(src, rim, out[0], high - low, shown[0][2]))
+    if sum(len(part.faces) for picture in out for part in picture.parts()) > _simplified_count(
+            src, rows, normals, nearest):
+        raise _Rejected("more triangles")
     if len(out) == 2:
         # Each source triangle leaves with one of them.
         out = [out[0]._replace(rows=np.setdiff1d(rows, shown[1][0])), out[1]._replace(rows=shown[1][0])]
@@ -545,9 +547,10 @@ def _flattened(src, whole, sides, normals, nearest, focal, tolerance, held):
                  END_GAP * min(pixel for _, _, pixel, _ in shown))
     out[0] = out[0]._replace(ends=ends)
     kind = "solid board" if solid else "flat board"
+    loss = max(record["loss"] for *_, record in shown)
     for k, ((_, _, _, record), flat) in enumerate(zip(shown, out)):
         record.update(triangles=len(flat.rows), outline=sum(len(part.faces) for part in flat.parts()),
-                      thickness=round(high - low, 1), reason=kind if k < len(sides) else f"back of a {kind}")
+                      thickness=round(high - low, 1), loss=loss, reason=kind if k < len(sides) else f"back of a {kind}")
     return list(zip(out, (record for _, _, _, record in shown)))
 
 
@@ -635,10 +638,8 @@ def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None, 
     image = image[tuple(ndimage.distance_transform_edt(~covered, return_distances=False, return_indices=True))]
     tile = image.reshape(height, CELLS, width, CELLS, 3).mean(axis=(1, 3))
     texels = covered.reshape(height, CELLS, width, CELLS).all(axis=(1, 3))
-    contrast = _contrast(tile, texels)
-    record.update(contrast=round(contrast, 1))
-    if plane is None and contrast < CONTRAST:
-        raise _Rejected("contrast")
+    display = 255 * np.maximum(tile[texels], 0.0) ** (1 / LIGHT_GAMMA)
+    record.update(loss=round(float(np.sqrt(display.var(axis=0).mean())), 1) if len(display) else 0.0)
     own = on_tile(reach)[..., :2].reshape(-1, 2) * [1, -1] + [0, height * CELLS]
     tolerance = max(STEP_CELLS, 0.5 * pixel / cell.max())
     if plane is None:
@@ -708,7 +709,7 @@ def find_pictures(src, nearest, focal, tolerance, held=None):
             rows, pixel = members[i], depth[i] / focal
             record = dict(object=src.object_names[owner], material=src.names[tri_m[rows[area[rows].argmax()]]],
                           triangles=len(rows), share=round(float(piece_area[large[i]] / of_object[owner]), 3),
-                          depth="", of_outline="", nearest=round(float(depth[i]), 1), texels="", contrast="", outline="",
+                          depth="", of_outline="", nearest=round(float(depth[i]), 1), texels="", loss="", outline="",
                           thickness="", status="kept", reason="")
             report.append(record)
             try:
@@ -738,8 +739,13 @@ def find_pictures(src, nearest, focal, tolerance, held=None):
                           outline=len(picture.faces))
             sides.append((picture, pixel, record))
         flat = _whole_boards(src, whole, sides, normals, nearest, focal, tolerance, held)
+        for picture, record in flat:
+            dear = record["reason"].endswith("more triangles")
+            if dear or record["loss"] <= PLAIN_LOSS:
+                record.update(status="kept", outline="", reason="more triangles" if dear else "one colour")
+            elif picture is not None:
+                pictures.append(picture)
         for (_, _, record), (_, new) in zip(sides, flat):
             record.update(new)
         report += [record for _, record in flat[len(sides):]]
-        pictures += [picture for picture, _ in flat if picture is not None]
     return _shared_tiles(pictures), report

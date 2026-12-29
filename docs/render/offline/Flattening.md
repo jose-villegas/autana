@@ -97,7 +97,7 @@ triangles would draw plain or give way to a coarser level.
 
 | Log line | What it says |
 |---|---|
-| `picture: OBJECT / MATERIAL: ...` | A face that left the mesh: triangles before and after, texels, contrast, and what became of its board |
+| `picture: OBJECT / MATERIAL: ...` | A face that left the mesh: triangles before and after, texels, loss, and what became of its board |
 | `pictures: ... kept in the mesh: ...` | How many faces each [reason](#why-a-sign-was-left-alone) kept |
 | `wall: ... texels, ... triangles` | A front that was taken |
 | `wall kept as mesh: ... seen front ... back ...` | A front refused for the share of it the probes see from each side |
@@ -124,7 +124,7 @@ list them all:
 - Its object is a board around it: no deeper than `BOARD_DEPTH` of the face's
   short side, with the face at least `OUTLINE` of its outline seen head-on.
 - It does not repeat its texture, and the texture cuts no holes in it.
-- Its brightness varies by `CONTRAST` or more, as lettering does.
+- One colour in its place would lose more than `PLAIN_LOSS`.
 
 ### What happens to the board
 
@@ -134,7 +134,6 @@ against its board nor sink into it.
 - **Edge:** where a probe sees the board's depth as more than a switch between
   [levels](../frame/Levels-of-Detail.md) may show, each side stays on its own
   plane with plain sides between them. Otherwise the board is flat.
-
 - **What goes:** the part the face is on, the parts that close around it and
   those within their outline.
 - **Both sides:** a flat board seen from both sides has a picture on each, half
@@ -172,7 +171,8 @@ it an object of its own. For the others, `reason` says what kept them:
 | `not flat` | It bends by more than a drawn pixel at the nearest view. |
 | `small` | It is too small at the nearest view to hold a tile. |
 | `cut out` | Its texture cuts holes into it. |
-| `contrast` | Its luminance spreads less than `CONTRAST`; vertex colours show it. |
+| `one colour` | One colour in its place loses no more than `PLAIN_LOSS`; vertex colours show it. |
+| `more triangles` | Its whole board, with any sides, takes more than the simplifier could leave of it. |
 | `has a hole`, `more than one part`, `outline crosses itself`, `no area` | Its outline is not one plain loop. |
 | `in a unit` | It holds bars or a lattice, which may become a card. |
 
