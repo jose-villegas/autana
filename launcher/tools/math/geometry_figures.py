@@ -12,7 +12,7 @@ from math_figures import (PANEL_SIZE, PANEL_TITLE_ROOM, PIXEL_FILL, POINT, POINT
 from docs.figures import probe_into_folder
 from docs.producer import Producer
 from docs.plot_style import (FAINT, INK, LABEL_SIZE, MUTED, TITLE_SIZE, SLOTS,
-                             GIF_FRAMES, GIF_FPS, wire_sphere,
+                             CLIP_FRAMES, CLIP_FPS, wire_sphere,
                              figure as new_figure, save, save_animation, style_axes)
 import numpy as np
 from matplotlib.patches import Circle, Patch, Rectangle
@@ -24,7 +24,7 @@ PROBE = pathlib.Path(__file__).with_name("geometry_figures_probe.c")
 PRODUCER = Producer(area="math", needs=("host",), run=("--cc", "{cc}", "--out", "{out}"),
                     outputs=("rect-queries.png", "circle-rect-queries.png", "plane-distance.png",
                              "plane-from-points.png", "plane-from-rows.png", "frustum.png",
-                             "box3-frustum.gif", "box3-sphere-overlap.gif",
+                             "box3-frustum.webp", "box3-sphere-overlap.webp",
                              "box3-sphere-segments.png"))
 PLANE_NAMES = ("near", "left", "right", "top", "bottom")
 PLANE_COLORS = (INK, SHAPE_FILL, POINT, SLOTS[6], PIXEL_FILL)
@@ -262,7 +262,7 @@ def orbit(fig, axes, output, labels=(), azimuth=None, elevation=VIEW_ELEVATION, 
         for axis in axes:
             axis.view_init(elev=elevation,
                            azim=azimuth if azimuth is not None else (PLANE_AZIMUTH if output.suffix == ".png" else
-                                 ORBIT_AZIMUTH + ORBIT_TURN * frame / GIF_FRAMES),
+                                 ORBIT_AZIMUTH + ORBIT_TURN * frame / CLIP_FRAMES),
                            vertical_axis="y")
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
@@ -309,7 +309,7 @@ def orbit(fig, axes, output, labels=(), azimuth=None, elevation=VIEW_ELEVATION, 
         save(fig, output, dpi=ANIMATION_DPI)
         return
 
-    save_animation(fig, draw, GIF_FRAMES, output, GIF_FPS)
+    save_animation(fig, draw, CLIP_FRAMES, output, CLIP_FPS)
 
 
 def distance_figure(data, output):
@@ -456,7 +456,7 @@ def box_frustum_figure(data, output):
         for box, outside, mask in frames[frame]["boxes"]:
             draw_box(axis, box, BOX_COLORS[2 if outside else (1 if mask else 0)], alpha=SHAPE_ALPHA)
 
-    save_animation(fig, draw, len(frames), output, GIF_FPS)
+    save_animation(fig, draw, len(frames), output, CLIP_FPS)
 
 
 def sphere_overlap_figure(data, output):
@@ -483,7 +483,7 @@ def sphere_overlap_figure(data, output):
         axis.scatter(*closest, color=INK, s=POINT_SIZE, depthshade=False)
         axis.scatter(*centre, color=color, s=POINT_SIZE, depthshade=False)
 
-    save_animation(fig, draw, len(frames), output, GIF_FPS)
+    save_animation(fig, draw, len(frames), output, CLIP_FPS)
 
 
 def sphere_segments_figure(data, output):
@@ -516,15 +516,15 @@ def sphere_segments_figure(data, output):
 
 
 def main():
-    data, out = probe_into_folder(__doc__, [PROBE], GIF_FRAMES)
+    data, out = probe_into_folder(__doc__, [PROBE], CLIP_FRAMES)
     rect_figure(data["rect"], out / "rect-queries.png")
     circle_figure(data["circle"], out / "circle-rect-queries.png")
     for name, values, plot in (("plane-distance.png", data["distance"], distance_figure),
                               ("plane-from-points.png", data["triangle"], points_figure),
                               ("plane-from-rows.png", data["rows"], rows_figure),
                               ("frustum.png", data["frustum"], frustum_figure),
-                              ("box3-frustum.gif", data, box_frustum_figure),
-                              ("box3-sphere-overlap.gif", data["queries"], sphere_overlap_figure),
+                              ("box3-frustum.webp", data, box_frustum_figure),
+                              ("box3-sphere-overlap.webp", data["queries"], sphere_overlap_figure),
                               ("box3-sphere-segments.png", data["queries"], sphere_segments_figure)):
         plot(values, out / name)
     return 0

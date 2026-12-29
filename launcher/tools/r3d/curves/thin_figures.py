@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Thin-curve figures for docs/render/Mesh-Rendering.md and docs/render/offline/Mesh-Import.md; --cc CC --out DIR.
 
-curves-ribbon.png: four pictures of curve ribbons. curves-detection.gif: a small scene
+curves-ribbon.png: four pictures of curve ribbons. curves-detection.webp: a small scene
 orbiting, its triangles coloured by what thin_parts_at() takes for curves."""
 import pathlib
 import sys
@@ -11,7 +11,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from docs.figures import probe_into_folder  # noqa: E402
 from docs.producer import Producer  # noqa: E402
-from docs.plot_style import (FAINT, GIF_FPS, GIF_FRAMES, INK, LABEL_SIZE, SLOTS, save,  # noqa: E402
+from docs.plot_style import (FAINT, CLIP_FPS, CLIP_FRAMES, INK, LABEL_SIZE, SLOTS, save,  # noqa: E402
                              save_animation, subplots)
 from r3d.curves.thin_parts import budget_side, find_thin_parts, thin_parts_at  # noqa: E402
 from r3d.geometry import BOX_FACES  # noqa: E402
@@ -21,7 +21,7 @@ SOURCES = (pathlib.Path(__file__).with_name("thin_figures_probe.c"),
            ROOT / "launcher/main/render/curve/r3d_curve.c", ROOT / "launcher/main/render/curve/r3d_curve_lod.c",
            ROOT / "launcher/main/render/r3d_span.c", ROOT / "launcher/main/render/path/r3d_path.c")
 PRODUCER = Producer(area="render", needs=("host",), run=("--cc", "{cc}", "--out", "{out}"),
-                    outputs=("curves-ribbon.png", "curves-detection.gif"))
+                    outputs=("curves-ribbon.png", "curves-detection.webp"))
 
 PANEL_COLUMNS = 2
 PANEL_SIZE = (3.4, 2.4)  # inches a picture takes, title included
@@ -47,7 +47,7 @@ FACE_ALPHA = 0.9
 VIEW_ELEVATION = 20
 ORBIT_AZIMUTH = -60
 ORBIT_TURN = 360
-GIF_SIZE = (5.0, 3.6)
+CLIP_SIZE = (5.0, 3.6)
 
 
 def rgb_picture(picture, width, height):
@@ -126,7 +126,7 @@ def detection_figure(output):
         if find_thin_parts(positions, triangles[rows], side) and not curve[rows].any():
             resting[rows] = True
     colours = np.where(curve, CURVE_COLOUR, np.where(resting, RESTING_COLOUR, MESH_COLOUR))
-    fig = __import__("matplotlib.pyplot", fromlist=["figure"]).figure(figsize=GIF_SIZE)
+    fig = __import__("matplotlib.pyplot", fromlist=["figure"]).figure(figsize=CLIP_SIZE)
     axis = fig.add_subplot(projection="3d")
     axis.add_collection3d(Poly3DCollection(positions[triangles], facecolors=colours,
                                            edgecolor=FAINT, linewidths=0.2, alpha=FACE_ALPHA))
@@ -145,15 +145,15 @@ def detection_figure(output):
     fig.suptitle("What geometry.curves takes out of the start")
 
     def draw(frame):
-        axis.view_init(elev=VIEW_ELEVATION, azim=ORBIT_AZIMUTH + ORBIT_TURN * frame / GIF_FRAMES, vertical_axis="y")
+        axis.view_init(elev=VIEW_ELEVATION, azim=ORBIT_AZIMUTH + ORBIT_TURN * frame / CLIP_FRAMES, vertical_axis="y")
 
-    save_animation(fig, draw, GIF_FRAMES, output, GIF_FPS)
+    save_animation(fig, draw, CLIP_FRAMES, output, CLIP_FPS)
 
 
 def main():
     data, out = probe_into_folder(__doc__, SOURCES)
     ribbon_figure(data, out / "curves-ribbon.png")
-    detection_figure(out / "curves-detection.gif")
+    detection_figure(out / "curves-detection.webp")
     return 0
 
 

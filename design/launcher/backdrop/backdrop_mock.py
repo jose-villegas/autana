@@ -2,7 +2,7 @@
 back ridge layers and the front fill carrying the sky gradient, each drawn
 with screen-fixed scanline dither, and a tap and a strum on the spring line.
 The figures are the firmware defaults (launcher/main/shell/ui/ui_ridge.c and
-ridge_theme.h), without the breath; it renders pluck.gif to judge the look
+ridge_theme.h), without the breath; it renders pluck.webp to judge the look
 without a board.
 
     python design/launcher/backdrop/backdrop_mock.py <out-dir>
@@ -19,6 +19,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "launcher/tools"))
 from asset import table_asset
+from docs.figures import save_animation
 from gfx import curve_asset
 from render.colour_maths import oklab_from_linear, oklab_to_linear, srgb_decode, srgb_encode_byte
 
@@ -108,7 +109,6 @@ def frame(t_ms):
 
 def main():
     out = Path(sys.argv[1])
-    out.mkdir(parents=True, exist_ok=True)
     frames, last_strum = [], None
     for f in range(int(FPS * SECONDS)):
         if f == 12:
@@ -120,7 +120,7 @@ def main():
                 last_strum = x
         frames.append(frame(f * 1000 / FPS))
         advance(1000 / FPS)
-    frames[0].save(out / "pluck.gif", save_all=True, append_images=frames[1:], duration=1000 // FPS, loop=0)
+    save_animation(frames, out / "pluck.webp", 1000 / FPS)
 
 
 if __name__ == "__main__":

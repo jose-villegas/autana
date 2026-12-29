@@ -62,7 +62,7 @@ lake and grove with scripted tilt through the input filter, painting
 through the shared material shading code into the host framebuffer. Its
 landscape render is checked for size only (`|nopin`).
 `make_volcano_clip.py` renders that scene, rotates each panel by its
-scripted tilt angle, and encodes the loop as a GIF.
+scripted tilt angle, and encodes the loop as a WebP.
 
 ## Images in the docs
 

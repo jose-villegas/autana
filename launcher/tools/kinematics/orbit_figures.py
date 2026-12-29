@@ -6,7 +6,7 @@ from kinematics_figures import (DISPLAY, PANEL_SIZE, PANEL_TITLE_ROOM, ROOT,
                                 VIEW_AZIMUTH, VIEW_ELEVATION, read_define)
 from docs.figures import probe_into_folder
 from docs.plot_style import (FAINT, INK, LABEL_SIZE, MUTED, SLOTS, TITLE_SIZE,
-                             figure, save, save_animation, subplots, wire_sphere, GIF_FPS,
+                             figure, save, save_animation, subplots, wire_sphere, CLIP_FPS,
                              WIRE_WIDTH, WIRE_SAMPLES)
 import numpy as np
 from matplotlib.lines import Line2D
@@ -122,7 +122,7 @@ def orbit_animation(data, output):
     draw(0)
     fig.canvas.draw()
     fig.set_layout_engine("none")
-    save_animation(fig, draw, len(samples), output, GIF_FPS)
+    save_animation(fig, draw, len(samples), output, CLIP_FPS)
 
 
 def decay_figure(data, output):
@@ -235,7 +235,7 @@ def fit_figure(data, output):
 
 def main():
     data, out = probe_into_folder(__doc__, SOURCES)
-    orbit_animation(data, out / "orbit-fling.gif")
+    orbit_animation(data, out / "orbit-fling.webp")
     decay_figure(data["decay"], out / "orbit-fling-decay.png")
     reset_figure(data["reset"], out / "orbit-reset-spring.png")
     fit_figure(data["fit"], out / "orbit-fit-distance.png")

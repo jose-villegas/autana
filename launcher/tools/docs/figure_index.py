@@ -30,8 +30,8 @@ IMAGES = "docs/images"
 THUMBNAILS = "docs/tools/figure-thumbnails"
 THUMBNAIL_WIDTH = 160
 THUMBNAIL_FRAME_MS = 200  # a copy shows a frame at least this long, which keeps it small
-ANIMATIONS = (".gif", ".webp")
-PICTURES = (".png", *ANIMATIONS)
+ANIMATION = ".webp"
+PICTURES = (".png", ANIMATION)
 NOTHING = "—"
 MARKDOWN_IMAGE = re.compile(r"!\[([^\]]*)\]\(\s*(?:<([^>]*)>|([^)\s]+))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
 # ![alt][label], ![alt][] and ![alt], each naming a `[label]: target` definition.
@@ -103,7 +103,7 @@ def cell(text):
 def picture(image, source):
     """The Picture cell: the thumbnail, linking to the image; `source` opens a still."""
     from PIL import Image
-    if image.endswith(ANIMATIONS):
+    if image.endswith(ANIMATION):
         shown, width = thumbnail_of(image), THUMBNAIL_WIDTH
     else:
         with Image.open(source) as still:
@@ -149,7 +149,7 @@ def index(owner, check=False, root=ROOT):
     tracked = set(tracked_files(root))
     differences += [f"missing {image}, shown in {', '.join(page for page, _ in pages)}"
                     for image, pages in sorted(shown.items()) if image not in tracked]
-    wanted = {thumbnail_of(image): image for image in images if image.endswith(ANIMATIONS)}
+    wanted = {thumbnail_of(image): image for image in images if image.endswith(ANIMATION)}
     kept = set(tracked_files(root, [THUMBNAILS])) | {thumbnail for thumbnail in wanted if (root / thumbnail).is_file()}
     sources = readable(root, [*images, *sorted(kept & set(wanted))])
     with tempfile.TemporaryDirectory() as work:

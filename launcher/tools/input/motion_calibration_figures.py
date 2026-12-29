@@ -161,7 +161,7 @@ def fit_figure(data, output):
 def main():
     model = DeviceModel()
     data, output, _ = probe_data(__file__, ("imu_rest.c", "imu_calib.c"), __doc__, *pose_matrices(model))
-    round_figure(data, model, output / "motion-calibration-round.gif")
+    round_figure(data, model, output / "motion-calibration-round.webp")
     fit_figure(data, output / "motion-calibration-fit.png")
 
 

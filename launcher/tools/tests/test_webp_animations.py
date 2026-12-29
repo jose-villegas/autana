@@ -1,5 +1,5 @@
-"""save_animation picks the format by name; a WebP keeps true colour and whole-ms delays, is lossy only where that is
-smaller and not noticeable, and the same frames give the same bytes everywhere. clip joins AVIs through black."""
+"""save_animation writes a WebP: it keeps true colour and whole-ms delays, is lossy only where that is
+much smaller and not noticeable, and the same frames give the same bytes everywhere. clip joins AVIs through black."""
 import hashlib
 import io
 import pathlib
@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image, features
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from docs import figure_index, figures, plot_style  # noqa: E402
+from docs import figure_index, figures  # noqa: E402
 from render import avi_to_mp4  # noqa: E402
 from render.compare_images import compare, load_frames  # noqa: E402
 import test_figures  # noqa: E402
@@ -54,28 +54,16 @@ class Folder(test_figures.Folder):
 
 
 class FormatTests(Folder):
-    def test_the_suffix_picks_the_format(self):
-        for name, wanted in (("a.gif", "GIF"), ("deep/a.webp", "WEBP")):
-            figures.save_animation(flat(3), self.folder / name, 100)
-            with Image.open(self.folder / name) as image:
-                self.assertEqual((image.format, image.n_frames, image.info["loop"]), (wanted, 3, 0))
+    def test_an_animation_is_a_looping_webp(self):
+        figures.save_animation(flat(3), self.folder / "deep/a.webp", 100)
+        with Image.open(self.folder / "deep/a.webp") as image:
+            self.assertEqual((image.format, image.n_frames, image.info["loop"]), ("WEBP", 3, 0))
 
     def test_another_suffix_is_refused_and_writes_nothing(self):
-        with self.assertRaisesRegex(ValueError, "a .gif or a .webp"):
-            figures.save_animation(flat(2), self.folder / "a.png", 100)
+        for name in ("a.gif", "a.png"):
+            with self.assertRaisesRegex(ValueError, "is a .webp"):
+                figures.save_animation(flat(2), self.folder / name, 100)
         self.assertEqual(list(self.folder.iterdir()), [])
-
-    def test_a_webp_keeps_whole_milliseconds_where_a_gif_keeps_centiseconds(self):
-        frames = flat(4)
-        figures.save_animation(frames, self.folder / "a.webp", 1000 / 15)
-        figures.save_animation(frames, self.folder / "a.gif", 1000 / 15)
-        self.assertEqual(figures.animation_delays(self.folder / "a.webp"), [67, 66, 67, 67])
-        self.assertEqual(figures.animation_delays(self.folder / "a.gif"), [70, 60, 70, 70])
-
-    def test_a_webp_takes_exactly_one_of_frame_ms_and_delays(self):
-        for wrong in ({}, {"frame_ms": 50, "delays": [50, 50]}, {"delays": [50]}):
-            with self.assertRaises(ValueError):
-                figures.save_animation(flat(2), self.folder / "a.webp", **wrong)
 
 
 class QualityTests(Folder):
@@ -92,6 +80,11 @@ class QualityTests(Folder):
             figures.save_animation(noisy(4), self.folder / "a.webp", 100)
         self.assertTrue(is_lossless(self.folder / "a.webp"))
 
+    def test_a_lossy_copy_that_saves_too_little_is_not_kept(self):
+        with mock.patch.object(figures, "LOSSY_SHARE", 0.01):
+            figures.save_animation(noisy(4), self.folder / "a.webp", 100)
+        self.assertTrue(is_lossless(self.folder / "a.webp"))
+
     def test_flat_colour_is_lossless_because_that_is_smaller(self):
         frames, out = flat(6), self.folder / "a.webp"
         figures.save_animation(frames, out, 100)
@@ -102,12 +95,6 @@ class QualityTests(Folder):
         frames, out = noisy(3), self.folder / "a.webp"
         figures.save_animation(frames, out, 100, lossless=True)
         self.assertIsNone(compare(load_frames(out), [Image.fromarray(frame) for frame in frames]))
-
-    def test_a_plot_is_lossless(self):
-        fig, axis = plot_style.subplots(1, 1, (2, 2))
-        with mock.patch.object(figures, "save_animation") as saved:
-            plot_style.save_animation(fig, lambda index: axis.plot([0, index]), 2, self.folder / "a.webp", 10)
-        self.assertIs(saved.call_args.kwargs["lossless"], True)
 
     def test_the_distance_pairs_frames_by_time_when_the_encoder_merged_some(self):
         frames = [solid(20), solid(20), solid(20), solid(200)]

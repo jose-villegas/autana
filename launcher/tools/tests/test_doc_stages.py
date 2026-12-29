@@ -617,7 +617,7 @@ class FullGpuSchedulingTests(unittest.TestCase):
             (command, log), = orbits
             self.assertEqual(command[1:], [stages.ROOT / "launcher/tools/r3d/cards/octahedral/orbit.py",
                                            Path("other.scene.toml"), "--object", "hall", "--material", "urn", "--side",
-                                           4, "--out", out / "render/gpu/impostor-orbit.gif"],
+                                           4, "--out", out / "render/gpu/impostor-orbit.webp"],
                              "the orbit is admitted as one more worker, under ORBIT_BYTES")
             self.assertEqual(log, work / "orbit.log")
             self.assertEqual(sheets.call_args.args[0], 'light fits')

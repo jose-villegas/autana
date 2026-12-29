@@ -66,9 +66,9 @@ planar projection.<sup>[[146]](../../Citations.md#blinn-1988)</sup>
 
 | Shape | Warp off | Warp on |
 |---|---|---|
-| BLOB | ![BLOB with warp off](../../images/render/contact-blob-warp-0.gif) | ![BLOB with warp on](../../images/render/contact-blob-warp-1.gif) |
-| FEET | ![FEET with warp off](../../images/render/contact-feet-warp-0.gif) | ![FEET with warp on](../../images/render/contact-feet-warp-1.gif) |
-| SILHOUETTE | ![SILHOUETTE with warp off](../../images/render/contact-silhouette-warp-0.gif) | ![SILHOUETTE with warp on](../../images/render/contact-silhouette-warp-1.gif) |
+| BLOB | ![BLOB with warp off](../../images/render/contact-blob-warp-0.webp) | ![BLOB with warp on](../../images/render/contact-blob-warp-1.webp) |
+| FEET | ![FEET with warp off](../../images/render/contact-feet-warp-0.webp) | ![FEET with warp on](../../images/render/contact-feet-warp-1.webp) |
+| SILHOUETTE | ![SILHOUETTE with warp off](../../images/render/contact-silhouette-warp-0.webp) | ![SILHOUETTE with warp on](../../images/render/contact-silhouette-warp-1.webp) |
 
 The offset is $`r\sqrt{1-e^2}/e`$ and the stretch is $`1/e`$.
 Here $`r`$ is the smaller horizontal half extent or the foot radius, and

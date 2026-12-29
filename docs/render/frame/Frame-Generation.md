@@ -154,7 +154,7 @@ The screen edge opens most holes on a turn: a guard band, drawing a few
 pixels past each edge, would remove them. Uncovered background behind thin
 near objects (a lamp post, chair legs) is what is left.
 
-![Bistro: the generated frames around the one with the most holes](../../images/render/framegen-bistro.gif)
+![Bistro: the generated frames around the one with the most holes](../../images/render/framegen-bistro.webp)
 
 ## Cost on the board
 

@@ -3,9 +3,9 @@
 A skinned mesh is a mesh plus two pack entries. SKEL holds the joint tree and
 its rest pose; SKIN holds, per vertex, which joints move it and by how much.
 
-![A skinned mesh's joints as dots and each joint's link to its parent, in the bind pose and over one clip](../../images/render/skin-skeleton.gif)
+![A skinned mesh's joints as dots and each joint's link to its parent, in the bind pose and over one clip](../../images/render/skin-skeleton.webp)
 
-![Each vertex in its joints' colours blended by weight, the same with the joints drawn, and how much its joints mix: dark where one joint owns it, white where two share it evenly](../../images/render/skin-weights.gif)
+![Each vertex in its joints' colours blended by weight, the same with the joints drawn, and how much its joints mix: dark where one joint owns it, white where two share it evenly](../../images/render/skin-weights.webp)
 
 | Entry | Holds | Writer and reader | C view |
 |---|---|---|---|
