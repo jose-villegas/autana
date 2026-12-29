@@ -627,6 +627,7 @@ def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None, 
     tile = image.reshape(height, CELLS, width, CELLS, 3).mean(axis=(1, 3))
     texels = covered.reshape(height, CELLS, width, CELLS).all(axis=(1, 3))
     contrast = _contrast(tile, texels)
+    closed = printed is not False
     if printed is None:
         record.update(contrast=round(contrast, 1))
         printed = contrast >= CONTRAST
@@ -644,9 +645,9 @@ def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None, 
             points, faces = _outline(covered, own, tolerance)
         plane = float(np.average(flat[..., 2]))
     else:
-        # A slit between a print and its frame shows the nearest of them.
+        # A slit between a print and its frame shows the nearest of them, and is closed on the board's back too.
         ends = _rasterised(on_tile(reach), covered.shape)[0] >= 0
-        points, faces = _outline(ndimage.binary_fill_holes(ends) if printed else ends, own, tolerance)
+        points, faces = _outline(ndimage.binary_fill_holes(ends) if closed else ends, own, tolerance)
     placed = np.column_stack([points * cell + low, np.full(len(points), plane)]) @ axes
     return Picture(int(src.tri_o[rows[0]]), rows, material, axes, np.array([low[0], high[1], plane]) @ axes,
                    tuple(size), tile, placed, faces, uv)

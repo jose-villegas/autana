@@ -248,6 +248,12 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(len(picture.faces), 2)
         self.assertTrue((picture.tile.min(axis=2) > 0.04).all(), "no black slit")
 
+    def test_a_back_with_a_slit_is_closed_as_its_front_is(self):
+        scene = Scene().sign().frame((-3, -3, 63, 43), (-10, -10, 70, 50))
+        found, report = scene.found(behind=True)
+        self.assertEqual(reasons(report), [("picture", "flat board"), ("picture", "back of a flat board")])
+        self.assertEqual([len(picture.faces) for picture in found], [2, 2])
+
     def test_what_does_not_close_around_the_face_stays(self):
         (picture,), report = self.framed(sides=3).found()
         self.assertEqual(reasons(report), [("picture", "flat board")])
