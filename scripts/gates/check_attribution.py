@@ -5,7 +5,7 @@ import re
 import sys
 
 from pushed_ranges import git
-from tracked import repository
+from tracked import require_inputs, repository
 
 ASSISTANTS = ("Claude", "Anthropic", "Codex", "OpenAI", "ChatGPT", "GPT",
               "Copilot", "Cursor", "Gemini", "OpenCode")
@@ -14,6 +14,7 @@ CREDIT = re.compile(r"^\s*(?:co-authored-by\s*:|(?:🤖\s*)?generated\s+(?:with|
 
 
 def check(source, message):
+    require_inputs(message.strip(), f"message text in {source}")
     refused = False
     for number, line in enumerate(message.splitlines(), 1):
         if CREDIT.match(line):

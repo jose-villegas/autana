@@ -80,6 +80,19 @@ class ShellGateTests(ShellGateTestCase):
                 if not row:
                     self.assertIn('no defined symbols', result.stderr)
 
+    def test_full_format_list_requires_eligible_sources(self):
+        self.git('init', '-q')
+        gate = ROOT / 'scripts/gates/format-file-list.sh'
+        (self.root / 'notes.txt').touch()
+        self.git('add', '.')
+        result = subprocess.run([self.shell, str(gate)], cwd=self.root, capture_output=True, text=True)
+        self.assertIn('nothing to check', result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        subprocess.run([self.shell, str(gate), 'notes.txt'], cwd=self.root, check=True)
+        (self.root / 'source.c').write_text('int x;\n')
+        self.git('add', '.')
+        self.assertEqual(subprocess.check_output([self.shell, str(gate)], cwd=self.root, text=True), 'source.c\n')
+
     def test_empty_script_scans(self):
         self.git('init', '-q')
         for script, shell in [('exec-bits', self.shell), ('shell-scripts', 'bash')]:

@@ -40,7 +40,8 @@ def missing(objects, request=batch):
     """Oids the server reports an error for, asked in batches of 100."""
     gone = []
     for start in range(0, len(objects), 100):
-        gone += [o["oid"] for o in request(objects[start:start + 100]) if "error" in o]
+        replies = require_inputs(request(objects[start:start + 100]), "LFS batch replies")
+        gone += [o["oid"] for o in replies if "error" in o]
     return gone
 
 

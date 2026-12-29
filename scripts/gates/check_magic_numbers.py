@@ -209,27 +209,25 @@ def affected_files(texts, changed, direct):
             and include_closure(path, direct).intersection(changed)}
 
 
-def scan(texts, candidates=None, *, direct):
+def scan(texts, candidates=None, *, direct, full=False):
     clean = {name: blank_comments(text) for name, text in texts.items()
              if protocol_source(name, text)}
-    index = ConstantIndex({name: text for name, text in texts.items() if eligible_c(name, text)})
+    eligible = {name: text for name, text in texts.items() if eligible_c(name, text)}
+    if full:
+        require_inputs(eligible, "eligible C/C++ sources at HEAD")
+    index = ConstantIndex(eligible)
     hits, logged, errors = {}, [], []
     owners = defaultdict(list)
-    for path, text in sorted(texts.items()):
-        restate_source = eligible_c(path, text)
-        is_protocol_source = protocol_source(path, text)
-        if not restate_source and not is_protocol_source:
-            continue
+    for path, text in sorted(eligible.items()):
         skipped, found, invalid = escapes(path, text)
         logged.extend(found)
         errors.extend(invalid)
-        if restate_source:
-            if candidates is None or path in candidates:
-                closure = include_closure(path, direct)
-                group = list(restatements(path, text, index.visible(closure), skipped))
-                if group or candidates is not None:
-                    hits[path, RESTATE] = group
-        if is_protocol_source:
+        if candidates is None or path in candidates:
+            closure = include_closure(path, direct)
+            group = list(restatements(path, text, index.visible(closure), skipped))
+            if group or candidates is not None:
+                hits[path, RESTATE] = group
+        if path in clean:
             source = INCLUDE_DIRECTIVE.sub(lambda match: "\n" * match[0].count("\n"), clean[path])
             for kind, start, end in tokens(source):
                 if kind == "literal" and source[start] == '"':
@@ -289,9 +287,9 @@ def main(argv=None, root=None):
     include_roots = args.include_root or INCLUDE_ROOTS
     started = time.perf_counter()
     try:
-        head_texts = require_inputs(revision_tree(root, "HEAD"), "source files at HEAD")
+        head_texts = revision_tree(root, "HEAD")
         if args.report:
-            hits, logged, errors = scan(head_texts, direct=include_graph(head_texts, include_roots))
+            hits, logged, errors = scan(head_texts, direct=include_graph(head_texts, include_roots), full=True)
             report(hits)
             grown = []
             old = {}
@@ -305,7 +303,7 @@ def main(argv=None, root=None):
             base_changed = {renames.get(path, path) for path in changed} | deleted
             candidates = affected_files(head_texts, changed, head_direct) | {
                 reverse_renames.get(path, path) for path in affected_files(base_texts, base_changed, base_direct)}
-            hits, logged, errors = scan(head_texts, candidates, direct=head_direct)
+            hits, logged, errors = scan(head_texts, candidates, direct=head_direct, full=True)
             old, _, _ = scan(base_texts, {renames.get(path, path) for path in candidates}, direct=base_direct)
             compared = set(hits) | {(reverse_renames.get(path, path), rule) for path, rule in old}
             old = {(path, rule): old.get((renames.get(path, path), rule), []) for path, rule in compared}

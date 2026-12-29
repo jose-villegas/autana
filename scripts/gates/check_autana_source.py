@@ -60,7 +60,7 @@ def run(root):
 def main(argv):
     root = Path(argv[0] if argv else Path(__file__).resolve().parents[2]).resolve()
     result, found = run(root)
-    require_inputs(result.testsRun, "autana tests ran")
+    require_inputs(result.testsRun > len(result.skipped), "autana tests ran")
     for by, path in sorted(set(found)):
         print(f"{Path(by).relative_to(root).as_posix()}: opened {path} - autana asks the device, "
               f"source belongs to source tools", file=sys.stderr)

@@ -30,6 +30,10 @@ class MissingTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "nothing to check"):
                 check_lfs_objects.main()
 
+    def test_empty_batch_response_cannot_confirm_a_pointer(self):
+        with self.assertRaisesRegex(SystemExit, "nothing to check"):
+            check_lfs_objects.missing([("a", 1)], lambda chunk: [])
+
     def test_no_pointers_asks_nothing(self):
         self.assertEqual(check_lfs_objects.missing([], lambda chunk: self.fail("asked")), [])
 
