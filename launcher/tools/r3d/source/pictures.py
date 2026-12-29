@@ -383,10 +383,10 @@ def _welded_parts(corners):
     return connected_components(graph, directed=False)[1][weld[:, 0]]
 
 
-def _ends(src, rest, rows, pictures, axes, low, high, gap):
+def _ends(src, rest, rows, pictures, axes, low, high, gap, planes=None):
     """The Ends of an object's triangles `rest` on its board, the triangles `rows` from `low` to `high` along `axes`
-    now drawn as `pictures`. One moves as a whole: into every outline, and to `gap` short of the plane unless it
-    already crosses it."""
+    now drawn as `pictures`. One moves as a whole: into every outline, and to `gap` short of the plane, or of the
+    lower and upper of `planes`, unless it already crosses it or lies between them."""
     from scipy.spatial import cKDTree
 
     if not len(rest):
@@ -403,7 +403,7 @@ def _ends(src, rest, rows, pictures, axes, low, high, gap):
     away, _ = cKDTree((np.column_stack([xs, ys]) - 0.5) * cell + start).query(corners[..., :2].reshape(-1, 2))
     over = away.reshape(-1, 3) <= reach
     level = (corners[..., 2] >= low - reach) & (corners[..., 2] <= high + reach)
-    plane = float(pictures[0].points[0] @ axes[2])
+    lower, upper = planes or (float(pictures[0].points[0] @ axes[2]),) * 2
     # Corners of one end share a triangle.
     weld = weld_map(corners.reshape(-1, 3))[1].reshape(-1, 3)
     group = _joined(weld, over)
@@ -417,10 +417,10 @@ def _ends(src, rest, rows, pictures, axes, low, high, gap):
         shift = np.zeros(3)
         for picture in pictures:
             shift[:2] += _into_outline(points[:, :2] + shift[:2], picture.points[picture.faces] @ axes[:2].T)
-        if across.max() < plane:
-            shift[2] = plane - gap - points[:, 2].max()
-        elif across.min() > plane:
-            shift[2] = plane + gap - points[:, 2].min()
+        if across.max() < lower:
+            shift[2] = lower - gap - points[:, 2].max()
+        elif across.min() > upper:
+            shift[2] = upper + gap - points[:, 2].min()
         arm = mine.any(axis=1)
         arm |= small & np.isin(part, part[arm])
         out.append(End(rest[arm], np.unique(src.tri_v[rest][mine]), shift @ axes))
@@ -563,10 +563,10 @@ def _flat_boards(src, whole, sides, normals, nearest, focal, held):
     return [out[i] for i in sorted(out)] + backs
 
 
-def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None, texel=None):
+def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None, texel=None, stray=None):
     """The Picture the object's triangles `rows` show from the front of their flat `piece`, on its plane or, for a
     board, on the one at `plane` along `normal`, as far as its triangles `edge` reach. A texel is a drawn `pixel` long
-    unless `texel` says."""
+    unless `texel` says. With `stray` the outline is what shows, slits and all, to within that many drawn pixels."""
     from scipy import ndimage
 
     axes = upright_axes(normal)
@@ -604,7 +604,9 @@ def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None, 
         raise _Rejected("contrast")
     own = on_tile(reach)[..., :2].reshape(-1, 2) * [1, -1] + [0, height * CELLS]
     tolerance = max(STEP_CELLS, 0.5 * pixel / cell.max())
-    if plane is None:
+    if stray is not None:
+        points, faces = _outline(covered, own, max(STEP_CELLS, stray * pixel / cell.max()))
+    elif plane is None:
         points, faces = _outline(covered, own, tolerance)
         plane = float(np.average(flat[..., 2]))
     else:
@@ -631,11 +633,12 @@ def nearest_seen(query, views, face_lens):
     return nearest
 
 
-def find_pictures(src, nearest, focal, held=None):
+def find_pictures(src, nearest, focal, held=None, plain=None):
     """(pictures, report): the Pictures of `src` (mesh_source.load_source's), and a row for every textured face of
     at least SHARE of its object. `nearest(points, normals)` is the least depth a view sees each point's front at,
     infinite where none does, and `focal` the drawn pixels a unit of slope covers. A board with a triangle that is
-    `held` (a mask) keeps its form."""
+    `held` (a mask) keeps its form. The list `plain` is given (its object's triangles, its own, normal, drawn pixel, report
+    row) of each face that only its contrast keeps out."""
     if not len(src.tri_v):
         return [], []
     tri_o, tri_m = np.asarray(src.tri_o), np.asarray(src.tri_m)
@@ -695,6 +698,8 @@ def find_pictures(src, nearest, focal, held=None):
                     picture = _picture(src, taken, rows, normal[i], pixel, record)
             except _Rejected as why:
                 record["reason"] = str(why)
+                if plain is not None and str(why) == "contrast":
+                    plain.append((whole, rows, normal[i], pixel, record))
                 continue
             left = np.setdiff1d(left, taken)
             record.update(status="picture", reason="whole object" if len(taken) > len(rows) else "", triangles=len(taken),

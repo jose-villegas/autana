@@ -153,6 +153,24 @@ each channel.
 Letters fixed straight to a front are not a board. They are the wall rule's:
 see [Lettering on a wall](#lettering-on-a-wall).
 
+### A plain board
+
+A sign whose print is too even for a picture, such as a one-coloured cross, is
+drawn as its own shape in plain colours
+([`source/boards.py`](../../../launcher/tools/r3d/source/boards.py)):
+
+- It passed every test above but `CONTRAST`, its outline takes more than a
+  rectangle's two triangles, and it ends up with fewer triangles than it had.
+- Its outline strays from the source by no more than the switch between
+  [levels](../frame/Levels-of-Detail.md) may.
+- Where a probe sees its edge deeper than that, each side stays on its own plane
+  with the edge between them. Otherwise it is flat, as a sign is.
+- It is taken after the plants. What another rule has stays there, except that
+  the board takes back pieces of its edge from a wall.
+
+Its report rows read `plain board` or `plain flat board`, or `on another's
+board` for its other side.
+
 ### Why a sign was left alone
 
 A face smaller than `SHARE` of its whole source object, or without a texture, has

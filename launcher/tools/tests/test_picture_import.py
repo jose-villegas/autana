@@ -19,7 +19,8 @@ from r3d.source.pictures import Picture  # noqa: E402
 from r3d.texture import held_pages, texture_stage, uv_transfer  # noqa: E402
 from r3d.views.probes import ProbeViews  # noqa: E402
 from tests.r3d_env import baked_start, import_job, needs_llvm  # noqa: E402
-from tests.test_pictures import picture_texture, Scene  # noqa: E402
+from tests.test_boards import CROSS, board  # noqa: E402
+from tests.test_pictures import Scene  # noqa: E402
 
 VIEW = ProbeViews([np.array([30.0, 20.0, 120.0, 0.0, 0.0, -1.0])], [], {"spacing": 100.0})
 IMPORT = """[source]
@@ -38,12 +39,12 @@ triangles = {budget}
 
 
 class PictureImportTests(unittest.TestCase):
-    def job(self, *, on=True, budget=400, arm=(), wall=15):
-        """A sign before a bumpy wall, `wall` quads a side, that the budget makes the simplifier thin."""
+    def job(self, *, on=True, budget=400, arm=(), wall=15, scene=None):
+        """A sign, or `scene`, before a bumpy wall, `wall` quads a side, that the budget makes the simplifier thin."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = pathlib.Path(folder.name)
-        scene = Scene().sign()
+        scene = scene or Scene().sign()
         for quad in arm:
             scene.fan(quad, ((0, 0),) * 4, 0, 0)
         rng = np.random.default_rng(2)
@@ -52,7 +53,7 @@ class PictureImportTests(unittest.TestCase):
         for y in range(wall):
             for x in range(wall):
                 scene.fan([bumps[y, x], bumps[y, x + 1], bumps[y + 1, x + 1], bumps[y + 1, x]], ((0, 0),) * 4, 1, 0)
-        shown = 255 * picture_texture().levels[0][..., :3] ** (1 / 2.2)
+        shown = 255 * scene.texture.levels[0][..., :3] ** (1 / 2.2)
         Image.fromarray(np.rint(shown).astype(np.uint8)).save(root / "print.png")
         (root / "source.mtl").write_text("newmtl plain\nKd 0.5 0.5 0.5\nnewmtl print\nKd 1 1 1\nmap_Kd print.png\n")
         lines = ["mtllib source.mtl", *("v %r %r %r" % tuple(map(float, p)) for p in scene.p),
@@ -111,6 +112,23 @@ class PictureImportTests(unittest.TestCase):
         near = own[own[..., 0] < 60]
         self.assertAlmostEqual(near[:, 2].max(), 0, delta=0.5)
         self.assertEqual(sorted({*np.round(own[own[..., 0] > 60][:, 2], 3)}), [-4, -1])
+
+    @needs_llvm
+    def test_a_plain_cross_goes_through_whole_and_draws_no_page(self):
+        job = self.job(budget=300, scene=board(CROSS))
+        geometry, data = self.baked(job)
+        # The one view looks straight at it, so neither its edge nor its back is seen.
+        self.assertEqual([row["reason"] for row in geometry.mesh_report["pictures"]], ["plain flat board", "unseen"])
+        self.assertEqual(geometry.fixed_count, 10)
+        self.assertEqual(geometry.mesh_report["scene_total"], len(geometry.tris))
+        cross = geometry.positions[geometry.tris[-geometry.fixed_count:]]
+        self.assertEqual({(x, y) for x, y, _ in cross.reshape(-1, 3).round(6).tolist()},
+                         {(float(x), float(y)) for x, y in CROSS})
+        self.assertIsNone(geometry.pages)
+        bundle = levels(data, job.asset_name, True, job.settings.meshlet_triangles)
+        mesh = read_bundle_mesh(mesh_bundle.decode(bundle)[0], job.asset_name)
+        at = np.asarray(mesh.pos) / mesh.position_scale
+        self.assertLessEqual({(float(x), float(y), 0.0) for x, y in CROSS}, {tuple(p) for p in at.tolist()})
 
     @needs_llvm
     def test_levels_and_texture_draw_the_picture(self):
