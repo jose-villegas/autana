@@ -5,9 +5,6 @@ credit = "Amazon Lumberyard Bistro, exterior (Amazon Lumberyard; CC BY 4.0), fro
 [output]
 position_scale = 4
 
-[materials]
-double_sided = ["Foliage_Bux_Hedges46.DoubleSided", "Foliage_Flowers.DoubleSided"]
-
 [process]
 seed = 1
 
