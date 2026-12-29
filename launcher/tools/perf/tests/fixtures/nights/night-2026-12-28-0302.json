@@ -1,0 +1,423 @@
+{
+ "hosts": {
+  "20E8": "book2"
+ },
+ "manifests": {
+  "20E8": {
+   "board": "20E8",
+   "cleanup": "passed",
+   "ended": "2026-12-28T06:48:14.946998+01:00",
+   "lane": "1",
+   "last_attempted": "8190367aa066da389f92b295a10a747804df0c40",
+   "last_image_hash": "2e967b63085b00ab",
+   "last_measured": "8190367aa066da389f92b295a10a747804df0c40",
+   "machine": "44:BD:8D:78:20:E8",
+   "night": "2026-12-28",
+   "selftest": {
+    "board": "20E8",
+    "outcome": "not_run",
+    "report": null,
+    "seconds": 0,
+    "started": null
+   },
+   "started": "2026-12-28T04:09:44.357139+01:00",
+   "steps": [
+    {
+     "build_id": "287489ec2972-diag",
+     "build_seconds": 1313.452947,
+     "commit": "8190367aa066da389f92b295a10a747804df0c40",
+     "image_hash": "2e967b63085b00ab",
+     "measure_seconds": 2689.401577,
+     "outcome": "measured",
+     "position": 2123,
+     "pr": 1830,
+     "report": "00-8190367aa066.json",
+     "role": "anchor",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "1ae93eb608a8-diag",
+     "build_seconds": 341.946333,
+     "commit": "ffd42f257b713b5dc4d3ec458b865899d5347544",
+     "image_hash": "b9b91332ec9fffd7",
+     "measure_seconds": 2476.737224,
+     "outcome": "capture_failed",
+     "position": 2131,
+     "pr": 1839,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "879eaf49886e-diag",
+     "build_seconds": 204.009991,
+     "commit": "d2d66bd379c6f2f8f40e831222878cb83dd58b94",
+     "image_hash": "b9b91332ec9fffd7",
+     "measure_seconds": 2475.835447,
+     "outcome": "capture_failed",
+     "position": 2132,
+     "pr": 1843,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "a3d0a028e420794a629a9b5434b3287f37122919",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2133,
+     "pr": 1841,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "6193554f1be46ecd11dec7f57075dc4626eb78ef",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2134,
+     "pr": 1842,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    }
+   ],
+   "stop_reason": "capture_failures"
+  },
+  "2124": {
+   "board": "2124",
+   "cleanup": "passed",
+   "ended": "2026-12-28T05:51:20.901841+01:00",
+   "lane": "0",
+   "last_attempted": "db49f49096f6ab217aec0477f6fbecb99a7f8ee4",
+   "last_image_hash": "2d0c6bc94b1b9fef",
+   "last_measured": "db49f49096f6ab217aec0477f6fbecb99a7f8ee4",
+   "machine": "44:BD:8D:78:21:24",
+   "night": "2026-12-28",
+   "selftest": {
+    "board": "2124",
+    "outcome": "not_run",
+    "report": null,
+    "seconds": 0,
+    "started": null
+   },
+   "started": "2026-12-28T03:38:22.183005+01:00",
+   "steps": [
+    {
+     "build_id": "ba13ae91c677-diag",
+     "build_seconds": 408.614792,
+     "commit": "db49f49096f6ab217aec0477f6fbecb99a7f8ee4",
+     "image_hash": "2d0c6bc94b1b9fef",
+     "measure_seconds": 2592.407583,
+     "outcome": "measured",
+     "position": 2124,
+     "pr": 1827,
+     "report": "00-db49f49096f6.json",
+     "role": "anchor",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "6a20272713e4-diag",
+     "build_seconds": 97.636835,
+     "commit": "14b1d98a94166f50b71f521f596c85c6686436f6",
+     "image_hash": "c72110cc6238a337",
+     "measure_seconds": 2394.372629,
+     "outcome": "capture_failed",
+     "position": 2125,
+     "pr": 1831,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "358e29046118-diag",
+     "build_seconds": 87.807803,
+     "commit": "31f1edae2dd142d63e334fe853cbc88bc5b5ec2d",
+     "image_hash": "489f5cfc2a263e2a",
+     "measure_seconds": 2387.175476,
+     "outcome": "capture_failed",
+     "position": 2126,
+     "pr": 1832,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "e04098c9ca9cf5e12b5d5037365633738e8fb7a3",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2127,
+     "pr": 1837,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "09668a4474cea74151dec6e5ca9a23efe5e5e167",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2128,
+     "pr": 1828,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "44b77ab1c21af5291e5037fd3d592ef55cf97fc3",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2129,
+     "pr": 1836,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "9db74f9b9936b4ace27ea599fd262293f898caa7",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2130,
+     "pr": 1838,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    }
+   ],
+   "stop_reason": "capture_failures"
+  }
+ },
+ "plan": {
+  "cutoff": "2026-12-28T08:00:00+01:00",
+  "deadline": "2026-12-28T10:00:00+01:00",
+  "from_sha": null,
+  "listed": [
+   "2124",
+   "20E8",
+   "A308"
+  ],
+  "marker": "2026-12-28T03:00:00+01:00",
+  "max_steps": null,
+  "night": "2026-12-28",
+  "started": "2026-12-28T03:02:07.798973+01:00"
+ },
+ "previous": {
+  "20E8": {
+   "board": "20E8",
+   "cleanup": "passed",
+   "ended": "2026-12-27T05:42:52.218487+01:00",
+   "lane": "1",
+   "last_attempted": "8190367aa066da389f92b295a10a747804df0c40",
+   "last_image_hash": "2e967b63085b00ab",
+   "last_measured": "8190367aa066da389f92b295a10a747804df0c40",
+   "machine": "44:BD:8D:78:20:E8",
+   "night": "2026-12-27",
+   "selftest": {
+    "board": "20E8",
+    "outcome": "not_run",
+    "report": null,
+    "seconds": 0,
+    "started": null
+   },
+   "started": "2026-12-27T03:04:30.189756+01:00",
+   "steps": [
+    {
+     "build_id": "d301dff206fe-diag",
+     "build_seconds": 1287.538969,
+     "commit": "8190367aa066da389f92b295a10a747804df0c40",
+     "image_hash": "2e967b63085b00ab",
+     "measure_seconds": 2695.252417,
+     "outcome": "measured",
+     "position": 2123,
+     "pr": 1830,
+     "report": "00-8190367aa066.json",
+     "role": "anchor",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "d58ea2e75c5b-diag",
+     "build_seconds": 344.602497,
+     "commit": "9db74f9b9936b4ace27ea599fd262293f898caa7",
+     "image_hash": "ecd479eba0ea28e4",
+     "measure_seconds": 2477.257426,
+     "outcome": "capture_failed",
+     "position": 2130,
+     "pr": 1838,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "1914ae1ddf7b-diag",
+     "build_seconds": 211.746208,
+     "commit": "ffd42f257b713b5dc4d3ec458b865899d5347544",
+     "image_hash": "b9b91332ec9fffd7",
+     "measure_seconds": 2476.40427,
+     "outcome": "capture_failed",
+     "position": 2131,
+     "pr": 1839,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "d2d66bd379c6f2f8f40e831222878cb83dd58b94",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2132,
+     "pr": 1843,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "a3d0a028e420794a629a9b5434b3287f37122919",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2133,
+     "pr": 1841,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "6193554f1be46ecd11dec7f57075dc4626eb78ef",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2134,
+     "pr": 1842,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    }
+   ],
+   "stop_reason": "capture_failures"
+  },
+  "2124": {
+   "board": "2124",
+   "cleanup": "passed",
+   "ended": "2026-12-27T06:51:55.641481+01:00",
+   "lane": "0",
+   "last_attempted": "db49f49096f6ab217aec0477f6fbecb99a7f8ee4",
+   "last_image_hash": "2d0c6bc94b1b9fef",
+   "last_measured": "db49f49096f6ab217aec0477f6fbecb99a7f8ee4",
+   "machine": "44:BD:8D:78:21:24",
+   "night": "2026-12-27",
+   "selftest": {
+    "board": "2124",
+    "outcome": "failed",
+    "report": "C:\\Users\\ville\\actions-runner-board\\_work\\autana\\autana\\.records\\device\\20261227\\030342_selftest_ville-Villegas-Laptop-9048.md",
+    "seconds": 5689.67153,
+    "started": "2026-12-27T03:03:41.663247+01:00"
+   },
+   "started": "2026-12-27T03:03:41.568356+01:00",
+   "steps": [
+    {
+     "build_id": "5182a60ccca1-diag",
+     "build_seconds": 456.896603,
+     "commit": "db49f49096f6ab217aec0477f6fbecb99a7f8ee4",
+     "image_hash": "2d0c6bc94b1b9fef",
+     "measure_seconds": 2591.054297,
+     "outcome": "measured",
+     "position": 2124,
+     "pr": 1827,
+     "report": "00-db49f49096f6.json",
+     "role": "anchor",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "a73e7ef983aa-diag",
+     "build_seconds": 97.600281,
+     "commit": "14b1d98a94166f50b71f521f596c85c6686436f6",
+     "image_hash": "c72110cc6238a337",
+     "measure_seconds": 2385.908717,
+     "outcome": "capture_failed",
+     "position": 2125,
+     "pr": 1831,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "88e647a8035d-diag",
+     "build_seconds": 76.467959,
+     "commit": "31f1edae2dd142d63e334fe853cbc88bc5b5ec2d",
+     "image_hash": "489f5cfc2a263e2a",
+     "measure_seconds": 2386.356183,
+     "outcome": "capture_failed",
+     "position": 2126,
+     "pr": 1832,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "e04098c9ca9cf5e12b5d5037365633738e8fb7a3",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2127,
+     "pr": 1837,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "09668a4474cea74151dec6e5ca9a23efe5e5e167",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2128,
+     "pr": 1828,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "44b77ab1c21af5291e5037fd3d592ef55cf97fc3",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2129,
+     "pr": 1836,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    }
+   ],
+   "stop_reason": "capture_failures"
+  }
+ }
+}
