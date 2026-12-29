@@ -1,0 +1,13 @@
+[sections:testkit_suite]
+entries:
+    .testkit_suite+
+
+[scheme:testkit_suite]
+entries:
+    testkit_suite -> flash_rodata
+
+[mapping:testkit_suite]
+archive: *
+entries:
+    * (testkit_suite);
+        testkit_suite -> flash_rodata ALIGN(4) KEEP() SORT(name) SURROUND(testkit_suites)

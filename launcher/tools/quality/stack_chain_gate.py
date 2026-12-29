@@ -396,7 +396,7 @@ def runner_registrations(jobs):
         if expanded.returncode:
             raise SpecError(f"{source}: cannot expand suite registrations: {expanded.stderr}")
         suites = [(on_request, suite) for on_request, suite in suites
-                  if re.search(rf"\bsuite_link\s*\(\s*&{re.escape(suite)}_entry\s*\)", expanded.stdout)]
+                  if re.search(rf"\.fn\s*=\s*{re.escape(suite)}\b", expanded.stdout)]
         if not suites:
             continue
         for on_request, suite in suites:
