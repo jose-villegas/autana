@@ -15,6 +15,7 @@
 #include "suites.h"
 #include "unity.h"
 
+#include "collections/bits.h"
 #include "core/memory.h"
 #include "image/pixel/rgb565.h"
 #include "math/geometry/box3f.h"
@@ -842,14 +843,7 @@ test_copy_impostor_switch_holds_both_ways_and_draws_the_copy_colour(void) {
  * them: a copy draws the impostor while its far error, projected at its
  * sphere, is under the LOD limit its own rung bit holds it to. On the heap:
  * the device stack is small. */
-enum {
-    PICK_COPIES = 2,
-    PICK_ALL = (1 << PICK_COPIES) - 1,
-    PICK_REACH = 40,
-    PICK_RIGS_MAX = 2,
-    PICK_NEAREST_DEPTH = 3,
-    PICK_FARTHEST_DEPTH = 40
-};
+enum { PICK_COPIES = 2, PICK_REACH = 40, PICK_RIGS_MAX = 2, PICK_NEAREST_DEPTH = 3, PICK_FARTHEST_DEPTH = 40 };
 
 typedef struct {
     float x[PICK_COPIES], z[PICK_COPIES]; /* each copy's place, the batch's frame */
@@ -963,7 +957,7 @@ pick_census(pick_rig_t* r, float eye_z, uint32_t was) {
     for (int i = 0; i < raster_drawn_count(&r->raster); i++) {
         const r3d_batch_draw_t* kept = raster_drawn_copy(&r->raster, i);
         if (kept != NULL && raster_drawn_at(&r->raster, i)->mesh == &r->far.mesh) {
-            far |= 1U << kept->copy;
+            bits32_set(&far, kept->copy);
         }
     }
     return far;
@@ -982,7 +976,7 @@ pick_draw(pick_rig_t* r, float eye_z, uint32_t was) {
  * a pose it draws the impostor from to one it does not. */
 static float
 pick_threshold(pick_rig_t* r, int copy, bool was_far) {
-    const uint32_t bit = 1U << copy;
+    const uint32_t bit = BITS32_MASK(copy);
     const uint32_t was = was_far ? bit : 0U;
     const float z = r3d_batch_copy_position(&r->batch, copy).z * r->scale;
     float far_eye = z - PICK_FARTHEST_DEPTH * r->scale;
@@ -1090,7 +1084,7 @@ test_a_census_reports_a_level_change_only_when_a_rung_flips(void) {
     TEST_ASSERT_EQUAL_UINT32(0U, pick_census(r, pose, r->rungs));
     TEST_ASSERT_FALSE(raster_census_changed(&r->raster));
     r->settings.lod.tolerance_px = LOOSE_PX;
-    TEST_ASSERT_EQUAL_UINT32(PICK_ALL, pick_census(r, pose, r->rungs));
+    TEST_ASSERT_EQUAL_UINT32(bits32_run(0, PICK_COPIES), pick_census(r, pose, r->rungs));
     TEST_ASSERT_TRUE(raster_census_changed(&r->raster));
     pick_draw(r, pose, r->rungs);
     TEST_ASSERT_FALSE(raster_census_changed(&r->raster));

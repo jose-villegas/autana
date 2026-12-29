@@ -575,7 +575,7 @@ dither_blending(const r3d_lit_mesh_t* mesh, uint32_t* coarse, int blend) {
     const int groups = mesh->lod_group_count;
     const uint32_t* blending = r3d_lod_blending(r3d_lod_arrived(coarse, groups), groups);
     /* No group blending this frame: the plain cull, as with lod.blend off. */
-    return r3d_lod_any(blending, groups) ? blending : NULL;
+    return bits32_any(blending, BITS32_WORDS(groups)) ? blending : NULL;
 }
 
 /* The lens drawn `instance`, kept copy `copy` when not NULL, is drawn with:
