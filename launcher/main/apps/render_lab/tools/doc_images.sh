@@ -186,18 +186,18 @@ run "$W/render_lab_render" --quarter 1 --no-hud --scene capybara-sponza --frames
 run "$PYTHON" launcher/tools/docs/figures.py clip "$W/capybara-sponza-motion.avi" \
     "$OUT/render-lab-capybara-sponza.gif" --fps "1000/$CAPYBARA_SPONZA_DT"
 
-# The README's capybaras: the big one's run, textures asked for, then the herd, each going through black into the
-# next. It stands for the demo's first 3 s and after 15.3 s, waiting for the small one: shown is the run between,
-# with a little of each.
+# The README's capybaras: the big one's run, textures asked for, then through black to the herd. The run starts in
+# full gallop at the blue curtain, so a still of the first frame shows the demo, passes the green and the red one
+# and ends as the animal comes to rest.
 CAPYBARAS_DT=$HERD_DT
-CAPYBARAS_FROM=$((2400 / CAPYBARAS_DT))
-CAPYBARAS_END=$((15920 / CAPYBARAS_DT))
+CAPYBARAS_FROM=$((5920 / CAPYBARAS_DT))
+CAPYBARAS_END=$((15280 / CAPYBARAS_DT))
 run "$W/render_lab_render" --quarter 1 --no-hud --scene capybara-sponza --tune render_lab.textures=1 \
     --frames "$CAPYBARAS_END" --dt "$CAPYBARAS_DT" \
     -o "$W/capybaras-run.bmp" --video "$W/capybaras-run.avi" 2> "$W/capybaras-run.log"
 run "$PYTHON" launcher/tools/docs/figures.py clip "$W/capybaras-run.avi" "$W/herd-motion.avi" \
     "$OUT/render-lab-capybaras.webp" --fps "1000/$CAPYBARAS_DT" --pixels 2 \
-    --cut 1 "$CAPYBARAS_FROM" "$CAPYBARAS_END" --fade 1 --fade 2
+    --cut 1 "$CAPYBARAS_FROM" "$CAPYBARAS_END" --fade 1
 
 # One still of the same run, early enough that the capybara is close and its
 # contact blob shows on the floor: the demo casts a silhouette, so ask for the blob.
