@@ -141,7 +141,7 @@ convert_frame(affine2x_t inverse, int out_w, int out_h, int32_t stride, uint8_t*
                 continue;
             }
             uint8_t* dst = buf + (size_t)(out_h - 1 - mapped.y) * stride + mapped.x * SCREENSHOT_BMP_PIXEL_BYTES;
-            SCREENSHOT_BMP_STORE_PIXEL(dst, pixels[px]);
+            screenshot_bmp_store_pixel(dst, pixels[px]);
         }
     }
 }

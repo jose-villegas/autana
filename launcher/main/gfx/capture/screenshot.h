@@ -18,15 +18,13 @@ screenshot_bmp_row_stride(int32_t width) {
     return ((width * SCREENSHOT_BMP_PIXEL_BYTES + 3) / 4) * 4;
 }
 
-/* At the host renderer's -O1 an inline call changes register allocation in the transform loop. */
-#define SCREENSHOT_BMP_STORE_PIXEL(out, pixel)                                                                         \
-    do {                                                                                                               \
-        uint8_t* const bgr_ = (out);                                                                                   \
-        const uint32_t rgb_ = rgb565be_to_rgb888(pixel);                                                               \
-        bgr_[0] = (uint8_t)rgb_;                                                                                       \
-        bgr_[1] = (uint8_t)(rgb_ >> CHAR_BIT);                                                                         \
-        bgr_[2] = (uint8_t)(rgb_ >> (2 * CHAR_BIT));                                                                   \
-    } while (0)
+static inline void
+screenshot_bmp_store_pixel(uint8_t* out, rgb565be_t pixel) {
+    const uint32_t rgb = rgb565be_to_rgb888(pixel);
+    out[0] = (uint8_t)rgb;
+    out[1] = (uint8_t)(rgb >> CHAR_BIT);
+    out[2] = (uint8_t)(rgb >> (2 * CHAR_BIT));
+}
 
 /* BMP fixes the byte offsets and little-endian order independently of struct padding and host byte order. */
 static inline void
