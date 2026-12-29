@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image, features
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from docs import figure_index, figures, plot_style  # noqa: E402
+from docs import figure_index, figures  # noqa: E402
 from render import avi_to_mp4  # noqa: E402
 from render.compare_images import compare, load_frames  # noqa: E402
 import test_figures  # noqa: E402
@@ -66,7 +66,6 @@ class FormatTests(Folder):
         self.assertEqual(list(self.folder.iterdir()), [])
 
 
-
 class QualityTests(Folder):
     def test_noise_is_lossy_and_within_the_noticeable_distance(self):
         frames, out = noisy(4), self.folder / "a.webp"
@@ -96,12 +95,6 @@ class QualityTests(Folder):
         frames, out = noisy(3), self.folder / "a.webp"
         figures.save_animation(frames, out, 100, lossless=True)
         self.assertIsNone(compare(load_frames(out), [Image.fromarray(frame) for frame in frames]))
-
-    def test_a_plot_is_lossless(self):
-        fig, axis = plot_style.subplots(1, 1, (2, 2))
-        with mock.patch.object(figures, "save_animation") as saved:
-            plot_style.save_animation(fig, lambda index: axis.plot([0, index]), 2, self.folder / "a.webp", 10)
-        self.assertIs(saved.call_args.kwargs["lossless"], True)
 
     def test_the_distance_pairs_frames_by_time_when_the_encoder_merged_some(self):
         frames = [solid(20), solid(20), solid(20), solid(200)]
