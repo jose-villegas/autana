@@ -143,6 +143,35 @@ class Light(unittest.TestCase):
         self.assertEqual(mask.shape, (8, 8))
 
 
+class Parts(unittest.TestCase):
+    """Which connected parts of a quad stay, a texel seeing background from `missing` of the eyes that see it."""
+
+    def kept(self, missing):
+        mask = missing >= 0
+        card = dict(c=np.zeros(3), a=np.array([1.0, 0, 0]), b=np.array([0, 1.0, 0]), lo=np.zeros(2),
+                    hi=np.array(mask.shape[::-1], float))
+
+        def support(points):
+            x, y = points[:, :2].astype(int).T
+            return np.ones(len(points)), missing[y, x]
+
+        emit.filter_parts(card, mask, support)
+        return mask
+
+    def test_a_leaf_alone_in_the_open_goes_and_the_crowns_ragged_edge_stays(self):
+        missing = np.full((8, 12), -1.0)
+        missing[:, :6], missing[:, 5] = 0.1, 1.0
+        missing[2:5, 8:11] = 0.9
+        kept = self.kept(missing)
+        self.assertTrue(kept[:, :6].all())
+        self.assertFalse(kept[:, 6:].any())
+
+    def test_a_leaf_that_covers_leaves_for_some_eyes_stays(self):
+        missing = np.full((8, 12), -1.0)
+        missing[2:5, 8:11] = 0.6
+        self.assertEqual(self.kept(missing).sum(), 9)
+
+
 class Pages(unittest.TestCase):
     def test_a_page_holds_one_layer(self):
         masks = [np.ones((40, 20), bool)] * 6

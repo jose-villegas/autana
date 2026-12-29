@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
+from scipy import ndimage
 
 from r3d import log
 from r3d.cards.bake import MIN_TEXELS, QUAD_TRIANGLES, bake_card, corner_colours, silhouette_rule
@@ -35,6 +36,8 @@ SIDE_PERCENTILES = dict(min=0, median=50, p90=90, max=100)
 UNIT_SAMPLE_MIN = 1024
 # A bar must retain a supersample even if its width is below one whole texel.
 UNIT_TEXEL_PER_BAR_WIDTH = 2
+# Most of a clump part's visible weight that may see background: at a half, a crown loses edge its outline needs.
+PART_MISSING_MAX = 0.75
 
 
 def card_rules(src, settings, *, carve, recorder=NULL_RECORDER):
@@ -366,7 +369,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
         shape, report = bake_shape(src, group.material, active_ids, active_samples, active_weights, batches,
                                    card_query, epsilon, owners=owners[kept], copy_weights=copy_weights,
                                    measure_silhouettes=measure_silhouettes, measure_spill=measure_spill,
-                                   support=support if retry is not None else None, capped=layered,
+                                   support=support if layered or retry is not None else None, capped=layered,
                                    side=PAGE_SIDE if layered is None else clumps.PAGE_SIDE)
         if shape is not None:
             shape['rule'] = dict(match=match)
@@ -455,6 +458,14 @@ def filter_mask(card, mask, support):
     mask[mask] = 2 * missing <= visible
 
 
+def filter_parts(card, mask, support):
+    """Drop a connected part of a clump's quad when more than PART_MISSING_MAX of its weight sees background: a leaf
+    flattened into the open goes and the crown's ragged edge stays."""
+    part = ndimage.label(mask, np.ones((3, 3)))[0][mask]
+    visible, missing = (np.bincount(part, weight) for weight in support(texel_centres(card, mask)))
+    mask[mask] = (missing <= PART_MISSING_MAX * visible)[part]
+
+
 def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *, owners, measure_silhouettes,
                measure_spill=None, copy_weights=None, sampling=None, support=None, capped=None, side=PAGE_SIDE):
     """Bake batches and measure per-object coverage, silhouette and spill. Past the cap of `capped` there is no
@@ -502,7 +513,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
                 continue
             card, mask, albedo, coverage = baked
             if support is not None:
-                filter_mask(card, mask, support)
+                (filter_parts if capped else filter_mask)(card, mask, support)
                 if not mask.any():
                     continue
             relative = points - card['c']

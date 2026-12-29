@@ -133,6 +133,10 @@ layer. Each layer gets the share of texels its pieces show from the plane's two
 sides, so rare blossoms keep their share. A page draws in one hue, so the
 layers have separate pages.
 
+A plane flattens its set, which can move a leaf out into the open, where a near
+camera sees a floating block. A connected part of a quad is dropped when more
+than `PART_MISSING_MAX` of its view weight sees background.
+
 The planes cross in the plant's own shade. Each texel therefore takes its light
 at the piece it shows, once from the front and once from behind. The pieces are
 finer than a pixel, so each quad is scaled to their mean in linear light.
