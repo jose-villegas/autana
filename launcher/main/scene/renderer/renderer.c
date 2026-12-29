@@ -327,6 +327,9 @@ set_textured(scene_t* scene, int i, bool on, scene_failure_t* why) {
         return false;
     }
     r3d_mesh_textures_t* block = r->texturing;
+    if (on && block->texels == NULL) {
+        (void)copy_texels(block); /* scene_textures_yield() freed them; refused, they stay in the pack */
+    }
     /* Drawn plain a cut (MASK1) fills its whole card and a picture is blank,
      * so they never turn off, and a flat-shaded mesh, which draws plain,
      * cannot take one. Opened before a mesh swap, they must still fit the
@@ -412,6 +415,70 @@ scene_renderer_open_always(scene_t* scene) {
         tint_mesh(scene, r);
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+}
+
+/* Points the textures renderer `i` of `scene` opened back into the pack and frees their copies; whether any were. */
+static bool
+return_texels(const scene_t* scene, int i) {
+    const scene_renderer_t* r = &scene->renderers[i];
+    if (!r->texturing_owner || r->texturing->texels == NULL) {
+        return false;
+    }
+    const char* mesh_id = scene->asset.renderers[i].mesh;
+    uint8_t* copies = r->texturing->texels;
+    asset_view_t uvs;
+    if (r3d_texture_open_uvs(scene->pack, mesh_id, &uvs) != ASSET_OK
+        || r3d_mesh_textures_open(&uvs, scene->pack, mesh_id, &r->mesh, r->texturing) != ASSET_OK) {
+        r->texturing->texels = copies; /* a mesh swapped in since does not fit them */
+        return false;
+    }
+    memory_free(copies);
+    return true;
+}
+
+/* Has `scene` draw without the textures that need not draw, and frees them; whether it held any. */
+static bool
+return_textures(scene_t* scene) {
+    bool held = false;
+    /* The renderers that share a block let go before its owner frees it. */
+    for (int owners = 0; owners < 2; owners++) {
+        for (int i = 0; i < scene->asset.renderer_count; i++) {
+            scene_renderer_t* r = &scene->renderers[i];
+            if (r->texturing == NULL || r->texturing_owner != (owners == 1)) {
+                continue;
+            }
+            const bool drew_tiles = r->mesh.texturing == &r->texturing->texturing && !r->mesh.tiles_plain;
+            const bool always = always_textured(r);
+            if (drew_tiles) {
+                (void)set_textured(scene, i, false, NULL);
+            }
+            if (!always) {
+                scene_renderer_texturing_free(r);
+            }
+            held |= drew_tiles || !always;
+        }
+    }
+    return held;
+}
+
+const char*
+scene_textures_yield(scene_t* const* scenes, int count) {
+    (void)scene_tints_drop(scenes, count); /* they point into the texels */
+    bool texels = false;
+    for (int k = 0; k < count; k++) {
+        scenes[k]->tints_due = true;
+        for (int i = 0; i < scenes[k]->asset.renderer_count; i++) {
+            texels |= return_texels(scenes[k], i);
+        }
+    }
+    if (texels) {
+        return "drawn from the pack, slower";
+    }
+    bool textures = false;
+    for (int k = 0; k < count; k++) {
+        textures |= return_textures(scenes[k]);
+    }
+    return textures ? "not drawn" : NULL;
 }
 
 void

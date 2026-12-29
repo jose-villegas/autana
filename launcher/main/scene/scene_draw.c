@@ -463,6 +463,11 @@ log_refused(const scene_t* scene) {
              (unsigned)app_heap_free_bytes(), (unsigned)app_heap_largest_block());
 }
 
+static __attribute__((noinline)) void
+log_yielded(const scene_t* scene, const char* textures) {
+    ESP_LOGW("scene", "no room to draw '%s' beside its textures: they are %s", scene->root->id, textures);
+}
+
 void
 scene_set_contact(entity_t renderer, const scene_contact_t* contact) {
     scene_row_t row;
@@ -537,9 +542,18 @@ draw_active(uint32_t dt_ms, int quarter, int width, int height) {
         raster->probes = scene_probes(scene->root->root);
         raster->light_transfer = scene->light_transfer;
         raster->tonemap_white = scene->tonemap_white;
-        render_context_set_batches(render_context_main(), drawn.batch_draws, batches);
-        fit_tints(count);
-        rendered = render_context_draw(render_context_main(), drawn.instances, count, &drawn_view, camera->clear);
+        const char* yielded = NULL;
+        const char* next = NULL;
+        do {
+            yielded = next;
+            render_context_set_batches(render_context_main(), drawn.batch_draws, batches);
+            fit_tints(count);
+            rendered = render_context_draw(render_context_main(), drawn.instances, count, &drawn_view, camera->clear);
+            next = rendered ? NULL : scene_textures_yield(drawn_scenes, drawn_scene_count);
+        } while (next != NULL);
+        if (rendered && yielded != NULL) {
+            log_yielded(scene, yielded);
+        }
         if (rendered) {
             render_context_record_frame(render_context_main(), dt_ms);
         }

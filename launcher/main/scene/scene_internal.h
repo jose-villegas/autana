@@ -131,6 +131,14 @@ void scene_renderer_texturing_free(scene_renderer_t* r);
  * they fit; also when a draw comes to want more than the tints left. Without
  * room for any, or for the grouping, the materials draw in their own hue. */
 void scene_tints_fit(scene_t* const* scenes, int count, size_t wanted);
+/* Drops every tint of `scenes`, for all to be made afresh; whether any was. */
+bool scene_tints_drop(scene_t* const* scenes, int count);
+
+/* For a draw refused its memory: frees what `scenes`' textures hold that costs
+ * the picture least. First their texels' copies, drawn from the pack after,
+ * then all textures but those that always draw. Says which, or NULL when they
+ * hold no more. Turning textures on again takes both back. */
+const char* scene_textures_yield(scene_t* const* scenes, int count);
 
 /* Opens, at load, the textures of every static renderer whose mesh has some
  * that always draw (r3d_texture_mesh_always()), its tiles plain. Fails with
@@ -502,7 +510,8 @@ void scene_checkpoint_capture(checkpoint_t* saved, scene_t* scene);
 /* Readies `saved` to be restored over tints made or freed since its capture:
  * every scene holds the tints it was saved with, made again where they are not
  * those held now, or, saved waiting for them, the ones its mesh got since.
- * False when they do not fit; the scene then makes its own at its next draw. */
+ * False when they do not fit, or the textures they tint are gone; the scene
+ * then makes its own at its next draw. */
 bool scene_draw_checkpoint_prepare(checkpoint_t* saved);
 bool scene_tints_checkpoint_prepare(checkpoint_t* saved, scene_t* scene);
 void scene_animation_checkpoint_capture(checkpoint_t* saved, scene_t* scene);

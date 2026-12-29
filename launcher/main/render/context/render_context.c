@@ -135,15 +135,14 @@ render_context_record_frame(const render_context_t* context, uint32_t dt_ms) {
 
 void
 render_context_drop_scratch(render_context_t* c) {
-    if (c->take == NULL) {
-        memory_free(c->scratch);
-    }
+    memory_free(c->scratch);
     raster_curve_storage_free(&c->curve_storage);
     c->scratch = NULL;
     c->scratch_bytes = 0;
     c->raster.scratch = NULL;
     render_partial_forget(&c->partial); /* the picture went with it */
     c->composed_again = NULL;
+    c->kept = false;
     render_settle_release(&c->settle);
 }
 
@@ -159,15 +158,7 @@ render_context_release(render_context_t* c) {
     framegen_target_free(&c->framegen);
     render_settle_release(&c->settle);
     free_view_state(c);
-    const memory_take_fn take = c->take;
     *c = RENDER_CONTEXT_DEFAULT;
-    c->take = take;
-}
-
-void
-render_context_set_take(render_context_t* c, memory_take_fn take) {
-    render_context_drop_scratch(c);
-    c->take = take;
 }
 
 /* Frame generation's measurements, gone: the next pair measures them. */
@@ -300,46 +291,8 @@ current_step(const render_context_t* c) {
     return c->policy == RENDER_STEPPED ? c->control.step : c->predict.step;
 }
 
-image_format_t
-render_context_debug_view_widest(void) {
-    image_format_t widest = 0;
-#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-    for (size_t i = 0; i < sizeof views / sizeof views[0]; i++) {
-        const image_format_t format = views[i].attachment(NULL).format;
-        if (IMAGE_PITCH(format, 1) > IMAGE_PITCH(widest, 1)) {
-            widest = format;
-        }
-    }
-#endif
-    return widest;
-}
-
-/* The scratch the raster needs as it stands, and in a build that can show a
- * debug view no less than with the widest view's pixels: showing a view, or
- * another after it, then needs no larger block; one row more at its tail
- * (RENDER_COMPOSE_AGAIN_ROW_BYTES). Keep the attachment
- * locals off the raster draw's stack chain. */
-static __attribute__((noinline)) size_t
-scratch_bytes_with_view(render_context_t* c) {
-    size_t needed = raster_scratch_bytes(&c->raster);
-#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-    if (c->raster.attachment_count <= (int)(sizeof c->debug_view_attached / sizeof c->debug_view_attached[0])) {
-        const raster_attachment_t widest = {.format = render_context_debug_view_widest()};
-        const raster_attachment_t* const attached[] = {&widest};
-        const raster_attachment_t* const* shown = c->raster.attachments;
-        const int count = c->raster.attachment_count;
-        c->raster.attachments = attached;
-        c->raster.attachment_count = 1;
-        const size_t with_widest = raster_scratch_bytes(&c->raster);
-        c->raster.attachment_count = count;
-        c->raster.attachments = shown;
-        needed = with_widest > needed ? with_widest : needed;
-    }
-#endif
-    return needed + RENDER_COMPOSE_AGAIN_ROW_BYTES;
-}
-
-/* The scratch this draw needs. Dynamic resolution needs the finest step's,
+/* The scratch this draw needs, one row more at its tail
+ * (RENDER_COMPOSE_AGAIN_ROW_BYTES). Dynamic resolution needs the finest step's,
  * so a step never allocates. */
 static size_t
 scratch_needed(render_context_t* c) {
@@ -349,7 +302,7 @@ scratch_needed(render_context_t* c) {
         c->raster.width = c->ladder.steps[0].width;
         c->raster.height = c->ladder.steps[0].height;
     }
-    const size_t needed = scratch_bytes_with_view(c);
+    const size_t needed = raster_scratch_bytes(&c->raster) + RENDER_COMPOSE_AGAIN_ROW_BYTES;
     c->raster.width = width;
     c->raster.height = height;
     return needed;
@@ -361,25 +314,11 @@ static bool
 fit_scratch(render_context_t* c) {
     const size_t needed = scratch_needed(c);
     if (needed > c->scratch_bytes) {
-        /* A taken block cannot grow or be freed: a larger need takes a new
-         * one and abandons the old to its lender. The need grows with the
-         * instances and the size drawn at, at most to the destination's, so
-         * a lender that gives back per scene loses a few blocks at most. A
-         * refused take keeps the old block for the draws it still fits. */
-        void* grown = NULL;
-        if (c->take != NULL) {
-            grown = c->take(needed, _Alignof(max_align_t));
-        } else {
-            render_context_drop_scratch(c); /* the heap may need its bytes for the larger one */
-            grown = memory_alloc(needed, MEMORY_APP);
-        }
-        if (grown == NULL) {
-            c->raster.scratch = NULL;
-            render_partial_forget(&c->partial); /* this frame's changes go undrawn */
+        render_context_drop_scratch(c); /* the heap may need its bytes for the larger one */
+        c->scratch = memory_alloc(needed, MEMORY_APP);
+        if (c->scratch == NULL) {
             return false;
         }
-        render_context_drop_scratch(c);
-        c->scratch = grown;
         c->scratch_bytes = needed;
     }
     c->raster.scratch = c->scratch;
@@ -800,6 +739,9 @@ render_context_draw_takes(render_context_t* c, const r3d_instance_t* instances, 
         takes += framegen_target_bytes(c->raster.width, c->raster.height);
     }
     c->raster = last;
+    if (needed > c->scratch_bytes) {
+        render_context_drop_scratch(c);
+    }
     return takes;
 }
 
@@ -1115,13 +1057,8 @@ render_context_checkpoint_prepare(checkpoint_t* saved, render_context_t* context
     if (block == NULL || block->bytes != CARRIED_BYTES) {
         return false;
     }
-    memory_take_fn take;
     size_t scratch_bytes;
-    CHECKPOINT_FIELD_GET(block, render_context_t, take, take);
     CHECKPOINT_FIELD_GET(block, render_context_t, scratch_bytes, scratch_bytes);
-    if (take != context->take) {
-        return false;
-    }
     /* The view may have changed since, so the captured state goes to memory
      * of its own view's size. Found before any block moves to that address. */
     int debug_view;
@@ -1145,9 +1082,6 @@ render_context_checkpoint_prepare(checkpoint_t* saved, render_context_t* context
     }
     CHECKPOINT_FIELD_SET(block, render_context_t, settle, settle);
     if (scratch_bytes != 0 && (context->scratch == NULL || context->scratch_bytes < scratch_bytes)) {
-        if (context->take != NULL) {
-            return false;
-        }
         void* scratch = memory_alloc(scratch_bytes, MEMORY_APP);
         if (scratch == NULL) {
             return false;

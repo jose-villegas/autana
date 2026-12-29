@@ -20,6 +20,7 @@
 #include "unity.h"
 
 #include "anim/anim_tracks.h"
+#include "app/app_arena.h"
 #include "asset/asset_pack.h"
 #include "asset/asset_store.h"
 #include "gfx/target/gfx_color.h"
@@ -900,6 +901,8 @@ typedef struct {
     void* lent_last;
     size_t lent_last_size;
     size_t lent_calls;
+    bool on_arena; /* scenes take from the app arena, from `arena_mark` on */
+    size_t arena_mark;
 
     /* Where the first LENT_TAKES_MAX takes lie and how big they are. */
     struct {
@@ -914,6 +917,9 @@ static void
 release_fixture(void) {
     scene_unload_all();
     (void)scene_set_take(NULL);
+    if (fx.on_arena) {
+        app_arena_rewind(fx.arena_mark);
+    }
     memory_free(fx.lent);
 #ifndef DEVICE_BUILD
     gfx_reset_for_test();
@@ -1469,9 +1475,9 @@ lent_from(const void* p) {
     return (const uint8_t*)p >= fx.lent && (const uint8_t*)p < fx.lent + LENT_BYTES;
 }
 
-/* With a take installed, the scene and the frame's scratch come from it and
- * the heap is left alone. Unloading frees none of it, and unloading the last
- * scene drops the scratch, so the lender can take everything back. */
+/* With a take installed, the scene comes from it and only the frame's scratch
+ * from the heap. Unloading gives the lender nothing back, and unloading the
+ * last scene frees the scratch. */
 static void
 test_a_lent_scene_takes_from_its_lender_and_unloading_returns_it_to_the_lender(void) {
     fixture();
@@ -1480,12 +1486,12 @@ test_a_lent_scene_takes_from_its_lender_and_unloading_returns_it_to_the_lender(v
     (void)scene_set_take(lend);
     const size_t before = memory_free_bytes(MEMORY_APP);
     entity_t scene = show("test_pair");
+    TEST_ASSERT_EQUAL_size_t(before, memory_free_bytes(MEMORY_APP));
     frame(16);
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
     TEST_ASSERT_TRUE(lent_from(columns(scene)));
     TEST_ASSERT_TRUE(lent_from(columns(scene)->renderers[0].resident));
-    TEST_ASSERT_TRUE(lent_from(render_context_main()->scratch));
-    TEST_ASSERT_EQUAL_size_t(before, memory_free_bytes(MEMORY_APP));
+    TEST_ASSERT_FALSE(lent_from(render_context_main()->scratch));
     const size_t taken = fx.lent_used;
     scene_release(scene);
     TEST_ASSERT_NULL(render_context_main()->scratch);
@@ -1493,8 +1499,14 @@ test_a_lent_scene_takes_from_its_lender_and_unloading_returns_it_to_the_lender(v
     TEST_ASSERT_EQUAL_size_t(before, memory_free_bytes(MEMORY_APP));
 }
 
-/* A refused take leaves the scene unloaded, or its camera drawing nothing,
- * and takes nothing more. */
+/* A free block too small for anything a draw needs. */
+#define HEAP_SCRAP_BYTES 256U
+
+static void* take_app_heap(size_t least);
+static void give_app_heap(void* chain);
+
+/* A refused take leaves the scene unloaded, and a full heap its camera drawing
+ * nothing until there is room. */
 static void
 test_a_refused_take_loads_nothing_and_a_refused_scratch_draws_nothing(void) {
     fixture();
@@ -1508,51 +1520,78 @@ test_a_refused_take_loads_nothing_and_a_refused_scratch_draws_nothing(void) {
 
     fx.lent_used = 0;
     entity_t scene = show("test_pair");
-    fx.lent_used = LENT_BYTES;
+    void* taken = take_app_heap(HEAP_SCRAP_BYTES);
     frame(16);
+    give_app_heap(taken);
     TEST_ASSERT_EQUAL_HEX16(SENTINEL, pixel(0.0F));
     TEST_ASSERT_NULL(render_context_main()->scratch);
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
     scene_release(scene);
 }
 
-/* Showing a debug view after a lent scene's first frame, then a view with
- * larger pixels, takes nothing more: the scratch already holds the widest
- * view's pixels. A larger scratch the lender
- * refuses draws nothing and keeps the block, which draws again at the size
- * it fits. */
+/* Leaves the app heap one free block that a request of `bytes` just fits, next
+ * to the last block taken; the blocks taken, for give_app_heap(). */
+static void*
+leave_one_block(size_t bytes) {
+    void* room = memory_alloc(bytes, MEMORY_APP);
+    TEST_ASSERT_NOT_NULL(room);
+    void* taken = take_app_heap(HEAP_SCRAP_BYTES);
+    memory_free(room);
+    return taken;
+}
+
+/* On the board's arena, a draw that outgrew its scratch gets the old block's
+ * room: with too little beside it for the larger one, the larger draw still
+ * draws. */
 static void
-test_a_debug_view_takes_no_second_scratch_and_a_refused_larger_one_keeps_the_first(void) {
+test_a_larger_draw_takes_the_room_of_the_scratch_it_outgrew(void) {
     fixture();
-    fx.lent = memory_alloc(LENT_BYTES, MEMORY_APP);
-    TEST_ASSERT_NOT_NULL(fx.lent);
-    (void)scene_set_take(lend);
+    (void)scene_set_take(app_arena_take);
+    fx.arena_mark = app_arena_mark();
+    fx.on_arena = true;
+    render_context_t* context = render_context_main();
+    (void)show("test_pair");
+    render_context_set_scale(context, 100);
+    frame(16);
+    const size_t larger = context->scratch_bytes;
+    render_context_drop_scratch(context);
+    render_context_set_scale(context, 50);
+    frame(16);
+    const size_t smaller = context->scratch_bytes;
+    TEST_ASSERT_LESS_THAN_size_t(larger, smaller);
+
+    void* taken = leave_one_block(larger - (smaller / 2));
+    const size_t largest = memory_largest_block(MEMORY_APP);
+    render_context_set_scale(context, 100);
+    frame(16);
+    give_app_heap(taken);
+    TEST_ASSERT_LESS_THAN_size_t(larger, largest);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
+}
+
+/* The scratch holds a debug view's pixels from when one shows, not before. */
+static void
+test_a_debug_views_pixels_are_taken_when_it_shows(void) {
+    fixture();
     render_context_t* context = render_context_main();
     entity_t scene = show("test_pair");
     render_context_set_scale(context, 50);
     frame(16);
     TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
-    const void* scratch = context->scratch;
-    const size_t taken = fx.lent_used;
+    TEST_ASSERT_EQUAL_size_t(raster_scratch_bytes(&context->raster) + RENDER_COMPOSE_AGAIN_ROW_BYTES,
+                             context->scratch_bytes);
+    const size_t shaded = context->scratch_bytes;
 
     render_context_set_debug_view(context, render_context_debug_view_named("overdraw"));
     frame(16);
-    TEST_ASSERT_EQUAL_PTR(scratch, context->scratch);
+    TEST_ASSERT_NOT_EQUAL_HEX16(SENTINEL, pixel(0.0F));
+    TEST_ASSERT_GREATER_THAN_size_t(shaded, context->scratch_bytes);
     render_context_set_debug_view(context, render_context_debug_view_named("cull"));
     frame(16);
     TEST_ASSERT_NOT_NULL(render_context_debug_view_state(context));
     TEST_ASSERT_NOT_EQUAL_HEX16(SENTINEL, pixel(0.0F));
-    TEST_ASSERT_EQUAL_PTR(scratch, context->scratch);
-    TEST_ASSERT_EQUAL_size_t(taken, fx.lent_used);
     render_context_set_debug_view(context, RENDER_DEBUG_VIEW_SHADED);
-
-    fx.lent_used = LENT_BYTES;
-    render_context_set_scale(context, 100);
-    frame(16);
-    TEST_ASSERT_EQUAL_HEX16(SENTINEL, pixel(0.0F));
-    TEST_ASSERT_EQUAL_PTR(scratch, context->scratch);
-    render_context_set_scale(context, 50);
-    frame(16);
-    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(0.0F));
     scene_release(scene);
 }
 
@@ -4131,7 +4170,7 @@ test_a_predicted_draw_is_the_fixed_draw_at_the_step_it_chose(void) {
     }
 }
 
-/* The finest step and debug pixels must fit without reallocating when the step changes. */
+/* The finest step must fit without reallocating when the step changes. */
 static void
 test_the_scratch_is_the_finest_steps_raster_block(void) {
     fixture();
@@ -4152,10 +4191,6 @@ test_the_scratch_is_the_finest_steps_raster_block(void) {
     raster_t finest = c->raster;
     finest.width = LADDER[0].width;
     finest.height = LADDER[0].height;
-    const raster_attachment_t view_pixels = {.format = render_context_debug_view_widest()};
-    const raster_attachment_t* const attached[] = {&view_pixels};
-    finest.attachments = attached;
-    finest.attachment_count = 1;
     const size_t needed = raster_scratch_bytes(&finest) + RENDER_COMPOSE_AGAIN_ROW_BYTES;
     TEST_ASSERT_EQUAL_UINT(needed, c->scratch_bytes);
     TEST_ASSERT_TRUE(taken >= c->scratch_bytes);
@@ -9854,6 +9889,102 @@ test_textures_without_memory_for_tints_draw_the_material(void) {
     TEST_ASSERT_NOT_NULL(renderer_mesh(red)->tints);
 }
 
+/* What a draw left of the red quad's textures. */
+enum { ROOM_PLAIN, ROOM_PACK, ROOM_COPIES, ROOM_STATES };
+
+static int
+textures_left(entity_t red) {
+    const r3d_mesh_textures_t* block = columns(entity_parent(red))->renderers[0].texturing;
+    return renderer_mesh(red)->texturing == NULL ? ROOM_PLAIN : block->texels == NULL ? ROOM_PACK : ROOM_COPIES;
+}
+
+/* Draws and shows the whole picture afresh, into fx.pixels. */
+static void
+show_afresh(void) {
+    render_context_forget(render_context_main());
+    scene_render(0, 0, SIZE, SIZE); /* frame() shows a render that waits, however old */
+    frame(0);
+}
+
+/* Pixels of the picture shown afresh that differ from `than`. */
+static int
+shown_differing_from(const uint16_t* than) {
+    show_afresh();
+    int n = 0;
+    for (int i = 0; i < SIZE * SIZE; i++) {
+        n += fx.pixels[i] != than[i];
+    }
+    return n;
+}
+
+/* A scene with room to draw plain draws with its textures on whatever the room:
+ * first without them, given more with their texels in the pack, then with
+ * their copies, and with either the same picture. Textures turned on again
+ * where there is room have their copies back. */
+static void
+test_textures_give_way_to_a_draw_until_it_fits(void) {
+    enum { FILLER_BYTES = 16, FILLERS = 512 };
+
+    entity_t red;
+    show_textured_pair(&red);
+    show_afresh();
+    memcpy(fx.held, fx.pixels, sizeof(uint16_t) * SIZE * SIZE);
+    const size_t needed = render_context_main()->scratch_bytes;
+    int seen[ROOM_STATES] = {0};
+    for (int fillers = FILLERS; fillers >= 0 && seen[ROOM_COPIES] == 0; fillers--) {
+        TEST_ASSERT_TRUE(renderer_set_textured(red, false, NULL));
+        render_context_drop_scratch(render_context_main());
+        (void)scene_textures_yield(&(scene_t*){columns(entity_parent(red))}, 1);
+        (void)scene_textures_yield(&(scene_t*){columns(entity_parent(red))}, 1);
+        void* taken = leave_one_block(needed + ((size_t)FILLERS * FILLER_BYTES));
+        for (int i = 0; i < fillers; i++) { /* a small request is not rounded up, as the room's is */
+            void** filler = memory_alloc(FILLER_BYTES, MEMORY_APP);
+            TEST_ASSERT_NOT_NULL(filler);
+            *filler = taken;
+            taken = filler;
+        }
+        if (memory_largest_block(MEMORY_APP) < needed) {
+            give_app_heap(taken);
+            continue; /* not even the plain scene fits */
+        }
+        const bool on = renderer_set_textured(red, true, NULL);
+        render_textured_pair();
+        const bool drawn = render_context_main()->scratch != NULL;
+        give_app_heap(taken);
+        TEST_ASSERT_TRUE(on);
+        TEST_ASSERT_TRUE_MESSAGE(drawn, "blank with textures on, where the plain scene fits");
+        const int left = textures_left(red);
+        const int differing = shown_differing_from(fx.held);
+        TEST_ASSERT_EQUAL_INT(left, textures_left(red));
+        if (left == ROOM_PLAIN) {
+            TEST_ASSERT_EQUAL_INT(0, differing);
+        } else {
+            TEST_ASSERT_GREATER_THAN(0, differing);
+        }
+        seen[left]++;
+    }
+    TEST_ASSERT_GREATER_THAN(0, seen[ROOM_PLAIN]);
+    TEST_ASSERT_GREATER_THAN(0, seen[ROOM_PACK]);
+    TEST_ASSERT_GREATER_THAN(0, seen[ROOM_COPIES]);
+}
+
+/* Texels drawn from the pack give the picture their copies gave, and textures
+ * turned on again have copies again. */
+static void
+test_textures_in_the_pack_draw_the_same_picture(void) {
+    entity_t red;
+    show_textured_pair(&red);
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    show_afresh();
+    memcpy(fx.held, fx.pixels, sizeof(uint16_t) * SIZE * SIZE);
+    TEST_ASSERT_EQUAL_INT(ROOM_COPIES, textures_left(red));
+    TEST_ASSERT_NOT_NULL(scene_textures_yield(&(scene_t*){columns(entity_parent(red))}, 1));
+    TEST_ASSERT_EQUAL_INT(ROOM_PACK, textures_left(red));
+    TEST_ASSERT_EQUAL_INT(0, shown_differing_from(fx.held));
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    TEST_ASSERT_EQUAL_INT(ROOM_COPIES, textures_left(red));
+}
+
 /* The red quad textured with a triangle in red and one towards blue, so with two tints. */
 static void
 show_two_hues(entity_t* red) {
@@ -10576,6 +10707,8 @@ run_scene_suite(void) {
     RUN_TEST(test_textures_draw_the_quad_other_than_plain);
     RUN_TEST(test_a_textured_quad_keeps_its_lights_hue_over_a_grey_tint);
     RUN_TEST(test_textures_without_memory_for_tints_draw_the_material);
+    RUN_TEST(test_textures_give_way_to_a_draw_until_it_fits);
+    RUN_TEST(test_textures_in_the_pack_draw_the_same_picture);
     RUN_TEST(test_tints_pass_over_a_mesh_with_its_own_textures);
     RUN_TEST(test_tints_merge_to_the_room_left);
     RUN_TEST(test_tints_give_way_to_a_draw_that_wants_more);
@@ -10758,7 +10891,8 @@ run_scene_suite(void) {
     RUN_TEST(test_a_held_scene_is_named_until_it_is_released);
     RUN_TEST(test_a_lent_scene_takes_from_its_lender_and_unloading_returns_it_to_the_lender);
     RUN_TEST(test_a_refused_take_loads_nothing_and_a_refused_scratch_draws_nothing);
-    RUN_TEST(test_a_debug_view_takes_no_second_scratch_and_a_refused_larger_one_keeps_the_first);
+    RUN_TEST(test_a_larger_draw_takes_the_room_of_the_scratch_it_outgrew);
+    RUN_TEST(test_a_debug_views_pixels_are_taken_when_it_shows);
     RUN_TEST(test_a_camera_clears_to_the_colour_its_scene_gives);
     RUN_TEST(test_a_load_that_fails_says_what_it_was_about);
     RUN_TEST(test_each_failed_root_keeps_its_own_reason);

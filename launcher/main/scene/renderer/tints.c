@@ -218,9 +218,8 @@ make(scene_t* const* scenes, int count, size_t wanted, bool all) {
     return fits || all;
 }
 
-/* Drops every tint of `scenes`, for all to be made afresh; whether any was. */
-static bool
-drop(scene_t* const* scenes, int count) {
+bool
+scene_tints_drop(scene_t* const* scenes, int count) {
     bool dropped = false;
     for (int k = 0; k < count; k++) {
         for (int i = 0; i < scenes[k]->renderer_count; i++) {
@@ -256,7 +255,7 @@ scene_tints_fit(scene_t* const* scenes, int count, size_t wanted) {
     if (due ? make(scenes, count, wanted, false) : wanted == 0 || room_beside(wanted, 0) > 0) {
         return;
     }
-    if ((drop(scenes, count) || due) && !make(scenes, count, wanted, true)) {
+    if ((scene_tints_drop(scenes, count) || due) && !make(scenes, count, wanted, true)) {
         refuse(scenes, count);
     }
 }
@@ -315,6 +314,9 @@ scene_tints_checkpoint_prepare(checkpoint_t* saved, scene_t* scene) {
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_t* r = &scene->renderers[i];
         memcpy(&then, renderers + ((size_t)i * sizeof then), sizeof then);
+        if (then.texturing != NULL && then.texturing != r->texturing) {
+            return false; /* freed since (scene_textures_yield()) */
+        }
         take_up(&then, r);
         memcpy(renderers + ((size_t)i * sizeof then), &then, sizeof then);
         waits |= then.mesh.texturing != NULL && then.tints_colors == NULL;

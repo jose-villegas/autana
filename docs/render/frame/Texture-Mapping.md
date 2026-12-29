@@ -51,6 +51,9 @@ they do: over every drawn renderer the merge that moves the least lit area by
 the least hue goes first, and a material's last group may go too, into the
 material's own hue. The log says how many fit.
 
+A draw still refused its scratch drops more of the textures until it fits
+([Scene-Loading.md](../scene/Scene-Loading.md#ownership)).
+
 | | INDEX4 | MASK1 |
 |---|---|---|
 | Texel | 4 bits: a palette colour | 1 bit: kept or not |
