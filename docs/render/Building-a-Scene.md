@@ -75,6 +75,9 @@ python launcher/tools/scene/scene_edit.py set capybara.scene.toml --set capybara
 
 ## 3. Light it
 
+[`scene_edit.py read-probes` and `set-probes`](scene/Scene-Files.md#editing-probe-settings)
+read and edit the light probe grid request in the scene's sibling `.probes.toml`.
+
 Light is part of the scene file. A directional object defaults to realtime;
 `mode = "baked"` includes it in surface and probe bakes. Skinned renderers
 apply realtime lights alongside probes, or all lights without probes.

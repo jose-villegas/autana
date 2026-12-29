@@ -457,6 +457,22 @@ refuses the read, as the bake refuses it.
 Edits preserve comments and restore the file when validation rejects the
 result.
 
+### Editing probe settings
+
+`read-probes` returns JSON with `file`, `valid`, the loader's `error` or null,
+and `keys`. Each entry gives the `key`, its `value` and one-based `line` (both
+null if omitted), and its `default`. Spacing is `"automatic"` when the editor
+cannot compute it from the camera region.
+
+```sh
+python launcher/tools/scene/scene_edit.py read-probes room.probes.toml --out room.json
+python launcher/tools/scene/scene_edit.py set-probes room.probes.toml --set spp=8 --remove spacing
+```
+
+Omit `--out` to print the JSON. Repeat `--set` and `--remove` to change values
+or restore [baker defaults](../offline/SH-Probes.md) in one edit. The loader
+checks the result before the editor replaces the file.
+
 ### Constraint
 
 An object can have one position constraint and one aim constraint.
