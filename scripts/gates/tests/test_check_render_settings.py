@@ -33,6 +33,12 @@ class RenderSettingsGateTest(unittest.TestCase):
                 (root / path).write_text(text, encoding="utf-8")
             return check_render_settings.problems(root, [root / "app.render.toml"])
 
+    def test_missing_settings_files_fail(self):
+        from unittest.mock import patch
+        with patch.object(check_render_settings, "git_files", return_value=[]):
+            with self.assertRaisesRegex(SystemExit, "nothing to check"):
+                check_render_settings.problems()
+
     def test_one_owner_each_passes(self):
         self.assertEqual(self.problems(camera="bool camera_set_shift(entity_t camera, vec2f_t shift);\n"), [])
 

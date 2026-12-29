@@ -21,7 +21,7 @@ import re
 import sys
 import urllib.parse
 
-from tracked import tracked_files
+from tracked import require_inputs, tracked_files
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "launcher/tools/render"))
 from markdown_fences import blank_fences  # noqa: E402
 
@@ -92,7 +92,7 @@ def reachable(root):
 
 def check(root):
     root = pathlib.Path(root)
-    return sorted(tracked_docs(root) - reachable(root))
+    return sorted(require_inputs(tracked_docs(root), "documents under docs/") - reachable(root))
 
 
 def slugify(text):

@@ -8,7 +8,10 @@ historical value.
 """
 import pathlib
 import re
+import subprocess
 import sys
+
+from tracked import require_inputs
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "launcher/tools/render"))
 from doc_tables import table_rows
@@ -198,7 +201,7 @@ def any_field_numbers(field, text):
             yield number
 
 
-def table_claims(doc, text, values, mismatches, skipped):
+def table_claims(doc, text, values, compare, skipped):
     entries = sorted({entry for entry, _ in values}, key=len, reverse=True)
     for line, headings, cells in table_rows(text):
         row = " | ".join(cells)
@@ -216,9 +219,7 @@ def table_claims(doc, text, values, mismatches, skipped):
                 if column is None:
                     number = numbers[0]
                     claimed = int(number.group())
-                    name = f"{entry}.{field}"
-                    if claimed != defined:
-                        mismatches.append(Mismatch(doc, line, name, claimed, defined))
+                    compare(doc, line, f"{entry}.{field}", claimed, defined)
                     continue
                 if column >= len(cells):
                     skipped.append((doc, line, "table row lacks an integer field value"))
@@ -228,9 +229,7 @@ def table_claims(doc, text, values, mismatches, skipped):
                     skipped.append((doc, line, "table row lacks an integer field value"))
                     continue
                 claimed = int(number.group())
-                name = f"{entry}.{field}"
-                if claimed != defined:
-                    mismatches.append(Mismatch(doc, line, name, claimed, defined))
+                compare(doc, line, f"{entry}.{field}", claimed, defined)
 
 
 def masked_tables(text):
@@ -284,11 +283,19 @@ def documents(root, ref=None):
             yield name, pathlib.Path(name), text
 
 
-def check(root, verbose=False, docs_ref=None):
+def check(root, verbose=False, docs_ref=None, *, full=False):
     root = pathlib.Path(root)
     values = constants(root, decimal_only=True)
     material_values = table_values(root)
     mismatches, skipped = [], []
+    checked = False
+
+    def compare(doc, line, name, claimed, defined):
+        nonlocal checked
+        checked = True
+        if claimed != defined:
+            mismatches.append(Mismatch(doc, line, name, claimed, defined))
+
     names = re.compile(r"\b(" + "|".join(map(re.escape, sorted(values, key=len, reverse=True))) + r")\b") if values else None
     for doc, path, text in documents(root, docs_ref):
         for line, sentence in sentences(path, text):
@@ -328,10 +335,9 @@ def check(root, verbose=False, docs_ref=None):
                         skipped.append((doc, line, "skipped-on-unit"))
                         continue
                     claimed = int(number.group())
-                    if claimed != values[name.group()]:
-                        mismatches.append(Mismatch(doc, line, name.group(), claimed, values[name.group()]))
+                    compare(doc, line, name.group(), claimed, values[name.group()])
         table_claims(doc, text or path.read_text(encoding="utf-8", errors="replace"), material_values,
-                     mismatches, skipped)
+                     compare, skipped)
         for line, sentence in sentences(path, masked_tables(text or path.read_text(encoding="utf-8", errors="replace"))):
             if ESCAPE in sentence:
                 continue
@@ -349,9 +355,7 @@ def check(root, verbose=False, docs_ref=None):
                     continue
                 for number in numbers:
                     claimed = int(number.group())
-                    name = f"{entry}.{field}"
-                    if claimed != defined:
-                        mismatches.append(Mismatch(doc, line, name, claimed, defined))
+                    compare(doc, line, f"{entry}.{field}", claimed, defined)
             for field in IMPLIED_UNIQUE_FIELDS:
                 owners = [(entry, defined) for (entry, candidate), defined in material_values.items()
                           if candidate == field]
@@ -362,9 +366,7 @@ def check(root, verbose=False, docs_ref=None):
                     continue
                 entry, defined = owners[0]
                 claimed = int(numbers[0].group())
-                name = f"{entry}.{field}"
-                if claimed != defined:
-                    mismatches.append(Mismatch(doc, line, name, claimed, defined))
+                compare(doc, line, f"{entry}.{field}", claimed, defined)
         for line, source in mermaid_lines(text or path.read_text(encoding="utf-8", errors="replace")):
             for (entry, field), defined in material_values.items():
                 if not (re.search(r"\b" + re.escape(entry) + r"\b", source, re.I) and
@@ -375,9 +377,9 @@ def check(root, verbose=False, docs_ref=None):
                 if not numbers:
                     continue
                 claimed = int(numbers[0].group())
-                name = f"{entry}.{field}"
-                if claimed != defined:
-                    mismatches.append(Mismatch(doc, line, name, claimed, defined))
+                compare(doc, line, f"{entry}.{field}", claimed, defined)
+    if full:
+        require_inputs(checked, "documented constant values")
     return (mismatches, skipped) if verbose else mismatches
 
 
@@ -399,7 +401,7 @@ def main(argv):
         print(f"{root}: no such root", file=sys.stderr)
         return 2
     try:
-        result = check(root, verbose, docs_ref)
+        result = check(root, verbose, docs_ref, full=True)
     except (subprocess.CalledProcessError, ValueError) as error:
         print(error, file=sys.stderr)
         return 2

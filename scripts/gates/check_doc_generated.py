@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from check_generated_files import INTERPRETERS
-from tracked import repository, tracked_files
+from tracked import require_inputs, repository, tracked_files
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "launcher/tools/render"))
 from generated_blocks import blocks, check_commands, verify
@@ -45,6 +45,8 @@ def check(root):
                 commands.setdefault(command, []).append(f"{name}#{block}")
         except ValueError as error:
             errors.append(f"{name}: {error}")
+    if not errors:
+        require_inputs(owners, "generated documentation blocks")
     for command, named in commands.items():
         problem = run_check(root, command)
         if problem:

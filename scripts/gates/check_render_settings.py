@@ -20,6 +20,8 @@ import re
 import subprocess
 import sys
 
+from tracked import require_inputs
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / "launcher"
 sys.path.insert(0, str(LAUNCHER / "tools/render/settings"))
@@ -90,13 +92,14 @@ def git_files(pattern, where="."):
 def problems(launcher=LAUNCHER, settings_files=None):
     found = []
     names, groups = setting_names(launcher)
-    for name, where in other_owners(launcher):
+    require_inputs(names, "render settings")
+    for name, where in require_inputs(other_owners(launcher), "render setting owners"):
         field = names.get(name) or (groups.get(name) if where.startswith("lens_t.") else None)
         if field is not None:
             found.append(f"{field} has two owners: render_settings_t and {where}")
     if settings_files is None:
         settings_files = [ROOT / p for p in git_files("*" + render_asset.SUFFIX, ROOT)]
-    for path in settings_files:
+    for path in require_inputs(settings_files, "render settings files"):
         try:
             render_asset.read(path, text(launcher, SETTINGS_HEADER))
         except ValueError as error:
