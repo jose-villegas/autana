@@ -27,12 +27,12 @@ bool renderer_set_mesh(entity_t entity, const r3d_lit_mesh_t* mesh);
  * NULL, says why, when it cannot. */
 bool renderer_set_skin(entity_t entity, const char* skin_id, scene_failure_t* why);
 
-/* Draws the entity's static renderer, and every textured one under it (a mesh
- * packed in parts is a renderer a part), with its pack mesh's textures
- * (render/texture/) when `on`, else plain but for those that always draw: a
- * cut (MASK1) and a picture standing in for geometry. Textures stay open
- * until the scene unloads. False, with the reason in `why` unless NULL, when
- * the entity has no static renderer or textures, or some do not open or fit;
+/* Draws the entity's static renderer, and every textured one under it, with
+ * its pack mesh's textures when `on`, else plain but for those that always
+ * draw: a cut (MASK1) and a picture standing in for geometry. They stay open
+ * until the scene unloads or a draw short of memory frees them, so keep no
+ * copy of renderer_mesh() past a draw. False, `why` saying so unless NULL,
+ * without a static renderer or textures, or when some do not open or fit;
  * those before keep the change. */
 bool renderer_set_textured(entity_t entity, bool on, scene_failure_t* why);
 

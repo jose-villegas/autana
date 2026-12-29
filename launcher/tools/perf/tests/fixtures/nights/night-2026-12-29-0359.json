@@ -1,0 +1,417 @@
+{
+ "hosts": {
+  "20E8": "book2"
+ },
+ "manifests": {
+  "20E8": {
+   "board": "20E8",
+   "cleanup": "passed",
+   "ended": "2026-12-29T08:34:52.425060+01:00",
+   "lane": "1",
+   "last_attempted": "d2d66bd379c6f2f8f40e831222878cb83dd58b94",
+   "last_image_hash": "b9b91332ec9fffd7",
+   "last_measured": "ffd42f257b713b5dc4d3ec458b865899d5347544",
+   "machine": "44:BD:8D:78:20:E8",
+   "night": "2026-12-29",
+   "selftest": {
+    "board": "20E8",
+    "outcome": "not_run",
+    "report": null,
+    "seconds": 0,
+    "started": null
+   },
+   "started": "2026-12-29T05:34:01.027181+01:00",
+   "steps": [
+    {
+     "build_id": "26ee2e093d32-diag",
+     "build_seconds": 1917.243616,
+     "commit": "8190367aa066da389f92b295a10a747804df0c40",
+     "image_hash": "2e967b63085b00ab",
+     "measure_seconds": 2699.481397,
+     "outcome": "measured",
+     "position": 2123,
+     "pr": 1830,
+     "refused": null,
+     "report": "00-8190367aa066.json",
+     "role": "anchor",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "da8b764bb83c-diag",
+     "build_seconds": 336.398869,
+     "commit": "9db74f9b9936b4ace27ea599fd262293f898caa7",
+     "image_hash": "ecd479eba0ea28e4",
+     "measure_seconds": 2675.948897,
+     "outcome": "measured",
+     "position": 2130,
+     "pr": 1838,
+     "refused": {
+      "run_water_perf_suite": "water_tables.py: error: a frame-cost window dropped 46 brackets: config=base row=rest ms/frame avg/worst: water.step 40.48/42.2  water.field 3.15/3.2  water.through 0.48/0.5  water.nets 4.62/4.7  water.shade 1.21/1.3  water.build 3.23/3.4  water.update 0.03/0.1  r3d.cull 0.25/0.3  r3d.transform 0.47/0.4  r3d.draw 11.53/7.0  r3d.upscale 2.69/2.8  ui.backend 0.05/0.0 | total 68.25 +46 dropped || sound_mix 0.002/0.006 ms/block n=627"
+     },
+     "report": "01-9db74f9b9936.json",
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "6a319f51ea20-diag",
+     "build_seconds": 215.022985,
+     "commit": "ffd42f257b713b5dc4d3ec458b865899d5347544",
+     "image_hash": "b9b91332ec9fffd7",
+     "measure_seconds": 2676.790403,
+     "outcome": "measured",
+     "position": 2131,
+     "pr": 1839,
+     "refused": {
+      "run_water_perf_suite": "water_tables.py: error: a frame-cost window dropped 46 brackets: config=base row=rest ms/frame avg/worst: water.step 40.50/42.4  water.field 3.15/3.2  water.through 0.48/0.5  water.nets 4.63/5.1  water.shade 1.22/1.5  water.build 3.23/3.4  water.update 0.04/0.1  r3d.cull 0.25/0.3  r3d.transform 0.49/0.5  r3d.draw 11.53/6.9  r3d.upscale 2.69/2.8  ui.backend 0.05/0.0 | total 68.30 +46 dropped || sound_mix 0.002/0.007 ms/block n=628"
+     },
+     "report": "02-ffd42f257b71.json",
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "767e9ae4ef53-diag",
+     "build_seconds": 313.847534,
+     "commit": "d2d66bd379c6f2f8f40e831222878cb83dd58b94",
+     "image_hash": "b9b91332ec9fffd7",
+     "measure_seconds": 0,
+     "outcome": "skipped_same_image",
+     "position": 2132,
+     "pr": 1843,
+     "refused": null,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    }
+   ],
+   "stop_reason": null
+  },
+  "2124": {
+   "board": "2124",
+   "cleanup": "passed",
+   "ended": "2026-12-29T08:02:17.678641+01:00",
+   "lane": "0",
+   "last_attempted": "44b77ab1c21af5291e5037fd3d592ef55cf97fc3",
+   "last_image_hash": "107e270d66ff206f",
+   "last_measured": "09668a4474cea74151dec6e5ca9a23efe5e5e167",
+   "machine": "44:BD:8D:78:21:24",
+   "night": "2026-12-29",
+   "selftest": {
+    "board": "2124",
+    "outcome": "not_run",
+    "report": null,
+    "seconds": 0,
+    "started": null
+   },
+   "started": "2026-12-29T04:55:27.202184+01:00",
+   "steps": [
+    {
+     "build_id": "4bf2ddc623ab-diag",
+     "build_seconds": 404.538812,
+     "commit": "db49f49096f6ab217aec0477f6fbecb99a7f8ee4",
+     "image_hash": "2d0c6bc94b1b9fef",
+     "measure_seconds": 2592.341235,
+     "outcome": "measured",
+     "position": 2124,
+     "pr": 1827,
+     "refused": null,
+     "report": "00-db49f49096f6.json",
+     "role": "anchor",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "8383e9b7b128-diag",
+     "build_seconds": 103.433455,
+     "commit": "14b1d98a94166f50b71f521f596c85c6686436f6",
+     "image_hash": "c72110cc6238a337",
+     "measure_seconds": 2586.088695,
+     "outcome": "measured",
+     "position": 2125,
+     "pr": 1831,
+     "refused": {
+      "run_water_perf_suite": "water_tables.py: error: a frame-cost window dropped 46 brackets: config=base row=rest ms/frame avg/worst: water.step 40.47/42.2  water.field 3.17/3.2  water.through 0.48/0.5  water.nets 4.62/4.7  water.shade 1.21/1.3  water.build 3.24/3.4  water.update 0.03/0.1  r3d.cull 0.25/0.3  r3d.transform 0.48/0.5  r3d.draw 11.54/7.0  r3d.upscale 2.75/2.9  ui.backend 0.06/0.0 | total 68.32 +46 dropped || sound_mix 0.002/0.008 ms/block n=627"
+     },
+     "report": "01-14b1d98a9416.json",
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "fac2f5312ac0-diag",
+     "build_seconds": 80.353044,
+     "commit": "31f1edae2dd142d63e334fe853cbc88bc5b5ec2d",
+     "image_hash": "489f5cfc2a263e2a",
+     "measure_seconds": 2587.388558,
+     "outcome": "measured",
+     "position": 2126,
+     "pr": 1832,
+     "refused": {
+      "run_water_perf_suite": "water_tables.py: error: a frame-cost window dropped 46 brackets: config=base row=rest ms/frame avg/worst: water.step 40.48/42.3  water.field 3.16/3.2  water.through 0.48/0.5  water.nets 4.62/4.8  water.shade 1.21/1.3  water.build 3.23/3.3  water.update 0.03/0.1  r3d.cull 0.25/0.3  r3d.transform 0.47/0.4  r3d.draw 11.54/7.0  r3d.upscale 2.77/3.0  ui.backend 0.05/0.0 | total 68.35 +46 dropped || sound_mix 0.002/0.008 ms/block n=627"
+     },
+     "report": "02-31f1edae2dd1.json",
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "09273c643ae9-diag",
+     "build_seconds": 70.847936,
+     "commit": "e04098c9ca9cf5e12b5d5037365633738e8fb7a3",
+     "image_hash": "489f5cfc2a263e2a",
+     "measure_seconds": 0,
+     "outcome": "skipped_same_image",
+     "position": 2127,
+     "pr": 1837,
+     "refused": null,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "1f8a154641d8-diag",
+     "build_seconds": 117.973184,
+     "commit": "09668a4474cea74151dec6e5ca9a23efe5e5e167",
+     "image_hash": "107e270d66ff206f",
+     "measure_seconds": 2585.726857,
+     "outcome": "measured",
+     "position": 2128,
+     "pr": 1828,
+     "refused": {
+      "run_water_perf_suite": "water_tables.py: error: a frame-cost window dropped 46 brackets: config=base row=rest ms/frame avg/worst: water.step 40.46/42.2  water.field 3.16/3.2  water.through 0.48/0.5  water.nets 4.62/5.0  water.shade 1.22/1.6  water.build 3.23/3.4  water.update 0.03/0.1  r3d.cull 0.25/0.4  r3d.transform 0.48/0.5  r3d.draw 11.53/7.0  r3d.upscale 2.66/2.8  ui.backend 0.05/0.0 | total 68.22 +46 dropped || sound_mix 0.002/0.007 ms/block n=626"
+     },
+     "report": "04-09668a4474ce.json",
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "c4968e005dd2-diag",
+     "build_seconds": 68.956167,
+     "commit": "44b77ab1c21af5291e5037fd3d592ef55cf97fc3",
+     "image_hash": "107e270d66ff206f",
+     "measure_seconds": 0,
+     "outcome": "skipped_same_image",
+     "position": 2129,
+     "pr": 1836,
+     "refused": null,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    }
+   ],
+   "stop_reason": null
+  }
+ },
+ "plan": {
+  "cutoff": "2026-12-29T08:00:00+01:00",
+  "deadline": "2026-12-29T10:00:00+01:00",
+  "from_sha": null,
+  "listed": [
+   "2124",
+   "20E8",
+   "A308"
+  ],
+  "marker": "2026-12-29T03:00:00+01:00",
+  "max_steps": null,
+  "night": "2026-12-29",
+  "started": "2026-12-29T03:59:47.422757+01:00"
+ },
+ "previous": {
+  "20E8": {
+   "board": "20E8",
+   "cleanup": "passed",
+   "ended": "2026-12-28T06:48:14.946998+01:00",
+   "lane": "1",
+   "last_attempted": "8190367aa066da389f92b295a10a747804df0c40",
+   "last_image_hash": "2e967b63085b00ab",
+   "last_measured": "8190367aa066da389f92b295a10a747804df0c40",
+   "machine": "44:BD:8D:78:20:E8",
+   "night": "2026-12-28",
+   "selftest": {
+    "board": "20E8",
+    "outcome": "not_run",
+    "report": null,
+    "seconds": 0,
+    "started": null
+   },
+   "started": "2026-12-28T04:09:44.357139+01:00",
+   "steps": [
+    {
+     "build_id": "287489ec2972-diag",
+     "build_seconds": 1313.452947,
+     "commit": "8190367aa066da389f92b295a10a747804df0c40",
+     "image_hash": "2e967b63085b00ab",
+     "measure_seconds": 2689.401577,
+     "outcome": "measured",
+     "position": 2123,
+     "pr": 1830,
+     "report": "00-8190367aa066.json",
+     "role": "anchor",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "1ae93eb608a8-diag",
+     "build_seconds": 341.946333,
+     "commit": "ffd42f257b713b5dc4d3ec458b865899d5347544",
+     "image_hash": "b9b91332ec9fffd7",
+     "measure_seconds": 2476.737224,
+     "outcome": "capture_failed",
+     "position": 2131,
+     "pr": 1839,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "879eaf49886e-diag",
+     "build_seconds": 204.009991,
+     "commit": "d2d66bd379c6f2f8f40e831222878cb83dd58b94",
+     "image_hash": "b9b91332ec9fffd7",
+     "measure_seconds": 2475.835447,
+     "outcome": "capture_failed",
+     "position": 2132,
+     "pr": 1843,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "a3d0a028e420794a629a9b5434b3287f37122919",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2133,
+     "pr": 1841,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "6193554f1be46ecd11dec7f57075dc4626eb78ef",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2134,
+     "pr": 1842,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    }
+   ],
+   "stop_reason": "capture_failures"
+  },
+  "2124": {
+   "board": "2124",
+   "cleanup": "passed",
+   "ended": "2026-12-28T05:51:20.901841+01:00",
+   "lane": "0",
+   "last_attempted": "db49f49096f6ab217aec0477f6fbecb99a7f8ee4",
+   "last_image_hash": "2d0c6bc94b1b9fef",
+   "last_measured": "db49f49096f6ab217aec0477f6fbecb99a7f8ee4",
+   "machine": "44:BD:8D:78:21:24",
+   "night": "2026-12-28",
+   "selftest": {
+    "board": "2124",
+    "outcome": "not_run",
+    "report": null,
+    "seconds": 0,
+    "started": null
+   },
+   "started": "2026-12-28T03:38:22.183005+01:00",
+   "steps": [
+    {
+     "build_id": "ba13ae91c677-diag",
+     "build_seconds": 408.614792,
+     "commit": "db49f49096f6ab217aec0477f6fbecb99a7f8ee4",
+     "image_hash": "2d0c6bc94b1b9fef",
+     "measure_seconds": 2592.407583,
+     "outcome": "measured",
+     "position": 2124,
+     "pr": 1827,
+     "report": "00-db49f49096f6.json",
+     "role": "anchor",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "6a20272713e4-diag",
+     "build_seconds": 97.636835,
+     "commit": "14b1d98a94166f50b71f521f596c85c6686436f6",
+     "image_hash": "c72110cc6238a337",
+     "measure_seconds": 2394.372629,
+     "outcome": "capture_failed",
+     "position": 2125,
+     "pr": 1831,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": "358e29046118-diag",
+     "build_seconds": 87.807803,
+     "commit": "31f1edae2dd142d63e334fe853cbc88bc5b5ec2d",
+     "image_hash": "489f5cfc2a263e2a",
+     "measure_seconds": 2387.175476,
+     "outcome": "capture_failed",
+     "position": 2126,
+     "pr": 1832,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "e04098c9ca9cf5e12b5d5037365633738e8fb7a3",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2127,
+     "pr": 1837,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "09668a4474cea74151dec6e5ca9a23efe5e5e167",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2128,
+     "pr": 1828,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "44b77ab1c21af5291e5037fd3d592ef55cf97fc3",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2129,
+     "pr": 1836,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    },
+    {
+     "build_id": null,
+     "build_seconds": 0,
+     "commit": "9db74f9b9936b4ace27ea599fd262293f898caa7",
+     "image_hash": null,
+     "measure_seconds": 0,
+     "outcome": "not_run_stopped",
+     "position": 2130,
+     "pr": 1838,
+     "report": null,
+     "role": "new",
+     "wait_seconds": 0
+    }
+   ],
+   "stop_reason": "capture_failures"
+  }
+ }
+}

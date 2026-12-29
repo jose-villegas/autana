@@ -2,7 +2,6 @@
 import argparse
 from datetime import datetime, timedelta, timezone
 import io
-import itertools
 import json
 import os
 from pathlib import Path
@@ -25,6 +24,7 @@ from nightly.lnt import night_ran
 ALARM_LABEL = 'ci-alarm'
 KINDS = {'down': ('board-ci-down', 'Board CI is down'),
          'red': ('board-ci-red', 'Board tests are red on main'),
+         'selftest': ('board-selftest-missing', 'The nightly ran no board self-test'),
          'pages': ('pages-down', 'Pages is down')}
 QUEUED_LIMIT = timedelta(minutes=30)
 SUCCESS_WINDOW = timedelta(hours=24)
@@ -177,12 +177,13 @@ def check(request, now, lanes, plugged, unreachable=(), nights=()):
 
 
 def run_errors(run, request=call):
-    """The error annotations of the run's failed jobs, at most ERROR_LINES of them."""
-    lines = (f"{job['name']}: {note['message']}"
+    """The error annotations of the run's failed jobs: the first ERROR_LINES, then how many more there are."""
+    lines = [f"{job['name']}: {note['message']}"
              for job in pages(f'/actions/runs/{run}/jobs', 'jobs', request) if job.get('conclusion') == 'failure'
              for note in pages(f"/check-runs/{job['id']}/annotations", None, request)
-             if note.get('annotation_level') == 'failure')
-    return list(itertools.islice(lines, ERROR_LINES))
+             if note.get('annotation_level') == 'failure']
+    more = len(lines) - ERROR_LINES
+    return lines[:ERROR_LINES] + ([f'and {more} more'] if more > 0 else [])
 
 
 def last_deploy(request):

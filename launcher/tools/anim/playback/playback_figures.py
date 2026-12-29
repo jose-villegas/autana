@@ -27,7 +27,7 @@ from gltf import gltf_read  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from scene import scene_host  # noqa: E402
 
-PROBE_SOURCES = (pathlib.Path(__file__).with_name("playback_figures_probe.c"), *scene_host.SOURCES)
+PROBE_SOURCES = (pathlib.Path(__file__).with_name("playback_figures_probe.c"),)
 
 # The scripts' clip indices, into the three clips named on the command line.
 FIRST, SECOND, THIRD = range(3)
@@ -261,7 +261,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         directory = pathlib.Path(work)
         pack, skeleton = model_pack(args.model, args.clips, directory)
-        probe = build_probe(args.cc, PROBE_SOURCES, directory, scene_host.FLAGS)
+        probe = build_probe(args.cc, PROBE_SOURCES, directory, scene_host)
         runs = {name: play(probe, pack, skeleton, args.clips, wrap, events, PLAYHEAD_END_MS, directory)
                 for name, (wrap, events) in PLAYHEAD_RUNS.items()}
         blend = play(probe, pack, skeleton, args.clips, LOOP, BLEND_SCRIPT, BLEND_END_MS, directory)

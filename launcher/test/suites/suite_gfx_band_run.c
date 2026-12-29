@@ -127,6 +127,46 @@ test_full_dirty_frame_covers_every_row_once_in_order(void) {
     gfx_mode_exit();
 }
 
+#if CONFIG_LAUNCHER_DEVELOPMENT
+/* Runs one frame; returns how many bands it drew and the panel's first pixel. */
+static int
+run_frame(gfx_color_t* first_pixel) {
+    probe = probe_new();
+    gfx_band_run(draw, NULL);
+    const int drawn = probe->draw_calls;
+    probe_free(probe);
+    gfx_color_t* const row = malloc(GFX_WIDTH * sizeof *row);
+    TEST_ASSERT_NOT_NULL(row);
+    gfx_read_panel_row(0, row);
+    *first_pixel = row[0];
+    free(row);
+    return drawn;
+}
+
+static void
+test_overlay_switched_off_redraws_bordered_bands_bare_once(void) {
+    fixture();
+    enter_bands();
+    const int bands = gfx_mode_current()->height / GFX_BAND_HEIGHT;
+    TEST_ASSERT_EQUAL_INT(GFX_READBACK_PENDING, gfx_readback_begin());
+
+    gfx_color_t bordered, bare, quiet;
+    gfx_set_debug_overlay(true);
+    const int bordered_bands = run_frame(&bordered);
+    gfx_set_debug_overlay(false);
+    const int bare_bands = run_frame(&bare);
+    const int quiet_bands = run_frame(&quiet);
+    gfx_readback_end();
+    gfx_mode_exit();
+
+    TEST_ASSERT_EQUAL_INT(bands, bordered_bands);
+    TEST_ASSERT_NOT_EQUAL_HEX16(0x1111, bordered);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(bands, bare_bands, "a bordered band was not drawn again");
+    TEST_ASSERT_EQUAL_HEX16_MESSAGE(0x1111, bare, "the band went out with its border again");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, quiet_bands, "a bare band was drawn again");
+}
+#endif
+
 static void
 test_non_band_mode_returns_before_the_loop(void) {
     fixture();
@@ -151,6 +191,9 @@ void
 run_gfx_band_run_suite(void) {
     RUN_TEST(test_dirty_bands_are_drawn_then_overlaid_and_submitted);
     RUN_TEST(test_full_dirty_frame_covers_every_row_once_in_order);
+#if CONFIG_LAUNCHER_DEVELOPMENT
+    RUN_TEST(test_overlay_switched_off_redraws_bordered_bands_bare_once);
+#endif
     RUN_TEST(test_non_band_mode_returns_before_the_loop);
 }
 

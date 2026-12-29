@@ -12,7 +12,7 @@ watch` lists the same commands.
 | `autana coredump --erase` | clear the dump so the next crash's is told apart; resets the board |
 | `autana mic record <ms> [--settle ms] [--at offset reg value \| --at offset tone hz duration_ms gain]... -o take.wav [--json]` | record microphone PCM and codec state |
 | `autana codec <reg> [value]` | development builds: read, or write then read back, one codec register (hex or decimal) |
-| `autana screenshot [--as-shown\|--framebuffer] [-o PATH]` | PATH.png plus a PATH.json state snapshot; landscape by default |
+| `autana screenshot [--as-shown\|--framebuffer] [-o PATH]` | save PATH.png (landscape by default) and PATH.json, then print a state summary and both paths |
 | `autana screenshot --frames N -o PATH` | N frames as PATH-00 on: the loop is frozen and stepped a frame between captures, then resumed |
 | `autana video -o PATH [--fps N] [--seconds S]` | live panel windows to an H.264 MP4 plus frames.csv; stdin lines go to the board; development builds |
 | `autana record [-o PATH] [--seconds S]` | each frame's render input as records (FRAMEREC), to PATH or stdout; console lines from stdin go to the board, so FREEZE, STEP and RESUME pause and step it, and it stops when stdin ends; with --seconds it reads no stdin and stops after S seconds; development builds |

@@ -3945,6 +3945,17 @@ class ScreenshotCommandTests(unittest.TestCase):
         lines.append("SCREENSHOT_END")
         return ("\n".join(lines) + "\n").encode("ascii")
 
+    def test_screenshot_summary_selects_device_state_fields(self):
+        state = {"uptime_us": 12000000, "heap_free_bytes": 42000, "heap_min_free_bytes": 21000,
+                 "cpu_freq_mhz": 240, "temp_c": 37.5, "orientation_quarter": 0,
+                 "imu": {"ready": False}, "touch": {"down": False, "x": 0, "y": 0},
+                 "buttons": {"boot_down": False, "power_held": False}}
+        self.assertEqual(device.screenshot_summary(state), [
+            "orientation_quarter=0", "heap_free_bytes=42000", "heap_min_free_bytes=21000",
+            "uptime_us=12000000", "cpu_freq_mhz=240", "temp_c=37.5"])
+        self.assertEqual(device.screenshot_summary({"temp_c": None, "heap_free_bytes": 0}),
+                         ["heap_free_bytes=0"])
+
     def test_takes_the_lock_and_writes_the_decoded_files(self):
         connection = FakeConnection([self.wire_lines(self.minimal_bmp(), '{"heap": 1}')])
         store = mock_store()
@@ -3983,7 +3994,10 @@ class ScreenshotCommandTests(unittest.TestCase):
 
     def test_default_turns_the_framebuffer_to_the_board_shape_and_records_it(self):
         with tempfile.TemporaryDirectory() as directory:
-            out = self.capture_marked(directory, 2)
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                out = self.capture_marked(directory, 2)
+            self.assertIn("orientation_quarter=2", output.getvalue().splitlines())
+            self.assertIn(str(Path(directory, "shot.json")), output.getvalue())
             self.assertEqual(self.image_shape(out), (3, 2))
             self.assertEqual(self.first_pixel(out), bytes((18, 17, 16)))
             self.assertEqual(json.loads(Path(directory, "shot.json").read_text())["image_turn_quarter"], 3)
