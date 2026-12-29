@@ -431,6 +431,10 @@ gfx_mode_exit(void) {
 #endif
         free_band_buffers();
         free_band_snapshot();
+#if CONFIG_LAUNCHER_DEVELOPMENT
+        /* Entry forces every band. On exit the strip boxes must start empty. */
+        overlay_bordered = (overlay_borders_t){0};
+#endif
     }
     if (current_mode.layout != GFX_LAYOUT_FULL_FB) {
         if (alloc_full_framebuffer()) {
@@ -465,11 +469,6 @@ gfx_mode_denials(void) {
 #endif
 
 #if CONFIG_LAUNCHER_DEVELOPMENT
-/* Bands whose last submit carried overlay borders, and whether the band in
- * hand is being rendered only to take them off again. */
-static uint32_t band_overlay_bordered;
-static bool band_overlay_cleanup_only;
-_Static_assert(GFX_HEIGHT / 16 <= 32, "one bit per band at the smallest GFX_BAND_HEIGHT");
 _Static_assert(GFX_BAND_HEIGHT % LEAF_H == 0, "a leaf must never straddle two bands");
 #endif
 
@@ -494,31 +493,17 @@ gfx_band_frame_begin(void) {
     }
 }
 
-/* Band mode's own "does this band need touching" query, on gfx_dirty.h's
- * cell tracker. It always reads the band gfx_band_next() just handed out,
- * so there is no range to pass wrong. */
+/* Whether the band gfx_band_next() just handed out changed this frame. */
 static bool
 gfx_band_dirty(void) {
     const int row0 = band_render_row0;
     const int row1 = band_render_row0 + band_render_height;
     int x0;
     int x1;
-    bool dirty = band_frame_force_all || dirty_band_extent(row0, row1, &x0, &x1);
-#if CONFIG_LAUNCHER_DEVELOPMENT
-    /* A border exists only in the band that was sent, and gfx holds no
-     * copy to resend: the one way to take it off the panel is to have the
-     * app render the band once more. */
-    if (!dirty && (band_overlay_bordered & (1U << (row0 / band_render_height)))) {
-        band_overlay_cleanup_only = true;
-        dirty = true;
-    }
-#endif
-    return dirty;
+    return band_frame_force_all || dirty_band_extent(row0, row1, &x0, &x1);
 }
 
-/* The band gfx_band_next() just handed out needs no redraw this frame
- * (gfx_band_dirty() said so), advances past it without rendering or
- * sending anything, leaving whatever the panel already shows there. */
+/* Passes over that band unsent: the panel keeps what it shows there. */
 static void
 gfx_band_skip(void) {
     GFX_PRESENT_GUARD();
@@ -547,9 +532,6 @@ gfx_band_next(void) {
         dirty_all_rows_sent();
         return false;
     }
-#if CONFIG_LAUNCHER_DEVELOPMENT
-    band_overlay_cleanup_only = false;
-#endif
     band_current_slot = gfx_band_ring_slot(&band_ring);
     band_render_row0 = gfx_band_ring_row0(&band_ring, current_mode.band_height);
     band_render_height = current_mode.band_height;
@@ -585,18 +567,6 @@ static void
 gfx_band_submit(void) {
     GFX_PRESENT_GUARD();
     assert(current_mode.layout == GFX_LAYOUT_BANDS);
-
-#if CONFIG_LAUNCHER_DEVELOPMENT
-    /* Drawn into the buffer about to be sent. A band submitted only to
-     * clean last frame's borders (gfx_band_dirty()) goes out bare. */
-    const uint32_t band_bit = 1U << (band_render_row0 / band_render_height);
-    if (overlay_any_on() && !band_overlay_cleanup_only) {
-        mark_band_overlay(band_buf[band_current_slot], band_render_row0, band_render_height);
-        band_overlay_bordered |= band_bit;
-    } else {
-        band_overlay_bordered &= ~band_bit;
-    }
-#endif
 
     if (band_snapshot_filling || band_snapshot_complete) {
         memcpy(band_snapshot + ((size_t)band_render_row0 * GFX_WIDTH), band_buf[band_current_slot],
@@ -643,7 +613,14 @@ gfx_band_run(gfx_band_draw_fn draw, gfx_band_overlay_fn overlay) {
     gfx_panel_capture_begin();
     gfx_band_frame_begin();
     while (gfx_band_next()) {
-        if (!gfx_band_dirty()) {
+        const bool dirty = gfx_band_dirty();
+        bool redraw = dirty;
+#if CONFIG_LAUNCHER_DEVELOPMENT
+        /* No saved pixels to send clean. The app must draw the band again. */
+        bool* const bordered = &overlay_bordered.band[band_ring.next_render];
+        redraw = dirty || *bordered;
+#endif
+        if (!redraw) {
             gfx_band_skip();
             continue;
         }
@@ -655,6 +632,12 @@ gfx_band_run(gfx_band_draw_fn draw, gfx_band_overlay_fn overlay) {
             gfx_clip_restore(GFX_SCREEN_RECT); /* the overlay's bound is its rows, not the draw's last clip */
             overlay(row0, row1);
         }
+#if CONFIG_LAUNCHER_DEVELOPMENT
+        *bordered = dirty && overlay_any_on();
+        if (*bordered) {
+            mark_band_overlay(target, row0, row1 - row0);
+        }
+#endif
         gfx_band_submit();
     }
     gfx_panel_capture_commit();
@@ -725,10 +708,6 @@ gfx_mode_checkpoint_capture(checkpoint_t* saved) {
         {(void*)&band_frame_force_all, sizeof band_frame_force_all},
         {(void*)&band_current_slot, sizeof band_current_slot},
         {(void*)&band_ring, sizeof band_ring},
-#if CONFIG_LAUNCHER_DEVELOPMENT
-        {(void*)&band_overlay_bordered, sizeof band_overlay_bordered},
-        {(void*)&band_overlay_cleanup_only, sizeof band_overlay_cleanup_only},
-#endif
     };
     checkpoint_capture_fields(saved, fields, sizeof fields / sizeof fields[0]);
     checkpoint_capture_pair(saved, &fb, &present_fb, GFX_FRAMEBUFFER_BYTES);

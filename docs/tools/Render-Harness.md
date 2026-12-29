@@ -134,6 +134,10 @@ App is installed on this repository only, with Contents and Pull requests read
 and write. Its ID and private key are `secrets.DOC_REFRESH_APP_ID` and
 `secrets.DOC_REFRESH_APP_PRIVATE_KEY`; without them the run fails.
 
+CPU and GPU image refreshes merge automatically once the required checks pass,
+unless a render step failed. The ESP-IDF refresh and the Mermaid pin need a
+manual merge.
+
 | Image | Shows |
 |---|---|
 | `overview/launcher-home.png` | the launcher listing the release build's apps, read from the app folders |

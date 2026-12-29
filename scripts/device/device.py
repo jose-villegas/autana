@@ -4,6 +4,7 @@ USB serial number."""
 import argparse
 import collections
 import contextlib
+import difflib
 import gzip
 from functools import partial
 import json
@@ -1542,21 +1543,15 @@ class NoTestMatched(TestFilterError):
     """A --test pattern selected nothing."""
 
 
-def check_test_filter(data, suite, patterns):
-    """A filtered run that did not filter, or had a pattern that matched
-    nothing, is an error and not a result: the first would report every row
-    of the suite as if it had been asked for, the second lists the names to
-    choose from. A completed capture without filter counts cannot verify
-    the requested selection."""
+def check_test_filter(data, suite, patterns, pending=None):
+    """Check one selection, deferring misses across suites when they share a pending set."""
     text = data.decode("utf-8", errors="replace")
     complete = None
     for complete in device_report.SUITE_COMPLETE_RE.finditer(text):
         pass
-    refused = re.findall(r"SUITE_FILTER_REFUSED pattern=(\S*)", text)
-    if refused:
-        raise TestFilterError(f"the device refused --test {refused[0]!r}: a pattern is one to "
-                              "SUITE_FILTER_LEN - 1 characters, and there are at most "
-                              "SUITE_FILTER_MAX (launcher/test/suites.h)")
+    refused = complete.group("refused") if complete else None
+    if refused == "1" or (refused is None and "SUITE_FILTER_REFUSED " in text):
+        raise TestFilterError(f"the device refused --test {','.join(patterns)!r} for {suite}")
     if complete is None:
         if patterns:
             raise TestFilterError("no RUNSUITE_COMPLETE line arrived: an image that predates --test "
@@ -1567,8 +1562,13 @@ def check_test_filter(data, suite, patterns):
     if int(complete.group("unmatched")):
         names = list(dict.fromkeys(re.findall(rf"SUITE_TEST name=({TEST_NAME})", text)))
         missed = [pattern for pattern in patterns if not any(test_matches(pattern, name) for name in names)]
+        if pending is not None:
+            pending.intersection_update(missed or patterns)
+            return
         raise NoTestMatched(
             f"--test {','.join(missed or patterns)} matches no test of {suite}. Its tests:\n  " + "\n  ".join(names))
+    elif pending is not None:
+        pending.clear()
 
 
 def report_recorded_capture(path):
@@ -1619,14 +1619,18 @@ def run_suite(args, store, board, held_lock=None, worktree=None, commit=None):
             console_send=getattr(args, "console_send", None))
         report_path = report_recorded_capture(final_path)
     text = data.decode("utf-8", errors="replace")
-    skipped = any(complete.group("name") == args.suite and device_report.suite_was_skipped(complete)
-                  for complete in device_report.SUITE_COMPLETE_RE.finditer(text))
+    complete = next((match for match in device_report.SUITE_COMPLETE_RE.finditer(text)
+                     if match.group("name") == args.suite), None)
+    skipped = complete is not None and device_report.suite_was_skipped(complete)
     if skipped:
         print(f"suite {args.suite}: skipped on this platform")
     failed = print_suite_output(data, final_path, "suite", reason, getattr(args, "verbose", False), BOOTS_ON_RUNNING,
                                 report_path)
     if patterns and not skipped:
-        check_test_filter(data, args.suite, patterns)
+        check_test_filter(data, args.suite, patterns, getattr(args, "pending", None))
+    if complete is not None and complete.group("found") == "0":
+        print(f"suite {args.suite}: not registered in this image", file=sys.stderr)
+        return 1
     return 1 if failed or skipped else 0
 
 
@@ -2289,6 +2293,12 @@ def until_seconds(lines, seconds):
     time.sleep(max(0.0, deadline - time.monotonic()))
 
 
+def screenshot_summary(state):
+    fields = ("orientation_quarter", "heap_free_bytes", "heap_min_free_bytes",
+              "uptime_us", "cpu_freq_mhz", "temp_c")
+    return [f"{key}={state[key]}" for key in fields if state.get(key) is not None]
+
+
 def screenshot(args, store, board):
     """SCREENSHOT, decoded by read_screenshot()/write_capture() in
     launcher/tools/device/screenshot.py, the one decoder autana's own
@@ -2311,13 +2321,17 @@ def screenshot(args, store, board):
         with open_when_free() as connection:
             png, state_json = screenshot_tool.read_screenshot(connection, args.timeout, on_status=report)
 
+    try:
+        state = json.loads(state_json) if state_json is not None else {}
+    except json.JSONDecodeError:
+        state = {}  # write_capture preserves the raw line.
     if getattr(args, "framebuffer", False):
         image_turn_quarter = 0
         description = "framebuffer bytes"
     elif getattr(args, "as_shown", False):
         try:
-            image_turn_quarter = -json.loads(state_json)["orientation_quarter"] % 4
-        except (KeyError, TypeError, json.JSONDecodeError):
+            image_turn_quarter = -state["orientation_quarter"] % 4
+        except (KeyError, TypeError):
             raise RuntimeError("the capture did not report orientation_quarter for --as-shown")
         description = "as shown"
     else:
@@ -2332,6 +2346,8 @@ def screenshot(args, store, board):
     else:
         print(f"wrote {png_path} (turned {min(degrees, 360 - degrees)} degrees {direction} {description})")
     if state_path:
+        for line in screenshot_summary(state):
+            print(line)
         print(f"wrote {state_path}")
     else:
         print("no SCREENSHOT_STATE line arrived - device state was not captured", file=sys.stderr)
@@ -2358,6 +2374,13 @@ def touch_point(x, y):
     return screenshot_tool.panel_point(x, y, screenshot_tool.DEFAULT_TURN_QUARTER)
 
 
+def registered_suites(worktree):
+    """The suites worktree registers. Loaded on use, so no other command needs the gates."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
+    import check_suite_guards
+    return check_suite_guards.registered_suites(worktree)
+
+
 def batch(args, store, board):
     """Capture every suite `runs` times under ONE lock, then write one
     summary across all runs. `args.flash` builds and flashes first, as the
@@ -2371,12 +2394,31 @@ def batch(args, store, board):
     extra_flags = (["--perf-scope"] if args.perf_scope else []) + layout_flags(args)
     patterns = test_patterns(getattr(args, "test_filter", None))
     require_filter_fits(patterns, args.worktree, args.flash)
-    if args.out and (len(args.suite) != 1 or args.runs != 1):
-        raise RuntimeError("--out only makes sense with exactly one --suite and --runs 1 - "
-                           "several captures cannot all land on one path")
+    if args.runs < 1:
+        raise RuntimeError("--runs must be positive")
+    if args.out:
+        if len(args.suite) != 1:
+            raise RuntimeError("--out only makes sense with exactly one --suite")
+        target = Path(args.out)
+        if target.is_dir():
+            raise RuntimeError(f"--out needs a file name: {target} is a directory")
+        try:
+            with tempfile.NamedTemporaryFile(dir=target.parent):
+                pass
+        except OSError as error:
+            raise RuntimeError(f"--out cannot write in {target.parent}: {error}") from error
     if (args.perf_scope or layout_flags(args)) and not args.flash:
         raise RuntimeError("--perf-scope, --layout-seed and --hot-tunables select the image built - "
                            "they need --flash")
+    if args.flash:
+        registered = registered_suites(args.worktree)
+        unknown = []
+        for name in args.suite:
+            if name not in registered:
+                closest = difflib.get_close_matches(name, registered, n=1, cutoff=0)
+                unknown.append(f"{name} (closest: {closest[0]})" if closest else name)
+        if unknown:
+            raise RuntimeError(f"unknown device suite in {args.worktree}: {', '.join(unknown)}")
     single = len(args.suite) == 1 and args.runs == 1
     worktree = str(Path(args.worktree).resolve())
     started_at = now()
@@ -2405,20 +2447,22 @@ def batch(args, store, board):
             build_id = args.expect_build_id
         commit = git_commit(worktree)
         for run in range(1, args.runs + 1):
+            pending = set(patterns) if len(args.suite) > 1 else None
             for suite_name in args.suite:
                 capture_at = now()
-                if single:
-                    out, purpose = args.out, args.purpose
-                else:
-                    resolved, _ = resolve_capture_path(
-                        args.out, "runsuite-" + suite_name + "-run" + str(run), args.owner,
-                        capture_at)
+                out, purpose = args.out, args.purpose
+                if not single:
+                    if args.out:
+                        resolved = target.with_name(f"{target.stem}-run{run}{target.suffix}")
+                    else:
+                        resolved, _ = resolve_capture_path(
+                            None, f"runsuite-{suite_name}-run{run}", args.owner, capture_at)
                     out, purpose = str(resolved), f"{args.purpose} ({suite_name} run {run}/{args.runs})"
                 suite_args = argparse.Namespace(
                     owner=args.owner, wait=args.wait, suite=suite_name, out=out, purpose=purpose,
                     max_seconds=args.max_seconds, idle_seconds=args.idle_seconds,
                     expect_build_id=build_id, verbose=getattr(args, "verbose", False),
-                    test_filter=patterns, tune_set=getattr(args, "tune_set", None),
+                    test_filter=patterns, pending=pending, tune_set=getattr(args, "tune_set", None),
                     console_send=getattr(args, "console_send", None))
                 print(f"batch: {suite_name} run {run}/{args.runs}", flush=True)
                 # A suite FAIL is a result, not a broken run: a perf capture always
@@ -2436,6 +2480,8 @@ def batch(args, store, board):
                     print("batch: capture error, continuing: " + error, file=sys.stderr)
                 entries.append({"suite": suite_name, "run": run, "capture": out,
                                 "error": error, "failed": failed})
+            if pending and not any(entry["error"] or entry["failed"] for entry in entries[-len(args.suite):]):
+                raise NoTestMatched(f"--test {','.join(sorted(pending))} matches no test in {', '.join(args.suite)}")
         if any(entry["error"] for entry in entries):
             held.error = "a batch capture failed"
     if single:
@@ -2748,8 +2794,8 @@ def main(argv=None):
                                    "comma-separate for several")
     batch_parser.add_argument("--idle-seconds", type=float, default=300)
     batch_parser.add_argument("--out",
-                              help="write the one capture here instead of the default path - "
-                                   "only with exactly one --suite and --runs 1")
+                              help="write captures for one suite here. Multiple runs add "
+                                   "-run1, -run2, ... before the last extension")
     batch_parser.add_argument("--expect-build-id",
                               help="refuse to run any suite unless the image just flashed "
                                    "carries this BUILD_ID")

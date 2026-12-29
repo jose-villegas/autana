@@ -1,4 +1,4 @@
-"""Repository REST requests and complete paged listings for CI jobs, over urllib so
+"""GitHub API requests and complete paged listings for CI jobs, over urllib so
 no runner needs the GitHub CLI. GETs and writes use http_get retries. Reads GH_TOKEN and GITHUB_REPOSITORY."""
 from http import HTTPStatus
 import json
@@ -31,8 +31,10 @@ class _ArtifactRedirectHandler(urllib.request.HTTPRedirectHandler):
 def call(method, path, body=None, *, raw=False, token=None, repository=None):
     token = token if token is not None else os.environ['GH_TOKEN']
     repository = repository if repository is not None else os.environ['GITHUB_REPOSITORY']
+    if path != "/graphql":
+        path = f"/repos/{repository}{path}"
     request = urllib.request.Request(
-        f"https://api.github.com/repos/{repository}{path}", method=method,
+        f"https://api.github.com{path}", method=method,
         data=None if body is None else json.dumps(body).encode(),
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
     opener = urllib.request.build_opener(_ArtifactRedirectHandler()) if raw else None

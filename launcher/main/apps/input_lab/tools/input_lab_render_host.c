@@ -20,13 +20,7 @@
     ((IMU_REST_SETTLE_MS + FRAME_MS - 1) / FRAME_MS + (IMU_REST_WINDOW_MS + FRAME_MS - 1) / FRAME_MS + 1)
 static int page;
 static bool tapped, results, orientation, no_sensor;
-static int shell_quarter;
 static int clock_frame;
-
-int
-display_quarter_now(void) {
-    return shell_quarter;
-}
 
 bool
 imu_ready(void) {
@@ -141,7 +135,9 @@ options(int argc, char** argv) {
 
 static bool
 setup(int quarter) {
-    shell_quarter = orientation ? DISPLAY_DEFAULT_QUARTER : quarter;
+    if (orientation) {
+        render_host_set_display_quarter(DISPLAY_DEFAULT_QUARTER);
+    }
     ui_init();
     ui_set_transform(ui_transform_quarter_turn(quarter, GFX_WIDTH, GFX_HEIGHT));
     app_list()->enter();

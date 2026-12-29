@@ -2067,6 +2067,10 @@ class TestFilterRunTests(unittest.TestCase):
         _, _, writes, _ = self.run_filtered([FILTERED_DONE], ["fire", "gas"])
         self.assertEqual(b"".join(writes), b"\nRUNSUITE sand fire,gas\n")
 
+    def test_an_unknown_suite_on_the_running_image_fails(self):
+        code, _, _, _ = self.run_filtered([b"RUNSUITE_COMPLETE name=sand found=0\n"], [])
+        self.assertEqual(code, 1)
+
     def test_no_filter_sends_only_the_suite_name(self):
         _, _, writes, _ = self.run_filtered([b"RUNSUITE_COMPLETE name=sand found=1\n"], [])
         self.assertEqual(b"".join(writes), b"\nRUNSUITE sand\n")
@@ -2083,8 +2087,7 @@ class TestFilterRunTests(unittest.TestCase):
         self.assertIn("test_water_fits", str(error))
 
     def test_a_refused_pattern_is_a_filter_error(self):
-        chunks = [b"SUITE_FILTER_REFUSED pattern=xxxx\n"
-                  b"\nRUNSUITE_COMPLETE name=sand found=1 selected=0 unmatched=0\n"]
+        chunks = [b"\nRUNSUITE_COMPLETE name=sand found=1 selected=0 unmatched=0 skipped=0 refused=1\n"]
         _, error, _, _ = self.run_filtered(chunks, ["xxxx"])
         self.assertIsInstance(error, device.TestFilterError)
         self.assertNotIsInstance(error, device.NoTestMatched)
@@ -2146,10 +2149,10 @@ class BatchTests(unittest.TestCase):
         self.assertEqual([args.console_send for args in calls["suite_args"]], [lines] * 4)
 
     def run_batch(self, suites=("run_sand_perf_suite",), runs=3, fail_run=None,
-                  perf_scope=False, script_text="--diag --dev --perf-scope", out=False,
+                  perf_scope=False, script_text="--diag --dev --perf-scope", out=None,
                   expect_build_id=None, flashed_build_id="abc123-diag", flash=True,
                   test_filter=None, filter_error_run=None, error_class=None,
-                  layout_seed=0, truncated_run=None, console_send=None, suites_header=SUITES_HEADER_TEXT):
+                  layout_seed=0, truncated_run=None, console_send=None, suites_header=SUITES_HEADER_TEXT, replies=None):
         real_run_suite = device.run_suite
         calls = {"locks": 0, "build": [], "flash": [], "run_suite": [], "events": [],
                  "suite_args": []}
@@ -2186,11 +2189,12 @@ class BatchTests(unittest.TestCase):
             calls["suite_args"].append(args)
             if filter_error_run is not None and len(calls["run_suite"]) == filter_error_run:
                 raise (error_class or device.TestFilterError)("the board cannot filter")
-            if truncated_run == len(calls["run_suite"]):
+            if replies or truncated_run == len(calls["run_suite"]):
+                reply = replies[args.suite] if replies else b":1:test_one:PASS\n"
                 args.max_seconds, args.idle_seconds = 60, 0
                 with ticking_clock(), mock.patch.object(device, "holding", return_value=contextlib.nullcontext(held_lock)), \
                      mock.patch.object(device, "open_when_free",
-                                       return_value=FakeConnection([b":1:test_one:PASS\n"])):
+                                       return_value=FakeConnection([reply])):
                     return real_run_suite(args, store, port, held_lock, worktree, commit)
             if args.out:
                 Path(args.out).write_text(":1:test_one:PASS\n", encoding="utf-8")
@@ -2202,11 +2206,14 @@ class BatchTests(unittest.TestCase):
             worktree = Path(directory) / "wt"
             (worktree / "launcher" / "tools" / "build").mkdir(parents=True)
             (worktree / "launcher" / "tools" / "build" / "build.sh").write_text(script_text)
+            (worktree / "launcher" / "suite_probe.c").write_text(
+                "SUITE_REGISTER(run_sand_perf_suite);\nSUITE_REGISTER(run_gfx_suite);\n"
+                "SUITE_REGISTER(first);\nSUITE_REGISTER(second);\n")
             if suites_header is not None:
                 (worktree / SUITES_HEADER).parent.mkdir(parents=True)
                 (worktree / SUITES_HEADER).write_text(suites_header, encoding="utf-8")
             calls["worktree"] = str(worktree.resolve())
-            out_path = str(Path(directory) / "raw.txt") if out else None
+            out_path = str(Path(directory) / out) if out else None
             args = Namespace(owner="agent", purpose="p", wait=0, worktree=str(worktree),
                              variant="diag", suite=list(suites), runs=runs, perf_scope=perf_scope,
                              max_seconds=1, idle_seconds=None, out=out_path,
@@ -2227,7 +2234,9 @@ class BatchTests(unittest.TestCase):
                 except device.TestFilterError as error:
                     code = "filter error"
                     calls["filter_error"] = str(error)
-                except RuntimeError:
+                except RuntimeError as error:
+                    if "--out" in str(error):
+                        self.assertEqual(calls["events"], [])
                     if expect_build_id and expect_build_id != flashed_build_id:
                         calls["flash_connection"].close.assert_called_once_with()
                         self.assertEqual(calls["run_suite"], [])
@@ -2257,6 +2266,34 @@ class BatchTests(unittest.TestCase):
     def test_an_unfiltered_batch_asks_for_no_filter(self):
         _, calls, _, _ = self.run_batch(runs=1)
         self.assertEqual(calls["suite_args"][0].test_filter, [])
+
+    def test_each_pattern_can_match_a_different_suite(self):
+        replies = {"first": FILTERED_DONE.replace(b"sand", b"first").replace(b"unmatched=0", b"unmatched=1"),
+                   "second": FILTERED_DONE.replace(b"sand", b"second").replace(b"fire", b"gas")
+                                          .replace(b"unmatched=0", b"unmatched=1")}
+        code, calls, _, _ = self.run_batch(suites=tuple(replies), test_filter=["fire", "gas"],
+                                            runs=2, replies=replies)
+        self.assertEqual((code, len(calls["run_suite"])), (0, 4))
+
+    def test_a_suite_can_match_nothing_but_a_global_miss_fails(self):
+        replies = {"first": NOTHING_MATCHED.replace(b"sand", b"first"),
+                   "second": FILTERED_DONE.replace(b"sand", b"second")}
+        code, _, _, _ = self.run_batch(suites=tuple(replies), test_filter=["fire"], runs=1, replies=replies)
+        self.assertEqual(code, 0)
+        replies = {name: data.replace(b"unmatched=1", b"unmatched=2").replace(b"unmatched=0", b"unmatched=1")
+                   for name, data in replies.items()}
+        code, calls, _, _ = self.run_batch(suites=tuple(replies), test_filter=["fire", "fyre"],
+                                            runs=1, replies=replies)
+        self.assertEqual((code, len(calls["run_suite"])), ("filter error", 2))
+        self.assertIn("--test fyre matches", calls["filter_error"])
+
+    def test_unknown_suite_is_rejected_before_build_or_lock(self):
+        with mock.patch.object(device, "build_image", side_effect=AssertionError("a build started")), \
+             mock.patch.object(device, "HeldLock", side_effect=AssertionError("a lock was taken")):
+            with self.assertRaisesRegex(RuntimeError, r"run_sand_per_suite.*run_sand_perf_suite.*simd"):
+                device.batch(Namespace(suite=["run_sand_per_suite", "simd"], worktree=str(ENGINE), flash=True,
+                                       perf_scope=False, layout_seed=0, runs=1, out=None, owner="a",
+                                       purpose="test", wait=0, variant="diag"), None, BOARD)
 
     def test_a_filter_error_ends_the_batch_at_the_first_capture_and_frees_the_lock(self):
         for error_class in (device.TestFilterError, device.NoTestMatched):
@@ -2417,7 +2454,10 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(expected, "abc123-diag")
 
     def test_no_flash_with_no_expect_build_id_checks_nothing(self):
-        _, calls, _, _ = self.run_batch(runs=1, flash=False)
+        with mock.patch.object(device, "registered_suites", side_effect=AssertionError("local lookup")):
+            code, calls, _, _ = self.run_batch(suites=("other_tree",), runs=1, flash=False,
+                                                replies={"other_tree": FILTERED_DONE.replace(b"sand", b"other_tree")})
+        self.assertEqual(code, 0)
         self.assertIsNone(calls["run_suite"][0][4])
 
     def test_layout_seed_without_flash_is_rejected(self):
@@ -2445,7 +2485,7 @@ class BatchTests(unittest.TestCase):
 
     def test_a_single_entry_with_out_still_uses_it_directly(self):
         _, calls, _, _ = self.run_batch(
-            suites=("run_sand_perf_suite",), runs=1, flash=False, out=True)
+            suites=("run_sand_perf_suite",), runs=1, flash=False, out="raw.txt")
         self.assertTrue(calls["run_suite"][0][1].endswith("raw.txt"))
 
     def test_a_single_entry_purpose_carries_no_run_suffix(self):
@@ -2480,16 +2520,29 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(calls["build"], [["--layout-seed", "3"]])
 
     def test_out_is_used_for_one_suite_one_run(self):
-        _, calls, _, _ = self.run_batch(suites=("run_sand_perf_suite",), runs=1, out=True)
+        _, calls, _, _ = self.run_batch(suites=("run_sand_perf_suite",), runs=1, out="raw.txt")
         self.assertTrue(calls["run_suite"][0][1].endswith("raw.txt"))
 
-    def test_out_with_more_than_one_run_is_refused(self):
-        with self.assertRaisesRegex(RuntimeError, "--out only makes sense"):
-            self.run_batch(suites=("run_sand_perf_suite",), runs=2, out=True)
+    def test_out_numbers_every_run_before_the_last_extension(self):
+        for out, expected in (("raw.perf.txt", ["raw.perf-run1.txt", "raw.perf-run2.txt"]),
+                              ("raw", ["raw-run1", "raw-run2"])):
+            with self.subTest(out=out):
+                code, calls, _, _ = self.run_batch(runs=2, out=out)
+                self.assertEqual(code, 0)
+                self.assertEqual([Path(args.out).name for args in calls["suite_args"]], expected)
+
+    def test_out_needs_a_writable_parent_before_build_or_lock(self):
+        for flash in (True, False):
+            with self.subTest(flash=flash), self.assertRaisesRegex(RuntimeError, "--out.*missing"):
+                self.run_batch(runs=1, out="missing/raw.log", flash=flash)
+
+    def test_out_rejects_zero_runs(self):
+        with self.assertRaisesRegex(RuntimeError, "--runs must be positive"):
+            self.run_batch(runs=0, out="raw.txt")
 
     def test_out_with_more_than_one_suite_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "--out only makes sense"):
-            self.run_batch(suites=("run_sand_perf_suite", "run_gfx_suite"), runs=1, out=True)
+            self.run_batch(suites=("run_sand_perf_suite", "run_gfx_suite"), runs=1, out="raw.txt")
 
     def test_expect_build_id_matching_the_flash_runs_normally(self):
         code, calls, _, _ = self.run_batch(runs=1, expect_build_id="abc123-diag")
@@ -3892,6 +3945,17 @@ class ScreenshotCommandTests(unittest.TestCase):
         lines.append("SCREENSHOT_END")
         return ("\n".join(lines) + "\n").encode("ascii")
 
+    def test_screenshot_summary_selects_device_state_fields(self):
+        state = {"uptime_us": 12000000, "heap_free_bytes": 42000, "heap_min_free_bytes": 21000,
+                 "cpu_freq_mhz": 240, "temp_c": 37.5, "orientation_quarter": 0,
+                 "imu": {"ready": False}, "touch": {"down": False, "x": 0, "y": 0},
+                 "buttons": {"boot_down": False, "power_held": False}}
+        self.assertEqual(device.screenshot_summary(state), [
+            "orientation_quarter=0", "heap_free_bytes=42000", "heap_min_free_bytes=21000",
+            "uptime_us=12000000", "cpu_freq_mhz=240", "temp_c=37.5"])
+        self.assertEqual(device.screenshot_summary({"temp_c": None, "heap_free_bytes": 0}),
+                         ["heap_free_bytes=0"])
+
     def test_takes_the_lock_and_writes_the_decoded_files(self):
         connection = FakeConnection([self.wire_lines(self.minimal_bmp(), '{"heap": 1}')])
         store = mock_store()
@@ -3930,7 +3994,10 @@ class ScreenshotCommandTests(unittest.TestCase):
 
     def test_default_turns_the_framebuffer_to_the_board_shape_and_records_it(self):
         with tempfile.TemporaryDirectory() as directory:
-            out = self.capture_marked(directory, 2)
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                out = self.capture_marked(directory, 2)
+            self.assertIn("orientation_quarter=2", output.getvalue().splitlines())
+            self.assertIn(str(Path(directory, "shot.json")), output.getvalue())
             self.assertEqual(self.image_shape(out), (3, 2))
             self.assertEqual(self.first_pixel(out), bytes((18, 17, 16)))
             self.assertEqual(json.loads(Path(directory, "shot.json").read_text())["image_turn_quarter"], 3)

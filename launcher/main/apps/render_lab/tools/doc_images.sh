@@ -187,11 +187,11 @@ run "$PYTHON" launcher/tools/docs/figures.py clip "$W/capybara-sponza-motion.avi
     "$OUT/render-lab-capybara-sponza.webp" --fps "1000/$CAPYBARA_SPONZA_DT"
 
 # The README's capybaras: the big one's run, textures asked for, then through black to the herd. The run starts in
-# full gallop at the blue curtain, so a still of the first frame shows the demo, passes the green and the red one
-# and ends as the animal comes to rest.
+# full gallop at the blue curtain, so a still of the first frame shows the demo, passes the green and the red one,
+# comes to rest at 15.3 s, and idles 7.7 s while the small one runs up to it.
 CAPYBARAS_DT=$HERD_DT
 CAPYBARAS_FROM=$((5920 / CAPYBARAS_DT))
-CAPYBARAS_END=$((15280 / CAPYBARAS_DT))
+CAPYBARAS_END=$((23040 / CAPYBARAS_DT))
 run "$W/render_lab_render" --quarter 1 --no-hud --scene capybara-sponza --tune render_lab.textures=1 \
     --frames "$CAPYBARAS_END" --dt "$CAPYBARAS_DT" \
     -o "$W/capybaras-run.bmp" --video "$W/capybaras-run.avi" 2> "$W/capybaras-run.log"

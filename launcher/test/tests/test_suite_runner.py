@@ -58,7 +58,7 @@ class SuiteRunnerTest(unittest.TestCase):
             "SUITE_TEST name=outer_excluded selected=0",
             "SUITE_TEST name=outer_after selected=1",
         ])
-        self.assertEqual(lines[-1], "RUNSUITE_COMPLETE name=outer_runner found=1 selected=2 unmatched=1 skipped=0")
+        self.assertEqual(lines[-1], "RUNSUITE_COMPLETE name=outer_runner found=1 selected=2 unmatched=1 skipped=0 refused=0")
 
     def test_skips_are_informational_in_full_runs(self):
         for device, skip, active, absent in [(True, HOST_SKIP, "DEVICE_RUNNER", "HOST_RUNNER"),
@@ -76,10 +76,10 @@ class SuiteRunnerTest(unittest.TestCase):
         for device, name, skip in ((True, "host_runner", HOST_SKIP), (False, "device_runner", DEVICE_SKIP)):
             with self.subTest(device=device):
                 self.assertEqual(self.output("request", device), [
-                    skip, "", f"RUNSUITE_COMPLETE name={name} found=1 selected=0 unmatched=0 skipped=1",
+                    skip, "", f"RUNSUITE_COMPLETE name={name} found=1 selected=0 unmatched=0 skipped=1 refused=0",
                 ])
         self.assertEqual(self.output("on_request"), [
-            MAX_SKIP, "", f"RUNSUITE_COMPLETE name={MAX_NAME} found=1 selected=0 unmatched=0 skipped=1",
+            MAX_SKIP, "", f"RUNSUITE_COMPLETE name={MAX_NAME} found=1 selected=0 unmatched=0 skipped=1 refused=0",
         ])
 
     def test_console_listing_preserves_the_maximum_name_and_reason(self):
