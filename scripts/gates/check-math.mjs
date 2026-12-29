@@ -687,6 +687,7 @@ async function main() {
       process.exitCode = 1;
       return;
     }
+    if (!files.length) throw new Error('No tracked Markdown files matched.');
     for (const file of files) {
       documents.push({ label: relative(process.cwd(), file), text: await readFile(file, 'utf8') });
     }
@@ -711,6 +712,7 @@ async function main() {
 
   if (!total && !failed) {
     console.log('No formulas found.');
+    if (!stdinLabel && !targets.length) process.exitCode = 1;
     return;
   }
   console.log(`${total} formula(s) checked, ${failed} problem(s).`);

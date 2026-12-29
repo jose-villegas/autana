@@ -28,7 +28,7 @@ while IFS= read -r -d '' f; do
 done < <(git ls-files -z)
 printf '%s\n' "${scripts[@]}"
 [ "${1:-}" = --list ] && exit 0
-[ "${#scripts[@]}" -gt 0 ] || exit 0
+[ "${#scripts[@]}" -gt 0 ] || { echo "no shell scripts: nothing to check" >&2; exit 1; }
 
 status=0
 for f in "${scripts[@]}"; do

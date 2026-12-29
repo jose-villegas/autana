@@ -64,6 +64,36 @@ class ShellGateTests(ShellGateTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('dash -n tool ... FAILED', result.stdout)
 
+    def test_empty_script_scans(self):
+        self.git('init', '-q')
+        for script, shell in [('exec-bits', self.shell), ('shell-scripts', 'bash')]:
+            with self.subTest(script=script):
+                gate = ROOT / f'scripts/gates/check-{script}.sh'
+                result = subprocess.run([shell, str(gate)], cwd=self.root, capture_output=True, text=True)
+                self.assertIn('nothing to check', result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+        (self.root / 'bad').write_text('#!/bin/sh\n')
+        self.git('add', '--chmod=-x', 'bad')
+        result = subprocess.run([self.shell, str(ROOT / 'scripts/gates/check-exec-bits.sh')],
+                                cwd=self.root, capture_output=True, text=True)
+        self.assertIn('bad', result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+
+    @unittest.skipUnless(shutil.which('node'), 'requires Node.js')
+    def test_full_markdown_scans_need_content(self):
+        self.git('init', '-q')
+        (self.root / 'guide.md').write_text('Plain text')
+        self.git('add', '.')
+        for script in ('math', 'mermaid'):
+            with self.subTest(script=script):
+                gate = ROOT / f'scripts/gates/check-{script}.mjs'
+                if script == 'math' and not (gate.parent / 'node_modules/mathjax-full').exists():
+                    continue
+                result = subprocess.run(['node', str(gate)], cwd=self.root, capture_output=True, text=True)
+                self.assertIn('found.', result.stdout)
+                self.assertNotEqual(result.returncode, 0)
+                subprocess.run(['node', str(gate), 'guide.md'], cwd=self.root, capture_output=True, check=True)
+
     def test_crlf_resolution_broken_clean_and_format(self):
         binary = self.formatter()
         gate = self.format_gate('import sys\nsys.stdout.buffer.write(' +
