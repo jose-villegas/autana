@@ -18,7 +18,9 @@
 #include "math/linear/vec3f.h"
 #include "math/scalar/math_const.h"
 
+/* Seconds a flight takes to cross its scene corner to corner at the start speed. */
 #define FLY_MOTION_CROSSING_S        20.0F
+/* Metres per second, for a scene measured in metres. */
 #define FLY_MOTION_START_SPEED       4.0F
 /* One wheel notch up multiplies the speed by this; one down divides by it. */
 #define FLY_MOTION_SPEED_STEP        1.25F
