@@ -10,8 +10,11 @@ CHECKER = Path(__file__).resolve().parents[1] / "check_attribution.py"
 
 
 def check(*args, body="", cwd=None):
-    return subprocess.run([sys.executable, CHECKER, *args], input=body, cwd=cwd,
-                          capture_output=True, text=True)
+    """Bytes both ways: text mode would send the platform's line ends and encoding."""
+    result = subprocess.run([sys.executable, CHECKER, *args], input=body.encode(), cwd=cwd,
+                            capture_output=True)
+    result.stderr = result.stderr.decode()
+    return result
 
 
 class AttributionTests(unittest.TestCase):

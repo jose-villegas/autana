@@ -28,6 +28,7 @@ def main():
     inputs.add_argument("file", nargs="?", type=Path, help="commit message file (default: PR body on stdin)")
     inputs.add_argument("--range", metavar="BASE..HEAD")
     args = parser.parse_args()
+    sys.stderr.reconfigure(encoding="utf-8")
     if args.range is not None:
         result = git(repository(), "log", "-z", "--format=%h %s%x00%B", "--end-of-options", args.range, "--")
         if result.returncode:
