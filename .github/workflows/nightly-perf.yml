@@ -88,8 +88,8 @@ jobs:
       # A command that reaches other machines' boards (nightly/scoped_chain.py); unset, this machine's only.
       REMOTE_LANE_COMMAND: ${{ vars.REMOTE_LANE_COMMAND }}
     outputs:
-      # True when every lane ran its suites to the end, whatever they reported; skipped when boards were seen
-      # but no lane started (scoped_chain.py night). Empty when the night never reported.
+      # True for completed board work, false for an outage. Without either, skipped or build_failed.
+      # Empty when the night never reported.
       boards_ran: ${{ steps.lanes.outputs.boards_ran }}
     runs-on: [self-hosted, windows, board]
     # Hang guard under the 24 h GITHUB_TOKEN life; work gets a fresh token after the hosted wait.
@@ -269,7 +269,10 @@ jobs:
       # Failed tests (a scene over its frame-time ceiling) leave the nightly red, not the boards down.
       # A skipped night (boards_ran is skipped) matches no step here: both alarms stay as they are.
       - name: Raise the board-ci-down alarm
-        if: needs.nightly.result == 'cancelled' || (needs.nightly.result != 'skipped' && needs.nightly.outputs.boards_ran != 'true' && needs.nightly.outputs.boards_ran != 'skipped')
+        if: >-
+          needs.nightly.result == 'cancelled' ||
+          (needs.nightly.result != 'skipped' && needs.nightly.outputs.boards_ran != 'true' &&
+          needs.nightly.outputs.boards_ran != 'skipped' && needs.nightly.outputs.boards_ran != 'build_failed')
         env:
           BOARD_RESULT: ${{ needs.nightly.result }}
         run: python3 scripts/ci/board_alarm.py raise --kind down --errors --reason "nightly job $BOARD_RESULT; the boards did not run every suite"
@@ -280,8 +283,10 @@ jobs:
 
       # On main only: a branch's own failures are its pull request's to fix.
       - name: Raise the board-ci-red alarm
-        if: github.ref == 'refs/heads/main' && needs.nightly.result == 'failure' && needs.nightly.outputs.boards_ran == 'true'
-        run: python3 scripts/ci/board_alarm.py raise --kind red --errors --reason "nightly job failed on main with the boards up"
+        if: >-
+          github.ref == 'refs/heads/main' && needs.nightly.result == 'failure' &&
+          (needs.nightly.outputs.boards_ran == 'true' || needs.nightly.outputs.boards_ran == 'build_failed')
+        run: python3 scripts/ci/board_alarm.py raise --kind red --errors --reason "nightly job failed on main"
 
       - name: Clear the board-ci-red alarm
         if: github.ref == 'refs/heads/main' && needs.nightly.result == 'success' && needs.nightly.outputs.boards_ran == 'true'

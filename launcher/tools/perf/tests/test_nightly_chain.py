@@ -787,6 +787,26 @@ class NightlyTests(unittest.TestCase):
             status = self.supervise(**options)[0]
         return status, output.read_text()
 
+    def test_only_completed_work_counts_towards_recovery(self):
+        busy = dict(ended=self.clock.now().isoformat(), stop_reason="busy", selftest=dict(outcome="not_run"),
+                    steps=[dict(outcome="not_run_busy")], last_measured=self.commits[2])
+        deadline = dict(busy, stop_reason="deadline", steps=[dict(outcome="not_run_deadline")])
+        args = self.night(lanes={board: dict(lane=str(i), estimate=0, steps=[])
+                                 for i, board in enumerate(("20E8", "2124"))})
+        launch = Mock(return_value=SimpleNamespace(poll=lambda: 0, wait=lambda: 0))
+        for other, expected in ((deadline, "skipped"), (dict(deadline, steps=[dict(outcome="measured")]), "true"),
+                                (dict(deadline, selftest=dict(outcome="passed")), "true"),
+                                (dict(deadline, steps=[dict(outcome="capture_failed")]), "false"),
+                                (dict(deadline, stop_reason="interrupted"), "false")):
+            with self.subTest(other=other), patch.object(chain, "read_night", side_effect=[busy, other]):
+                self.assertEqual(self.night_output(args, launch), (0, f"boards_ran={expected}\n"))
+
+    def test_only_build_failures_leave_the_down_alarm_alone(self):
+        failed = dict(ended=self.clock.now().isoformat(), selftest=dict(outcome="not_run"),
+                      steps=[dict(outcome="build_failed")])
+        with patch.object(chain, "read_night", return_value=failed):
+            self.assertEqual(self.boards_ran(failed=True), (1, "boards_ran=build_failed\n"))
+
     def test_night_whose_lanes_ran_reports_boards_ran_even_with_failed_tests(self):
         self.assertEqual(self.boards_ran(failed=True), (1, "boards_ran=true\n"))
 
@@ -796,8 +816,8 @@ class NightlyTests(unittest.TestCase):
     def test_night_with_an_unplugged_lane_reports_boards_did_not_run(self):
         self.assertEqual(self.boards_ran(unplugged=True), (0, "boards_ran=false\n"))
 
-    def unlaned_night(self, args, launch=None):
-        """run_night's exit status and the output it hands the workflow, for a night whose plan has no lane."""
+    def night_output(self, args, launch=None):
+        """run_night's exit status and the output it hands the workflow."""
         output = self.root / "github-output"
         output.unlink(missing_ok=True)
         launch = launch or Mock(side_effect=AssertionError("no board was free"))
@@ -811,7 +831,7 @@ class NightlyTests(unittest.TestCase):
         for why, board in busy.items():
             with self.subTest(why=why), self.fleet(([board], [])):
                 self.clock = Clock(22, 30)
-                self.assertEqual(self.unlaned_night(self.empty_night(3)), (0, "boards_ran=skipped\n"))
+                self.assertEqual(self.night_output(self.empty_night(3)), (0, "boards_ran=skipped\n"))
 
     def test_a_night_held_past_its_cutoff_reports_a_skip(self):
         for after in (timedelta(0), timedelta(hours=2)):
@@ -820,7 +840,7 @@ class NightlyTests(unittest.TestCase):
                 self.assertEqual((planned["lanes"], planned["listed"]), ({}, ["2124"]))
                 night = SimpleNamespace(plan=args.out, repo=self.repo, data=self.args.data, out=self.args.out,
                                         suite=self.args.suite)
-                self.assertEqual(self.unlaned_night(night), (0, "boards_ran=skipped\n"))
+                self.assertEqual(self.night_output(night), (0, "boards_ran=skipped\n"))
                 # Board health counts lane manifests as successes: a skipped night leaves none.
                 self.assertEqual(list(self.args.data.glob("scoped/*/*/night.json")), [])
 
@@ -830,7 +850,7 @@ class NightlyTests(unittest.TestCase):
                                      ("not started", ([self.row("2124")], []), refused)):
             with self.subTest(why=why), self.fleet(listing):
                 self.clock = Clock(22, 30)
-                self.assertEqual(self.unlaned_night(self.empty_night(3), launch), (1, "boards_ran=false\n"))
+                self.assertEqual(self.night_output(self.empty_night(3), launch), (1, "boards_ran=false\n"))
 
     def test_a_cancelled_night_reports_nothing(self):
         output = self.root / "github-output"
@@ -1347,6 +1367,7 @@ class NightlyTests(unittest.TestCase):
         # one that left no manifest, or whose self-test never completed, was not.
         killed = {key: value for key, value in ran.items() if key != "ended"}
         for manifest, boards_ran in ((ran, "true"), (killed, "true"), (None, "false"),
+                                     (dict(killed, selftest=dict(outcome="not_run"), steps=[]), "skipped"),
                                      (dict(ran, selftest=dict(outcome="incomplete")), "false")):
             with self.subTest(manifest=manifest):
                 self.stop_tree.reset_mock()

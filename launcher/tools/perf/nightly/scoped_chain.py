@@ -54,10 +54,11 @@ STEP_INDEX_DIGITS = 2
 FIRST_STEP_SECONDS = 23 * 60
 RESCAN_SECONDS = 60
 CAPTURE_FAILURE_LIMIT = 2
+BUILD_FAILED = "build_failed"
 # The step outcomes that settle a commit: the next night moves past them.
-ATTEMPTED = ("measured", "skipped_same_image", "build_failed", "tables_refused")
+ATTEMPTED = ("measured", "skipped_same_image", BUILD_FAILED, "tables_refused")
 # A lane fails on these step outcomes and these self-test outcomes.
-FAILED_STEPS = ("build_failed", "capture_failed")
+FAILED_STEPS = (BUILD_FAILED, "capture_failed")
 FAILED_SELFTEST = ("failed", "incomplete")
 # How much of a refused table's reason a lane's failure quotes; the step's .command.log holds it whole.
 REFUSAL_CHARS = 200
@@ -82,7 +83,7 @@ LANE_HANG_FACTOR = 2
 REMOTE_LANE_ENV = "REMOTE_LANE_COMMAND"
 # How long a stopped remote lane gets to restore its board and bring its folder back.
 REMOTE_STOP_SECONDS = 20 * 60
-# The night's boards_ran output when it saw boards and started no lane; nightly-perf.yml's alarm job reads it.
+# Without board evidence only a build failure raises an alarm on main.
 NIGHT_SKIPPED = "skipped"
 
 
@@ -386,7 +387,7 @@ def run_chain(steps, args, runner=None, clock=None):
                 return response
 
             begin = clock.now()
-            result.outcome = "build_failed"
+            result.outcome = BUILD_FAILED
             code = None
             with (output / f"{index:0{STEP_INDEX_DIGITS}}-{step.commit[:REPORT_SHA_DIGITS]}-build.log").open("w", encoding="utf-8") as log:
                 try:
@@ -791,17 +792,21 @@ def run_night(args, clock=None, launch=None):
     elif not planned["lanes"]:
         print("night: no board is plugged in", file=sys.stderr)
         failed = down = True
-    if planned["lanes"]:
-        key = datetime.fromisoformat(planned["started"]).strftime(MARKER_KEY_FORMAT)
-        # A lane cut at the deadline is judged as one that stopped there itself; a lane stopped here
-        # without unwinding saved no end.
-        manifests = {board: read_night(args.data, board, key) for board in planned["lanes"]}
-        down |= not all(night_ran(dict(manifest, stop_reason="deadline", ended=manifest.get("ended") or deadline.isoformat())
-                                  if board in late and manifest else manifest)
-                        for board, manifest in manifests.items())
-    # For the board alarms: a night whose lanes all ran is no outage, whatever their tests reported; one that
-    # saw boards and started no lane is evidence of neither an outage nor a recovery.
-    output({"boards_ran": not down if planned["lanes"] or down else NIGHT_SKIPPED})
+    verdict = NIGHT_SKIPPED
+    key = datetime.fromisoformat(planned["started"]).strftime(MARKER_KEY_FORMAT)
+    for board in planned["lanes"]:
+        manifest = read_night(args.data, board, key)
+        if board in late and manifest:
+            # A supervisor cut can leave the last saved step without a lane end.
+            manifest = dict(manifest, stop_reason="deadline", ended=manifest.get("ended") or deadline.isoformat())
+        ran = night_ran(manifest)
+        if ran is False:
+            down = True
+        elif ran:
+            verdict = True
+        elif verdict == NIGHT_SKIPPED and any(step["outcome"] == BUILD_FAILED for step in manifest.get("steps", [])):
+            verdict = BUILD_FAILED
+    output({"boards_ran": False if down else verdict})
     return int(failed)
 
 

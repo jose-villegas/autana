@@ -160,6 +160,18 @@ class BoardAlarmTests(unittest.TestCase):
             self.assertEqual(sorted(alarm.night_ends(directory)), [NOW - timedelta(hours=1), NOW])
             self.assertEqual(alarm.last_board_success(Repository(), NOW, alarm.night_ends(directory)), NOW)
 
+    def test_idle_lanes_cannot_refresh_an_expired_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            expired = NOW - alarm.SUCCESS_WINDOW - timedelta(seconds=1)
+            night(directory, '2124', selftest='failed', ended=expired)
+            night(directory, '20E8', 'not_run', 'busy', steps=('not_run_busy',))
+            night(directory, 'aaaa', 'not_run', 'deadline', steps=('not_run_deadline',))
+            night(directory, 'bbbb', 'not_run', steps=('build_failed', 'skipped_same_image'))
+            nights = list(alarm.night_ends(directory))
+            self.assertEqual(nights, [expired])
+            self.assertEqual(alarm.check(Repository(), NOW, ['2124'], ['2124'], nights=nights),
+                             [f'No board success within {alarm.SUCCESS_WINDOW}'])
+
     def test_night_red_only_on_ceilings_clears_but_a_missing_board_still_raises(self):
         with tempfile.TemporaryDirectory() as directory:
             # The self-test completed with scenes over their frame-time ceilings: the lane failed, the board ran.
@@ -517,6 +529,7 @@ class BoardAlarmTests(unittest.TestCase):
         for result, ran, expected in (
                 ('success', 'true', ['clear down', 'clear red']),
                 ('failure', 'true', ['clear down', 'raise red']),
+                ('failure', 'build_failed', ['raise red']),
                 # Every board busy, or the plan held past the last start: both alarms stay as they are.
                 ('success', 'skipped', []),
                 # A skipped night whose publishing failed says nothing about the boards either.
@@ -567,7 +580,8 @@ class BoardAlarmTests(unittest.TestCase):
         conditions = {step['name']: step['if'] for step in steps if 'if' in step}
         ran = "needs.nightly.outputs.boards_ran == 'true'"
         self.assertEqual(conditions['Raise the board-ci-red alarm'],
-                         f"github.ref == 'refs/heads/main' && needs.nightly.result == 'failure' && {ran}")
+                         f"github.ref == 'refs/heads/main' && needs.nightly.result == 'failure' && "
+                         f"({ran} || needs.nightly.outputs.boards_ran == 'build_failed')")
         self.assertEqual(conditions['Clear the board-ci-red alarm'],
                          f"github.ref == 'refs/heads/main' && needs.nightly.result == 'success' && {ran}")
         kinds = lambda steps: [step['run'].split('--kind ')[1].split()[0] for step in steps
