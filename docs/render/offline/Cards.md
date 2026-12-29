@@ -17,9 +17,8 @@ The importer gives each source triangle to at most one replacement. It
 removes those faces from the remaining mesh before fitting curves or
 simplifying. The full source still casts shadows and bounces light.
 
-1. **Dense plants.** With [`geometry.bodies`](Mesh-Import.md#bodies) on, a
-   clipped hedge leaves as a closed shape with a picture of its leaves, so
-   no card is fitted to it.
+1. **Flattened surfaces.** [Signs, walls and dense plants](Flattening.md) leave
+   first, where their settings are on.
 2. **Rows and lattices.** The importer treats a row of bars or a lattice
    as one unit. It looks for repeated slender bars and regular gaps.
    It projects a welded lattice through its full depth onto one plane.

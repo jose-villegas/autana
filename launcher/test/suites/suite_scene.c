@@ -10018,6 +10018,86 @@ test_a_checkpoint_draws_the_tints_it_was_taken_with(void) {
     }
 }
 
+/* Restores `saved` and turns the red quad's textures on again, as an editor redrawing a held frame does. */
+static void
+redraw_textured_from(checkpoint_t* saved, entity_t red) {
+    TEST_ASSERT_TRUE(scene_shell_checkpoint_prepare(saved));
+    TEST_ASSERT_TRUE(checkpoint_restore(saved));
+    render_context_forget(render_context_main());
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
+}
+
+/* A checkpoint taken before its scene's first tints takes up those made
+ * since: however often it is restored they are made once. With every
+ * allocation refused, a second making would leave the quad without any. */
+static void
+test_tints_made_since_a_checkpoint_outlast_its_restore(void) {
+    entity_t red;
+    show_two_hues(&red);
+    checkpoint_t saved = {0};
+    scene_shell_checkpoint_capture(&saved);
+    TEST_ASSERT_FALSE(saved.failed);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(2, tints_of(red));
+    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+    const size_t free_before = memory_free_bytes(MEMORY_APP);
+    for (int again = 0; again < 2; again++) {
+        scene_fail_allocation_after = 0;
+        redraw_textured_from(&saved, red);
+        const bool allocated = scene_fail_allocation_after != 0;
+        scene_fail_allocation_after = -1;
+        TEST_ASSERT_FALSE(allocated);
+        TEST_ASSERT_EQUAL_INT(2, tints_of(red));
+        TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+    }
+    TEST_ASSERT_EQUAL_size_t(free_before, memory_free_bytes(MEMORY_APP));
+    checkpoint_clear(&saved);
+}
+
+/* Tints a restore keeps still give way to a redraw that wants their memory. */
+static void
+test_tints_kept_over_a_restore_give_way_to_a_draw(void) {
+    entity_t red;
+    show_two_hues(&red);
+    checkpoint_t saved = {0};
+    scene_shell_checkpoint_capture(&saved);
+    TEST_ASSERT_FALSE(saved.failed);
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(2, tints_of(red));
+    TEST_ASSERT_TRUE(scene_shell_checkpoint_prepare(&saved));
+    TEST_ASSERT_TRUE(checkpoint_restore(&saved));
+    checkpoint_clear(&saved);
+    lose_tints(red);
+}
+
+/* Tints made since for other colours are not the checkpoint's mesh's: they
+ * go back to the heap, and its own are made. */
+static void
+test_a_restore_drops_tints_made_since_for_other_colours(void) {
+    static const uint8_t one_hue[QUAD_VERTICES][3] = {
+        {0, 0, UINT8_MAX}, {0, 0, UINT8_MAX}, {0, 0, UINT8_MAX}, {0, 0, UINT8_MAX}};
+    entity_t red;
+    show_two_hues(&red);
+    checkpoint_t saved = {0};
+    scene_shell_checkpoint_capture(&saved);
+    TEST_ASSERT_FALSE(saved.failed);
+    render_textured_pair();
+    memcpy(fx.held, rendered_picture(), sizeof(uint16_t) * SIZE * SIZE);
+    const size_t free_before = memory_free_bytes(MEMORY_APP);
+    r3d_lit_mesh_t other = *renderer_mesh(red);
+    other.colors = one_hue;
+    TEST_ASSERT_TRUE(renderer_set_mesh(red, &other));
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
+    TEST_ASSERT_EQUAL_INT(1, tints_of(red));
+    redraw_textured_from(&saved, red);
+    TEST_ASSERT_EQUAL_INT(2, tints_of(red));
+    TEST_ASSERT_EQUAL_INT(0, pixels_differing_from(fx.held));
+    TEST_ASSERT_EQUAL_size_t(free_before, memory_free_bytes(MEMORY_APP));
+    checkpoint_clear(&saved);
+}
+
 /* Without the memory for the tints it was taken with a checkpoint is
  * refused, and the scene draws on. */
 static void
@@ -10501,6 +10581,9 @@ run_scene_suite(void) {
     RUN_TEST(test_tints_give_way_to_a_draw_that_wants_more);
     RUN_TEST(test_a_mesh_swap_gives_its_old_tints_back);
     RUN_TEST(test_a_checkpoint_draws_the_tints_it_was_taken_with);
+    RUN_TEST(test_tints_made_since_a_checkpoint_outlast_its_restore);
+    RUN_TEST(test_tints_kept_over_a_restore_give_way_to_a_draw);
+    RUN_TEST(test_a_restore_drops_tints_made_since_for_other_colours);
     RUN_TEST(test_a_checkpoint_whose_tints_do_not_fit_is_refused);
     RUN_TEST(test_has_textures_reads_the_pack_mesh);
     RUN_TEST(test_textures_turn_on_and_off_for_a_renderer_under_the_entity);
