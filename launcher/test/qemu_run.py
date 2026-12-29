@@ -99,7 +99,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "qemu"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "gates"))
-from check_suite_guards import clean_source, platform_source, registrations  # noqa: E402
+from check_suite_guards import registered_suites  # noqa: E402
 import device_profile  # noqa: E402  (path must be set up first)
 from espressif import espressif_tools_root, idf_python, idf_path  # noqa: E402  (path must be set up first)
 from device_report import SUITE_COMPLETE_RE, SUITE_SKIP_RE, suite_was_skipped  # noqa: E402  (the board tool's own reading)
@@ -118,25 +118,6 @@ QEMU_PASS_RE = re.compile(r":PASS$", re.M)
 QEMU_IGNORE_RE = re.compile(r":IGNORE")
 
 LISTENING = "listening for 'screenshot'"
-
-
-def registered_suites(root):
-    """{name: on request} for each runnable suite under launcher/, build output aside."""
-    found = {}
-    for folder in sorted((Path(root) / "launcher").glob("*")):
-        if folder.name.startswith("build"):
-            continue
-        for source in folder.rglob("*.c") if folder.is_dir() else [folder]:
-            if source.suffix != ".c":
-                continue
-            text = source.read_text(encoding="utf-8", errors="replace")
-            if "SUITE_" not in text:
-                continue
-            for registration in registrations(platform_source(clean_source(text), True)):
-                kind, name = registration.groups()
-                if not kind.startswith("HOST_ONLY"):
-                    found[name] = kind.endswith("_ON_REQUEST")
-    return found
 
 
 def icount_suites(root):

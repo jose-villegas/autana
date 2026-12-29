@@ -2067,6 +2067,10 @@ class TestFilterRunTests(unittest.TestCase):
         _, _, writes, _ = self.run_filtered([FILTERED_DONE], ["fire", "gas"])
         self.assertEqual(b"".join(writes), b"\nRUNSUITE sand fire,gas\n")
 
+    def test_an_unknown_suite_on_the_running_image_fails(self):
+        code, _, _, _ = self.run_filtered([b"RUNSUITE_COMPLETE name=sand found=0\n"], [])
+        self.assertEqual(code, 1)
+
     def test_no_filter_sends_only_the_suite_name(self):
         _, _, writes, _ = self.run_filtered([b"RUNSUITE_COMPLETE name=sand found=1\n"], [])
         self.assertEqual(b"".join(writes), b"\nRUNSUITE sand\n")
@@ -2148,7 +2152,7 @@ class BatchTests(unittest.TestCase):
                   perf_scope=False, script_text="--diag --dev --perf-scope", out=False,
                   expect_build_id=None, flashed_build_id="abc123-diag", flash=True,
                   test_filter=None, filter_error_run=None, error_class=None,
-                  layout_seed=0, truncated_run=None, console_send=None, suites_header=SUITES_HEADER_TEXT):
+                  layout_seed=0, truncated_run=None, console_send=None, suites_header=SUITES_HEADER_TEXT, replies=None):
         real_run_suite = device.run_suite
         calls = {"locks": 0, "build": [], "flash": [], "run_suite": [], "events": [],
                  "suite_args": []}
@@ -2185,11 +2189,12 @@ class BatchTests(unittest.TestCase):
             calls["suite_args"].append(args)
             if filter_error_run is not None and len(calls["run_suite"]) == filter_error_run:
                 raise (error_class or device.TestFilterError)("the board cannot filter")
-            if truncated_run == len(calls["run_suite"]):
+            if replies or truncated_run == len(calls["run_suite"]):
+                reply = replies[args.suite] if replies else b":1:test_one:PASS\n"
                 args.max_seconds, args.idle_seconds = 60, 0
                 with ticking_clock(), mock.patch.object(device, "holding", return_value=contextlib.nullcontext(held_lock)), \
                      mock.patch.object(device, "open_when_free",
-                                       return_value=FakeConnection([b":1:test_one:PASS\n"])):
+                                       return_value=FakeConnection([reply])):
                     return real_run_suite(args, store, port, held_lock, worktree, commit)
             if args.out:
                 Path(args.out).write_text(":1:test_one:PASS\n", encoding="utf-8")
@@ -2201,6 +2206,9 @@ class BatchTests(unittest.TestCase):
             worktree = Path(directory) / "wt"
             (worktree / "launcher" / "tools" / "build").mkdir(parents=True)
             (worktree / "launcher" / "tools" / "build" / "build.sh").write_text(script_text)
+            (worktree / "launcher" / "suite_probe.c").write_text(
+                "SUITE_REGISTER(run_sand_perf_suite);\nSUITE_REGISTER(run_gfx_suite);\n"
+                "SUITE_REGISTER(first);\nSUITE_REGISTER(second);\n")
             if suites_header is not None:
                 (worktree / SUITES_HEADER).parent.mkdir(parents=True)
                 (worktree / SUITES_HEADER).write_text(suites_header, encoding="utf-8")
@@ -2256,6 +2264,34 @@ class BatchTests(unittest.TestCase):
     def test_an_unfiltered_batch_asks_for_no_filter(self):
         _, calls, _, _ = self.run_batch(runs=1)
         self.assertEqual(calls["suite_args"][0].test_filter, [])
+
+    def test_each_pattern_can_match_a_different_suite(self):
+        replies = {"first": FILTERED_DONE.replace(b"sand", b"first").replace(b"unmatched=0", b"unmatched=1"),
+                   "second": FILTERED_DONE.replace(b"sand", b"second").replace(b"fire", b"gas")
+                                          .replace(b"unmatched=0", b"unmatched=1")}
+        code, calls, _, _ = self.run_batch(suites=tuple(replies), test_filter=["fire", "gas"],
+                                            runs=2, replies=replies)
+        self.assertEqual((code, len(calls["run_suite"])), (0, 4))
+
+    def test_a_suite_can_match_nothing_but_a_global_miss_fails(self):
+        replies = {"first": NOTHING_MATCHED.replace(b"sand", b"first"),
+                   "second": FILTERED_DONE.replace(b"sand", b"second")}
+        code, _, _, _ = self.run_batch(suites=tuple(replies), test_filter=["fire"], runs=1, replies=replies)
+        self.assertEqual(code, 0)
+        replies = {name: data.replace(b"unmatched=1", b"unmatched=2").replace(b"unmatched=0", b"unmatched=1")
+                   for name, data in replies.items()}
+        code, calls, _, _ = self.run_batch(suites=tuple(replies), test_filter=["fire", "fyre"],
+                                            runs=1, replies=replies)
+        self.assertEqual((code, len(calls["run_suite"])), ("filter error", 2))
+        self.assertIn("--test fyre matches", calls["filter_error"])
+
+    def test_unknown_suite_is_rejected_before_build_or_lock(self):
+        with mock.patch.object(device, "build_image", side_effect=AssertionError("a build started")), \
+             mock.patch.object(device, "HeldLock", side_effect=AssertionError("a lock was taken")):
+            with self.assertRaisesRegex(RuntimeError, "simd"):
+                device.batch(Namespace(suite=["run_simd_suite", "simd"], worktree=str(ENGINE), flash=True,
+                                       perf_scope=False, layout_seed=0, runs=1, out=None, owner="a",
+                                       purpose="test", wait=0, variant="diag"), None, BOARD)
 
     def test_a_filter_error_ends_the_batch_at_the_first_capture_and_frees_the_lock(self):
         for error_class in (device.TestFilterError, device.NoTestMatched):

@@ -38,6 +38,7 @@ from device_capture import (BOOTS_FROM_RESET, BOOTS_ON_RUNNING, BUILD_ID_BYTES_R
                             CAPTURE_COMPLETE, ERROR_LINE_RE, TEST_NAME, capture_ended_line, crash_signs,
                             suite_failure_signs, test_matches)
 from suite_filter import SUITES_HEADER, filter_limits
+from check_suite_guards import registered_suites
 
 from process_tree import run_process_tree, install_console_interrupt_handler
 SUITE_RESULT = re.compile(rb":\d+:.*:(PASS|FAIL)(?:\r?$|:)", re.MULTILINE)
@@ -1542,12 +1543,8 @@ class NoTestMatched(TestFilterError):
     """A --test pattern selected nothing."""
 
 
-def check_test_filter(data, suite, patterns):
-    """A filtered run that did not filter, or had a pattern that matched
-    nothing, is an error and not a result: the first would report every row
-    of the suite as if it had been asked for, the second lists the names to
-    choose from. A completed capture without filter counts cannot verify
-    the requested selection."""
+def check_test_filter(data, suite, patterns, pending=None):
+    """Check one selection, deferring misses across suites when they share a pending set."""
     text = data.decode("utf-8", errors="replace")
     complete = None
     for complete in device_report.SUITE_COMPLETE_RE.finditer(text):
@@ -1565,8 +1562,13 @@ def check_test_filter(data, suite, patterns):
     if int(complete.group("unmatched")):
         names = list(dict.fromkeys(re.findall(rf"SUITE_TEST name=({TEST_NAME})", text)))
         missed = [pattern for pattern in patterns if not any(test_matches(pattern, name) for name in names)]
+        if pending is not None:
+            pending.intersection_update(missed or patterns)
+            return
         raise NoTestMatched(
             f"--test {','.join(missed or patterns)} matches no test of {suite}. Its tests:\n  " + "\n  ".join(names))
+    elif pending is not None:
+        pending.clear()
 
 
 def report_recorded_capture(path):
@@ -1617,14 +1619,18 @@ def run_suite(args, store, board, held_lock=None, worktree=None, commit=None):
             console_send=getattr(args, "console_send", None))
         report_path = report_recorded_capture(final_path)
     text = data.decode("utf-8", errors="replace")
-    skipped = any(complete.group("name") == args.suite and device_report.suite_was_skipped(complete)
-                  for complete in device_report.SUITE_COMPLETE_RE.finditer(text))
+    complete = next((match for match in device_report.SUITE_COMPLETE_RE.finditer(text)
+                     if match.group("name") == args.suite), None)
+    skipped = complete is not None and device_report.suite_was_skipped(complete)
     if skipped:
         print(f"suite {args.suite}: skipped on this platform")
     failed = print_suite_output(data, final_path, "suite", reason, getattr(args, "verbose", False), BOOTS_ON_RUNNING,
                                 report_path)
     if patterns and not skipped:
-        check_test_filter(data, args.suite, patterns)
+        check_test_filter(data, args.suite, patterns, getattr(args, "pending", None))
+    if complete is not None and complete.group("found") == "0":
+        print(f"suite {args.suite}: not registered in this image", file=sys.stderr)
+        return 1
     return 1 if failed or skipped else 0
 
 
@@ -2375,6 +2381,11 @@ def batch(args, store, board):
     if (args.perf_scope or layout_flags(args)) and not args.flash:
         raise RuntimeError("--perf-scope, --layout-seed and --hot-tunables select the image built - "
                            "they need --flash")
+    if args.flash:
+        registered = registered_suites(args.worktree)
+        unknown = [name for name in args.suite if name not in registered]
+        if unknown:
+            raise RuntimeError(f"unknown device suite in {args.worktree}: {', '.join(unknown)}")
     single = len(args.suite) == 1 and args.runs == 1
     worktree = str(Path(args.worktree).resolve())
     started_at = now()
@@ -2403,6 +2414,7 @@ def batch(args, store, board):
             build_id = args.expect_build_id
         commit = git_commit(worktree)
         for run in range(1, args.runs + 1):
+            pending = set(patterns) if len(args.suite) > 1 else None
             for suite_name in args.suite:
                 capture_at = now()
                 if single:
@@ -2416,7 +2428,7 @@ def batch(args, store, board):
                     owner=args.owner, wait=args.wait, suite=suite_name, out=out, purpose=purpose,
                     max_seconds=args.max_seconds, idle_seconds=args.idle_seconds,
                     expect_build_id=build_id, verbose=getattr(args, "verbose", False),
-                    test_filter=patterns, tune_set=getattr(args, "tune_set", None),
+                    test_filter=patterns, pending=pending, tune_set=getattr(args, "tune_set", None),
                     console_send=getattr(args, "console_send", None))
                 print(f"batch: {suite_name} run {run}/{args.runs}", flush=True)
                 # A suite FAIL is a result, not a broken run: a perf capture always
@@ -2434,6 +2446,8 @@ def batch(args, store, board):
                     print("batch: capture error, continuing: " + error, file=sys.stderr)
                 entries.append({"suite": suite_name, "run": run, "capture": out,
                                 "error": error, "failed": failed})
+            if pending and not any(entry["error"] or entry["failed"] for entry in entries[-len(args.suite):]):
+                raise NoTestMatched(f"--test {','.join(sorted(pending))} matches no test in {', '.join(args.suite)}")
         if any(entry["error"] for entry in entries):
             held.error = "a batch capture failed"
     if single:
