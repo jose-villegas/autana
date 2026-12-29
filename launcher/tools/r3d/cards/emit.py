@@ -51,17 +51,17 @@ def share(weight, chosen):
     return float(weight[chosen].sum() / total) if total else 0.0
 
 
-def unit_pixel(unit, copies, views):
-    """One panel pixel in source units at the nearest training eye to any copy."""
+def panel_pixel(centre, copies, views, lens):
+    """One panel pixel in source units at the nearest training eye to any copy of what has its middle at `centre`."""
     if not len(views.training):
         return np.inf
     first = copies[0]
-    local = place(unit.centre[None] - first.position, first.linear.T, 0.)
+    local = place(centre[None] - first.position, first.linear.T, 0.)
     centres = np.concatenate([place(local, copy.linear, copy.position) for copy in copies])
     eyes = np.asarray(views.training)[:, :3]
     distance = np.linalg.norm(eyes[:, None] - centres, axis=-1).min()
     panel, _, _ = bake_inputs()
-    return distance / focal_px(*panel, views.face_lens)
+    return distance / focal_px(*panel, lens)
 
 
 def unit_epsilon(unit, pixel):
@@ -222,7 +222,7 @@ def make_unit_shape(src, group, settings, seed, keep_alpha, views, query, budget
             scores['held_out'] = score_views(*args, views.held_out, **options)
         return training['iou'], ring_iou
 
-    pixel = unit_pixel(unit, group.copies, views)
+    pixel = panel_pixel(unit.centre, group.copies, views, views.face_lens)
     radius = max(CARD_RADIUS, 2 * np.linalg.norm(unit.extents))
     bounds = src.p[src.tri_v[ids]].reshape(-1, 3)
     card_query = RayQuery(*compact(sub.p, sub.tri_v), hit_filter=AlphaTest(sub, keep_alpha))
@@ -348,7 +348,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
 
         card_query = RayQuery(active_source.p, active_source.tri_v, hit_filter=AlphaTest(active_source, keep_alpha))
         if layered is not None:
-            layered.query = card_query
+            layered.aim(active_source, keep_alpha)
         if retry is not None:
             batches = residual_batches(sampled, rng, active_weights, owners, epsilon=epsilon, limit=limit,
                                        extra_planes=crossed_planes(sampled[0], sampled[2]))
@@ -417,7 +417,11 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
     if group.clump:
         rgb = AlphaTest(sub, keep_alpha).rgba(hits, points)[:, :3]
         layer = clumps.triangle_layers(sub, hits, points, area, rgb)
-        shape, report = clumps.fewest_planes(lambda upright: fit_covered(None, None, clumps.LayeredCards(layer, upright)))
+        # A set is no longer than a mask whose texels are a panel pixel at the nearest eye.
+        corners = src.p[src.tri_v[ids]].reshape(-1, 3)
+        texel = panel_pixel((corners.min(axis=0) + corners.max(axis=0)) / 2, group.copies, views, probes.FACE_LENS)
+        layered = clumps.LayeredCards(layer, clumps.sets(sub, clumps.MASK_TEXELS * texel), texel)
+        shape, report = fit_covered(None, None, layered)
         if report is not None:
             report['clump'] = True
         if shape is not None and repeated:

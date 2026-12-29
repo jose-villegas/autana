@@ -176,7 +176,7 @@ class CardTests(unittest.TestCase):
         orientation = Rotation.random(leaf_count, random_state=rng).as_matrix()
         points = corners @ orientation.transpose(0, 2, 1) + centres[:, None, :]
         settings, src = self.import_fixture(points.reshape(-1, 3), tris, uv)
-        settings.seed = seed
+        settings.seed, settings.cards.always = seed, ['leaf']
         return self.fit_fixture(settings, src, training)
 
     @needs_llvm
@@ -210,6 +210,8 @@ class CardTests(unittest.TestCase):
         offsets = np.arange(len(points)) * len(emit.QUAD_CORNERS)
         tris = (emit.QUAD_TRIANGLES + offsets[:, None, None]).reshape(-1, 3)
         settings, src = self.import_fixture(np.concatenate(points), tris, np.tile(emit.QUAD_CORNERS, (len(points), 1)))
+        # Named, or the leaves would be a clump.
+        settings.cards.always = ['leaf']
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
         top = [0., 2 * radius, -radius / 2, 0., -1., .25]
         side = [5 * radius, radius / 2, 0., -1., 0., 0.]

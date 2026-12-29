@@ -123,11 +123,12 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targe
     if targets is None:
         targets = decide.replaced_triangles(src, [shape['rule']['match']], keep_alpha=keep_alpha)
     unit = group.unit is not None
-    samples, keep = silhouette_rule(unit)
+    samples, keep = silhouette_rule(unit, group.clump)
     candidate, predicted = prediction or card_prediction(src, group, shape, targets, keep_alpha)
 
     def silhouette(hits):
-        return hits.reshape(-1, samples ** 2).mean(axis=1) >= keep
+        cover = hits.reshape(-1, samples ** 2).mean(axis=1)
+        return cover if keep is None else cover >= keep
 
     side = probes.SELECT_SIZE
     bounds = None
@@ -142,7 +143,7 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targe
     intersection = union = expected_count = predicted_count = 0
     by_view = []
     views = [(side, side, face_lens, pose) for pose in faces]
-    batches = view_batches(views, bounds, samples=samples, ray_limit=None if unit else side ** 2)
+    batches = view_batches(views, bounds, samples=samples, ray_limit=None if unit else side ** 2 * samples ** 2)
     for _, pixels, origins, directions in batches:
         if not len(origins):
             continue
@@ -150,20 +151,20 @@ def score_views(src, group, shape, query, faces, keep_alpha, face_lens, *, targe
         expected = hit & targets[np.where(hit, tri, 0)]
         hit, _, card = predicted.first_hits(origins, directions)
         actual = hit & (candidate.tri_m[np.where(hit, card, 0)] >= len(src.textures))
-        if unit:
+        if samples > 1:
             expected, actual = silhouette(expected), silhouette(actual)
         start = 0
         for selected in pixels:
             end = start + (side ** 2 if selected is None else len(selected))
-            common = int(np.count_nonzero(expected[start:end] & actual[start:end]))
-            either = int(np.count_nonzero(expected[start:end] | actual[start:end]))
+            common = float(np.minimum(expected[start:end], actual[start:end]).sum())
+            either = float(np.maximum(expected[start:end], actual[start:end]).sum())
             if either >= least:
                 by_view.append(common / either)
             intersection += common
             union += either
             start = end
-        expected_count += int(np.count_nonzero(expected))
-        predicted_count += int(np.count_nonzero(actual))
+        expected_count += float(expected.sum())
+        predicted_count += float(actual.sum())
     return dict(faces=len(faces), intersection=intersection, union=union,
                 expected=expected_count, predicted=predicted_count,
                 iou=sum(by_view) / len(by_view) if by_view else None,

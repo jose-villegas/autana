@@ -9,6 +9,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d.cards import clumps, decide, emit  # noqa: E402
 from r3d.cards.pages import pack_pages  # noqa: E402
+from r3d.views import probes  # noqa: E402
 
 LEAF = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.2]])
 GREEN, LILAC, ORANGE = (0.1, 0.3, 0.05), (0.5, 0.4, 0.6), (0.8, 0.2, 0.01)
@@ -56,9 +57,12 @@ class Detection(unittest.TestCase):
         self.assertEqual(self.found((*leaves(31), 0)), {})
         self.assertEqual(self.found((*leaves(200, size=6.0), 0)), {})
 
-    def test_a_cut_out_or_named_material_is_left_to_the_other_cards(self):
+    def test_cut_out_leaves_are_a_clump_and_cut_out_bars_are_not(self):
         cut = SimpleNamespace(levels=[np.zeros((2, 2, 4))])
-        self.assertEqual(self.found((*leaves(200), 0), textures=(cut,)), {})
+        self.assertEqual(self.found((*leaves(200), 0), textures=(cut,)), {0: [0]})
+        self.assertEqual(self.found((*leaves(200, aligned=True), 0), textures=(cut,)), {})
+
+    def test_a_named_material_is_left_to_the_other_cards(self):
         for cards in (dict(never=("m0",), always=()), dict(never=(), always=("m0",))):
             self.assertEqual(self.found((*leaves(200), 0), cards=SimpleNamespace(**cards)), {})
 
@@ -70,11 +74,11 @@ class Detection(unittest.TestCase):
         rows = clumps.clump_rows(src, CARDS)
         self.assertEqual({m: {o: len(t) for o, t in objects.items()} for m, objects in rows.items()}, {0: {0: 200}, 1: {0: 5}})
 
-    def test_a_clump_may_miss_as_much_as_the_geometry_it_replaces(self):
-        report = dict(covered=1.0, spill=0.3, silhouette=0.35, ring_iou=0.4)
+    def test_a_clump_is_judged_by_its_outline_and_not_by_spill(self):
+        report = dict(covered=1.0, spill=0.5, silhouette=0.45, ring_iou=0.4)
         self.assertFalse(decide.fit_passes(report))
         self.assertTrue(decide.fit_passes(dict(report, clump=True)))
-        self.assertFalse(decide.fit_passes(dict(report, clump=True, spill=0.5)))
+        self.assertFalse(decide.fit_passes(dict(report, clump=True, silhouette=0.35)))
 
     def test_touching_objects_are_told_apart_and_copies_share_a_group(self):
         p, t = leaves(200)
@@ -116,9 +120,9 @@ class Slabs:
 
 class Light(unittest.TestCase):
     def test_each_side_is_lit_where_its_piece_lies(self):
-        cards = clumps.LayeredCards(np.zeros(2, int), 2)
-        cards.query = Slabs()
-        card = dict(c=np.zeros(3), n=np.array([0, 0, 1.0]), a=np.array([1.0, 0, 0]), b=np.array([0, 1.0, 0]),
+        cards = clumps.LayeredCards(np.zeros(2, int), np.zeros(2, int), 0.0)
+        cards.queries = [(Slabs(), np.zeros(2, int))]
+        card = dict(part=0, c=np.zeros(3), n=np.array([0, 0, 1.0]), a=np.array([1.0, 0, 0]), b=np.array([0, 1.0, 0]),
                     lo=np.array([-1.0, -1]), hi=np.array([1.0, 1]), depth=(-5.0, 5.0))
         (quad, mask, *_), = cards.bake(card)
         at, spots = quad["lit_at"]
@@ -128,6 +132,15 @@ class Light(unittest.TestCase):
             np.testing.assert_allclose(view[:, 0, 2], height)
             np.testing.assert_allclose(view[:, 1], np.tile([0, 0, height], (len(at), 1)))
             np.testing.assert_allclose(view[:, 0, :2], 2 * at - 1, atol=2 / clumps.MASK_TEXELS)
+
+
+    def test_a_texel_is_never_finer_than_the_one_asked_for(self):
+        cards = clumps.LayeredCards(np.zeros(2, int), np.zeros(2, int), 0.25)
+        cards.queries = [(Slabs(), np.zeros(2, int))]
+        card = dict(part=0, c=np.zeros(3), n=np.array([0, 0, 1.0]), a=np.array([1.0, 0, 0]), b=np.array([0, 1.0, 0]),
+                    lo=np.array([-1.0, -1]), hi=np.array([1.0, 1]), depth=(-5.0, 5.0))
+        (_, mask, *_), = cards.bake(card)
+        self.assertEqual(mask.shape, (8, 8))
 
 
 class Pages(unittest.TestCase):
@@ -153,15 +166,40 @@ class Copies(unittest.TestCase):
         self.assertEqual(clumps.with_unseen([], weights), [])
 
 
-class Planes(unittest.TestCase):
-    def fewest(self, overlaps):
-        reports = {upright: dict(silhouette=overlap, ring_iou=None) for upright, overlap in overlaps.items()}
-        shape, _ = clumps.fewest_planes(lambda upright: (upright, reports[upright]))
-        return shape
+class Sets(unittest.TestCase):
+    def test_a_clump_is_split_until_no_set_is_longer_than_a_mask(self):
+        p, t = leaves(400, spread=100.0)
+        src = source((p * [2, 1, 1], t, 0))
+        self.assertEqual(set(clumps.sets(src, 210.0)), {0})
+        part = clumps.sets(src, 60.0)
+        middles = src.p[src.tri_v].mean(axis=1)
+        for k in range(part.max() + 1):
+            self.assertLessEqual(np.ptp(middles[part == k], axis=0).max(), 60.0)
+        self.assertLessEqual(part.max() + 1, 32)
+        self.assertGreater(np.bincount(part).min(), 400 / 64)
 
-    def test_another_plane_must_improve_the_outline(self):
-        self.assertEqual(self.fewest({2: 0.70, 3: 0.705, 4: 0.90}), 2)
-        self.assertEqual(self.fewest({2: 0.60, 3: 0.68, 4: 0.75}), 4)
+    def test_each_set_has_its_own_planes(self):
+        p, t = leaves(200)
+        part = np.repeat([0, 1], 200)
+        points = np.concatenate([p, p + [50, 0, 0]])
+        cards = clumps.LayeredCards(np.zeros(400, int), part, 0.0).planes(points, np.ones(len(points)), points)
+        self.assertEqual([card["part"] for card in cards], [0] * 3 + [1] * 3)
+        for card in cards:
+            self.assertLess((card["hi"] - card["lo"]).max(), 20)
+
+
+class Eyes(unittest.TestCase):
+    """How far the first ring of eyes stands from a group (probes.first_ring)."""
+
+    def test_a_small_object_is_judged_from_two_diagonals(self):
+        region = [[-100.0, 0, -100], [100.0, 20, 100]]
+        self.assertEqual(probes.first_ring(np.zeros((1, 3)), 3.0, 1.0, region), 6.0)
+        self.assertEqual(probes.first_ring(np.zeros((1, 3)), 300.0, 1.0, None), 600.0)
+
+    def test_the_rings_of_a_large_one_stay_inside_the_region(self):
+        region = [[-30.0, 0, -40], [30.0, 0, 40]]
+        first = probes.first_ring(np.zeros((1, 3)), 100.0, 1.0, region)
+        self.assertEqual(first * 2 ** (probes.EYE_OCTAVES - 1), 50.0)
 
 
 if __name__ == "__main__":

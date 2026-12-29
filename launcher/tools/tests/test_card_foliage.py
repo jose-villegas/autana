@@ -448,7 +448,7 @@ class RingTest(unittest.TestCase):
             return NS(first_hits=first_hits)
 
         def overlap(**options):
-            return volume.score_views(NS(textures=[None]), NS(unit=None), None, hits(0), np.eye(2, 6) + np.eye(2, 6, 3), .5, 1.,
+            return volume.score_views(NS(textures=[None]), NS(unit=None, clump=False), None, hits(0), np.eye(2, 6) + np.eye(2, 6, 3), .5, 1.,
                                       targets=np.ones(1, bool), prediction=(NS(tri_m=np.ones(1, int)), hits(1)),
                                       **options)['iou']
 

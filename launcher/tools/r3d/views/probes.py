@@ -51,6 +51,7 @@ HELD_OUT_FACES = 48
 # A kept face's square size in pixels without geometry.probes.face.
 PROBE_FACE = 192
 # An object's own eyes stand this many of its diagonals away or more, in this many rings that each double the distance.
+# In a region too small for that, the rings start nearer (first_ring()).
 EYE_DIAGONALS = 2.0
 EYE_OCTAVES = 3
 # Eyes per object, ring and role, and the grid cells tried for each.
@@ -200,6 +201,16 @@ def cell_noise(cells, seed):
     return np.column_stack([mixed(state + np.uint64(k + 1)) / 2.0 ** 64 for k in range(5)])
 
 
+def first_ring(centres, diagonal, spacing, region):
+    """The distance of the nearest ring of eyes: EYE_DIAGONALS away, or as near as it takes for the last ring to start
+    inside the region."""
+    nearest = EYE_DIAGONALS * diagonal
+    if region is not None:
+        away = np.maximum(np.abs(centres - np.asarray(region[0])), np.abs(centres - np.asarray(region[1])))
+        nearest = min(nearest, float(np.linalg.norm(away, axis=1).max()) / 2.0 ** (EYE_OCTAVES - 1))
+    return max(nearest, spacing)
+
+
 def octave_points(centre, near_radius, spacing, region, seed):
     """Per role, the first points to try in the ring near_radius..2 near_radius round `centre`, on a grid anchored at the
     world's origin. A cell's jitter, role and rank come from its coordinates, so nothing else in the scene moves them."""
@@ -246,7 +257,7 @@ def object_views(query, normals, points, rows, region, near, seed):
     spacing = PROBE_SPACING_NEAR_PLANES * near
     bounds = [(p.min(axis=0), p.max(axis=0)) for p in points]
     diagonal = max(float(np.linalg.norm(hi - lo)) for lo, hi in bounds)
-    nearest = max(EYE_DIAGONALS * diagonal, spacing)
+    nearest = first_ring(np.array([(lo + hi) / 2 for lo, hi in bounds]), diagonal, spacing, region)
     lens = max(AIM_MARGIN * diagonal / nearest, AIM_LENS_MIN)
     kept, tried = {True: [], False: []}, 0
     for (lo, hi), mine in zip(bounds, rows, strict=True):
