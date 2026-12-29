@@ -25,14 +25,16 @@ output_layout(const r3d_lit_mesh_t* bind, size_t* clusters, size_t* nodes) {
 
 size_t
 r3d_skin_output_bytes(const r3d_lit_mesh_t* bind) {
-    size_t clusters, nodes;
+    size_t clusters;
+    size_t nodes;
     return output_layout(bind, &clusters, &nodes);
 }
 
 bool
 r3d_skin_output_init(const r3d_lit_mesh_t* bind, void* block, size_t bytes, r3d_skin_output_t* out) {
     *out = (r3d_skin_output_t){0};
-    size_t clusters, nodes;
+    size_t clusters;
+    size_t nodes;
     if (block == NULL || bytes < output_layout(bind, &clusters, &nodes)) {
         return false;
     }
