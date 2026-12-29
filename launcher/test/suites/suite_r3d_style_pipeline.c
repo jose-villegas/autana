@@ -560,13 +560,13 @@ test_flat_fill_keeps_the_uncapped_walk(void) {
     const r3d_span_small_fill_t walk_only = {0};
     target.small_fill = &walk_only;
 #if R3D_PATHS
-    const uint64_t before = r3d_path_walk_capped.hits;
+    const uint64_t before = r3d_path_walk_checked.hits;
     const uint64_t flat_before = r3d_path_walk_flat.hits;
 #endif
     r3d_span_capped_triangle(&target, &a, &b, &c, R3D_SPAN_FACE_NONE);
 #if R3D_PATHS
     TEST_ASSERT_GREATER_THAN_UINT64(flat_before, r3d_path_walk_flat.hits);
-    TEST_ASSERT_EQUAL_UINT64(before, r3d_path_walk_capped.hits);
+    TEST_ASSERT_EQUAL_UINT64(before, r3d_path_walk_checked.hits);
 #endif
     /* The constant depth is the mean of the corners, under their maximum. */
     const uint16_t limit = r3d_span_depth_cap(&a, &b, &c);

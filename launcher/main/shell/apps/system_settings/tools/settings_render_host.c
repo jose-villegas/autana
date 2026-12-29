@@ -3,7 +3,6 @@
 #include <string.h>
 
 #include "app/app.h"
-#include "display/display.h"
 #include "display/display_shell.h"
 #include "gfx/gfx.h"
 #include "gfx/present/gfx_debug.h"
@@ -20,15 +19,9 @@
 #define TAP_Y     (UI_STATUS_BAR_HEIGHT + UI_PADDING + UI_TITLE_HEIGHT + UI_ROW_GAP + (UI_ROW_HEIGHT / 2))
 
 static bool tap;
-static int shell_quarter;
 static int panel_clock_hz = GFX_PANEL_CLOCK_SLOW_HZ;
 /* One toggle starts on, so the page shows both states. */
 static bool overlay_on = true, leaf_on, send_audit_on;
-
-int
-display_quarter_now(void) {
-    return shell_quarter;
-}
 
 int
 display_system_panel_clock_hz(void) {
@@ -82,7 +75,6 @@ options(int argc, char** argv) {
 
 static bool
 setup(int quarter) {
-    shell_quarter = quarter;
     ui_init();
     ui_set_transform(ui_transform_quarter_turn(quarter, GFX_WIDTH, GFX_HEIGHT));
     ui_show_status(true);

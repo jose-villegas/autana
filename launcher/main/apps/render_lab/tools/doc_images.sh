@@ -49,7 +49,7 @@ contact_images() {
                 --frames "$CONTACT_VIDEO_FRAMES" --dt "$CONTACT_DT" \
                 --contact-shape "$shape" --contact-warp "$warp" \
                 -o "$clip.bmp" --video "$clip.avi" > "$clip-console.log" 2> "$clip.log"
-            run "$PYTHON" launcher/tools/docs/figures.py gif "$clip.avi" \
+            run "$PYTHON" launcher/tools/docs/figures.py clip "$clip.avi" \
                 "$RENDER_OUT/contact-$shape-warp-$warp.gif" --fps "$CONTACT_VIDEO_FPS" --crop-box $CONTACT_VIDEO_CROP
         done
     done
@@ -96,13 +96,43 @@ BUTTERFLY_DT=20
 run "$W/render_lab_render" --quarter 1 --no-hud --scene stress-few-butterflies --camera detail \
     --frames "$BUTTERFLY_FRAMES" --dt "$BUTTERFLY_DT" -o "$W/butterflies-motion.bmp" \
     --video "$W/butterflies-motion.avi" 2> "$W/butterflies.log"
-run "$PYTHON" launcher/tools/docs/figures.py gif "$W/butterflies-motion.avi" \
+run "$PYTHON" launcher/tools/docs/figures.py clip "$W/butterflies-motion.avi" \
     "$OUT/render-lab-butterflies.gif" --fps "1000/$BUTTERFLY_DT"
 
-# The start of the flythrough, on the fitted full mesh with its textures.
-run "$W/render_lab_render" --quarter 1 --no-hud --scene sponza --tune render_lab.textures=1 --frames 90 --dt 100 \
-    -o "$W/sponza-motion.bmp" --video "$W/sponza-motion.avi" 2> "$W/sponza.log"
-run "$PYTHON" launcher/tools/docs/figures.py gif "$W/sponza-motion.avi" "$OUT/render-lab-sponza.gif" --fps 8 --seconds 6
+# The length of a scene's camera path in ms, as the renderer states it: path_ms SCENE.
+path_ms() {
+    "$W/render_lab_render" --quarter 1 --no-hud --scene "$1" --frames 1 -o "$W/$1-path.bmp" 2> "$W/$1-path.log"
+    length=$(sed -n 's/^RENDER path_ms=\([0-9]*\).*/\1/p' "$W/$1-path.log")
+    if [ "${length:-0}" = 0 ]; then
+        echo "doc_images.sh: $1 has no camera path; see $W/$1-path.log" >&2
+        exit 1
+    fi
+    echo "$length"
+}
+
+# A scene's whole camera path with its textures on, a loop: flight SCENE SPEED STEP. The README's clip plays it
+# SPEED times as fast and shows every STEPth frame, one pixel for each the renderer draws; the full-size video it
+# links to has every frame at the path's own speed (docs/tools/Render-Harness.md#flight-videos). FLIGHT_DT is about
+# what the board takes for a textured frame of either. The frame count is the nearest that leaves whole steps, so
+# the loop closes within half of one.
+FLIGHT_DT=64
+flight() {
+    scene=$1
+    speed=$2
+    shown=$3
+    step=$((FLIGHT_DT * shown))
+    length=$(path_ms "$scene")
+    run "$W/render_lab_render" --quarter 1 --no-hud --scene "$scene" --tune render_lab.textures=1 \
+        --frames "$(((length + step / 2) / step * shown))" --dt "$FLIGHT_DT" \
+        -o "$W/$scene-flight.bmp" --video "$W/$scene-flight.avi" 2> "$W/$scene-flight.log"
+    run "$PYTHON" launcher/tools/docs/figures.py clip "$W/$scene-flight.avi" "$OUT/render-lab-$scene-flight.webp" \
+        --rate "$((1000 * speed))/$FLIGHT_DT" --fps "$((1000 * speed))/$step" --pixels 2
+    run "$PYTHON" launcher/tools/render/avi_to_mp4.py "$W/$scene-flight.avi" "$W/$scene-flight.mp4"
+    # A minute of frames is half a gigabyte.
+    run rm -f "$W/$scene-flight.avi"
+}
+flight bistro 2 3
+flight sponza 1 1
 
 # The water scene's swing (`water swing`), landscape as the other clips:
 # rocked hard and then calmer, leaned back so the surface shows, its small
@@ -118,7 +148,8 @@ if [ -z "$swing_ms" ]; then
 fi
 run "$W/render_lab_render" --quarter 1 --no-hud --scene water --small-fill "$WATER_SMALL_FILL" \
     --console "0:water swing" --dt "$WATER_DT" --frames "$((swing_ms / WATER_DT))" -o "$W/water-swing.bmp" --video "$W/water-swing.avi" 2> "$W/water.log"
-run "$PYTHON" launcher/tools/docs/figures.py gif "$W/water-swing.avi" "$OUT/render-lab-water.gif" --fps 15
+run "$PYTHON" launcher/tools/docs/figures.py clip "$W/water-swing.avi" "$OUT/render-lab-water.webp" \
+    --fps 125/8 --pixels 2
 
 # Each stress preset as its swing starts, in the order stress_preset.h lists them.
 for key in $(sed -n 's/^ *X([A-Z_]*, "\([^"]*\)".*/\1/p' launcher/main/apps/render_lab/stress/stress_preset.h); do
@@ -143,7 +174,7 @@ run "$W/render_lab_render" --quarter 1 --no-hud --scene herd-8 --frames "$HERD_F
     --set render_lab.orbit_ms="$((HERD_FRAMES * HERD_DT * HERD_TURNS))" --set render_lab.orbit_zoom="$HERD_ZOOM" \
     -o "$W/herd-motion.bmp" \
     --video "$W/herd-motion.avi" 2> "$W/herd.log"
-run "$PYTHON" launcher/tools/docs/figures.py gif "$W/herd-motion.avi" "$OUT/render-lab-herd.gif" --fps "1000/$HERD_DT"
+run "$PYTHON" launcher/tools/docs/figures.py clip "$W/herd-motion.avi" "$OUT/render-lab-herd.gif" --fps "1000/$HERD_DT"
 
 # The capybara's whole run down Sponza's atrium, rest to rest, at 10 frames a
 # second: a coarser step samples a gallop stride too few times to read.
@@ -152,8 +183,21 @@ CAPYBARA_SPONZA_FRAMES=185
 run "$W/render_lab_render" --quarter 1 --no-hud --scene capybara-sponza --frames "$CAPYBARA_SPONZA_FRAMES" \
     --dt "$CAPYBARA_SPONZA_DT" -o "$W/capybara-sponza-motion.bmp" --video "$W/capybara-sponza-motion.avi" \
     2> "$W/capybara-sponza.log"
-run "$PYTHON" launcher/tools/docs/figures.py gif "$W/capybara-sponza-motion.avi" "$OUT/render-lab-capybara-sponza.gif" \
-    --fps "1000/$CAPYBARA_SPONZA_DT"
+run "$PYTHON" launcher/tools/docs/figures.py clip "$W/capybara-sponza-motion.avi" \
+    "$OUT/render-lab-capybara-sponza.gif" --fps "1000/$CAPYBARA_SPONZA_DT"
+
+# The README's capybaras: the big one's run, textures asked for, then through black to the herd. The run starts in
+# full gallop at the blue curtain, so a still of the first frame shows the demo, passes the green and the red one,
+# comes to rest at 15.3 s, and idles 7.7 s while the small one runs up to it.
+CAPYBARAS_DT=$HERD_DT
+CAPYBARAS_FROM=$((5920 / CAPYBARAS_DT))
+CAPYBARAS_END=$((23040 / CAPYBARAS_DT))
+run "$W/render_lab_render" --quarter 1 --no-hud --scene capybara-sponza --tune render_lab.textures=1 \
+    --frames "$CAPYBARAS_END" --dt "$CAPYBARAS_DT" \
+    -o "$W/capybaras-run.bmp" --video "$W/capybaras-run.avi" 2> "$W/capybaras-run.log"
+run "$PYTHON" launcher/tools/docs/figures.py clip "$W/capybaras-run.avi" "$W/herd-motion.avi" \
+    "$OUT/render-lab-capybaras.webp" --fps "1000/$CAPYBARAS_DT" --pixels 2 \
+    --cut 1 "$CAPYBARAS_FROM" "$CAPYBARAS_END" --fade 1
 
 # One still of the same run, early enough that the capybara is close and its
 # contact blob shows on the floor: the demo casts a silhouette, so ask for the blob.

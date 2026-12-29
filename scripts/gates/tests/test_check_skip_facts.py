@@ -3,6 +3,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import check_skip_facts
@@ -19,6 +20,11 @@ class SkipFactsTest(unittest.TestCase):
             (root / "sand.c").write_text(extra + "\nvoid step(sand_t *s) { " + body + " }\n",
                                          encoding="utf-8")
             return check_skip_facts.problems(root)
+
+    def test_a_deleted_app_has_no_facts_to_check(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(sys, "argv", ["gate"]), \
+                mock.patch.object(check_skip_facts, "ROOT", pathlib.Path(temp) / "sand"):
+            self.assertEqual(check_skip_facts.main(), 0)
 
     def test_wrapped_read_passes(self):
         self.assertEqual(self.problems("if (SAND_SKIP_IF(!s->may_have_x)) return;"), [])

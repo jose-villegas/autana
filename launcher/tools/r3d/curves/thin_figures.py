@@ -11,7 +11,8 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from docs.figures import probe_into_folder  # noqa: E402
 from docs.producer import Producer  # noqa: E402
-from docs.plot_style import FAINT, GIF_FPS, GIF_FRAMES, INK, LABEL_SIZE, SLOTS, save, save_gif, subplots  # noqa: E402
+from docs.plot_style import (FAINT, GIF_FPS, GIF_FRAMES, INK, LABEL_SIZE, SLOTS, save,  # noqa: E402
+                             save_animation, subplots)
 from r3d.curves.thin_parts import budget_side, find_thin_parts, thin_parts_at  # noqa: E402
 from r3d.geometry import BOX_FACES  # noqa: E402
 
@@ -146,7 +147,7 @@ def detection_figure(output):
     def draw(frame):
         axis.view_init(elev=VIEW_ELEVATION, azim=ORBIT_AZIMUTH + ORBIT_TURN * frame / GIF_FRAMES, vertical_axis="y")
 
-    save_gif(fig, draw, GIF_FRAMES, output, GIF_FPS)
+    save_animation(fig, draw, GIF_FRAMES, output, GIF_FPS)
 
 
 def main():

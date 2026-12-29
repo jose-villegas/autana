@@ -7,7 +7,7 @@ Back to the [Testing Guide](README.md).
 ## Install what you need
 
 You need a **host** C compiler (not the ESP32 toolchain), GNU make, CMake
-(it lists the engine sources) and Python 3. ESP-IDF and a board are not needed.
+(it lists the engine sources) and Python 3.12 or newer. ESP-IDF and a board are not needed.
 
 | Platform | Install |
 |---|---|
@@ -15,7 +15,12 @@ You need a **host** C compiler (not the ESP32 toolchain), GNU make, CMake
 | Debian/Ubuntu | `sudo apt install build-essential cmake python3` |
 
 Open **Git Bash** (not PowerShell) for the commands in these docs; reopen it
-after installing so it sees the new `PATH`.
+after installing so it sees the new `PATH`. Then get the code:
+
+```sh
+git clone https://github.com/jose-villegas/autana.git
+cd autana
+```
 
 `run_tests.sh` is POSIX sh: Git Bash or MSYS on Windows, native on Linux. It
 looks for a compiler in `$CC`, then `PATH`, then where winget puts MinGW, and

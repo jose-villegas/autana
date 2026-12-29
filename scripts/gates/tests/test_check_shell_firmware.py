@@ -14,6 +14,7 @@ import check_shell_firmware  # noqa: E402
 def write_main(root, main_c):
     (pathlib.Path(root) / "launcher/main").mkdir(parents=True, exist_ok=True)
     (pathlib.Path(root) / "launcher/main/main.c").write_text(main_c, encoding="utf-8")
+    write_file(root, "launcher/main/shell/shell.c", "")
 
 
 class ProblemsTest(unittest.TestCase):

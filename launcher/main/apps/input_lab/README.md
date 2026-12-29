@@ -1,5 +1,9 @@
 # Input Lab
 
+Tap small targets and see how far the panel's reading lands from where you
+aimed. Those distances are what the touch correction is fitted to:
+[Touch](../../../../docs/input/Touch.md).
+
 The [orientation capture and replay](tools/README.md) tool records shell quarter decisions.
 
 ## Motion page

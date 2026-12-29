@@ -1,8 +1,8 @@
 """What the doc-figure producers share: a C probe built against the engine's libraries, a scene viewer run,
-and the one way to write a PNG or a GIF.
+and the one way to write a PNG or an animation, a GIF or a WebP by its name.
 
-    python launcher/tools/docs/figures.py gif AVI GIF --fps 15 [--rate R] [--first N] [--end N] [--seconds S]
-        [--quarter Q] [--crop-box LEFT TOP RIGHT BOTTOM]
+    python launcher/tools/docs/figures.py clip AVI... OUT --fps 15 [--rate R] [--first N] [--end N] [--seconds S]
+        [--quarter Q] [--crop-box LEFT TOP RIGHT BOTTOM] [--pixels N] [--cut N FIRST END]... [--fade N]...
     python launcher/tools/docs/figures.py png PICTURE PNG [--quarter Q]
 """
 import argparse
@@ -10,6 +10,8 @@ import bisect
 import colorsys
 import fractions
 import functools
+import io
+import itertools
 import json
 import os
 import pathlib
@@ -33,11 +35,13 @@ from render.colour_maths import oklab_from_linear, srgb_decode  # noqa: E402
 PROBE_SUPPORT = tuple(sorted((ROOT / "launcher/packages").glob("*/src/**/*.c")))
 
 
-def build_probe(cc, sources, directory, extra_flags=()):
-    """Build a probe against the library into directory, with `extra_flags` after the firmware's include roots;
-    returns the program."""
+def build_probe(cc, sources, directory, engine=None):
+    """Build a probe with its optional engine sources and flags."""
     binary = pathlib.Path(directory) / "probe"
-    flags = [f"-std={PROBE_STANDARD}", *(flag for root in include_roots() for flag in ("-I", str(root))), *extra_flags]
+    flags = [f"-std={PROBE_STANDARD}", *(flag for root in include_roots() for flag in ("-I", str(root)))]
+    if engine:
+        flags.extend(engine.FLAGS)
+        sources = (*sources, *engine.SOURCES)
     sources = list(dict.fromkeys(str(pathlib.Path(source).resolve()) for source in (*sources, *PROBE_SUPPORT)))
     if os.environ.get(DEPENDS_FOLDER):
         for source in sources:
@@ -183,21 +187,39 @@ def gif_palette():
     return colours, oklab(colours)
 
 
-def frame_delays(count, frame_ms):
-    """`count` GIF frame delays in ms, whole centiseconds as GIF stores them, each frame starting at the
-    centisecond nearest its time, so the GIF plays `count * frame_ms` long."""
-    starts = [int(index * frame_ms / 10 + 0.5) * 10 for index in range(count + 1)]
+GIF_TICK_MS = 10  # a GIF stores its delays in centiseconds
+WEBP_TICK_MS = 1
+
+
+def frame_delays(count, frame_ms, tick_ms=GIF_TICK_MS):
+    """`count` frame delays in ms, whole ticks as the format stores them, each frame starting at the
+    tick nearest its time, so the animation plays `count * frame_ms` long."""
+    starts = [int(index * frame_ms / tick_ms + 0.5) * tick_ms for index in range(count + 1)]
     return [after - before for before, after in zip(starts, starts[1:])]
+
+
+def checked_delays(count, frame_ms, delays, tick_ms):
+    """`delays`, or `count` of `frame_ms` where none are given; exactly one of the two must be."""
+    if (frame_ms is None) == (delays is None):
+        raise ValueError("an animation takes frame_ms or delays, not both or neither")
+    delays = frame_delays(count, frame_ms, tick_ms) if delays is None else list(delays)
+    if len(delays) != count:
+        raise ValueError(f"{len(delays)} delays for {count} frames")
+    return delays
+
+
+def rgb_pixels(frames):
+    """Pillow images or (h, w, 3) arrays, all of one size, as one (n, h, w, 3) array."""
+    return np.stack([np.asarray(frame.convert("RGB") if isinstance(frame, Image.Image) else frame)
+                     for frame in frames])
 
 
 def save_gif(frames, out, frame_ms=None, *, delays=None):
     """Write a looping GIF of `frames` (Pillow images or (h, w, 3) arrays of one size), each shown `frame_ms`,
     or each its own of `delays` (ms in whole centiseconds, as a GIF stores them); give exactly one.
     Every pixel takes the gif_palette colour nearest it in OKLab, without dithering."""
-    if (frame_ms is None) == (delays is None):
-        raise ValueError("save_gif takes frame_ms or delays, not both or neither")
-    pixels = np.stack([np.asarray(frame.convert("RGB") if isinstance(frame, Image.Image) else frame)
-                       for frame in frames])
+    pixels = rgb_pixels(frames)
+    delays = checked_delays(len(pixels), frame_ms, delays, GIF_TICK_MS)
     colours, lab = gif_palette()
     keys = packed_colours(pixels)
     unique, inverse = np.unique(keys, return_inverse=True)
@@ -209,25 +231,85 @@ def save_gif(frames, out, frame_ms=None, *, delays=None):
         images.append(image)
     out = pathlib.Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    delays = frame_delays(len(images), frame_ms) if delays is None else list(delays)
-    if len(delays) != len(images):
-        raise ValueError(f"{len(delays)} delays for {len(images)} frames")
     images[0].save(out, save_all=True, append_images=images[1:], loop=0, duration=delays, optimize=False)
 
 
-def gif_delays(source):
-    """The per-frame delays in ms of the GIF `source` (a path or a file); 0 where a frame has none."""
-    with Image.open(source) as gif:
-        return [frame.info.get("duration", 0) for frame in ImageSequence.Iterator(gif)]
+# The lowest quality, in steps of 5, at which every frame of the Bistro flight, the busiest clip, is within
+# JUST_NOTICEABLE. The slowest method takes many times longer for a few percent.
+WEBP_QUALITY = 80
+WEBP_METHOD = 4
+# The OKLab distance CSS Color 4 takes as just noticeable.
+JUST_NOTICEABLE = 0.02
 
 
-def shrink_gif(source, out, width, min_frame_ms):
-    """A copy of the GIF `source` (a path or a file) at most `width` wide and as long as it: while a kept
+def webp_bytes(images, delays, **mode):
+    """A looping WebP of Pillow images; the same images give the same bytes."""
+    out = io.BytesIO()
+    images[0].save(out, format="WEBP", save_all=True, append_images=images[1:], loop=0, duration=delays,
+                   method=WEBP_METHOD, quality=WEBP_QUALITY, **mode)
+    return out.getvalue()
+
+
+def worst_frame_distance(pixels, delays, source):
+    """The largest mean OKLab distance of a frame of `pixels` from what the animation `source` shows at its
+    start: an encoder may merge frames, so they pair by time."""
+    ends = list(itertools.accumulate(animation_delays(source)))
+    worst = 0.0
+    with Image.open(source) as animation:
+        for frame, start in zip(pixels, itertools.accumulate(delays, initial=0)):
+            animation.seek(min(bisect.bisect_right(ends, start), len(ends) - 1))
+            shown = np.asarray(animation.convert("RGB"))
+            apart = oklab(frame.reshape(-1, 3)) - oklab(shown.reshape(-1, 3))
+            worst = max(worst, float(np.sqrt((apart ** 2).sum(1)).mean()))
+    return worst
+
+
+def save_webp(frames, out, frame_ms=None, *, delays=None, lossless=False):
+    """Write a looping WebP of `frames`, timed as save_gif's but in whole ms. It is lossless, or lossy where
+    that is smaller and no frame's mean distance from its source is noticeable; `lossless` rules lossy out."""
+    pixels = rgb_pixels(frames)
+    delays = checked_delays(len(pixels), frame_ms, delays, WEBP_TICK_MS)
+    images = [Image.fromarray(frame) for frame in pixels]
+    data = webp_bytes(images, delays, lossless=True)
+    if not lossless:
+        lossy = webp_bytes(images, delays)
+        if len(lossy) < len(data) and worst_frame_distance(pixels, delays, io.BytesIO(lossy)) <= JUST_NOTICEABLE:
+            data = lossy
+    out = pathlib.Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(data)
+
+
+def save_animation(frames, out, frame_ms=None, *, delays=None, lossless=False):
+    """Write a looping animation of `frames`, a GIF (save_gif) or a WebP (save_webp) by `out`'s suffix. Ask for
+    `lossless` where the picture is drawn lines and text; a GIF has one way of storing colours."""
+    suffix = pathlib.Path(out).suffix
+    if suffix == ".gif":
+        save_gif(frames, out, frame_ms, delays=delays)
+    elif suffix == ".webp":
+        save_webp(frames, out, frame_ms, delays=delays, lossless=lossless)
+    else:
+        raise ValueError(f"an animation is a .gif or a .webp, not {out}")
+
+
+def animation_delays(source):
+    """The per-frame delays in ms of the animation `source` (a path or a file); 0 where a frame has none."""
+    delays = []
+    with Image.open(source) as animation:
+        for frame in ImageSequence.Iterator(animation):
+            frame.load()  # a WebP frame's delay is known once it is decoded
+            delays.append(frame.info.get("duration", 0))
+    return delays
+
+
+def shrink_animation(source, out, width, min_frame_ms):
+    """A copy of the animation `source` (a path or a file) at most `width` wide and as long as it: while a kept
     frame is shown less than `min_frame_ms`, the next is dropped and its delay added to it, and a last
     frame shorter than that is folded into the one before."""
     frames, delays = [], []
-    with Image.open(source) as gif:
-        for frame in ImageSequence.Iterator(gif):
+    with Image.open(source) as animation:
+        for frame in ImageSequence.Iterator(animation):
+            frame.load()
             if delays and delays[-1] < min_frame_ms:
                 delays[-1] += frame.info.get("duration", 0)
                 continue
@@ -241,13 +323,13 @@ def shrink_gif(source, out, width, min_frame_ms):
         frames.pop()
         delays[-2] += delays[-1]
         delays.pop()
-    save_gif(frames, out, delays=delays)
+    save_animation(frames, out, delays=delays)
 
 
 def clip(frames, rate, fps, *, first=0, end=None, seconds=None):
-    """The frames a GIF at `fps` shows of `frames` taken at `rate`: frames `first` up to `end`, at most
-    `seconds` of them. As ffmpeg's fps filter does, each frame lands on the GIF frame nearest its time, and
-    each GIF frame shows the last frame landed on it or before."""
+    """The frames an animation at `fps` shows of `frames` taken at `rate`: frames `first` up to `end`, at most
+    `seconds` of them. As ffmpeg's fps filter does, each frame lands on the shown frame nearest its time, and
+    each shown frame is the last one landed on it or before."""
     frames = list(frames)[first:end]
     if seconds is not None:
         frames = frames[:max(1, int(seconds * rate + 0.5))]
@@ -256,29 +338,78 @@ def clip(frames, rate, fps, *, first=0, end=None, seconds=None):
     return [frames[bisect.bisect_right(landed, tick) - 1] for tick in range(count)]
 
 
-def gif_from_avi(avi, out, fps, *, rate=None, first=0, end=None, seconds=None, quarter=0, crop=None):
-    """A host render's AVI as a doc GIF at `fps`, turned `quarter` quarters counterclockwise. `rate` replaces the
-    AVI's own frame rate, so rate == fps shows every frame once."""
-    source_rate, frames = read_video(avi)
-    shown = clip(frames, rate or source_rate, fps, first=first, end=end, seconds=seconds)
-    frames = [Image.fromarray(np.rot90(frame, quarter)) for frame in shown]
-    save_gif([frame.crop(crop) for frame in frames] if crop else frames, out, 1000 / fps)
+def rendered_pixels(frame, side):
+    """One pixel of each `side` x `side` block of `frame`, which the renderer drew as one. A frame with a mixed
+    block (a HUD, a filtered upscale) holds more than that and is refused."""
+    picked = frame[::side, ::side]
+    if not np.array_equal(picked.repeat(side, 0).repeat(side, 1), frame):
+        raise ValueError(f"the frame is not whole {side}x{side} blocks")
+    return picked.copy()  # a view would keep every full frame of a long render in memory
+
+
+FADE_MS = 300  # down to black, and again up from it
+
+
+def join(parts, fps, fades=()):
+    """The frames of `parts` one after another. After each part numbered from 1 in `fades`, the picture goes down
+    to black and the next part comes up from it; after the last part, that is the first on the loop."""
+    parts = [list(part) for part in parts]
+    count = max(1, round(FADE_MS * fps / 1000))
+    for number in fades:
+        if not 1 <= number <= len(parts):
+            raise ValueError(f"no part {number} to fade after, of {len(parts)}")
+        before, after = parts[number - 1], parts[number % len(parts)]
+        for step in range(min(count, len(before), len(after))):
+            level = step / count
+            before[-1 - step] = (before[-1 - step] * level).astype(np.uint8)
+            after[step] = (after[step] * level).astype(np.uint8)
+    return [frame for part in parts for frame in part]
+
+
+def animation_from_avis(avis, out, fps, *, rate=None, first=0, end=None, seconds=None, quarter=0, crop=None,
+                        pixels=1, cuts=None, fades=()):
+    """Host renders' AVIs, joined, as one doc animation at `fps`. Each is cut, turned `quarter` quarters
+    counterclockwise and cropped alike; `rate` replaces its own frame rate, so rate == fps shows every frame
+    once. `cuts` gives the part numbered from 1 its own (first, end), `pixels` above 1 keeps the rendered pixels
+    only (rendered_pixels), and `fades` is join's."""
+    cuts = dict(cuts or {})
+    if not set(cuts) <= set(range(1, len(avis) + 1)):
+        raise ValueError(f"no part to cut among {sorted(cuts)}, of {len(avis)}")
+    parts = []
+    for number, avi in enumerate(avis, 1):
+        begin, stop = cuts.get(number, (first, end))
+        source_rate, frames = read_video(avi)
+        if pixels > 1:
+            frames = (rendered_pixels(frame, pixels) for frame in frames)
+        shown = clip(frames, rate or source_rate, fps, first=begin, end=stop, seconds=seconds)
+        shown = [np.rot90(frame, quarter) for frame in shown]
+        if crop:
+            left, top, right, bottom = crop
+            shown = [frame[top:bottom, left:right] for frame in shown]
+        parts.append(shown)
+    save_animation(join(parts, fps, fades), out, 1000 / fps)
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Write a doc GIF from a host render's AVI, or a doc PNG.")
+    parser = argparse.ArgumentParser(description="Write a doc animation from host renders' AVIs, or a doc PNG.")
     commands = parser.add_subparsers(dest="command", required=True)
-    gif = commands.add_parser("gif", help="AVI to GIF on the global palette")
-    gif.add_argument("avi", type=pathlib.Path)
-    gif.add_argument("gif", type=pathlib.Path)
-    gif.add_argument("--fps", type=fractions.Fraction, required=True, help="the GIF's frame rate, e.g. 15 or 25/2")
-    gif.add_argument("--rate", type=fractions.Fraction, help="the AVI's frame rate instead of its own")
-    gif.add_argument("--first", type=int, default=0, help="the first AVI frame shown")
-    gif.add_argument("--end", type=int, help="the AVI frame after the last one shown")
-    gif.add_argument("--seconds", type=float, help="show at most this much of the AVI")
-    gif.add_argument("--quarter", type=int, default=0, help="quarter turns counterclockwise")
-    gif.add_argument("--crop-box", nargs=4, type=int, metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
-                     help="crop after rotation")
+    moving = commands.add_parser("clip", help="AVIs, one after another, to a looping .gif or .webp")
+    moving.add_argument("avis", type=pathlib.Path, nargs="+", metavar="avi")
+    moving.add_argument("out", type=pathlib.Path)
+    moving.add_argument("--fps", type=fractions.Fraction, required=True, help="the frame rate, e.g. 15 or 25/2")
+    moving.add_argument("--rate", type=fractions.Fraction, help="each AVI's frame rate instead of its own")
+    moving.add_argument("--first", type=int, default=0, help="the first frame shown of each AVI")
+    moving.add_argument("--end", type=int, help="the frame after the last one shown of each AVI")
+    moving.add_argument("--seconds", type=float, help="show at most this much of each AVI")
+    moving.add_argument("--quarter", type=int, default=0, help="quarter turns counterclockwise")
+    moving.add_argument("--crop-box", nargs=4, type=int, metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
+                        help="crop after rotation")
+    moving.add_argument("--pixels", type=int, default=1, metavar="N",
+                        help="write one pixel for each NxN block the renderer drew as one")
+    moving.add_argument("--cut", type=int, nargs=3, action="append", default=[], metavar=("N", "FIRST", "END"),
+                        help="show frames FIRST up to END of the Nth AVI, instead of --first and --end; repeatable")
+    moving.add_argument("--fade", type=int, action="append", default=[], metavar="N",
+                        help="go through black after the Nth AVI, the last one's into the loop; repeatable")
     png = commands.add_parser("png", help="any picture Pillow opens to a PNG with no metadata")
     png.add_argument("picture", type=pathlib.Path)
     png.add_argument("png", type=pathlib.Path)
@@ -286,9 +417,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == "png":
         save_png(Image.open(args.picture).rotate(90 * args.quarter, expand=True), args.png)
-        return
-    gif_from_avi(args.avi, args.gif, args.fps, rate=args.rate, first=args.first, end=args.end, seconds=args.seconds,
-                 quarter=args.quarter, crop=args.crop_box)
+    else:
+        animation_from_avis(args.avis, args.out, args.fps, rate=args.rate, first=args.first, end=args.end,
+                            seconds=args.seconds, quarter=args.quarter, crop=args.crop_box, pixels=args.pixels,
+                            cuts={number: cut for number, *cut in args.cut}, fades=args.fade)
 
 
 if __name__ == "__main__":

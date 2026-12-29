@@ -26,7 +26,7 @@ from render_compare import crops_path, find_clusters, sheet as compare_sheet, st
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "launcher/tools"))
-from docs.figures import render_scene, save_gif, save_png  # noqa: E402
+from docs.figures import render_scene, save_animation, save_png  # noqa: E402
 
 FRAME_MS = 16  # one host frame, as the viewer steps by default
 FRAMES = 6  # consecutive frames per row: enough to see a fight come and go
@@ -100,8 +100,8 @@ def main(argv=None):
     diff = str(args.out.with_name(args.out.stem + "-diff.png"))
     save_png(compare_sheet([("", a, b)], None, *labels), diff)
     write_crops([(at(k), [a, b], find_clusters(a, b, None))], crops_path(diff), labels)
-    save_gif([np.concatenate([np.asarray(cut) for cut in pair], axis=0) for pair in zip(*cuts.values())],
-             args.out.with_suffix(".gif"), GIF_FRAME_MS)
+    save_animation([np.concatenate([np.asarray(cut) for cut in pair], axis=0) for pair in zip(*cuts.values())],
+                   args.out.with_suffix(".gif"), GIF_FRAME_MS)
 
 
 if __name__ == "__main__":

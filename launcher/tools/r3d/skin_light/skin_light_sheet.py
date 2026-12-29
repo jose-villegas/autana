@@ -25,7 +25,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from r3d import gltf_preview, gltf_skin  # noqa: E402
 from r3d.skin_light import skin_light_data  # noqa: E402
 from device.gfx_color import rgb888_of_rgb565  # noqa: E402
-from docs.figures import save_gif, save_png  # noqa: E402
+from docs.figures import save_animation, save_png  # noqa: E402
 
 COLUMNS = 3
 TILE = (200, 160)
@@ -100,7 +100,7 @@ class Clip:
         return range(0, len(self.positions), STEP)
 
     def save(self, path, frames):
-        save_gif(frames, path, 1000.0 * STEP / skin_light_data.FPS)
+        save_animation(frames, path, 1000.0 * STEP / skin_light_data.FPS)
 
 
 def grid(tiles, columns, legend_text=None, legend_end=""):

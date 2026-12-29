@@ -26,7 +26,8 @@ from scipy.spatial import Delaunay
 TOOLS = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TOOLS))
 from docs.figures import index_hue  # noqa: E402
-from docs.plot_style import FAINT, GIF_FPS, INK, LABEL_SIZE, MUTED, TITLE_SIZE, save, save_gif, subplots  # noqa: E402
+from docs.plot_style import (FAINT, GIF_FPS, INK, LABEL_SIZE, MUTED, TITLE_SIZE, save,  # noqa: E402
+                             save_animation, subplots)
 from r3d import mesh_asset, mesh_bundle  # noqa: E402
 from r3d.lit_mesh import read_rest_mesh  # noqa: E402
 from r3d.meshopt import build_meshlets  # noqa: E402
@@ -156,7 +157,7 @@ def tree(mesh, path):
         frame(0)
         save(figure, path)
     else:
-        save_gif(figure, frame, ORBIT_FRAMES, path, GIF_FPS)
+        save_animation(figure, frame, ORBIT_FRAMES, path, GIF_FPS)
 
 
 def ranges(mesh, path):
@@ -248,7 +249,7 @@ def build(path):
         frame(frames // 2)
         save(figure, path)
     else:
-        save_gif(figure, frame, frames, path, GIF_FPS)
+        save_animation(figure, frame, frames, path, GIF_FPS)
 
 
 def read_baked_mesh(path, rest):

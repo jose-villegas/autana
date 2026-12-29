@@ -1057,6 +1057,12 @@ void f(void) {
 
 
 class MainTest(unittest.TestCase):
+    def commit_full_tree(self, root):
+        gate_tree.write(root, "docs/Index.md", "Index.\n")
+        gate_tree.write(root, "tools/export.c", "int export_mesh;\n")
+        gate_tree.write(root, "demo/model.obj", "model")
+        gate_tree.commit(root, ".")
+
     def run_main(self, root, argv):
         import os
         cwd = os.getcwd()
@@ -1070,7 +1076,7 @@ class MainTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
             gate_tree.write(root, "docs/Guide.md", "Nothing to see here.\n")
-            gate_tree.commit(root, "docs")
+            self.commit_full_tree(root)
             code = self.run_main(root, [])
         self.assertEqual(code, 0)
 
@@ -1078,7 +1084,7 @@ class MainTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
             gate_tree.write(root, "docs/Guide.md", "This is a living document.\n")
-            gate_tree.commit(root, "docs")
+            self.commit_full_tree(root)
             code = self.run_main(root, [])
         self.assertEqual(code, 1)
 
@@ -1105,7 +1111,7 @@ class MainTest(unittest.TestCase):
             gate_tree.write(root, "launcher/main/gfx/gfx.c",
                             "/* gfx - fixture header. */\n\n"
                             "void\nfoo(void) {\n    /* Setup */\n    bar();\n}\n")
-            gate_tree.commit(root, "launcher")
+            self.commit_full_tree(root)
             plain = self.run_main(root, [])
             strict = self.run_main(root, ["--strict"])
         self.assertEqual(plain, 0)
@@ -1116,7 +1122,7 @@ class MainTest(unittest.TestCase):
             root = pathlib.Path(temp)
             target = root / "docs/Guide.md"
             gate_tree.write(root, "docs/Guide.md", "one\n\n\ntwo\n")
-            gate_tree.commit(root, "docs")
+            self.commit_full_tree(root)
             code = self.run_main(root, ["--fix"])
             self.assertEqual(code, 0)
             self.assertEqual(target.read_text(encoding="utf-8"), "one\n\ntwo\n")

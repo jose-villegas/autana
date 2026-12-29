@@ -12,7 +12,7 @@ from PIL import Image
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "docs"))
 import figure_index  # noqa: E402
 from test_figure_index import PAGE, Tree, write  # noqa: E402
-from figures import gif_delays, save_gif  # noqa: E402
+from figures import animation_delays, save_animation  # noqa: E402
 
 HOME = "docs/math/Page.md"
 
@@ -140,7 +140,7 @@ class IndexSourcesTests(Tree):
             for number in range(gif.n_frames):
                 gif.seek(number)
                 frames.append(gif.convert("RGB"))
-        save_gif(frames, self.thumbnail(), delays=delays)
+        save_animation(frames, self.thumbnail(), delays=delays)
 
     def test_the_svgs_and_jpegs_under_docs_images_are_not_listed(self):
         Image.new("RGB", (4, 4)).save(self.root / "docs/images/math/photo.jpg")
@@ -154,18 +154,18 @@ class IndexSourcesTests(Tree):
 
     def test_a_copy_with_the_same_pixels_and_other_delays_is_stale_and_rewritten(self):
         self.index()
-        written = gif_delays(self.thumbnail())
+        written = animation_delays(self.thumbnail())
         self.keep_pixels_with_delays([100, sum(written) - 100])
         differences, _ = self.index(check=True)
         self.assertIn(f"changed {figure_index.THUMBNAILS}/anim/spin.gif: frame delays", differences)
-        self.assertEqual(gif_delays(self.thumbnail()), [100, sum(written) - 100])
+        self.assertEqual(animation_delays(self.thumbnail()), [100, sum(written) - 100])
         self.index()
-        self.assertEqual(gif_delays(self.thumbnail()), written)
+        self.assertEqual(animation_delays(self.thumbnail()), written)
         self.assertEqual(self.index(check=True)[0], [])
 
     def test_a_copy_with_another_frame_count_is_reported(self):
         self.index()
-        save_gif([Image.new("RGB", (160, 40), "red")], self.thumbnail(), 100)
+        save_animation([Image.new("RGB", (160, 40), "red")], self.thumbnail(), 100)
         differences, _ = self.index(check=True)
         self.assertEqual(differences, [f"changed {figure_index.THUMBNAILS}/anim/spin.gif: 2 frames vs 1 frames"])
 
@@ -181,7 +181,7 @@ class IndexSourcesTests(Tree):
                                                    encoding="utf-8", newline="\n")
         before = self.snapshot()
         differences, _ = self.index(check=True)
-        self.assertIn(f"orphan {figure_index.THUMBNAILS}/deep/er/gone.gif: its GIF under "
+        self.assertIn(f"orphan {figure_index.THUMBNAILS}/deep/er/gone.gif: its animation under "
                       f"{figure_index.IMAGES}/ is gone", differences)
         self.assertEqual(self.snapshot(), before)
         self.index()

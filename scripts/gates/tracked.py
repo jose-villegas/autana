@@ -14,6 +14,24 @@ SKIP = {"build", "build.dev", "build.diag", "build.qemu", "build.qemu.perf", "bu
         "managed_components", "node_modules", ".git"}
 
 
+def held_as_submodule(folder=pathlib.Path(__file__).resolve().parent):
+    """Whether `folder` sits in a submodule. A hook's GIT_DIR names another repository, so it is not asked of that."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    result = subprocess.run(["git", "rev-parse", "--show-superproject-working-tree"], cwd=folder, env=env,
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if result.returncode and "not a git repository" not in result.stderr:
+        raise RuntimeError(f"git rev-parse in {folder} failed: {result.stderr.strip()}")
+    return bool(result.stdout.strip())
+
+
+def require_inputs(items, label, *, engine=False):
+    """`items`, what a full scan found after filtering; finding none fails, so a scan of the wrong place cannot pass.
+    `engine` marks input only the engine must have: a repository holding it as a submodule may have none."""
+    if not items and not (engine and held_as_submodule()):
+        raise SystemExit(f"nothing to check: no {label}")
+    return items
+
+
 def repository():
     """The top of the git repository the caller stands in, or the current
     directory outside git: a gate checks the repository it is run from,

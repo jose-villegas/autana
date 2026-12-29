@@ -34,8 +34,8 @@ static bool tilt_sweep;
 static int scene_quarter;
 
 /* A press at the centre of the panel, held on the last frame of the default
- * render so the row shows pressed; the release comes only in longer renders,
- * such as the doc sweep. Panel coordinates, as a finger reports them. Nothing
+ * render so the row shows pressed; the release comes only in longer renders.
+ * --tilt-sweep ignores both. Panel coordinates, as a finger reports them. Nothing
  * is pressed before frame 2, so `--frames 2` is the settled screen. */
 static const render_input_step_t touch[] = {
     {2, true, {GFX_WIDTH / 2, GFX_HEIGHT / 2}},
@@ -87,11 +87,12 @@ sweep_gravity(uint32_t elapsed_ms) {
 
 static void
 draw(const provider_frame_t* frame) {
+    static const input_t untouched;
     if (tilt_sweep) {
         sweep_gravity(frame->elapsed_ms);
     }
     ui_invalidate();
-    ui_launcher_frame(&frame->input, frame->dt_ms);
+    ui_launcher_frame(tilt_sweep ? &untouched : &frame->input, frame->dt_ms);
 }
 
 const frame_provider_t launcher_home_provider = {

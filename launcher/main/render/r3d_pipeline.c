@@ -35,6 +35,8 @@
 
 R3D_PATH(curve_boxes, "curve.boxes");
 R3D_PATH(plain_clusters, "draw.plain_clusters");
+R3D_PATH(clusters_in_window, "draw.clusters_in_window");
+R3D_PATH(triangles_in_window, "draw.triangles_in_window");
 
 RENDER_IRAM_ATTR __attribute__((noinline)) void
 r3d_lens_init(r3d_lens_t* lens, const render_view_t* view, int position_scale) {
@@ -935,6 +937,7 @@ cluster_skipped(const r3d_pipeline_rows_t* rows, unsigned cluster, const r3d_spa
     if (rows_miss_target(r, target)) {
         return true;
     }
+    R3D_PATH_HIT(clusters_in_window);
     const bool hidden = (mode & DRAW_SKIPPING) != 0 && r3d_pipeline_cluster_hidden(r, target);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
     if (hidden && target->hidden != NULL) {
@@ -1210,6 +1213,7 @@ draw_in_front(const r3d_lit_mesh_t* mesh, const r3d_pipeline_vertex_t* const v[3
         FRAME_LAP("r3d.draw.cluster");
         return;
     }
+    R3D_PATH_HIT(triangles_in_window);
     const int32_t area2 = signed_area2(v[0]->sx, v[0]->sy, v[1]->sx, v[1]->sy, v[2]->sx, v[2]->sy);
     if (facing_away(area2, c->double_sided)) {
         FRAME_LAP("r3d.draw.cluster");

@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import sys
 
+from tracked import require_inputs
+
 from c_comments import blank_comments
 
 
@@ -26,6 +28,25 @@ def clean_source(text):
 def registrations(code):
     """Yield registrations from source with comments and literals blanked."""
     return REGISTRATION.finditer(code.replace("\\\n", " \n"))
+
+
+def registered_suites(root):
+    """{name: on request} for each runnable suite under launcher/, build output aside."""
+    found = {}
+    for folder in sorted((Path(root) / "launcher").glob("*")):
+        if folder.name.startswith("build"):
+            continue
+        for source in folder.rglob("*.c") if folder.is_dir() else [folder]:
+            if source.suffix != ".c":
+                continue
+            text = source.read_text(encoding="utf-8", errors="replace")
+            if "SUITE_" not in text:
+                continue
+            for registration in registrations(platform_source(clean_source(text), True)):
+                kind, name = registration.groups()
+                if not kind.startswith("HOST_ONLY"):
+                    found[name] = kind.endswith("_ON_REQUEST")
+    return found
 
 
 def registers(text, suite):
@@ -133,6 +154,9 @@ def main():
     launcher = args.launcher
     roots = launcher / "test/suites", launcher / "main", launcher / "packages"
     paths = args.paths or sorted(path for root in roots for path in root.rglob("suite_*.c"))
+    if not args.paths:
+        require_inputs(any(True for path in paths for _ in registrations(clean_source(path.read_text(encoding="utf-8")))),
+                       "suite registrations")
     failed = False
     for path in paths:
         for line, issue in violations(path.read_text(encoding="utf-8")):

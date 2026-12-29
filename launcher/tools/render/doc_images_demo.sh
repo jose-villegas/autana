@@ -54,7 +54,7 @@ EOF
         set -- $settings
         run "$HOST" --scene "$ID" --quarter 1 --frames "$small_fill_frames" --dt "$small_fill_dt" --object "$object" "$@" \
             -o "$W/small-fill-$look.bmp" --video "$W/small-fill-$look.avi" 2> "$W/small-fill-$look.log"
-        run "$PYTHON" launcher/tools/docs/figures.py gif "$W/small-fill-$look.avi" "$RENDER/$gif.gif" \
+        run "$PYTHON" launcher/tools/docs/figures.py clip "$W/small-fill-$look.avi" "$RENDER/$gif.gif" \
             --first "$small_fill_first" --end "$small_fill_end" --fps "$small_fill_fps"
     done 3< "$W/small-fill-looks.tsv"
     if cmp -s "$W/small-fill-smooth.bmp" "$W/small-fill-fast.bmp"; then
@@ -75,7 +75,7 @@ import pathlib
 import sys
 from PIL import Image
 sys.path[:0] = ["launcher/tools", "launcher/tools/render"]
-from docs.figures import clip, save_gif
+from docs.figures import clip, save_animation
 from check_avi import read_video
 from render_compare import GAIN, heatmap
 work, render = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
@@ -88,7 +88,7 @@ for row in (work / "small-fill-looks.tsv").read_text().splitlines():
         continue
     _, variant = read_video(work / f"small-fill-{look}.avi")
     frames = [heatmap(Image.fromarray(a), Image.fromarray(b), None, GAIN) for a, b in zip(baseline, variant)]
-    save_gif(clip(frames, rate, fps, first=first, end=end), render / f"{diff}.gif", 1000 / fps)
+    save_animation(clip(frames, rate, fps, first=first, end=end), render / f"{diff}.gif", 1000 / fps)
 PY
     run "$PYTHON" launcher/tools/render/doc_tables.py "$W" "$TABLES" "$ID" "$FULL" \
         --small-fill-data docs/render/data/small-fill
@@ -111,7 +111,7 @@ demo_gif() {
     shift
     run "$HOST" --quarter 1 --frames "$DEMO_GIF_FRAMES" --dt "$DEMO_GIF_DT" \
         -o "$W/$name.bmp" --video "$W/$name.avi" "$@" 2> "$W/$name.log"
-    run "$PYTHON" launcher/tools/docs/figures.py gif "$W/$name.avi" "$RENDER/$name.gif" --fps "$((1000 / DEMO_GIF_DT))"
+    run "$PYTHON" launcher/tools/docs/figures.py clip "$W/$name.avi" "$RENDER/$name.gif" --fps "$((1000 / DEMO_GIF_DT))"
 }
 demo_gif ${ID}-present-nearest --scene "$ID" --object "$SHOWCASE" --present nearest
 demo_gif ${ID}-present-scanline --scene "$ID" --object "$SHOWCASE" --present scanline

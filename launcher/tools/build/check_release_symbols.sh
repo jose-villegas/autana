@@ -49,8 +49,14 @@ for app_dir in $(app_directories "$ESPRESSIF_SCRIPT_DIR/../.."); do
     development_only_apps="${development_only_apps}app_${app}\$|"
 done
 
-symbols=$(awk '{print $NF}' "$symbols_file" |
-    grep -E "^(${development_only_apps}"'unity$|suite_|run_.*_suite$|console_(start$|emit_line$|reply_stdio$|take_unclaimed_line$|verb_)|selftest_|r3d_path_)' || true)
+forbidden="^(${development_only_apps}"'unity$|suite_|run_.*_suite$|console_(start$|emit_line$|reply_stdio$|take_unclaimed_line$|verb_)|selftest_|r3d_path_)'
+symbols=$(awk -v forbidden="$forbidden" '
+    NF >= 3 && $1 ~ /^[[:xdigit:]]+$/ { seen = 1; if ($NF ~ forbidden) print $NF }
+    END { if (!seen) exit 2 }
+' "$symbols_file") || {
+    echo "no defined symbols in $ELF" >&2
+    exit 2
+}
 if [ -n "$symbols" ]; then
     echo "release image contains development or test symbols:" >&2
     echo "$symbols" >&2

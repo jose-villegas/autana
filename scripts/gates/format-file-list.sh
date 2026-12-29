@@ -91,6 +91,7 @@ qualifies() {
 emit_if_qualifies() {
     if qualifies "$1"; then
         printf '%s\n' "$1"
+        found=true
     fi
 }
 
@@ -113,6 +114,13 @@ set --
 for extension in $EXTENSIONS; do
     set -- "$@" "*$extension"
 done
-git -C "$REPO_ROOT" ls-files -- "$@" | while IFS= read -r path; do
-    emit_if_qualifies "$path"
-done
+git -C "$REPO_ROOT" ls-files -- "$@" | {
+    found=false
+    while IFS= read -r path; do
+        emit_if_qualifies "$path"
+    done
+    if ! "$found"; then
+        echo "no first-party C/C++ files: nothing to check" >&2
+        exit 1
+    fi
+}

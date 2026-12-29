@@ -41,7 +41,7 @@ import sys
 
 from c_lexer import c_code
 from c_comments import SOURCE_EXTENSIONS, excluded, RULE_RUN, file_header, scan, sources
-from tracked import repository
+from tracked import require_inputs, repository
 
 
 def tracked_sources():
@@ -214,6 +214,8 @@ def main(argv):
                      and c.text not in base_comments]
         comments += found
 
+    if not scoped and selected is None:
+        require_inputs(paths, "C/C++ source files")
     tall_heads = []
     if header_limit is not None:
         tall_heads = sorted([c for c in comments

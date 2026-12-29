@@ -687,6 +687,7 @@ async function main() {
       process.exitCode = 1;
       return;
     }
+    if (!files.length) throw new Error('No tracked Markdown files matched.');
     for (const file of files) {
       documents.push({ label: relative(process.cwd(), file), text: await readFile(file, 'utf8') });
     }

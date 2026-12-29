@@ -377,8 +377,8 @@ clear_region(const raster_t* r, const r3d_span_target_t* target) {
             continue;
         }
         const image_t* image = &target->rows.attachment[i];
-        if (columns == (size_t)image->width) {
-            /* A window's rows are whole, so its buffer is one run. */
+        if (IMAGE_PITCH(a->format, columns) == image->pitch) {
+            /* Whole rows, so the window's buffer is one run. */
             a->clear(a, r, image->pixels, columns * (size_t)image->height);
             continue;
         }
@@ -390,8 +390,7 @@ clear_region(const raster_t* r, const r3d_span_target_t* target) {
 }
 
 /* Aims `target` at the part of `rect` in rows [first, end) of `picture`, as
- * a row window with the rect's columns as margins; false when they share no
- * row. */
+ * a row window of the rect's columns; false when they share no row. */
 static bool
 aim_region(r3d_span_target_t* target, const gfx_target_t* picture, int first, int end, recti_t rect) {
     const int top = mathi_max(first, rect.y);
@@ -400,8 +399,7 @@ aim_region(r3d_span_target_t* target, const gfx_target_t* picture, int first, in
         return false;
     }
     gfx_target_window(&target->rows, picture, top, bottom);
-    target->margin_left = (int16_t)rect.x;
-    target->margin_right = (int16_t)(picture->attachment[0].width - recti_right(rect));
+    r3d_span_set_columns(target, rect.x, recti_right(rect));
     return true;
 }
 

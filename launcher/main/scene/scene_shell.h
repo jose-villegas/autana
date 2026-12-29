@@ -78,8 +78,7 @@ void scene_unload_all(void);
 /* The id of a scene still held, in any state, or NULL when none is. */
 const char* scene_held_id(void);
 
-/* Where the memory a loaded scene keeps in PSRAM comes from, the render
- * context's scratch included; NULL, the default, is the heap. Set while no
+/* Where the memory a loaded scene keeps in PSRAM comes from; NULL, the default, is the heap. Set while no
  * scene is loaded. With a take, scene_release() gives none of it back: once
  * the last scene is unloaded nothing points into it, and the lender may
  * take it back. Internal-RAM pieces stay on the heap either way. Returns the

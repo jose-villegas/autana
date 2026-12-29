@@ -7,7 +7,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from math_figures import PANEL_SIZE, PANEL_TITLE_ROOM, ROOT
 from docs.figures import probe_into_folder
 from docs.producer import Producer
-from docs.plot_style import GIF_FRAMES, GIF_FPS, FAINT, LABEL_SIZE, SLOTS, save, save_gif, subplots
+from docs.plot_style import GIF_FRAMES, GIF_FPS, FAINT, LABEL_SIZE, SLOTS, save, save_animation, subplots
 import numpy as np
 
 PROBE = pathlib.Path(__file__).with_name("signal_figures_probe.c")
@@ -61,7 +61,7 @@ def sweep_animation(data, output):
         for column, line in enumerate(lines):
             line.set_data(hz[:index + 1], amplitudes[:index + 1, column])
 
-    save_gif(fig, draw, GIF_FRAMES, output, GIF_FPS)
+    save_animation(fig, draw, GIF_FRAMES, output, GIF_FPS)
 
 
 def pitch_figure(data, output):

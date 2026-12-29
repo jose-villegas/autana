@@ -24,6 +24,16 @@ class MissingTests(unittest.TestCase):
         self.assertEqual(check_lfs_objects.missing([(str(i), i) for i in range(250)], request), [])
         self.assertEqual(sizes, [100, 100, 50])
 
+    def test_empty_pointer_scan_fails_before_network_access(self):
+        from unittest.mock import patch
+        with patch.object(check_lfs_objects, "pointers", return_value=[]):
+            with self.assertRaisesRegex(SystemExit, "nothing to check"):
+                check_lfs_objects.main()
+
+    def test_empty_batch_response_cannot_confirm_a_pointer(self):
+        with self.assertRaisesRegex(SystemExit, "nothing to check"):
+            check_lfs_objects.missing([("a", 1)], lambda chunk: [])
+
     def test_no_pointers_asks_nothing(self):
         self.assertEqual(check_lfs_objects.missing([], lambda chunk: self.fail("asked")), [])
 

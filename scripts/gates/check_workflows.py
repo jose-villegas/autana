@@ -14,6 +14,8 @@ import sys
 
 import yaml
 
+from tracked import require_inputs
+
 
 def untrusted(event):
     return event in {"pull_request", "pull_request_target", "issue_comment"} or event.startswith("pull_request_review")
@@ -60,7 +62,8 @@ def shared_group_drops_pending(concurrency):
 
 def check(root="."):
     violations = []
-    for path in sorted((Path(root) / ".github/workflows").glob("*.yml")):
+    paths = sorted((Path(root) / ".github/workflows").glob("*.yml"))
+    for path in require_inputs(paths, "workflow files"):
         try:
             workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         except yaml.YAMLError as error:

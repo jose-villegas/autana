@@ -10,17 +10,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/engine_sources.cmake")
 add_library(render_engine INTERFACE)
 add_library(autana::render_engine ALIAS render_engine)
 target_sources(render_engine INTERFACE ${render_engine_sources} "${CMAKE_CURRENT_LIST_DIR}/render_host_panel.c")
-target_include_directories(render_engine INTERFACE
-    "${launcher}/../third_party/tlsf" "${launcher}/../third_party/tlsf/include"
-    "${launcher}/main" "${board_include_dir}" "${launcher}/components/microui/include"
-    "${launcher}/test" "${launcher}/test/stubs")
-set(host_profile "$ENV{DEVICE_PROFILE}")
-if(NOT host_profile)
-    set(host_profile esp32s3)
-endif()
-file(STRINGS "${launcher}/tools/device/device_profiles/${host_profile}.sh" host_psram REGEX "^DP_PSRAM_BYTES=")
-string(REPLACE "DP_PSRAM_BYTES=" "" host_psram "${host_psram}")
-target_compile_definitions(render_engine INTERFACE APP_ARENA_HOST_PSRAM_BYTES=${host_psram})
+target_include_directories(render_engine INTERFACE ${engine_includes})
+target_compile_definitions(render_engine INTERFACE ${engine_definition})
 target_compile_options(render_engine INTERFACE -ffp-contract=off)
 if(NOT WIN32)
     target_link_libraries(render_engine INTERFACE m)
@@ -30,6 +21,7 @@ add_library(render_host_core INTERFACE)
 add_library(autana::render_host_core ALIAS render_host_core)
 target_sources(render_host_core INTERFACE
     "${CMAKE_CURRENT_LIST_DIR}/render_host.c"
+    "${CMAKE_CURRENT_LIST_DIR}/render_host_quarter.c"
     "${CMAKE_CURRENT_LIST_DIR}/../anim/camera_poses.c"
     "${CMAKE_CURRENT_LIST_DIR}/render_video.c"
     "${CMAKE_CURRENT_LIST_DIR}/render_watch.c")
@@ -56,13 +48,10 @@ foreach(package_list IN LISTS package_lists)
 endforeach()
 target_link_libraries(render_engine INTERFACE ${launcher_packages})
 
-# The renderer and its scene shell, which asks display_quarter_now (display/display.h):
-# render_host_quarter.c answers with the run's quarter. A render_host_core consumer
-# defines its own.
 add_library(render_host INTERFACE)
 add_library(autana::render_host ALIAS render_host)
 target_sources(render_host INTERFACE ${renderer_sources} "${CMAKE_CURRENT_LIST_DIR}/render_counts.c"
-    "${CMAKE_CURRENT_LIST_DIR}/render_host_settings.c" "${CMAKE_CURRENT_LIST_DIR}/render_host_quarter.c"
+    "${CMAKE_CURRENT_LIST_DIR}/render_host_settings.c"
     "${CMAKE_CURRENT_LIST_DIR}/edit/director_edit.c")
 target_link_libraries(render_host INTERFACE autana::render_host_core)
 

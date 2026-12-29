@@ -119,7 +119,6 @@ scene_set_take(memory_take_fn take) {
     }
     const memory_take_fn replaced = kept_take;
     kept_take = take;
-    render_context_set_take(render_context_main(), take);
     return replaced;
 }
 
@@ -859,8 +858,6 @@ forget(scene_root_t* record) {
         free_columns(scene);
         record->scene = NULL;
         if (!any_scene()) {
-            /* Nothing left to draw: drop the scratch, so whoever lent it can
-             * take it back. */
             render_context_drop_scratch(render_context_main());
         }
     }

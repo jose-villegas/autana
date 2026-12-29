@@ -22,12 +22,12 @@ from docs.figures import build_probe, probe_json  # noqa: E402
 from anim import skeleton_asset, tracks_asset  # noqa: E402
 from asset.asset_pack import build_pack  # noqa: E402
 from docs.plot_style import (FAINT, INK, LABEL_SIZE, MUTED, SLOTS, TITLE_SIZE, style_axes, figure as new_figure,  # noqa: E402
-                             save, save_gif, subplots)
+                             save, save_animation, subplots)
 from gltf import gltf_read  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from scene import scene_host  # noqa: E402
 
-PROBE_SOURCES = (pathlib.Path(__file__).with_name("playback_figures_probe.c"), *scene_host.SOURCES)
+PROBE_SOURCES = (pathlib.Path(__file__).with_name("playback_figures_probe.c"),)
 
 # The scripts' clip indices, into the three clips named on the command line.
 FIRST, SECOND, THIRD = range(3)
@@ -247,7 +247,7 @@ def blend_gif(run, output):
         axis.set_box_aspect((1, 1, 1), zoom=GIF_ZOOM)
         axis.view_init(elev=VIEW_ELEVATION, azim=VIEW_AZIMUTH + ORBIT_DEGREES * index / max(len(frames) - 1, 1))
 
-    save_gif(fig, draw, len(frames), output, MILLISECONDS_PER_SECOND / (FRAME_MS * GIF_STEP))
+    save_animation(fig, draw, len(frames), output, MILLISECONDS_PER_SECOND / (FRAME_MS * GIF_STEP))
 
 
 def main():
@@ -261,7 +261,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         directory = pathlib.Path(work)
         pack, skeleton = model_pack(args.model, args.clips, directory)
-        probe = build_probe(args.cc, PROBE_SOURCES, directory, scene_host.FLAGS)
+        probe = build_probe(args.cc, PROBE_SOURCES, directory, scene_host)
         runs = {name: play(probe, pack, skeleton, args.clips, wrap, events, PLAYHEAD_END_MS, directory)
                 for name, (wrap, events) in PLAYHEAD_RUNS.items()}
         blend = play(probe, pack, skeleton, args.clips, LOOP, BLEND_SCRIPT, BLEND_END_MS, directory)

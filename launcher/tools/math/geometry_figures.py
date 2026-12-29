@@ -13,7 +13,7 @@ from docs.figures import probe_into_folder
 from docs.producer import Producer
 from docs.plot_style import (FAINT, INK, LABEL_SIZE, MUTED, TITLE_SIZE, SLOTS,
                              GIF_FRAMES, GIF_FPS, wire_sphere,
-                             figure as new_figure, save, save_gif, style_axes)
+                             figure as new_figure, save, save_animation, style_axes)
 import numpy as np
 from matplotlib.patches import Circle, Patch, Rectangle
 from matplotlib.lines import Line2D
@@ -309,7 +309,7 @@ def orbit(fig, axes, output, labels=(), azimuth=None, elevation=VIEW_ELEVATION, 
         save(fig, output, dpi=ANIMATION_DPI)
         return
 
-    save_gif(fig, draw, GIF_FRAMES, output, GIF_FPS)
+    save_animation(fig, draw, GIF_FRAMES, output, GIF_FPS)
 
 
 def distance_figure(data, output):
@@ -456,7 +456,7 @@ def box_frustum_figure(data, output):
         for box, outside, mask in frames[frame]["boxes"]:
             draw_box(axis, box, BOX_COLORS[2 if outside else (1 if mask else 0)], alpha=SHAPE_ALPHA)
 
-    save_gif(fig, draw, len(frames), output, GIF_FPS)
+    save_animation(fig, draw, len(frames), output, GIF_FPS)
 
 
 def sphere_overlap_figure(data, output):
@@ -483,7 +483,7 @@ def sphere_overlap_figure(data, output):
         axis.scatter(*closest, color=INK, s=POINT_SIZE, depthshade=False)
         axis.scatter(*centre, color=color, s=POINT_SIZE, depthshade=False)
 
-    save_gif(fig, draw, len(frames), output, GIF_FPS)
+    save_animation(fig, draw, len(frames), output, GIF_FPS)
 
 
 def sphere_segments_figure(data, output):

@@ -29,6 +29,7 @@
 | [render_masks.json](render_masks.json) | Named masks for image comparisons. |
 | [code_layout.py](code_layout.py) | Reports, writes, and checks each measured function and its machine loops within an instruction-cache line, and lists functions whose code differs from another build. |
 | [check_avi.py](check_avi.py) | Validates AVI structure and frame metadata. |
+| [avi_to_mp4.py](avi_to_mp4.py) | Writes a render's AVI as an H.264 MP4 at the same rate and size. |
 | [colour_maths.py](colour_maths.py) | CIELAB and RGB565 expansion, shared by the comparison tool and the r3d fit. |
 | [scenes/](scenes/) | Engine render scenes and their pinned baselines. |
 | [ui_examples/](ui_examples/) | One face example per control, and whole screens, drawn by the examples scene and shown whole in `docs/ui/`. |

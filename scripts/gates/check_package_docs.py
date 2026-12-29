@@ -44,6 +44,8 @@ import pathlib
 import re
 import sys
 
+from tracked import require_inputs
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "launcher/tools"))
 from build.math_constants import macro_calls, split_args  # noqa: E402
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "launcher/tools/render"))
@@ -225,6 +227,7 @@ def check(root):
     root = pathlib.Path(root)
     FAMILY_DIRS = family_dirs(root)
     FAMILIES = tuple(FAMILY_DIRS)
+    require_inputs(FAMILIES, "math template families")
     pages = {p.relative_to(root): read(p) for p in sorted((root / PAGE.parent).glob("*.md"))}
     # Benchmarks also cite platform APIs; their formulas and index link are still checked.
     page = "\n".join(text for path, text in pages.items() if path.name != "Benchmark.md")

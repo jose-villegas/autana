@@ -104,6 +104,8 @@ def parse_graph(ci_paths):
                     pointer_callers.add(src)
                 continue
             calls.setdefault(src, set()).add(dst)
+    if not frame:
+        raise SpecError("no function frames in the call graphs")
     return frame, calls, pointer_callers, bad
 
 

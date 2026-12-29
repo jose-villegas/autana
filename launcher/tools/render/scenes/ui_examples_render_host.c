@@ -61,11 +61,6 @@ static int press_frame, release_frame;
 static vec2i_t tap_at;
 static bool fired_held, fired_released, reported;
 
-int
-display_quarter_now(void) {
-    return DISPLAY_PORTRAIT;
-}
-
 /* --example NAME and --state STATE, each required and known. */
 static bool
 options(int argc, char** argv) {
@@ -93,6 +88,7 @@ options(int argc, char** argv) {
 
 static bool
 setup(int quarter) {
+    render_host_set_display_quarter(DISPLAY_PORTRAIT);
     ui_init();
     transform = ui_transform_quarter_turn(quarter, GFX_WIDTH, GFX_HEIGHT);
     ui_set_transform(transform);

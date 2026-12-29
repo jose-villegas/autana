@@ -8,9 +8,9 @@ It asks the board and never reads or writes `launcher/main` or
 `launcher/packages`: source tools such as `launcher/tools/tune/apply.py` do
 that (`scripts/gates/check_autana_source.py` holds it to this).
 
-New here: set up `autana` as in [the README](../../README.md#run-it-on-the-board),
+New here: set up `autana` as in [First setup](../tools/Build-Environment.md#first-setup),
 then run `autana flash dev` and `autana monitor 30` (Git Bash on Windows).
-No board? Try the [host render](../../README.md#try-it-without-a-board).
+No board? Try the [host render](../tools/Render-Harness.md).
 
 ```mermaid
 flowchart LR
@@ -55,6 +55,20 @@ flowchart LR
 | Fail a CI job rather than queue | `autana --wait 0 --owner my-job lock run -- <command>` (busy board: exit 75) |
 | Ask the docs a question | `autana docs how do I make a function testable on the host` |
 
+## Suite runs
+
+`autana suite` fails if the image refuses the request. Each `--test` pattern
+must match somewhere across the requested suites in each run. A suite may
+match nothing.
+
+`--flash` checks suite names before the build or lock and suggests the
+closest registered name. Without it, the image on the board decides which
+suites exist.
+
+`--out` takes one suite. Its folder must be writable on the host running
+autana before the build or lock. One run keeps the given path.
+`--runs 2 --out raw.log` writes `raw-run1.log` and `raw-run2.log`.
+
 ## Variants
 
 Builds come in `dev` (the console, for daily work), `diag` (dev plus the test
@@ -72,7 +86,7 @@ the project file that sets them for a checkout is in [Settings.md](Settings.md).
 | `--wait SECONDS` | how long to wait for the board's lock; 0 fails at once (exit 75) | every board command |
 | `--owner NAME` | the lock owner's label | every board command |
 | `--board SERIAL` | USB serial or short id; -b is an alias | every board command |
-| `--out PATH` | write the one capture here instead of the default path | selftest, suite, monitor |
+| `--out PATH` | write captures here. Repeated suite runs add -run1, -run2, ... before the last extension | selftest, suite, monitor |
 | `--expect-build-id ID` | refuse to run a suite unless the board, or the image `--flash` just wrote, carries this BUILD_ID | suite |
 | `--project PATH` | act on PATH instead of the current directory - it must itself carry launcher/CMakeLists.txt, no searching parent directories | build, flash, selftest, suite, docs |
 <!-- /generated: cli-flags -->

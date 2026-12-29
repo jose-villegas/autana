@@ -608,6 +608,7 @@ open_host(const frame_provider_t* provider, int argc, char** argv, int* exit_cod
     if (host.frame.quarter < 0 || host.frame.quarter > 3 || host.frame.count < 1) {
         return refuse(exit_code, argv[0]);
     }
+    render_host_set_display_quarter(host.frame.quarter);
     if (host.provider->options != NULL ? !host.provider->options(rest_count, rest) : rest_count > 0) {
         return refuse(exit_code, argv[0]);
     }

@@ -77,6 +77,10 @@ class FilteredRunOutputTests(unittest.TestCase):
         self.assertEqual(probes(output), ["test_fire_fits", "test_fire_fits", "test_gas_fits",
                                           "test_water_fits"])
 
+    def test_a_share_past_the_limit_reports_refusal_in_the_completion(self):
+        output = host_runner.run(f"{FIXTURE} share=1/{DEFINES['SUITE_SHARE_MAX'] + 1}")
+        self.assertEqual(device_report.SUITE_COMPLETE_RE.search(output).group("refused"), "1")
+
     def test_limits_are_accepted_at_the_limit_and_refused_one_past(self):
         def outcome(request):
             output = host_runner.run(request)

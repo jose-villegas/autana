@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -47,6 +48,66 @@ class RefreshPrTests(unittest.TestCase):
             request = Recorder(open_pulls)
             refresh_pr.sync("refresh", "title", "text", request, labels=["needs-board-perf"])
             self.assertEqual(request.calls[-1], ("POST", f"/issues/{number}/labels", {"labels": ["needs-board-perf"]}))
+
+    def test_auto_merge_on_create_and_update(self):
+        for found in ([], [{"number": 7}]):
+            pull = {"number": 7, "node_id": "PR_node", "auto_merge": None, "head": {"sha": "checked"}}
+            request = mock.Mock(side_effect=[found, pull, {"data": {}}])
+            refresh_pr.sync("refresh", "title", "text", request, auto_merge=True)
+            method, path, body = request.call_args.args
+            self.assertEqual((method, path), ("POST", "/graphql"))
+            self.assertIn("enablePullRequestAutoMerge", body["query"])
+            self.assertIn("mergeMethod: MERGE", body["query"])
+            self.assertEqual(body["variables"]["id"], pull["node_id"])
+
+    def test_already_enabled_needs_no_mutation(self):
+        pull = {"number": 7, "auto_merge": {"merge_method": "merge"}}
+        request = mock.Mock(side_effect=[[pull], pull])
+        refresh_pr.sync("refresh", "title", "text", request, auto_merge=True)
+        self.assertEqual(request.call_count, 2)
+
+    def test_failed_render_disables_only_pending_auto_merge(self):
+        pull = {"number": 7, "node_id": "PR_node", "auto_merge": {"merge_method": "merge"}}
+        for found in ([], [dict(pull, auto_merge=None)], [pull]):
+            request = mock.Mock(side_effect=[found, {"data": {}}])
+            refresh_pr.disable_auto_merge("refresh", request)
+            if found == [pull]:
+                method, path, body = request.call_args.args
+                self.assertEqual((method, path), ("POST", "/graphql"))
+                self.assertIn("disablePullRequestAutoMerge", body["query"])
+                self.assertEqual(body["variables"]["id"], pull["node_id"])
+            else:
+                self.assertEqual(request.call_count, 1)
+
+    def test_clean_pull_merges_only_the_checked_head(self):
+        pull = {"number": 7, "node_id": "PR_node", "head": {"sha": "checked"}}
+        clean = {"errors": [{"message": "Pull request is in clean status"}]}
+        request = mock.Mock(side_effect=[[], pull, clean, {"merged": True}])
+        refresh_pr.sync("refresh", "title", "text", request, auto_merge=True)
+        request.assert_called_with("PUT", "/pulls/7/merge", {"sha": "checked", "merge_method": "merge"})
+
+    def test_merge_refusal_reports_reason_and_leaves_pull_open(self):
+        pull = {"number": 7, "node_id": "PR_node", "head": {"sha": "checked"}}
+        clean = {"errors": [{"message": "Pull request is in clean status"}]}
+        for replies, reason in (([{"errors": [{"message": "Access denied"}]}], "Access denied"),
+                                ([clean, {"merged": False, "message": "Blocked"}], "Blocked"),
+                                ([clean, urllib.error.HTTPError("", 409, "Conflict", {}, None)], "Conflict")):
+            request = mock.Mock(side_effect=[[], pull, *replies])
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as log:
+                refresh_pr.sync("refresh", "title", "text", request, auto_merge=True)
+            self.assertIn(reason, log.getvalue())
+            self.assertEqual(request.call_count, 2 + len(replies))
+
+    def test_auto_merge_cli_uses_global_graphql_endpoint(self):
+        with mock.patch.dict(os.environ, GH_TOKEN="token", REFRESH_BRANCH="refresh"), \
+                tempfile.TemporaryDirectory() as directory:
+            body = Path(directory) / "body.txt"
+            body.write_text("body")
+            replies = [[], {"number": 9, "node_id": "PR_node", "head": {"sha": "checked"}}, {"data": {}}]
+            with mock.patch.object(github_api.urllib.request, "urlopen",
+                                   side_effect=[io.BytesIO(json.dumps(r).encode()) for r in replies]) as http:
+                self.assertEqual(refresh_pr.main(["refresh_pr.py", "sync", "--auto-merge", "title", str(body)]), 0)
+            self.assertEqual(http.call_args.args[0].full_url, "https://api.github.com/graphql")
 
     def test_close_comments_closes_and_deletes_the_branch(self):
         request = Recorder([{"number": 7}])

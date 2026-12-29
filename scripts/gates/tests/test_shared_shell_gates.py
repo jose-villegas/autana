@@ -1,4 +1,5 @@
 """Formatting and asset gates exercised in isolated scratch trees."""
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -63,6 +64,68 @@ class ShellGateTests(ShellGateTestCase):
         result = run()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('dash -n tool ... FAILED', result.stdout)
+
+    def test_release_symbols_need_nm_output_and_reject_suite_symbols(self):
+        gate = ROOT / 'launcher/tools/build/check_release_symbols.sh'
+        nm = self.root / 'nm'
+        nm.write_text('#!/bin/sh\nprintf "%s\\n" "$SYMBOL"\n', newline='\n')
+        nm.chmod(0o755)
+        elf = self.root / 'launcher.elf'
+        elf.touch()
+        for row, status in [('42000000 T suite_probe', 1), ('42000000 T app_main', 0), ('', 2)]:
+            with self.subTest(row=row):
+                result = subprocess.run([self.shell, str(gate), str(elf)], capture_output=True, text=True,
+                                        env=dict(os.environ, NM=nm.as_posix(), SYMBOL=row))
+                self.assertEqual(result.returncode, status, result.stderr)
+                if not row:
+                    self.assertIn('no defined symbols', result.stderr)
+
+    def test_full_format_list_requires_eligible_sources(self):
+        self.git('init', '-q')
+        gate = ROOT / 'scripts/gates/format-file-list.sh'
+        (self.root / 'notes.txt').touch()
+        self.git('add', '.')
+        result = subprocess.run([self.shell, str(gate)], cwd=self.root, capture_output=True, text=True)
+        self.assertIn('nothing to check', result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        subprocess.run([self.shell, str(gate), 'notes.txt'], cwd=self.root, check=True)
+        (self.root / 'source.c').write_text('int x;\n')
+        self.git('add', '.')
+        self.assertEqual(subprocess.check_output([self.shell, str(gate)], cwd=self.root, text=True), 'source.c\n')
+
+    def test_empty_script_scans(self):
+        self.git('init', '-q')
+        # On Windows a bare bash can be WSL's.
+        bash = self.shell if os.name == 'nt' else 'bash'
+        for script, shell in [('exec-bits', self.shell), ('shell-scripts', bash)]:
+            with self.subTest(script=script):
+                gate = ROOT / f'scripts/gates/check-{script}.sh'
+                result = subprocess.run([shell, str(gate)], cwd=self.root, capture_output=True, text=True)
+                self.assertIn('nothing to check', result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+        (self.root / 'bad').write_text('#!/bin/sh\n')
+        self.git('add', '--chmod=-x', 'bad')
+        result = subprocess.run([self.shell, str(ROOT / 'scripts/gates/check-exec-bits.sh')],
+                                cwd=self.root, capture_output=True, text=True)
+        self.assertIn('bad', result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+
+    @unittest.skipUnless(shutil.which('node'), 'requires Node.js')
+    def test_full_markdown_scans_need_a_document_but_no_formula_or_diagram(self):
+        self.git('init', '-q')
+        (self.root / 'guide.md').write_text('Plain text')
+        for tracked in (False, True):
+            if tracked:
+                self.git('add', '.')
+            for script in ('math', 'mermaid'):
+                with self.subTest(script=script, tracked=tracked):
+                    gate = ROOT / f'scripts/gates/check-{script}.mjs'
+                    if script == 'math' and not (gate.parent / 'node_modules/mathjax-full').exists():
+                        continue
+                    result = subprocess.run(['node', str(gate)], cwd=self.root, capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, tracked, result.stderr)
+                    if not tracked:
+                        self.assertIn('No tracked Markdown', result.stderr)
 
     def test_crlf_resolution_broken_clean_and_format(self):
         binary = self.formatter()

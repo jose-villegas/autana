@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from geometry.vectors import cross  # noqa: E402
-from docs.figures import save_gif  # noqa: E402
+from docs.figures import save_animation  # noqa: E402
 from r3d import gltf_skin  # noqa: E402
 from render.colour_maths import srgb_encode_byte  # noqa: E402
 
@@ -227,7 +227,7 @@ def main():
         bind_sheet(asset, size).save(args.out)
         return
     frames = animation_frames(asset, args.gif, size, args.view, args.fps)
-    save_gif(frames, args.out, 1000.0 / args.fps)
+    save_animation(frames, args.out, 1000.0 / args.fps)
 
 
 if __name__ == "__main__":
