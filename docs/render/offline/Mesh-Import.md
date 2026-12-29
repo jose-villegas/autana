@@ -9,7 +9,7 @@ drawing it is [Mesh-Rendering.md](../Mesh-Rendering.md).
 flowchart TB
     subgraph Cut["1 · Choose triangles"]
     direction LR
-    Import["Import file<br/><i>one mesh asset</i>"] --> Fetch["Fetch and check<br/>the source"] --> Mask["Mask alpha cards<br/><i>import, opt in</i>"] --> Skin["Collapse to midsurface<br/><i>closed double_sided shells</i>"] --> Copies["Drop stacked copies"] --> Vis["Cull by camera visibility<br/><i>scene, opt in</i>"] --> Thin["Thin one material<br/><i>import, opt in</i>"]
+    Import["Import file<br/><i>one mesh asset</i>"] --> Fetch["Fetch and check<br/>the source"] --> Mask["Mask alpha cards<br/><i>import, opt in</i>"] --> Flat["Take out pictures,<br/>walls, plants and cards<br/><i>import, opt in</i>"] --> Skin["Collapse to midsurface<br/><i>closed double_sided shells</i>"] --> Copies["Drop stacked copies"] --> Vis["Cull by camera visibility<br/><i>scene, opt in</i>"] --> Thin["Thin one material<br/><i>import, opt in</i>"]
     end
     subgraph Light["2 · Colour vertices"]
     direction LR
@@ -150,7 +150,7 @@ card selection, with `geometry.cards` tuning its decisions.
 | `geometry.curves` | Boolean | Extracts long thin connected parts as lit curves before simplifying the start; requires a start triangle budget. | `false` | Surface sampling and lighting / ribbons. | [curves](#curves) |
 | `geometry.pictures` | Boolean | Draws an object's flat picture, such as a sign's face, as a textured outline of a few triangles; requires `geometry.probes`. | `false` | A ray query per face / textured triangles. | [pictures](#pictures) |
 | `geometry.bodies` | Boolean | Draws a dense cut-out plant, such as a clipped hedge, as a closed shape that repeats a picture of its leaves; requires `geometry.alpha_mask`, `geometry.probes` and a scene camera. | `false` | Shapes tried per plant / textured triangles. | [bodies](#bodies) |
-| `geometry.walls` | Table | Draws whole flat walls, windows included, as lit pictures; requires `geometry.probes`. | Off | A light sample per texel ray / textured triangles. | [walls](#walls) |
+| `geometry.walls` | `texel` | Draws whole flat walls, windows and lettering included, as lit pictures; `texel` is a texel's length in source units. Requires `geometry.probes`. | Off | A light sample per texel ray / textured triangles. | [walls](#walls) |
 | `geometry.simplify` | `dense_edge`, `seal_seams`, `colour_deviation` | Splits long edges and simplifies each variant to its budget, colour steering the collapses; can seal seams. | Off. | Seconds / set by the budget. | [simplify](#simplify) |
 | `geometry.probes` | `spacing`, `face` | Uses probe faces for training and held-out gates. | Off. | Minutes / more triangles kept. | [probes](#probes) |
 
@@ -312,100 +312,15 @@ are all thin is refused: its curves need a mesh to belong to.
 
 #### pictures
 
-`geometry.pictures` takes flat faces that are their object's picture out of
-the simplifier, and their whole board with them: the welded part the face is on,
-those that close around it and those within their outline go onto one plane. A
-board seen from both sides has a picture on each, half way through it, and several
-prints on one side of it are one picture. A part
-that stands off, a bracket, stays a mesh; its end on the board is carried to that
-plane, and the triangles that reach it are held. Each picture is its own outline, single-sided and counted in the budget,
-over an upright tile on a shared INDEX4 page. A vertex holds the picture's mean colour under the scene's light;
-the page holds the pattern over that mean in each channel.
-
-```toml
-[geometry]
-pictures = true
-```
-
-A face is one connected flat piece covering at least `SHARE` of its object.
-[`source/pictures.py`](../../../launcher/tools/r3d/source/pictures.py) holds the
-limits and the mesh report lists every face with the first reason that kept it:
-
-| Reason | What it means |
-|---|---|
-| `unseen` | No probe sees it. |
-| `no board` | Its object is deeper than `BOARD_DEPTH` of the face's short side: a column, a curtain, a room. |
-| `a part` | It covers less than `OUTLINE` of its object seen head-on: one pane of a window. |
-| `not flat` | It bends by more than a drawn pixel at the nearest view. |
-| `has a hole`, `more than one part`, `outline crosses itself`, `no area` | Its outline is not one plain loop. |
-| `repeats` | It shows more than one of its texture. |
-| `cut out` | Its texture cuts holes into it. |
-| `small` | It is too small at the nearest view to hold a tile. |
-| `contrast` | Its luminance spreads less than `CONTRAST`; vertex colours show it. |
-| `in a unit` | A card or a bar already replaces its triangles. |
-| `faces apart`, `another board's` | It keeps its own shape: its board has faces that look more than two ways, or reaches into another. |
-
-An object no deeper than a drawn pixel goes onto its picture whole. The tile is
-sized by the nearest view. The pages travel in the mesh bundle and the texture
-stage writes them, with or without a `<scene>.textures.toml` row. It stops the bake
-if a level would draw one of their triangles plain.
+See [Signs](Flattening.md#signs).
 
 #### bodies
 
-`geometry.bodies` takes plants that are as good as solid out of the leaves the
-cards and the thinning get. A clipped hedge or a potted ball becomes its
-footprint, holes included, raised along its outline from the side:
-
-```toml
-[geometry]
-bodies = true
-```
-
-The shape alone decides. A plant is an object's part in one cut-out material,
-in `AGGREGATE_PIECES_MIN` loose pieces or more, and it leaves when a raised
-footprint overlaps its outline by `OVERLAP` over views from above and around.
-An airy plant stays with the [cards](Cards.md). Of the shapes tried, the one
-with the fewest triangles wins whose outline is within `SPARE` drawn pixels of
-the best one's at `WALK` near planes. Rigid copies share it. It ends where a
-pot hides the plant and has no underside; faces no camera position sees are
-left out.
-
-The faces repeat one square picture, quilted from patches of the plants' own
-leaves, on a page to itself: the renderer drops whole sides of a page from a
-UV, so a page with nothing else on it repeats. The loop around a shape is a
-whole number of pictures. The picture's mean is 1 and a vertex holds the light
-and colour of the leaves in front of it, so a coarser level keeps the colour.
-
-The mesh report lists every plant shape with its overlap, its triangles and
-how far its outline lies off. A plant so large that its views would take more
-than `VIEW_RAYS` rays stays in the mesh as it is, and its row says so.
-[`source/bodies.py`](../../../launcher/tools/r3d/source/bodies.py) holds the
-limits.
+See [Dense plants](Flattening.md#dense-plants).
 
 #### walls
 
-`geometry.walls` takes whole flat walls out of the simplifier and draws each as
-one lit picture:
-
-```toml
-[geometry]
-walls = { texel = 8.0 }  # source units
-```
-
-A wall is a connected upright stretch in one plane, whatever objects it is built
-from. The panes, blinds and frames its outline closes around go with it, each
-welded part whole; a part that sticks out stays a mesh, and so does one that
-something staying a mesh rests against. A passage a sight line runs through stays
-open, and a sign that `pictures` took keeps its place. A cut-out the picture covers, a curtain
-behind a window, shows in it and leaves the mesh. The outline is a drawn
-pixel off at most where a probe is nearest. The tiles hold the light, `texel`
-long, so a wall shows neither moving light nor relief close up. Walls of one main
-material share pages; a mesh draws 255 at most, signs and textures included.
-
-These stay a mesh: a wall under 200 triangles, a stretch that is mostly gaps, and
-one the probes see from behind.
-[`source/walls.py`](../../../launcher/tools/r3d/source/walls.py) holds the limits,
-all in texels.
+See [Walls](Flattening.md#walls).
 
 #### simplify
 

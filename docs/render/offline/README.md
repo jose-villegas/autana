@@ -28,6 +28,7 @@ flowchart LR
 | Page | Covers |
 |---|---|
 | [Mesh-Import.md](Mesh-Import.md) | The import file and its options, the geometry steps, objects and instances, the offline tools |
+| [Flattening.md](Flattening.md) | Which surfaces become pictures: signs, whole fronts, hedges; the order of the rules, what is lost and why a sign was left alone |
 | [Cards.md](Cards.md) | How masked quads replace railings and foliage and keep thin bars visible at a distance |
 | [Bake-Method.md](Bake-Method.md) | How a bake's light is computed: local occlusion, bounced light, the fidelity scores |
 | [Appearance-Fit.md](Appearance-Fit.md) | Fitting a baked mesh to reference renders: what each `fit` key does, the stages, the loss |

@@ -20,6 +20,7 @@ from pathlib import Path
 import device_hook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from atomic_output import atomic_output  # noqa: E402
 import autana_config  # noqa: E402  (path must be set up first)
 from process_tree import (PROCESS_QUERY_LIMITED_INFORMATION, terminate_unwinds,  # noqa: E402
                           windows_kernel32, windows_process_alive)
@@ -859,10 +860,8 @@ def trim_durations(path, rows):
             by_kind.setdefault((row["command"], row.get("board")), []).append(index)
     recent = sorted(index for runs in by_kind.values() for index in runs[-ESTIMATE_RECENT_RUNS:])
     kept = recent[-DURATIONS_TRIM_LINES:]
-    temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
-    temporary.write_text("".join(json.dumps(rows[index]) + "\n" for index in kept),
-                         encoding="utf-8")
-    os.replace(temporary, path)
+    with atomic_output(path) as output:
+        output.writelines(json.dumps(rows[index]) + "\n" for index in kept)
 
 
 def duration_history(root=None, minimum=ESTIMATE_MINIMUM_RUNS, board=None):

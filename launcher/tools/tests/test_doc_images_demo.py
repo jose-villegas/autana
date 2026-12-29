@@ -247,6 +247,7 @@ class DocImageFailureTest(unittest.TestCase):
             # The helpers --orphans sources, and the figures runner it asks for declared images.
             for name in ("scripts/lib/run.sh", "scripts/lib/python.sh", "scripts/lib/python-min-version",
                          "launcher/tools/build/packages.sh", "launcher/tools/build/find_cc.py",
+                         "scripts/lib/atomic_output.py",
                          "launcher/tools/docs/producer.py", "launcher/tools/docs/figures_runner.py",
                          "launcher/tools/render/compare_images.py", "scripts/gates/tracked.py"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)

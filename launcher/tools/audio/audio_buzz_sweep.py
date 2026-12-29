@@ -14,6 +14,8 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "launcher/tools"))
 from build.c_header import read_define
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+from atomic_output import atomic_output  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audio_drc_sweep import numbers
 from autana_runner import autana_run, record_line
@@ -117,27 +119,21 @@ def capture(args):
         if not args.pulse or any(not 0 < pulse <= args.ms for pulse in args.pulse):
             raise ValueError(f"pulse length must be 1..{args.ms} ms")
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    partial = args.out.with_suffix(args.out.suffix + ".partial")
-    try:
-        with partial.open("w", encoding="utf-8", newline="\n") as output:
-            output.write(f"# autana --json replies on {args.board}, {date.today()}, surface={args.surface}, "
-                         "one command per line: <command>\t<reply>\n")
-            try:
-                record_line(output, "buildid", autana_run(args.autana, "buildid", "--json").strip())
-                tune = ("tune", DRAIN_TUNABLE, str(DRAIN_MS))
-                record_line(output, " ".join(tune), json.dumps(autana_run(args.autana, *tune).strip()))
-                shakes = {}
-                sweep(args, output, args.hz, shakes)
-                if args.peaks:
-                    sweep(args, output, fine_frequencies(dict(shakes), args.peaks), shakes)
-            finally:
-                reset = ("tune", "reset", DRAIN_TUNABLE)
-                record_line(output, " ".join(reset), json.dumps(autana_run(args.autana, *reset).strip()))
+    with atomic_output(args.out, newline="\n") as output:
+        output.write(f"# autana --json replies on {args.board}, {date.today()}, surface={args.surface}, "
+                     "one command per line: <command>\t<reply>\n")
+        try:
             record_line(output, "buildid", autana_run(args.autana, "buildid", "--json").strip())
-        partial.replace(args.out)
-    except BaseException:
-        partial.unlink(missing_ok=True)
-        raise
+            tune = ("tune", DRAIN_TUNABLE, str(DRAIN_MS))
+            record_line(output, " ".join(tune), json.dumps(autana_run(args.autana, *tune).strip()))
+            shakes = {}
+            sweep(args, output, args.hz, shakes)
+            if args.peaks:
+                sweep(args, output, fine_frequencies(dict(shakes), args.peaks), shakes)
+        finally:
+            reset = ("tune", "reset", DRAIN_TUNABLE)
+            record_line(output, " ".join(reset), json.dumps(autana_run(args.autana, *reset).strip()))
+        record_line(output, "buildid", autana_run(args.autana, "buildid", "--json").strip())
 
 
 def main():

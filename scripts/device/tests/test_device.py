@@ -3942,12 +3942,26 @@ class ScreenshotCommandTests(unittest.TestCase):
             self.assertEqual(self.first_pixel(out), bytes((15, 14, 13)))
             self.assertEqual(json.loads(Path(directory, "shot.json").read_text())["image_turn_quarter"], 0)
 
-    def test_as_shown_uses_the_captured_orientation_quarter(self):
-        with tempfile.TemporaryDirectory() as directory:
-            out = self.capture_marked(directory, 2, as_shown=True)
-            self.assertEqual(self.image_shape(out), (2, 3))
-            self.assertEqual(self.first_pixel(out), bytes((6, 5, 4)))
-            self.assertEqual(json.loads(Path(directory, "shot.json").read_text())["image_turn_quarter"], 2)
+    def test_as_shown_undoes_the_ui_to_panel_turn_for_every_quarter(self):
+        # TouchPointTests.pixels reads the red and green channels of marked_bmp.
+        top_left, top_right = (15, 14), (18, 17)
+        bottom_left, bottom_right = (3, 2), (6, 5)
+        for quarter, turn, shape, corners in (
+            (0, 0, (2, 3), (top_left, top_right, bottom_left, bottom_right)),
+            (1, 3, (3, 2), (top_right, bottom_right, top_left, bottom_left)),
+            (2, 2, (2, 3), (bottom_right, bottom_left, top_right, top_left)),
+            (3, 1, (3, 2), (bottom_left, top_left, bottom_right, top_right)),
+        ):
+            with self.subTest(quarter=quarter), tempfile.TemporaryDirectory() as directory:
+                out = self.capture_marked(directory, quarter, as_shown=True)
+                self.assertEqual(self.image_shape(out), shape)
+                width, height = shape
+                pixels = TouchPointTests.pixels(Path(out).read_bytes())
+                self.assertEqual((pixels[0, 0], pixels[width - 1, 0],
+                                  pixels[0, height - 1], pixels[width - 1, height - 1]), corners)
+                state = json.loads(Path(directory, "shot.json").read_text())
+                self.assertEqual(state["orientation_quarter"], quarter)
+                self.assertEqual(state["image_turn_quarter"], turn)
 
     def test_screenshot_views_are_mutually_exclusive(self):
         with self.assertRaises(SystemExit):

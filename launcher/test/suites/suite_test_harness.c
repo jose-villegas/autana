@@ -285,6 +285,12 @@ bailing_cleanup(void) {
 }
 
 static void
+asserting_cleanup(void) {
+    TEST_ASSERT_EQUAL_INT(0, 0);
+    note('e');
+}
+
+static void
 register_then_bail(void) {
     suite_add_test_cleanup(cleanup_a);
     TEST_ABORT();
@@ -340,6 +346,20 @@ test_an_earlier_cleanup_runs_although_a_later_one_bails(void) {
     TEST_ASSERT_EQUAL_STRING("bxa", ran);
     suite_run_test_cleanup();
     TEST_ASSERT_EQUAL_STRING_MESSAGE("bxa", ran, "nothing is left to run twice");
+}
+
+/* Unity ends whatever asserts an equal value in a test that has failed: a
+ * cleanup would stop there, with the scene it lets go of still held. */
+static void
+test_a_cleanup_that_asserts_runs_to_its_end_after_a_failed_test(void) {
+    ran[0] = '\0';
+    suite_add_test_cleanup(asserting_cleanup);
+    Unity.CurrentTestFailed = 1;
+    run_trapped(suite_run_test_cleanup);
+    const bool still_failed = Unity.CurrentTestFailed != 0;
+    Unity.CurrentTestFailed = 0;
+    TEST_ASSERT_EQUAL_STRING("e", ran);
+    TEST_ASSERT_TRUE_MESSAGE(still_failed, "a passing cleanup does not clear the test's failure");
 }
 
 /* A fifth cleanup fails the test, which a passing test cannot show: this
@@ -421,6 +441,7 @@ suite_test_harness(void) {
     RUN_TEST(test_a_cleanup_registered_twice_runs_once);
     RUN_TEST(test_a_cleanup_registered_by_a_test_that_bails_still_runs);
     RUN_TEST(test_an_earlier_cleanup_runs_although_a_later_one_bails);
+    RUN_TEST(test_a_cleanup_that_asserts_runs_to_its_end_after_a_failed_test);
     RUN_TEST(test_the_most_cleanups_are_accepted_and_all_run);
     RUN_TEST(test_deferred_failures_collect_until_taken);
     RUN_TEST(test_a_deferred_failure_too_long_is_cut);

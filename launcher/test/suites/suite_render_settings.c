@@ -126,6 +126,11 @@ test_the_default_far_level_is_four(void) {
     TEST_ASSERT_EQUAL_INT(SHIPPED_FAR_LEVEL, RENDER_SETTINGS_DEFAULT.texture.far_level);
 }
 
+static void
+test_the_default_dithers_the_light_of_textures(void) {
+    TEST_ASSERT_TRUE(RENDER_SETTINGS_DEFAULT.texture.light_dither);
+}
+
 static __attribute__((noinline)) void
 assert_default_settings(const render_context_t* c, const raster_rig_t* r) {
     /* Before settings, the raster always culled, fitted depth and batched;
@@ -315,7 +320,7 @@ assert_level_knob(const render_settings_t* set, render_settings_t* expected, con
 static void
 test_each_texture_knob_overrides_only_its_own_field(void) {
     render_settings_t set = RENDER_SETTINGS_DEFAULT;
-    set.texture = (render_texture_settings_t){CALLER_DIVIDE_PX, CALLER_BEND, CALLER_FAR_LEVEL};
+    set.texture = (render_texture_settings_t){CALLER_DIVIDE_PX, CALLER_BEND, CALLER_FAR_LEVEL, true};
     render_settings_t expected = set;
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, texture_divide_px), 0));
     expected.texture.divide_px = 0;
@@ -330,6 +335,12 @@ test_each_texture_knob_overrides_only_its_own_field(void) {
     used = render_settings_tuned(&set);
     assert_settings(&expected, &used);
     assert_level_knob(&set, &expected, TUNE_NAME(render, texture_far_level), &expected.texture.far_level);
+    TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, texture_light_dither), 0));
+    expected.texture.light_dither = false;
+    used = render_settings_tuned(&set);
+    assert_settings(&expected, &used);
+    TEST_ASSERT_TRUE(tune_reset(tune_shared(), TUNE_NAME(render, texture_light_dither)));
+    expected.texture.light_dither = true;
     TEST_ASSERT_TRUE(tune_reset(tune_shared(), TUNE_NAME(render, texture_divide_px)));
     expected.texture.divide_px = CALLER_DIVIDE_PX;
     used = render_settings_tuned(&set);
@@ -405,6 +416,7 @@ test_a_packs_render_entry_reads_every_field(void) {
                                     RENDER_TEXTURE_DIVIDE_PX_MAX,
                                     STEP / 4,
                                     RENDER_TEXTURE_LEVEL_MAX,
+                                    0,
                                     SMALL_FILL_CEILING_MAX,
                                     SMALL_FILL_GATE_MAX,
                                     SMALL_FILL_DITHER,
@@ -428,6 +440,7 @@ test_a_packs_render_entry_reads_every_field(void) {
     TEST_ASSERT_EQUAL_INT(RENDER_TEXTURE_DIVIDE_PX_MAX, read.texture.divide_px);
     TEST_ASSERT_EQUAL_FLOAT(0.25F, read.texture.affine_bend);
     TEST_ASSERT_EQUAL_INT(RENDER_TEXTURE_LEVEL_MAX, read.texture.far_level);
+    TEST_ASSERT_FALSE(read.texture.light_dither);
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_CEILING_MAX, read.small_fill.ceiling);
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_GATE_MAX, read.small_fill.gate);
     TEST_ASSERT_EQUAL_INT(SMALL_FILL_DITHER, read.small_fill.style);
@@ -436,11 +449,11 @@ test_a_packs_render_entry_reads_every_field(void) {
 }
 
 /* Rows by place: the lod pick fields through far, then the anim fields (mid_px, far_px, mid_every, far_every, hysteresis_px),
- * the texture fields (divide_px, affine_bend, far_level), then the small fill (ceiling, gate, style), then settle (frame_us, hold_frames). */
+ * the texture fields (divide_px, affine_bend, far_level, light_dither), then the small fill (ceiling, gate, style), then settle (frame_us, hold_frames). */
 enum {
     SETTLE_ROWS = 2,
     SMALL_FILL_ROWS = 3,
-    TEXTURE_ROWS = 3,
+    TEXTURE_ROWS = 4,
     ANIM_ROWS = 5,
     MID_PX_ROW = FIELDS - SETTLE_ROWS - SMALL_FILL_ROWS - TEXTURE_ROWS - ANIM_ROWS,
     FAR_ROW = MID_PX_ROW - 1,
@@ -455,6 +468,7 @@ enum {
     DIVIDE_PX_ROW,
     AFFINE_BEND_ROW,
     FAR_LEVEL_ROW,
+    LIGHT_DITHER_ROW,
     CEILING_ROW,
     GATE_ROW,
     STYLE_ROW,
@@ -636,7 +650,7 @@ render_system(void) {
 }
 
 static void
-test_an_app_starts_with_its_packs_settings_and_without_one_the_default(void) {
+test_an_app_starts_with_its_packs_settings_and_with_none_or_a_stale_one_the_default(void) {
     int16_t values[FIELDS];
     zero_rows(values);
     values[BLEND_PX_ROW] = STEP;
@@ -649,6 +663,12 @@ test_an_app_starts_with_its_packs_settings_and_without_one_the_default(void) {
     render_system()->app_enter(&opened);
     test_free_aligned(raw);
     assert_settings(&off, render_context_settings(render_context_main()));
+    /* A pack built before the last field existed: its other rows are not read either. */
+    open_entry(FIELDS - 1, values, RENDER_SETTINGS_FRAC_BITS, &opened, &raw);
+    render_system()->app_enter(&opened);
+    test_free_aligned(raw);
+    assert_settings(&RENDER_SETTINGS_DEFAULT, render_context_settings(render_context_main()));
+    render_context_set_settings(render_context_main(), &off);
     render_system()->app_enter(NULL);
     assert_settings(&RENDER_SETTINGS_DEFAULT, render_context_settings(render_context_main()));
 }
@@ -658,6 +678,7 @@ suite_render_settings(void) {
     RUN_TEST(test_anim_pixel_ranges_refuse_negative_and_above_max);
     RUN_TEST(test_the_default_is_every_setting_on_as_the_raster_drew_before);
     RUN_TEST(test_the_default_far_level_is_four);
+    RUN_TEST(test_the_default_dithers_the_light_of_textures);
     RUN_TEST(test_release_returns_the_settings_to_the_default);
     RUN_TEST(test_the_call_and_the_knob_each_take_effect_the_next_frame);
     RUN_TEST(test_an_override_beats_the_callers_value_until_a_reset_brings_it_back);
@@ -675,7 +696,7 @@ suite_render_settings(void) {
     RUN_TEST(test_tuned_settings_keep_the_callers_small_fill);
     RUN_TEST(test_an_entry_missing_a_field_with_another_or_fixed_point_is_refused_unread);
     RUN_TEST(test_a_pack_without_the_entry_reads_not_found);
-    RUN_TEST(test_an_app_starts_with_its_packs_settings_and_without_one_the_default);
+    RUN_TEST(test_an_app_starts_with_its_packs_settings_and_with_none_or_a_stale_one_the_default);
 }
 
 SUITE_REGISTER(suite_render_settings);

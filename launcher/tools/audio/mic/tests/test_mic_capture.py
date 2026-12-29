@@ -1,11 +1,13 @@
 """Tests the stdlib mic capture client: framing, base64 decode and the WAV it writes."""
 import base64
+import itertools
 import json
 import sys
 import tempfile
 import unittest
 import wave
 from pathlib import Path
+from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'device'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / 'scripts/device/tests'))
 import mic
@@ -28,6 +30,13 @@ class FrameTests(unittest.TestCase):
                 self.assertEqual(wav.readframes(2), pcm)
                 self.assertEqual(wav.getframerate(), state['rate'])
             self.assertEqual(json.loads(out.with_suffix('.json').read_text()), state)
+    def test_a_take_that_waited_out_a_stall_is_read(self):
+        payload = (mic.BEGIN + '{"rate":22050,"samples":1}\n' + mic.DATA + 'AAA=\n' +
+                   mic.STATE + '{"rate":22050,"samples":1}\n' + mic.END + '\n').encode()
+        clock = itertools.chain([0.0], itertools.repeat(1000.0))
+        with mock.patch.object(mic.time, 'monotonic', side_effect=clock):
+            pcm, _ = mic.read_mic(FakeConnection([payload]), 1, 0, timeout=120)
+        self.assertEqual(pcm, b'\x00\x00')
     def test_reject_incomplete_or_corrupt(self):
         for body in (mic.DATA + '!!!!', mic.END):
             frame = mic.MicFrame()

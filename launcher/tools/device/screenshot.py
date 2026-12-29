@@ -248,34 +248,13 @@ def read_screenshot(port, timeout, on_status=None):
     port.write(TRIGGER)
     last_trigger_sent = time.monotonic()
 
-    while time.monotonic() < deadline:
+    while True:
+        # Before the read, and judged after it: a host that stalls still
+        # takes in what is waiting before it gives up or asks again.
+        now = time.monotonic()
         chunk = board_serial.read_ready(port)
         if chunk:
             buffer += chunk.decode("utf-8", errors="replace")
-
-        now = time.monotonic()
-
-        # Resend the trigger periodically until SCREENSHOT_BEGIN shows up. A
-        # single lost byte is easy to hit right after flashing: flashing
-        # resets the board, and if this runs before the firmware has gotten
-        # through POST and the boot animation to install its UART listener,
-        # the one-shot trigger arrives before anything is reading for it and
-        # is gone for good - otherwise indistinguishable from a genuine hang,
-        # since the firmware comes up moments later in a perfectly normal,
-        # listening state that will happily answer the NEXT one.
-        if total_size is None and now - last_trigger_sent >= 5.0:
-            on_status("  ... no response yet, resending trigger (the device may still be booting)")
-            port.write(TRIGGER)
-            last_trigger_sent = now
-
-        if now - last_progress >= 3.0:
-            if total_size is None:
-                on_status("  ... still waiting for SCREENSHOT_BEGIN (nothing recognizable seen yet)")
-            else:
-                received_bytes = received_b64_chars * 3 // 4
-                pct = min(100, received_bytes * 100 // max(total_size, 1))
-                on_status(f"  ... {pct}% ({received_bytes}/{total_size} bytes)")
-            last_progress = now
 
         while "\n" in buffer:
             line, buffer = buffer.split("\n", 1)
@@ -307,6 +286,31 @@ def read_screenshot(port, timeout, on_status=None):
                 chunks.append(encoded)
                 received_b64_chars += len(encoded)
             # anything else on the wire is ordinary log output - ignored
+
+        if now >= deadline:
+            break
+
+        # Resend the trigger periodically until SCREENSHOT_BEGIN shows up. A
+        # single lost byte is easy to hit right after flashing: flashing
+        # resets the board, and if this runs before the firmware has gotten
+        # through POST and the boot animation to install its UART listener,
+        # the one-shot trigger arrives before anything is reading for it and
+        # is gone for good - otherwise indistinguishable from a genuine hang,
+        # since the firmware comes up moments later in a perfectly normal,
+        # listening state that will happily answer the NEXT one.
+        if total_size is None and now - last_trigger_sent >= 5.0:
+            on_status("  ... no response yet, resending trigger (the device may still be booting)")
+            port.write(TRIGGER)
+            last_trigger_sent = now
+
+        if now - last_progress >= 3.0:
+            if total_size is None:
+                on_status("  ... still waiting for SCREENSHOT_BEGIN (nothing recognizable seen yet)")
+            else:
+                received_bytes = received_b64_chars * 3 // 4
+                pct = min(100, received_bytes * 100 // max(total_size, 1))
+                on_status(f"  ... {pct}% ({received_bytes}/{total_size} bytes)")
+            last_progress = now
 
     if total_size is None:
         raise RuntimeError(

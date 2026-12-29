@@ -177,6 +177,7 @@ $MAIN_DIR/audio/audio_adpcm.c
 $MAIN_DIR/asset/asset_directory.c
 $MAIN_DIR/input/mapping/orbit_motion_touch.c
 $MAIN_DIR/console/console_verbs.c
+$MAIN_DIR/console/verbs/console_tune.c
 $MAIN_DIR/sound/console/console_tone.c
 $MAIN_DIR/sound/console/console_melody.c
 $MAIN_DIR/console/console_frame_request.c
