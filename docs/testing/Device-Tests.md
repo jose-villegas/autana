@@ -167,6 +167,9 @@ Board tests share one open port per session, DTR and RTS held low. Each test
 has its own DUT and log. The first exchange probes `BUILDID`; any boot banner,
 reset line or crash fails the test.
 
+`test_free_memory.py` holds the free internal memory the shell leaves on a
+diagnostics build above what a lit skin takes; under QEMU it is skipped.
+
 ### Recipes
 
 Engine recipes live in `launcher/test/device/`; app recipes in
