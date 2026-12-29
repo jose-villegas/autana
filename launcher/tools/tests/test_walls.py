@@ -282,6 +282,28 @@ class WallTests(unittest.TestCase):
         self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())
 
     @needs_llvm
+    def test_a_ledge_met_by_what_reaches_the_wall_goes_into_it(self):
+        """A slab that runs into the wall leaves no gap where the ledge beside it is printed flat."""
+        for near, goes in ((-TEXEL, True), (0.9 * walls.FLAT * TEXEL, True), (1.5 * walls.FLAT * TEXEL, False)):
+            with self.subTest(near):
+                scene = grid(house(), (300, 100, 340, 140), LAYER + 0.5 * TEXEL, 2, 2)
+                scene.fan([(340, 100, near), (340, 140, near), (340, 140, 60), (340, 100, 60)], ((0, 0),) * 4, 3, 0)
+                src, (wall,) = found(scene)
+                self.assertEqual(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any(), goes)
+
+    @needs_llvm
+    def test_a_can_against_a_wall_stays_whole(self):
+        """Its back alone would lie in the picture: its sides, of other parts, reach far out of it."""
+        for back in (1.1 * walls.FLAT * TEXEL, 0.9 * walls.REACH * TEXEL):
+            with self.subTest(back):
+                can = grid(house(), (320, 0, 380, 80), back, 2, 3)
+                for x in (319.5, 380.5):
+                    can.fan([(x, 0, back), (x, 80, back), (x, 80, 90), (x, 0, 90)], ((0, 0),) * 4, 3, 0)
+                src, (wall,) = found(can)
+                self.assertTrue(np.isin(np.flatnonzero(src.tri_o < 3), wall.rows).all())
+                self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 3), wall.rows).any())
+
+    @needs_llvm
     def test_a_part_that_touches_what_sticks_out_at_a_corner_goes(self):
         scene = grid(house(), (300, 100, 340, 140), 1.0, 1, 2)
         scene.fan([(340, 140, 1), (340, 180, 1), (340, 180, 60), (340, 140, 60)], ((0, 0),) * 4, 2, 0)

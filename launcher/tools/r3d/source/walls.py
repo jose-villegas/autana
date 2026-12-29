@@ -27,8 +27,6 @@ FLAT = 0.5625
 LAYER = 1.125
 # The rays of its picture start this far in front, and a part it takes lies behind that: what it prints, it takes.
 REACH = LAYER + 0.5625
-# What stays a mesh may meet a part it takes this far in front: printed flat, the part leaves a gap that deep.
-TOUCH = 0.84375
 # How near counts as meeting.
 MEET = 0.3
 # The deepest a part it takes lies behind it, a blind or a pane in its reveal.
@@ -442,34 +440,41 @@ def _lattice(corners, step):
 
 
 def _without_met(src, corners, walls, own, stays, texel):
-    """`walls` without the parts that a triangle of the mask `stays` meets more than TOUCH in front, or that such a part
-    meets in turn. Each wall keeps `own`, its stretch."""
-    spots, at, ways, parts = [np.empty((0, 3))], [np.empty(0, dtype=int)], [np.empty((0, 3, 3))], []
+    """`walls` without the parts that a triangle of the mask `stays` meets in front of the wall's own surface, or that
+    such a part meets in turn: printed flat, one leaves a gap there, and a thing of several parts is torn. What stays
+    and reaches back to that surface at the same place leaves none. Each wall keeps `own`, its stretch."""
+    sides, parts = [], []
     for wall, stretch in zip(walls, own):
         more = np.setdiff1d(wall.rows, stretch)
         if not len(more):
             continue
         part = np.unique(np.column_stack([src.tri_o[more], _edge_parts(corners[more])]), axis=0, return_inverse=True)[1]
-        far = (corners[more] @ wall.axes[2]).max(axis=1) - wall.plane > TOUCH * texel
-        points, owner = _lattice(corners[more[far]], MEET * texel)
-        off = points @ wall.axes[2] - wall.plane > TOUCH * texel
-        order = np.argsort(part.ravel(), kind="stable")
-        at.append(part.ravel()[far][owner[off]] + len(parts))
-        spots.append(points[off])
-        ways.append(np.tile(wall.axes, (off.sum(), 1, 1)))
-        parts.extend(np.split(more[order], np.flatnonzero(np.diff(part.ravel()[order])) + 1))
-    spots, at, ways = np.concatenate(spots), np.concatenate(at), np.concatenate(ways)
-    gone, new = np.zeros(len(parts), dtype=bool), np.flatnonzero(stays)
-    while len(new) and len(spots):
-        query, met = RayQuery(src.p, src.tri_v[new]), np.zeros(len(spots), dtype=bool)
-        for way, turn in itertools.product(range(3), (-1.0, 1.0)):
-            way = turn * ways[:, way]
-            hit, far, _ = query.first_hits(spots - MEET * texel * way, way)
-            met |= hit & (far < 2 * MEET * texel)
-        now = np.unique(at[met])
-        gone[now] = True
-        new = np.concatenate([parts[k] for k in now]) if len(now) else now
-        spots, at, ways = (values[~gone[at]] for values in (spots, at, ways))
+        part, order = part.ravel(), np.argsort(part.ravel(), kind="stable")
+        far = (corners[more] @ wall.axes[2]).max(axis=1) - wall.plane > FLAT * texel
+        sides.append((wall, more[far], part[far] + len(parts)))
+        parts.extend(np.split(more[order], np.flatnonzero(np.diff(part[order])) + 1))
+    gone, new, queries = np.zeros(len(parts), dtype=bool), np.flatnonzero(stays), []
+
+    def meets(query, points, way):
+        hit, far, _ = query.first_hits(points - MEET * texel * way, np.broadcast_to(way, points.shape))
+        return hit & (far < 2 * MEET * texel)
+
+    while len(new):
+        queries.append(RayQuery(src.p, src.tri_v[new]))
+        now = gone.copy()
+        for wall, rows, part in sides:  # the points of all walls at once would not fit in memory
+            rows, part = rows[~gone[part]], part[~gone[part]]
+            spots, owner = _lattice(corners[rows], MEET * texel)
+            height = spots @ wall.axes[2] - wall.plane - FLAT * texel
+            spots, owner, height = spots[height > 0], owner[height > 0], height[height > 0]
+            feet = spots - np.outer(height, wall.axes[2])
+            for way in (*wall.axes, *-wall.axes):
+                here = np.flatnonzero(meets(queries[-1], spots, way))
+                for query in queries:
+                    here = here[~meets(query, feet[here], way)]
+                now[part[owner[here]]] = True
+        new = np.concatenate([np.empty(0, dtype=int), *(parts[k] for k in np.flatnonzero(now & ~gone))])
+        gone = now
     left = np.concatenate([np.empty(0, dtype=int), *(parts[k] for k in np.flatnonzero(gone))])
     return [wall._replace(rows=np.setdiff1d(wall.rows, left), stays=left) for wall in walls]
 
