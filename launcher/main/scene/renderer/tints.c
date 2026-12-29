@@ -218,6 +218,14 @@ make(scene_t* const* scenes, int count, size_t wanted, bool all) {
     return fits || all;
 }
 
+static void
+free_tints(scene_renderer_t* r) {
+    memory_free(r->tints);
+    r->tints = NULL;
+    r->tints_colors = NULL;
+    r->mesh.tints = NULL;
+}
+
 bool
 scene_tints_drop(scene_t* const* scenes, int count) {
     bool dropped = false;
@@ -225,10 +233,7 @@ scene_tints_drop(scene_t* const* scenes, int count) {
         for (int i = 0; i < scenes[k]->renderer_count; i++) {
             scene_renderer_t* r = &scenes[k]->renderers[i];
             dropped |= r->tints != NULL;
-            memory_free(r->tints);
-            r->tints = NULL;
-            r->tints_colors = NULL;
-            r->mesh.tints = NULL;
+            free_tints(r);
         }
     }
     return dropped;
@@ -306,6 +311,31 @@ make_again(scene_renderer_t* r, const scene_renderer_t* then) {
     return r->tints != NULL;
 }
 
+/* Frees the tints of `r` when they are not those saved `then` had. */
+static void
+free_unsaved(scene_t* scene, scene_renderer_t* r, const scene_renderer_t* then) {
+    const bool saved =
+        had_tints(then) && r->tints_colors == then->tints_colors && r->tints_merged == then->tints_merged;
+    if (!saved && r->tints != NULL) {
+        free_tints(r);
+        scene->tints_due = true;
+    }
+}
+
+/* Has `r` and saved `then` hold the same tints, made again where `r` has none;
+ * false when they do not fit. */
+static bool
+hold_saved(scene_t* scene, scene_renderer_t* r, scene_renderer_t* then) {
+    if (had_tints(then) && r->tints == NULL && !make_again(r, then)) {
+        r->tints_colors = NULL;
+        scene->tints_due = true;
+        return false;
+    }
+    then->tints = r->tints;
+    then->mesh.tints = then->mesh.tints != NULL ? r->tints : NULL;
+    return true;
+}
+
 bool
 scene_tints_checkpoint_prepare(checkpoint_t* saved, scene_t* scene) {
     checkpoint_block_t* block = checkpoint_find(saved, scene);
@@ -325,15 +355,7 @@ scene_tints_checkpoint_prepare(checkpoint_t* saved, scene_t* scene) {
         take_up(&then, r);
         memcpy(renderers + ((size_t)i * sizeof then), &then, sizeof then);
         waits |= then.mesh.texturing != NULL && then.tints_colors == NULL;
-        const bool held = had_tints(&then) && r->tints != NULL && r->tints_colors == then.tints_colors
-                          && r->tints_merged == then.tints_merged;
-        if (!held && r->tints != NULL) {
-            memory_free(r->tints);
-            r->tints = NULL;
-            r->tints_colors = NULL;
-            r->mesh.tints = NULL;
-            scene->tints_due = true;
-        }
+        free_unsaved(scene, r, &then);
     }
     if (!waits) {
         CHECKPOINT_FIELD_SET(block, scene_t, tints_due, waits); /* the next draw looks at its room instead */
@@ -341,13 +363,9 @@ scene_tints_checkpoint_prepare(checkpoint_t* saved, scene_t* scene) {
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_t* r = &scene->renderers[i];
         memcpy(&then, renderers + ((size_t)i * sizeof then), sizeof then);
-        if (had_tints(&then) && r->tints == NULL && !make_again(r, &then)) {
-            r->tints_colors = NULL;
-            scene->tints_due = true;
+        if (!hold_saved(scene, r, &then)) {
             return false;
         }
-        then.tints = r->tints;
-        then.mesh.tints = then.mesh.tints != NULL ? r->tints : NULL;
         memcpy(renderers + ((size_t)i * sizeof then), &then, sizeof then);
     }
     return true;
