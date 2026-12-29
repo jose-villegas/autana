@@ -44,7 +44,7 @@ holds the one way to write each kind of file:
 |---|---|
 | `save_png(picture, out)` | writes a PNG without metadata, so one picture always gives one file; `figures.py png` from a shell script |
 | `save_animation(frames, out, frame_ms)` | writes a looping [GIF or WebP](#gif-or-webp), by `out`'s suffix; `delays=` gives each frame its own delay instead of one `frame_ms` |
-| `animation_from_avis(avis, out, fps, ...)` | writes host renders' AVIs, one after another, as such an animation: resampled, cut, turned, reduced to the rendered pixels, with fades through black; `figures.py clip` from a shell script |
+| `animation_from_avis(avis, out, fps, ...)` | writes host renders' AVIs, one after another, as such an animation: resampled, cut (each its own way if asked), turned, reduced to the rendered pixels, with fades through black; `figures.py clip` from a shell script |
 | `render_scene(scene, *flags, log=...)` | runs the scene viewer and returns its output |
 
 ### GIF or WebP

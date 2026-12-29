@@ -126,7 +126,7 @@ class StableBytesTests(Folder):
     @unittest.skipUnless(features.version("webp") == PINNED_WEBP, "another libwebp writes other bytes")
     def test_both_modes_give_the_same_bytes_on_every_machine(self):
         for frames, wanted in (
-                (noisy(4), "23aca85d5113f441f8749dda9fdea9264a635b24fb5c2b1417c0074886badf39"),
+                (noisy(4), "52f45d90263960531a5929215fdb2112225ecfaf1db4a5d1ebc1a65acacadb3a"),
                 (flat(6), "c6ec2055f6ca19fdac94fbad74db72950d6dc57365e984937f6ab279c83ec62a")):
             figures.save_animation(frames, self.folder / "a.webp", 100)
             self.assertEqual(hashlib.sha256((self.folder / "a.webp").read_bytes()).hexdigest(), wanted)
@@ -162,6 +162,16 @@ class JoinTests(Folder):
         self.assertEqual((len(frames), path, frame_ms), (15, out, 100))
         self.assertEqual([int(frame[0, 0, 0]) for frame in frames[3:12]],
                          [46, 48, 140, 141, 142, 143, 144, 145, 146])
+
+    def test_a_cut_is_of_the_named_part_alone(self):
+        first = self.avi("one.avi", [solid(40 + index) for index in range(10)])
+        second = self.avi("two.avi", [solid(140 + index) for index in range(4)])
+        command = ["clip", str(first), str(second), str(self.folder / "a.webp"), "--fps", "10", "--cut"]
+        with mock.patch.object(figures, "save_animation") as saved:
+            figures.main([*command, "1", "3", "6"])
+        self.assertEqual([int(frame[0, 0, 0]) for frame in saved.call_args.args[0]], [43, 44, 45, 140, 141, 142, 143])
+        with self.assertRaisesRegex(ValueError, "of 2"):
+            figures.main([*command, "3", "0", "1"])
 
 
 class PixelsTests(Folder):

@@ -2,7 +2,7 @@
 and the one way to write a PNG or an animation, a GIF or a WebP by its name.
 
     python launcher/tools/docs/figures.py clip AVI... OUT --fps 15 [--rate R] [--first N] [--end N] [--seconds S]
-        [--quarter Q] [--crop-box LEFT TOP RIGHT BOTTOM] [--pixels N] [--fade N]...
+        [--quarter Q] [--crop-box LEFT TOP RIGHT BOTTOM] [--pixels N] [--cut N FIRST END]... [--fade N]...
     python launcher/tools/docs/figures.py png PICTURE PNG [--quarter Q]
 """
 import argparse
@@ -232,8 +232,9 @@ def save_gif(frames, out, frame_ms=None, *, delays=None):
     images[0].save(out, save_all=True, append_images=images[1:], loop=0, duration=delays, optimize=False)
 
 
-# libwebp's own default quality. Its slowest method takes many times longer for a few percent.
-WEBP_QUALITY = 75
+# The lowest quality, in steps of 5, at which every frame of the Bistro flight, the busiest clip, is within
+# JUST_NOTICEABLE. The slowest method takes many times longer for a few percent.
+WEBP_QUALITY = 80
 WEBP_METHOD = 4
 # The OKLab distance CSS Color 4 takes as just noticeable.
 JUST_NOTICEABLE = 0.02
@@ -364,16 +365,21 @@ def join(parts, fps, fades=()):
 
 
 def animation_from_avis(avis, out, fps, *, rate=None, first=0, end=None, seconds=None, quarter=0, crop=None,
-                        pixels=1, fades=()):
+                        pixels=1, cuts=None, fades=()):
     """Host renders' AVIs, joined, as one doc animation at `fps`. Each is cut, turned `quarter` quarters
     counterclockwise and cropped alike; `rate` replaces its own frame rate, so rate == fps shows every frame
-    once. `pixels` above 1 keeps the rendered pixels only (rendered_pixels), and `fades` is join's."""
+    once. `cuts` gives the part numbered from 1 its own (first, end), `pixels` above 1 keeps the rendered pixels
+    only (rendered_pixels), and `fades` is join's."""
+    cuts = dict(cuts or {})
+    if not set(cuts) <= set(range(1, len(avis) + 1)):
+        raise ValueError(f"no part to cut among {sorted(cuts)}, of {len(avis)}")
     parts = []
-    for avi in avis:
+    for number, avi in enumerate(avis, 1):
+        begin, stop = cuts.get(number, (first, end))
         source_rate, frames = read_video(avi)
         if pixels > 1:
             frames = (rendered_pixels(frame, pixels) for frame in frames)
-        shown = clip(frames, rate or source_rate, fps, first=first, end=end, seconds=seconds)
+        shown = clip(frames, rate or source_rate, fps, first=begin, end=stop, seconds=seconds)
         shown = [np.rot90(frame, quarter) for frame in shown]
         if crop:
             left, top, right, bottom = crop
@@ -398,6 +404,8 @@ def main(argv=None):
                         help="crop after rotation")
     moving.add_argument("--pixels", type=int, default=1, metavar="N",
                         help="write one pixel for each NxN block the renderer drew as one")
+    moving.add_argument("--cut", type=int, nargs=3, action="append", default=[], metavar=("N", "FIRST", "END"),
+                        help="show frames FIRST up to END of the Nth AVI, instead of --first and --end; repeatable")
     moving.add_argument("--fade", type=int, action="append", default=[], metavar="N",
                         help="go through black after the Nth AVI, the last one's into the loop; repeatable")
     png = commands.add_parser("png", help="any picture Pillow opens to a PNG with no metadata")
@@ -410,7 +418,7 @@ def main(argv=None):
     else:
         animation_from_avis(args.avis, args.out, args.fps, rate=args.rate, first=args.first, end=args.end,
                             seconds=args.seconds, quarter=args.quarter, crop=args.crop_box, pixels=args.pixels,
-                            fades=args.fade)
+                            cuts={number: cut for number, *cut in args.cut}, fades=args.fade)
 
 
 if __name__ == "__main__":

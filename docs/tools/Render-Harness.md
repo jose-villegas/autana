@@ -135,8 +135,6 @@ and write. Its ID and private key are `secrets.DOC_REFRESH_APP_ID` and
 | Image | Shows |
 |---|---|
 | `overview/launcher-home.png` | the launcher listing the release build's apps, read from the app folders |
-| `overview/launcher-home.gif` | the same, rocking the board either way |
-| `overview/boot-anim.gif` | the boot animation in landscape orientation |
 | `overview/boot-launcher.webp` | a power-on: boot dissolving into the launcher at its own timing, the board then rocking; a fade closes the loop |
 | `ui/*.png` | each face example in its states, and the States tables of `docs/ui/` (`ui_examples_render_host.sh`, `ui_examples_doc.py`); source uses the [usage example rule](Generated-Files.md#usage-examples) |
 

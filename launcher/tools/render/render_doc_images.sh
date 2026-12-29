@@ -283,16 +283,10 @@ attempt "$PYTHON" launcher/tools/docs/figures.py png "$L/release.bmp" "$OUT/over
 # The board rocking either way.
 attempt "$L/launcher_home_render" --quarter 1 --tilt-sweep "$@" --frames 250 --dt 16 \
     -o "$L/sweep.bmp" --video "$L/sweep.avi" 2> "$WORK/launcher_home_sweep.log"
-attempt "$PYTHON" launcher/tools/docs/figures.py clip "$L/sweep.avi" "$OUT/overview/launcher-home.gif" --fps 15
 
-# The boot animation draws in panel orientation; turn it to the landscape the
-# other overview clips use.
 B=$WORK/boot_anim
 attempt sh launcher/tools/render/scenes/boot_anim_render_host.sh --build-only -o "$B" > "$WORK/boot_anim.log"
 boot_ms=$(sed -n 's/^#define BOOT_ANIM_MS \([0-9]*\).*/\1/p' launcher/main/boot/boot_anim_timeline.h)
-attempt "$B/boot_anim_render" 0 "$@" --frames "$(((boot_ms + 15) / 16 + 1))" --dt 16 \
-    -o "$B/boot.bmp" --video "$B/boot.avi" 2> "$WORK/boot_anim_video.log"
-attempt "$PYTHON" launcher/tools/docs/figures.py clip "$B/boot.avi" "$OUT/overview/boot-anim.gif" --quarter 1 --fps 15
 # As a power-on runs: boot dissolves into the home screen it paints under itself
 # (boot_anim_draw_frame), which then rocks. Only the loop back to boot is made
 # up, a fade. Both render at 16 ms, and the clip shows every fourth frame.

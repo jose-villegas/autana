@@ -12,12 +12,12 @@ from PIL import Image, ImageDraw
 
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_OUTPUT = HERE.parents[4] / "docs/images/overview/sand-simulation.gif"
+DEFAULT_OUTPUT = HERE.parents[4] / "docs/images/overview/sand-simulation.webp"
 sys.path.insert(0, str(HERE.parents[3] / "tools"))
 from docs.figures import save_animation  # noqa: E402
 from render.check_avi import read_video  # noqa: E402
 
-FRAME_STEP = 6  # every sixth rendered frame, one GIF frame
+FRAME_STEP = 6  # every sixth rendered frame, one clip frame
 FRAME_MS = 99
 
 
