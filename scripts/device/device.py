@@ -1552,11 +1552,9 @@ def check_test_filter(data, suite, patterns):
     complete = None
     for complete in device_report.SUITE_COMPLETE_RE.finditer(text):
         pass
-    refused = re.findall(r"SUITE_FILTER_REFUSED pattern=(\S*)", text)
-    if refused:
-        raise TestFilterError(f"the device refused --test {refused[0]!r}: a pattern is one to "
-                              "SUITE_FILTER_LEN - 1 characters, and there are at most "
-                              "SUITE_FILTER_MAX (launcher/test/suites.h)")
+    refused = complete.group("refused") if complete else None
+    if refused == "1" or (refused is None and "SUITE_FILTER_REFUSED " in text):
+        raise TestFilterError(f"the device refused --test {','.join(patterns)!r} for {suite}")
     if complete is None:
         if patterns:
             raise TestFilterError("no RUNSUITE_COMPLETE line arrived: an image that predates --test "

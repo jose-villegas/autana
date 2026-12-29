@@ -331,6 +331,8 @@ def suite_failure(console, name, tests=None):
             continue
         if complete.group("found") != "1":
             return "not registered in this image"
+        if complete.group("refused") == "1":
+            return "request refused"
         if suite_was_skipped(complete):
             return "skipped on this platform"
         if int(complete.group("unmatched") or 0):

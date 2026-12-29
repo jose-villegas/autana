@@ -2083,8 +2083,7 @@ class TestFilterRunTests(unittest.TestCase):
         self.assertIn("test_water_fits", str(error))
 
     def test_a_refused_pattern_is_a_filter_error(self):
-        chunks = [b"SUITE_FILTER_REFUSED pattern=xxxx\n"
-                  b"\nRUNSUITE_COMPLETE name=sand found=1 selected=0 unmatched=0\n"]
+        chunks = [b"\nRUNSUITE_COMPLETE name=sand found=1 selected=0 unmatched=0 skipped=0 refused=1\n"]
         _, error, _, _ = self.run_filtered(chunks, ["xxxx"])
         self.assertIsInstance(error, device.TestFilterError)
         self.assertNotIsInstance(error, device.NoTestMatched)

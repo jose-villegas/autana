@@ -539,6 +539,10 @@ class RunSuiteTest(unittest.TestCase):
         self.assertFalse(self.run_suite(
             "RUNSUITE_COMPLETE name=run_sand_suite found=1 selected=0 unmatched=1"))
 
+    def test_a_refused_request_fails_even_with_no_unmatched_patterns(self):
+        self.assertFalse(self.run_suite(
+            "RUNSUITE_COMPLETE name=run_sand_suite found=1 selected=0 unmatched=0 skipped=0 refused=1"))
+
     def test_requested_skip_is_not_a_success(self):
         complete = "RUNSUITE_COMPLETE name=run_sand_suite found=1 selected=0 unmatched=0"
         self.assertFalse(self.run_suite(complete + " skipped=1"))
