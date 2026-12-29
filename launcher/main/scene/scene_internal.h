@@ -409,7 +409,7 @@ struct scene {
     size_t block_bytes;
     scene_skinned_renderer_t* skinned_renderers;
     r3d_batch_t* batches;     /* one per SCNE batch, its renderer's */
-    r3d_copy_chunk_t* chunks; /* every batch's chunks, internal RAM: what the cull reads first */
+    r3d_copy_chunk_t* chunks; /* every batch's chunks, read first by the cull */
     uint16_t* world_slots;    /* one per entity: its index in `worlds`, or SCENE_WORLD_SLOT_NONE when childless */
     int world_count;
     mat4f_t* worlds;             /* one per entity with children, in entity order */

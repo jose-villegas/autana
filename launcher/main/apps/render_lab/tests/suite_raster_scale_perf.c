@@ -160,7 +160,7 @@ measure_size(raster_t* raster, gfx_color_t* destination, resolution_step_t size,
     }
     (void)frame_cost_take_report((uint32_t)poses, report, FRAME_COST_REPORT_MAX);
 
-    span_split_t* spans = memory_alloc(sizeof(*spans), MEMORY_INTERNAL);
+    span_split_t* spans = memory_alloc(sizeof(*spans), MEMORY_FAST);
     TEST_ASSERT_NOT_NULL(spans);
     *spans = (span_split_t){0};
     for (uint32_t t_ms = 0; t_ms < period && t_ms / POSE_EVERY_MS < POSES_MAX; t_ms += POSE_EVERY_MS) {
@@ -326,7 +326,7 @@ typedef struct {
 static bool
 calibrate(const resolution_config_t* config, resolution_model_t* model) {
     const r3d_instance_t instance = {&mesh, NULL, NULL, NULL, false};
-    render_context_t* context = memory_alloc(sizeof(*context), MEMORY_INTERNAL);
+    render_context_t* context = memory_alloc(sizeof(*context), MEMORY_FAST);
     if (context == NULL) {
         return false;
     }
@@ -349,7 +349,7 @@ calibrate(const resolution_config_t* config, resolution_model_t* model) {
     gfx_color_t* destination = memory_alloc(GFX_FRAMEBUFFER_BYTES, MEMORY_APP);
     gfx_color_t* half = memory_alloc(sizeof(*half) * (GFX_WIDTH / 2) * (GFX_HEIGHT / 2), MEMORY_APP);
     resolution_sample_t* samples = memory_alloc(sizeof(*samples) * (size_t)(poses * config->step_count), MEMORY_APP);
-    render_view_t* view = memory_alloc(sizeof(*view), MEMORY_INTERNAL);
+    render_view_t* view = memory_alloc(sizeof(*view), MEMORY_FAST);
     bool fitted = false;
     if (raster->scratch != NULL && destination != NULL && half != NULL && samples != NULL && view != NULL) {
         int count = 0;
@@ -552,8 +552,8 @@ test_dynamic_resolution_policies_along_the_path(void) {
 static void
 test_dynamic_resolution_refit_cost(void) {
     static const resolution_model_t prior = {10000.0F, 2.0F, 4.0F, 20000.0F, {0}};
-    resolution_predict_t* predict = memory_alloc(sizeof(*predict), MEMORY_INTERNAL);
-    resolution_config_t* config = memory_alloc(sizeof(*config), MEMORY_INTERNAL);
+    resolution_predict_t* predict = memory_alloc(sizeof(*predict), MEMORY_FAST);
+    resolution_config_t* config = memory_alloc(sizeof(*config), MEMORY_FAST);
     TEST_ASSERT_NOT_NULL(predict);
     TEST_ASSERT_NOT_NULL(config);
     configure(&ladders[0], BUDGET_US, config);

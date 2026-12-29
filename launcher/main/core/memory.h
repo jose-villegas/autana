@@ -43,12 +43,8 @@ typedef enum {
                       * each fallback counted */
 } memory_kind_t;
 
-/* What MEMORY_FAST leaves free on chip: it takes on-chip RAM only while
- * this much stays free after the block, for the strict requests that
- * come later (a DMA buffer, a task stack, an indexed picture), which have
- * nowhere else to go. Sized for the largest, an indexed picture at a
- * 2-pixel cell, (368 / 2) x (448 / 2) = 41216 bytes; gfx_indexed.c refuses
- * a picture larger than this. */
+/* Leave room on chip for DMA buffers and task stacks. This also caps
+ * indexed pictures at a budget that fits a 2-pixel cell grid. */
 #define MEMORY_FAST_INTERNAL_RESERVE (41u * 1024u)
 
 size_t memory_free_bytes(memory_kind_t kind);

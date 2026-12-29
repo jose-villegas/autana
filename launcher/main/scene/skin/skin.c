@@ -49,7 +49,7 @@ scene_skin_light_prepare(scene_t* scene, scene_row_t entity) {
 static bool
 light_table_join(scene_t* scene) {
     if (scene->light_table == NULL) {
-        r3d_skin_light_table_t* table = scene_allocate(sizeof *table, MEMORY_INTERNAL);
+        r3d_skin_light_table_t* table = scene_allocate(sizeof *table, MEMORY_FAST);
         if (table == NULL) {
             return false;
         }

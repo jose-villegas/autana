@@ -15,8 +15,7 @@
 /* How often an idle task looks whether the stream was closed. */
 #define STREAM_IDLE_WAIT_MS  20
 
-/* The task owns a stream from open until it frees it. The ring's own state
- * stays on chip, while a pull source lends its external buffers. */
+/* The task owns a stream from open until it frees it. */
 struct console_stream {
     StaticRingbuffer_t ring_state;
     RingbufHandle_t ring;
@@ -103,7 +102,8 @@ stream_task(void* arg) {
 static console_stream_t*
 open_stream(const char* tag, size_t bytes, console_stream_fill_fn fill, void* arg, uint8_t* storage, uint8_t* packet,
             bool bounded, unsigned priority, int core) {
-    console_stream_t* stream = memory_alloc(sizeof *stream, MEMORY_INTERNAL);
+    /* The tick interrupt can unlink a timed-out task from the ring's wait lists. */
+    console_stream_t* stream = memory_alloc(sizeof *stream, fill == NULL ? MEMORY_INTERNAL : MEMORY_FAST);
     if (stream == NULL) {
         return NULL;
     }

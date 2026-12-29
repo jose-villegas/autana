@@ -8,7 +8,6 @@
 #include "gfx/present/gfx_present_guard.h"
 
 #include <assert.h>
-#include <stdlib.h>
 #include <string.h>
 
 #ifdef ESP_PLATFORM
@@ -68,38 +67,18 @@ indexed_frame(void) {
     };
 }
 
-#ifdef ESP_PLATFORM
 static bool
 alloc_indexed_image(int grid_w, int grid_h) {
     const size_t bytes = (size_t)grid_w * (size_t)grid_h;
-    indexed_image = memory_alloc(bytes, MEMORY_INTERNAL);
+    indexed_image = memory_alloc(bytes, MEMORY_FAST);
+#ifdef ESP_PLATFORM
     if (indexed_image == NULL) {
         ESP_LOGE(TAG, "Could not allocate %u byte index image", (unsigned)bytes);
-        return false;
     }
-    return true;
-}
-
-static void
-free_indexed_image(void) {
-    memory_free(indexed_image);
-    indexed_image = NULL;
-}
-#else
-static bool
-alloc_indexed_image(int grid_w, int grid_h) {
-    indexed_image = malloc((size_t)grid_w * (size_t)grid_h);
+#endif
     return indexed_image != NULL;
 }
 
-static void
-free_indexed_image(void) {
-    free(indexed_image);
-    indexed_image = NULL;
-}
-#endif
-
-/* The picture is a strict on-chip request, so it fits in the block MEMORY_FAST leaves free. */
 static bool
 picture_fits_reserve(int grid_w, int grid_h) {
     return (size_t)grid_w * (size_t)grid_h <= MEMORY_FAST_INTERNAL_RESERVE;
@@ -121,7 +100,8 @@ indexed_begin(const gfx_mode_t* granted) {
 
 void
 indexed_end(void) {
-    free_indexed_image();
+    memory_free(indexed_image);
+    indexed_image = NULL;
 }
 
 image_t

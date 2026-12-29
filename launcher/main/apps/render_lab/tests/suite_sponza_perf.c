@@ -104,7 +104,7 @@ bench_close(void) {
 
 static bench_t*
 bench_open(const r3d_instance_t* instance) {
-    bench_t* b = memory_alloc(sizeof(*b), MEMORY_INTERNAL);
+    bench_t* b = memory_alloc(sizeof(*b), MEMORY_FAST);
     TEST_ASSERT_NOT_NULL(b);
     *b = (bench_t){0};
     open_bench = b;
@@ -114,7 +114,7 @@ bench_open(const r3d_instance_t* instance) {
     if (b->instance.lod_coarse == NULL && instance->mesh->lod_group_count > 0) {
         /* All clear, as a scene's renderer starts: the finest level until a draw picks. */
         const size_t words = R3D_LOD_STATE_WORDS(instance->mesh->lod_group_count);
-        b->coarse = memory_alloc(words * sizeof(*b->coarse), MEMORY_INTERNAL);
+        b->coarse = memory_alloc(words * sizeof(*b->coarse), MEMORY_FAST);
         TEST_ASSERT_NOT_NULL(b->coarse);
         memset(b->coarse, 0, words * sizeof(*b->coarse));
         b->instance.lod_coarse = b->coarse;
@@ -339,7 +339,7 @@ report_frame_cost(const char* label, const char* object_name, const r3d_instance
              build_id(), (unsigned)crc32_update(0, pack->base, pack->size), object_name, size,
              (long)raster_settings(&b->raster).cull, (unsigned)period, (unsigned)SPONZA_PERF_POSE_EVERY_MS,
              b->raster.width, b->raster.height, lab_view_present(&render_lab_view_tunables), perf_quarter->name);
-    b->report = memory_alloc(FRAME_COST_REPORT_MAX, MEMORY_INTERNAL);
+    b->report = memory_alloc(FRAME_COST_REPORT_MAX, MEMORY_PSRAM);
     char* report = b->report;
     TEST_ASSERT_NOT_NULL(report);
     frame_cost_take_clear();

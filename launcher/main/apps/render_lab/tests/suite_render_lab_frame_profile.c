@@ -267,7 +267,7 @@ test_real_time_frame_profile(void) {
     {
         const scenario_path_t path = enter_scenario(); /* it sets the cleanups afresh */
         suite_add_test_cleanup(release_run);
-        run = memory_alloc(sizeof *run, MEMORY_INTERNAL);
+        run = memory_alloc(sizeof *run, MEMORY_FAST);
         TEST_ASSERT_NOT_NULL(run);
         *run = (profile_run_t){.path = path, .playback = {scenario_row(), (int64_t)path.duration_ms * MATH_US_PER_MS}};
     }
@@ -294,7 +294,7 @@ static __attribute__((noinline)) void
 log_step_frames(const step_frame_t* frames, int count, resolution_step_t size) {
     /* Too big for the frame task's stack. */
     const size_t line_size = DYNRES_STEPS_LINE_BYTES + (FRAME_PROFILE_LINE_FRAMES * DYNRES_STEPS_FRAME_BYTES);
-    char* line = memory_alloc(line_size, MEMORY_INTERNAL);
+    char* line = memory_alloc(line_size, MEMORY_PSRAM);
     TEST_ASSERT_NOT_NULL(line);
     for (int first = 0; first < count; first += FRAME_PROFILE_LINE_FRAMES) {
         strbuf_t text = strbuf_make(line, line_size);

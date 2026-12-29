@@ -291,6 +291,7 @@ present_start(void) {
         return false;
     }
 
+    /* FreeRTOS requires internal task stacks with this configuration. */
     StackType_t* const present_stack = memory_alloc(PRESENT_TASK_STACK_BYTES, MEMORY_INTERNAL);
     if (present_stack == NULL) {
         ESP_LOGE(TAG, "Could not allocate the present task's %u byte stack", (unsigned)PRESENT_TASK_STACK_BYTES);

@@ -51,7 +51,7 @@ void gfx_request_full_redraw(void);
 typedef enum {
     GFX_LAYOUT_FULL_FB,   /* one PSRAM framebuffer; core-1 present reads it */
     GFX_LAYOUT_BANDS,     /* a 2-band ring in internal SRAM; no PSRAM framebuffer */
-    GFX_LAYOUT_INDEXED,   /* a persistent index image in internal RAM; core-1 expands it */
+    GFX_LAYOUT_INDEXED,   /* a persistent index image; core-1 expands it */
     GFX_LAYOUT_DOUBLE_FB, /* two PSRAM framebuffers; redraw every pixel every frame */
 } gfx_layout_t;
 
