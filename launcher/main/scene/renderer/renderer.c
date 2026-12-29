@@ -328,9 +328,11 @@ set_textured(scene_t* scene, int i, bool on, scene_failure_t* why) {
         return false;
     }
     r3d_mesh_textures_t* block = r->texturing;
-    if (on && block->texels == NULL && copy_texels(block)) { /* given back; refused, they stay in the pack */
-        (void)scene_tints_drop(&scene, 1);                   /* made over the pack's */
+    if (on && block->texels == NULL) {
+        /* Given back: the tints made over the pack's go first, for the copies' room. Refused, they stay in the pack. */
+        (void)scene_tints_drop(&scene, 1);
         scene->tints_due = true;
+        (void)copy_texels(block);
     }
     /* Drawn plain a cut (MASK1) fills its whole card and a picture is blank,
      * so they never turn off, and a flat-shaded mesh, which draws plain,

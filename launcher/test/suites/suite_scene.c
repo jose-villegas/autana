@@ -10056,6 +10056,45 @@ test_a_scene_not_drawn_gives_its_textures_up_too(void) {
     give_app_heap(taken);
 }
 
+/* What a scene not drawn holds goes before the drawn one's: with room for the
+ * draw once the hidden copies are given, the drawn scene keeps its own. */
+static void
+test_a_scene_not_drawn_gives_its_copies_up_first(void) {
+    enum { FILLER_BYTES = 16, FILLERS = 512 };
+
+    entity_t hidden;
+    show_textured_pair(&hidden);
+    entity_set_enabled(entity_parent(hidden), false);
+    const entity_t red = entity_find(show("test_pair"), name_hash("red"));
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
+    const size_t needed = render_context_main()->scratch_bytes;
+    bool seen = false;
+    for (int fillers = FILLERS; fillers >= 0 && !seen; fillers--) {
+        TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+        TEST_ASSERT_TRUE(renderer_set_textured(hidden, false, NULL));
+        render_context_drop_scratch(render_context_main());
+        (void)scene_textures_give(columns(entity_parent(red)), SCENE_TEXTURES_TINTS);
+        give_all_textures(hidden);
+        void* taken = leave_one_block(needed + ((size_t)FILLERS * FILLER_BYTES));
+        for (int i = 0; i < fillers; i++) {
+            void** filler = memory_alloc(FILLER_BYTES, MEMORY_APP);
+            TEST_ASSERT_NOT_NULL(filler);
+            *filler = taken;
+            taken = filler;
+        }
+        if (renderer_set_textured(hidden, true, NULL) && memory_largest_block(MEMORY_APP) < needed) {
+            render_textured_pair();
+            seen = render_context_main()->scratch != NULL && textures_left(hidden) == ROOM_PACK;
+            if (seen) {
+                TEST_ASSERT_EQUAL_INT(ROOM_COPIES, textures_left(red));
+            }
+        }
+        give_app_heap(taken);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(seen, "never drawn in the hidden copies' room");
+}
+
 /* The red quad textured with a triangle in red and one towards blue, so with two tints. */
 static void
 show_two_hues(entity_t* red) {
@@ -10783,6 +10822,7 @@ run_scene_suite(void) {
     RUN_TEST(test_textures_turned_on_again_have_tints_of_their_copies);
     RUN_TEST(test_a_picture_refused_its_draw_has_its_tints_once_there_is_room);
     RUN_TEST(test_a_scene_not_drawn_gives_its_textures_up_too);
+    RUN_TEST(test_a_scene_not_drawn_gives_its_copies_up_first);
     RUN_TEST(test_tints_pass_over_a_mesh_with_its_own_textures);
     RUN_TEST(test_tints_merge_to_the_room_left);
     RUN_TEST(test_tints_give_way_to_a_draw_that_wants_more);

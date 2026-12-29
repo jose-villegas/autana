@@ -551,18 +551,22 @@ fit_draw(const scene_t* scene, int count) {
         render_context_drop_scratch(context);
         fits = render_context_fit(context, drawn.instances, count, &drawn_view, &takes);
     }
-    scene_textures_part_t gave = SCENE_TEXTURES_TINTS;
-    bool of_drawn = false;
-    while (!fits && give_textures(&gave, &of_drawn)) {
+    scene_textures_part_t gave[2] = {SCENE_TEXTURES_TINTS, SCENE_TEXTURES_TINTS}; /* the drawn scenes' last, at 1 */
+    scene_textures_part_t part;
+    bool of_drawn;
+    while (!fits && give_textures(&part, &of_drawn)) {
+        gave[of_drawn] = part;
         fits = render_context_fit(context, drawn.instances, count, &drawn_view, &takes);
     }
-    if (gave != SCENE_TEXTURES_TINTS) {
-        ESP_LOGW("scene", "no room to draw '%s': %s textures are %s", scene->root->id,
-                 of_drawn ? "its" : "other scenes'",
-                 gave == SCENE_TEXTURES_TEXELS ? "drawn from the pack, slower" : "not drawn");
+    if (gave[0] != SCENE_TEXTURES_TINTS || gave[1] != SCENE_TEXTURES_TINTS) {
+        static const char* const left[SCENE_TEXTURES_PARTS] = {"kept", "read from the pack, slower", "off"};
+        ESP_LOGW("scene", "no room to draw '%s': its textures are %s, hidden scenes' %s", scene->root->id,
+                 left[gave[1]], left[gave[0]]);
     }
     if (fits) {
         scene_tints_fit(drawn_scenes, drawn_scene_count, takes);
+    } else {
+        render_context_skip(context); /* a blank frame's time is not a drawn one's */
     }
     return fits;
 }
