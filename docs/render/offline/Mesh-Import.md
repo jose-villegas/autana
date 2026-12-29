@@ -1034,9 +1034,6 @@ invalid file still lists its tables. The JSON shape is in the script's header.
 python launcher/tools/r3d/import_edit.py read launcher/demo/bistro/bistro.import.toml --out bistro.json
 ```
 
-For the scene's `.probes.toml`, use
-[`scene_edit.py read-probes` and `set-probes`](../scene/Scene-Files.md#editing-probe-settings).
-
 Each tool and its module, `rebake.py` and when to rebake rather than bake in
 full, and the triangle-size report are in
 [`launcher/tools/r3d/README.md`](../../../launcher/tools/r3d/README.md).
