@@ -36,7 +36,8 @@ SIDE_PERCENTILES = dict(min=0, median=50, p90=90, max=100)
 UNIT_SAMPLE_MIN = 1024
 # A bar must retain a supersample even if its width is below one whole texel.
 UNIT_TEXEL_PER_BAR_WIDTH = 2
-# Most of a clump part's visible weight that may see background: at a half, a crown loses edge its outline needs.
+# Most of a clump part's visible weight that may see background. From 0.6 to 0.9 no measured clump changes verdict:
+# lower cuts into ragged edges, higher keeps more parts that float.
 PART_MISSING_MAX = 0.75
 
 
