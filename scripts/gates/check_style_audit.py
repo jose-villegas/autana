@@ -39,7 +39,7 @@ from build import package_requires, packages  # noqa: E402
 from build.apps import app_part  # noqa: E402
 from build.math_constants import MATH_HEADERS, math_constant_table  # noqa: E402
 import strip_comment_rules  # noqa: E402
-from tracked import tracked_files  # noqa: E402
+from tracked import require_inputs, tracked_files  # noqa: E402
 
 ERROR, WARN = "ERROR", "WARN"
 
@@ -98,6 +98,7 @@ doc_rule = _register("doc")
 c_comment_rule = _register("c_comment")
 c_line_rule = _register("c_line")
 text_rule = _register("text")
+tool_rule = _register("tool")
 
 
 def relpath(root, path):
@@ -885,13 +886,22 @@ def _model_names(root):
             if rel.lower().endswith(MODEL_SUFFIXES)}
 
 
-@text_rule("MODEL-NAMED-TOOL")
-def rule_model_named_tool(root, path, text):
-    rel = pathlib.PurePosixPath(relpath(root, path))
-    if rel.suffix.lower() not in TOOL_CODE_SUFFIXES or not ("tools" in rel.parts or rel.parts[0] == "scripts"):
-        return
-    name = rel.name.lower()
-    for model in _model_names(root):
+def _tool_walk(root, files=None):
+    models = _model_names(root)
+    if files is None:
+        require_inputs(models, "tracked models")
+    for rel in tracked_files(root):
+        if files is not None and rel not in files:
+            continue
+        path = pathlib.PurePosixPath(rel)
+        if path.suffix.lower() in TOOL_CODE_SUFFIXES and ("tools" in path.parts or path.parts[0] == "scripts"):
+            yield pathlib.Path(root) / rel, models
+
+
+@tool_rule("MODEL-NAMED-TOOL")
+def rule_model_named_tool(root, path, models):
+    name = path.name.lower()
+    for model in models:
         # whole words of the name: a model "ring" names ring_bake.py, not spring_figures.py
         if re.search(rf"(?<![a-z0-9]){re.escape(model)}(?![a-z0-9])", name):
             yield 1, f"named after the model {model} - take the model as an argument and name the tool for what it does"
@@ -1231,7 +1241,7 @@ def rule_heading_comment(root, path, text, comments):
             yield c.line, f'"{t}" is a section label inside a function body - extract a named helper instead'
 
 
-def run_audit(root, rule_filter=None, file_filter=None, files=None):
+def run_audit(root, rule_filter=None, file_filter=None, files=None, *, full=False):
     """Run every active rule's walker exactly once per matching file,
     returning (findings, files_scanned)."""
     _BACKEND_REACH.clear()
@@ -1253,7 +1263,9 @@ def run_audit(root, rule_filter=None, file_filter=None, files=None):
         rules = [r for r in active if r.kind == kind]
         if not rules:
             return
+        visited = False
         for path, text in walker(root, files):
+            visited = True
             if not keep(path):
                 continue
             rel = relpath(root, path)
@@ -1262,11 +1274,16 @@ def run_audit(root, rule_filter=None, file_filter=None, files=None):
                 for item in (r.func(root, path, text) or ()):
                     add(rel, r, item)
 
+        if full:
+            require_inputs(visited, f"{kind} files for style audit")
+
     audit_walk("doc", _doc_walk)
 
     c_rules = [r for r in active if r.kind in ("c_comment", "c_line")]
     if c_rules:
+        visited = False
         for path, text in _c_walk(root, files):
+            visited = True
             if not keep(path):
                 continue
             rel = relpath(root, path)
@@ -1282,7 +1299,11 @@ def run_audit(root, rule_filter=None, file_filter=None, files=None):
                 for item in (items or ()):
                     add(rel, r, item)
 
+        if full:
+            require_inputs(visited, "C/C++ files for style audit")
+
     audit_walk("text", _text_walk)
+    audit_walk("tool", _tool_walk)
 
     findings.sort(key=lambda f: (f.path, f.line))
     return findings, len(scanned)
@@ -1344,9 +1365,10 @@ def main(argv):
         print(f"no such rule: {rule_filter}", file=sys.stderr)
         return 2
 
+    full = files is None and not file_filter
     try:
-        findings, scanned = run_audit(root, rule_filter, file_filter, files)
-    except ValueError as error:
+        findings, scanned = run_audit(root, rule_filter, file_filter, files, full=full)
+    except (ValueError, SystemExit) as error:
         print(error, file=sys.stderr)
         return 2
     if file_filter and scanned == 0:
@@ -1355,7 +1377,7 @@ def main(argv):
 
     if fix and any(f.fixable for f in findings):
         run_fix(root, findings)
-        findings, scanned = run_audit(root, rule_filter, file_filter, files)
+        findings, scanned = run_audit(root, rule_filter, file_filter, files, full=full)
 
     for f in findings:
         print(f)

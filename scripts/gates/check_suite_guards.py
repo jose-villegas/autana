@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import sys
 
+from tracked import require_inputs
+
 from c_comments import blank_comments
 
 
@@ -109,12 +111,13 @@ def runner_has_tests(code, name):
     return False
 
 
-def violations(text):
+def violations(text, registered):
     code = clean_source(text)
     possible = platform_source(code, None)
     platforms = {target: platform_source(code, target == "device") for target in ("host", "device")}
     for match in registrations(possible):
         kind, name = match.groups()
+        registered.add(name)
         line = code.count("\n", 0, match.start(1)) + 1
         for target, source in platforms.items():
             if source[match.start(1):match.end(1)] != kind:
@@ -134,10 +137,13 @@ def main():
     roots = launcher / "test/suites", launcher / "main", launcher / "packages"
     paths = args.paths or sorted(path for root in roots for path in root.rglob("suite_*.c"))
     failed = False
-    for path in paths:
-        for line, issue in violations(path.read_text(encoding="utf-8")):
+    registered = set()
+    for path in require_inputs(paths, "suite files"):
+        for line, issue in violations(path.read_text(encoding="utf-8"), registered):
             print(f"{path}:{line}: {issue}", file=sys.stderr)
             failed = True
+    if not args.paths:
+        require_inputs(registered, "suite registrations")
     return int(failed)
 
 

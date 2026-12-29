@@ -14,6 +14,8 @@ import subprocess
 import sys
 import urllib.request
 
+from tracked import require_inputs
+
 
 def pointers():
     """(oid, size) for every LFS pointer at HEAD, from `git lfs ls-files --long --json`."""
@@ -43,7 +45,7 @@ def missing(objects, request=batch):
 
 
 def main():
-    objects = pointers()
+    objects = require_inputs(pointers(), "LFS pointers")
     gone = missing(objects, lambda chunk: batch(chunk, os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"]))
     if gone:
         print(f"{len(gone)} of {len(objects)} LFS objects are missing on the server; "

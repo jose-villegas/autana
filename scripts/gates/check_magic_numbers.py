@@ -36,7 +36,7 @@ from c_comments import C_EXTENSIONS, SOURCE_EXTENSIONS, excluded, balanced_end, 
 from c_lexer import tokens
 from c_constants import ConstantIndex, DEFINE, ENUM, INTEGER, SCALAR, file_scope, spelling
 from check_clones import C_TOKENS, INCLUDE_DIRECTIVE, changed_paths, comparison_base, git
-from tracked import repository, revision_contents
+from tracked import require_inputs, repository, revision_contents
 from c_includes import resolve_include
 from idf_vocabulary import FLOW, WORD
 from check_generated_files import is_generated
@@ -289,16 +289,15 @@ def main(argv=None, root=None):
     include_roots = args.include_root or INCLUDE_ROOTS
     started = time.perf_counter()
     try:
+        head_texts = require_inputs(revision_tree(root, "HEAD"), "source files at HEAD")
         if args.report:
-            texts = revision_tree(root, "HEAD")
-            hits, logged, errors = scan(texts, direct=include_graph(texts, include_roots))
+            hits, logged, errors = scan(head_texts, direct=include_graph(head_texts, include_roots))
             report(hits)
             grown = []
             old = {}
         else:
             base = comparison_base(root, against=args.base)
             changed, renames, deleted = changed_paths(root, base, "HEAD")
-            head_texts = revision_tree(root, "HEAD")
             base_texts = revision_tree(root, base)
             head_direct = include_graph(head_texts, include_roots)
             base_direct = include_graph(base_texts, include_roots)

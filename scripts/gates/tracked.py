@@ -14,6 +14,13 @@ SKIP = {"build", "build.dev", "build.diag", "build.qemu", "build.qemu.perf", "bu
         "managed_components", "node_modules", ".git"}
 
 
+def require_inputs(items, label):
+    """Check a full scan's collection or count after filtering, before judging violations."""
+    if not items:
+        raise SystemExit(f"nothing to check: no {label}")
+    return items
+
+
 def repository():
     """The top of the git repository the caller stands in, or the current
     directory outside git: a gate checks the repository it is run from,

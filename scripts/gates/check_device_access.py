@@ -23,7 +23,7 @@ import re
 import shlex
 import sys
 
-from tracked import tracked_files
+from tracked import require_inputs, tracked_files
 
 SERIAL_OPEN_RE = re.compile(r"\bserial\.Serial\s*\(|(?<![.\w])Serial\s*\(")
 SERIAL_IMPORT_RE = re.compile(r"^\s*(import serial\b|from serial\b)", re.MULTILINE)
@@ -142,16 +142,18 @@ def _comment_start(line):
     return len(line)
 
 
-def serial_port_openers(root):
+def serial_port_openers(root, *, full=False):
     """Every (path, line, reason) where a file outside scripts/device/ opens
     the board's serial port, pyserial, idf_monitor, idf.py flash or
     esptool."""
     root = pathlib.Path(root)
     found = []
+    scanned = False
     for path in tracked_files(root, ["*.py"]):
         if path.startswith(EXEMPT_PREFIXES) or not (root / path).is_file():
             continue
         text = (root / path).read_text(encoding="utf-8", errors="replace")
+        scanned = True
         has_serial_import = bool(SERIAL_IMPORT_RE.search(text))
         end = 0
         for number, line in enumerate(text.splitlines(keepends=True), 1):
@@ -170,6 +172,7 @@ def serial_port_openers(root):
         if path.startswith(EXEMPT_PREFIXES) or not (root / path).is_file():
             continue
         text = (root / path).read_text(encoding="utf-8", errors="replace")
+        scanned = True
         for number, line in enumerate(text.splitlines(), 1):
             if is_comment_or_print(path, line):
                 continue
@@ -179,6 +182,8 @@ def serial_port_openers(root):
                 found.append(Violation(path, number, "invokes esptool"))
             elif IDF_FLASH_RE.search(line):
                 found.append(Violation(path, number, "invokes idf/idf.py flash"))
+    if full:
+        require_inputs(scanned, "eligible Python or shell scripts")
     return found
 
 
@@ -191,7 +196,7 @@ def main(argv):
         print("usage: check_device_access.py", file=sys.stderr)
         return 2
     try:
-        openers = check(".")
+        openers = serial_port_openers(".", full=True)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2

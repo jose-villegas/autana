@@ -35,7 +35,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from code_vocabulary import CONSTANT, family, vocabulary  # noqa: E402
 from c_comments import sources, scan  # noqa: E402
-from tracked import repository_from_here  # noqa: E402
+from tracked import require_inputs, repository_from_here  # noqa: E402
 from idf_vocabulary import not_verified_notice, outside_vocabulary, required_missing  # noqa: E402
 
 CITED = re.compile(r"\b([a-z_][a-z0-9_]*)\(\)")
@@ -59,6 +59,8 @@ def problems(root, outside, unchecked=None, files=None):
     instead of the result."""
     vocab = vocabulary(root)
     found = list(comments(root))
+    if files is None:
+        require_inputs(found, "source comments")
     headings = " \n".join(c.text for _, c in found)
     out = []
     unchecked = [] if unchecked is None else unchecked
