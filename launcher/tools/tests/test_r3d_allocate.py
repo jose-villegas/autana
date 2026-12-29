@@ -19,6 +19,7 @@ from r3d.geometry import BOX_FACES, bounds_diagonal
 from r3d.import_settings import SettingsError, rotation_matrix
 from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
 from r3d.objects import allocate as owner, contact, detail, stand_ins
+from r3d.objects.lost_parts import LostParts
 from r3d.procedural.wave_sheet import sheet
 from soup import box, concatenate
 from test_r3d_detail import sphere
@@ -1092,7 +1093,9 @@ class SharedErrorTests(unittest.TestCase):
         def shade(p, c, t, m, **kwargs):
             return (p, c, t, m), np.arange(len(t))
 
-        with patch.object(simplify, "stand_in_within", side_effect=stand):
+        # The stand-in is cut short on purpose: only the counts matter here.
+        with (patch.object(simplify, "stand_in_within", side_effect=stand),
+              patch.object(LostParts, "completed", side_effect=lambda mesh, held: [mesh])):
             lit = Mock(side_effect=shade)
             _, report = self.emit_scene(p, self.tris, owners, ("prototype",), limit,
                                         selection={0: {"match": {"object": "prototype"}}}, shapes=shapes, shade=lit)

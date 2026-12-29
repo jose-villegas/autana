@@ -340,6 +340,7 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
                  options, budget, error, sample):
     from scipy.spatial import cKDTree
     from .objects.instances import place, place_triangles
+    from .objects.lost_parts import LostParts, lost_distance
     from .objects.surface_match import JoinedInstance
 
     positions, triangles = shape.positions, shape.triangles
@@ -362,21 +363,12 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
         positions, rgb[first_indices], triangles, shape.materials, budget, options,
         union if np.any(union) else None, error, sample)
     p, c, t, kept = stand_in.positions, stand_in.rgb, stand_in.tris, stand_in.kept
-    mat = stand_in.materials
-    missing = np.setdiff1d(shape.materials, mat)
-    if len(missing):
-        from .objects.stand_ins import shape_at_floor
-
-        # The allocation retry charges the extra faces once per prototype and once per drawn copy.
-        meshes = [(p, c, t, mat)]
-        for material in missing:
-            rows = shape.materials == material
-            used, local = np.unique(triangles[rows], return_inverse=True)
-            floor = shape_at_floor(positions[used], rgb[first_indices[used]], local.reshape(-1, 3),
-                                   shape.materials[rows], options, union[used])
-            meshes.append((floor.positions, floor.rgb, floor.tris, floor.materials))
-        p, c, t, mat = join_passes(meshes)
-    row = dict(objects=[int(i.object_name) for i in shape.instances], copies=len(shape.instances),
+    source = LostParts(positions, rgb[first_indices], triangles, shape.materials, lost_distance(positions), options)
+    meshes = source.completed((p, c, t, stand_in.materials), union)
+    # The allocation retry charges the extra faces once per prototype and once per drawn copy.
+    p, c, t, mat = join_passes(meshes) if len(meshes) > 1 else meshes[0]
+    row = dict(whole=bool(source.drawn_whole(mat)), objects=[int(i.object_name) for i in shape.instances],
+                       copies=len(shape.instances),
                        joined=sum(isinstance(i, JoinedInstance) for i in shape.instances),
                        budget=budget, policy=('lock' if np.any(union) else policies[int(shape.instances[0].object_name)]),
                        locked_vertices=int(union.sum()), output_triangles=len(t),
@@ -555,15 +547,22 @@ def _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, opt
         target = budget.counts[piece.name]
         rows = np.flatnonzero(np.logical_or.reduce([parts[single[int(i.object_name)]] for i in shape.instances]))
 
+        whole = False
+
         def run(pins, added=0):
+            nonlocal whole
             held = locks
             if len(pins):
+                # A joined shape has none of the source's vertices to hold.
+                if whole:
+                    return None
                 held = locks.copy()
                 held[pins] = True
             carved, row = _carve_shape(
                 shape, pos, rgb, tris, labels, selected, policies, parts, single, held, options,
                 target + TRIANGLES_PER_VERTEX * added, error, sample)
             meshes = [lit for _, lit in carved['copies']]
+            whole = row.pop('whole')
             if len(pins):
                 if row['surface_error'] > error:
                     return None

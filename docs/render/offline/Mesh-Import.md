@@ -411,6 +411,16 @@ A visible material part left without a triangle gets its own floor shape beside 
 collapsed surface. No triangle is removed for it, since a neighbouring part
 may have spread over its area.
 
+A repeated shape also keeps its connected parts ([`lost_parts.py`](../../../launcher/tools/r3d/objects/lost_parts.py)). A
+part is lost when a point of it lies more than `LOST_PIXELS` from every drawn triangle, with the object as large as fits
+the panel's short side, and more than the part's own thickness. A part no longer than twice that stays out while its
+material is drawn elsewhere in the shape. Each material is drawn in the cheaper of two ways:
+
+| Way | What is drawn |
+|---|---|
+| Parts | The collapsed surface, and beside it each lost part's simplest shape: its box where that is close enough. |
+| Joined | All parts as one closed surface ([`joined_shape.py`](../../../launcher/tools/r3d/objects/joined_shape.py)) at the cheapest count that passes the shape checks, so a lamp's base, shaft and head share one outline. It has none of the source's vertices, so the leak check cannot hold any. |
+
 Both windings of a lone flap with a free edge lock their corners at
 meshoptimizer's position precision.
 
