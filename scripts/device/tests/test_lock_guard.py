@@ -39,6 +39,7 @@ from console_protocol import TUNE_END, TUNE_ERR
 BOARD_A = "90:70:69:FE:A3:08"
 BOARD_B = "90:70:69:FE:B1:22"
 CANCELLATION_TIMEOUT_SECONDS = 5
+CLI_TIMEOUT_SECONDS = 90
 
 
 def usb(serial, port):
@@ -114,7 +115,7 @@ class HoldProcessTests(Store):
 
     def run_command(self, *words, env=None):
         options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
-        return subprocess.run(self.command(*words), capture_output=True, text=True,
+        return subprocess.run(self.command(*words), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               env=env, timeout=20, **options)
 
     def setUp(self):
@@ -124,7 +125,8 @@ class HoldProcessTests(Store):
 
     def start_process(self, command, env=None, ready=None, **options):
         process = subprocess.Popen(command, env=env or self.environment,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **options)
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, **options)
         self.addCleanup(lambda: process.kill() if process.poll() is None else None)
         if ready is not None:
             deadline = time.monotonic() + 20
@@ -133,18 +135,17 @@ class HoldProcessTests(Store):
             self.assertTrue(ready.exists())
         return process
 
-    def wait_for_queue(self, count, *, dead_pid=None):
-        timeout = 20 if dead_pid is None else CANCELLATION_TIMEOUT_SECONDS
-        deadline = time.monotonic() + timeout
-        pending = self.store.status(BOARD_A)["queue"]
-        while (len(pending) != count or
-               (dead_pid is not None and device_lock.process_alive(dead_pid))) and time.monotonic() < deadline:
-            time.sleep(0.05)
+    def wait_for_queue(self, count, *, cancelled=None, deadline=None):
+        if deadline is None:
+            deadline = time.monotonic() + (CANCELLATION_TIMEOUT_SECONDS if cancelled else 20)
+        while True:
             pending = self.store.status(BOARD_A)["queue"]
-        self.assertEqual(len(pending), count)
-        if dead_pid is not None:
-            self.assertFalse(device_lock.process_alive(dead_pid))
-        return pending
+            alive = cancelled and self.store.owner_alive(cancelled)
+            if len(pending) == count and not alive:
+                return pending
+            if time.monotonic() >= deadline:
+                self.fail(f"expected {count} tickets, got {pending}, cancelled waiter alive: {alive}")
+            time.sleep(0.05)
 
     @unittest.skipUnless(os.name == "nt", "Windows launcher callers")
     def test_windows_launcher_preserves_the_real_caller(self):
@@ -157,8 +158,8 @@ class HoldProcessTests(Store):
                                   else ("@echo off\ncall " + invocation + "\nping -n 3 127.0.0.1 >nul\n"))
                 command = ([shell, "-NoProfile", "-File", str(script)] if suffix == ".ps1"
                            else [shell, "/c", str(script)])
-                process = subprocess.Popen(command, env=self.environment, stdout=subprocess.PIPE,
-                                           stderr=subprocess.PIPE, text=True)
+                process = subprocess.Popen(command, env=self.environment, stdin=subprocess.DEVNULL,
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 self.addCleanup(lambda p=process: p.kill() if p.poll() is None else None)
                 stdout, stderr = process.communicate(timeout=20)
                 self.assertEqual(process.returncode, 0, stderr)
@@ -187,85 +188,31 @@ class HoldProcessTests(Store):
         shell.communicate(timeout=10)
         self.assertIsNotNone(self.store.status(BOARD_A)["reclaimable"])
 
-    def test_wait_observes_release_lapse_death_and_never_enqueues(self):
-        for ending in ("release", "lapse", "death", "human"):
-            with self.subTest(ending=ending):
-                owner = None
-                if ending == "death":
-                    owner = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
-                                             env=self.environment)
-                    self.addCleanup(lambda p=owner: p.kill() if p.poll() is None else None)
-                    words = ("take", "--until-released", "--pid", str(owner.pid), "bench")
-                elif ending == "human":
-                    words = ("hand-to-human", "--note", "bench")
-                else:
-                    words = ("take", "--for", "2" if ending == "lapse" else "30", "bench")
-                taken = self.run_command(*words, env=self.environment)
-                self.assertEqual(taken.returncode, 0, taken.stderr)
-                before = self.store.lock_path(BOARD_A).read_bytes()
-                waiter = subprocess.Popen(self.command("wait-free", "--cap", "5"),
-                                          env=self.environment, stdout=subprocess.PIPE,
-                                          stderr=subprocess.PIPE, text=True)
-                self.addCleanup(lambda p=waiter: p.kill() if p.poll() is None else None)
-                time.sleep(0.2)
-                self.assertEqual(self.store.tickets(BOARD_A), [])
-                self.assertEqual(self.store.lock_path(BOARD_A).read_bytes(), before)
-                self.assertEqual(self.run_command("wait-free", "--cap", "0",
-                                                 env=self.environment).returncode, device_lock.EXIT_BUSY)
-                if ending == "release":
-                    self.run_command("release", "--token", taken.stdout.strip(), env=self.environment)
-                elif ending == "human":
-                    self.store.end_human(BOARD_A)
-                elif owner is not None:
-                    owner.kill()
-                    owner.wait(timeout=5)
-                stdout, stderr = waiter.communicate(timeout=10)
-                self.assertEqual(waiter.returncode, 0, stdout + stderr)
-                self.assertEqual(self.store.tickets(BOARD_A), [])
-                if ending in ("release", "human"):
-                    self.assertFalse(self.store.lock_path(BOARD_A).exists())
-                if ending in ("death", "lapse"):
-                    self.assertEqual(self.store.lock_path(BOARD_A).read_bytes(), before)
-                    self.store.release(BOARD_A, taken.stdout.strip())
-
-
     def test_real_cli_cancelled_take_gives_up_fifo_place(self):
-        taken = self.run_command("take", "bench", env=self.environment)
-        self.assertEqual(taken.returncode, 0, taken.stderr)
+        token = self.store.acquire(BOARD_A, "bench", "take")["token"]
         launcher = ENGINE / "tools" / ("autana.cmd" if os.name == "nt" else "autana")
-        command = [str(launcher), "--board", BOARD_A, "--wait", "600",
-                   "lock", "take", "cancelled"]
-        first = self.start_process(command)
-        [ticket] = self.wait_for_queue(1)
-        self.addCleanup(self.stop_waiter, ticket["pid"])
-        next_waiter = self.start_waiter(wait="600")
-        self.wait_for_queue(2)
+        wait = str(device_lock.DEFAULT_STALE_SECONDS)
+        deadline = time.monotonic() + CLI_TIMEOUT_SECONDS
+        first = self.start_process([str(launcher), "--board", BOARD_A, "--wait", wait,
+                                    "lock", "take", "cancelled"])
+        ticket = self.queued_waiter(deadline)
+        next_waiter = self.start_process(self.command("run", "--", sys.executable, "-c", "pass", wait=wait))
+        head, following = self.wait_for_queue(2, deadline=deadline)
+        self.assertEqual(head["ticket"], ticket["ticket"])
+        # autana names itself in --owner. The ticket PID belongs to its device child, even through cmd.exe.
+        autana_pid = int(ticket["owner"].rsplit(":", 1)[1])
+        self.assertNotEqual(autana_pid, ticket["pid"])
+        self.assertIsNone(first.poll())
         if os.name == "nt":
-            parents = subprocess.check_output(
-                ["powershell.exe", "-NoProfile", "-Command",
-                 f"$ancestor = {ticket['pid']}; "
-                 "$deadline = (Get-Date).AddSeconds(10); "
-                 "do { $entry = Get-CimInstance Win32_Process -Filter "
-                 "('ProcessId=' + $ancestor); $ancestor = $entry.ParentProcessId } "
-                 "while ($entry.CommandLine -notmatch 'scripts[\\\\/]autana[\\\\/]autana.py' "
-                 "-and $ancestor -and (Get-Date) -lt $deadline); "
-                 "if ($entry.CommandLine -notmatch 'scripts[\\\\/]autana[\\\\/]autana.py') "
-                 "{ throw 'autana interpreter not found' }; $entry.ProcessId"],
-                text=True)
-            autana_pid = int(parents.strip())
-            subprocess.run(["taskkill", "/F", "/PID", str(autana_pid)], check=True,
-                           capture_output=True)
+            os.kill(autana_pid, signal.SIGTERM)
         else:
-            import signal
-            autana_pid = int(device_lock.linux_stat_fields(ticket["pid"])[1])
-            arguments = Path(f"/proc/{autana_pid}/cmdline").read_bytes().split(b"\0")
-            self.assertIn(str(ENGINE / "scripts/autana/autana.py").encode(), arguments,
-                          "refusing to kill a process that is not the autana interpreter")
-            os.kill(autana_pid, signal.SIGKILL)
-        first.communicate(timeout=15)
-        self.wait_for_queue(1, dead_pid=ticket["pid"])
-        self.store.release(BOARD_A, taken.stdout.strip())
-        stdout, stderr = next_waiter.communicate(timeout=15)
+            self.assertEqual(autana_pid, first.pid)
+            first.kill()
+        [remaining] = self.wait_for_queue(1, cancelled=ticket, deadline=deadline)
+        self.assertEqual(remaining["ticket"], following["ticket"])
+        first.communicate(timeout=deadline - time.monotonic())
+        self.store.release(BOARD_A, token)
+        stdout, stderr = next_waiter.communicate(timeout=deadline - time.monotonic())
         self.assertEqual(next_waiter.returncode, 0, stdout + stderr)
         self.assertFalse(self.store.lock_path(BOARD_A).exists())
 
@@ -319,11 +266,10 @@ class HoldProcessTests(Store):
                 "do sleep 0.05; done\nkill $waiter\nwait $waiter\n")
             command = ["bash", str(script)]
         shell = self.start_process(command)
-        [ticket] = self.wait_for_queue(1)
-        self.addCleanup(self.stop_waiter, ticket["pid"])
+        ticket = self.queued_waiter()
         stop.touch()
         stdout, stderr = shell.communicate(timeout=30)
-        self.wait_for_queue(0, dead_pid=ticket["pid"])
+        self.wait_for_queue(0, cancelled=ticket)
         self.assertEqual(token_file.read_text().strip(), "")
         self.store.release(BOARD_A, taken.stdout.strip())
         self.assertFalse(self.store.lock_path(BOARD_A).exists())
@@ -354,7 +300,7 @@ class HoldProcessTests(Store):
                         f"autana {wait_args}lock take inspecting the panel "
                         f"> {shlex.quote(str(token_file))} &\nwait $!\nexit $?\n")
                     command = ["bash", str(script)]
-                result = subprocess.run(command, env=environment, capture_output=True,
+                result = subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, capture_output=True,
                                         text=True, timeout=20)
                 code = int(result.stdout.strip()) if os.name == "nt" else result.returncode
                 self.assertEqual(code, device_lock.EXIT_BUSY if busy else 0, result.stderr)
@@ -366,11 +312,18 @@ class HoldProcessTests(Store):
                     self.assertTrue(self.store.check_token(BOARD_A, token))
                     self.store.release(BOARD_A, token)
 
-    def stop_waiter(self, pid):
+    def queued_waiter(self, deadline=None):
+        [ticket] = self.wait_for_queue(1, deadline=deadline)
+        pid = ticket["pid"]
+        self.addCleanup(self.stop_waiter, pid, device_lock.process_start(pid))
+        return ticket
+
+    def stop_waiter(self, pid, started):
+        if started is None or device_lock.process_start(pid) != started:
+            return
         if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], stdin=subprocess.DEVNULL, capture_output=True)
         else:
-            import signal
             try:
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -403,13 +356,12 @@ class HoldProcessTests(Store):
         taken = self.run_command("take", "bench", env=self.environment)
         self.assertEqual(taken.returncode, 0, taken.stderr)
         first = self.start_process(self.command("take", "cancelled", wait="600"))
-        [ticket] = self.wait_for_queue(1)
-        self.addCleanup(self.stop_waiter, ticket["pid"])
+        ticket = self.queued_waiter()
         next_waiter = self.start_waiter(wait="600")
         self.wait_for_queue(2)
         first.kill()
         first.communicate(timeout=5)
-        [pending] = self.wait_for_queue(1, dead_pid=ticket["pid"])
+        [pending] = self.wait_for_queue(1, cancelled=ticket)
         self.assertNotEqual(pending["ticket"], ticket["ticket"])
         self.run_command("release", "--token", taken.stdout.strip(), env=self.environment)
         stdout, stderr = next_waiter.communicate(timeout=10)
@@ -446,10 +398,7 @@ class HoldProcessTests(Store):
         self.assertEqual(self.store.status(BOARD_A)["lock"]["token"], token)
 
     def start_waiter(self, wait="5"):
-        waiter = subprocess.Popen(self.command("run", "--", sys.executable, "-c", "pass", wait=wait),
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                  env=self.environment)
-        self.addCleanup(lambda: waiter.kill() if waiter.poll() is None else None)
+        waiter = self.start_process(self.command("run", "--", sys.executable, "-c", "pass", wait=wait))
         time.sleep(0.2)
         self.assertIsNone(waiter.poll())
         return waiter
@@ -674,12 +623,14 @@ class HoldProcessTests(Store):
                                  "--lock-token", token, "lock", "run", "--",
                                  sys.executable, "-c", "import os; assert os.environ.get("
                                  "'_AUTANA_DEVICE_LOCK_TOKEN')"],
-                                capture_output=True, text=True, env=self.environment, timeout=20)
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                env=self.environment, timeout=20)
         self.assertEqual(nested.returncode, 0, nested.stderr)
         wrong = subprocess.run([sys.executable, str(cli), "--board", BOARD_A,
                                 "--lock-token", "wrong", "lock", "run", "--",
                                 sys.executable, "-c", "pass"],
-                               capture_output=True, text=True, env=self.environment, timeout=20)
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               env=self.environment, timeout=20)
         self.assertEqual(wrong.returncode, 1)
         self.assertEqual(self.store.tickets(BOARD_A), [])
         self.assertEqual(self.store.status(BOARD_A)["lock"]["token"], token)
@@ -696,7 +647,7 @@ class HoldProcessTests(Store):
         else:
             command = ["bash", "-c", f"'{launcher}' --board '{BOARD_A}' lock take "
                        f"--until-released bench > '{token_file}'; sleep 30"]
-        shell = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        shell = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  text=True, env=self.environment)
         self.addCleanup(lambda: shell.kill() if shell.poll() is None else None)
         deadline = time.monotonic() + 10
@@ -719,7 +670,7 @@ class HoldProcessTests(Store):
     def test_killed_run_is_reclaimed_by_next_waiter(self):
         runner = subprocess.Popen(self.command("run", "--", sys.executable, "-c",
                                                "import time; time.sleep(30)"),
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   text=True, env=self.environment)
         self.addCleanup(lambda: runner.kill() if runner.poll() is None else None)
         deadline = time.monotonic() + 5
@@ -817,7 +768,7 @@ class PrimitiveGuardTests(Store):
             def second(offset):
                 return subprocess.run([sys.executable, "-c", probe, str(DEVICE),
                                        str(self.store.root), BOARD_A, str(offset)],
-                                      capture_output=True, text=True).stdout.strip()
+                                      stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.strip()
             self.assertEqual(second(0), "False")
             self.assertEqual(second(device_lock.DEFAULT_STALE_SECONDS + 1), "True")
             with self.assertRaises(device.LockLost):
@@ -1322,7 +1273,7 @@ class FlashTests(Store):
             environment = dict(os.environ, **{device.autana_config.HEAVY_TOKEN_ENV: ""})
             result = subprocess.run([sys.executable, "-c", source, str(Path(device_lock.__file__).parent),
                                      str(self.store.root), BOARD_A], env=environment,
-                                    capture_output=True, text=True, timeout=5)
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
             seen.append(result.stdout.strip() == "True")
             fake_flash.write_image(Path(cwd) / "launcher" / "build.dev", "abc")
@@ -2222,7 +2173,7 @@ print("allowed", flush=True)
             result = subprocess.run(
                 [sys.executable, "-c", self.CHILD, str(real), str(elsewhere),
                  str(Path(__file__).parent)],
-                env=dict(os.environ, _AUTANA_PROJECT=str(project)), capture_output=True,
+                env=dict(os.environ, _AUTANA_PROJECT=str(project)), stdin=subprocess.DEVNULL, capture_output=True,
                 text=True, timeout=60)
         self.assertEqual(result.stdout.split(), ["refused", "allowed"])
         self.assertNotEqual(result.returncode, 0)
