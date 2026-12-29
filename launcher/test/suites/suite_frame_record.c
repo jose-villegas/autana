@@ -1123,6 +1123,7 @@ test_settings_written_read_back_field_by_field(void) {
     own.lod.tolerance_px = 2.75F;
     own.lod.far = !own.lod.far;
     own.texture.far_level = 3;
+    own.texture.light_dither = !own.texture.light_dither;
     own.settle.hold_frames = 9;
     uint8_t body[FRAME_RECORD_SETTINGS_LENGTH];
     TEST_ASSERT_EQUAL_size_t(FRAME_RECORD_SETTINGS_LENGTH, frame_record_settings_write(&own, body));
