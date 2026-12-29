@@ -197,9 +197,6 @@ class Sync(Isolated):
             self.sync(self.dir / "store", "JV.local/user")
 
 
-HUNG_SECONDS = 5
-
-
 class RemoteCalls(unittest.TestCase):
     """network_git on a real git: aliases stand in for a remote that hangs, fails or answers late."""
 
@@ -227,15 +224,18 @@ class RemoteCalls(unittest.TestCase):
                 f"[ $c -ge {n} ] && echo answered; [ $c -ge {n} ] || echo not yet $c >&2; [ $c -ge {n} ]")
 
     def test_a_hung_call_is_stopped_with_its_children_and_tried_again(self):
-        started = time.monotonic()
-        with self.assertRaises(subprocess.TimeoutExpired):
-            # Each attempt's deadline leaves a loaded machine time to start git and its shell.
-            self.call("echo started >> count; echo still connecting >&2; sleep 60", seconds=HUNG_SECONDS)
-        # The shell's sleep holds the output pipe: had only git been stopped, this would wait the full minute.
-        self.assertLess(time.monotonic() - started, 30)
-        self.assertEqual((self.dir / "count").read_text().split(), ["started"] * perf_index.NETWORK_ATTEMPTS)
-        self.assertIn(f"attempt 1 of {perf_index.NETWORK_ATTEMPTS}: no answer in {HUNG_SECONDS} s: still connecting",
-                      self.said)
+        count = self.dir / "count"
+        count.touch()
+        seconds = perf_index.NETWORK_SECONDS
+        # Each alias writes one byte after its diagnostic. Advance only the tree's clock by one deadline per byte.
+        with patch("process_tree.time") as clock, self.assertRaises(subprocess.TimeoutExpired):
+            clock.monotonic.side_effect = lambda: time.monotonic() + count.stat().st_size * seconds
+            self.call(f"echo still connecting >&2; printf x >> count; sleep {seconds}")
+        self.assertEqual(count.stat().st_size, perf_index.NETWORK_ATTEMPTS)
+        # TimeoutExpired gets stderr only when the pipes drain, including the child's copy.
+        for attempt in range(1, perf_index.NETWORK_ATTEMPTS + 1):
+            self.assertIn(f"attempt {attempt} of {perf_index.NETWORK_ATTEMPTS}: no answer in {seconds} s: "
+                          "still connecting", self.said)
 
     def test_a_failing_call_is_tried_until_it_answers_on_the_last_attempt(self):
         self.assertEqual(self.call(self.answering_on(perf_index.NETWORK_ATTEMPTS)), "answered")
