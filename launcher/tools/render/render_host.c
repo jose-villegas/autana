@@ -149,7 +149,7 @@ convert_frame(affine2x_t inverse, int out_w, int out_h, int32_t stride, uint8_t*
 /* The pixel at (x, y) of a converted frame, top-down. */
 static const uint8_t*
 frame_pixel(const uint8_t* buf, int32_t stride, int out_h, int x, int y) {
-    return buf + (size_t)(out_h - 1 - y) * stride + x * SCREENSHOT_BMP_PIXEL_BYTES;
+    return buf + ((size_t)(out_h - 1 - y) * stride) + (x * SCREENSHOT_BMP_PIXEL_BYTES);
 }
 
 /* The corner colour most of the frame's border shares: the background a

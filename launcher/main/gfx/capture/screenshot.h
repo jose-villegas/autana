@@ -15,7 +15,7 @@
  * no alpha), rounded up to the next multiple of 4. */
 static inline int32_t
 screenshot_bmp_row_stride(int32_t width) {
-    return ((width * SCREENSHOT_BMP_PIXEL_BYTES + 3) / 4) * 4;
+    return (((width * SCREENSHOT_BMP_PIXEL_BYTES) + 3) / 4) * 4;
 }
 
 static inline void

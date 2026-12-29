@@ -164,7 +164,7 @@ emit_rows(size_t row_bytes, size_t row_b64_bytes) {
     for (int32_t y = GFX_HEIGHT - 1; y >= 0; y--) {
         gfx_read_panel_row(y, pixels);
         for (int32_t x = 0; x < GFX_WIDTH; x++) {
-            screenshot_bmp_store_pixel(row + x * SCREENSHOT_BMP_PIXEL_BYTES, pixels[x]);
+            screenshot_bmp_store_pixel(row + (x * SCREENSHOT_BMP_PIXEL_BYTES), pixels[x]);
         }
         console_base64_encode(row, (int32_t)row_bytes, row_b64);
         row_b64[row_b64_bytes - 1] = '\0';
