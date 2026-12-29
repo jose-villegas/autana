@@ -117,6 +117,20 @@ class WallTests(unittest.TestCase):
         self.assertAlmostEqual(wall.plane, 0.0, places=6)
 
     @needs_llvm
+    def test_what_stands_out_of_a_wall_does_not_move_its_picture(self):
+        """Its edge would leave the wall round the corner. A row of frames, a balcony and lamps stay geometry."""
+        off = walls.REACH * TEXEL + 5.0
+        frames = [box for x in (20, 140, 280, 400) for box in ((x, 20, x + 20, 300), (x + 40, 20, x + 60, 300))]
+        for boxes in (frames, [(280, 100, 440, 180)], [(x, y, x + 10, y + 20) for x in (20, 440) for y in (20, 280)]):
+            scene = house()
+            for box in boxes:
+                grid(scene, box, off, 2, 2)
+            src, (wall,) = found(scene)
+            self.assertAlmostEqual(wall.plane, 0.0, places=6)
+            self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 2), wall.rows).any())
+            self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), wall.rows).all())
+
+    @needs_llvm
     def test_a_wall_takes_what_its_picture_prints(self):
         """A shutter's slats, some past LAYER, all in front of where the rays start or none."""
         for height, goes in ((LAYER + 0.5 * TEXEL, True), (LAYER + TEXEL, False)):
@@ -292,11 +306,28 @@ class WallTests(unittest.TestCase):
         self.assertAlmostEqual(wall.shape.area, WIDE * HIGH - 80 * 100, delta=1)
 
     @needs_llvm
+    def test_a_wall_leaves_the_front_across_the_house(self):
+        """A look in at the back meets the front's blinds from inside. The street sees them."""
+        front, deep = house(pane=None, steps=6), -1.5 * walls.BEHIND * TEXEL
+        grid(front, WINDOW, 0.0, 12, 1)
+        back = len(front.v)
+        for box in ((0, 0, WIDE, 120), (0, 220, WIDE, HIGH), (0, 120, 160, 220), (240, 120, WIDE, 220)):
+            grid(front, box, deep, 6, 2)
+        front.v[back:] = [(a, c, b) for a, b, c in front.v[back:]]
+        held = np.zeros(len(front.v), dtype=bool)
+        held[:back] = np.array(front.o[:back]) == 0
+        src, both = found(front, nearest=lambda points, normals: np.full(len(points), 100.0) * np.where(
+            (normals[:, 2] > 0) == (points[:, 2] > deep / 2), 1.0, np.inf), held=held)
+        rear, = (wall for wall in both if wall.axes[2][2] < 0)
+        self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 1), rear.rows).any())
+
+    @needs_llvm
     def test_the_outline_covers_a_pane_taken_from_an_opening_at_its_edge(self):
         door = (160.0, 0.0, 240.0, 220.0)
         src, (wall,) = found(grid(house(window=door, pane=None, steps=6), door, -20.0, 1, 1, 1))
         self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), wall.rows).all())
         self.assertAlmostEqual(wall.shape.area, WIDE * HIGH, delta=1)
+
     @needs_llvm
     def test_what_is_seen_from_behind_is_no_wall(self):
         self.assertEqual(found(house(), nearest=lambda points, normals: np.full(len(points), 100.0))[1], [])
@@ -304,6 +335,13 @@ class WallTests(unittest.TestCase):
     @needs_llvm
     def test_a_wall_that_saves_little_stays(self):
         self.assertEqual(found(house(pane=None))[1], [])
+
+    @needs_llvm
+    def test_a_wall_counts_only_what_it_takes_itself(self):
+        """What a wall beside it took is no saving of its own: it waits for the looser flatness, or stays."""
+        scene = grid(house(), (0, HIGH, WIDE, 2 * HIGH), -LAYER - 0.5, 2, 2)
+        _, (wall,) = found(grid(scene, (0, HIGH - 4, WIDE, HIGH + 4), 1.0, 12, 3))
+        self.assertAlmostEqual(wall.plane, 0.0)
 
     @needs_llvm
     def test_a_sign_in_the_wall_keeps_its_place(self):

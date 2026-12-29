@@ -210,6 +210,43 @@ def _inside(shape, count, rng):
     return points[shapely.contains_xy(shape, *points.T)][:count]
 
 
+def _with_parts(src, corners, wall, solid, used, query, texel):
+    """`wall` with the parts its outline closes around: every corner of one is inside the outline and none past REACH
+    or deeper than BEHIND, which may be the front across the house. One behind it goes when a ray of the picture meets
+    it: another may hang on the other side of a thin wall. The outline grows over what it takes."""
+    import shapely
+
+    (rows, axes, plane, shape), layer = wall[:4], LAYER * texel
+    low, high = np.reshape(shape.bounds, (2, 2))
+    spots = np.stack(np.meshgrid(*(np.arange(a, b, LOOK * texel) for a, b in zip(low, high))), axis=-1)
+    spots = wall.placed(spots.reshape(-1, 2), REACH * texel)
+    hit, _, face = query.first_hits(spots, np.broadcast_to(-axes[2], spots.shape))
+    shown = np.isin(np.arange(len(corners)), face[hit])
+    low, high = low - layer, high + layer
+    near = np.setdiff1d(np.flatnonzero(solid & ~used & (np.abs(corners[:, 0] @ axes[2] - plane) < DEEP * texel)
+                                       & (corners[:, 0] @ axes[:2].T > low).all(axis=1)
+                                       & (corners[:, 0] @ axes[:2].T < high).all(axis=1)), rows)
+    if not len(near):
+        return wall
+    near = np.flatnonzero(np.isin(src.tri_o, src.tri_o[near]) & solid)
+    near = np.setdiff1d(near, rows)
+    at = corners[near] @ axes.T
+    fits = shapely.contains_xy(shape.buffer(layer), at[..., 0], at[..., 1]).all(axis=1)
+    fits &= (at[..., 2] < plane + REACH * texel).all(axis=1) & (at[..., 2] >= plane - BEHIND * texel).all(axis=1)
+    part = _edge_parts(corners[near])
+    part = np.unique(np.column_stack([src.tri_o[near], part]), axis=0, return_inverse=True)[1].ravel()
+    behind = np.bincount(part, (at[..., 2] < plane - layer).any(axis=1)) > 0
+    behind &= np.bincount(part, shown[near]) == 0
+    fits = ~(behind | (np.bincount(part, ~fits) > 0))[part]
+    # A ledge at the outline's edge, a pane that spans an opening there.
+    flat = shapely.polygons(at[fits & ~used[near]][..., :2])
+    over = flat[(shapely.area(flat) > 0) & ~shapely.covers(shape, flat)]
+    if len(over):
+        shape = _joined(shapely.union_all([shape, *over]), texel).simplify(SLACK * texel)
+    near = near[fits]
+    return wall._replace(rows=np.union1d(rows, near[~used[near]]), shape=shape)
+
+
 def _tucked(back, walls, texel):
     """The outline of the wall `back`, run on behind those of `walls` that face its way in front of it and over the joint
     between, which only a moulding may have hidden."""
@@ -286,42 +323,15 @@ def find_walls(src, nearest, focal, texel, held, signs=(), log=print):
             hit, far, _ = query.first_hits(points, np.broadcast_to(-axes[2], points.shape))
             if (hit & (far < DEEP * texel)).mean() < CLOSED:
                 shape = shape.difference(gap)
-        # Every corner of a part it takes is inside the outline, and none is past REACH or BEHIND. One behind it
-        # goes when a ray of the picture meets it: another may hang on the other side of a thin wall.
-        low, high = np.reshape(shape.bounds, (2, 2))
-        spots = np.stack(np.meshgrid(*(np.arange(a, b, LOOK * texel) for a, b in zip(low, high))), axis=-1)
-        spots = wall.placed(spots.reshape(-1, 2), off)
-        hit, _, face = query.first_hits(spots, np.broadcast_to(-axes[2], spots.shape))
-        shown = np.isin(np.arange(len(corners)), face[hit])
-        low, high = low - layer, high + layer
-        near = np.setdiff1d(np.flatnonzero(solid & ~used & (np.abs(corners[:, 0] @ axes[2] - plane) < DEEP * texel)
-                                           & (corners[:, 0] @ axes[:2].T > low).all(axis=1)
-                                           & (corners[:, 0] @ axes[:2].T < high).all(axis=1)), rows)
-        if len(near):
-            near = np.flatnonzero(np.isin(src.tri_o, src.tri_o[near]) & solid)
-            near = np.setdiff1d(near, rows)
-            at = corners[near] @ axes.T
-            fits = shapely.contains_xy(shape.buffer(layer), at[..., 0], at[..., 1]).all(axis=1)
-            fits &= (at[..., 2] < plane + REACH * texel).all(axis=1) & (at[..., 2] >= plane - BEHIND * texel).all(axis=1)
-            part = _edge_parts(corners[near])
-            part = np.unique(np.column_stack([src.tri_o[near], part]), axis=0, return_inverse=True)[1].ravel()
-            behind = np.bincount(part, (at[..., 2] < plane - layer).any(axis=1)) > 0
-            behind &= np.bincount(part, shown[near]) == 0
-            fits = ~(behind | (np.bincount(part, ~fits) > 0))[part]
-            # The outline grows over what it takes: a ledge at its edge, a pane that spans an opening there.
-            flat = shapely.polygons(at[fits & ~used[near]][..., :2])
-            over = flat[(shapely.area(flat) > 0) & ~shapely.covers(shape, flat)]
-            if len(over):
-                shape = _joined(shapely.union_all([shape, *over]), texel).simplify(SLACK * texel)
-            near = near[fits]
-        stretch, rows = rows, np.union1d(rows, near[~used[near]])
-        if len(rows) < LEAST_TRIANGLES:
+        stretch, wall = rows, wall._replace(shape=shape)
+        wall = _with_parts(src, corners, wall, solid, used, query, texel)
+        if len(wall.rows) < LEAST_TRIANGLES:
             continue
         own.append(stretch)
-        used[rows] = True
-        untried[FLAT][rows] = untried[LAYER][rows] = False
-        walls.append(wall._replace(rows=rows, shape=shape))
-        log(f"wall: {shape.area / texel ** 2:.0f} texels, {len(rows)} triangles")
+        used[wall.rows] = True
+        untried[FLAT][wall.rows] = untried[LAYER][wall.rows] = False
+        walls.append(wall)
+        log(f"wall: {wall.shape.area / texel ** 2:.0f} texels, {len(wall.rows)} triangles")
     solid = ~alpha_tested(src.textures)[src.tri_m]
     walls = _without_met(src, corners, walls, own, solid & ~used, texel)
     log(f"walls: {len(walls)}, {len(walls[0].stays) if walls else 0} triangles stay with what rests against them")
