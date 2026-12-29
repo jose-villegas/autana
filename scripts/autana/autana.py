@@ -2135,7 +2135,7 @@ BOARD_FLAGS = (
      "every board command"),
     ("--board SERIAL", "USB serial or short id; -b is an alias",
      "every board command"),
-    ("--out PATH", "write the one capture here instead of the default path",
+    ("--out PATH", "write captures here. Repeated suite runs add -run1, -run2, ... before the last extension",
      "selftest, suite, monitor"),
     ("--expect-build-id ID", "refuse to run a suite unless the board, or the image `--flash` "
                              "just wrote, carries this BUILD_ID",

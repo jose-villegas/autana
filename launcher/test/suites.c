@@ -306,6 +306,6 @@ suites_run_request(const char* request, suite_run_t* run) {
 
 void
 suites_print_run(const suite_run_t* run) {
-    printf("\nRUNSUITE_COMPLETE name=%.*s found=%d selected=%d unmatched=%d skipped=%d\n", run->name_length, run->name,
-           run->found ? 1 : 0, run->selected, run->unmatched, run->skipped ? 1 : 0);
+    printf("\nRUNSUITE_COMPLETE name=%.*s found=%d selected=%d unmatched=%d skipped=%d refused=%d\n", run->name_length,
+           run->name, run->found ? 1 : 0, run->selected, run->unmatched, run->skipped ? 1 : 0, run->refused ? 1 : 0);
 }

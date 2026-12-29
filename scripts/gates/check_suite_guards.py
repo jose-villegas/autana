@@ -30,6 +30,25 @@ def registrations(code):
     return REGISTRATION.finditer(code.replace("\\\n", " \n"))
 
 
+def registered_suites(root):
+    """{name: on request} for each runnable suite under launcher/, build output aside."""
+    found = {}
+    for folder in sorted((Path(root) / "launcher").glob("*")):
+        if folder.name.startswith("build"):
+            continue
+        for source in folder.rglob("*.c") if folder.is_dir() else [folder]:
+            if source.suffix != ".c":
+                continue
+            text = source.read_text(encoding="utf-8", errors="replace")
+            if "SUITE_" not in text:
+                continue
+            for registration in registrations(platform_source(clean_source(text), True)):
+                kind, name = registration.groups()
+                if not kind.startswith("HOST_ONLY"):
+                    found[name] = kind.endswith("_ON_REQUEST")
+    return found
+
+
 def registers(text, suite):
     """Whether the named suite is registered by this source."""
     return any(match[2] == suite for match in registrations(platform_source(clean_source(text), None)))
