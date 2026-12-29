@@ -13,7 +13,7 @@
 
 r3d_skin_light_transfer_t*
 scene_light_transfer_take(const scene_t* scene) {
-    r3d_skin_light_transfer_t* transfer = scene_allocate(sizeof *transfer, MEMORY_FAST);
+    r3d_skin_light_transfer_t* transfer = scene_allocate(sizeof *transfer, MEMORY_INTERNAL_FIRST);
     if (transfer != NULL) {
         r3d_skin_light_transfer_build(scene->tonemap_white, transfer);
     }

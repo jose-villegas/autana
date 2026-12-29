@@ -70,7 +70,7 @@ indexed_frame(void) {
 static bool
 alloc_indexed_image(int grid_w, int grid_h) {
     const size_t bytes = (size_t)grid_w * (size_t)grid_h;
-    indexed_image = memory_alloc(bytes, MEMORY_FAST);
+    indexed_image = memory_alloc(bytes, MEMORY_INTERNAL_FIRST);
 #ifdef ESP_PLATFORM
     if (indexed_image == NULL) {
         ESP_LOGE(TAG, "Could not allocate %u byte index image", (unsigned)bytes);
@@ -79,6 +79,7 @@ alloc_indexed_image(int grid_w, int grid_h) {
     return indexed_image != NULL;
 }
 
+/* Keep the grid within the picture budget MEMORY_FAST leaves on chip. */
 static bool
 picture_fits_reserve(int grid_w, int grid_h) {
     return (size_t)grid_w * (size_t)grid_h <= MEMORY_FAST_INTERNAL_RESERVE;

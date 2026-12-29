@@ -267,7 +267,7 @@ test_real_time_frame_profile(void) {
     {
         const scenario_path_t path = enter_scenario(); /* it sets the cleanups afresh */
         suite_add_test_cleanup(release_run);
-        run = memory_alloc(sizeof *run, MEMORY_FAST);
+        run = memory_alloc(sizeof *run, MEMORY_INTERNAL_FIRST);
         TEST_ASSERT_NOT_NULL(run);
         *run = (profile_run_t){.path = path, .playback = {scenario_row(), (int64_t)path.duration_ms * MATH_US_PER_MS}};
     }

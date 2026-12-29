@@ -120,7 +120,7 @@ release(void) {
 static void
 fixture(bool rotating) {
     motion = memory_alloc(MOTION_FRAME_COUNT * sizeof *motion, MEMORY_PSRAM);
-    trials = memory_alloc((BENCH_CYCLE_WARM_REPS + 1) * sizeof *trials, MEMORY_FAST);
+    trials = memory_alloc((BENCH_CYCLE_WARM_REPS + 1) * sizeof *trials, MEMORY_INTERNAL_FIRST);
     suite_set_test_cleanup(release);
     TEST_ASSERT_NOT_NULL(motion);
     TEST_ASSERT_NOT_NULL(trials);

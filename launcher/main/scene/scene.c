@@ -288,7 +288,7 @@ open_lod_bits(scene_t* scene) {
     if (words == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
     }
-    scene->lod_bits = scene_allocate(words * sizeof(uint32_t), MEMORY_FAST);
+    scene->lod_bits = scene_allocate(words * sizeof(uint32_t), MEMORY_INTERNAL_FIRST);
     if (scene->lod_bits == NULL) {
         return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
     }
@@ -359,7 +359,7 @@ open_batches(scene_t* scene, const asset_pack_t* pack) {
     if (asset->batch_count == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
     }
-    scene->chunks = scene_allocate(sizeof *scene->chunks * asset->chunk_count, MEMORY_FAST);
+    scene->chunks = scene_allocate(sizeof *scene->chunks * asset->chunk_count, MEMORY_INTERNAL_FIRST);
     if (scene->chunks == NULL) {
         return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
     }

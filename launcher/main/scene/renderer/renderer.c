@@ -73,7 +73,7 @@ renderer_reserve_lod(entity_t entity, size_t words) {
         return false;
     }
     const size_t total = scene->lod_bit_words + more;
-    uint32_t* storage = scene_allocate(total * sizeof(*storage), MEMORY_FAST);
+    uint32_t* storage = scene_allocate(total * sizeof(*storage), MEMORY_INTERNAL_FIRST);
     if (storage == NULL) {
         return false;
     }

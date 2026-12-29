@@ -103,7 +103,7 @@ static console_stream_t*
 open_stream(const char* tag, size_t bytes, console_stream_fill_fn fill, void* arg, uint8_t* storage, uint8_t* packet,
             bool bounded, unsigned priority, int core) {
     /* The tick interrupt can unlink a timed-out task from the ring's wait lists. */
-    console_stream_t* stream = memory_alloc(sizeof *stream, fill == NULL ? MEMORY_INTERNAL : MEMORY_FAST);
+    console_stream_t* stream = memory_alloc(sizeof *stream, fill == NULL ? MEMORY_INTERNAL : MEMORY_INTERNAL_FIRST);
     if (stream == NULL) {
         return NULL;
     }

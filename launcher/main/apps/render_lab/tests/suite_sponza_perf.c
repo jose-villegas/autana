@@ -104,7 +104,7 @@ bench_close(void) {
 
 static bench_t*
 bench_open(const r3d_instance_t* instance) {
-    bench_t* b = memory_alloc(sizeof(*b), MEMORY_FAST);
+    bench_t* b = memory_alloc(sizeof(*b), MEMORY_INTERNAL_FIRST);
     TEST_ASSERT_NOT_NULL(b);
     *b = (bench_t){0};
     open_bench = b;
@@ -114,7 +114,7 @@ bench_open(const r3d_instance_t* instance) {
     if (b->instance.lod_coarse == NULL && instance->mesh->lod_group_count > 0) {
         /* All clear, as a scene's renderer starts: the finest level until a draw picks. */
         const size_t words = R3D_LOD_STATE_WORDS(instance->mesh->lod_group_count);
-        b->coarse = memory_alloc(words * sizeof(*b->coarse), MEMORY_FAST);
+        b->coarse = memory_alloc(words * sizeof(*b->coarse), MEMORY_INTERNAL_FIRST);
         TEST_ASSERT_NOT_NULL(b->coarse);
         memset(b->coarse, 0, words * sizeof(*b->coarse));
         b->instance.lod_coarse = b->coarse;
