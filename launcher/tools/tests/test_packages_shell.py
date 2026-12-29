@@ -18,6 +18,8 @@ import port_guard  # noqa: E402,F401  (before device: no test reaches a real boa
 import device  # noqa: E402
 import package_requires  # noqa: E402
 import packages  # noqa: E402
+sys.path.insert(0, str(BUILD.parent))
+from render.engine_sources import engine_sources  # noqa: E402
 
 SHELL = device.git_bash() if os.name == "nt" else shutil.which("sh")
 ALONE = ROOT / "launcher/test/check_packages_alone.sh"
@@ -250,10 +252,12 @@ class EngineSources(FixtureLauncher):
             (self.launcher / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / "launcher" / name, self.launcher / name)
         (self.launcher / packages.board_include_dir().relative_to(ROOT / "launcher")).mkdir(parents=True)
-        result = subprocess.run(["cmake", "-P", str(self.launcher / "tools/render/engine_sources.cmake")],
-                                capture_output=True, text=True, timeout=120)
-        self.assertEqual(0, result.returncode, result.stderr)
-        return [Path(line).relative_to(self.launcher).as_posix() for line in result.stdout.splitlines()]
+        profile = os.environ.get("DEVICE_PROFILE") or "esp32s3"
+        self.write(f"tools/device/device_profiles/{profile}.sh", "DP_PSRAM_BYTES=123456\n")
+        sources, flags = engine_sources(script=self.launcher / "tools/render/engine_sources.cmake")
+        self.assertIn("-DAPP_ARENA_HOST_PSRAM_BYTES=123456", flags)
+        self.assertIn(f"-I{self.launcher.as_posix()}/test/stubs", flags)
+        return [path.relative_to(self.launcher).as_posix() for path in sources]
 
     def test_every_c_file_below_a_renderer_folder_and_nothing_else(self):
         for name in ("main/render/x.c", "main/render/deep/y.c", "main/render/x.h", "main/anim/z.c",

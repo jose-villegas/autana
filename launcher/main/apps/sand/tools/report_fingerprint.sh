@@ -40,44 +40,16 @@
 # done when a behavioural change has been reviewed and accepted.
 
 set -eu
-
-# This file lives at main/apps/sand/tools/, four levels below launcher/ -
-# tools -> sand -> apps -> main -> launcher - resolved the same way as
-# report_reactions.sh and report_performance.sh beside it.
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SAND_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
-MAIN_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd)
-LAUNCHER_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../../../.." && pwd)
-
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=build_report.sh
+. "$SCRIPT_DIR/build_report.sh"
 BASELINE="$SCRIPT_DIR/fingerprint_baseline.txt"
-BUILD_DIR="$SCRIPT_DIR/build"
-
-# --- find a compiler -------------------------------------------------------
-# Sourced, not copied - see tools/build/find_cc.sh's own top comment.
-# shellcheck source=../../../../tools/build/find_cc.sh
-. "$LAUNCHER_DIR/tools/build/find_cc.sh"
-# shellcheck source=../../../../tools/build/packages.sh
-. "$LAUNCHER_DIR/tools/build/packages.sh"
-
-if ! CC_BIN=$(find_cc); then
-    echo "No C compiler found." >&2
-    echo "  Windows: winget install BrechtSanders.WinLibs.POSIX.UCRT" >&2
-    echo "  Debian:  sudo apt install build-essential" >&2
-    exit 1
-fi
-
-# Same flags as run_tests.sh, deliberately copied rather than relaxed: this
-# tool's output is used to accept or reject changes, so it has no business
-# being built more loosely than the tests whose verdict it supplements.
-# -Wno-unused-parameter is part of that set, not a concession made here -
-# the app's own sources do not build without it.
-CFLAGS="-std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -g -O1"
-
 # Debian and CI have only python3; a Windows install has only python.
 PYTHON=$(command -v python3 || command -v python) || {
     echo "No python found." >&2
     exit 1
 }
+
 
 mkdir -p "$BUILD_DIR"
 for MODE in normal forced; do
@@ -88,23 +60,8 @@ for MODE in normal forced; do
         FORCE_FLAG="-DSAND_FORCE_WORK"
     fi
 
-    # The portable half of the app only. app_sand.c and sand_ui.c are the
-    # hardware-facing entry points (the apps/<name>/app_*.c convention in
-    # docs/firmware/Building-an-App.md) and do not belong in a host build;
-    # palette.c and row_runs.c
-    # are draw-path concerns the grid state does not depend on.
-    # shellcheck disable=SC2086
-    "$CC_BIN" $CFLAGS $FORCE_FLAG $(firmware_includes "$LAUNCHER_DIR") -I "$SAND_DIR" \
+    compile_sand_report -g -O1 "$FORCE_FLAG" \
         "$SCRIPT_DIR/grid_fingerprint.c" "$LAUNCHER_DIR/packages/hash/src/name_hash64.c" \
-        "$MAIN_DIR/core/job.c" \
-        "$SAND_DIR/sand.c" \
-        "$SAND_DIR/sand_chunk_sched.c" \
-        "$SAND_DIR/sand_impulse.c" \
-        "$SAND_DIR/sand_reactions.c" \
-        "$SAND_DIR/sand_plants.c" \
-        "$SAND_DIR/sand_gas.c" \
-        "$SAND_DIR/sand_liquid.c" \
-        "$SAND_DIR/material.c" \
         -o "$OUT_BIN"
 
     # MinGW appends .exe; elsewhere the plain name is produced.
@@ -113,7 +70,7 @@ for MODE in normal forced; do
 done
 
 COVERED=1
-"$PYTHON" "$MAIN_DIR/../../scripts/gates/check_skip_facts.py" --coverage "$BUILD_DIR/skip.normal.txt"     --coverage "$BUILD_DIR/skip.forced.txt" "$SAND_DIR" || COVERED=0
+"$PYTHON" "$LAUNCHER_DIR/../scripts/gates/check_skip_facts.py" --coverage "$BUILD_DIR/skip.normal.txt"     --coverage "$BUILD_DIR/skip.forced.txt" "$SAND_DIR" || COVERED=0
 
 # The forced build against the normal one, not against the baseline: a
 # skip that drops work makes the normal build differ, while the forced one

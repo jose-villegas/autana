@@ -60,7 +60,6 @@ TEST_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 MAIN_DIR=$(CDPATH= cd -- "$TEST_DIR/../main" && pwd)
 # shellcheck disable=SC1007
 LAUNCHER_DIR=$(CDPATH= cd -- "$TEST_DIR/.." && pwd)
-TLSF_DIR="$LAUNCHER_DIR/../third_party/tlsf"
 # A build dir holds one host_tests binary and its logs, so runs in one dir
 # take turns (build_lock.py, below); --build-dir lets two runs (two terminals,
 # a sweep script beside a manual run) go at once.
@@ -202,8 +201,10 @@ if ! command -v cmake > /dev/null 2>&1; then
 fi
 # cmake, like make below, is a native program and reads native paths.
 . "$TEST_DIR/../../scripts/lib/native_path.sh"
+ENGINE=$(cmake -DENGINE_PART=tests -P "$(to_native "$LAUNCHER_DIR/tools/render/engine_sources.cmake")")
+ENGINE_FLAGS=$(printf '%s\n' "$ENGINE" | awk '/^-I/ { print "-I"; print substr($0, 3) }')
 SOURCES="$SOURCES
-$(cmake -P "$(to_native "$LAUNCHER_DIR/tools/render/engine_sources.cmake")")"
+$(printf '%s\n' "$ENGINE" | sed '/^-/d')"
 # shellcheck source=../tools/build/ui_sources.sh
 . "$LAUNCHER_DIR/tools/build/ui_sources.sh"
 for shared_source in $UI_SOURCES; do
@@ -278,7 +279,7 @@ case "${1:-}" in
             $(firmware_includes "$LAUNCHER_DIR") \
             -I "$TEST_DIR" $(testkit_includes "$TEST_DIR/..") -I "$TEST_DIR/stubs" \
             -I "$TEST_DIR/../components/microui/include" \
-            -I "$TLSF_DIR" -I "$TLSF_DIR/include" \
+            "$ENGINE_FLAGS" \
             -I "$TEST_DIR/../tools/gen" -I "$TEST_DIR/../tools/r3d" $HEAP_ARENA_DEFINES \
             -include "$TEST_DIR/timing.h"
         exit 0
@@ -418,8 +419,8 @@ FIRMWARE_INC=""
 for include_dir in $(firmware_include_dirs "$LAUNCHER_DIR"); do
     FIRMWARE_INC="$FIRMWARE_INC -I $(native "$include_dir")"
 done
-TLSF_N=$(native "$TLSF_DIR")
-COMMON_INC="-I $TLSF_N -I $TLSF_N/include $FIRMWARE_INC -I $TEST_N $(testkit_includes "$LAUNCHER_N") -I $TEST_N/stubs"
+ENGINE_FLAGS=$(printf '%s\n' "$ENGINE_FLAGS" | squash | paste -sd ' ' -)
+COMMON_INC="$ENGINE_FLAGS $FIRMWARE_INC -I $TEST_N $(testkit_includes "$LAUNCHER_N") -I $TEST_N/stubs"
 TEST_INC="$COMMON_INC -I $LAUNCHER_N/components/microui/include -I $LAUNCHER_N/tools/gen -I $LAUNCHER_N/tools/r3d"
 LDFLAGS="-Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free -Wl,--wrap=asset_store_load -Wl,--wrap=asset_store_backend_report -Wl,--wrap=job_try_core1 -Wl,--wrap=job_run_steered -Wl,--wrap=draw_line_ex -pthread -lm"
 

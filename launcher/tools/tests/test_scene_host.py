@@ -31,7 +31,7 @@ class SceneHostPrograms(unittest.TestCase):
 
     def test_playback_probe_builds(self):
         with tempfile.TemporaryDirectory() as directory:
-            build_probe(host_cc(), PROBE_SOURCES, directory, scene_host.FLAGS)  # raises when it does not
+            build_probe(host_cc(), PROBE_SOURCES, directory, scene_host)  # raises when it does not
 
 
 if __name__ == "__main__":
