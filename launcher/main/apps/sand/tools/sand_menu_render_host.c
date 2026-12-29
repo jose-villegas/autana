@@ -44,11 +44,6 @@ static bool pending;
 static bool open_dither;
 static affine2x_t transform;
 
-int
-display_quarter_now(void) {
-    return DISPLAY_PORTRAIT;
-}
-
 static bool
 options(int argc, char** argv) {
     for (int i = 0; i < argc; i++) {
@@ -70,6 +65,7 @@ options(int argc, char** argv) {
 
 static bool
 setup(int quarter) {
+    render_host_set_display_quarter(DISPLAY_PORTRAIT);
     sand_mode_swatches(sand_dither_none_lut, sand_palette256_lut, GFX_INDEXED_PALETTE_SIZE, SAND_PALETTE_UI_ENTRIES,
                        mode_swatches);
     ui_init();

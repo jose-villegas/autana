@@ -1,7 +1,5 @@
 /* Render real firmware drawing code on a host, to a BMP, with synthetic time
- * and input (no live board data); options are in docs/tools/Render-Harness.md.
- * render_host answers display_quarter_now with the run's quarter
- * (render_host_quarter.c), so the shell's home edge follows it. */
+ * and input (no live board data); options are in docs/tools/Render-Harness.md. */
 #ifndef RENDER_HOST_H
 #define RENDER_HOST_H
 
@@ -139,6 +137,8 @@ bool render_host_open(const frame_provider_t* provider, int argc, char** argv, i
 /* The open run's frame: its count and dt as the options and the provider's
  * defaults set them, and its index so far. */
 const provider_frame_t* render_host_frame(void);
+/* Override the run's quarter for display_quarter_now without rotating the canvas. */
+void render_host_set_display_quarter(int quarter);
 /* Draw one composed frame; advance its index by one and elapsed time by dt_ms. */
 void render_host_step(uint32_t dt_ms, const input_t* input);
 /* Draw warm-up frames for the frame watch, write the saved image and close
