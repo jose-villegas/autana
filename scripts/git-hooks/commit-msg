@@ -1,0 +1,10 @@
+#!/bin/sh
+# shellcheck source=gates.sh
+. "$(dirname -- "$0")/gates.sh"
+if [ ! -f "$GATES/check_attribution.py" ]; then
+    exit 0
+fi
+# shellcheck source=../lib/python.sh
+. "$GATES/../lib/python.sh"
+PYTHON=$(find_python) || exit 1
+exec "$PYTHON" "$GATES/check_attribution.py" "$1"
