@@ -209,12 +209,10 @@ def affected_files(texts, changed, direct):
             and include_closure(path, direct).intersection(changed)}
 
 
-def scan(texts, candidates=None, *, direct, full=False):
+def scan(texts, candidates=None, *, direct):
     clean = {name: blank_comments(text) for name, text in texts.items()
              if protocol_source(name, text)}
     eligible = {name: text for name, text in texts.items() if eligible_c(name, text)}
-    if full:
-        require_inputs(eligible, "eligible C/C++ sources at HEAD")
     index = ConstantIndex(eligible)
     hits, logged, errors = {}, [], []
     owners = defaultdict(list)
@@ -288,8 +286,9 @@ def main(argv=None, root=None):
     started = time.perf_counter()
     try:
         head_texts = revision_tree(root, "HEAD")
+        require_inputs(any(eligible_c(*file) for file in head_texts.items()), "eligible C/C++ sources at HEAD")
         if args.report:
-            hits, logged, errors = scan(head_texts, direct=include_graph(head_texts, include_roots), full=True)
+            hits, logged, errors = scan(head_texts, direct=include_graph(head_texts, include_roots))
             report(hits)
             grown = []
             old = {}
@@ -303,7 +302,7 @@ def main(argv=None, root=None):
             base_changed = {renames.get(path, path) for path in changed} | deleted
             candidates = affected_files(head_texts, changed, head_direct) | {
                 reverse_renames.get(path, path) for path in affected_files(base_texts, base_changed, base_direct)}
-            hits, logged, errors = scan(head_texts, candidates, direct=head_direct, full=True)
+            hits, logged, errors = scan(head_texts, candidates, direct=head_direct)
             old, _, _ = scan(base_texts, {renames.get(path, path) for path in candidates}, direct=base_direct)
             compared = set(hits) | {(reverse_renames.get(path, path), rule) for path, rule in old}
             old = {(path, rule): old.get((renames.get(path, path), rule), []) for path, rule in compared}

@@ -43,7 +43,7 @@ import pathlib
 import re
 import sys
 
-from tracked import tracked_files
+from tracked import require_inputs, tracked_files
 
 MAIN = "launcher/main/main.c"
 SHELL = "launcher/main/shell/"
@@ -157,6 +157,7 @@ def main(argv):
         print("usage: check_shell_firmware.py", file=sys.stderr)
         return 2
     found = problems(".")
+    require_inputs([rel for rel in tracked_files(".") if rel != MAIN and is_shell(rel)], f"sources under {SHELL}")
     for line in found:
         print(line)
     print(f"{len(found)} vendor firmware use(s) in {MAIN} and {SHELL}")

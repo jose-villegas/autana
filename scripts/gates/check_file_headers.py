@@ -96,9 +96,12 @@ def module_problems(root, files, full):
     return found
 
 
-def purpose_problems(root, files):
+def purpose_problems(root, files, full):
     found = []
-    for path in sources(root, extensions=(*HEADER_EXTENSIONS, ".py")):
+    paths = list(sources(root, extensions=(*HEADER_EXTENSIONS, ".py")))
+    if full:
+        require_inputs(paths, "headers or Python modules")
+    for path in paths:
         rp = path.relative_to(root).as_posix()
         if files is not None and rp not in files:
             continue
@@ -111,7 +114,7 @@ def problems(root=".", files=None, *, full=False):
     found = module_problems(root, files, full)
     # A module already named for its missing header is not named again for each file of it.
     named = {module_of(line.split(":", 1)[0]) for line in found}
-    return found + [line for line in purpose_problems(root, files) if module_of(line.split(":", 1)[0]) not in named]
+    return found + [line for line in purpose_problems(root, files, full) if module_of(line.split(":", 1)[0]) not in named]
 
 
 def main():

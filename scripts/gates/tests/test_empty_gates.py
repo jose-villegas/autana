@@ -9,6 +9,9 @@ import unittest
 import gate_tree
 
 GATES = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(GATES))
+import tracked  # noqa: E402
+
 FULL_SCANS = """\
 check_autana_source .
 check_comment_layers
@@ -35,6 +38,7 @@ check_doc_constants --docs-ref HEAD
 strip_comment_rules --check ."""
 
 
+@unittest.skipIf(tracked.held_as_submodule(), "a repository holding the engine may lack its inputs")
 class EmptyScanTests(unittest.TestCase):
     def assert_empty(self, root, command):
         script, *args = command.split()
@@ -54,7 +58,8 @@ class EmptyScanTests(unittest.TestCase):
     def test_discovery_after_filtering(self):
         for command, path, text in (
             ("check_style_audit --rule MODEL-NAMED-TOOL", "scripts/tool.py", "pass"),
-            ("check_style_audit --rule MODEL-NAMED-TOOL", "demo/model.obj", "model"),
+            ("check_file_headers", "launcher/main/main.c", "/* Main. */"),
+            ("check_shell_firmware", "launcher/main/main.c", "int x;"),
             ("check_suite_guards --launcher .", "main/suite_stub.c", "// SUITE_REGISTER(run_stub);"),
             ("check_comment_layers", "launcher/main/apps/demo/app_demo.c", "int demo;"),
             ("check_skip_facts .", "sand.c", "int x;"),

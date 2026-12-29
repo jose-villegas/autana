@@ -111,13 +111,12 @@ def runner_has_tests(code, name):
     return False
 
 
-def violations(text, registered):
+def violations(text):
     code = clean_source(text)
     possible = platform_source(code, None)
     platforms = {target: platform_source(code, target == "device") for target in ("host", "device")}
     for match in registrations(possible):
         kind, name = match.groups()
-        registered.add(name)
         line = code.count("\n", 0, match.start(1)) + 1
         for target, source in platforms.items():
             if source[match.start(1):match.end(1)] != kind:
@@ -136,14 +135,14 @@ def main():
     launcher = args.launcher
     roots = launcher / "test/suites", launcher / "main", launcher / "packages"
     paths = args.paths or sorted(path for root in roots for path in root.rglob("suite_*.c"))
+    if not args.paths:
+        require_inputs(any(True for path in paths for _ in registrations(clean_source(path.read_text(encoding="utf-8")))),
+                       "suite registrations")
     failed = False
-    registered = set()
-    for path in require_inputs(paths, "suite files"):
-        for line, issue in violations(path.read_text(encoding="utf-8"), registered):
+    for path in paths:
+        for line, issue in violations(path.read_text(encoding="utf-8")):
             print(f"{path}:{line}: {issue}", file=sys.stderr)
             failed = True
-    if not args.paths:
-        require_inputs(registered, "suite registrations")
     return int(failed)
 
 

@@ -17,8 +17,11 @@ SKIP = {"build", "build.dev", "build.diag", "build.qemu", "build.qemu.perf", "bu
 def held_as_submodule(folder=pathlib.Path(__file__).resolve().parent):
     """Whether `folder` sits in a submodule. A hook's GIT_DIR names another repository, so it is not asked of that."""
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    return bool(subprocess.run(["git", "rev-parse", "--show-superproject-working-tree"], cwd=folder, env=env,
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.strip())
+    result = subprocess.run(["git", "rev-parse", "--show-superproject-working-tree"], cwd=folder, env=env,
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if result.returncode and "not a git repository" not in result.stderr:
+        raise RuntimeError(f"git rev-parse in {folder} failed: {result.stderr.strip()}")
+    return bool(result.stdout.strip())
 
 
 def require_inputs(items, label, *, engine=False):

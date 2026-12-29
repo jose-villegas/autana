@@ -138,6 +138,9 @@ def main():
     parser.add_argument("--sites", action="store_true")
     parser.add_argument("--coverage", type=pathlib.Path, action="append")
     args = parser.parse_args()
+    if args.root == ROOT and not ROOT.is_dir():
+        print("skip facts: no sand app")
+        return 0
     if args.coverage:
         return coverage(args.root, args.coverage)
     if args.sites:
