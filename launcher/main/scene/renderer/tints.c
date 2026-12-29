@@ -268,6 +268,20 @@ had_tints(const scene_renderer_t* then) {
     return then->tints != NULL && then->tints_colors == then->mesh.colors;
 }
 
+/* Has saved `then`, taken before its tints were made, hold those `r` made
+ * since: tints are their mesh's and textures', not a frame's. A restore that
+ * freed them would have every redraw of a held frame make them again. */
+static void
+take_up(scene_renderer_t* then, const scene_renderer_t* r) {
+    const bool since = then->tints_colors == NULL && r->tints != NULL && r->tints_colors == then->mesh.colors;
+    if (since && then->texturing == r->texturing) {
+        then->tints = r->tints;
+        then->tints_colors = r->tints_colors;
+        then->tints_merged = r->tints_merged;
+        then->mesh.tints = then->mesh.texturing == &then->texturing->texturing ? r->tints : NULL;
+    }
+}
+
 /* Makes the tints saved `then` had, merged as they were, whatever the room. */
 static bool
 make_again(scene_renderer_t* r, const scene_renderer_t* then) {
@@ -296,10 +310,14 @@ scene_tints_checkpoint_prepare(checkpoint_t* saved, scene_t* scene) {
     }
     uint8_t* renderers = block->data + ((const uint8_t*)scene->renderers - (const uint8_t*)scene);
     scene_renderer_t then;
+    bool waits = false;
     /* All that differ go first: those made again may need their room. */
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_t* r = &scene->renderers[i];
         memcpy(&then, renderers + ((size_t)i * sizeof then), sizeof then);
+        take_up(&then, r);
+        memcpy(renderers + ((size_t)i * sizeof then), &then, sizeof then);
+        waits |= then.mesh.texturing != NULL && then.tints_colors == NULL;
         const bool held = had_tints(&then) && r->tints != NULL && r->tints_colors == then.tints_colors
                           && r->tints_merged == then.tints_merged;
         if (!held && r->tints != NULL) {
@@ -309,6 +327,9 @@ scene_tints_checkpoint_prepare(checkpoint_t* saved, scene_t* scene) {
             r->mesh.tints = NULL;
             scene->tints_due = true;
         }
+    }
+    if (!waits) {
+        CHECKPOINT_FIELD_SET(block, scene_t, tints_due, waits); /* the next draw looks at its room instead */
     }
     for (int i = 0; i < scene->renderer_count; i++) {
         scene_renderer_t* r = &scene->renderers[i];
