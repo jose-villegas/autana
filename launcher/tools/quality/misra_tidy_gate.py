@@ -87,6 +87,8 @@ def main():
     if missing:
         sys.exit("unmeasured main files: " + ", ".join(missing))
     files = [name for name in sources if first_party(Path(name).resolve())]
+    if not files:
+        sys.exit("no first-party files selected for MISRA checks")
     checks = (args.fix,) if args.fix else CHECKS
     command = complexity.clang_tidy_cmd(clang_tidy, db_path)
     command += ["--checks=-*," + ",".join(checks)]

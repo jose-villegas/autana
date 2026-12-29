@@ -1,4 +1,5 @@
 """Formatting and asset gates exercised in isolated scratch trees."""
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -63,6 +64,21 @@ class ShellGateTests(ShellGateTestCase):
         result = run()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('dash -n tool ... FAILED', result.stdout)
+
+    def test_release_symbols_need_nm_output_and_reject_suite_symbols(self):
+        gate = ROOT / 'launcher/tools/build/check_release_symbols.sh'
+        nm = self.root / 'nm'
+        nm.write_text('#!/bin/sh\nprintf "%s\\n" "$SYMBOL"\n', newline='\n')
+        nm.chmod(0o755)
+        elf = self.root / 'launcher.elf'
+        elf.touch()
+        for row, status in [('42000000 T suite_probe', 1), ('42000000 T app_main', 0), ('', 2)]:
+            with self.subTest(row=row):
+                result = subprocess.run([self.shell, str(gate), str(elf)], capture_output=True, text=True,
+                                        env=dict(os.environ, NM=nm.as_posix(), SYMBOL=row))
+                self.assertEqual(result.returncode, status, result.stderr)
+                if not row:
+                    self.assertIn('no defined symbols', result.stderr)
 
     def test_empty_script_scans(self):
         self.git('init', '-q')

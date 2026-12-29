@@ -54,6 +54,8 @@ def problems(text, sweeps, image=b""):
     """What is wrong with the image's tuning calls, as messages. `image` is
     the loaded image, where a taken function address sits as data."""
     addresses = function_addresses(text)
+    if not addresses:
+        return ["no functions in disassembly"]
     taken = {name for name, address in addresses.items()
              if name in (TUNING, WRAPPER) and holds_word(image, address)}
     if not sweeps:
@@ -85,7 +87,10 @@ def main(argv):
     text = subprocess.run([xtensa_tool("objdump"), "-d", str(elf)], capture_output=True, text=True,
                           check=True).stdout
     at_120 = sweeps(build)
-    found = problems(text, at_120, image.read_bytes())
+    data = image.read_bytes()
+    if not data:
+        sys.exit(f"check_psram_tuning_wrap.py: empty {image}")
+    found = problems(text, at_120, data)
     if found:
         print("PSRAM tuning can run with the USB port on the bus (main/board/board_usb.c):")
         print("\n".join("  " + f for f in found))

@@ -197,6 +197,13 @@ class StackChainTests(unittest.TestCase):
         self.assertEqual(pathlib.Path("/build/esp-idf/main/CMakeFiles/m.dir/render/a.c.ci"),
                          pathlib.Path(gate.graph_file(entry)))
 
+    def test_empty_call_graph_is_not_coverage(self):
+        with tempfile.TemporaryDirectory() as folder:
+            graph = pathlib.Path(folder) / "probe.ci"
+            graph.write_text("graph: {}")
+            with self.assertRaisesRegex(gate.SpecError, "no .*frames"):
+                gate.parse_graph([graph])
+
     def test_a_dynamic_name_is_not_a_dynamic_frame(self):
         with tempfile.TemporaryDirectory() as directory:
             ci = pathlib.Path(directory) / "graph.ci"

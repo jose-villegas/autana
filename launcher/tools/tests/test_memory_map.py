@@ -655,6 +655,16 @@ print(m.render(builds))
             self.assertEqual(code_layout.symbols("nm", "elf"), {0x40380000: ("same", 4), 0x40380004: ("same", 8), 0x4038000c: ("other", 4)})
             self.assertEqual(len(code_layout.symbols("nm", "elf", ["same"])), 2)
 
+    def test_empty_iram_checks_fail(self):
+        build = dict(variant="dev", idf_commit="test", owned={}, placed_inputs=[], linker_entries=[])
+        self.enterContext(patch.object(memory, "sites", return_value=[]))
+        self.enterContext(patch.object(memory, "read_build", return_value=build))
+        self.enterContext(patch.object(memory, "build_sites", return_value=([], lambda site: True)))
+        self.enterContext(patch.object(memory, "idf_pin", return_value={"commit": "test"}))
+        for args in (["--source-only"], ["--check", "fixture"]):
+            with self.subTest(args=args), patch.object(sys, "argv", ["memory_map.py", *args]):
+                self.assertEqual(memory.main(), 1)
+
     def test_check_cli_reports_app_and_engine_without_rendering(self):
         import contextlib
         import io

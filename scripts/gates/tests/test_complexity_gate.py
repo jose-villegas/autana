@@ -59,9 +59,8 @@ class EmptyScanGuardTest(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return str(path)
 
-    def run_gate(self, files, changed):
-        """main() over `files` with a clang-tidy that reports nothing."""
-        silent = subprocess.CompletedProcess([], 0, "", "")
+    def run_gate(self, files, changed, output=""):
+        result = subprocess.CompletedProcess([], 0, output, "")
         argv = ["complexity_gate.py",
                 "--baseline", str(Path(self.tmp.name) / "baseline.txt")]
         if changed:
@@ -82,12 +81,20 @@ class EmptyScanGuardTest(unittest.TestCase):
             mock.patch.object(complexity_gate, "scan_vendored",
                               return_value={}),
             mock.patch.object(complexity_gate, "run_clang_tidy_parallel",
-                              return_value=silent),
+                              return_value=result),
         ]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
         return complexity_gate.main()
+
+    def test_full_scan_requires_files_and_rejects_high_scores(self):
+        source = self.source("pick.c", WITH_FUNCTION)
+        score = complexity_gate.FAIL_THRESHOLD + 1
+        output = f"{source}:1:1: warning: function 'pick' has cognitive complexity of {score} (threshold 0)"
+        self.assertEqual(self.run_gate([source], False, output), 1)
+        with self.assertRaisesRegex(SystemExit, "no .*files"):
+            self.run_gate([], False)
 
     def test_changed_data_only_file_is_not_a_broken_scan(self):
         files = [self.source("mesh_generated.c", DATA_ONLY)]
@@ -132,6 +139,10 @@ class SourceCoverageTest(unittest.TestCase):
             subprocess.run(["git", "add", "--", relative],
                            cwd=self.launcher, check=True)
         return str(path.resolve())
+
+    def test_no_tracked_sources(self):
+        with self.assertRaisesRegex(SystemExit, "no tracked"):
+            complexity_gate.check_main_coverage([self.source("main/generated.c", tracked=False)])
 
     def test_coverage_uses_vendored_rule_without_hiding_first_party_gaps(self):
         measured = self.source("main/measured.c")
