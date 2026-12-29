@@ -13,6 +13,7 @@ from types import SimpleNamespace
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(TOOLS), str(TOOLS / "render")]
 from r3d.import_settings import MESHLET_TRIANGLES, load_import_settings
+from render.engine_sources import engine_sources
 from test_r3d_import import write_import
 from tests.r3d_env import needs_llvm  # noqa: E402
 
@@ -193,11 +194,8 @@ int main(void) {
 }
 ''')
             binary = work / "probe.exe"
-            main = TOOLS.parents[1] / "launcher/main"
-            tlsf = TOOLS.parents[1] / "third_party/tlsf"
-            built = subprocess.run(["gcc", "-std=gnu11", "-I", str(main), "-I", str(TOOLS.parents[1] / "launcher/test/stubs"),
-                                    "-I", str(tlsf), "-I", str(tlsf / "include"), str(probe),
-                                    str(main / "core/tune.c"), str(main / "core/app_heap.c"), str(tlsf / "tlsf.c"),
+            sources, flags = engine_sources("tune")
+            built = subprocess.run(["gcc", "-std=gnu11", *flags, probe, *sources,
                                     "-o", str(binary)], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True)

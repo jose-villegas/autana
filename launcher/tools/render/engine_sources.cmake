@@ -1,35 +1,53 @@
-# The engine sources every host build compiles, the one list. Sets launcher
-# (the launcher/ folder), render_engine_sources (drawing without device
-# backends, the asset store, tune, jobs and pending requests), renderer_sources
-# (main/renderer_sources.cmake) and, for CMakeLists.txt, which includes it,
-# board_include_dir (main/board/board_dir.cmake).
-#
-# A build without CMake reads both lists as absolute paths on stdout, one per line:
-#
-#   cmake -P launcher/tools/render/engine_sources.cmake
-
+# cmake -P engine_sources.cmake prints one compiler argument per line.
+# -DENGINE_PART selects the subset a smaller host program links.
 get_filename_component(launcher "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 include("${launcher}/main/renderer_sources.cmake")
 include("${launcher}/main/board/board_dir.cmake")
 
 launcher_glob(render_engine_sources "${launcher}/main/gfx/*.c" "${launcher}/main/draw/*.c")
 list(FILTER render_engine_sources EXCLUDE REGEX "_device\\.c$")
-foreach(asset asset_pack asset_table asset_file asset_store asset_store_async asset_store_file)
-    list(APPEND render_engine_sources "${launcher}/main/asset/${asset}.c")
+set(tlsf "${launcher}/../third_party/tlsf")
+set(jobs_sources "${launcher}/main/core/job.c")
+set(tune_sources "${launcher}/main/core/tune.c" "${launcher}/main/core/app_heap.c" "${tlsf}/tlsf.c")
+set(scene_support ${jobs_sources} ${tune_sources} "${launcher}/main/core/pending.c" "${launcher}/main/app/app_arena.c")
+foreach(asset asset_pack asset_file asset_store asset_store_async asset_store_file)
+    list(APPEND scene_support "${launcher}/main/asset/${asset}.c")
 endforeach()
-list(APPEND render_engine_sources
-     "${launcher}/main/core/tune.c" "${launcher}/main/console/console_tune.c"
-     "${launcher}/main/core/job.c" "${launcher}/main/core/pending.c"
-     "${launcher}/main/core/app_heap.c"
-     "${launcher}/main/app/app_arena.c"
-     "${launcher}/../third_party/tlsf/tlsf.c")
+list(APPEND render_engine_sources ${scene_support} "${launcher}/main/asset/asset_table.c" "${launcher}/main/console/console_tune.c")
 # render_host.c records frames (--record) with or without the renderer linked.
 set(frame_record_source "${launcher}/main/render/record/frame_record.c")
 list(REMOVE_ITEM renderer_sources "${frame_record_source}")
 list(APPEND render_engine_sources "${frame_record_source}")
 list(SORT render_engine_sources)
 
+set(tlsf_includes "${tlsf}" "${tlsf}/include")
+set(engine_includes ${tlsf_includes} "${launcher}/main" "${board_include_dir}"
+    "${launcher}/components/microui/include" "${launcher}/test" "${launcher}/test/stubs")
+set(host_profile "$ENV{DEVICE_PROFILE}")
+if(NOT host_profile)
+    set(host_profile esp32s3)
+endif()
+file(STRINGS "${launcher}/tools/device/device_profiles/${host_profile}.sh" host_psram REGEX "^DP_PSRAM_BYTES=")
+string(REPLACE "DP_PSRAM_BYTES=" "" host_psram "${host_psram}")
+set(engine_definition APP_ARENA_HOST_PSRAM_BYTES=${host_psram})
+
 if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
-    string(JOIN "\n" engine_listing ${render_engine_sources} ${renderer_sources})
+    set(sources ${render_engine_sources} ${renderer_sources})
+    list(TRANSFORM engine_includes PREPEND "-I" OUTPUT_VARIABLE flags)
+    list(APPEND flags "-D${engine_definition}")
+    if(ENGINE_PART STREQUAL "tests")
+        # Host tests supply their own heap profile and firmware include order.
+        list(TRANSFORM tlsf_includes PREPEND "-I" OUTPUT_VARIABLE flags)
+    elseif(ENGINE_PART STREQUAL "scene")
+        set(sources ${scene_support})
+        list(APPEND flags "-DR3D_PATHS=0")
+    elseif(ENGINE_PART STREQUAL "tune")
+        set(sources ${tune_sources})
+    elseif(ENGINE_PART STREQUAL "jobs")
+        set(sources ${jobs_sources})
+    elseif(ENGINE_PART)
+        message(FATAL_ERROR "Unknown engine part: ${ENGINE_PART}")
+    endif()
+    string(JOIN "\n" engine_listing ${flags} ${sources})
     execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "${engine_listing}")
 endif()
