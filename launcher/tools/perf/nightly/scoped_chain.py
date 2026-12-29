@@ -60,6 +60,8 @@ ATTEMPTED = ("measured", "skipped_same_image", BUILD_FAILED, "tables_refused")
 # A lane fails on these step outcomes and these self-test outcomes.
 FAILED_STEPS = (BUILD_FAILED, "capture_failed")
 FAILED_SELFTEST = ("failed", "incomplete")
+# A self-test that ended, whatever its tests reported.
+ENDED_SELFTEST = ("passed", "failed")
 # How much of a refused table's reason a lane's failure quotes; the step's .command.log holds it whole.
 REFUSAL_CHARS = 200
 # How many of a self-test's failed tests a lane's failure names; its capture holds them all.
@@ -85,6 +87,8 @@ REMOTE_LANE_ENV = "REMOTE_LANE_COMMAND"
 REMOTE_STOP_SECONDS = 20 * 60
 # Without board evidence only a build failure raises an alarm on main.
 NIGHT_SKIPPED = "skipped"
+# The night's selftest output when a lane ran the self-test to its end; else the output says what the night lacked.
+SELFTEST_RAN = "ran"
 
 
 @dataclass
@@ -124,14 +128,14 @@ def lane_failures(manifest, deadline=None):
     selftest = manifest["selftest"]
     if selftest["outcome"] not in FAILED_SELFTEST:
         return lines
-    lines.append(f"self-test {selftest['outcome']}: {selftest['report']}")
     capture = capture_for(Path(selftest["report"]))
     failures = parse_suite_results(read_capture_text(capture))[2] if capture.is_file() else []
+    # The count comes first: GitHub keeps only the first ten error annotations of a step.
+    counted = f", {len(failures)} failed tests" if failures else ""
+    lines.append(f"self-test {selftest['outcome']}{counted}: {selftest['report']}")
     lines += [f"self-test FAIL {name}" + (f": {message}" if message else "")
               for name, message in failures[:LISTED_FAILURES]]
-    if len(failures) > LISTED_FAILURES:
-        lines.append(f"self-test: {len(failures) - LISTED_FAILURES} more failed tests in its capture")
-    elif capture.is_file() and not failures and selftest["outcome"] == "failed":
+    if capture.is_file() and not failures and selftest["outcome"] == "failed":
         # board-steps.sh exits with the console tests' status when every self-test passed.
         lines.append("self-test: every test in its capture passed, so the console tests failed")
     return lines
@@ -258,9 +262,29 @@ def lane_pace(results, previous):
     return max(tonight) if tonight else step_seconds(previous)
 
 
+def takes_selftest(selection, start, remote):
+    """Whether a lane started at `start` runs the night's one self-test: the night owes it, no lane has it yet, the
+    board is on this machine and the self-test fits before the deadline. So the first such board to start takes it,
+    planned or joining."""
+    deadline = selection.get("deadline")
+    return (bool(selection.get("selftest")) and not remote
+            and not any(lane.get("selftest") for lane in selection["lanes"].values())
+            and (deadline is None
+                 or start + timedelta(seconds=SELFTEST_ALLOWANCE_SECONDS) <= datetime.fromisoformat(deadline)))
+
+
+def selftest_verdict(planned, manifests):
+    """SELFTEST_RAN when a lane of the night ran the self-test to its end, else what to report: the night by name
+    and the lanes it did run."""
+    if any(manifest and manifest["selftest"]["outcome"] in ENDED_SELFTEST for manifest in manifests.values()):
+        return SELFTEST_RAN
+    return (f"night {planned['night']}: no board ran the self-test to its end; lanes that ran without it: "
+            + (", ".join(sorted(manifests)) or "none"))
+
+
 def lane_capacity(previous, start, deadline, selftest=False):
     """How many new steps a lane started at `start` fits before `deadline`, after its anchor and, on the
-    self-test board, the self-test; None without a deadline."""
+    lane that takes it, the self-test; None without a deadline."""
     if deadline is None:
         return None
     pace = step_seconds(previous)
@@ -587,23 +611,24 @@ def fleet_scan(taken, before=()):
     return free, listing
 
 
-def plan_lane(args, selection, board, start, queue, selftest=False, remote=None, share=None, joiner=False):
+def plan_lane(args, selection, board, start, queue, remote=None, share=None, joiner=False):
     """The lane for `board` started at `start`, dealt off the head of `queue`, and the queue it leaves; no lane
-    when the board fits no step before the deadline, or joins with nothing left to deal."""
+    when the board takes no self-test and fits no step before the deadline, or joins with nothing left to deal."""
     previous = read_last_night(args.data, board)
     deadline = selection.get("deadline")
+    selftest = takes_selftest(selection, start, remote)
     capacity = lane_capacity(previous, start, deadline and datetime.fromisoformat(deadline), selftest)
-    if capacity == 0:
+    if capacity == 0 and not selftest:
         print(f"::notice::board {board} fits no step before the deadline {deadline}; it stays free", file=sys.stderr)
         return None, queue
     limits = [limit for limit in (capacity, selection.get("max_steps"), share) if limit is not None]
     steps, rest = deal(args.repo, selection["tip"], previous, queue, min(limits) if limits else None)
-    if joiner and len(rest) == len(queue):
+    if joiner and len(rest) == len(queue) and not selftest:
         print(f"::notice::board {board} joins with the night's queue dealt; it stays free", file=sys.stderr)
         return None, queue
     estimate = math.ceil(len(steps) * step_seconds(previous) + (SELFTEST_ALLOWANCE_SECONDS if selftest else 0))
     planned = dict(lane=str(len(selection["lanes"])), previous=previous, capacity=capacity,
-                   steps=[asdict(step) for step in steps], estimate=estimate)
+                   selftest=selftest, steps=[asdict(step) for step in steps], estimate=estimate)
     return (dict(planned, host=remote["host"], host_name=remote["name"]) if remote else planned), rest
 
 
@@ -639,7 +664,7 @@ def run_night(args, clock=None, launch=None):
             command.extend(["--suite", *suite])
         env = dict(os.environ)
         env.pop("BOARD_CI_LOG", None)
-        if board == env.get("SELFTEST_BOARD"):
+        if lane.get("selftest"):
             shell = shutil.which("bash")
             if not shell:
                 raise OSError("bash is required for the self-test")
@@ -740,7 +765,6 @@ def run_night(args, clock=None, launch=None):
                 try:
                     queue = [Step(**step) for step in planned.get("queue", [])]
                     lane, rest = plan_lane(args, planned, board, clock.now(), queue,
-                                           board == os.environ.get("SELFTEST_BOARD"),
                                            row if row.get("host") else None, joiner=True)
                     if lane is None:
                         # Its room only shrinks as the night goes on, and the queue only empties.
@@ -792,10 +816,10 @@ def run_night(args, clock=None, launch=None):
     elif not planned["lanes"]:
         print("night: no board is plugged in", file=sys.stderr)
         failed = down = True
-    verdict = NIGHT_SKIPPED
+    verdict, manifests = NIGHT_SKIPPED, {}
     key = datetime.fromisoformat(planned["started"]).strftime(MARKER_KEY_FORMAT)
     for board in planned["lanes"]:
-        manifest = read_night(args.data, board, key)
+        manifest = manifests[board] = read_night(args.data, board, key)
         if board in late and manifest:
             # A supervisor cut can leave the last saved step without a lane end.
             manifest = dict(manifest, stop_reason="deadline", ended=manifest.get("ended") or deadline.isoformat())
@@ -806,7 +830,13 @@ def run_night(args, clock=None, launch=None):
             verdict = True
         elif verdict == NIGHT_SKIPPED and any(step["outcome"] == BUILD_FAILED for step in manifest.get("steps", [])):
             verdict = BUILD_FAILED
-    output({"boards_ran": False if down else verdict})
+    outputs = {"boards_ran": False if down else verdict}
+    if planned.get("selftest"):
+        outputs["selftest"] = selftest_verdict(planned, manifests)
+        if outputs["selftest"] != SELFTEST_RAN:
+            print(f"::warning::{outputs['selftest']}", file=sys.stderr)
+            summarize(outputs["selftest"])
+    output(outputs)
     return int(failed)
 
 
@@ -846,25 +876,21 @@ def plan(args, clock=None, request=None):
               file=sys.stderr)
     elif not args.boards:
         print(f"::notice::plan: no free board; the night {later}", file=sys.stderr)
-    if discovered:
-        # The self-test runs on one board of this machine, whichever is plugged in first.
-        args.selftest_board = args.selftest_board or next((board for board in args.boards if board not in remote), None)
     # A run marked after the deadline is a daytime override, which no deadline sizes.
     deadline = night_end(marker) if marker <= night_end(marker) else None
     tip = git(args.repo, "rev-parse", args.tip + "^{commit}")
     planned = dict(tip=tip, night=marker.date().isoformat(), started=now.isoformat(),
                    marker=args.marker, cutoff=cutoff.isoformat(), deadline=deadline and deadline.isoformat(),
                    listed=[short_id(board["board"]) for board in listing],
-                   lanes={}, from_sha=args.from_sha, max_steps=args.max_steps)
+                   # Named boards are a person's run, which owes no self-test.
+                   selftest=discovered, lanes={}, from_sha=args.from_sha, max_steps=args.max_steps)
     lanes = planned["lanes"]
     queue = night_queue(args.repo, tip, args.data, args.from_sha)
     for index, board in enumerate(args.boards):
         board = short_id(board)
         # Unsized, the queue splits into even runs; sized, each board takes what it fits.
         share = None if deadline else math.ceil(len(queue) / (len(args.boards) - index))
-        lane, queue = plan_lane(args, planned, board, now, queue,
-                                bool(args.selftest_board) and board == short_id(args.selftest_board),
-                                remote.get(board), share)
+        lane, queue = plan_lane(args, planned, board, now, queue, remote.get(board), share)
         if lane:
             lanes[board] = lane
     planned["queue"] = [asdict(step) for step in queue]
@@ -873,7 +899,6 @@ def plan(args, clock=None, request=None):
     write_json(Path(args.out), planned)
     # For the workflow's later steps, which run one lane per board.
     print("SCOPED_BOARDS=" + " ".join(lanes))
-    print("SELFTEST_BOARD=" + (short_id(args.selftest_board) if args.selftest_board else ""))
 
 
 def timeline(args):
@@ -940,7 +965,6 @@ def main():
     planning.add_argument("--boards", nargs="+", help="default: every board `autana devices` lists as plugged in")
     planning.add_argument("--tip", default="origin/main")
     planning.add_argument("--marker", required=True)
-    planning.add_argument("--selftest-board")
     night = commands.add_parser("night")
     night.add_argument("--plan", type=Path, required=True)
     night.add_argument("--suite", nargs=3, action="append", default=[])

@@ -33,6 +33,8 @@ import layout_measure
 import autana_config
 from device_capture import CAPTURE_COMPLETE, CONSOLE_COMPLETE_LINE, capture_ended_line
 
+# The nights of tests/fixtures/nights: day jobs held every board at the plan, and no lane ran the self-test.
+RECORDED_NIGHTS = ("2026-12-28-0302", "2026-12-29-0359")
 SELFTEST_COMPLETE_LINE = capture_ended_line("selftest", CAPTURE_COMPLETE)
 MACHINE = "00:11:22:33:20:E8"
 OTHER_MACHINE = "00:11:22:33:21:24"
@@ -503,11 +505,11 @@ class NightlyTests(unittest.TestCase):
         night = lnt.night_manifest("20E8", MACHINE, None, "0/1", results, None, None, selftest, None, None)
         steps = night["steps"]
         lines = chain.lane_failures(night)
-        self.assertEqual(lines[:4], ["step 1 bbbbbbbbbbbb: build_failed", f"self-test failed: {report}",
+        self.assertEqual(lines[:4], ["step 1 bbbbbbbbbbbb: build_failed",
+                                     f"self-test failed, {2 + chain.LISTED_FAILURES} failed tests: {report}",
                                      "self-test FAIL test_cost: cost more than its observed price",
                                      "self-test FAIL test_bare"])
-        self.assertEqual(len(lines), 2 + chain.LISTED_FAILURES + 1)
-        self.assertEqual(lines[-1], "self-test: 2 more failed tests in its capture")
+        self.assertEqual(len(lines), 2 + chain.LISTED_FAILURES)
         # Every self-test passed: board-steps.sh failed on the console tests.
         with gzip.open(report.with_suffix(".log.gz"), "wt", encoding="utf-8") as capture:
             capture.write("main/test.c" + tests[0] + "\n")
@@ -725,7 +727,7 @@ class NightlyTests(unittest.TestCase):
         # A plan with --from and --max-steps leaves the range's queue to its joiners.
         window = dict(self.window(), queue=[vars(step) for step in self.steps((3, 4, 5))])
         chain.write_json(path, dict(tip=self.commits[-1], started=self.clock.now().isoformat(), marker=self.clock.now().isoformat(), **window,
-            from_sha=self.commits[3], max_steps=1, lanes={"20E8": dict(lane="0", estimate=42)}))
+            from_sha=self.commits[3], max_steps=1, lanes={"20E8": dict(lane="0", estimate=42, selftest=True)}))
         args = SimpleNamespace(plan=path, repo=self.repo, data=self.args.data,
                                out=self.args.out, suite=[("suite", "-", "table with spaces")])
         polls = iter((None, None))
@@ -735,7 +737,7 @@ class NightlyTests(unittest.TestCase):
             if command[0] == "/tools/cygpath":
                 return "C:/bash.exe\n" if command[1] == "-w" else "/captures/ci.log\n"
             return original(command, **options)
-        with patch.dict(os.environ, SELFTEST_BOARD="20E8", BOARD_CI_LOG="inherited"), \
+        with patch.dict(os.environ, BOARD_CI_LOG="inherited"), \
                 self.fleet(([self.row("20E8"), self.row("2124")], [])), \
                 patch.object(chain.shutil, "which", side_effect=lambda name: "/tools/" + name), \
                 patch.object(chain.subprocess, "check_output", side_effect=converted):
@@ -840,7 +842,8 @@ class NightlyTests(unittest.TestCase):
                 self.assertEqual((planned["lanes"], planned["listed"]), ({}, ["2124"]))
                 night = SimpleNamespace(plan=args.out, repo=self.repo, data=self.args.data, out=self.args.out,
                                         suite=self.args.suite)
-                self.assertEqual(self.night_output(night), (0, "boards_ran=skipped\n"))
+                self.assertEqual(self.night_output(night),
+                                 (0, "boards_ran=skipped\nselftest=" + chain.selftest_verdict(planned, {}) + "\n"))
                 # Board health counts lane manifests as successes: a skipped night leaves none.
                 self.assertEqual(list(self.args.data.glob("scoped/*/*/night.json")), [])
 
@@ -1052,7 +1055,7 @@ class NightlyTests(unittest.TestCase):
     def test_named_boards_plan_only_while_free(self):
         args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=["20E8", "A308", "B0B0", "2124"], data=self.args.data,
                                out=self.root / "plan.json", marker=self.clock.now().isoformat(),
-                               from_sha=None, max_steps=None, selftest_board=None)
+                               from_sha=None, max_steps=None)
         listing = json.dumps({"boards": [self.row("20E8", host="book2", name="Book2", state="held"),
                                          self.row("A308", host="legion", name="Legion", gated="person at the desk")],
                               "unreachable": ["helios"]})
@@ -1083,7 +1086,7 @@ class NightlyTests(unittest.TestCase):
         self.clock.value = schedule.night_cutoff(marker) + after
         args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=list(boards), data=self.args.data,
                                out=self.root / "plan.json", marker=marker.isoformat(),
-                               from_sha=None, max_steps=None, selftest_board=None)
+                               from_sha=None, max_steps=None)
         listing = dict(boards=[self.row("2124")], unreachable=[])
         # The cut-off alone decides here: the latest deadline leaves the self-test board room.
         latest = schedule.LOCAL_TIMES["BOARD_END"][1]
@@ -1101,7 +1104,6 @@ class NightlyTests(unittest.TestCase):
                 self.assertEqual(planned["listed"], ["2124"])
         self.assertTrue(any("the night runs no lane" in line for line in said))
         self.assertFalse(any("no free board" in line for line in said))
-        self.assertIn("SELFTEST_BOARD=", said)
         # The night from that plan passes at once: nothing launched, no scan, no wait.
         night = SimpleNamespace(plan=args.out, repo=self.repo, data=self.args.data, out=self.args.out,
                                 suite=self.args.suite)
@@ -1119,7 +1121,7 @@ class NightlyTests(unittest.TestCase):
         self.clock.value = schedule.night_cutoff(self.clock.now()) + timedelta(hours=9)
         args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=[], data=self.args.data,
                                out=self.root / "plan.json", marker=self.clock.now().isoformat(),
-                               from_sha=None, max_steps=None, selftest_board=None)
+                               from_sha=None, max_steps=None)
         with patch.object(chain, "board_listing", return_value=dict(boards=[self.row("2124")], unreachable=[])), \
                 patch.object(chain, "gpu_on_host", return_value=True), patch.object(chain, "wait_idle"), \
                 patch("builtins.print"):
@@ -1182,15 +1184,14 @@ class NightlyTests(unittest.TestCase):
         schedule.refresh_gpu_host("gpu-runner", self.clock)
         args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=["20E8", "2124"], data=self.args.data,
                                out=self.root / "plan.json", marker=self.clock.now().isoformat(), from_sha=self.commits[1],
-                               max_steps=2, selftest_board="2124")
+                               max_steps=2)
         chain.plan(args, self.clock, request=lambda *a: {"workflow_runs": []})
         plan = json.loads(args.out.read_text())
         self.assertEqual(plan["tip"], self.commits[-1])
         self.assertEqual((plan["from_sha"], plan["max_steps"]), (args.from_sha, args.max_steps))
         self.assertEqual(self.clock.sleeps, [QUEUE_POLL_SECONDS])
         for board, lane in plan["lanes"].items():
-            reserve = chain.SELFTEST_ALLOWANCE_SECONDS if board == args.selftest_board else 0
-            self.assertEqual(lane["estimate"], len(lane["steps"]) * chain.FIRST_STEP_SECONDS + reserve)
+            self.assertEqual(lane["estimate"], len(lane["steps"]) * chain.FIRST_STEP_SECONDS)
             self.assertEqual(len(lane["steps"]), 2)
             self.assertLessEqual(lane["steps"][-1]["position"], 6)
         self.assertEqual(plan["marker"], args.marker)
@@ -1245,7 +1246,7 @@ class NightlyTests(unittest.TestCase):
                          dict(self.paced(pace, self.commits[0], outcomes=()), last_attempted=self.commits[0]))
         args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=["2124", "20E8"], data=self.args.data,
                                out=self.root / "plan.json", marker=marker.isoformat(),
-                               from_sha=None, max_steps=None, selftest_board=None)
+                               from_sha=None, max_steps=None)
         listing = dict(boards=[self.row("2124"), self.row("20E8")], unreachable=[])
         with patch.object(chain, "board_listing", return_value=listing), \
                 patch.object(chain, "gpu_on_host", return_value=True), patch.object(chain, "wait_idle"), \
@@ -1420,7 +1421,7 @@ class NightlyTests(unittest.TestCase):
         printed. `options` override the plan's arguments: named `boards` take no self-test."""
         args = SimpleNamespace(**dict(dict(repo=self.repo, tip="HEAD", boards=[], data=self.args.data,
                                            out=self.root / "plan.json", marker=marker.isoformat(),
-                                           from_sha=None, max_steps=None, selftest_board=None), **options))
+                                           from_sha=None, max_steps=None), **options))
         self.local_patch.stop()
         local = patch.object(chain, "local_boards", return_value=[self.row(board) for board in free])
         with local, patch.object(chain, "board_listing", return_value=dict(boards=[self.row(board) for board in free],
@@ -1447,7 +1448,7 @@ class NightlyTests(unittest.TestCase):
                     self.assertIsNone(lane["capacity"])
                     self.assertEqual(len(lane["steps"]), 1)
 
-    def test_the_selftest_board_is_sized_with_its_allowance_at_plan_time_and_when_it_joins(self):
+    def test_the_selftest_lane_is_sized_with_its_allowance_at_plan_time_and_when_it_joins(self):
         pace = chain.FIRST_STEP_SECONDS
         fits = 2
         for board in ("2124", "20E8"):
@@ -1467,14 +1468,108 @@ class NightlyTests(unittest.TestCase):
         self.before_cutoff(2)
         joined = self.clock.now() + timedelta(seconds=chain.RESCAN_SECONDS)
         deadline = joined + timedelta(seconds=chain.SELFTEST_ALLOWANCE_SECONDS + (fits + 1) * pace)
-        args = self.night(window=dict(self.window(), deadline=deadline.isoformat(),
+        args = self.night(window=dict(self.window(), deadline=deadline.isoformat(), selftest=True,
                                       queue=[vars(step) for step in self.steps(range(1, len(self.commits)))]))
         with self.fleet(([self.row("2124"), self.row("20E8")], [])), patch("builtins.print"), \
-                patch.dict(os.environ, SELFTEST_BOARD="2124"), \
                 patch.object(chain.shutil, "which", side_effect=lambda name: name if name == "bash" else None):
             chain.run_night(args, clock=self.clock, launch=self.running_until(joined, []))
         joiners = json.loads(args.plan.read_text())["lanes"]
         self.assertEqual((joiners["2124"]["capacity"], joiners["20E8"]["capacity"]), (fits, fits + extra))
+
+    def recorded_night(self, key):
+        """A real night that ran no self-test (fixtures/nights): its plan's window, the hosts of its remote boards, and
+        each lane's manifest and the board's one before."""
+        return json.loads((PERF / f"tests/fixtures/nights/night-{key}.json").read_text(encoding="utf-8"))
+
+    def test_the_first_local_board_to_join_a_night_planned_with_none_free_takes_its_selftest(self):
+        for key in RECORDED_NIGHTS:
+            with self.subTest(night=key):
+                night = self.recorded_night(key)
+                plan, started = night["plan"], {board: datetime.fromisoformat(manifest["started"])
+                                                for board, manifest in night["manifests"].items()}
+                rows = {board: self.row(board, **(dict(host=night["hosts"][board], name="Book2")
+                                                  if board in night["hosts"] else {})) for board in started}
+
+                def listing():
+                    # Held by day jobs until its lane started that night.
+                    return dict(unreachable=[], boards=[row if self.clock.now() >= started[board] else dict(row, state="held")
+                                                        for board, row in rows.items()])
+                self.clock.value = datetime.fromisoformat(plan["started"])
+                args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=None, data=self.args.data,
+                                       out=self.root / "plan.json", marker=plan["marker"], from_sha=None, max_steps=None)
+                window = {name: value.split("T")[1][:5] for name, value in
+                          (("BOARD_LAST_START", plan["cutoff"]), ("BOARD_END", plan["deadline"]))}
+                launched = {}
+
+                def launch(command, **options):
+                    launched[self.launched_board(command)] = "--selftest" in command
+                    return SimpleNamespace(poll=lambda: 0, wait=lambda: 0)
+                previous = night["previous"]
+                with patch.dict(os.environ, REMOTE_LANE_COMMAND="bash remote-lane.sh", **window), \
+                        patch.object(chain, "board_listing", side_effect=listing), \
+                        patch.object(chain, "gpu_on_host", return_value=False), \
+                        patch.object(chain, "read_last_night", side_effect=lambda data, board: previous[board]), \
+                        patch.object(chain.shutil, "which", side_effect=lambda name: name if name == "bash" else None), \
+                        patch("builtins.print"):
+                    chain.plan(args, self.clock)
+                    self.assertEqual(json.loads(args.out.read_text())["lanes"], {})
+                    # Two steps for each board, so the first to join leaves the other some.
+                    queued = json.loads(args.out.read_text())
+                    chain.write_json(args.out, dict(queued, max_steps=2, queue=[vars(step) for step in self.steps(range(6))]))
+                    chain.run_night(SimpleNamespace(plan=args.out, repo=self.repo, data=self.args.data, out=self.args.out,
+                                                    suite=self.args.suite), clock=self.clock, launch=launch)
+                self.assertEqual(launched, {"2124": True, "20E8": False})
+
+    def test_a_night_whose_lanes_only_ran_steps_reports_no_selftest_by_name(self):
+        for key in RECORDED_NIGHTS:
+            with self.subTest(night=key):
+                night = self.recorded_night(key)
+                manifests = night["manifests"]
+                self.assertEqual(chain.selftest_verdict(night["plan"], manifests),
+                                 f"night {night['plan']['night']}: no board ran the self-test to its end; "
+                                 "lanes that ran without it: 20E8, 2124")
+                for outcome, ran in (("passed", True), ("failed", True), ("incomplete", False)):
+                    tested = dict(manifests, **{"2124": dict(manifests["2124"], selftest=dict(outcome=outcome))})
+                    self.assertEqual(chain.selftest_verdict(night["plan"], tested) == chain.SELFTEST_RAN, ran)
+                self.assertNotEqual(chain.selftest_verdict(night["plan"], {"2124": None}), chain.SELFTEST_RAN)
+
+    def test_a_night_that_owes_a_selftest_hands_the_workflow_its_verdict(self):
+        self.before_cutoff(3)
+        args = self.night(window=dict(self.window(), selftest=True))
+        with self.fleet(([self.row("2124", state="held")], [])):
+            self.assertEqual(self.night_output(args),
+                             (0, "boards_ran=skipped\nselftest=night 2026-10-18: no board ran the self-test to its end; "
+                                 "lanes that ran without it: none\n"))
+
+    def test_the_selftest_goes_once_to_a_local_board_with_room_before_the_deadline(self):
+        start, allowance = self.clock.now(), timedelta(seconds=chain.SELFTEST_ALLOWANCE_SECONDS)
+        owed = dict(selftest=True, lanes={"20E8": dict(selftest=False)}, deadline=(start + allowance).isoformat())
+        remote = self.row("20E8", host="book2")
+        for why, selection, at, host, takes in (
+                ("just fits", owed, start, None, True),
+                ("no room", owed, start + timedelta(seconds=1), None, False),
+                ("no deadline", dict(owed, deadline=None), start, None, True),
+                ("remote", owed, start, remote, False),
+                ("taken", dict(owed, lanes={"B0B0": dict(selftest=True)}), start, None, False),
+                ("not owed", dict(owed, selftest=False), start, None, False)):
+            with self.subTest(why=why):
+                self.assertEqual(chain.takes_selftest(selection, at, host), takes)
+
+    def test_a_board_joins_for_the_selftest_alone(self):
+        # Nothing left to deal, or no room for a step beside it: the self-test still runs.
+        start = self.clock.now()
+        room = start + timedelta(seconds=chain.SELFTEST_ALLOWANCE_SECONDS)
+        for why, queue, deadline in (("queue dealt", [], None), ("no room for a step", self.steps(), room.isoformat())):
+            for owed in (True, False):
+                with self.subTest(why=why, owed=owed), patch("builtins.print"):
+                    selection = dict(tip=self.commits[-1], lanes={}, deadline=deadline, selftest=owed, max_steps=None)
+                    lane, rest = chain.plan_lane(self.args, selection, "2124", start, queue, joiner=True)
+                    if owed:
+                        self.assertEqual((lane["selftest"], lane["steps"], rest), (True, [], queue))
+                    elif why == "queue dealt":
+                        self.assertIsNone(lane)
+                    else:
+                        self.assertFalse(lane["selftest"])
 
     def test_a_joiner_is_sized_at_its_own_start(self):
         self.before_cutoff(2)
@@ -1644,7 +1739,7 @@ class NightlyTests(unittest.TestCase):
                 patch("builtins.print"):
             chain.plan(SimpleNamespace(repo=self.repo, tip="HEAD", boards=[], data=self.args.data,
                                        out=self.root / "plan.json", marker=self.clock.now().isoformat(),
-                                       from_sha=None, max_steps=None, selftest_board=None), self.clock)
+                                       from_sha=None, max_steps=None), self.clock)
         tomorrow = self.queue_night(["20E8"], None, day=1)
         self.assertEqual(self.new_commits(tomorrow), self.commits[1:])
 
@@ -1815,7 +1910,7 @@ class NightlyTests(unittest.TestCase):
                 released = datetime(2026, 10, day, release_hour, release_minute)
                 args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=["20E8"],
                     data=self.args.data, out=self.root / "plan.json", marker=datetime(2026, 10, 22, 1).isoformat(),
-                    from_sha=None, max_steps=None, selftest_board="20E8")
+                    from_sha=None, max_steps=None)
                 asked = set()
                 def request(method, path):
                     if '/jobs?' in path:
@@ -1840,7 +1935,7 @@ class NightlyTests(unittest.TestCase):
                     schedule.refresh_gpu_host("other-runner", ScheduleClock(23, day=21 - age))
                 args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=["20E8"],
                     data=self.args.data, out=self.root / "plan.json", marker=self.clock.now().isoformat(),
-                    from_sha=None, max_steps=None, selftest_board="20E8")
+                    from_sha=None, max_steps=None)
                 summary = self.root / "gpu-summary"
                 summary.unlink(missing_ok=True)
                 with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), \
@@ -1866,7 +1961,7 @@ class NightlyTests(unittest.TestCase):
     def test_plan_spans_remote_boards_and_keeps_the_selftest_local(self):
         args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=None, data=self.args.data,
                                out=self.root / "plan.json", marker=self.clock.now().isoformat(),
-                               from_sha=None, max_steps=None, selftest_board=None)
+                               from_sha=None, max_steps=None)
         # A host that sees this machine's board too (a loop back) does not take its lane.
         with patch.dict(os.environ, REMOTE_LANE_COMMAND="remote-lane"), \
                 patch.object(chain, "local_boards", return_value=[self.row("44:BD:8D:78:21:24", port="COM4")]), \
@@ -1879,13 +1974,13 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual({board: (lane["lane"], lane.get("host"), lane.get("host_name")) for board, lane in lanes.items()},
                          {"2124": ("0", None, None), "20E8": ("1", "book2", "Book2")})
         self.assertIn(call("SCOPED_BOARDS=2124 20E8"), said.call_args_list)
-        self.assertIn(call("SELFTEST_BOARD=2124"), said.call_args_list)
+        self.assertEqual({board: lane["selftest"] for board, lane in lanes.items()}, {"2124": True, "20E8": False})
 
     def test_plan_stops_waiting_for_gpu_work_at_its_deadline(self):
         marker = self.clock.now().replace(day=22, hour=1, minute=0)
         args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=None, data=self.args.data,
                                out=self.root / "plan.json", marker=marker.isoformat(),
-                               from_sha=None, max_steps=None, selftest_board=None)
+                               from_sha=None, max_steps=None)
         started, polls = self.clock.now(), []
         cutoff = chain.night_cutoff(marker)
 
@@ -1909,7 +2004,7 @@ class NightlyTests(unittest.TestCase):
     def test_plan_skips_a_gated_hosts_boards(self):
         args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=None, data=self.args.data,
                                out=self.root / "plan.json", marker=self.clock.now().isoformat(),
-                               from_sha=None, max_steps=None, selftest_board=None)
+                               from_sha=None, max_steps=None)
         listing = json.dumps({"boards": [self.row("A308", host="legion", name="Legion",
                                                   gated="person at the desk")], "unreachable": []})
         real = subprocess.check_output
@@ -1967,8 +2062,7 @@ class NightlyTests(unittest.TestCase):
                                     lanes=lanes or {"20E8": lane}))
         args = SimpleNamespace(plan=path, repo=self.repo, data=self.args.data, out=self.args.out,
                                suite=[("suite", "-", "table with spaces")])
-        with patch.dict(os.environ, REMOTE_LANE_COMMAND="bash remote-lane.sh", SELFTEST_BOARD="20E8",
-                        BOARD_CI_LOG="inherited"), \
+        with patch.dict(os.environ, REMOTE_LANE_COMMAND="bash remote-lane.sh", BOARD_CI_LOG="inherited"), \
                 patch.object(chain.shutil, "which", side_effect=lambda name: name), \
                 patch.object(chain, "plugged_boards", return_value=[]):
             return chain.run_night(args, clock=self.clock, launch=launch), lane
@@ -2177,8 +2271,7 @@ class NightlyTests(unittest.TestCase):
     def test_plan_reads_each_boards_manifest(self):
         previous = {"20E8": {"last_measured": self.commits[0]}, "2124": {"last_measured": self.commits[2]}}
         args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=list(previous), data=self.args.data,
-                               out=self.root / "plan.json", marker=self.clock.now().isoformat(), from_sha=None, max_steps=None,
-                               selftest_board=None)
+                               out=self.root / "plan.json", marker=self.clock.now().isoformat(), from_sha=None, max_steps=None)
         with patch.object(chain, "read_last_night", side_effect=lambda data, board: previous[board]):
             chain.plan(args, self.clock, request=lambda *a: {"workflow_runs": []})
         planned = json.loads(args.out.read_text())
@@ -2193,8 +2286,7 @@ class NightlyTests(unittest.TestCase):
                               # A held board waits for the night's rescan instead of queueing behind its holder.
                               self.row("44:BD:8D:78:B0:B0", state="held", holder=dict(owner="day@job:1"))]}
         args = SimpleNamespace(repo=self.repo, tip="HEAD", boards=None, data=self.args.data,
-                               out=self.root / "plan.json", marker=self.clock.now().isoformat(), from_sha=None, max_steps=None,
-                               selftest_board=None)
+                               out=self.root / "plan.json", marker=self.clock.now().isoformat(), from_sha=None, max_steps=None)
         real = chain.subprocess.check_output
         def devices(command, **kwargs):
             return json.dumps(listing) if "devices" in command else real(command, **kwargs)
@@ -2205,18 +2297,19 @@ class NightlyTests(unittest.TestCase):
         planned = json.loads(args.out.read_text())
         self.assertEqual({board: lane["lane"] for board, lane in planned["lanes"].items()},
                          {"20E8": "0", "A308": "1"})
-        self.assertEqual(output.getvalue().splitlines(), ["SCOPED_BOARDS=20E8 A308", "SELFTEST_BOARD=20E8"])
+        self.assertEqual(output.getvalue().splitlines(), ["SCOPED_BOARDS=20E8 A308"])
         planned = json.loads(args.out.read_text())
         self.assertEqual(planned["cutoff"], schedule.night_cutoff(self.clock.now()).isoformat())
         self.assertEqual(planned["listed"], ["20E8", "A308", "B0B0"])
+        self.assertEqual([board for board, lane in planned["lanes"].items() if lane["selftest"]], ["20E8"])
         # No free board: the plan is empty and the night waits for one.
         listing["boards"] = [dict(board, port=None) for board in listing["boards"]]
-        args.boards = args.selftest_board = None
+        args.boards = None
         with patch.object(chain.subprocess, "check_output", side_effect=devices), \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             chain.plan(args, self.clock, request=lambda *a: {"workflow_runs": []})
         self.assertEqual(json.loads(args.out.read_text())["lanes"], {})
-        self.assertEqual(output.getvalue().splitlines(), ["SCOPED_BOARDS=", "SELFTEST_BOARD="])
+        self.assertEqual(output.getvalue().splitlines(), ["SCOPED_BOARDS="])
 
     def test_cleanup_fallback_deletes_tree_and_copies_records(self):
         original_git, original_replay, original_remove = chain.git, Replay.__call__, chain.remove_output

@@ -91,6 +91,8 @@ jobs:
       # True for completed board work, false for an outage. Without either, skipped or build_failed.
       # Empty when the night never reported.
       boards_ran: ${{ steps.lanes.outputs.boards_ran }}
+      # "ran", or what a night without a self-test reports. Empty when the night never reported.
+      selftest: ${{ steps.lanes.outputs.selftest }}
     runs-on: [self-hosted, windows, board]
     # Hang guard under the 24 h GITHUB_TOKEN life; work gets a fresh token after the hosted wait.
     timeout-minutes: 1380
@@ -127,12 +129,12 @@ jobs:
           args=()
           [ -z "$FROM_SHA" ] || args+=(--from "$FROM_SHA")
           [ -z "$MAX_STEPS" ] || args+=(--max-steps "$MAX_STEPS")
-          # One lane per board here or on a remote-lane host; the plan sets SCOPED_BOARDS and SELFTEST_BOARD.
+          # One lane per board here or on a remote-lane host; the plan sets SCOPED_BOARDS.
           "$PY" launcher/tools/perf/nightly/scoped_chain.py plan \
             --data "$data" --out "$out/plan.json" --marker "$MARKER" "${args[@]}" >> "$GITHUB_ENV"
 
+      # Every night: a board that joins later can take the self-test.
       - name: Prepare the self-test's console tests
-        if: env.SELFTEST_BOARD != ''
         run: bash scripts/ci/board-prepare.sh
 
       - name: Run each board lane and wait for all
@@ -291,3 +293,14 @@ jobs:
       - name: Clear the board-ci-red alarm
         if: github.ref == 'refs/heads/main' && needs.nightly.result == 'success' && needs.nightly.outputs.boards_ran == 'true'
         run: python3 scripts/ci/board_alarm.py clear --kind red
+
+      # Its own issue: a night's failed performance steps go to the red alarm and cannot hide this one.
+      - name: Raise the board-selftest-missing alarm
+        if: github.ref == 'refs/heads/main' && needs.nightly.outputs.selftest != '' && needs.nightly.outputs.selftest != 'ran'
+        env:
+          MISSING: ${{ needs.nightly.outputs.selftest }}
+        run: python3 scripts/ci/board_alarm.py raise --kind selftest --reason "$MISSING"
+
+      - name: Clear the board-selftest-missing alarm
+        if: github.ref == 'refs/heads/main' && needs.nightly.outputs.selftest == 'ran'
+        run: python3 scripts/ci/board_alarm.py clear --kind selftest

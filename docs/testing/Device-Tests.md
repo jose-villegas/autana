@@ -110,7 +110,7 @@ captures, failed runs included.
 
 - It runs by manual dispatch: `gh workflow run board-ci.yml --ref <branch>`.
 - It is not a required check. If no board frees up within the wait, the job succeeds with a neutral skipped notice.
-- The [nightly scoped performance](../../launcher/tools/perf/README.md#nightly-scoped-chain) workflow's designated board also runs Board CI's steps (`scripts/ci/board-steps.sh`: self-test, then console tests) in the same overnight hold.
+- The [nightly scoped performance](../../launcher/tools/perf/README.md#nightly-scoped-chain) workflow also runs Board CI's steps on the first board of its machine to start (`scripts/ci/board-steps.sh`: self-test, then console tests) in the same overnight hold.
 
 CI alarms are GitHub issues labelled `ci-alarm`, one open issue per kind; each closes on the next run that shows recovery.
 
@@ -118,12 +118,13 @@ CI alarms are GitHub issues labelled `ci-alarm`, one open issue per kind; each c
 |---|---|---|
 | `board-ci-down` | a lane fails to start, hangs or loses its board, captures fail, the self-test or console stage is incomplete, a job crashes or is cancelled, or board health reports a problem | a night with board evidence and no outage, or a completed Board CI run, whatever the tests reported |
 | `board-ci-red` | a night on main fails with board evidence and no outage, or only builds fail before any board work | the next passing night on main with board evidence |
+| `board-selftest-missing` | a night on main in which no board ran the self-test to its end; the issue names the night and the lanes that ran without it | the next night on main that ran one |
 | `pages-down` | the latest main build of the Pages site failed, or nothing deployed for 30 hours | a check that finds neither |
 
 A completed self-test or step capture supplies board evidence, even if tests fail or tables are refused.
 Skipped steps and builds alone cannot clear alarms or refresh the 24-hour health check.
 
-The issue quotes a selection of the run's errors.
+The issue quotes the run's first errors and counts the rest.
 [Board health](../../.github/workflows/board-health.yml) checks the boards, the runner queue and Pages every three hours, and comments only when what it finds has changed.
 It skips the USB probe while another run holds a board.
 Disabling the nightly workflow pauses the board checks.

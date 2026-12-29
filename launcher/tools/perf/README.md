@@ -312,9 +312,9 @@ checks the step fits, and the night stops a lane still running there.
 | Lane sizing | Rule |
 |---|---|
 | Step time | Median heavy queue wait, build and measure seconds of the measured steps in the board's last night manifest; `FIRST_STEP_SECONDS` without any |
-| Room | From the lane's start to `BOARD_END`, less the anchor step and, on the self-test board, `SELFTEST_ALLOWANCE_SECONDS` |
+| Room | From the lane's start to `BOARD_END`, less the anchor step and, for the lane that takes the self-test, `SELFTEST_ALLOWANCE_SECONDS` |
 | Steps | The night queue's next steps the room fits; `--max-steps` bounds them further |
-| No room | The board gets no lane and stays free |
+| No room | The board gets no lane and stays free, unless it takes the self-test |
 | The rest | Stays in the queue for joiners, then the next night |
 | Override | A run marked after `BOARD_END` is not sized |
 | Running lane | Starts no step whose pace would end it past `BOARD_END`: the slowest of the lane's own measured steps that night, else the step time above |
@@ -404,9 +404,12 @@ A busy heavy lock stops the lane with `not_run_busy` and preserves its cursors.
 Build failures advance `last_attempted`; measured steps advance both cursors
 and `last_image_hash`. Capture failures keep the cursors.
 
-The first board plugged into this machine runs `scripts/ci/board-steps.sh` before its chain
-inside the same board hold. A night that never lists a board fails; one whose boards all
-stay busy until the cut-off warns.
+A night owes one self-test. The first of this machine's boards to start a lane with room for it,
+planned or joining, runs `scripts/ci/board-steps.sh` before its chain inside the same board hold.
+A night in which no board ran it to its end raises `board-selftest-missing`, whatever its steps did.
+A night of named `--boards` owes none.
+
+A night that never lists a board fails; one whose boards all stay busy until the cut-off warns.
 Partial manifests are saved after every step and after cleanup.
 Raw captures upload even when a lane fails.
 
