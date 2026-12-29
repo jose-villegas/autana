@@ -479,14 +479,16 @@ def _back(src, rows, face, normal, pixel, record, **board):
 
 def _rim(src, rows, front, depth, lift):
     """The edge of a board `depth` deep behind its Picture `front`: a plain Picture per side of the outline, in the
-    look of the source's edge triangles `rows`. The outline may run up to `lift` inside them, where no light falls."""
+    look of the source's edge triangles `rows`. The outline may run up to `lift` inside them, where no light falls.
+    Raises _Rejected for one of several materials: no one colour is its own."""
+    if len(np.unique(src.tri_m[rows])) > 1:
+        raise _Rejected("mixed edge")
     area = face_normals(src.p, src.tri_v[rows])[1]
     colours = _seen(src, rows, np.arange(len(rows)), np.full((len(rows), 3), 1 / 3), float(area.mean()))[0]
     order = np.argsort(colours, axis=0, kind="stable")
     reached = np.cumsum(area[order], axis=0)
     colour = np.take_along_axis(colours, order, axis=0)[(reached >= reached[-1] / 2).argmax(axis=0), np.arange(3)]
-    material = int(np.bincount(src.tri_m[rows], weights=area).argmax())
-    down, out = depth * front.axes[2], []
+    material, down, out = int(src.tri_m[rows[0]]), depth * front.axes[2], []
     for a, b in zip(front.points, np.roll(front.points, -1, axis=0)):
         out.append(Picture(front.owner, np.empty(0, dtype=int), material, upright_axes(np.cross(b - a, down)), a,
                            (float(np.linalg.norm(b - a)), depth), colour.reshape(1, 1, 3),
@@ -495,11 +497,10 @@ def _rim(src, rows, front, depth, lift):
     return tuple(out)
 
 
-def _simplified_count(src, rows, normals, nearest):
-    """The triangles the simplifier leaves at its floor of what a view sees of the triangles `rows`, welded."""
+def _simplified_count(src, rows):
+    """The triangles the simplifier leaves at its floor of the triangles `rows`, welded."""
     from r3d.objects import allocate
 
-    rows = rows[np.isfinite(nearest(src.p[src.tri_v[rows]].mean(axis=1), normals[rows]))]
     points = src.p[src.tri_v[rows]].reshape(-1, 3)
     first, weld = weld_map(points)
     return allocate.piece_count(allocate.Piece("board", points[first], weld.reshape(-1, 3), 1), np.inf)
@@ -508,9 +509,9 @@ def _simplified_count(src, rows, normals, nearest):
 def _flattened(src, whole, sides, normals, nearest, focal, tolerance, held):
     """`sides`, one or two back to back as (Picture, pixel, record), as the Pictures of their whole board. Where a view
     sees its edge deeper than `tolerance` drawn pixels they stay on their own planes, the edge between them, unless that
-    takes more triangles than the mesh; otherwise they go half way through it, or on the front when no view sees a lone
-    side's back. A back that is seen is printed as it looks, a side of its own. Raises _Rejected to leave them as they
-    are."""
+    takes more triangles than its object's mesh; otherwise they go half way through it, or on the front when no view
+    sees a lone side's back. A back that is seen is printed as it looks, a side of its own. Raises _Rejected to leave
+    them as they are."""
     axes = upright_axes(sides[0][0].axes[2])
     faces = [picture.rows for picture, _, _ in sides]
     rows, edges = _board(src, whole, faces, axes)
@@ -538,8 +539,7 @@ def _flattened(src, whole, sides, normals, nearest, focal, tolerance, held):
         through = (high - low) * axes[2]
         out[1:] = [back._replace(points=out[0].points - through, faces=out[0].faces[:, ::-1]) for back in out[1:]]
         out[0] = out[0]._replace(rim=_rim(src, rim, out[0], high - low, shown[0][2]))
-    if sum(len(part.faces) for picture in out for part in picture.parts()) > _simplified_count(
-            src, rows, normals, nearest):
+    if sum(len(part.faces) for picture in out for part in picture.parts()) > _simplified_count(src, whole):
         if solid:
             return _flattened(src, whole, sides, normals, nearest, focal, np.inf, held)
         raise _Rejected("more triangles")
@@ -743,9 +743,10 @@ def find_pictures(src, nearest, focal, tolerance, held=None):
             sides.append((picture, pixel, record))
         flat = _whole_boards(src, whole, sides, normals, nearest, focal, tolerance, held)
         for picture, record in flat:
-            dear = record["reason"].endswith("more triangles")
-            if dear or record["loss"] <= PLAIN_LOSS:
-                record.update(status="kept", outline="", reason="more triangles" if dear else "one colour")
+            why = next((why for why in ("more triangles", "mixed edge") if record["reason"].endswith(why)),
+                       "one colour" if record["loss"] <= PLAIN_LOSS else "")
+            if why:
+                record.update(status="kept", outline="", reason=why)
             elif picture is not None:
                 pictures.append(picture)
         for (_, _, record), (_, new) in zip(sides, flat):

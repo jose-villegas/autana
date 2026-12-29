@@ -403,15 +403,24 @@ class BoardTests(unittest.TestCase):
 
     def test_a_seam_does_not_raise_what_the_mesh_would_take(self):
         source = self.framed().source()
-        normals = face_normals(source.p, source.tri_v)[0]
         rows = np.arange(len(source.tri_v))
         first, weld = np.unique(source.p, axis=0, return_index=True, return_inverse=True)[1:]
         whole = SimpleNamespace(p=source.p[first], tri_v=weld.reshape(-1)[source.tri_v])
-        counts = [pictures._simplified_count(src, rows, normals, lambda points, normals: np.ones(len(points)))
-                  for src in (source, whole)]
+        counts = [pictures._simplified_count(src, rows) for src in (source, whole)]
         self.assertEqual(*counts)
         self.assertLess(counts[0], len(rows))
 
+    def test_a_board_with_an_edge_of_two_materials_stays_geometry(self):
+        for walls, expected in ((1, ("kept", "mixed edge")), (0, ("picture", "solid board"))):
+            with self.subTest(walls):
+                scene = self.framed()
+                source = scene.source()
+                normals = face_normals(source.p, source.tri_v)[0]
+                source.names, source.textures = [*source.names, "wall"], [*source.textures, None]
+                source.tri_m[np.flatnonzero(normals[:, 0] > 0.5)[:walls]] = 2
+                _, report = pictures.find_pictures(source, lambda points, normals: np.where(
+                    normals[:, 2] > -0.5, DEPTH, np.inf), FOCAL, 1.0)
+                self.assertEqual(reasons(report), [expected])
     def test_a_board_dearer_than_its_mesh_stays_geometry(self):
         for mesh, count, reason in ((10, 1, ("picture", "solid board")), (9, 1, ("picture", "flat board")),
                                     (1, 0, ("kept", "more triangles"))):

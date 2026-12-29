@@ -134,7 +134,7 @@ against its board nor sink into it.
 - **Edge:** where a probe sees the board's depth as more than a switch between
   [levels](../frame/Levels-of-Detail.md) may show, each side stays on its own
   plane with plain sides between them, unless that takes more triangles than its
-  simplified mesh. Otherwise the board is flat.
+  whole object simplified. Otherwise the board is flat.
 - **What goes:** the part the face is on, the parts that close around it and
   those within their outline.
 - **Both sides:** a flat board seen from both sides has a picture on each, half
@@ -173,7 +173,8 @@ it an object of its own. For the others, `reason` says what kept them:
 | `small` | It is too small at the nearest view to hold a tile. |
 | `cut out` | Its texture cuts holes into it. |
 | `one colour` | One colour in its place loses no more than `PLAIN_LOSS`; vertex colours show it. |
-| `more triangles` | Even flat, its board takes more than its simplified mesh. |
+| `mixed edge` | A probe sees its edge, and that is of more than one material. |
+| `more triangles` | Even flat, its board takes more than its whole object simplified. |
 | `has a hole`, `more than one part`, `outline crosses itself`, `no area` | Its outline is not one plain loop. |
 | `in a unit` | It holds bars or a lattice, which may become a card. |
 
