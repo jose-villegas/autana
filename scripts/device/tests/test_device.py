@@ -2288,8 +2288,8 @@ class BatchTests(unittest.TestCase):
     def test_unknown_suite_is_rejected_before_build_or_lock(self):
         with mock.patch.object(device, "build_image", side_effect=AssertionError("a build started")), \
              mock.patch.object(device, "HeldLock", side_effect=AssertionError("a lock was taken")):
-            with self.assertRaisesRegex(RuntimeError, "simd"):
-                device.batch(Namespace(suite=["run_simd_suite", "simd"], worktree=str(ENGINE), flash=True,
+            with self.assertRaisesRegex(RuntimeError, r"run_sand_per_suite.*run_sand_perf_suite.*simd"):
+                device.batch(Namespace(suite=["run_sand_per_suite", "simd"], worktree=str(ENGINE), flash=True,
                                        perf_scope=False, layout_seed=0, runs=1, out=None, owner="a",
                                        purpose="test", wait=0, variant="diag"), None, BOARD)
 
@@ -2452,7 +2452,10 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(expected, "abc123-diag")
 
     def test_no_flash_with_no_expect_build_id_checks_nothing(self):
-        _, calls, _, _ = self.run_batch(runs=1, flash=False)
+        with mock.patch.object(device, "registered_suites", side_effect=AssertionError("local lookup")):
+            code, calls, _, _ = self.run_batch(suites=("other_tree",), runs=1, flash=False,
+                                                replies={"other_tree": FILTERED_DONE.replace(b"sand", b"other_tree")})
+        self.assertEqual(code, 0)
         self.assertIsNone(calls["run_suite"][0][4])
 
     def test_layout_seed_without_flash_is_rejected(self):

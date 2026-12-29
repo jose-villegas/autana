@@ -4,6 +4,7 @@ USB serial number."""
 import argparse
 import collections
 import contextlib
+import difflib
 import gzip
 from functools import partial
 import json
@@ -38,6 +39,8 @@ from device_capture import (BOOTS_FROM_RESET, BOOTS_ON_RUNNING, BUILD_ID_BYTES_R
                             CAPTURE_COMPLETE, ERROR_LINE_RE, TEST_NAME, capture_ended_line, crash_signs,
                             suite_failure_signs, test_matches)
 from suite_filter import SUITES_HEADER, filter_limits
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
 from check_suite_guards import registered_suites
 
 from process_tree import run_process_tree, install_console_interrupt_handler
@@ -2383,7 +2386,11 @@ def batch(args, store, board):
                            "they need --flash")
     if args.flash:
         registered = registered_suites(args.worktree)
-        unknown = [name for name in args.suite if name not in registered]
+        unknown = []
+        for name in args.suite:
+            if name not in registered:
+                closest = difflib.get_close_matches(name, registered, n=1, cutoff=0)
+                unknown.append(f"{name} (closest: {closest[0]})" if closest else name)
         if unknown:
             raise RuntimeError(f"unknown device suite in {args.worktree}: {', '.join(unknown)}")
     single = len(args.suite) == 1 and args.runs == 1
