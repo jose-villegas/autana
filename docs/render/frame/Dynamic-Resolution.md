@@ -241,22 +241,21 @@ The split times a full upscale at every size. A live frame half as wide and at m
 
 ## The ladder on every mesh scene
 
-Each scene's camera path is drawn once per step of a height-first ladder, holding the step and advancing the clock a fixed amount per frame, so frame i shows the same pose at every step. The model is fitted on all of these frames.
+Each scene's camera path is drawn once per step of a height-first ladder, holding the step and advancing the clock a fixed amount per frame, so frame i shows the same pose at every step. Water's simulation cannot seek, so its scripted tour restarts at each step and plays the same water. The model is fitted on all of these frames. Textured Bistro has no row: at 368x448 it does not fit in the app heap.
 
-On these frames every scene pays about 10 ms outside the draw and the compose, which the replay learns as the context does ([the budget](#the-budget)).
+On these frames a scene pays 11 to 12 ms outside the draw and the compose, and Water about 64 ms, most of it simulation. The replay learns that cost as the context does ([the budget](#the-budget)).
 
-<!-- generated: dynres-steps sha256=909696f662928a495763d13f4ca67148a6c0b2d8cdf0f69662b24c105bf67e67 -->
+<!-- generated: dynres-steps sha256=58cabb0d2e8a278448daccea930369c4b99337ac0747e678076f42acfab34339 -->
 | Scenario | 368x448 | 368x358 | 368x298 | 368x224 | 184x224 | 184x179 | 184x149 | 184x112 |
 |---|---|---|---|---|---|---|---|---|
-| bistro-fitted-full | 79.0 | 68.9 | 62.2 | 54.0 | 41.3 | 38.1 | 35.9 | 33.1 |
-| sponza | 98.5 | 84.6 | 75.5 | 64.6 | 49.2 | 44.9 | 41.9 | 38.2 |
-| sponza-lite | 89.3 | 75.9 | 67.0 | 56.6 | 41.9 | 37.8 | 35.1 | 32.0 |
-| sponza-flat | 82.2 | 70.6 | 63.2 | 54.4 | 41.6 | 38.2 | 36.0 | 33.4 |
-| sponza-fitted | 83.7 | 71.4 | 63.4 | 54.0 | 40.5 | 36.6 | 34.0 | 30.9 |
-| sponza-fitted-full | 94.3 | 81.6 | 73.3 | 63.4 | 49.3 | 45.0 | 42.0 | 38.2 |
-| sponza-flat-fitted | 76.7 | 66.5 | 60.0 | 52.4 | 40.7 | 37.7 | 35.5 | 32.8 |
-| capybara | 41.6 | 36.7 | 33.7 | 29.8 | 20.9 | 19.4 | 18.6 | 17.7 |
-| compose, every scenario | 10.2 | 9.1 | 8.2 | 7.3 | 2.6 | 2.3 | 2.0 | 1.8 |
+| bistro | 122.7 | 107.4 | 97.2 | 84.9 | 67.3 | 62.3 | 58.8 | 54.7 |
+| sponza | 113.3 | 97.9 | 87.7 | 75.5 | 58.7 | 53.5 | 49.9 | 45.3 |
+| sponza-textures | 136.0 | 116.5 | 103.7 | 87.9 | 68.6 | 61.7 | 57.0 | 51.2 |
+| capybara | 40.9 | 36.5 | 33.7 | 30.0 | 21.2 | 19.6 | 18.9 | 18.0 |
+| capybara-close | 48.4 | 42.4 | 38.3 | 33.3 | 23.0 | 21.0 | 20.0 | 18.7 |
+| capybara-blend | 40.7 | 36.3 | 33.3 | 29.7 | 20.7 | 19.3 | 18.6 | 17.7 |
+| water | 114.0 | 104.6 | 98.7 | 92.0 | 80.8 | 78.0 | 76.2 | 74.2 |
+| compose, every scenario | 10.2 | 9.2 | 8.3 | 7.4 | 2.6 | 2.3 | 2.1 | 1.8 |
 
 Mean whole frame in milliseconds; compose is the upscale into the panel's picture.
 <!-- /generated: dynres-steps -->
@@ -265,17 +264,16 @@ The heights between the half size and the floor compose into the half picture th
 
 Below, the predictor flown over the same frames against the fixed half scale: it starts at the half size and holds the frame target. The captured frames include their present's wait, which the live context leaves out, so the replay learns a higher unscaled cost than the board does.
 
-<!-- generated: dynres-flight sha256=891eaf6b7fef2016b7e236ed07a1c5dff1f4d0435d70423e780b78311c4f5f2d -->
+<!-- generated: dynres-flight sha256=89f45e3749f1ca60491d40f21456b7083f4b1c8198536507ab43738a9866425d -->
 | Scenario | Fixed mean | p95 | Dynamic mean | p95 | max | Switches |
 |---|---|---|---|---|---|---|
-| bistro-fitted-full | 41.3 | 60.3 | 34.6 | 47.8 | 49.6 | 17 |
-| sponza | 49.2 | 58.6 | 38.2 | 45.8 | 46.7 | 3 |
-| sponza-lite | 41.9 | 47.5 | 32.7 | 36.4 | 48.0 | 9 |
-| sponza-flat | 41.6 | 49.8 | 34.0 | 40.1 | 40.8 | 9 |
-| sponza-fitted | 40.5 | 47.2 | 32.0 | 36.1 | 48.2 | 11 |
-| sponza-fitted-full | 49.3 | 60.1 | 38.4 | 46.4 | 47.7 | 3 |
-| sponza-flat-fitted | 40.7 | 50.0 | 33.7 | 40.4 | 41.3 | 11 |
-| capybara | 20.9 | 21.5 | 20.9 | 21.5 | 21.5 | 0 |
+| bistro | 67.3 | 100.2 | 55.1 | 81.5 | 85.5 | 15 |
+| sponza | 58.7 | 71.8 | 45.3 | 55.6 | 58.1 | 1 |
+| sponza-textures | 68.6 | 83.4 | 51.2 | 63.1 | 66.3 | 1 |
+| capybara | 21.2 | 21.6 | 21.2 | 21.6 | 21.6 | 0 |
+| capybara-close | 23.0 | 23.5 | 23.0 | 23.5 | 23.5 | 0 |
+| capybara-blend | 20.7 | 22.2 | 20.7 | 22.2 | 22.2 | 0 |
+| water | 80.8 | 88.8 | 74.2 | 80.7 | 82.8 | 1 |
 
 Whole frame in milliseconds.
 <!-- /generated: dynres-flight -->
@@ -289,6 +287,8 @@ Whole frame in milliseconds.
 - A scene under budget at the top stays there at its fixed speed.
 - On a scene over budget the predictor spends most frames at the floor, which cuts the mean and cuts the p95 more.
 - Its heaviest frames still run over the target: triangle count binds them, and render size cannot reduce it.
+- Water is over the target at every size: its cost outside the draw alone passes it.
+- One model serves every scene. Fitted to one scene alone it misses that scene by less, which `dynres_replay.py` prints for each, but the live refit is within 5% by the third frame in all of them.
 
 ## The policies on the board
 
