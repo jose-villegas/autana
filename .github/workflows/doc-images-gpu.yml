@@ -194,7 +194,7 @@ jobs:
             echo "Changed files:"
             sed 's/^/- /' "$RUNNER_TEMP/changed.txt"
           } > "$RUNNER_TEMP/body.md"
-          "$GPU_ENV/bin/python3" scripts/ci/refresh_pr.py sync 'docs: refresh GPU-rendered images' "$RUNNER_TEMP/body.md"
+          "$GPU_ENV/bin/python3" scripts/ci/refresh_pr.py sync --auto-merge 'docs: refresh GPU-rendered images' "$RUNNER_TEMP/body.md"
 
       - name: Write the failed rendering record
         if: failure() && steps.gpu.outputs.rendered == 'true' && steps.record.outcome != 'success'
