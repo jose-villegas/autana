@@ -3,6 +3,7 @@
 #include <stdalign.h>
 #include <string.h>
 
+#include "collections/mem.h"
 #include "core/app_heap.h"
 #include "core/memory.h"
 #include "esp_log.h"
@@ -50,7 +51,7 @@ takes_tints(const scene_t* scene, const scene_renderer_t* r) {
 static void
 add_item(fit_t* f, scene_renderer_t* r) {
     const size_t bytes =
-        mathi_size_ceil(r3d_texture_tints_scratch_bytes(&r->texturing->texturing, &r->mesh), alignof(item_t));
+        mem_align_up(r3d_texture_tints_scratch_bytes(&r->texturing->texturing, &r->mesh), alignof(item_t));
     if (f->items != NULL) {
         f->items[f->count] = (item_t){r, bytes == 0 ? NULL : f->scratch, 0};
         f->scratch += bytes;

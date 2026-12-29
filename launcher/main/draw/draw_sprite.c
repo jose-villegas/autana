@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "collections/bytes.h"
+#include "collections/mem.h"
 #include "draw/draw.h"
 #include "draw/draw_blend.h"
 #include "draw/draw_image.h"
@@ -83,7 +84,7 @@ draw_sprite_open(const asset_pack_t* pack, const char* name, sprite_t* out) {
 /* Where the alpha plane starts in resident RAM: after the colour plane, aligned. */
 static size_t
 alpha_offset(const sprite_t* s) {
-    return mathi_size_ceil(image_span_bytes(&s->color), DRAW_IMAGE_PIXEL_ALIGN);
+    return mem_align_up(image_span_bytes(&s->color), DRAW_IMAGE_PIXEL_ALIGN);
 }
 
 size_t

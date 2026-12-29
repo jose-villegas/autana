@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <string.h>
 
+#include "collections/mem.h"
 #include "math/geometry/box3s.h"
 #include "math/scalar/mathf_round.h"
 #include "math/scalar/mathi.h"
@@ -68,11 +69,6 @@ capacity_ok(r3d_dynamic_capacity_t c) {
            && c.sources <= SOURCE_LIMIT;
 }
 
-static size_t
-align_up(size_t n) {
-    return mathi_size_ceil(n, _Alignof(max_align_t));
-}
-
 /* The block's regions, in this order. */
 enum {
     REGION_POSITIONS,
@@ -98,10 +94,9 @@ layout(r3d_dynamic_capacity_t c, size_t offsets[REGIONS]) {
     };
     size_t at = 0;
     for (int i = 0; i < REGIONS; i++) {
-        offsets[i] = at;
-        at += align_up(sizes[i]);
+        offsets[i] = mem_carve(&at, sizes[i], _Alignof(max_align_t));
     }
-    return at;
+    return mem_align_up(at, _Alignof(max_align_t));
 }
 
 r3d_dynamic_capacity_t

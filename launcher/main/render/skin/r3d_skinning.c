@@ -3,8 +3,8 @@
 #include <float.h>
 #include <limits.h>
 #include <string.h>
+#include "collections/mem.h"
 #include "math/scalar/mathf_round.h"
-#include "math/scalar/mathi.h"
 #include "render/r3d_skin_format.h"
 #include "render/skin/r3d_skin_light_internal.h"
 
@@ -16,32 +16,30 @@ check_range(const r3d_skin_t* skin, const r3d_lit_mesh_t* bind, int first, int c
 }
 
 static size_t
-cluster_offset(const r3d_lit_mesh_t* bind) {
-    const size_t vertex_bytes = (size_t)bind->vertex_count * sizeof(int16_t[3]);
-    return mathi_size_ceil(vertex_bytes, _Alignof(r3d_lit_cluster_t));
-}
-
-static size_t
-node_offset(const r3d_lit_mesh_t* bind) {
-    return mathi_size_ceil(cluster_offset(bind) + ((size_t)bind->cluster_count * sizeof(r3d_lit_cluster_t)),
-                           _Alignof(r3d_lit_node_t));
+output_layout(const r3d_lit_mesh_t* bind, size_t* clusters, size_t* nodes) {
+    size_t end = (size_t)bind->vertex_count * sizeof(int16_t[3]);
+    *clusters = MEM_CARVE_ARRAY(&end, r3d_lit_cluster_t, bind->cluster_count);
+    *nodes = MEM_CARVE_ARRAY(&end, r3d_lit_node_t, bind->node_count);
+    return end;
 }
 
 size_t
 r3d_skin_output_bytes(const r3d_lit_mesh_t* bind) {
-    return node_offset(bind) + ((size_t)bind->node_count * sizeof(r3d_lit_node_t));
+    size_t clusters, nodes;
+    return output_layout(bind, &clusters, &nodes);
 }
 
 bool
 r3d_skin_output_init(const r3d_lit_mesh_t* bind, void* block, size_t bytes, r3d_skin_output_t* out) {
     *out = (r3d_skin_output_t){0};
-    if (block == NULL || bytes < r3d_skin_output_bytes(bind)) {
+    size_t clusters, nodes;
+    if (block == NULL || bytes < output_layout(bind, &clusters, &nodes)) {
         return false;
     }
     uint8_t* p = block;
     out->positions = (int16_t (*)[3])(void*)p;
-    out->clusters = (r3d_lit_cluster_t*)(void*)(p + cluster_offset(bind));
-    out->nodes = (r3d_lit_node_t*)(void*)(p + node_offset(bind));
+    out->clusters = (r3d_lit_cluster_t*)(void*)(p + clusters);
+    out->nodes = (r3d_lit_node_t*)(void*)(p + nodes);
     if (bind->cluster_count != 0) {
         memcpy(out->clusters, bind->clusters, (size_t)bind->cluster_count * sizeof *out->clusters);
     }

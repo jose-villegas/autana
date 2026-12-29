@@ -11,6 +11,7 @@
 #include <stdio.h>
 
 /* IDF supplies these symbols on the board; hosts build its pinned upstream. */
+#include "collections/mem.h"
 #include "tlsf.h"
 #include "tlsf_block_functions.h"
 
@@ -49,8 +50,7 @@ app_heap_enter(void* region, size_t bytes) {
     assert(heap != NULL);
     /* The pinned TLSF uses four-byte pool alignment even on 64-bit hosts.
      * Keep pool headers and split blocks aligned for native pointers. */
-    const size_t align = BLOCK_ALIGN;
-    const size_t offset = (tlsf_size(heap) + align - 1) & ~(align - 1);
+    const size_t offset = mem_align_up(tlsf_size(heap), BLOCK_ALIGN);
     const size_t pool_bytes = (bytes - offset) & ~(sizeof(void*) - 1);
     pool = tlsf_add_pool(heap, (unsigned char*)region + offset, pool_bytes);
     assert(pool != NULL);
@@ -91,7 +91,7 @@ allocate(size_t bytes) {
         return NULL;
     }
     _Static_assert(BLOCK_ALIGN >= 4U, "TLSF aligns to four bytes at least");
-    const size_t rounded = (bytes + sizeof(void*) - 1) & ~(sizeof(void*) - 1);
+    const size_t rounded = mem_align_up(bytes, sizeof(void*));
     void* pointer = BLOCK_ALIGN == 4U ? tlsf_malloc(heap, rounded) : tlsf_memalign(heap, BLOCK_ALIGN, rounded);
     if (pointer != NULL) {
         free_bytes -= tlsf_block_size(pointer) + tlsf_alloc_overhead();

@@ -3,6 +3,7 @@
 #include <float.h>
 #include <string.h>
 
+#include "collections/mem.h"
 #include "math/linear/vec3f.h"
 #include "math/scalar/mathi.h"
 
@@ -232,7 +233,7 @@ count_bright(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, int32_t*
  * material's first, then the row. */
 static size_t
 tints_bytes(int materials, int tints, int triangles) {
-    const size_t head = mathi_size_ceil(sizeof(r3d_texture_tints_t), _Alignof(r3d_texture_t));
+    const size_t head = mem_align_up(sizeof(r3d_texture_tints_t), _Alignof(r3d_texture_t));
     return head + ((size_t)tints * (sizeof(r3d_texture_t) + sizeof(int16_t[CHANNELS])))
            + ((size_t)(materials + 1) * sizeof(uint16_t)) + (size_t)triangles;
 }
@@ -271,7 +272,7 @@ pick(void* context, int tri, int m, const int32_t chroma[CHANNELS]) {
 static r3d_texture_tints_t*
 make_tints(const r3d_mesh_texturing_t* t, const r3d_lit_mesh_t* mesh, const groups_t* g, int tints, uint8_t* block) {
     r3d_texture_tints_t* out = (r3d_texture_tints_t*)(void*)block;
-    uint8_t* at = block + mathi_size_ceil(sizeof *out, _Alignof(r3d_texture_t));
+    uint8_t* at = block + mem_align_up(sizeof *out, _Alignof(r3d_texture_t));
     r3d_texture_t* tinted = (r3d_texture_t*)(void*)at;
     at += (size_t)tints * sizeof *tinted;
     int16_t (*chroma)[CHANNELS] = (int16_t (*)[CHANNELS])(void*)at;
