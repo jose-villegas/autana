@@ -241,7 +241,7 @@ The questions the split answers, as differences between two sizes:
 
 ## The ladder on every mesh scene
 
-Each scene's camera path is drawn once per step of a height-first ladder, holding the step and advancing the clock a fixed amount per frame, so frame i shows the same pose at every step. Water's simulation cannot seek, so its scripted tour restarts at each step and plays the same water. The model is fitted on all of these frames. Textured Bistro has no row: at 368x448 it does not fit in the app heap.
+Each scene's camera path is drawn once per step of a height-first ladder, holding the step and advancing the clock a fixed amount per frame, so frame i shows the same pose at every step. Water's simulation cannot seek, so its scripted tour restarts at each step and plays the same water. The model is fitted on all of these frames. Textured Bistro has no row: this capture does not hold it.
 
 On these frames a scene pays 11 to 12 ms outside the draw and the compose, and Water about 64 ms, most of it simulation. The replay learns that cost as the context does ([the budget](#the-budget)).
 
