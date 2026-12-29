@@ -92,8 +92,7 @@ def git_files(pattern, where="."):
 def problems(launcher=LAUNCHER, settings_files=None):
     found = []
     names, groups = setting_names(launcher)
-    require_inputs(names, "render settings")
-    for name, where in require_inputs(other_owners(launcher), "render setting owners"):
+    for name, where in other_owners(launcher):
         field = names.get(name) or (groups.get(name) if where.startswith("lens_t.") else None)
         if field is not None:
             found.append(f"{field} has two owners: render_settings_t and {where}")

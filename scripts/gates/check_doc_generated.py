@@ -46,7 +46,7 @@ def check(root):
         except ValueError as error:
             errors.append(f"{name}: {error}")
     if not errors:
-        require_inputs(owners, "generated documentation blocks")
+        require_inputs(owners, "generated documentation blocks", engine=True)
     for command, named in commands.items():
         problem = run_check(root, command)
         if problem:

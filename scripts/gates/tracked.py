@@ -14,9 +14,17 @@ SKIP = {"build", "build.dev", "build.diag", "build.qemu", "build.qemu.perf", "bu
         "managed_components", "node_modules", ".git"}
 
 
-def require_inputs(items, label):
-    """Check a full scan's collection or count after filtering, before judging violations."""
-    if not items:
+def held_as_submodule(folder=pathlib.Path(__file__).resolve().parent):
+    """Whether `folder` sits in a submodule. A hook's GIT_DIR names another repository, so it is not asked of that."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    return bool(subprocess.run(["git", "rev-parse", "--show-superproject-working-tree"], cwd=folder, env=env,
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.strip())
+
+
+def require_inputs(items, label, *, engine=False):
+    """`items`, what a full scan found after filtering; finding none fails, so a scan of the wrong place cannot pass.
+    `engine` marks input only the engine must have: a repository holding it as a submodule may have none."""
+    if not items and not (engine and held_as_submodule()):
         raise SystemExit(f"nothing to check: no {label}")
     return items
 

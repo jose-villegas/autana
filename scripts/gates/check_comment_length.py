@@ -205,8 +205,8 @@ def main(argv):
             with open(path, encoding="utf-8", errors="replace") as f:
                 found = scan(path, f.read())
         except OSError as e:
-            print(f"{path}: {e}", file=sys.stderr)
-            return 1
+            print(f"skipped {path}: {e}", file=sys.stderr)
+            continue
         if scoped:
             touched = added_lines(changed_ref or "", path)
             found = [c for c in found

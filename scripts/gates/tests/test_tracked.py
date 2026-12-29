@@ -9,6 +9,7 @@ from unittest import mock
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 
+import gate_tree  # noqa: E402
 import tracked  # noqa: E402
 
 
@@ -49,6 +50,30 @@ class TrackedFilesTest(unittest.TestCase):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text, encoding="utf-8")
             self.assertEqual(tracked.committable(root), [root / ".gitignore", root / "new.c"])
+
+
+class RequireInputsTest(unittest.TestCase):
+    def test_only_a_repository_holding_the_engine_may_lack_its_inputs(self):
+        with gate_tree.temporary_tree([("engine/gates/gate.py", "")]) as root:
+            engine = root / "engine"
+            pin = gate_tree.commit(engine, ".")
+            gate_tree.git(root, "init", "-q")
+            for held in (False, True):
+                if held:
+                    gate_tree.git(root, "update-index", "--add", "--cacheinfo", f"160000,{pin},engine")
+                # As in a hook: git's variables name the repository being committed.
+                with self.subTest(held=held), mock.patch.dict("os.environ", GIT_DIR=str(root / ".git")):
+                    self.assertEqual(tracked.held_as_submodule(engine / "gates"), held)
+        for held in (False, True):
+            with self.subTest(held=held), mock.patch.object(tracked, "held_as_submodule", return_value=held):
+                self.assertEqual(tracked.require_inputs(["a"], "models"), ["a"])
+                with self.assertRaisesRegex(SystemExit, "nothing to check: no models"):
+                    tracked.require_inputs([], "models")
+                if held:
+                    self.assertEqual(tracked.require_inputs([], "models", engine=True), [])
+                else:
+                    with self.assertRaises(SystemExit):
+                        tracked.require_inputs([], "models", engine=True)
 
 
 if __name__ == "__main__":

@@ -379,7 +379,7 @@ def check(root, verbose=False, docs_ref=None, *, full=False):
                 claimed = int(numbers[0].group())
                 compare(doc, line, f"{entry}.{field}", claimed, defined)
     if full:
-        require_inputs(checked, "documented constant values")
+        require_inputs(checked, "documented constant values", engine=True)
     return (mismatches, skipped) if verbose else mismatches
 
 

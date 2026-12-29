@@ -439,7 +439,6 @@ async function main() {
 
   if (!tasks.length) {
     console.log('No mermaid blocks found.');
-    if (!stdinLabel && !targets.length) process.exitCode = 1;
     return;
   }
 

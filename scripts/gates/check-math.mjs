@@ -712,7 +712,6 @@ async function main() {
 
   if (!total && !failed) {
     console.log('No formulas found.');
-    if (!stdinLabel && !targets.length) process.exitCode = 1;
     return;
   }
   console.log(`${total} formula(s) checked, ${failed} problem(s).`);

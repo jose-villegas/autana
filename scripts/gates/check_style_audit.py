@@ -889,7 +889,7 @@ def _model_names(root):
 def _tool_walk(root, files=None):
     models = _model_names(root)
     if files is None:
-        require_inputs(models, "tracked models")
+        require_inputs(models, "tracked models", engine=True)
     for rel in tracked_files(root):
         if files is not None and rel not in files:
             continue

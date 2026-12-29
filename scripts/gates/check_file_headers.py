@@ -83,7 +83,7 @@ def module_problems(root, files, full):
             modules.setdefault(module_of(rp), []).append(rp)
     found = []
     if full:
-        require_inputs(modules, "firmware modules")
+        require_inputs(modules, "firmware modules", engine=True)
     for stem, files in sorted(modules.items()):
         if selected is not None and stem not in selected:
             continue

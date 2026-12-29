@@ -109,19 +109,21 @@ class ShellGateTests(ShellGateTestCase):
         self.assertNotEqual(result.returncode, 0)
 
     @unittest.skipUnless(shutil.which('node'), 'requires Node.js')
-    def test_full_markdown_scans_need_content(self):
+    def test_full_markdown_scans_need_a_document_but_no_formula_or_diagram(self):
         self.git('init', '-q')
         (self.root / 'guide.md').write_text('Plain text')
-        self.git('add', '.')
-        for script in ('math', 'mermaid'):
-            with self.subTest(script=script):
-                gate = ROOT / f'scripts/gates/check-{script}.mjs'
-                if script == 'math' and not (gate.parent / 'node_modules/mathjax-full').exists():
-                    continue
-                result = subprocess.run(['node', str(gate)], cwd=self.root, capture_output=True, text=True)
-                self.assertIn('found.', result.stdout)
-                self.assertNotEqual(result.returncode, 0)
-                subprocess.run(['node', str(gate), 'guide.md'], cwd=self.root, capture_output=True, check=True)
+        for tracked in (False, True):
+            if tracked:
+                self.git('add', '.')
+            for script in ('math', 'mermaid'):
+                with self.subTest(script=script, tracked=tracked):
+                    gate = ROOT / f'scripts/gates/check-{script}.mjs'
+                    if script == 'math' and not (gate.parent / 'node_modules/mathjax-full').exists():
+                        continue
+                    result = subprocess.run(['node', str(gate)], cwd=self.root, capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, tracked, result.stderr)
+                    if not tracked:
+                        self.assertIn('No tracked Markdown', result.stderr)
 
     def test_crlf_resolution_broken_clean_and_format(self):
         binary = self.formatter()
