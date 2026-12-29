@@ -138,16 +138,19 @@ console_clash_t console_find_clash(const console_registry_t* verbs, const char* 
  * in a driver-facing header nothing here needs. */
 console_registry_t* console_shared(void);
 
+/* Capture the spelling at the call site: a verb can itself be a macro. */
+#define CONSOLE_VERB_DEFINE(symbol, word, longest_args, line_max, function)                                            \
+    _Static_assert((line_max) >= CONSOLE_LINE_MAX, "verb line limit below console minimum");                           \
+    _Static_assert(sizeof(word) + 1 + (longest_args) <= (line_max),                                                    \
+                   word " plus its longest args cannot fit " #line_max);                                               \
+    static console_verb_t symbol = {word, (function), NULL, (line_max)};                                               \
+    __attribute__((constructor)) static void symbol##_register(void) { console_register(console_shared(), &symbol); }
+
 /* A verb whose line is longer than CONSOLE_LINE_MAX: the reader's buffer is
  * sized to `line_max` (console.c), and the verb owns its own copy of the
  * args. Every other verb still sees only lines of CONSOLE_LINE_MAX. */
 #define CONSOLE_VERB_LONG(VERB, longest_args, line_max, function)                                                      \
-    _Static_assert((line_max) >= CONSOLE_LINE_MAX, "verb line limit below console minimum");                           \
-    _Static_assert(sizeof(#VERB) + 1 + (longest_args) <= (line_max),                                                   \
-                   #VERB " plus its longest args cannot fit " #line_max);                                              \
-    static console_verb_t VERB##_console_verb = {#VERB, (function), NULL, (line_max)};                                 \
-    __attribute__((constructor)) static void VERB##_console_verb_register(void) {                                      \
-        console_register(console_shared(), &VERB##_console_verb);                                                      \
-    }
+    CONSOLE_VERB_DEFINE(VERB##_console_verb, #VERB, longest_args, line_max, function)
 
-#define CONSOLE_VERB(VERB, longest_args, function) CONSOLE_VERB_LONG(VERB, longest_args, CONSOLE_LINE_MAX, function)
+#define CONSOLE_VERB(VERB, longest_args, function)                                                                     \
+    CONSOLE_VERB_DEFINE(VERB##_console_verb, #VERB, longest_args, CONSOLE_LINE_MAX, function)
