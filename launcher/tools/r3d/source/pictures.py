@@ -8,15 +8,16 @@ than a drawn pixel goes onto the picture whole. Every face of that size is repor
 
 A picture takes its whole board with it: the part the face is on, those that close around it and those within their
 outline. Where a view sees the board's edge, each side stays on its own plane with the edge between them; otherwise
-all of it goes onto one. A board without a print is taken last, and where that costs no triangles (plain_pictures()).
-Several faces on one side of a board are one picture. A part that stands off that outline, a bracket, stays geometry;
-its end on the board is carried to it and held there (End)."""
+all of it goes onto one. A board without a print is taken last, where it keeps its shape and costs no triangles
+(plain_pictures()). Several faces on one side of a board are one picture. A part that stands off that outline, a
+bracket, stays geometry; its end on the board is carried to it and held there (End)."""
 from typing import NamedTuple
 
 import numpy as np
 
 from r3d.geometry import corner_edges, face_normals, weld_map
 from r3d.light import LIGHT_GAMMA
+from r3d.objects.surface_distance import SurfaceDistance
 from r3d.texture.picture_pages import ALIGN, LUMA, tile_sides
 
 # Of its object's surface: one side of a box is 1/6, less when the box is rounded or trimmed. Smaller faces are not
@@ -492,7 +493,8 @@ def _flattened(src, whole, sides, normals, nearest, focal, tolerance, held, spen
     """`sides`, one or two back to back as (Picture, pixel, record), as the Pictures of their whole board. Where a view
     sees its edge deeper than `tolerance` drawn pixels they stay on their own planes, the edge between them; otherwise
     they go half way through it, or on the front when no view sees a lone side's back. A back that is seen is a side of
-    its own. Raises _Rejected to leave them as they are, as when they take more triangles than `spent` of the board."""
+    its own. Raises _Rejected to leave them as they are, as when plain ones lie past `tolerance` from what a view
+    sees of the board, or take more triangles than `spent` of it."""
     axes = upright_axes(sides[0][0].axes[2])
     faces = [picture.rows for picture, _, _ in sides]
     rows, edges = _board(src, whole, faces, axes)
@@ -521,8 +523,15 @@ def _flattened(src, whole, sides, normals, nearest, focal, tolerance, held, spen
         out[1:] = [back._replace(points=out[0].points - through, faces=out[0].faces[:, ::-1]) for back in out[1:]]
         out[0] = out[0]._replace(rim=_rim(src, rim, out[0], high - low, shown[0][2]))
     count = [sum(len(part.faces) for part in picture.parts()) for picture in out]
-    if spent is not None and sum(count) > spent(rows):
-        raise _Rejected("more triangles")
+    if spent is not None:
+        corners = src.p[src.tri_v[rows]]
+        seen = corners[np.isfinite(nearest(corners.mean(axis=1), normals[rows]))]
+        drawn = [part.points[part.faces] for picture in out for part in picture.parts()]
+        points = np.concatenate([seen, seen.mean(axis=1, keepdims=True)], axis=1)
+        if SurfaceDistance(np.concatenate(drawn)).farthest(points) > tolerance * shown[0][2]:
+            raise _Rejected("another shape")
+        if sum(count) > spent(rows):
+            raise _Rejected("more triangles")
     if len(out) == 2:
         # Each source triangle leaves with one of them.
         out = [out[0]._replace(rows=np.setdiff1d(rows, shown[1][0])), out[1]._replace(rows=shown[1][0])]

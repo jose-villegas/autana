@@ -99,6 +99,15 @@ class BoardTests(unittest.TestCase):
             self.assertEqual(len(cross), taken)
         self.assertEqual(set(reasons(report)), {("kept", "plain: more triangles")})
 
+    def test_a_board_with_relief_past_a_pixel_stays_geometry(self):
+        for height, count in ((0.9, 2), (1.1, 0)):
+            with self.subTest(height):
+                scene = board(CROSS)
+                scene.fan([(25, 25, height), (35, 25, height), (35, 35, height), (25, 35, height)], ((0, 0),) * 4, 0, 0)
+                _, cross, report = found(scene)
+                self.assertEqual(len(cross), count)
+        self.assertEqual(set(reasons(report)), {("kept", "plain: another shape")})
+
     def test_the_edge_has_the_colour_that_covers_most_of_it(self):
         scene = board(CROSS)
         scene.texture = picture_texture(low=0.5, high=0.5)

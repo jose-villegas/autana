@@ -142,7 +142,8 @@ against its board nor sink into it.
   those within their outline.
 - **Both sides:** a flat board seen from both sides has a picture on each, half
   way through it; otherwise its one picture lies on its front.
-- **Without a print:** such a board is taken after the plants, and only if it
+- **Without a print:** such a board is taken after the plants, and only if what
+  a probe sees of it lies within that same tolerance of what is drawn, and it
   needs no more triangles than the simplifier would leave. What another rule has
   stays there, but the board takes back pieces of its edge from a wall.
 - **Brackets:** a part that stands off stays a mesh. Its end is carried to the
@@ -178,7 +179,7 @@ it an object of its own. For the others, `reason` says what kept them:
 | `not flat` | It bends by more than a drawn pixel at the nearest view. |
 | `small` | It is too small at the nearest view to hold a tile. |
 | `cut out` | Its texture cuts holes into it. |
-| `plain: ...` | It has no print and its board could not be taken: one of these or of the reasons below, or `more triangles`. |
+| `plain: ...` | It has no print and its board could not be taken: one of these or of the reasons below, `another shape` (relief a plain board would lose) or `more triangles`. |
 | `has a hole`, `more than one part`, `outline crosses itself`, `no area` | Its outline is not one plain loop. |
 | `in a unit` | It holds bars or a lattice, which may become a card. |
 
