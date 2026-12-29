@@ -78,14 +78,15 @@ class SwitchRow:
         return self.summed_source_pixels > 0
 
     def passes(self):
-        return self.iou >= self.level_iou and self.wrong_order <= self.level_wrong_order
+        return self.iou >= self.level_iou
 
     def summed_passes(self):
-        return self.summed_iou >= self.summed_level_iou and self.summed_wrong_order <= self.summed_level_wrong_order
+        return self.summed_iou >= self.summed_level_iou
 
     def switches(self):
         """The impostor may stand in at this height: the summed picture saw the source and is no worse than the
-        level's. The level drawn there has its own error, so the impostor is held to that and to no limit of its own."""
+        level's. The level drawn there has its own error, so the impostor is held to that and to no limit of its own.
+        A pixel in the wrong order is already lost from the overlap; counted again, a level that draws nothing wins."""
         return self.measured() and self.summed_passes()
 
 
@@ -274,11 +275,12 @@ def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source
 
 
 def measured_switch(src, carved, impostor, scene, levels, view, *,
-                    details=None) -> tuple[int | None, list[SwitchRow]]:
+                    details=None, apart=None) -> tuple[int | None, list[SwitchRow]]:
     """Judge the impostor at each height against the level the copy draws there: `levels[object_id](tolerance)`
     is the cut at a model-space tolerance, and a height projects the copy's sphere so that `view.tolerance` pixels of
     the measured picture span that tolerance. `view.panel_scale` is the panel's pixels per measured pixel, in which
-    each row states the impostor's card deviation as parallax at the copy's nearest point."""
+    each row states the impostor's card deviation as parallax at the copy's nearest point. The source rows in the mask
+    `apart` have a stand-in of their own, so they stay in every picture as a neighbour."""
     if scene is None or scene.region is None:
         return None, []
     camera = scene.camera.components["camera"]
@@ -308,11 +310,13 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
         eyes = sweep_eyes(world_centre, distances, scene.region)
         if not any(len(view) for view in eyes):
             continue
-        keep = src.tri_o != object_id
+        source_owners = src.tri_o if apart is None else np.where(
+            apart & (src.tri_o == object_id), src.tri_o.max() + 1, src.tri_o)
+        keep = source_owners != object_id
 
         def version(model, added, cutoff):
             masked = None if hidden is None else np.concatenate([hidden[keep], np.zeros(added, dtype=bool)])
-            owners = np.concatenate([src.tri_o[keep], np.full(added, object_id)])
+            owners = np.concatenate([source_owners[keep], np.full(added, object_id)])
             return RayQuery(model.p, model.tri_v, variant=view.query.variant,
                             hit_filter=AlphaTest(model, cutoff, masked)), owners
 
@@ -351,7 +355,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                     levels=len(shape['pages'][0].levels), mips=np.zeros(len(materials), dtype=int))
             return cards[index]
 
-        versions = [(view.query, src.tri_o), None, None]
+        versions = [(view.query, source_owners), None, None]
         level_points = np.concatenate([level_mesh(pixels)[0] for pixels in steps])
         card_points = [place(shape['positions'], copy.linear, copy.position) for shape in impostor.shapes()]
         points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), *card_points, level_points])

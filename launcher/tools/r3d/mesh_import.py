@@ -569,7 +569,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
         # An authored impostor is the only level even where it stores more; it still measures its rows.
         candidate = candidate and (authored or triangles < coarsest)
         if candidate or details is not None:
-            switch, sweep = measured_switch(src, shape, impostor, scene, levels, view, details=details)
+            switch, sweep = measured_switch(src, shape, impostor, scene, levels, view, details=details, apart=apart)
             texels = PAIR_MASK_SIDES[-1] if switch is None else stored_texels(switch * view.panel_scale)
             if texels < PAIR_MASK_SIDES[-1]:
                 impostor = cards(texels=texels) or impostor

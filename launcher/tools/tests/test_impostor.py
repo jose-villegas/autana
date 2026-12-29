@@ -177,7 +177,7 @@ class ImpostorTests(unittest.TestCase):
         self.assertLess(positions[:, 0].max(), 1.01 * SIDE)
         self.assertGreater(positions[:, 0].min(), -0.01 * SIDE)
 
-    def sweep(self, objects, coarse=None, *, impostor=None, levels=None):
+    def sweep(self, objects, coarse=None, *, impostor=None, levels=None, apart=None):
         from r3d.cards.impostor import SwitchView, make_impostor, measured_switch
         from r3d.light import AlphaTest
         from r3d.ray_query import RayQuery
@@ -187,7 +187,7 @@ class ImpostorTests(unittest.TestCase):
         positions, triangles = next(iter(objects.values()))
         carved['positions'] = positions
         if impostor is None:
-            impostor = make_impostor(src, carved, settings.alpha_keep, settings.seed)
+            impostor = make_impostor(src, carved, settings.alpha_keep, settings.seed, apart=apart)
         camera = SimpleNamespace(half_fov_short_tan=SWEEP_LENS, near_z=SWEEP_NEAR)
         region = ((SIDE / 2, SIDE / 2, SIDE), (SIDE / 2, SIDE / 2, 128 * SIDE))
         scene = SimpleNamespace(camera=SimpleNamespace(components={"camera": camera}), region=region)
@@ -195,7 +195,7 @@ class ImpostorTests(unittest.TestCase):
         level = coarse or (positions, triangles)
         levels = levels or (lambda tolerance: level)
         view = SwitchView(query, SWEEP_RENDER_SIZE, 1.0, SWEEP_TOLERANCE_PX, 0.0)
-        return measured_switch(src, carved, impostor, scene, {0: levels}, view)
+        return measured_switch(src, carved, impostor, scene, {0: levels}, view, apart=apart)
 
     def test_enclosed_slab_never_switches(self):
         shell = (BOX - .5) * 2 * SIDE + SLAB.mean(axis=0)
@@ -238,9 +238,10 @@ class ImpostorTests(unittest.TestCase):
         # (intersection, union, wrong order, source) for the impostor and the level.
         tiny = ((0, 1, 0, 1), (1, 1, 0, 1))
         tie = ((1, 1, 0, 1), (1, 1, 0, 1))
-        for largest, expected in ((((4, 4, 0, 4), (2, 4, 0, 4)), sweep_pixels(SWEEP_RENDER_SIZE[1])[0]),
+        highest = sweep_pixels(SWEEP_RENDER_SIZE[1])[0]
+        for largest, expected in ((((4, 4, 0, 4), (2, 4, 0, 4)), highest),
                                   (((2, 4, 0, 4), (4, 4, 0, 4)), None),
-                                  (((4, 4, 1, 4), (2, 4, 0, 4)), None)):
+                                  (((3, 4, 1, 4), (1, 4, 0, 4)), highest)):
             with self.subTest(largest=largest), patch('r3d.cards.impostor.sweep_view') as view:
                 counts = [largest, *([tie] * (len(sweep_pixels(SWEEP_RENDER_SIZE[1])) - 2)), tiny]
                 view.side_effect = [(pair, None) for pair in counts]
@@ -382,6 +383,15 @@ class ImpostorTests(unittest.TestCase):
         resolved = [row for row in rows if row.pixels >= SLAB_RESOLVED_PX]
         worst = min(resolved, key=lambda row: row.iou)
         self.assertGreater(worst.iou, SLAB_IOU_MIN, f"face-on outline lost at {worst.pixels} px")
+
+    def test_a_part_on_its_own_card_counts_for_neither_side(self):
+        arm = SLAB + (SIDE * 1.5, 0, 0)
+        both = np.concatenate([SLAB, arm]), np.concatenate([BOX_FACES, BOX_FACES + len(SLAB)])
+        apart = np.arange(len(both[1])) >= len(BOX_FACES)
+        _, rows = self.sweep({'slab': both}, (SLAB, BOX_FACES), apart=apart)
+        self.assertTrue(any(row.measured() for row in rows))
+        for row in rows:
+            self.assertEqual(row.level_iou, 1)
 
     def test_interleaving_plate_breaks_depth_order_at_the_smallest_height(self):
         frame = open_frame()
@@ -691,6 +701,11 @@ class SwitchRowTests(unittest.TestCase):
         self.assertTrue(empty.passes() and empty.summed_passes())
         self.assertFalse(empty.switches())
         self.assertFalse(empty.measured())
+
+    def test_a_card_that_shows_part_of_the_shape_beats_a_level_that_shows_none(self):
+        from r3d.cards.impostor import SwitchRow
+
+        self.assertTrue(SwitchRow(16, .24, 0., 522, 420, .22, 0., 679, 492, 1.5, 585, 704).switches())
 
     def test_always_card_needs_evidence(self):
         from dataclasses import replace
