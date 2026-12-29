@@ -6,7 +6,7 @@ plays a skinned glTF's clips, baked by the pack's own writers, on a scene entity
     python launcher/tools/anim/playback/playback_figures.py MODEL.glb FIRST SECOND THIRD --cc CC --out DIR
 
 FIRST, SECOND and THIRD name three of the model's clips: the blend runs FIRST, SECOND, THIRD, then FIRST again,
-and the playhead panels play SECOND. DIR receives anim-playhead.png, anim-blend.png, anim-nlerp.png and anim-blend.gif.
+and the playhead panels play SECOND. DIR receives anim-playhead.png, anim-blend.png, anim-nlerp.png and anim-blend.webp.
 launcher/tools/render/render_doc_images.sh runs it.
 """
 
@@ -59,14 +59,14 @@ NLERP_DEGREES = 150
 NLERP_STEPS = 60
 PANEL = (4.2, 2.6)  # inches per panel
 SHOWN, CURRENT, PREVIOUS = SLOTS[0], SLOTS[1], SLOTS[2]
-# The GIF: one image every GIF_STEP frames, played at the clip's own speed, turning ORBIT_DEGREES over the run.
-GIF_STEP = 2
-GIF_SIZE = (4.4, 3.6)
-GIF_DPI = 80
+# The clip: one image every CLIP_STEP frames, played at the clip's own speed, turning ORBIT_DEGREES over the run.
+CLIP_STEP = 2
+CLIP_SIZE = (4.4, 3.6)
+CLIP_DPI = 80
 MILLISECONDS_PER_SECOND = 1000
 GHOST_WIDTH, SHOWN_WIDTH = 1.0, 2.0
 ORBIT_DEGREES = 40
-GIF_ZOOM = 1.5  # the 3D box fills more of the frame with its axes hidden
+CLIP_ZOOM = 1.5  # the 3D box fills more of the frame with its axes hidden
 VIEW_ELEVATION, VIEW_AZIMUTH = 15, -70
 
 
@@ -218,14 +218,14 @@ KEY = [Line2D([], [], color=INK, linewidth=SHOWN_WIDTH, label="shown"), Line2D([
        Line2D([], [], color=PREVIOUS, label="previous slot")]
 
 
-def blend_gif(run, output):
-    frames = run["frames"][::GIF_STEP]
+def blend_clip(run, output):
+    frames = run["frames"][::CLIP_STEP]
     points = [up(p) for f in frames for key in ("joints", "current_joints") for p in f[key]]
     low = [min(p[a] for p in points) for a in range(3)]
     high = [max(p[a] for p in points) for a in range(3)]
     half = max(h - l for l, h in zip(low, high)) / 2
     centre = [(l + h) / 2 for l, h in zip(low, high)]
-    fig = new_figure(GIF_SIZE, dpi=GIF_DPI)
+    fig = new_figure(CLIP_SIZE, dpi=CLIP_DPI)
     fig.legend(handles=KEY, fontsize=LABEL_SIZE, loc="lower center", ncols=len(KEY), frameon=False)
     axis = fig.add_subplot(projection="3d")
 
@@ -244,10 +244,10 @@ def blend_gif(run, output):
         for a, setter in enumerate((axis.set_xlim, axis.set_ylim, axis.set_zlim)):
             setter(centre[a] - half, centre[a] + half)
         axis.set_axis_off()
-        axis.set_box_aspect((1, 1, 1), zoom=GIF_ZOOM)
+        axis.set_box_aspect((1, 1, 1), zoom=CLIP_ZOOM)
         axis.view_init(elev=VIEW_ELEVATION, azim=VIEW_AZIMUTH + ORBIT_DEGREES * index / max(len(frames) - 1, 1))
 
-    save_animation(fig, draw, len(frames), output, MILLISECONDS_PER_SECOND / (FRAME_MS * GIF_STEP))
+    save_animation(fig, draw, len(frames), output, MILLISECONDS_PER_SECOND / (FRAME_MS * CLIP_STEP))
 
 
 def main():
@@ -269,7 +269,7 @@ def main():
     playhead_figure(runs, args.out / "anim-playhead.png")
     blend_figure(blend, args.out / "anim-blend.png")
     nlerp_figure(nlerp, args.out / "anim-nlerp.png")
-    blend_gif(blend, args.out / "anim-blend.gif")
+    blend_clip(blend, args.out / "anim-blend.webp")
     return 0
 
 

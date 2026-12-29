@@ -5,7 +5,7 @@ The numbers come from math_figures_probe.c, which calls the library.
 
     python launcher/tools/math/math_figures.py --cc CC --out DIR
 
-DIR gets trs-scale.gif, trs-rotate.gif and trs-translate.gif, one looping GIF
+DIR gets trs-scale.webp, trs-rotate.webp and trs-translate.webp, one looping clip
 per step, and camera-to-pixel.png, the camera point's way to a pixel. The
 viewport is the panel's, read from the board's display header.
 """
@@ -20,7 +20,7 @@ from build.c_header import read_define
 from docs.figures import probe_into_folder
 from docs.producer import Producer
 
-from docs.plot_style import (DPI, FAINT, GIF_FPS, INK, LABEL_SIZE, MUTED, SLOTS, TITLE_SIZE,
+from docs.plot_style import (DPI, FAINT, CLIP_FPS, INK, LABEL_SIZE, MUTED, SLOTS, TITLE_SIZE,
                              style_axes, figure as new_figure, save, save_animation, subplots)
 from matplotlib.patches import Rectangle
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
@@ -29,7 +29,7 @@ PROBE = ROOT / "launcher/tools/math/math_figures_probe.c"
 PROBE_SOURCES = (PROBE, ROOT / "launcher/main/render/render_view.c")
 DISPLAY = ROOT / "launcher/components/esp32_s3_touch_amoled_1_8/include/bsp/display.h"
 PRODUCER = Producer(area="math", needs=("host",), run=("--cc", "{cc}", "--out", "{out}"),
-                    outputs=("trs-scale.gif", "trs-rotate.gif", "trs-translate.gif",
+                    outputs=("trs-scale.webp", "trs-rotate.webp", "trs-translate.webp",
                              "camera-to-pixel.png"))
 
 SHAPE_FILL, POINT, PIXEL_FILL = SLOTS[:3]
@@ -90,7 +90,7 @@ def trs_figure(trs, output):
         draw(0)
         figure.canvas.draw()
         figure.set_layout_engine(None)
-        save_animation(figure, draw, len(frames), output / f"trs-{filename}.gif", GIF_FPS)
+        save_animation(figure, draw, len(frames), output / f"trs-{filename}.webp", CLIP_FPS)
 
 
 def prism_faces(points, count):

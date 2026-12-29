@@ -12,6 +12,7 @@ sys.path.insert(0, str(TOOLS))
 
 from asset import table_asset
 from gfx import curve_asset
+from gfx.image_io import read_png
 from r3d import build_pack
 from asset.asset_directory import parse_directory, build_directory
 from asset.asset_pack import parse_pack
@@ -48,7 +49,6 @@ class CurveTests(unittest.TestCase):
                     curve_asset.bake(root)
 
     def test_neighbour_step_limit(self):
-        from render_diff import read_png
         for step in (curve_asset.MAX_NEIGHBOUR_STEP_PX, curve_asset.MAX_NEIGHBOUR_STEP_PX + 1):
             rows = [[(255, 255, 255, 255) if y == curve_asset.VIEW_H // 2 + step * (x % 2)
                      else (0, 0, 0, 255) for x in range(curve_asset.VIEW_W)]
@@ -61,7 +61,6 @@ class CurveTests(unittest.TestCase):
                     curve_asset.heights(image)
 
     def test_faint_column_is_rejected(self):
-        from render_diff import read_png
         peak = 254
         faint = peak // curve_asset.PEAK_DIVISOR - 1
         rows = [[((faint,) * 3 + (255,)) if x == 0 else (peak, peak, peak, 255)
@@ -71,7 +70,6 @@ class CurveTests(unittest.TestCase):
             curve_asset.heights(read_png(png(curve_asset.VIEW_W, curve_asset.VIEW_H, rows)))
 
     def test_half_brightness_column_is_a_line(self):
-        from render_diff import read_png
         peak = 254
         half = peak // curve_asset.PEAK_DIVISOR
         height = curve_asset.VIEW_H // 2

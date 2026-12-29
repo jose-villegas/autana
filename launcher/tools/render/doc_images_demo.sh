@@ -10,7 +10,7 @@
 #
 # <out-tree> holds images in render/ and measured blocks in tables/.
 # --small-fill-only makes only the small-fill looks; --present-only makes only
-# the three camera present GIFs (nearest, scanline, double) of the showcase.
+# the three camera present clips (nearest, scanline, double) of the showcase.
 #
 # Run from the repository root with $PYTHON set to a Python that has Pillow and numpy
 # (the fidelity sheet also needs launcher/tools/r3d/requirements.txt, found by find_r3d_python);
@@ -49,19 +49,19 @@ EOF
     small_fill_dt=100
     small_fill_fps=6
     # The table comes in on fd 3: the renderer and Python inherit stdin and may read it.
-    while IFS='|' read -r look label object settings gif diff <&3; do
+    while IFS='|' read -r look label object settings clip diff <&3; do
         # Settings are whitespace-separated command arguments from the table above.
         set -- $settings
         run "$HOST" --scene "$ID" --quarter 1 --frames "$small_fill_frames" --dt "$small_fill_dt" --object "$object" "$@" \
             -o "$W/small-fill-$look.bmp" --video "$W/small-fill-$look.avi" 2> "$W/small-fill-$look.log"
-        run "$PYTHON" launcher/tools/docs/figures.py clip "$W/small-fill-$look.avi" "$RENDER/$gif.gif" \
+        run "$PYTHON" launcher/tools/docs/figures.py clip "$W/small-fill-$look.avi" "$RENDER/$clip.webp" \
             --first "$small_fill_first" --end "$small_fill_end" --fps "$small_fill_fps"
     done 3< "$W/small-fill-looks.tsv"
     if cmp -s "$W/small-fill-smooth.bmp" "$W/small-fill-fast.bmp"; then
         echo "small-fill: render.small_fill did not change the render" >&2
         exit 1
     fi
-    while IFS='|' read -r look label object settings gif diff <&3; do
+    while IFS='|' read -r look label object settings clip diff <&3; do
         run "$PYTHON" launcher/tools/render/render_compare.py --out "$W/small-fill-$look.mp4" \
             --video "$W/small-fill-smooth.avi" "$W/small-fill-$look.avi" \
             --label-a "SMOOTH" --label-b "$label" --csv "$W/small-fill-$look.frames.csv" \
@@ -88,7 +88,7 @@ for row in (work / "small-fill-looks.tsv").read_text().splitlines():
         continue
     _, variant = read_video(work / f"small-fill-{look}.avi")
     frames = [heatmap(Image.fromarray(a), Image.fromarray(b), None, GAIN) for a, b in zip(baseline, variant)]
-    save_animation(clip(frames, rate, fps, first=first, end=end), render / f"{diff}.gif", 1000 / fps)
+    save_animation(clip(frames, rate, fps, first=first, end=end), render / f"{diff}.webp", 1000 / fps)
 PY
     run "$PYTHON" launcher/tools/render/doc_tables.py "$W" "$TABLES" "$ID" "$FULL" \
         --small-fill-data docs/render/data/small-fill
@@ -102,31 +102,31 @@ fi
 [ "${5:-}" = --present-only ] || small_fill_images
 
 # One looping flythrough per present mode and view, the same three seconds of
-# it so the GIFs compare. Each keeps every rendered frame at the
+# it so the clips compare. Each keeps every rendered frame at the
 # render size.
-DEMO_GIF_FRAMES=30
-DEMO_GIF_DT=100
-demo_gif() {
+DEMO_CLIP_FRAMES=30
+DEMO_CLIP_DT=100
+demo_clip() {
     name=$1
     shift
-    run "$HOST" --quarter 1 --frames "$DEMO_GIF_FRAMES" --dt "$DEMO_GIF_DT" \
+    run "$HOST" --quarter 1 --frames "$DEMO_CLIP_FRAMES" --dt "$DEMO_CLIP_DT" \
         -o "$W/$name.bmp" --video "$W/$name.avi" "$@" 2> "$W/$name.log"
-    run "$PYTHON" launcher/tools/docs/figures.py clip "$W/$name.avi" "$RENDER/$name.gif" --fps "$((1000 / DEMO_GIF_DT))"
+    run "$PYTHON" launcher/tools/docs/figures.py clip "$W/$name.avi" "$RENDER/$name.webp" --fps "$((1000 / DEMO_CLIP_DT))"
 }
-demo_gif ${ID}-present-nearest --scene "$ID" --object "$SHOWCASE" --present nearest
-demo_gif ${ID}-present-scanline --scene "$ID" --object "$SHOWCASE" --present scanline
-demo_gif ${ID}-present-double --scene "$ID" --object "$SHOWCASE" --present double
+demo_clip ${ID}-present-nearest --scene "$ID" --object "$SHOWCASE" --present nearest
+demo_clip ${ID}-present-scanline --scene "$ID" --object "$SHOWCASE" --present scanline
+demo_clip ${ID}-present-double --scene "$ID" --object "$SHOWCASE" --present double
 [ "${5:-}" != --present-only ] || exit 0
 
-demo_gif ${ID}-depth --scene "$ID" --object "$SHOWCASE" --view depth
-demo_gif ${ID}-tiles --scene "$ID" --object "$SHOWCASE" --view tiles
-demo_gif ${ID}-meshlets --scene "$ID" --object "$SHOWCASE" --view meshlets
-# One still of each view the renderer declares, at the pose the GIFs end on:
+demo_clip ${ID}-depth --scene "$ID" --object "$SHOWCASE" --view depth
+demo_clip ${ID}-tiles --scene "$ID" --object "$SHOWCASE" --view tiles
+demo_clip ${ID}-meshlets --scene "$ID" --object "$SHOWCASE" --view meshlets
+# One still of each view the renderer declares, at the pose the clips end on:
 # View-Modes' gallery. A --view it does not know makes it list them.
 views=$("$HOST" --scene "$ID" --view none 2>&1 >/dev/null | sed -n 's/^scene_viewer: --view is \(.*\), not none$/\1/p' | sed 's/, / /g')
 [ -n "$views" ] || { echo "$0: the renderer listed no views" >&2; exit 1; }
 for view in $views; do
-    run "$HOST" --quarter 1 --frames "$DEMO_GIF_FRAMES" --dt "$DEMO_GIF_DT" --scene "$ID" --object "$SHOWCASE" \
+    run "$HOST" --quarter 1 --frames "$DEMO_CLIP_FRAMES" --dt "$DEMO_CLIP_DT" --scene "$ID" --object "$SHOWCASE" \
         --view "$view" -o "$W/view-$view.bmp" 2> "$W/view-$view.log"
     run "$PYTHON" launcher/tools/docs/figures.py png "$W/view-$view.bmp" "$RENDER/${ID}-view-$view.png"
 done

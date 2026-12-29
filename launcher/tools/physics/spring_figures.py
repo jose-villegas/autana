@@ -7,7 +7,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "math"))
 from math_figures import PANEL_SIZE, PANEL_TITLE_ROOM, SHAPE_ALPHA
 from docs.figures import probe_into_folder
-from docs.plot_style import INK, LABEL_SIZE, SLOTS, TITLE_SIZE, save, save_animation, subplots, GIF_FRAMES, GIF_FPS
+from docs.plot_style import INK, LABEL_SIZE, SLOTS, TITLE_SIZE, save, save_animation, subplots, CLIP_FRAMES, CLIP_FPS
 import numpy as np
 
 PROBE = pathlib.Path(__file__).with_name("spring_figures_probe.c")
@@ -31,7 +31,7 @@ def wave_figures(data, output):
     line, = axis.plot(columns, offsets[0], color=SLOTS[0])
     shade = None
     axis.set(xlabel="Column (free ends)", ylabel="Offset (px)", ylim=(offsets.min() * WAVE_MARGIN, offsets.max() * WAVE_MARGIN))
-    indices = np.linspace(0, len(runs) - 1, GIF_FRAMES).astype(int)
+    indices = np.linspace(0, len(runs) - 1, CLIP_FRAMES).astype(int)
 
     def draw(frame):
         nonlocal shade
@@ -43,7 +43,7 @@ def wave_figures(data, output):
         line.set_ydata(offsets[index])
         axis.set_title(f"Tick {row['tick']} — {'at rest' if row['rest'] else 'active range shaded'}", fontsize=TITLE_SIZE)
 
-    save_animation(fig, draw, GIF_FRAMES, output / "spring-line-wave.gif", GIF_FPS)
+    save_animation(fig, draw, CLIP_FRAMES, output / "spring-line-wave.webp", CLIP_FPS)
     fig, (heat, bump) = subplots(1, PANELS, (PANEL_SIZE * PANELS, PANEL_SIZE + PANEL_TITLE_ROOM))
     fig.get_layout_engine().set(w_pad=PANEL_LABEL_PADDING)
     bound = np.percentile(abs(offsets[WAVE_PUSH_TICKS:]), WAVE_COLOR_PERCENTILE)

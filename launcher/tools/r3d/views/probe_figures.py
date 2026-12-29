@@ -5,7 +5,7 @@ probes on top, each probe in its fate's colour (FATES); a kept probe also shows 
 
     python launcher/tools/r3d/views/probe_figures.py --scene SCENE.scene.toml OBJECT [--scene ...] --out DIR
 
-Per scene object: DIR/SCENE-OBJECT-probes-orbit.gif, ORBIT_FRAMES views circling the probe region uncut, and
+Per scene object: DIR/SCENE-OBJECT-probes-orbit.webp, ORBIT_FRAMES views circling the probe region uncut, and
 DIR/SCENE-OBJECT-probes-1.png .. -4.png from above its four top corners, each cut through the region's centre with
 only the probes behind the cut drawn. Then DIR/probe-fates.png, one legend for them all: each fate's count per
 scene object. Face selection uses the import's probe settings. The camera path is drawn for context.
@@ -65,7 +65,7 @@ PATH_COLOUR = SLOTS[0]
 # to look over a roof into the street behind it.
 ORBIT_FRAMES = 48
 ORBIT_FRAME_MS = 125
-# The orbit's size in pixels: half a still's, to keep the GIF small.
+# The orbit's size in pixels: half a still's, to keep the clip small.
 ORBIT_SIZE = (320, 200)
 ORBIT_ELEVATION = 40.0
 # The legend spans two stills, one key per line; a line's height in inches.
@@ -303,7 +303,7 @@ def stills(probe_set, out):
 def orbit(probe_set, out):
     eyes = orbit_views(*probe_set.record["region"], probe_set.lens)
     save_animation([picture(probe_set, eye, forward, size=ORBIT_SIZE) for eye, forward in eyes],
-                   out / f"{probe_set.name}-probes-orbit.gif",
+                   out / f"{probe_set.name}-probes-orbit.webp",
                    ORBIT_FRAME_MS)
 
 

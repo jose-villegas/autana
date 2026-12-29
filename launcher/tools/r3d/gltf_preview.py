@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Render any skinned glTF on the CPU: a looping GIF of one animation, or a
+"""Render any skinned glTF on the CPU: a looping WebP of one animation, or a
 sheet of the bind pose from front, side, top and three-quarter views.
 render() also draws colours lit elsewhere, one per vertex, interpolated.
 
-    python tools/r3d/gltf_preview.py ASSET.glb --gif walk --out walk.gif
+    python tools/r3d/gltf_preview.py ASSET.glb --animation walk --out walk.webp
     python tools/r3d/gltf_preview.py ASSET.glb --sheet --out bind.png
 
 Run from launcher/. Needs Pillow. Flat-shaded, z-buffered, with each triangle's vertical shadow
@@ -215,7 +215,7 @@ def main():
     parser.add_argument("asset")
     parser.add_argument("--out", required=True)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--gif", metavar="ANIMATION", help="render this animation as a looping GIF")
+    mode.add_argument("--animation", metavar="NAME", help="render this animation as a looping WebP")
     mode.add_argument("--sheet", action="store_true", help="render the bind pose from four views")
     parser.add_argument("--view", default="three-quarter", choices=sorted(VIEWS))
     parser.add_argument("--size", default="368x448", help="WIDTHxHEIGHT of one frame or tile")
@@ -226,7 +226,7 @@ def main():
     if args.sheet:
         bind_sheet(asset, size).save(args.out)
         return
-    frames = animation_frames(asset, args.gif, size, args.view, args.fps)
+    frames = animation_frames(asset, args.animation, size, args.view, args.fps)
     save_animation(frames, args.out, 1000.0 / args.fps)
 
 

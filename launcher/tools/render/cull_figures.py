@@ -13,7 +13,7 @@ It writes, into --out:
   OVERDRAW-sheet.png, with --overdraw OVERDRAW: the same poses in landscape at the scene's own render
                    size, the camera's picture beside the `overdraw` view (render/view/raster_overdraw.c)
 and leaves --work/STEM-chase.avi (the fates from behind, the whole path) for a
-GIF, and --tables/STEM.md, the counts' path means for the page's block.
+clip, and --tables/STEM.md, the counts' path means for the page's block.
 The counts' series come from cull_counts.py.
 """
 

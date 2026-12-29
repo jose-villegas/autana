@@ -40,7 +40,7 @@ Rotation follows the right-hand rule on the chip axes behind those labels (left,
 +z is clockwise from the front, +x tips the bottom edge toward the viewer, +y turns the right edge
 away. Calibrating the offsets is in [Motion-Calibration.md](Motion-Calibration.md).
 
-![The device turning out and back about rotation x, y and z, with its acceleration (the vector the code treats as down) and rotation axis, and the rotation and turn_speed it reports](../images/input/motion-rotation.gif)
+![The device turning out and back about rotation x, y and z, with its acceleration (the vector the code treats as down) and rotation axis, and the rotation and turn_speed it reports](../images/input/motion-rotation.webp)
 
 A scripted sweep, not a recording: the device starts upright, facing the viewer,
 and turns 90 degrees out and back about each rotation label, mapped as

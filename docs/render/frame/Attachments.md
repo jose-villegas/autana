@@ -123,7 +123,7 @@ up to 65535 clusters.
 
 The meshlets view along the same flythrough, one hue per cluster:
 
-![The meshlets view along a flythrough](../../images/render/sponza-meshlets.gif)
+![The meshlets view along a flythrough](../../images/render/sponza-meshlets.webp)
 
 | Hook | Meshlets |
 |---|---|
