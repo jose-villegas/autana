@@ -10,10 +10,33 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Both parents of GitHub's test merge, even when the branch is behind.
+          fetch-depth: 2
       - name: Check PR branch name
         env:
           HEAD_REF: ${{ github.head_ref }}
         run: scripts/gates/check-branch-name.sh "$HEAD_REF"
+
+      - name: Check attribution in the PR description
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s\n' "$PR_BODY" | python3 scripts/gates/check_attribution.py
+
+      - name: Check attribution in the PR commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          COMMITS: ${{ github.event.pull_request.commits }}
+        run: |
+          git fetch --no-tags --filter=tree:0 --shallow-exclude="refs/heads/$BASE_REF" origin "$HEAD_SHA"
+          # The base ref can advance between the event and the fetch.
+          if [ "$(git rev-list --count "$BASE..$HEAD_SHA")" != "$COMMITS" ]; then
+            echo "Incomplete PR commit range, expected $COMMITS commits" >&2
+            exit 1
+          fi
+          python3 scripts/gates/check_attribution.py --range "$BASE..$HEAD_SHA"
 
   # The description as GitHub holds it, so an edit made anywhere is checked; the
   # `edited` event reruns it. Named for the ticket line it began with.
