@@ -40,6 +40,8 @@ import tempfile
 
 from c_comments import C_EXTENSIONS, blank_comments
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
+from atomic_output import atomic_output  # noqa: E402
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "launcher" / "tools" / "build"))
 from espressif import IDF_PIN, espressif_tools_root, idf_path  # noqa: E402  (path must be set up first)
 
@@ -237,9 +239,8 @@ def outside_vocabulary(idf=None, tools_root=None, cache_dir=None):
     except (OSError, ValueError):
         data = scan(idf, files)
         cache_dir.mkdir(parents=True, exist_ok=True)
-        partial = cache.with_suffix(f".{os.getpid()}.tmp")
-        partial.write_text(json.dumps(data), encoding="utf-8")
-        os.replace(partial, cache)
+        with atomic_output(cache) as output:
+            output.write(json.dumps(data))
     return OutsideVocabulary(idf, data["functions"], data["constants"], data["types"],
                              data["paths"], bool(headers), tools_root)
 

@@ -2316,7 +2316,7 @@ def screenshot(args, store, board):
         description = "framebuffer bytes"
     elif getattr(args, "as_shown", False):
         try:
-            image_turn_quarter = json.loads(state_json)["orientation_quarter"] % 4
+            image_turn_quarter = -json.loads(state_json)["orientation_quarter"] % 4
         except (KeyError, TypeError, json.JSONDecodeError):
             raise RuntimeError("the capture did not report orientation_quarter for --as-shown")
         description = "as shown"
