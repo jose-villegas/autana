@@ -89,7 +89,7 @@ WIRE_WIDTH = 0.6
 
 
 def save_animation(fig, draw_frame, frames, path, fps):
-    """Draw `frames` frames of the figure on white and write them as a looping lossless .webp."""
+    """Draw `frames` frames of the figure on white and write them as a looping .webp."""
     images = []
     try:
         fig.set_dpi(min(fig.dpi, DPI))
@@ -100,7 +100,7 @@ def save_animation(fig, draw_frame, frames, path, fps):
             images.append(np.asarray(fig.canvas.buffer_rgba())[:, :, :3].copy())
     finally:
         plt.close(fig)
-    figures.save_animation(images, path, MILLISECONDS_PER_SECOND / fps, lossless=True)
+    figures.save_animation(images, path, MILLISECONDS_PER_SECOND / fps)
 
 
 DARK_BACKGROUND = "#0d1117"

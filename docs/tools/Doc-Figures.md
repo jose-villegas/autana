@@ -55,9 +55,8 @@ lossless, or lossy where that at least halves the file and is close enough. A `.
 
 "Close enough" is measured against the frames the script passed in: no
 frame's mean OKLab distance may exceed 0.02, the just noticeable difference of
-[CSS Color 4](https://www.w3.org/TR/css-color-4/#gamut-mapping). A plot
-(`plot_style.save_animation`) is always lossless. The quality settings are
-fixed in `figures.py`, and one Pillow version writes one file for one set of
+[CSS Color 4](https://www.w3.org/TR/css-color-4/#gamut-mapping). The quality
+settings are fixed in `figures.py`, and one Pillow version writes one file for one set of
 frames, on every OS.
 
 ## Running them

@@ -1,4 +1,4 @@
-"""plot_style saves figures and lossless animations and closes what it opens."""
+"""plot_style saves figures and animations and closes what it opens."""
 import pathlib
 import sys
 import tempfile
