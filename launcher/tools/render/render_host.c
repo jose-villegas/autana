@@ -10,7 +10,6 @@
 #include "render_host.h"
 
 #include <errno.h>
-#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,7 +39,6 @@
 #include <direct.h>
 #include <fcntl.h>
 #include <io.h>
-#include "image/pixel/rgb565.h"
 #endif
 
 #define DEFAULT_DT_MS         16
@@ -142,11 +140,8 @@ convert_frame(affine2x_t inverse, int out_w, int out_h, int32_t stride, uint8_t*
             if (mapped.x < 0 || mapped.x >= out_w || mapped.y < 0 || mapped.y >= out_h) {
                 continue;
             }
-            uint8_t* dst = buf + (size_t)(out_h - 1 - mapped.y) * stride + mapped.x * 3;
-            const uint32_t rgb = rgb565be_to_rgb888(pixels[px]);
-            dst[0] = (uint8_t)rgb;
-            dst[1] = (uint8_t)(rgb >> CHAR_BIT);
-            dst[2] = (uint8_t)(rgb >> (2 * CHAR_BIT));
+            uint8_t* dst = buf + (size_t)(out_h - 1 - mapped.y) * stride + mapped.x * SCREENSHOT_BMP_PIXEL_BYTES;
+            SCREENSHOT_BMP_STORE_PIXEL(dst, pixels[px]);
         }
     }
 }
@@ -154,7 +149,7 @@ convert_frame(affine2x_t inverse, int out_w, int out_h, int32_t stride, uint8_t*
 /* The pixel at (x, y) of a converted frame, top-down. */
 static const uint8_t*
 frame_pixel(const uint8_t* buf, int32_t stride, int out_h, int x, int y) {
-    return buf + (size_t)(out_h - 1 - y) * stride + x * 3;
+    return buf + (size_t)(out_h - 1 - y) * stride + x * SCREENSHOT_BMP_PIXEL_BYTES;
 }
 
 /* The corner colour most of the frame's border shares: the background a
@@ -169,12 +164,12 @@ border_colour(const uint8_t* buf, int32_t stride, int out_w, int out_h) {
     for (size_t c = 0; c < sizeof corners / sizeof corners[0]; c++) {
         int count = 0;
         for (int x = 0; x < out_w; x++) {
-            count += memcmp(frame_pixel(buf, stride, out_h, x, 0), corners[c], 3) == 0;
-            count += memcmp(frame_pixel(buf, stride, out_h, x, out_h - 1), corners[c], 3) == 0;
+            count += memcmp(frame_pixel(buf, stride, out_h, x, 0), corners[c], SCREENSHOT_BMP_PIXEL_BYTES) == 0;
+            count += memcmp(frame_pixel(buf, stride, out_h, x, out_h - 1), corners[c], SCREENSHOT_BMP_PIXEL_BYTES) == 0;
         }
         for (int y = 0; y < out_h; y++) {
-            count += memcmp(frame_pixel(buf, stride, out_h, 0, y), corners[c], 3) == 0;
-            count += memcmp(frame_pixel(buf, stride, out_h, out_w - 1, y), corners[c], 3) == 0;
+            count += memcmp(frame_pixel(buf, stride, out_h, 0, y), corners[c], SCREENSHOT_BMP_PIXEL_BYTES) == 0;
+            count += memcmp(frame_pixel(buf, stride, out_h, out_w - 1, y), corners[c], SCREENSHOT_BMP_PIXEL_BYTES) == 0;
         }
         if (count > best_count) {
             best = corners[c];
@@ -192,7 +187,7 @@ drawn_box(const uint8_t* buf, int32_t stride, int out_w, int out_h) {
     recti_t box = recti_empty();
     for (int y = 0; y < out_h; y++) {
         for (int x = 0; x < out_w; x++) {
-            if (memcmp(frame_pixel(buf, stride, out_h, x, y), background, 3) != 0) {
+            if (memcmp(frame_pixel(buf, stride, out_h, x, y), background, SCREENSHOT_BMP_PIXEL_BYTES) != 0) {
                 box = recti_union(box, (recti_t){x, y, 1, 1});
             }
         }
@@ -216,8 +211,8 @@ write_bmp(FILE* out, const uint8_t* frame_buf, int out_w, int out_h, recti_t box
     screenshot_bmp_header(header, box.w, box.h);
     fwrite(header, 1, sizeof(header), out);
     for (int y = box.y + box.h - 1; y >= box.y; y--) {
-        fwrite(frame_pixel(frame_buf, stride, out_h, box.x, y), 1, (size_t)box.w * 3, out);
-        fwrite(PAD, 1, (size_t)(box_stride - box.w * 3), out);
+        fwrite(frame_pixel(frame_buf, stride, out_h, box.x, y), 1, (size_t)box.w * SCREENSHOT_BMP_PIXEL_BYTES, out);
+        fwrite(PAD, 1, (size_t)(box_stride - box.w * SCREENSHOT_BMP_PIXEL_BYTES), out);
     }
 
     size->width = box.w;

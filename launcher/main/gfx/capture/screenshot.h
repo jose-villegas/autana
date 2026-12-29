@@ -1,36 +1,34 @@
-/*
- * screenshot, the byte-exact pieces of a framebuffer-as-BMP capture: the
- * BMP header, pure arithmetic with no BSP, no
- * USB and no framebuffer, built and checked on a host (see
- * test/suites/suite_screenshot.c).
- *
- * The console listener and the live framebuffer walk are a higher layer,
- * shell/console/console_screenshot.c, since that reaches into gfx and an app's
- * own diagnostic_json().
- */
+/* screenshot: bottom-up 24-bit BMP headers and BGR pixels for framebuffer captures. */
 #pragma once
 
+#include <limits.h>
 #include <stdint.h>
+
+#include "image/pixel/rgb565.h"
 
 /* BITMAPFILEHEADER (14 bytes) + BITMAPINFOHEADER (40 bytes), with no pixel
  * data; see screenshot_bmp_header() below. */
 #define SCREENSHOT_BMP_HEADER_SIZE 54
+#define SCREENSHOT_BMP_PIXEL_BYTES 3
 
 /* Bytes per row once padded to BMP's 4-byte row boundary: width * 3 (24bpp,
  * no alpha), rounded up to the next multiple of 4. */
 static inline int32_t
 screenshot_bmp_row_stride(int32_t width) {
-    return ((width * 3 + 3) / 4) * 4;
+    return ((width * SCREENSHOT_BMP_PIXEL_BYTES + 3) / 4) * 4;
 }
 
-/* Fills `out[SCREENSHOT_BMP_HEADER_SIZE]` with a BITMAPFILEHEADER +
- * BITMAPINFOHEADER for an uncompressed, bottom-up, 24bpp BMP of `width`
- * x `height` pixels; pixel data follows. Written byte-by-byte in
- * explicit little-endian order, not a packed struct: a compiler may pad
- * struct members for alignment, and BMP's layout has no padding between
- * fields; the two agree only by accident on a particular compiler/ABI.
- * `width`/`height` are taken as given: the one caller always passes
- * GFX_WIDTH/GFX_HEIGHT. */
+/* At the host renderer's -O1 an inline call changes register allocation in the transform loop. */
+#define SCREENSHOT_BMP_STORE_PIXEL(out, pixel)                                                                         \
+    do {                                                                                                               \
+        uint8_t* const bgr_ = (out);                                                                                   \
+        const uint32_t rgb_ = rgb565be_to_rgb888(pixel);                                                               \
+        bgr_[0] = (uint8_t)rgb_;                                                                                       \
+        bgr_[1] = (uint8_t)(rgb_ >> CHAR_BIT);                                                                         \
+        bgr_[2] = (uint8_t)(rgb_ >> (2 * CHAR_BIT));                                                                   \
+    } while (0)
+
+/* BMP fixes the byte offsets and little-endian order independently of struct padding and host byte order. */
 static inline void
 screenshot_bmp_header(uint8_t out[SCREENSHOT_BMP_HEADER_SIZE], int32_t width, int32_t height) {
     const int32_t stride = screenshot_bmp_row_stride(width);
@@ -61,7 +59,7 @@ screenshot_bmp_header(uint8_t out[SCREENSHOT_BMP_HEADER_SIZE], int32_t width, in
     out[25] = (uint8_t)(height >> 24);
     out[26] = 1;
     out[27] = 0; /* biPlanes = 1 */
-    out[28] = 24;
+    out[28] = SCREENSHOT_BMP_PIXEL_BYTES * CHAR_BIT;
     out[29] = 0;                               /* biBitCount = 24 */
     out[30] = out[31] = out[32] = out[33] = 0; /* biCompression = BI_RGB */
     out[34] = (uint8_t)(pixel_bytes);
