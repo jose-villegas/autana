@@ -14,6 +14,7 @@
 
 #include "anim/anim_tracks_format.h"
 #include "box3f_expect.h"
+#include "collections/bits.h"
 #include "hash/crc32.h"
 #include "math/scalar/math_const.h"
 #include "suites.h"
@@ -5364,18 +5365,14 @@ test_each_batch_with_an_impostor_carves_its_rung_words_after_the_renderers_bits(
     TEST_ASSERT_TRUE(scene->renderers[3].far_only && scene->renderers[4].far_only);
     TEST_ASSERT_EQUAL_PTR(&scene->renderers[3].mesh, first->far);
     TEST_ASSERT_EQUAL_PTR(&scene->renderers[4].mesh, third->far);
-    for (size_t w = 0; w < scene->lod_bit_words; w++) {
-        TEST_ASSERT_EQUAL_UINT32(0, scene->lod_bits[w]);
-    }
+    TEST_ASSERT_FALSE(bits32_any(scene->lod_bits, scene->lod_bit_words));
     for (int i = 0; i < scene->renderer_count; i++) {
         const scene_renderer_t* r = &scene->renderers[i];
         TEST_ASSERT_FALSE(words_overlap(r->lod_coarse, r->lod_words, first->rungs, BITS32_WORDS(FAR_COPIES)));
         TEST_ASSERT_FALSE(words_overlap(r->lod_coarse, r->lod_words, third->rungs, BITS32_WORDS(2)));
     }
     memset(first->rungs, UINT8_MAX, rung_words * sizeof(uint32_t));
-    for (size_t w = 0; w < renderer_words; w++) {
-        TEST_ASSERT_EQUAL_UINT32(0, scene->lod_bits[w]);
-    }
+    TEST_ASSERT_FALSE(bits32_any(scene->lod_bits, renderer_words));
     TEST_ASSERT_EQUAL_PTR(scene->lod_bits + scene->lod_bit_words, third->rungs + BITS32_WORDS(2));
 }
 
@@ -5868,9 +5865,7 @@ test_scene_curve_state_load_swap_and_checkpoint(void) {
     TEST_ASSERT_TRUE(renderer_reserve_lod(red, words));
     memset(first->lod_coarse, UINT8_MAX, words * sizeof(*first->lod_coarse));
     TEST_ASSERT_TRUE(renderer_set_mesh(red, &replacement));
-    for (size_t word = 0; word < words; word++) {
-        TEST_ASSERT_EQUAL_UINT32(0, first->lod_coarse[word]);
-    }
+    TEST_ASSERT_FALSE(bits32_any(first->lod_coarse, words));
     TEST_ASSERT_EQUAL_UINT32(guard, next->lod_coarse[0]);
     bits32_put(first->lod_coarse, BITS32_WORD_BITS, true);
     checkpoint_t saved = {0};

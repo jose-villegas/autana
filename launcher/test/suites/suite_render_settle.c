@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "collections/bits.h"
 #include "image/pixel/rgb565_layout.h"
 #include "r3d_curve_lines.h"
 #include "raster_rig.h"
@@ -445,7 +446,7 @@ settle_held(int budget, bool levels, bool coarse_near) {
     int card_rows = 0;
     bool clamped = false;
     if (levels) {
-        TEST_ASSERT_TRUE(r3d_lod_any(f->lod[LIVE], CARD_GROUPS));
+        TEST_ASSERT_TRUE(bits32_any(f->lod[LIVE], BITS32_WORDS(CARD_GROUPS)));
         const float finest_near = raster_depth_near(&f->c[1].raster);
         TEST_ASSERT_TRUE(coarse_near ? finest_near > live_near : finest_near < live_near);
     }
@@ -542,7 +543,7 @@ static void
 test_lod_settle_leaves_live_picks_and_steering_untouched(void) {
     raster_rig_t* r = fixture(1, true, false);
     (void)frame(r, NULL, -1);
-    TEST_ASSERT_TRUE(r3d_lod_any(f->lod[0], CARD_GROUPS));
+    TEST_ASSERT_TRUE(bits32_any(f->lod[0], BITS32_WORDS(CARD_GROUPS)));
     for (int i = 0; i < HOLD + RENDER_SETTLE_RUNS; i++) {
         assert_live_lod();
         (void)frame(r, NULL, 0);
@@ -595,7 +596,7 @@ test_moving_after_settle_takes_the_next_spread_pick(void) {
     }
     (void)frame(r, NULL, -1);
     const uint32_t held_cut = f->lod[0][0];
-    TEST_ASSERT_TRUE(r3d_lod_any(f->lod[0], CARD_GROUPS));
+    TEST_ASSERT_TRUE(bits32_any(f->lod[0], BITS32_WORDS(CARD_GROUPS)));
     for (int i = 0; i < HOLD + RENDER_SETTLE_RUNS; i++) {
         (void)frame(r, NULL, 0);
     }

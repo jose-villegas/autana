@@ -352,8 +352,8 @@ cull_walk(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const uint32_t* lo
     /* Nothing coarse: level 0's tree, like a mesh without levels, holds only
      * what is drawn, so the walk tests no level and there is no cut. */
     const bool cut = lod_coarse != NULL
-                     && (r3d_lod_any(lod_coarse, mesh->lod_group_count)
-                         || (blending != NULL && r3d_lod_any(blending, mesh->lod_group_count)));
+                     && (bits32_any(lod_coarse, BITS32_WORDS(mesh->lod_group_count))
+                         || (blending != NULL && bits32_any(blending, BITS32_WORDS(mesh->lod_group_count))));
     const bool every = r3d_lod_finest_untested(mesh, cut);
     stack[top++] = (walk_entry_t){(uint16_t)start, PLANE_FRUSTUM_ALL};
     int count = 0;
