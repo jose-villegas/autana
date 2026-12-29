@@ -11,6 +11,7 @@ Keys move the transform, a drag turns it with a level horizon, and a wheel scale
 | `fly_motion_t` | The pose, its speed in scene units per second, the start speed the wheel's bounds scale with, and its tuning |
 | `fly_motion_tuning_t` | How one flight answers steering: speed step, speed ratios, turn per pixel, pitch limit |
 | `fly_motion_steer_t` | One step's key axes, drag in pixels and wheel notches |
+| `fly_motion_start_speed` | Scene diagonal divided by `FLY_MOTION_CROSSING_S`, or `FLY_MOTION_START_SPEED` for empty bounds |
 | `fly_motion_start` | Flying from a pose at a start speed in the scene's units, with a tuning |
 | `fly_motion_update` | Scales the speed, turns, then moves for the step; true when the pose changed |
 
