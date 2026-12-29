@@ -4,7 +4,6 @@ import hashlib
 import io
 import pathlib
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
@@ -15,6 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from docs import figure_index, figures, plot_style  # noqa: E402
 from render import avi_to_mp4  # noqa: E402
 from render.compare_images import compare, load_frames  # noqa: E402
+import test_figures  # noqa: E402
 from test_render_compare import avi_bytes  # noqa: E402
 
 PINNED_WEBP = "1.6.0"  # what the pinned Pillow (launcher/tools/render/requirements.txt) carries
@@ -45,12 +45,7 @@ def is_lossless(path):
     return b"VP8L" in path.read_bytes()
 
 
-class Folder(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.folder = pathlib.Path(directory.name)
-
+class Folder(test_figures.Folder):
     def avi(self, name, frames, dt_ms=100):
         path = self.folder / name
         height, width = frames[0].shape[:2]
