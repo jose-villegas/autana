@@ -90,11 +90,8 @@ raster_census_layout(const raster_t* raster, uintptr_t base, raster_buffers_t* b
     return mem_align_up(end, RASTER_CACHE_WAY);
 }
 
-static inline size_t
-raster_culled_bytes(const raster_t* raster) {
-    raster_buffers_t buffers;
-    return raster_census_layout(raster, 0, &buffers);
-}
+/* The census's share of `raster`'s scratch, in whole cache ways. */
+size_t raster_culled_bytes(const raster_t* raster);
 
 /* The census's head: the start of `raster`'s scratch block (raster_carve()). */
 static inline raster_census_head_t*

@@ -1826,6 +1826,12 @@ raster_lengths(const raster_t* raster) {
 }
 
 size_t
+raster_culled_bytes(const raster_t* raster) {
+    raster_buffers_t buffers;
+    return raster_census_layout(raster, 0, &buffers);
+}
+
+size_t
 raster_culled_length(const raster_t* raster) {
     return raster_lengths(raster).culled;
 }
