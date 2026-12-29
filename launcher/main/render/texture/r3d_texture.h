@@ -231,6 +231,10 @@ size_t r3d_mesh_textures_bytes(const asset_view_t* uvs);
 asset_status_t r3d_mesh_textures_open(const asset_view_t* uvs, const asset_pack_t* pack, const char* mesh_id,
                                       const r3d_lit_mesh_t* mesh, r3d_mesh_textures_t* block);
 
+/* Points the texels of `block`, opened from `mesh_id` of `pack`, back into the
+ * pack; its copies in `texels` are then the caller's to free. */
+asset_status_t r3d_mesh_textures_to_pack(const asset_pack_t* pack, const char* mesh_id, r3d_mesh_textures_t* block);
+
 /* Triangle `triangle`'s code: R3D_TEXTURE_PLAIN, or 1 + the chart it draws with. */
 static inline unsigned
 r3d_texture_triangle_code(const r3d_mesh_texturing_t* texturing, int triangle) {

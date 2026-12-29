@@ -232,3 +232,6 @@ int r3d_pipeline_draw_split(const r3d_pipeline_part_t* parts, int part_count, co
 /* Pointer-bearing state needs host alignment without widening the board's
  * four-byte carve. */
 #define R3D_PIPELINE_WORK_ALIGNMENT _Alignof(r3d_span_target_t)
+#ifdef ESP_PLATFORM
+_Static_assert(R3D_PIPELINE_WORK_ALIGNMENT <= 4, "the app heap aligns the scratch to four bytes");
+#endif
