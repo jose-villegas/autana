@@ -17,7 +17,7 @@ flowchart LR
 | What | Stored as | Drawn as |
 |---|---|---|
 | The cards | one masked `~far` mesh per prototype, 2 triangles a card ([MCOP](../../assets/formats/MCOP.md)) | the copy's batch draws it in place of its levels |
-| The masks | one MASK1 page per prototype, `IMPOSTOR_TEXELS` texels across its sphere ([LTEX](../../assets/formats/LTEX.md)) | alpha-tested texels, no blending |
+| The masks | one MASK1 page per prototype, `IMPOSTOR_TEXELS` texels across its sphere ([LTEX](../../assets/formats/LTEX.md)) | alpha-tested texels, no blending; a thin part stays unbroken and two texels wide at every mip, so each pixel row across it keeps a texel |
 | The light | the card's vertex colours, baked like any mesh | flat per card, as the levels' vertex light |
 | The switch | a far error per batch ([SCNE](../../assets/formats/SCNE.md) `fars`) | the [LOD pick](../frame/Levels-of-Detail.md#the-pick)'s band, at the copy's sphere |
 

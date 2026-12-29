@@ -503,7 +503,7 @@ def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
         return None
     silhouette, depth = view_errors(query, bounds, quads, cards, masks, texel_size)
     openness = float(openness_sum / card_area)
-    shape = masked_shape(name, material, quads, colours, masks, cards, side=None)
+    shape = masked_shape(name, material, quads, colours, masks, cards, side=None, whole=True)
     shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
     shape['normals'] = place(shape['normals'], first.linear.T, 0.0)
     return Impostor(shape, silhouette, depth, openness, max(silhouette, depth), card_deviation(bounds, triangles, cards))

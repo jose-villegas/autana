@@ -591,8 +591,9 @@ def layer_pages(masks, layers, side):
     return pages, rects
 
 
-def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE, directional=False, continuous=False):
-    """Pack a snapshot of the baked quads for scoring and mesh emission."""
+def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE, directional=False, continuous=False,
+                 whole=False):
+    """Pack a snapshot of the baked quads for scoring and mesh emission. `whole` keeps thin parts of the masks unbroken."""
     if continuous:
         pages, rects = pack_pages([np.hstack(masks)], side=side)
         page, x, y, _, height = rects[0]
@@ -601,7 +602,7 @@ def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE
                  for start, width in zip(np.cumsum([0, *widths]), widths)]
     else:
         pages, rects = layer_pages(masks, [card.get("layer", 0) for card in planes], side)
-    textures = [mask_texture(page, CARD_MIP_LEVELS, directional=directional) for page in pages]
+    textures = [mask_texture(page, CARD_MIP_LEVELS, directional=directional, whole=whole) for page in pages]
     # Keep the max corner inside the last texel: the next UV unit samples the empty page border.
     uvs = np.concatenate([QUAD_CORNERS * [width * UV_SCALE - 1, height * UV_SCALE - 1] +
                           [x * UV_SCALE, y * UV_SCALE] for page, x, y, width, height in rects])

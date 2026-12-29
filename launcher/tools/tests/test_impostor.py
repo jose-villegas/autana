@@ -106,6 +106,18 @@ class ImpostorTests(unittest.TestCase):
         self.assertLess(impostor.silhouette, SIDE / 8, "the box's outline is kept within a fraction of its side")
         self.assertLess(impostor.openness, 0.05, "a box has no holes")
 
+    def test_a_thin_leaning_post_stays_one_piece_at_every_mask_level(self):
+        from scipy.ndimage import label
+        from r3d.cards.impostor import make_impostor
+
+        post = BOX * [SIDE / 24, SIDE, SIDE / 24]
+        post[:, [0, 2]] += post[:, 1:2] * 0.3
+        settings, src = source_of(self.root, {'post': (post, BOX_FACES)})
+        shape = make_impostor(src, carved_of(src, 0), settings.alpha_keep, settings.seed).shape
+        page, = shape['pages']
+        for level in page.levels:
+            self.assertEqual(label(np.array(level), np.ones((3, 3)))[1], len(shape['masks']))
+
     def test_an_open_deep_shape_has_more_depth_error_and_openness_than_a_solid_one_of_its_size(self):
         from r3d.cards.impostor import make_impostor
 

@@ -4,6 +4,7 @@ import sys
 import unittest
 
 import numpy as np
+from scipy.ndimage import label
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from soup import Soup  # noqa: E402
@@ -15,6 +16,26 @@ from tests.r3d_env import needs_llvm  # noqa: E402
 
 
 class PageTests(unittest.TestCase):
+    def test_a_thin_part_kept_whole_is_seen_in_every_row_at_every_level(self):
+        rows, columns = np.indices((64, 64))
+        for name, bits in (('upright', np.isin(columns, (21, 22, 23))), ('leaning', np.abs(columns - 20 - rows * 0.3) < 1.5)):
+            page = texture_asset.mask_texture(bits, 4, whole=True)
+            for level, mip in enumerate(np.asarray(m, bool) for m in page.levels):
+                # A level is drawn until two of its texels share a pixel (r3d_span_textured.c's pick_level).
+                for spacing in (1.0, 1.4, 1.99):
+                    for phase in np.linspace(0, spacing, 7, endpoint=False):
+                        with self.subTest(name=name, level=level, spacing=spacing, phase=phase):
+                            self.assertTrue(mip[:, np.arange(phase, len(mip), spacing).astype(int)].any(axis=1).all())
+
+    def test_a_part_kept_whole_stays_one_piece_and_empty_texels_stay_empty(self):
+        rows, columns = np.indices((64, 64))
+        ring = np.abs(np.hypot(rows - 32, columns - 30) - 22) < 1
+        for level, mip in enumerate(texture_asset.mask_texture(ring, 4, whole=True).levels):
+            mip = np.asarray(mip, bool)
+            with self.subTest(level=level):
+                self.assertEqual(label(mip, np.ones((3, 3)))[1], 1)
+                self.assertFalse(mip[len(mip) // 2, 30 >> level])
+
     def test_equal_coverage_bars_keep_their_direction_instead_of_a_checkerboard(self):
         side = 1 << (texture_asset.MASK1_SIZE_LOG2_MIN + 2)
         bars = np.indices((side, side))[1] % 2 == 0
