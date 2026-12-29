@@ -1090,10 +1090,6 @@ test_windows_of_columns_match_a_whole_draw_which_cuts_no_triangle(void) {
     whole.rows.count++;
     whole.rows.attachment[GFX_ATTACHMENT_FURTHER] =
         (image_t){canvases[CANVAS_REST].color, IMAGE_U16, W, H, IMAGE_PITCH(IMAGE_U16, W)};
-    r3d_span_target_t window[WINDOWS];
-    for (int k = 0; k < WINDOWS; k++) {
-        window[k] = door_window(&whole, canvases[CANVAS_REST].depth, edges[k], edges[k + 1]);
-    }
     uint32_t state = 4242u;
 #if R3D_PATHS
     uint64_t cut = 0;
@@ -1116,7 +1112,8 @@ test_windows_of_columns_match_a_whole_draw_which_cuts_no_triangle(void) {
         }
 #endif
         for (int k = 0; k < WINDOWS; k++) {
-            draw_cut_fill(fill, &window[k], v);
+            r3d_span_target_t window = door_window(&whole, canvases[CANVAS_REST].depth, edges[k], edges[k + 1]);
+            draw_cut_fill(fill, &window, v);
         }
 #if R3D_PATHS
         cut += fill != CUT_CAPPED ? r3d_path_hits("span.walk.checked") - before : 0;
