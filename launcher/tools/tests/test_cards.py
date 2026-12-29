@@ -868,8 +868,10 @@ class CardTests(unittest.TestCase):
                 np.testing.assert_array_equal(back, bright if double else np.zeros_like(bright))
 
     def test_leaves_finer_than_a_pixel_average_in_linear_light(self):
+        from r3d.cards.bake import quad_points
         from r3d.cards.emit import masked_shape
         from r3d.import_settings import albedo_jobs, load_bake
+        from r3d.light import LIGHT_GAMMA
 
         settings, src, group, _, points = self.placed_leaf_fixture(blocked=True)
         job = albedo_jobs(settings)[0]
@@ -880,10 +882,17 @@ class CardTests(unittest.TestCase):
         x, y = np.meshgrid((np.arange(16) + .5) / 16, (np.arange(16) + .5) / 16)
         at = np.column_stack([x.ravel(), y.ravel()])
         shape['lit_at'] = [(at, np.zeros((2, len(at), 2, 3)))]
-        lit = np.indices(x.shape).sum(axis=0).ravel() % 2  # every other leaf in full light, the rest in none
-        with patch.object(shade, 'light', lambda p, *args, **kwargs: np.repeat(lit[:, None] * 1., 3, axis=1)):
-            mesh_import.shade_cards(src, job, scene, group.keeping([0]), shape, None, None)
-        np.testing.assert_allclose(shape['copies'][0][1][1], to_srgb8(np.array(.5), 0.), atol=4)
+        mixed = np.indices(x.shape).sum(axis=0).ravel() % 2 * 1.  # every other leaf in full light, the rest in none
+        shaded = np.where(at[:, 0] < .8, .05, 1.)  # sunlit leaves along one side only
+        for lit in (mixed, shaded):
+            with self.subTest(lit=lit.mean()), \
+                    patch.object(shade, 'light', lambda p, *args, **kwargs: np.repeat(lit[:, None], 3, axis=1)):
+                mesh_import.shade_cards(src, job, scene, group.keeping([0]), shape, None, None)
+            corners = shape['copies'][0][1][1][:, 0] / 255
+            face, weights = quad_points(0, *at.T)
+            shown = (weights * corners[shape['tris'][face]]).sum(axis=1) ** LIGHT_GAMMA
+            self.assertAlmostEqual(shown.mean(), lit.mean(), delta=.02)
+            self.assertGreater(corners.min(), 0)
 
     @needs_llvm
     def test_shade_cards_rotates_the_normal_per_copy(self):
