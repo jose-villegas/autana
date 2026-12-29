@@ -19,6 +19,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from c_comments import RULE_RUN, scan, sources
+from tracked import require_inputs
 from c_lexer import c_code  # noqa: E402
 
 ONE_LINE_MAX = 78
@@ -107,7 +108,9 @@ def main():
     args = ap.parse_args()
 
     touched = rules = 0
+    scanned = False
     for p in sources(args.root):
+        scanned = True
         src = p.read_text(encoding="utf-8")
         new = rewrite(p.as_posix(), src)
         if new is None or new == src:
@@ -129,6 +132,8 @@ def main():
         if not args.check:
             p.write_text(new, encoding="utf-8", newline="\n")
 
+    if args.check:
+        require_inputs(scanned, "C/C++ source files")
     verb = "would lose" if args.check else "lost"
     print(f"{touched} files {verb} {rules} drawn rules")
     return 0

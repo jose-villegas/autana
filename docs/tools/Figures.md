@@ -20,7 +20,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [overview](#overview) | 67 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
-| [render](#render) | 157 | 36 | 0 |
+| [render](#render) | 159 | 38 | 0 |
 | [ui](#ui) | 65 | 0 | 0 |
 
 ## anim
@@ -321,6 +321,8 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/render/impostor-path-bistro.png"><img src="../images/render/impostor-path-bistro.png" width="160" alt=""></a> | — | [render/offline/Impostors](../render/offline/Impostors.md) | not declared yet |
 | <a href="../images/render/impostor-switch-dark.png"><img src="../images/render/impostor-switch-dark.png" width="160" alt=""></a> | — | [render/offline/Impostors](../render/offline/Impostors.md) | not declared yet |
 | <a href="../images/render/impostor-switch.png"><img src="../images/render/impostor-switch.png" width="160" alt=""></a> | — | [render/offline/Impostors](../render/offline/Impostors.md) | not declared yet |
+| <a href="../images/render/light-dither-bistro.png"><img src="../images/render/light-dither-bistro.png" width="160" alt=""></a> | Two places of Bistro's street, enlarged, with the light dither on and off: a grey wall in shade and a pale wall in sun | [render/frame/Texture-Mapping](../render/frame/Texture-Mapping.md) | [light_dither_figures.py](../../launcher/demo/light_dither_figures.py) |
+| <a href="../images/render/light-dither-sponza.png"><img src="../images/render/light-dither-sponza.png" width="160" alt=""></a> | Two places of Sponza's atrium, enlarged, with the light dither on and off: the floor and a pale brick wall | [render/frame/Texture-Mapping](../render/frame/Texture-Mapping.md) | [light_dither_figures.py](../../launcher/demo/light_dither_figures.py) |
 | <a href="../images/render/light-point-spot.png"><img src="../images/render/light-point-spot.png" width="160" alt=""></a> | A floor, a box and a pillar baked under a warm point light and a cool spot: each casts a hard shadow, the spot inside its cone | [render/Lighting](../render/Lighting.md), [render/scene/Scene-Files](../render/scene/Scene-Files.md) | not declared yet |
 | <a href="../images/render/light-probe-blend.png"><img src="../images/render/light-probe-blend.png" width="160" alt=""></a> | A 4x1x3 grid from above: each probe coloured by its constant band, the blended constant band between and past them, and one point's four corner weights | [render/frame/Light-Probes](../render/frame/Light-Probes.md) | [light_probe_figures.py](../../launcher/demo/light_probe_figures.py) |
 | <a href="../images/render/light-probe-sphere.png"><img src="../images/render/light-probe-sphere.png" width="160" alt=""></a> | One probe projected from a sky with a sun: the sky, then a white diffuse sphere lit by the exact irradiance, by the probe's L1 evaluation and by its constant band alone, with a meridian of all three below | [render/frame/Light-Probes](../render/frame/Light-Probes.md) | [light_probe_figures.py](../../launcher/demo/light_probe_figures.py) |

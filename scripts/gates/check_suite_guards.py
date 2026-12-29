@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import sys
 
+from tracked import require_inputs
+
 from c_comments import blank_comments
 
 
@@ -133,6 +135,9 @@ def main():
     launcher = args.launcher
     roots = launcher / "test/suites", launcher / "main", launcher / "packages"
     paths = args.paths or sorted(path for root in roots for path in root.rglob("suite_*.c"))
+    if not args.paths:
+        require_inputs(any(True for path in paths for _ in registrations(clean_source(path.read_text(encoding="utf-8")))),
+                       "suite registrations")
     failed = False
     for path in paths:
         for line, issue in violations(path.read_text(encoding="utf-8")):

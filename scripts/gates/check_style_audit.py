@@ -39,7 +39,7 @@ from build import package_requires, packages  # noqa: E402
 from build.apps import app_part  # noqa: E402
 from build.math_constants import MATH_HEADERS, math_constant_table  # noqa: E402
 import strip_comment_rules  # noqa: E402
-from tracked import tracked_files  # noqa: E402
+from tracked import require_inputs, tracked_files  # noqa: E402
 
 ERROR, WARN = "ERROR", "WARN"
 
@@ -880,6 +880,7 @@ MODEL_SUFFIXES = (".blend", ".glb", ".gltf", ".obj", ".fbx")
 TOOL_CODE_SUFFIXES = {".py", *SOURCE_EXTENSIONS, ".sh", ".mjs", ".js", ".ps1"}
 
 
+@functools.lru_cache(maxsize=None)
 def _model_names(root):
     return {pathlib.PurePosixPath(rel).stem.lower() for rel in tracked_files(root, [])
             if rel.lower().endswith(MODEL_SUFFIXES)}
@@ -1231,14 +1232,17 @@ def rule_heading_comment(root, path, text, comments):
             yield c.line, f'"{t}" is a section label inside a function body - extract a named helper instead'
 
 
-def run_audit(root, rule_filter=None, file_filter=None, files=None):
+def run_audit(root, rule_filter=None, file_filter=None, files=None, *, full=False):
     """Run every active rule's walker exactly once per matching file,
     returning (findings, files_scanned)."""
     _BACKEND_REACH.clear()
     _backend_headers.cache_clear()
     _main_include_cycles.cache_clear()
     include_roots.cache_clear()
+    _model_names.cache_clear()
     active = [r for r in RULES if not rule_filter or r.id == rule_filter]
+    if full and any(r.id == "MODEL-NAMED-TOOL" for r in active):
+        require_inputs(_model_names(root), "tracked models", engine=True)
     findings = []
     scanned = set()
 
@@ -1253,7 +1257,9 @@ def run_audit(root, rule_filter=None, file_filter=None, files=None):
         rules = [r for r in active if r.kind == kind]
         if not rules:
             return
+        visited = False
         for path, text in walker(root, files):
+            visited = True
             if not keep(path):
                 continue
             rel = relpath(root, path)
@@ -1261,12 +1267,16 @@ def run_audit(root, rule_filter=None, file_filter=None, files=None):
             for r in rules:
                 for item in (r.func(root, path, text) or ()):
                     add(rel, r, item)
+        if full:
+            require_inputs(visited, f"{kind} files")
 
     audit_walk("doc", _doc_walk)
 
     c_rules = [r for r in active if r.kind in ("c_comment", "c_line")]
     if c_rules:
+        visited = False
         for path, text in _c_walk(root, files):
+            visited = True
             if not keep(path):
                 continue
             rel = relpath(root, path)
@@ -1281,6 +1291,8 @@ def run_audit(root, rule_filter=None, file_filter=None, files=None):
                     items = r.func(root, path, text)
                 for item in (items or ()):
                     add(rel, r, item)
+        if full:
+            require_inputs(visited, "C/C++ files")
 
     audit_walk("text", _text_walk)
 
@@ -1344,8 +1356,9 @@ def main(argv):
         print(f"no such rule: {rule_filter}", file=sys.stderr)
         return 2
 
+    full = files is None and not file_filter
     try:
-        findings, scanned = run_audit(root, rule_filter, file_filter, files)
+        findings, scanned = run_audit(root, rule_filter, file_filter, files, full=full)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2

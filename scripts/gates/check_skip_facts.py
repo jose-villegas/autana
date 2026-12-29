@@ -11,6 +11,8 @@ import argparse
 import pathlib
 import re
 
+from tracked import require_inputs
+
 from c_comments import C_EXTENSIONS, balanced_end, blank_comments
 
 ROOT = pathlib.Path(__file__).resolve().parents[2] / "launcher/main/apps/sand"
@@ -47,7 +49,7 @@ def skip_sites(root=ROOT):
     for path, raw, code in sources(root):
         for site in re.finditer(r"\bSAND_SKIP_IF\s*\(", code):
             sites.append((path.as_posix(), raw.count("\n", 0, site.start()) + 1))
-    return sorted(sites)
+    return require_inputs(sorted(sites), "skip sites")
 
 
 def sources(root):
@@ -105,6 +107,8 @@ def problems(root=ROOT):
                     found.append((path, raw.count("\n", 0, field.start()) + 1,
                                   field[0][:-1].strip() + " missing SAND_FACT"))
 
+    if not found:
+        require_inputs(facts, "simulation facts")
     for path, raw, code in files:
         spans = list(exemptions[path])
         for site in re.finditer(r"\b(?:SAND_SKIP_IF|SAND_FACT_RULE)\s*\(", code):
@@ -134,6 +138,9 @@ def main():
     parser.add_argument("--sites", action="store_true")
     parser.add_argument("--coverage", type=pathlib.Path, action="append")
     args = parser.parse_args()
+    if args.root == ROOT and not ROOT.is_dir():
+        print("skip facts: no sand app")
+        return 0
     if args.coverage:
         return coverage(args.root, args.coverage)
     if args.sites:

@@ -428,6 +428,7 @@ async function main() {
       process.exitCode = 1;
       return;
     }
+    if (!files.length) throw new Error('No tracked Markdown files matched.');
     for (const file of files) {
       const label = relative(process.cwd(), file);
       for (const block of await extractFileBlocks(file)) {

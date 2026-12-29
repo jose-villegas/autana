@@ -75,6 +75,10 @@ class CloneTests(unittest.TestCase):
                      "commit", "-m", "test: source")
             return gate.scan(root, minimum)
 
+    def test_empty_head(self):
+        with self.assertRaisesRegex(SystemExit, "nothing to check"):
+            self.scan({"notes.txt": "not code"})
+
     def test_renamed_copy(self):
         renamed = BLOCK.replace("alpha", "beta").replace("input", "value").replace("result", "total").replace("index", "step").replace("3", "7")
         pairs = self.scan({"launcher/main/a.c": BLOCK, "launcher/main/b.c": renamed}, 80)

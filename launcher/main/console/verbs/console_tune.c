@@ -48,7 +48,7 @@ console_verb_tune(const char* args, console_reply_fn reply) {
  * nothing. */
 #define REGISTER_TUNE_VERB(verb, request, longest_args, handler)                                                       \
     _Static_assert(__builtin_strcmp(#verb, request) == 0, #verb " differs from " #request);                            \
-    CONSOLE_VERB(verb, longest_args, handler)
+    CONSOLE_VERB_DEFINE(verb##_console_verb, #verb, longest_args, CONSOLE_LINE_MAX, handler)
 
 REGISTER_TUNE_VERB(SET, CONSOLE_TUNE_SET, TUNE_NAME_MAX + 1 + 11, console_verb_set)
 REGISTER_TUNE_VERB(GET, CONSOLE_TUNE_GET, TUNE_NAME_MAX, console_verb_get)

@@ -53,6 +53,22 @@ class HotCallsGate(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path
 
+    def test_missing_hot_code_fails(self):
+        with patch.object(gate.code_layout, "baselines", return_value={}), \
+                patch.object(gate.memory_map, "build_sites", return_value=([], None)), \
+                self.assertRaisesRegex(gate.code_layout.LayoutError, "no hot functions"):
+            gate.hot_functions(self.root, self.root, {"records": []})
+
+    def test_missing_runtime_code_fails(self):
+        with self.assertRaisesRegex(gate.code_layout.LayoutError, "no runtime"):
+            gate.runtime_ranges("", "build launcher.elf: LINK rule\n", self.root, "esp32s3", CODE_SECTIONS)
+
+    def test_no_instructions_is_not_a_leaf_function(self):
+        function = gate.code_layout.Symbol(0x42000020, "hot", 4, "t")
+        with patch.object(gate.code_layout, "decode", return_value=[]), \
+                self.assertRaisesRegex(gate.code_layout.LayoutError, "no instructions"):
+            list(gate.linked_calls("objdump", self.root / "launcher.elf", function, [], lambda _: False))
+
     def test_linked_runtime_calls_include_tail_and_literal_targets(self):
         scripts = IDF_DIR + "/components/esp_rom/esp32s3/ld/"
         self.write(scripts + "esp32s3.rom.libc.ld", "memset = 0x400011e8;\n")

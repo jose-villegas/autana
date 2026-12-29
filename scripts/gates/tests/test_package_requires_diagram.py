@@ -11,6 +11,10 @@ from package_requires import diagram
 
 
 class PackageRequiresDiagram(unittest.TestCase):
+    def test_no_package_is_not_a_diagram(self):
+        with tempfile.TemporaryDirectory() as temp, self.assertRaisesRegex(ValueError, "no packages"):
+            diagram(pathlib.Path(temp))
+
     def test_one_node_per_package_and_one_arrow_per_declared_dependency(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)

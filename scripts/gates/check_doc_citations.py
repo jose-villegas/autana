@@ -42,7 +42,7 @@ from c_comments import SOURCE_GLOBS, excluded, scan
 from check_doc_index import doc_headings
 from code_vocabulary import vocabulary
 from idf_vocabulary import not_verified_notice, outside_vocabulary, required_missing
-from tracked import tracked_files
+from tracked import require_inputs, tracked_files
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "launcher/tools/render"))
 from markdown_fences import blank_fences, fenced_lines  # noqa: E402
 
@@ -472,7 +472,7 @@ def _outside(citation, outside):
     return outside.has_path(citation.value)
 
 
-def resolve(root, outside):
+def resolve(root, outside, *, full=False):
     """(missing, unchecked): the citations neither this tree nor `outside`,
     an idf_vocabulary.OutsideVocabulary, defines, and, when `outside` is
     None, no ESP-IDF to ask, the ones this tree does not define."""
@@ -480,15 +480,19 @@ def resolve(root, outside):
     vocab = vocabulary(root)
     functions, macros = vocab.functions | vocab.script_functions, vocab.constants
     missing, unchecked = [], []
+    scanned = False
     for citation in citations(root):
         if citation.kind == "macro" and "_" not in citation.value:
             continue  # a shouted word, not a name
+        scanned = True
         if _in_tree(root, citation, functions, macros):
             continue
         if outside is None:
             unchecked.append(citation)
         elif not _outside(citation, outside):
             missing.append(citation)
+    if full:
+        require_inputs(scanned, "documentation citations")
     return missing, unchecked
 
 
@@ -513,7 +517,7 @@ def main(argv):
         print(required_missing(outside), file=sys.stderr)
         return 2
     try:
-        missing, unchecked = resolve(root, outside)
+        missing, unchecked = resolve(root, outside, full=True)
         missing_sections = unresolved_sections(root)
         paper_problems = unresolved_papers(root)
     except ValueError as error:

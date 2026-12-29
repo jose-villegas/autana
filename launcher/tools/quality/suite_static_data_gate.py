@@ -17,6 +17,9 @@ def section_size(row, suffix):
 
 def main():
     rows = csv.DictReader(sys.stdin)
+    if not any(key.lower().endswith((".bss", ".data")) for key in rows.fieldnames or ()):
+        print("FAIL suite static-data gate found no .bss or .data columns")
+        return 1
     offenders = []
     suite_rows = 0
     for row in rows:

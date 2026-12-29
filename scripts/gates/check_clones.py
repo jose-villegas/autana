@@ -32,7 +32,7 @@ import time
 
 from check_generated_files import is_generated
 from c_comments import SOURCE_EXTENSIONS
-from tracked import repository, revision_contents
+from tracked import require_inputs, repository, revision_contents
 
 # The tree this gate ships in, which holds its clone engine and scratch space;
 # the tree it checks is the repository it is run from.
@@ -271,7 +271,8 @@ def scan(root, minimum, names=None, revision="HEAD", renames=None):
     problem = dependency_problem()
     if problem:
         raise RuntimeError(problem)
-    if names is None:
+    full = names is None
+    if full:
         names = sorted(git(root, "ls-tree", "-r", "--name-only", revision).decode().splitlines())
     scratch_parent = GATE_TREE / "launcher/test/build"
     scratch_parent.mkdir(parents=True, exist_ok=True)
@@ -297,6 +298,8 @@ def scan(root, minimum, names=None, revision="HEAD", renames=None):
                                                 content.decode("utf-8")).encode("utf-8")
                 content = normalise_c(content.decode("utf-8")).encode("utf-8")
             target.write_bytes(content)
+        if full:
+            require_inputs(any(tree.iterdir()), "eligible clone sources")
         config = scratch / "config.json"
         config.write_text(json.dumps({"minTokens": minimum, "minLines": 0,
                                      "mode": "weak", "ignoreIdentifiers": True,

@@ -36,7 +36,7 @@ from c_comments import C_EXTENSIONS, SOURCE_EXTENSIONS, excluded, balanced_end, 
 from c_lexer import tokens
 from c_constants import ConstantIndex, DEFINE, ENUM, INTEGER, SCALAR, file_scope, spelling
 from check_clones import C_TOKENS, INCLUDE_DIRECTIVE, changed_paths, comparison_base, git
-from tracked import repository, revision_contents
+from tracked import require_inputs, repository, revision_contents
 from c_includes import resolve_include
 from idf_vocabulary import FLOW, WORD
 from check_generated_files import is_generated
@@ -212,24 +212,20 @@ def affected_files(texts, changed, direct):
 def scan(texts, candidates=None, *, direct):
     clean = {name: blank_comments(text) for name, text in texts.items()
              if protocol_source(name, text)}
-    index = ConstantIndex({name: text for name, text in texts.items() if eligible_c(name, text)})
+    eligible = {name: text for name, text in texts.items() if eligible_c(name, text)}
+    index = ConstantIndex(eligible)
     hits, logged, errors = {}, [], []
     owners = defaultdict(list)
-    for path, text in sorted(texts.items()):
-        restate_source = eligible_c(path, text)
-        is_protocol_source = protocol_source(path, text)
-        if not restate_source and not is_protocol_source:
-            continue
+    for path, text in sorted(eligible.items()):
         skipped, found, invalid = escapes(path, text)
         logged.extend(found)
         errors.extend(invalid)
-        if restate_source:
-            if candidates is None or path in candidates:
-                closure = include_closure(path, direct)
-                group = list(restatements(path, text, index.visible(closure), skipped))
-                if group or candidates is not None:
-                    hits[path, RESTATE] = group
-        if is_protocol_source:
+        if candidates is None or path in candidates:
+            closure = include_closure(path, direct)
+            group = list(restatements(path, text, index.visible(closure), skipped))
+            if group or candidates is not None:
+                hits[path, RESTATE] = group
+        if path in clean:
             source = INCLUDE_DIRECTIVE.sub(lambda match: "\n" * match[0].count("\n"), clean[path])
             for kind, start, end in tokens(source):
                 if kind == "literal" and source[start] == '"':
@@ -289,16 +285,16 @@ def main(argv=None, root=None):
     include_roots = args.include_root or INCLUDE_ROOTS
     started = time.perf_counter()
     try:
+        head_texts = revision_tree(root, "HEAD")
+        require_inputs(any(eligible_c(*file) for file in head_texts.items()), "eligible C/C++ sources at HEAD")
         if args.report:
-            texts = revision_tree(root, "HEAD")
-            hits, logged, errors = scan(texts, direct=include_graph(texts, include_roots))
+            hits, logged, errors = scan(head_texts, direct=include_graph(head_texts, include_roots))
             report(hits)
             grown = []
             old = {}
         else:
             base = comparison_base(root, against=args.base)
             changed, renames, deleted = changed_paths(root, base, "HEAD")
-            head_texts = revision_tree(root, "HEAD")
             base_texts = revision_tree(root, base)
             head_direct = include_graph(head_texts, include_roots)
             base_direct = include_graph(base_texts, include_roots)

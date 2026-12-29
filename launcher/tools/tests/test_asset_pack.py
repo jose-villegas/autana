@@ -334,7 +334,7 @@ class RenderSettingsPackTests(unittest.TestCase):
                                                     "anim.mid_every": [2], "anim.far_every": [4],
                                                     "anim.hysteresis_px": [64],
                                                     "texture.divide_px": [16], "texture.affine_bend": [16],
-                                                    "texture.far_level": [4],
+                                                    "texture.far_level": [4], "texture.light_dither": [1],
                                                     "small_fill.ceiling": [4], "small_fill.gate": [0],
                                                     "small_fill.style": [0],
                                                     "settle.frame_us": [4000], "settle.hold_frames": [6]}, 4))

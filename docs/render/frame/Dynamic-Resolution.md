@@ -178,29 +178,30 @@ The raster brackets its stages for [frame cost](../../tools/Frame-Cost.md): `r3d
 
 The suite draws the test scene's path at every size on both cores, then again on one core with the span rasterizer stopped after each stage.
 
-<!-- generated: dynres-stages sha256=f45bb0feea935543039fb55e97129d8be4ddcd872db439dde52516d1b2e28bb2 -->
+<!-- generated: dynres-stages sha256=6c152fd20c32b11b313adbbccb51438350c719bac13226c7ea5a119b8e71eb64 -->
 <details>
-<summary>Frame time at each of the 17 render sizes, both cores</summary>
+<summary>Frame time at each of the 18 render sizes, both cores</summary>
 
 | Render size | Divisor | Pixels | Frame mean | p50 | max |
 |---|---|---|---|---|---|
-| 368x448 | 1.00 | 100% | 94.1 | 92.8 | 113.2 |
-| 368x358 | 1.00 x 1.25 | 80% | 79.2 | 78.7 | 95.6 |
-| 368x298 | 1.00 x 1.50 | 67% | 69.5 | 68.6 | 84.4 |
-| 294x358 | 1.25 | 64% | 72.7 | 72.5 | 87.2 |
-| 276x336 | 1.33 | 56% | 68.2 | 68.3 | 82.2 |
-| 368x224 | 1.00 x 2.00 | 50% | 58.0 | 57.9 | 71.3 |
-| 184x448 | 2.00 x 1.00 | 50% | 69.2 | 69.2 | 82.2 |
-| 245x298 | 1.50 | 44% | 60.3 | 60.5 | 73.1 |
-| 184x358 | 2.00 x 1.25 | 40% | 59.0 | 59.4 | 70.8 |
-| 245x224 | 1.50 x 2.00 | 33% | 51.9 | 52.6 | 63.4 |
-| 184x298 | 2.00 x 1.50 | 33% | 52.8 | 53.6 | 64.0 |
-| 210x256 | 1.75 | 33% | 54.1 | 55.3 | 64.8 |
-| 184x224 | 2.00 | 25% | 45.4 | 46.4 | 57.2 |
-| 184x179 | 2.00 x 2.50 | 20% | 40.5 | 40.7 | 49.9 |
-| 184x149 | 2.00 x 3.01 | 17% | 37.6 | 38.9 | 47.4 |
-| 147x179 | 2.50 | 16% | 40.1 | 40.2 | 49.6 |
-| 122x149 | 3.02 | 11% | 35.8 | 36.6 | 43.8 |
+| 368x448 | 1.00 | 100% | 93.8 | 95.4 | 114.2 |
+| 368x358 | 1.00 x 1.25 | 80% | 79.7 | 81.5 | 97.8 |
+| 368x298 | 1.00 x 1.50 | 67% | 70.6 | 72.1 | 87.3 |
+| 294x358 | 1.25 | 64% | 74.2 | 75.9 | 91.9 |
+| 276x336 | 1.33 | 56% | 70.1 | 71.4 | 86.3 |
+| 368x224 | 1.00 x 2.00 | 50% | 59.6 | 60.2 | 73.9 |
+| 184x448 | 2.00 x 1.00 | 50% | 70.8 | 72.5 | 87.3 |
+| 245x298 | 1.50 | 44% | 62.4 | 63.9 | 77.6 |
+| 184x358 | 2.00 x 1.25 | 40% | 61.2 | 62.2 | 76.1 |
+| 245x224 | 1.50 x 2.00 | 33% | 54.3 | 54.8 | 67.8 |
+| 184x298 | 2.00 x 1.50 | 33% | 55.0 | 55.6 | 68.7 |
+| 210x256 | 1.75 | 33% | 56.5 | 57.2 | 69.8 |
+| 184x224 | 2.00 | 25% | 44.2 | 43.7 | 56.4 |
+| 184x179 | 2.00 x 2.50 | 20% | 39.5 | 39.1 | 51.1 |
+| 184x149 | 2.00 x 3.01 | 17% | 36.1 | 35.5 | 46.8 |
+| 147x179 | 2.50 | 16% | 42.8 | 42.2 | 53.6 |
+| 184x112 | 2.00 x 4.00 | 12% | 31.9 | 31.2 | 41.2 |
+| 122x149 | 3.02 | 11% | 38.5 | 37.8 | 48.1 |
 
 Milliseconds.
 
@@ -222,21 +223,20 @@ Milliseconds.
 The questions the split answers, as differences between two sizes:
 
 - A width equal to the panel's or half of it upscales whole rows or pixel pairs. Any other width pays the mapped upscale on top, so both ladders keep to those two widths.
-- Halving the height saves far more than halving the width, since edges and attribute carry follow the height, so a ladder cuts the height first.
-- 184x179 costs about what isotropic 2.5x (147x179) does, and 184x149 what 3x (122x149) does: the upscale they save pays for the pixels they keep.
+- Halving the height saves more than halving the width, since edges and attribute carry follow the height, so a ladder cuts the height first.
+- A size half as wide and at most half as tall composes into the half picture, in about a third of a full upscale's time.
+- So 184x179 costs less than isotropic 2.5x (147x179), and 184x149 less than 3x (122x149): the upscale they save outweighs the pixels they keep.
 - The one-core setup stage barely moves with size; no step goes under it.
 
-The split times a full upscale at every size. A live frame half as wide and at most half as tall composes into the half picture instead, and the policies below are priced and flown with that compose.
-
-<!-- generated: dynres-findings sha256=b6de6dd789bc75a2c9130251f7476144a2fa7cda1be7bffcd06b4e5a721203f0 -->
+<!-- generated: dynres-findings sha256=4ea358f484fe79751c382adbd18c3254e9bdd90d19bb12d51d2562c211183114 -->
 | Question | Compared | Frame | draw | upscale | 1 core: edges | carry | fill |
 |---|---|---|---|---|---|---|---|
-| half width, more height over half | 184x298 minus 184x224 | 7.4 | 6.9 | 0.5 | 1.0 | 3.9 | 5.6 |
-| half over a fifth less height | 184x224 minus 184x179 | 4.9 | 4.7 | 0.3 | 0.7 | 2.4 | 3.6 |
-| half width over 2.5x, same height | 184x179 minus 147x179 | 0.4 | 2.2 | -1.8 | 0.3 | 0.3 | 2.1 |
-| half width over 3x, same height | 184x149 minus 122x149 | 1.7 | 3.5 | -1.8 | 0.5 | 0.5 | 2.7 |
-| full height over half | 368x448 minus 368x224 | 36.1 | 33.1 | 3.1 | 2.7 | 12.1 | 33.9 |
-| full width over half | 368x448 minus 184x448 | 24.9 | 22.0 | 3.0 | 0.8 | 1.0 | 27.6 |
+| half width, more height over half | 184x298 minus 184x224 | 10.8 | 6.9 | 3.9 | 1.4 | 3.1 | 5.7 |
+| half over a fifth less height | 184x224 minus 184x179 | 4.6 | 4.3 | 0.3 | 0.9 | 2.0 | 3.6 |
+| half width over 2.5x, same height | 184x179 minus 147x179 | -3.3 | 2.3 | -5.5 | 0.4 | 0.3 | 2.2 |
+| half width over 3x, same height | 184x149 minus 122x149 | -2.4 | 3.3 | -5.6 | 0.7 | 0.6 | 2.6 |
+| full height over half | 368x448 minus 368x224 | 34.2 | 31.6 | 2.8 | 3.6 | 9.3 | 33.5 |
+| full width over half | 368x448 minus 184x448 | 23.0 | 20.4 | 2.7 | 0.9 | 1.1 | 26.2 |
 <!-- /generated: dynres-findings -->
 
 ## The ladder on every mesh scene
@@ -292,34 +292,28 @@ Whole frame in milliseconds.
 
 ## The policies on the board
 
-Each policy flew each camera's whole path at a fixed frame step through the scene manager, at two budgets. The fixed row is the camera's half scale, the same at both budgets.
+Each policy flew each camera's whole path at a fixed frame step through the scene manager, against the frame target. The fixed row is the camera's half scale.
 
 The quality columns score every frame's size against the reference render of the same pose at full size ([Render-Harness.md](../../tools/Render-Harness.md)).
 
-<!-- generated: dynres-policies sha256=0d88a8ece683a9835030176fb745c5539f227d3c496c144edd199d1abdcefb99 -->
+<!-- generated: dynres-policies sha256=731309c6fde3176ae9141e419a5a23211fa76b64531e3ca22eda938fa4e794ee -->
 **camera**
 
 | Budget | Policy | Ladder | p50 | p95 | max | Over budget | Switches | Mean dE76 | Blurred dE76 | Mean FLIP | Luma SSIM |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| any | fixed | half | 42.5 | 53.6 | 54.7 | 0.0% | 0 | 9.531 | - | - | - |
-| 60.0 | stepped | width | 50.2 | 60.1 | 65.2 | 5.6% | 10 | 9.526 | - | - | - |
-| 60.0 | predicted | width | 53.0 | 58.2 | 60.8 | 0.8% | 12 | 9.523 | - | - | - |
-| 60.0 | predicted | height | 51.2 | 58.9 | 60.9 | 0.4% | 10 | 9.506 | - | - | - |
-| 75.0 | stepped | width | 62.4 | 88.9 | 93.0 | 25.0% | 12 | 9.500 | - | - | - |
-| 75.0 | predicted | width | 65.8 | 72.0 | 76.2 | 0.4% | 7 | 9.509 | - | - | - |
-| 75.0 | predicted | height | 66.6 | 72.8 | 76.3 | 0.4% | 11 | 9.463 | - | - | - |
+| any | fixed | half | 49.4 | 62.0 | 98.4 | 97.5% | 0 | 6.501 | 2.628 | 0.1476 | 0.6780 |
+| 33.0 | stepped | width | 42.1 | 51.5 | 98.5 | 82.4% | 5 | 6.623 | 2.664 | 0.1505 | 0.6681 |
+| 33.0 | predicted | width | 41.9 | 51.7 | 88.1 | 78.4% | 2 | 6.635 | 2.667 | 0.1509 | 0.6671 |
+| 33.0 | predicted | height | 36.1 | 45.9 | 82.5 | 64.9% | 6 | 6.690 | 2.669 | 0.1520 | 0.6624 |
 
 **tour**
 
 | Budget | Policy | Ladder | p50 | p95 | max | Over budget | Switches | Mean dE76 | Blurred dE76 | Mean FLIP | Luma SSIM |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| any | fixed | half | 26.1 | 40.8 | 44.2 | 0.0% | 0 | 12.052 | - | - | - |
-| 60.0 | stepped | width | 47.4 | 67.9 | 92.1 | 15.9% | 15 | 12.042 | - | - | - |
-| 60.0 | predicted | width | 48.5 | 57.7 | 61.8 | 1.6% | 14 | 12.041 | - | - | - |
-| 60.0 | predicted | height | 52.8 | 58.5 | 61.6 | 0.9% | 19 | 12.033 | - | - | - |
-| 75.0 | stepped | width | 65.8 | 74.5 | 81.1 | 4.3% | 14 | 12.032 | - | - | - |
-| 75.0 | predicted | width | 63.1 | 73.0 | 76.7 | 0.8% | 9 | 12.034 | - | - | - |
-| 75.0 | predicted | height | 66.0 | 73.3 | 76.7 | 0.6% | 14 | 12.024 | - | - | - |
+| any | fixed | half | 29.5 | 46.5 | 62.3 | 37.2% | 0 | 9.452 | 5.104 | 0.2136 | 0.5587 |
+| 33.0 | stepped | width | 29.6 | 41.5 | 62.3 | 30.4% | 11 | 9.489 | 5.116 | 0.2144 | 0.5560 |
+| 33.0 | predicted | width | 28.9 | 41.3 | 62.5 | 28.0% | 13 | 9.491 | 5.116 | 0.2144 | 0.5559 |
+| 33.0 | predicted | height | 26.6 | 33.6 | 62.4 | 6.7% | 19 | 9.521 | 5.123 | 0.2150 | 0.5537 |
 
 Frame time is the scaled part, draw plus upscale, in milliseconds; scores use full-size references. Lower dE and FLIP and higher SSIM are closer.
 <!-- /generated: dynres-policies -->
@@ -333,28 +327,25 @@ Frame time is the scaled part, draw plus upscale, in milliseconds; scores use fu
 Prediction error compares each predicted frame's corrected price with its
 measured cost, grouped by path, ladder and budget.
 
-<!-- generated: dynres-prediction sha256=d1879a5ff699a7511f4d77f8afb5764e679c3329cdb81f515bf562ced67794a6 -->
+<!-- generated: dynres-prediction sha256=9b6f32636b7222fce34b6147c7cafbf6b58f7a7d8ca4ee768a6744f18fbcba09 -->
 | Path | Ladder | Budget | Frames | Median error | p95 error | Over budget |
 |---|---|---|---|---|---|---|
-| camera | height | 60.0 | 727 | 0.5% | 2.4% | 0.4% |
-| camera | width | 60.0 | 727 | 0.5% | 2.2% | 0.8% |
-| camera | height | 75.0 | 727 | 0.4% | 2.1% | 0.4% |
-| camera | width | 75.0 | 727 | 0.4% | 2.3% | 0.4% |
-| tour | height | 60.0 | 900 | 0.5% | 2.1% | 0.9% |
-| tour | width | 60.0 | 900 | 0.7% | 2.4% | 1.6% |
-| tour | height | 75.0 | 900 | 0.6% | 2.2% | 0.6% |
-| tour | width | 75.0 | 900 | 0.6% | 2.4% | 0.8% |
+| camera | height | 33.0 | 727 | 2.0% | 3.9% | 64.9% |
+| camera | width | 33.0 | 727 | 1.8% | 3.5% | 78.4% |
+| tour | height | 33.0 | 900 | 2.5% | 5.0% | 6.7% |
+| tour | width | 33.0 | 900 | 2.2% | 4.5% | 28.0% |
 
-Online refit: 1000 calls, mean 3.730 us, max 27 us per call.
+Online refit: 1000 calls, mean 3.903 us, max 78 us per call.
 <!-- /generated: dynres-prediction -->
 
 What the table shows:
 
-- **Over budget.** At the tight budget the half scale itself is often over, and both policies step down to the floor and stop there: a little over budget costs less than a harsh drop in picture.
+- **Over budget.** On the camera path the half scale is almost always over the target, and every policy ends near its ladder's last step, still often over. On the tour, the height ladder holds the target in all but the heaviest frames.
+- **Worst frame.** Each flight's maximum is its first frame, 35 to 46 ms above its second.
 - **Reaction.** The predictor steps on the frame the load arrives, the controller a window later.
 - **Switches.** Neither flaps: the cooldown spaces the controller's steps, and the finer-step margin keeps the predictor off a step it just left.
 - **Quality.** The scorer's dE is mostly the bake against the reference, a floor every size shares, so the differences are small and the order is what counts.
-- **Ladder.** At the same budget, cutting the height first keeps the full width longer and scores closer to the reference than cutting the width first.
+- **Ladder.** Below the half size both ladders cut only the height. The height ladder goes one step further, to 184x112: it spends the least time over the target and scores slightly further from the reference.
 
 ![Frame cost along the path, per policy and budget](../../images/render/dynamic-resolution-flight.png)
 

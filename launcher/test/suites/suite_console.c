@@ -2,8 +2,8 @@
  * Portable suite: console_verbs (dispatch, registration discipline,
  * console_word_match(), console_find_clash(), the line assembler) and
  * console_frame_request (the frame-loop handoff), driven here with a
- * registry and slots this suite owns, never console_shared() or
- * console_frame_slots(), which only a device build's verbs ever touch. Also the input-injection and
+ * registry and slots this suite owns. The host also checks the shared
+ * registry populated by constructors. Also the input-injection and
  * app-name parsers (console_inject_parse.h, console_navigation_parse.h),
  * pure enough to run on a host.
  */
@@ -19,6 +19,7 @@
 #include "unity.h"
 
 #include "console/console_frame_request.h"
+#include "console/console_tune.h"
 #include "console/console_verbs.h"
 #include "input/console/console_inject_parse.h"
 #include "profile/console/console_perf_parse.h"
@@ -150,6 +151,23 @@ registry_count(const console_registry_t* reg) {
     }
     return n;
 }
+
+#ifndef DEVICE_BUILD
+static void
+test_registered_verbs_keep_their_request_words(void) {
+    fixture();
+    static const char* const words[] = {
+        CONSOLE_TUNE_GET, "melody", CONSOLE_TUNE_RESET, CONSOLE_TUNE_SET, "time", "tone", CONSOLE_TUNE_LIST,
+    };
+    const console_verb_t* verb = console_shared()->first;
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
+        TEST_ASSERT_NOT_NULL(verb);
+        TEST_ASSERT_EQUAL_STRING(words[i], verb->name);
+        verb = verb->next;
+    }
+    TEST_ASSERT_NULL(verb);
+}
+#endif
 
 static void
 test_exact_name_matches(void) {
@@ -1097,6 +1115,9 @@ test_imu_reply_exposes_judge_timing_and_checks_capacity(void) {
 
 void
 suite_console(void) {
+#ifndef DEVICE_BUILD
+    RUN_TEST(test_registered_verbs_keep_their_request_words);
+#endif
     RUN_TEST(test_imu_reply_exposes_judge_timing_and_checks_capacity);
     RUN_TEST(test_sound_parse_boundaries_and_whitespace);
     RUN_TEST(test_sound_arguments);

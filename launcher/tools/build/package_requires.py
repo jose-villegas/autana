@@ -64,6 +64,8 @@ def diagram(launcher=LAUNCHER):
     """The Mermaid graph of every package, one arrow from a package to each package it declares.
     Node ids are prefixed so a package named like a Mermaid keyword still renders."""
     packages = [include.parent for include in include_dirs(launcher)]
+    if not packages:
+        raise ValueError(f"no packages under {launcher}")
     lines = ["```mermaid", "flowchart BT"]
     lines += [f'    p_{p.name}["{p.name}/"]' for p in packages]
     lines += [f"    p_{p.name} --> p_{name}" for p in packages for name in requires(p)]

@@ -72,6 +72,15 @@ class ObjectsOfTheFirmware(unittest.TestCase):
         self.touch("esp_lcd", "d.c.obj")
         self.assertEqual(sorted(wanted), gate.objects(self.build, self.launcher))
 
+    def test_objects_without_any_decoded_calls(self):
+        from unittest.mock import patch
+        obj = self.touch("main", "probe.c.obj")
+        with patch.object(gate, "xtensa_tool", return_value="objdump"), \
+                patch.object(gate, "objects", return_value=[obj]), \
+                patch.object(gate, "calls_by_function", return_value={}), \
+                self.assertRaisesRegex(SystemExit, "no calls"):
+            gate.main(["gate", str(self.build)])
+
     def test_no_objects_says_to_build_the_firmware_first(self):
         self.touch("esp_lcd", "d.c.obj")
         with self.assertRaises(SystemExit) as stop:

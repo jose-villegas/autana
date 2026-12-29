@@ -15,6 +15,7 @@ TUNE_SETTING(render_lab, upscale, UPSCALE_FILTER_NEAREST, UPSCALE_FILTER_NEAREST
 TUNE_SETTING(render_lab, framegen, 0, 0, 1);
 TUNE_SETTING(render_lab, curves, 1, 0, 1);
 TUNE_SETTING(render_lab, textures, 0, 0, 1);
+TUNE_SETTING(render_lab, light_dither, 1, 0, 1);
 
 int
 render_lab_debug_view(void) {
@@ -98,6 +99,7 @@ render_lab_apply_camera_settings(entity_t camera) {
     render_settings_t settings = *render_context_settings(render_context_main());
     settings.small_fill = render_lab_small_fill();
     settings.curves = render_lab_curves_on();
+    settings.texture.light_dither = render_lab_light_dither_on();
     render_context_set_settings(render_context_main(), &settings);
     return camera_set_present(camera, lab_view_present(&render_lab_view_tunables));
 }
@@ -144,6 +146,16 @@ render_lab_curves_on(void) {
 bool
 render_lab_curves_set_on(bool on) {
     return TUNE_SETTING_SET(curves, on ? 1 : 0);
+}
+
+bool
+render_lab_light_dither_on(void) {
+    return light_dither != 0;
+}
+
+bool
+render_lab_light_dither_set_on(bool on) {
+    return TUNE_SETTING_SET(light_dither, on ? 1 : 0);
 }
 
 int
