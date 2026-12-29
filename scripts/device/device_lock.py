@@ -545,7 +545,7 @@ class LockStore:
         now = self.resource_now(board)
         for ticket in self.tickets(board):
             dead = (ticket.get("host", host_identity()) == host_identity()
-                    and ticket["pid"] != os.getpid() and not self.is_alive(ticket["pid"]))
+                    and ticket["pid"] != os.getpid() and not self.owner_alive(ticket))
             stale = (now - ticket.get("touched_at", ticket.get("created_at", now))
                      > DEFAULT_STALE_SECONDS)
             if dead or stale:
@@ -583,9 +583,9 @@ class LockStore:
         if not self.is_alive(record["pid"]):
             return False
         started = process_start(record["pid"])
-        acquired = record.get("acquired_at")
-        return not (started is not None and isinstance(acquired, (int, float))
-                    and started > acquired + PID_REUSE_SLACK_SECONDS)
+        since = record.get("acquired_at", record.get("created_at"))
+        return not (started is not None and isinstance(since, (int, float))
+                    and started > since + PID_REUSE_SLACK_SECONDS)
 
     def claim(self, board, ticket, stale_seconds=DEFAULT_STALE_SECONDS, estimate=None):
         held, evicted, reason = self._claim(board, ticket, stale_seconds, estimate)
@@ -797,8 +797,7 @@ class LockStore:
             }
 
 
-# A pid whose process began this long after the lock was taken is not the
-# holder: the holder is enqueued before it acquires.
+# Allow for clock precision when comparing process start with enqueue or acquisition.
 PID_REUSE_SLACK_SECONDS = 2
 DURATIONS_FILE = "durations.jsonl"
 # An estimate is the median of a command kind's last ESTIMATE_RECENT_RUNS

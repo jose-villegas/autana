@@ -601,6 +601,12 @@ class LockTests(ClockStoreTests):
         held = self.lock.claim("COM5", next_ticket)
         self.assertEqual(held["owner"], "next")
 
+    def test_reused_waiter_pid_does_not_block_queue(self):
+        self.lock.enqueue("COM5", "gone", "flash", pid=1)
+        self.clock.advance(device_lock.PID_REUSE_SLACK_SECONDS + 1)
+        with mock.patch.object(device_lock, "process_start", return_value=self.clock.now()):
+            self.assertEqual(self.lock.status("COM5")["queue"], [])
+
     def test_human_reservation_blocks_acquisition(self):
         self.lock.reserve_human("COM5", "maintainer", "checking display")
         ticket = self.lock.enqueue("COM5", "agent", "flash")

@@ -133,18 +133,16 @@ class HoldProcessTests(Store):
             self.assertTrue(ready.exists())
         return process
 
-    def wait_for_queue(self, count, *, dead_pid=None):
-        timeout = 20 if dead_pid is None else CANCELLATION_TIMEOUT_SECONDS
-        deadline = time.monotonic() + timeout
-        pending = self.store.status(BOARD_A)["queue"]
-        while (len(pending) != count or
-               (dead_pid is not None and device_lock.process_alive(dead_pid))) and time.monotonic() < deadline:
-            time.sleep(0.05)
+    def wait_for_queue(self, count, *, cancelled=None):
+        deadline = time.monotonic() + (CANCELLATION_TIMEOUT_SECONDS if cancelled else 20)
+        while True:
             pending = self.store.status(BOARD_A)["queue"]
-        self.assertEqual(len(pending), count)
-        if dead_pid is not None:
-            self.assertFalse(device_lock.process_alive(dead_pid))
-        return pending
+            alive = cancelled and self.store.owner_alive(cancelled)
+            if len(pending) == count and not alive:
+                return pending
+            if time.monotonic() >= deadline:
+                self.fail(f"expected {count} tickets, got {pending}, cancelled waiter alive: {alive}")
+            time.sleep(0.05)
 
     @unittest.skipUnless(os.name == "nt", "Windows launcher callers")
     def test_windows_launcher_preserves_the_real_caller(self):
@@ -194,8 +192,7 @@ class HoldProcessTests(Store):
         command = [str(launcher), "--board", BOARD_A, "--wait", "600",
                    "lock", "take", "cancelled"]
         first = self.start_process(command)
-        [ticket] = self.wait_for_queue(1)
-        self.addCleanup(self.stop_waiter, ticket["pid"])
+        ticket = self.queued_waiter()
         next_waiter = self.start_waiter(wait="600")
         self.wait_for_queue(2)
         if os.name == "nt":
@@ -214,14 +211,13 @@ class HoldProcessTests(Store):
             subprocess.run(["taskkill", "/F", "/PID", str(autana_pid)], check=True,
                            capture_output=True)
         else:
-            import signal
             autana_pid = int(device_lock.linux_stat_fields(ticket["pid"])[1])
             arguments = Path(f"/proc/{autana_pid}/cmdline").read_bytes().split(b"\0")
             self.assertIn(str(ENGINE / "scripts/autana/autana.py").encode(), arguments,
                           "refusing to kill a process that is not the autana interpreter")
             os.kill(autana_pid, signal.SIGKILL)
         first.communicate(timeout=15)
-        self.wait_for_queue(1, dead_pid=ticket["pid"])
+        self.wait_for_queue(1, cancelled=ticket)
         self.store.release(BOARD_A, taken.stdout.strip())
         stdout, stderr = next_waiter.communicate(timeout=15)
         self.assertEqual(next_waiter.returncode, 0, stdout + stderr)
@@ -277,11 +273,10 @@ class HoldProcessTests(Store):
                 "do sleep 0.05; done\nkill $waiter\nwait $waiter\n")
             command = ["bash", str(script)]
         shell = self.start_process(command)
-        [ticket] = self.wait_for_queue(1)
-        self.addCleanup(self.stop_waiter, ticket["pid"])
+        ticket = self.queued_waiter()
         stop.touch()
         stdout, stderr = shell.communicate(timeout=30)
-        self.wait_for_queue(0, dead_pid=ticket["pid"])
+        self.wait_for_queue(0, cancelled=ticket)
         self.assertEqual(token_file.read_text().strip(), "")
         self.store.release(BOARD_A, taken.stdout.strip())
         self.assertFalse(self.store.lock_path(BOARD_A).exists())
@@ -324,11 +319,18 @@ class HoldProcessTests(Store):
                     self.assertTrue(self.store.check_token(BOARD_A, token))
                     self.store.release(BOARD_A, token)
 
-    def stop_waiter(self, pid):
+    def queued_waiter(self):
+        [ticket] = self.wait_for_queue(1)
+        pid = ticket["pid"]
+        self.addCleanup(self.stop_waiter, pid, device_lock.process_start(pid))
+        return ticket
+
+    def stop_waiter(self, pid, started):
+        if started is None or device_lock.process_start(pid) != started:
+            return
         if os.name == "nt":
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
         else:
-            import signal
             try:
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -361,13 +363,12 @@ class HoldProcessTests(Store):
         taken = self.run_command("take", "bench", env=self.environment)
         self.assertEqual(taken.returncode, 0, taken.stderr)
         first = self.start_process(self.command("take", "cancelled", wait="600"))
-        [ticket] = self.wait_for_queue(1)
-        self.addCleanup(self.stop_waiter, ticket["pid"])
+        ticket = self.queued_waiter()
         next_waiter = self.start_waiter(wait="600")
         self.wait_for_queue(2)
         first.kill()
         first.communicate(timeout=5)
-        [pending] = self.wait_for_queue(1, dead_pid=ticket["pid"])
+        [pending] = self.wait_for_queue(1, cancelled=ticket)
         self.assertNotEqual(pending["ticket"], ticket["ticket"])
         self.run_command("release", "--token", taken.stdout.strip(), env=self.environment)
         stdout, stderr = next_waiter.communicate(timeout=10)
@@ -404,10 +405,7 @@ class HoldProcessTests(Store):
         self.assertEqual(self.store.status(BOARD_A)["lock"]["token"], token)
 
     def start_waiter(self, wait="5"):
-        waiter = subprocess.Popen(self.command("run", "--", sys.executable, "-c", "pass", wait=wait),
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                  env=self.environment)
-        self.addCleanup(lambda: waiter.kill() if waiter.poll() is None else None)
+        waiter = self.start_process(self.command("run", "--", sys.executable, "-c", "pass", wait=wait))
         time.sleep(0.2)
         self.assertIsNone(waiter.poll())
         return waiter
