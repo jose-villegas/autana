@@ -245,14 +245,19 @@ refuse(scene_t* const* scenes, int count) {
     ESP_LOGW("scene", "no room to group texture tints");
 }
 
+bool
+scene_tints_have_room(size_t wanted) {
+    return room_beside(wanted, 0) > 0;
+}
+
 void
-scene_tints_fit(scene_t* const* scenes, int count, size_t wanted, bool grew) {
+scene_tints_fit(scene_t* const* scenes, int count, size_t wanted) {
     bool due = false;
     for (int k = 0; k < count; k++) {
         due |= scenes[k]->tints_due;
         scenes[k]->tints_due = false;
     }
-    if (due ? make(scenes, count, wanted, false) : (wanted == 0 && !grew) || room_beside(wanted, 0) > 0) {
+    if (due ? make(scenes, count, wanted, false) : wanted == 0 || scene_tints_have_room(wanted)) {
         return;
     }
     if ((scene_tints_drop(scenes, count) || due) && !make(scenes, count, wanted, true)) {

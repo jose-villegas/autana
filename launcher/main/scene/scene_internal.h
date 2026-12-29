@@ -128,10 +128,11 @@ void scene_renderer_texturing_free(scene_renderer_t* r);
  * memory: `wanted` is what the draw will still take. Where the room, less
  * that and SCENE_TINTS_RESERVE_BYTES, is short of them, every drawn
  * renderer's groups merge, the least visible first over all of them, until
- * they fit; also when a draw comes to want more than the tints left, or its
- * scratch, taken already, `grew`. Without room for any, or for the grouping,
- * the materials draw in their own hue. */
-void scene_tints_fit(scene_t* const* scenes, int count, size_t wanted, bool grew);
+ * they fit; also when a draw comes to want more than the tints left. Without
+ * room for any, or for the grouping, the materials draw in their own hue. */
+void scene_tints_fit(scene_t* const* scenes, int count, size_t wanted);
+/* Whether SCENE_TINTS_RESERVE_BYTES stay free beside the tints held and a draw's `wanted`. */
+bool scene_tints_have_room(size_t wanted);
 /* Drops every tint of `scenes`, for all to be made afresh; whether any was. */
 bool scene_tints_drop(scene_t* const* scenes, int count);
 
