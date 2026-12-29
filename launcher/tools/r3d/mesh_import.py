@@ -486,7 +486,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                 counts = mesh_report.setdefault('object_triangles', {})
                 for obj, rows in grouped_indices(fixed_owners).items():
                     counts[obj] = counts.get(obj, 0) + len(rows)
-        if picture_count and entries:
+        if picture_count:
             pages = held_pages.hold(outlines[0], outlines[2], texels, page, entries,
                                     scale.get("position_scale", POSITION_SCALE))
         if track and (locked is not None or missing or fixed_count):

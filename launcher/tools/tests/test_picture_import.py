@@ -19,8 +19,7 @@ from r3d.source.pictures import Picture  # noqa: E402
 from r3d.texture import held_pages, texture_stage, uv_transfer  # noqa: E402
 from r3d.views.probes import ProbeViews  # noqa: E402
 from tests.r3d_env import baked_start, import_job, needs_llvm  # noqa: E402
-from tests.test_boards import CROSS, board  # noqa: E402
-from tests.test_pictures import Scene  # noqa: E402
+from tests.test_pictures import picture_texture, Scene  # noqa: E402
 
 VIEW = ProbeViews([np.array([30.0, 20.0, 120.0, 0.0, 0.0, -1.0])], [], {"spacing": 100.0})
 IMPORT = """[source]
@@ -53,7 +52,7 @@ class PictureImportTests(unittest.TestCase):
         for y in range(wall):
             for x in range(wall):
                 scene.fan([bumps[y, x], bumps[y, x + 1], bumps[y + 1, x + 1], bumps[y + 1, x]], ((0, 0),) * 4, 1, 0)
-        shown = 255 * scene.texture.levels[0][..., :3] ** (1 / 2.2)
+        shown = 255 * picture_texture().levels[0][..., :3] ** (1 / 2.2)
         Image.fromarray(np.rint(shown).astype(np.uint8)).save(root / "print.png")
         (root / "source.mtl").write_text("newmtl plain\nKd 0.5 0.5 0.5\nnewmtl print\nKd 1 1 1\nmap_Kd print.png\n")
         lines = ["mtllib source.mtl", *("v %r %r %r" % tuple(map(float, p)) for p in scene.p),
@@ -65,8 +64,8 @@ class PictureImportTests(unittest.TestCase):
         return import_job(root, "sign.import.toml", lines,
                           IMPORT.format(pictures="pictures = true" if on else "", budget=budget))
 
-    def baked(self, job):
-        return baked_start(job, None, VIEW)
+    def baked(self, job, view=VIEW):
+        return baked_start(job, None, view)
 
     @needs_llvm
     def test_the_face_is_two_held_triangles_inside_the_budget(self):
@@ -114,21 +113,20 @@ class PictureImportTests(unittest.TestCase):
         self.assertEqual(sorted({*np.round(own[own[..., 0] > 60][:, 2], 3)}), [-4, -1])
 
     @needs_llvm
-    def test_a_plain_cross_goes_through_whole_and_draws_no_page(self):
-        job = self.job(budget=300, scene=board(CROSS))
-        geometry, data = self.baked(job)
-        # The one view looks straight at it, so neither its edge nor its back is seen.
-        self.assertEqual([row["reason"] for row in geometry.mesh_report["pictures"]], ["flat board", "unseen"])
+    def test_a_seen_edge_is_held_and_draws_no_page(self):
+        aside = ProbeViews([np.array([150.0, 20.0, 60.0, -0.8, 0.0, -0.6])], [], {"spacing": 100.0})
+        job = self.job(budget=300, scene=Scene().sign().frame((0, 0, 60, 40), (-4, -4, 64, 44)))
+        geometry, data = self.baked(job, aside)
+        self.assertEqual([row["reason"] for row in geometry.mesh_report["pictures"]], ["solid board"])
         self.assertEqual(geometry.fixed_count, 10)
         self.assertEqual(geometry.mesh_report["scene_total"], len(geometry.tris))
-        cross = geometry.positions[geometry.tris[-geometry.fixed_count:]]
-        self.assertEqual({(x, y) for x, y, _ in cross.reshape(-1, 3).round(6).tolist()},
-                         {(float(x), float(y)) for x, y in CROSS})
-        self.assertIsNone(geometry.pages)
+        corners = geometry.positions[geometry.tris[-10:]].reshape(-1, 3)
+        self.assertEqual({tuple(p) for p in corners.round(6).tolist()},
+                         {(x, y, z) for x in (-4.0, 64.0) for y in (-4.0, 44.0) for z in (-6.0, 1.0)})
+        pages = held_pages.read(mesh_bundle.decode(data)[0])
+        self.assertEqual((len(pages.pages), len(pages.rows)), (1, 2), "only the print has a page")
         bundle = levels(data, job.asset_name, True, job.settings.meshlet_triangles)
-        mesh = read_bundle_mesh(mesh_bundle.decode(bundle)[0], job.asset_name)
-        at = np.asarray(mesh.pos) / mesh.position_scale
-        self.assertLessEqual({(float(x), float(y), 0.0) for x, y in CROSS}, {tuple(p) for p in at.tolist()})
+        self.assertTrue(texture_stage.texture(bundle, job, SimpleNamespace(materials=[], size=64, fill=None)))
 
     @needs_llvm
     def test_levels_and_texture_draw_the_picture(self):

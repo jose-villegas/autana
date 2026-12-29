@@ -70,7 +70,7 @@ What is left may become [curves](Mesh-Import.md#curves) or be
 
 | Picture | Length of a texel |
 |---|---|
-| Sign | A drawn pixel where a probe sees it nearest; a plain side has none |
+| Sign | A drawn pixel where a probe sees it nearest; up to `PLAIN_TEXELS` of them on a plain back |
 | Wall | `texel` |
 | Lettering on a wall | `PRINT` of the wall's texel |
 | Plant | A drawn pixel at `CLOSE` near planes |
@@ -124,10 +124,7 @@ list them all:
 - Its object is a board around it: no deeper than `BOARD_DEPTH` of the face's
   short side, with the face at least `OUTLINE` of its outline seen head-on.
 - It does not repeat its texture, and the texture cuts no holes in it.
-
-Its print only decides how it is drawn: a picture where its brightness varies by
-`CONTRAST` or more, as lettering does, and otherwise the one colour that covers
-most of it.
+- Its brightness varies by `CONTRAST` or more, as lettering does.
 
 ### What happens to the board
 
@@ -142,10 +139,6 @@ against its board nor sink into it.
   those within their outline.
 - **Both sides:** a flat board seen from both sides has a picture on each, half
   way through it; otherwise its one picture lies on its front.
-- **Without a print:** such a board is taken after the plants, and only if what
-  a probe sees of it lies within that same tolerance of what is drawn, and it
-  needs no more triangles than the simplifier would leave. What another rule has
-  stays there, but the board takes back pieces of its edge from a wall.
 - **Brackets:** a part that stands off stays a mesh. Its end is carried to the
   board's plane and the triangles that reach it are held there.
 - **Thin objects:** one no deeper than a drawn pixel goes onto its picture
@@ -179,7 +172,7 @@ it an object of its own. For the others, `reason` says what kept them:
 | `not flat` | It bends by more than a drawn pixel at the nearest view. |
 | `small` | It is too small at the nearest view to hold a tile. |
 | `cut out` | Its texture cuts holes into it. |
-| `plain: ...` | It has no print and its board could not be taken: one of these or of the reasons below, `another shape` (relief a plain board would lose) or `more triangles`. |
+| `contrast` | Its luminance spreads less than `CONTRAST`; vertex colours show it. |
 | `has a hole`, `more than one part`, `outline crosses itself`, `no area` | Its outline is not one plain loop. |
 | `in a unit` | It holds bars or a lattice, which may become a card. |
 
