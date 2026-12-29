@@ -53,6 +53,16 @@ class Detection(unittest.TestCase):
     def test_pieces_facing_a_few_ways_are_not(self):
         self.assertEqual(self.found((*leaves(200, aligned=True), 0)), {})
 
+    def test_small_solid_pieces_are_not(self):
+        p, t = leaves(200)
+        corners = p[t]
+        top = corners.mean(axis=1) + np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        solid = np.concatenate([p, top])
+        tip = len(p) + np.arange(len(t))
+        faces = np.concatenate([t[:, ::-1], *(np.column_stack([t[:, k], t[:, (k + 1) % 3], tip]) for k in range(3))])
+        self.assertEqual(self.found((solid, faces, 0)), {})
+        self.assertEqual(self.found((solid, faces[len(t):], 0)), {0: [0]})
+
     def test_few_or_large_pieces_are_not(self):
         self.assertEqual(self.found((*leaves(31), 0)), {})
         self.assertEqual(self.found((*leaves(200, size=6.0), 0)), {})
@@ -215,6 +225,27 @@ class Sets(unittest.TestCase):
         self.assertEqual([card["part"] for card in cards], [0] * 3 + [1] * 3)
         for card in cards:
             self.assertLess((card["hi"] - card["lo"]).max(), 20)
+
+
+class Texel(unittest.TestCase):
+    """The size of a clump's texels (emit.nearest_pixel)."""
+    corners = np.array([[-300.0, 0, -400], [300.0, 0, 400]])
+
+    def pixel(self, *places, spacing=1.0, region=None):
+        copies = [SimpleNamespace(linear=np.eye(3), position=np.array(at, float)) for at in places or [(0, 0, 0)]]
+        return emit.nearest_pixel(self.corners, copies, dict(spacing=spacing) | ({} if region is None else dict(region=region)))
+
+    def test_it_does_not_change_with_the_size_of_the_scene(self):
+        small, large = ([[-side] * 3, [side] * 3] for side in (600.0, 60000.0))
+        self.assertEqual(self.pixel(region=small), self.pixel(region=large))
+        self.assertEqual(self.pixel(region=large), self.pixel())
+
+    def test_it_grows_with_how_far_off_the_nearest_camera_stays(self):
+        near = self.pixel()
+        self.assertAlmostEqual(self.pixel(spacing=1000.0), 2 * near)
+        beyond = [[2000.0, -100, -100], [9000.0, 100, 100]]
+        self.assertAlmostEqual(self.pixel(region=beyond), 4 * near)
+        self.assertAlmostEqual(self.pixel((0, 0, 0), (1000, 0, 0), region=beyond), 2 * near)
 
 
 class Eyes(unittest.TestCase):

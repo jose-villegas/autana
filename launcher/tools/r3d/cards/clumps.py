@@ -11,7 +11,7 @@ import numpy as np
 from r3d.cards import CARD_MIP_LEVELS
 from r3d.cards.choose import plane_axes
 from r3d.cards.pages import PAGE_MASK_SIDE
-from r3d.geometry import face_normals, grouped_indices, triangle_areas
+from r3d.geometry import closed_shells, face_normals, grouped_indices, triangle_areas
 from r3d.light import LIGHT_GAMMA
 from r3d.obj import alpha_tested
 from r3d.objects.instances import match_instances, source_objects
@@ -57,7 +57,8 @@ def directed_share(normals, area):
 
 
 def is_clump(p, tris, piece):
-    """Whether triangles `tris`, in connected pieces `piece`, are many small ones turned every way."""
+    """Whether triangles `tris`, in connected pieces `piece`, are many small ones turned every way, most of their area
+    open sheets: leaves have no inside, and small goods on a shelf do."""
     ids, local = np.unique(piece, return_inverse=True)
     if len(ids) < AGGREGATE_PIECES_MIN:
         return False
@@ -68,8 +69,11 @@ def is_clump(p, tris, piece):
     normals, area = face_normals(p, tris)
     size = np.linalg.norm(np.ptp(corners.reshape(-1, 3), axis=0))
     small = (np.linalg.norm(high - low, axis=1) < PIECE_SIZE_MAX * size)[local]
-    return bool(area[small].sum() >= SMALL_AREA_MIN * area.sum() > 0
-                and directed_share(normals, area) < DIRECTED_AREA_MAX)
+    if not area[small].sum() >= SMALL_AREA_MIN * area.sum() > 0 or directed_share(normals, area) >= DIRECTED_AREA_MAX:
+        return False
+    used, own = np.unique(tris, return_inverse=True)
+    closed = closed_shells(p[used], own.reshape(-1, 3)) >= 0
+    return bool(area[closed].sum() < area.sum() / 2)
 
 
 def clump_rows(src, cards):

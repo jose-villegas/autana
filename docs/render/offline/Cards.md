@@ -111,7 +111,7 @@ stem for ordinary simplification. Leaf selection and thinning stay the same.
 
 A potted plant or a tree's crown can be a hundred or more loose pieces, solid
 or cut out. Simplification has too few triangles to keep each piece and leaves
-scraps. The importer calls such an object a *clump* when three measurements
+scraps. The importer calls such an object a *clump* when four measurements
 agree:
 
 | Measurement | Limit |
@@ -119,15 +119,19 @@ agree:
 | Loose pieces | `AGGREGATE_PIECES_MIN` or more |
 | Area in pieces that are small beside the object | `SMALL_AREA_MIN` or more |
 | Area that faces the object's three main directions | less than `DIRECTED_AREA_MAX` |
+| Area in closed solid pieces | less than half |
 
 Built parts face a few ways and leaves face every way, so chairs and railings
-stay out. The cut-out leaves of an object that holds a clump, such as the
+stay out. Leaves are open sheets, so loose solids such as goods on a shelf stay
+out too. The cut-out leaves of an object that holds a clump, such as the
 strands of a hanging plant, form a second clump.
 
 The importer splits a clump into sets of pieces that lie together, halving the
 longest side until a set fits one mask (`MASK_TEXELS`) whose texels are a panel
-pixel at the nearest judging eye. A potted plant is one set and a tree's crown
-many. In each set, `UPRIGHT_CARDS` upright planes cross with one level plane.
+pixel where a camera comes nearest: at the clump's bounding sphere, or farther
+off where the camera region ends (`emit.nearest_pixel`). A potted plant is one
+set and a tree's crown many, however large the scene is. In each set,
+`UPRIGHT_CARDS` upright planes cross with one level plane.
 On each plane, every colour layer has its own quad, and a texel belongs to one
 layer. Each layer gets the share of texels its pieces show from the plane's two
 sides, so rare blossoms keep their share. A page draws in one hue, so the

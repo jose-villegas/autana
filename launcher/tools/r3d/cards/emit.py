@@ -67,6 +67,22 @@ def panel_pixel(centre, copies, views, lens):
     return distance / focal_px(*panel, lens)
 
 
+def nearest_pixel(corners, copies, record):
+    """One panel pixel in source units where a camera of the region comes nearest to any copy of the shape with these
+    `corners`: at its bounding sphere, no nearer than its judging eyes are spaced and never outside the region. The
+    judging eyes themselves stand farther off the larger the region is."""
+    low, high = corners.min(axis=0), corners.max(axis=0)
+    first = copies[0]
+    local = place(((low + high) / 2)[None] - first.position, first.linear.T, 0.)
+    distance = max(float(np.linalg.norm(high - low)) / 2, record['spacing'])
+    if 'region' in record:
+        centres = np.concatenate([place(local, copy.linear, copy.position) for copy in copies])
+        outside = np.linalg.norm(centres - np.clip(centres, *record['region']), axis=1)
+        distance = max(distance, float(outside.min()))
+    panel, _, _ = bake_inputs()
+    return distance / focal_px(*panel, probes.FACE_LENS)
+
+
 def unit_epsilon(unit, pixel):
     """Half-depth per panel pixel, bounded by the unit's own half-depth and ray precision."""
     from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
@@ -420,9 +436,8 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
     if group.clump:
         rgb = AlphaTest(sub, keep_alpha).rgba(hits, points)[:, :3]
         layer = clumps.triangle_layers(sub, hits, points, area, rgb)
-        # A set is no longer than a mask whose texels are a panel pixel at the nearest eye.
-        corners = src.p[src.tri_v[ids]].reshape(-1, 3)
-        texel = panel_pixel((corners.min(axis=0) + corners.max(axis=0)) / 2, group.copies, views, probes.FACE_LENS)
+        # A set is no longer than a mask whose texels are a panel pixel where a camera comes nearest.
+        texel = nearest_pixel(src.p[src.tri_v[ids]].reshape(-1, 3), group.copies, views.record)
         layered = clumps.LayeredCards(layer, clumps.sets(sub, clumps.MASK_TEXELS * texel), texel)
         shape, report = fit_covered(None, None, layered)
         if report is not None:
