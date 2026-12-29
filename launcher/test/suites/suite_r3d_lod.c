@@ -18,6 +18,7 @@
 #include "suites.h"
 #include "unity.h"
 
+#include "collections/bits.h"
 #include "math/linear/transformf.h"
 #include "render/context/render_context.h"
 #include "render/lod/r3d_lod.h"
@@ -283,7 +284,7 @@ pick_along_the_path(const r3d_lit_mesh_t* mesh, pose_check_t check) {
         ever_coarse |= coarse[0];
         ever_fine |= ~coarse[0];
     }
-    const uint32_t every = (1U << GROUPS) - 1U;
+    const uint32_t every = bits32_run(0, GROUPS);
     TEST_ASSERT_EQUAL_HEX32(every, ever_coarse & every);
     TEST_ASSERT_EQUAL_HEX32(every, ever_fine & every);
 }
@@ -309,19 +310,20 @@ lists_what_drawn_keeps(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const
     expect_the_list_is_what_drawn_keeps(mesh, coarse);
 }
 
+static const uint32_t NO_GROUPS[BITS32_WORDS(GROUPS)] = {0};
+
 /* Every cut along the path, nothing coarse (the list's fast path) and no
  * bits at all, with the levels laid out apart and not. */
 static void
 test_the_drawn_list_holds_what_each_cluster_s_test_draws(void) {
     const r3d_lit_mesh_t* mesh = levelled_mesh();
     pick_along_the_path(mesh, lists_what_drawn_keeps);
-    const uint32_t clear[BITS32_WORDS(GROUPS)] = {0};
-    expect_the_list_is_what_drawn_keeps(mesh, clear);
+    expect_the_list_is_what_drawn_keeps(mesh, NO_GROUPS);
     expect_the_list_is_what_drawn_keeps(mesh, NULL);
     r3d_lit_mesh_t mixed = *mesh;
     mixed.lod_finest_root = 0; /* one tree for every level: no first coarse cluster either */
     mixed.lod_coarse_first = 0;
-    expect_the_list_is_what_drawn_keeps(&mixed, clear);
+    expect_the_list_is_what_drawn_keeps(&mixed, NO_GROUPS);
     expect_the_list_is_what_drawn_keeps(&mixed, NULL);
     r3d_lit_mesh_t plain = *mesh; /* no levels: every cluster */
     plain.cluster_lod = NULL;
@@ -330,7 +332,7 @@ test_the_drawn_list_holds_what_each_cluster_s_test_draws(void) {
     plain.lod_finest_root = 0;
     plain.lod_coarse_first = 0;
     expect_the_list_is_what_drawn_keeps(&plain, NULL);
-    expect_the_list_is_what_drawn_keeps(&plain, clear);
+    expect_the_list_is_what_drawn_keeps(&plain, NO_GROUPS);
 }
 
 static void
@@ -730,9 +732,9 @@ axis_view(void) {
 /* Which of `p`'s `count` instances have their top group coarse: bit i for instance i. */
 static unsigned
 top_coarse(const placed_t* p, int count) {
-    unsigned coarse = 0;
+    uint32_t coarse = 0;
     for (int i = 0; i < count; i++) {
-        coarse |= bits32_get(p->coarse[i], TOP_GROUP) ? 1U << i : 0U;
+        bits32_put(&coarse, i, bits32_get(p->coarse[i], TOP_GROUP));
     }
     return coarse;
 }
@@ -767,7 +769,7 @@ test_the_pick_keeps_the_bits_of_an_instance_culled_whole(void) {
     const unsigned coarse = top_coarse(p, INSTANCES);
     const uint32_t behind = p->coarse[BEHIND][0];
     free(p);
-    TEST_ASSERT_EQUAL_HEX(1U << IN_VIEW, coarse);
+    TEST_ASSERT_EQUAL_HEX(BITS32_MASK(IN_VIEW), coarse);
     TEST_ASSERT_EQUAL_HEX32(0, behind);
 }
 
@@ -1024,7 +1026,7 @@ test_the_counted_walk_counts_the_coarse_clusters_it_keeps(void) {
     r3d_pipeline_counts_t fine = {0};
     TEST_ASSERT_EQUAL_INT(FINEST_CLUSTERS, r3d_pipeline_cull_counted(mesh, &lens, coarse, NULL, out, walk, &fine));
     TEST_ASSERT_EQUAL_INT(0, fine.clusters_coarse);
-    coarse[0] = (1U << GROUPS) - 1U;
+    coarse[0] = bits32_run(0, GROUPS);
     r3d_pipeline_counts_t top = {0};
     TEST_ASSERT_EQUAL_INT(1, r3d_pipeline_cull_counted(mesh, &lens, coarse, NULL, out, walk, &top));
     TEST_ASSERT_EQUAL_INT(1, top.clusters_coarse);
@@ -1225,6 +1227,8 @@ test_there_is_no_morph_weight_without_a_parent_without_morph_data_or_when_disabl
 /* The arrived bits, then the blending bits, as the pick keeps them. */
 enum { BLEND_WORDS = (R3D_LOD_STATE_SETS - 1) * BITS32_WORDS(GROUPS), BLENDING_WORD = BITS32_WORDS(GROUPS) };
 
+static const uint32_t BLEND_ONLY[BLEND_WORDS] = {[BLENDING_WORD] = BITS32_MASK(WEIGHT_GROUP)};
+
 static float
 enter_px(void) {
     return TOLERANCE - HYSTERESIS;
@@ -1286,7 +1290,7 @@ test_a_coarse_group_never_has_its_arrived_bit(void) {
     const r3d_lit_mesh_t* mesh = &morphing_levels()->mesh;
     uint32_t coarse[BITS32_WORDS(GROUPS)] = {0};
     uint32_t arrived[BLEND_WORDS] = {0};
-    arrived[0] = 1U << WEIGHT_GROUP;
+    bits32_set(arrived, WEIGHT_GROUP);
     pick_at_px(mesh, enter_px() * SHARE_HALF, coarse, arrived);
     TEST_ASSERT_TRUE(bits32_get(coarse, WEIGHT_GROUP));
     TEST_ASSERT_FALSE(bits32_get(arrived, WEIGHT_GROUP));
@@ -1295,18 +1299,14 @@ test_a_coarse_group_never_has_its_arrived_bit(void) {
 static void
 test_an_arrived_group_blends_whole_up_to_leave_and_any_other_from_enter(void) {
     const r3d_lit_mesh_t* mesh = &morphing_levels()->mesh;
-    uint32_t arrived[BLEND_WORDS] = {0};
-    uint32_t none[BLEND_WORDS] = {0};
-    arrived[0] = 1U << WEIGHT_GROUP;
-    arrived[BLENDING_WORD] = 1U << WEIGHT_GROUP;
-    none[BLENDING_WORD] = 1U << WEIGHT_GROUP;
+    const uint32_t arrived[BLEND_WORDS] = {BITS32_MASK(WEIGHT_GROUP), [BLENDING_WORD] = BITS32_MASK(WEIGHT_GROUP)};
     TEST_ASSERT_TRUE(leave_px() - enter_px() > LOD.blend_px);
     TEST_ASSERT_EQUAL_INT(R3D_LOD_MORPH_ONE, weight_arrived_at(mesh, enter_px(), arrived));
-    TEST_ASSERT_EQUAL_INT(R3D_LOD_MORPH_ONE, weight_arrived_at(mesh, enter_px(), none));
+    TEST_ASSERT_EQUAL_INT(R3D_LOD_MORPH_ONE, weight_arrived_at(mesh, enter_px(), BLEND_ONLY));
     TEST_ASSERT_EQUAL_INT(R3D_LOD_MORPH_ONE, weight_arrived_at(mesh, leave_px(), arrived));
-    TEST_ASSERT_EQUAL_INT(0, weight_arrived_at(mesh, leave_px(), none));
+    TEST_ASSERT_EQUAL_INT(0, weight_arrived_at(mesh, leave_px(), BLEND_ONLY));
     const float half = enter_px() + (LOD.blend_px * SHARE_HALF);
-    TEST_ASSERT_INT_WITHIN(WEIGHT_SLACK, ramp_weight_at(SHARE_HALF), weight_arrived_at(mesh, half, none));
+    TEST_ASSERT_INT_WITHIN(WEIGHT_SLACK, ramp_weight_at(SHARE_HALF), weight_arrived_at(mesh, half, BLEND_ONLY));
     TEST_ASSERT_EQUAL_INT(R3D_LOD_MORPH_ONE, weight_arrived_at(mesh, half, arrived));
     const float past = leave_px() + (LOD.blend_px * SHARE_HALF);
     TEST_ASSERT_INT_WITHIN(WEIGHT_SLACK, ramp_weight_at(SHARE_HALF), weight_arrived_at(mesh, past, arrived));
@@ -1376,7 +1376,7 @@ test_a_group_without_its_blending_bit_weighs_none(void) {
     const r3d_lit_mesh_t* mesh = &morphing_levels()->mesh;
     uint32_t arrived[BLEND_WORDS] = {0};
     TEST_ASSERT_EQUAL_INT(0, weight_arrived_at(mesh, enter_px(), arrived));
-    arrived[BLENDING_WORD] = 1U << WEIGHT_GROUP;
+    bits32_set(&arrived[BLENDING_WORD], WEIGHT_GROUP);
     TEST_ASSERT_EQUAL_INT(R3D_LOD_MORPH_ONE, weight_arrived_at(mesh, enter_px(), arrived));
 }
 
@@ -1430,7 +1430,7 @@ band_levels(uint8_t band) {
 
 /* The morph arm's weight for the cluster at `px`, with group WEIGHT_GROUP blending. */
 static int
-blending_weight_at_px(const r3d_lit_mesh_t* mesh, float px, uint32_t* arrived) {
+blending_weight_at_px(const r3d_lit_mesh_t* mesh, float px, const uint32_t* arrived) {
     levelled->mesh.morph_delta = NO_DELTAS;
     const int weight = weight_arrived_at(mesh, px, arrived);
     levelled->mesh.morph_delta = NULL;
@@ -1463,14 +1463,12 @@ test_a_group_with_an_empty_coarse_level_fades_its_fine_clusters_out(void) {
     const r3d_lit_mesh_t* mesh = levelled_mesh();
     const int coarse = coarse_level_cluster(mesh);
     levelled->lod[coarse].own = R3D_LOD_NONE;
-    uint32_t arrived[BLEND_WORDS] = {0};
-    arrived[BLENDING_WORD] = 1U << WEIGHT_GROUP;
     int last = R3D_LOD_DITHER_LEVELS + 1;
     bool saw_gone = false;
     for (int i = DITHER_SAMPLES - 1; i >= 0; i--) {
         const float px = dither_sample_px(i);
-        const int weight = blending_weight_at_px(mesh, px, arrived);
-        const int levels = band_levels(dither_band_at_px(mesh, px, arrived, RENDER_LOD_BLEND_ON, WEIGHT_CLUSTER));
+        const int weight = blending_weight_at_px(mesh, px, BLEND_ONLY);
+        const int levels = band_levels(dither_band_at_px(mesh, px, BLEND_ONLY, RENDER_LOD_BLEND_ON, WEIGHT_CLUSTER));
         TEST_ASSERT_TRUE(levels <= last);
         if (weight == 0) {
             TEST_ASSERT_EQUAL_INT(R3D_LOD_DITHER_LEVELS, levels);
@@ -1489,16 +1487,14 @@ static void
 test_the_dither_bands_of_a_blending_group_s_two_levels_cover_every_level_exactly_once(void) {
     const r3d_lit_mesh_t* mesh = levelled_mesh();
     const int coarse = coarse_level_cluster(mesh);
-    uint32_t arrived[BLEND_WORDS] = {0};
-    arrived[BLENDING_WORD] = 1U << WEIGHT_GROUP;
     bool saw_whole = false;
     bool saw_none = false;
     bool saw_part = false;
     for (int i = 0; i < DITHER_SAMPLES; i++) {
         const float px = dither_sample_px(i);
-        const int weight = blending_weight_at_px(mesh, px, arrived);
-        const uint8_t fine_band = dither_band_at_px(mesh, px, arrived, RENDER_LOD_BLEND_ON, WEIGHT_CLUSTER);
-        const uint8_t coarse_band = dither_band_at_px(mesh, px, arrived, RENDER_LOD_BLEND_ON, coarse);
+        const int weight = blending_weight_at_px(mesh, px, BLEND_ONLY);
+        const uint8_t fine_band = dither_band_at_px(mesh, px, BLEND_ONLY, RENDER_LOD_BLEND_ON, WEIGHT_CLUSTER);
+        const uint8_t coarse_band = dither_band_at_px(mesh, px, BLEND_ONLY, RENDER_LOD_BLEND_ON, coarse);
         for (int level = 0; level < R3D_LOD_DITHER_LEVELS; level++) {
             TEST_ASSERT_EQUAL_INT_MESSAGE(
                 1, (band_covers(fine_band, level) ? 1 : 0) + (band_covers(coarse_band, level) ? 1 : 0),
@@ -1524,14 +1520,12 @@ static void
 test_the_coarse_cluster_covers_more_levels_as_the_blend_weight_grows(void) {
     const r3d_lit_mesh_t* mesh = levelled_mesh();
     const int coarse = coarse_level_cluster(mesh);
-    uint32_t arrived[BLEND_WORDS] = {0};
-    arrived[BLENDING_WORD] = 1U << WEIGHT_GROUP;
     int previous_weight = R3D_LOD_MORPH_ONE + 1;
     int previous_levels = R3D_LOD_DITHER_LEVELS + 1;
     for (int i = 0; i < DITHER_SAMPLES; i++) {
         const float px = dither_sample_px(i);
-        const int weight = blending_weight_at_px(mesh, px, arrived);
-        const int levels = band_levels(dither_band_at_px(mesh, px, arrived, RENDER_LOD_BLEND_ON, coarse));
+        const int weight = blending_weight_at_px(mesh, px, BLEND_ONLY);
+        const int levels = band_levels(dither_band_at_px(mesh, px, BLEND_ONLY, RENDER_LOD_BLEND_ON, coarse));
         TEST_ASSERT_TRUE(weight <= previous_weight);
         TEST_ASSERT_TRUE(levels <= previous_levels);
         previous_weight = weight;
@@ -1550,7 +1544,7 @@ test_a_cluster_whose_groups_do_not_blend_has_no_dither_band(void) {
     for (size_t i = 0; i < sizeof clusters / sizeof clusters[0]; i++) {
         TEST_ASSERT_EQUAL_HEX8(0, dither_band_at_px(mesh, mid_ramp, arrived, RENDER_LOD_BLEND_ON, clusters[i]));
     }
-    arrived[BLENDING_WORD] = 1U << WEIGHT_GROUP;
+    bits32_set(&arrived[BLENDING_WORD], WEIGHT_GROUP);
     TEST_ASSERT_NOT_EQUAL_UINT8(0, dither_band_at_px(mesh, mid_ramp, arrived, RENDER_LOD_BLEND_ON, WEIGHT_CLUSTER));
     TEST_ASSERT_EQUAL_HEX8(0, dither_band_at_px(mesh, mid_ramp, arrived, RENDER_LOD_BLEND_ON, OTHER_FINE_CLUSTER));
     TEST_ASSERT_EQUAL_HEX8(0, dither_band_at_px(mesh, mid_ramp, arrived, RENDER_LOD_BLEND_ON, TOP_CLUSTER));
@@ -1560,18 +1554,14 @@ test_a_cluster_whose_groups_do_not_blend_has_no_dither_band(void) {
 static void
 test_the_dither_arm_has_no_morph_weight_and_the_morph_arm_no_dither_band(void) {
     const r3d_lit_mesh_t* mesh = &morphing_levels()->mesh;
-    uint32_t arrived[BLEND_WORDS] = {0};
-    arrived[BLENDING_WORD] = 1U << WEIGHT_GROUP;
     const float mid_ramp = enter_px() + (LOD.blend_px * SHARE_HALF);
     const r3d_lens_t lens = lens_at(error_eye(mesh, mid_ramp), NULL);
     r3d_lod_morph_t morph, dither;
-    uint32_t state_morph[R3D_LOD_STATE_WORDS(GROUPS)];
-    blend_state_from_bits(state_morph, mesh, NULL, arrived);
-    r3d_lod_morph_init(&morph, mesh, &lens, &LOD, state_morph, RENDER_LOD_BLEND_ON);
+    uint32_t state[R3D_LOD_STATE_WORDS(GROUPS)];
+    blend_state_from_bits(state, mesh, NULL, BLEND_ONLY);
+    r3d_lod_morph_init(&morph, mesh, &lens, &LOD, state, RENDER_LOD_BLEND_ON);
     levelled->mesh.morph_delta = NULL;
-    uint32_t state_dither[R3D_LOD_STATE_WORDS(GROUPS)];
-    blend_state_from_bits(state_dither, mesh, NULL, arrived);
-    r3d_lod_morph_init(&dither, mesh, &lens, &LOD, state_dither, RENDER_LOD_BLEND_ON);
+    r3d_lod_morph_init(&dither, mesh, &lens, &LOD, state, RENDER_LOD_BLEND_ON);
     TEST_ASSERT_GREATER_THAN_INT(0, r3d_lod_morph_weight(&morph, mesh, WEIGHT_CLUSTER));
     TEST_ASSERT_EQUAL_HEX8(0, r3d_lod_dither_band(&morph, mesh, WEIGHT_CLUSTER));
     TEST_ASSERT_EQUAL_INT(0, r3d_lod_morph_weight(&dither, mesh, WEIGHT_CLUSTER));
@@ -1583,12 +1573,12 @@ static void
 test_the_dither_needs_no_morph_targets_and_the_switch_arm_has_no_band(void) {
     const r3d_lit_mesh_t* mesh = levelled_mesh();
     TEST_ASSERT_NULL(mesh->morph_delta);
-    uint32_t arrived[BLEND_WORDS] = {0};
-    arrived[BLENDING_WORD] = 1U << WEIGHT_GROUP;
     const float mid_ramp = enter_px() + (LOD.blend_px * SHARE_HALF);
-    TEST_ASSERT_NOT_EQUAL_UINT8(0, dither_band_at_px(mesh, mid_ramp, arrived, RENDER_LOD_BLEND_ON, WEIGHT_CLUSTER));
-    TEST_ASSERT_EQUAL_HEX8(0, dither_band_at_px(mesh, mid_ramp, arrived, RENDER_LOD_BLEND_SWITCH, WEIGHT_CLUSTER));
+    TEST_ASSERT_NOT_EQUAL_UINT8(0, dither_band_at_px(mesh, mid_ramp, BLEND_ONLY, RENDER_LOD_BLEND_ON, WEIGHT_CLUSTER));
+    TEST_ASSERT_EQUAL_HEX8(0, dither_band_at_px(mesh, mid_ramp, BLEND_ONLY, RENDER_LOD_BLEND_SWITCH, WEIGHT_CLUSTER));
 }
+
+static const uint32_t ONE_GROUP[BITS32_WORDS(GROUPS)] = {BITS32_MASK(WEIGHT_GROUP)};
 
 /* The cut with group WEIGHT_GROUP blending: its fine clusters and those
  * simplified from it are both drawn. */
@@ -1596,21 +1586,20 @@ static void
 test_a_blending_group_keeps_both_its_fine_clusters_and_those_simplified_from_it(void) {
     const r3d_lit_mesh_t* mesh = levelled_mesh();
     const int coarse = coarse_level_cluster(mesh);
-    const uint32_t none[BITS32_WORDS(GROUPS)] = {0};
-    const uint32_t blending[BITS32_WORDS(GROUPS)] = {1U << WEIGHT_GROUP};
-    TEST_ASSERT_TRUE(r3d_lod_drawn_blending(mesh, WEIGHT_CLUSTER, none, blending));
-    TEST_ASSERT_TRUE(r3d_lod_drawn_blending(mesh, coarse, none, blending));
-    TEST_ASSERT_FALSE(r3d_lod_drawn_blending(mesh, coarse, none, NULL));
-    TEST_ASSERT_FALSE(r3d_lod_drawn_blending(mesh, coarse, none, none));
+    TEST_ASSERT_TRUE(r3d_lod_drawn_blending(mesh, WEIGHT_CLUSTER, NO_GROUPS, ONE_GROUP));
+    TEST_ASSERT_TRUE(r3d_lod_drawn_blending(mesh, coarse, NO_GROUPS, ONE_GROUP));
+    TEST_ASSERT_FALSE(r3d_lod_drawn_blending(mesh, coarse, NO_GROUPS, NULL));
+    TEST_ASSERT_FALSE(r3d_lod_drawn_blending(mesh, coarse, NO_GROUPS, NO_GROUPS));
     for (int c = 0; c < mesh->cluster_count; c++) {
         if (c != coarse) {
-            TEST_ASSERT_EQUAL_INT(r3d_lod_drawn(mesh, c, none), r3d_lod_drawn_blending(mesh, c, none, blending));
+            TEST_ASSERT_EQUAL_INT(r3d_lod_drawn(mesh, c, NO_GROUPS),
+                                  r3d_lod_drawn_blending(mesh, c, NO_GROUPS, ONE_GROUP));
         }
     }
-    const uint32_t above[BITS32_WORDS(GROUPS)] = {(1U << WEIGHT_GROUP) | (1U << GROUP_ABOVE)};
-    TEST_ASSERT_FALSE(r3d_lod_drawn_blending(mesh, coarse, above, blending));
-    TEST_ASSERT_FALSE(r3d_lod_drawn_blending(mesh, WEIGHT_CLUSTER, above, blending));
-    TEST_ASSERT_FALSE(r3d_lod_drawn_blending(mesh, coarse, NULL, blending));
+    const uint32_t above[BITS32_WORDS(GROUPS)] = {BITS32_MASK(WEIGHT_GROUP) | BITS32_MASK(GROUP_ABOVE)};
+    TEST_ASSERT_FALSE(r3d_lod_drawn_blending(mesh, coarse, above, ONE_GROUP));
+    TEST_ASSERT_FALSE(r3d_lod_drawn_blending(mesh, WEIGHT_CLUSTER, above, ONE_GROUP));
+    TEST_ASSERT_FALSE(r3d_lod_drawn_blending(mesh, coarse, NULL, ONE_GROUP));
 }
 
 static int
@@ -1625,13 +1614,11 @@ static void
 test_the_pipeline_cull_keeps_both_levels_of_a_blending_group(void) {
     const r3d_lit_mesh_t* mesh = levelled_mesh();
     const int coarse = coarse_level_cluster(mesh);
-    const uint32_t none[BITS32_WORDS(GROUPS)] = {0};
-    const uint32_t blending[BITS32_WORDS(GROUPS)] = {1U << WEIGHT_GROUP};
     uint16_t plain[CLUSTERS];
     uint16_t both[CLUSTERS];
-    const int fine_count = cull_sorted(mesh, none, NULL, plain);
+    const int fine_count = cull_sorted(mesh, NO_GROUPS, NULL, plain);
     TEST_ASSERT_EQUAL_INT(FINEST_CLUSTERS, fine_count);
-    const int count = cull_sorted(mesh, none, blending, both);
+    const int count = cull_sorted(mesh, NO_GROUPS, ONE_GROUP, both);
     TEST_ASSERT_EQUAL_INT(fine_count + 1, count);
     bool has_coarse = false;
     for (int i = 0; i < count; i++) {
@@ -1655,13 +1642,11 @@ test_the_whole_tree_walk_keeps_both_levels_of_a_blending_group(void) {
     r3d_lit_mesh_t whole = *mesh;
     whole.lod_finest_root = 0;
     const r3d_lens_t lens = lens_at(WHOLE_IN_VIEW, NULL);
-    const uint32_t none[BITS32_WORDS(GROUPS)] = {0};
-    const uint32_t blending[BITS32_WORDS(GROUPS)] = {1U << WEIGHT_GROUP};
     uint16_t apart[CLUSTERS];
     uint16_t together[CLUSTERS];
-    const int count = cull_sorted(mesh, none, blending, apart);
-    TEST_ASSERT_EQUAL_INT(count,
-                          r3d_pipeline_cull_blending(&whole, &lens, none, blending, together, pipeline_work(), NULL));
+    const int count = cull_sorted(mesh, NO_GROUPS, ONE_GROUP, apart);
+    TEST_ASSERT_EQUAL_INT(
+        count, r3d_pipeline_cull_blending(&whole, &lens, NO_GROUPS, ONE_GROUP, together, pipeline_work(), NULL));
     qsort(together, (size_t)count, sizeof together[0], compare_cluster);
     TEST_ASSERT_EQUAL_HEX16_ARRAY(apart, together, count);
 }
@@ -1674,13 +1659,11 @@ test_the_counted_walk_keeps_both_levels_of_a_blending_group(void) {
     r3d_pipeline_count_walk_t* walk = malloc(sizeof *walk);
     TEST_ASSERT_NOT_NULL(walk);
     const r3d_lens_t lens = lens_at(WHOLE_IN_VIEW, NULL);
-    const uint32_t none[BITS32_WORDS(GROUPS)] = {0};
-    const uint32_t blending[BITS32_WORDS(GROUPS)] = {1U << WEIGHT_GROUP};
     uint16_t culled[CLUSTERS];
     uint16_t counted[CLUSTERS];
-    const int count = cull_sorted(mesh, none, blending, culled);
+    const int count = cull_sorted(mesh, NO_GROUPS, ONE_GROUP, culled);
     r3d_pipeline_counts_t counts = {0};
-    TEST_ASSERT_EQUAL_INT(count, r3d_pipeline_cull_counted(mesh, &lens, none, blending, counted, walk, &counts));
+    TEST_ASSERT_EQUAL_INT(count, r3d_pipeline_cull_counted(mesh, &lens, NO_GROUPS, ONE_GROUP, counted, walk, &counts));
     qsort(counted, (size_t)count, sizeof counted[0], compare_cluster);
     TEST_ASSERT_EQUAL_UINT16_ARRAY(culled, counted, count);
     TEST_ASSERT_EQUAL_INT(1, counts.clusters_coarse);
@@ -1691,7 +1674,7 @@ static void
 test_the_pipeline_cull_without_blending_bits_is_the_plain_cull(void) {
     const r3d_lit_mesh_t* mesh = levelled_mesh();
     const uint32_t cuts[][BITS32_WORDS(GROUPS)] = {
-        {0}, {(1U << WEIGHT_GROUP) | (1U << (WEIGHT_GROUP + 1)) | (1U << GROUP_ABOVE)}};
+        {0}, {BITS32_MASK(WEIGHT_GROUP) | BITS32_MASK(WEIGHT_GROUP + 1) | BITS32_MASK(GROUP_ABOVE)}};
     const r3d_lens_t lens = lens_at(WHOLE_IN_VIEW, NULL);
     for (size_t k = 0; k < sizeof cuts / sizeof cuts[0]; k++) {
         uint16_t via_blending[CLUSTERS];
@@ -1709,8 +1692,9 @@ static void
 test_the_pipeline_cull_drops_a_blending_group_s_clusters_under_a_coarse_parent(void) {
     const r3d_lit_mesh_t* mesh = levelled_mesh();
     const int second = WEIGHT_GROUP + 1;
-    const uint32_t coarse[BITS32_WORDS(GROUPS)] = {(1U << WEIGHT_GROUP) | (1U << second) | (1U << GROUP_ABOVE)};
-    const uint32_t blending[BITS32_WORDS(GROUPS)] = {(1U << WEIGHT_GROUP) | (1U << second)};
+    const uint32_t coarse[BITS32_WORDS(GROUPS)] = {BITS32_MASK(WEIGHT_GROUP) | BITS32_MASK(second)
+                                                   | BITS32_MASK(GROUP_ABOVE)};
+    const uint32_t blending[BITS32_WORDS(GROUPS)] = {BITS32_MASK(WEIGHT_GROUP) | BITS32_MASK(second)};
     uint16_t with[CLUSTERS];
     uint16_t without[CLUSTERS];
     const int count = cull_sorted(mesh, coarse, blending, with);

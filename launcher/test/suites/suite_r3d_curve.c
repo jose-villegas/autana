@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "collections/bits.h"
 #include "image/pixel/rgb565.h"
 #include "math/scalar/rng.h"
 #include "render/curve/r3d_curve_draw.h"
@@ -1334,7 +1335,7 @@ test_curve_pick_counts_each_segment_as_two_triangles_in_the_histogram(void) {
 
 static void
 test_curve_drop_limit_is_enter_when_clear_and_leave_when_set_and_inclusive(void) {
-    const uint32_t dropped = 1U << PICK_DROP_BIT;
+    const uint32_t dropped = BITS32_MASK(PICK_DROP_BIT);
     /* size = 2 * half / PICK_NEAREST px; half = size * PICK_NEAREST / 2 */
     const int on_enter = ticks_at(PICK_ENTER) / 2;
     const int on_leave = ticks_at(PICK_LEAVE) / 2;
@@ -1347,7 +1348,7 @@ test_curve_drop_limit_is_enter_when_clear_and_leave_when_set_and_inclusive(void)
 
 static void
 test_knot_skip_limit_is_enter_when_clear_and_leave_when_set_and_inclusive(void) {
-    const uint32_t skipped = 1U << PICK_SKIP_BIT;
+    const uint32_t skipped = BITS32_MASK(PICK_SKIP_BIT);
     const int on_enter = ticks_at(PICK_ENTER);
     const int on_leave = ticks_at(PICK_LEAVE);
     TEST_ASSERT_BITS(skipped, skipped, pick_one(PICK_BIG_HALF, (uint16_t)on_enter, 0));
@@ -1378,15 +1379,15 @@ test_knot_marked_keep_is_never_skipped_even_when_set(void) {
     const float enter = BIG_TOLERANCE - BIG_HYSTERESIS;
     TEST_ASSERT_TRUE((float)R3D_CURVE_ERROR_KEEP / (float)KEEP_NEAREST <= leave);
     TEST_ASSERT_TRUE(2.0F * radius / (float)KEEP_NEAREST > enter);
-    uint32_t state[R3D_LOD_CURVE_WORDS(1, PICK_KNOTS)] = {1U << PICK_SKIP_BIT};
+    uint32_t state[R3D_LOD_CURVE_WORDS(1, PICK_KNOTS)] = {BITS32_MASK(PICK_SKIP_BIT)};
     r3d_lod_pick_curves(&mesh, &camera, &lod, state, NULL);
     TEST_ASSERT_EQUAL_UINT32(0, state[0]);
 }
 
 static void
 test_curve_returning_from_dropped_recomputes_its_knot_bits_in_the_same_pick(void) {
-    const uint32_t dropped = 1U << PICK_DROP_BIT;
-    const uint32_t skipped = 1U << PICK_SKIP_BIT;
+    const uint32_t dropped = BITS32_MASK(PICK_DROP_BIT);
+    const uint32_t skipped = BITS32_MASK(PICK_SKIP_BIT);
     /* Dropped, with a stale skip bit; now big and the error above the limit. */
     const uint32_t after = pick_one(PICK_BIG_HALF, (uint16_t)ticks_at(PICK_LEAVE + 1), dropped | skipped);
     TEST_ASSERT_EQUAL_UINT32(0, after);

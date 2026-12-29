@@ -11,13 +11,14 @@ Keys move the transform, a drag turns it with a level horizon, and a wheel scale
 | `fly_motion_t` | The pose, its speed in scene units per second, the start speed the wheel's bounds scale with, and its tuning |
 | `fly_motion_tuning_t` | How one flight answers steering: speed step, speed ratios, turn per pixel, pitch limit |
 | `fly_motion_steer_t` | One step's key axes, drag in pixels and wheel notches |
+| `fly_motion_start_speed` | Scene diagonal divided by `FLY_MOTION_CROSSING_S`, or `FLY_MOTION_START_SPEED` for empty bounds |
 | `fly_motion_start` | Flying from a pose at a start speed in the scene's units, with a tuning |
 | `fly_motion_update` | Scales the speed, turns, then moves for the step; true when the pose changed |
 
 | Constant | Purpose |
 |---|---|
 | `FLY_MOTION_START_SPEED` | A start speed in metres per second, for a scene measured in metres |
-| `FLY_MOTION_TUNING_DEFAULT` | The tuning built from the defaults below |
+| `FLY_MOTION_TUNING_DEFAULT` | C expression built from `FLY_MOTION_TUNING_DEFAULT_INIT`, the brace initializer for C and C++20 |
 | `FLY_MOTION_SPEED_STEP` | Default speed ratio per wheel notch |
 | `FLY_MOTION_SPEED_MIN_RATIO`, `FLY_MOTION_SPEED_MAX_RATIO` | Default speed bounds, as multiples of the start speed |
 | `FLY_MOTION_RADIANS_PER_PIXEL` | Default turn per pixel of drag |

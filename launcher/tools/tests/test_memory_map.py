@@ -417,6 +417,18 @@ class MemoryMapTests(unittest.TestCase):
                 self.assertEqual(active(placements[0]), expected)
                 self.assertEqual([entry[1] for entry in placements[0].required], ["foo"] if expected else [])
 
+    def test_header_alias_only_preprocesses_its_users(self):
+        self.source("/* Cache latency. IRAM budget: 4 B */\n#define HOT_CODE IRAM_ATTR\n", "launcher/main/hot.h")
+        self.source("void HOT_CODE foo(void) {}")
+        self.source("void HOT_CODE bar(void) {}", "launcher/main/bar.c")
+        main = self.root / "launcher/main"
+        build = {"build": self.root, "owned": memory.components(self.root), "config": {}}
+        with patch.object(memory, "preprocessed_lines", return_value={(main / "bar.c", 1)}) as preprocess:
+            placements, active = memory.build_sites(self.root, build)
+        preprocess.assert_called_once_with(self.root, self.root, {main / "foo.c", main / "bar.c"})
+        self.assertTrue(active(placements[0]))
+        self.assertEqual([entry[1] for entry in placements[0].required], ["bar"])
+
     def test_alias_detection_requires_attribute_and_word_boundary(self):
         found = self.source("#define HOT_CODE IRAM_ATTR\n/* Ordinary macro. IRAM budget: 4 B */\n#define NOT_CODE ordinary\nstatic void NOT_CODE ignored(void) {}\nstatic void HOT_CODE_SUFFIX unrelated(void) {}\n/* Cache latency. IRAM budget: 4 B */\nstatic void HOT_CODE foo(void) {}")
         self.assertEqual([(site.line, site.entries) for site in found], [(7, [("foo", "foo")])])

@@ -200,7 +200,7 @@ r3d_lod_morph_init(r3d_lod_morph_t* morph, const r3d_lit_mesh_t* mesh, const r3d
     assert(state != NULL);
     const uint32_t* arrived = state + BITS32_WORDS(mesh->lod_group_count);
     const uint32_t* blending = r3d_lod_blending(arrived, mesh->lod_group_count);
-    if (!r3d_lod_any(blending, mesh->lod_group_count)) {
+    if (!bits32_any(blending, BITS32_WORDS(mesh->lod_group_count))) {
         *morph = (r3d_lod_morph_t){.enabled = false};
         return;
     }
@@ -514,8 +514,8 @@ r3d_lod_pick(const r3d_lit_mesh_t* mesh, const r3d_lens_t* lens, const render_lo
 static inline __attribute__((always_inline)) int
 list_drawn(const r3d_lit_mesh_t* mesh, const uint32_t* coarse, const uint32_t* blending, uint16_t* out, int room) {
     const bool any = coarse != NULL
-                     && (r3d_lod_any(coarse, mesh->lod_group_count)
-                         || (blending != NULL && r3d_lod_any(blending, mesh->lod_group_count)));
+                     && (bits32_any(coarse, BITS32_WORDS(mesh->lod_group_count))
+                         || (blending != NULL && bits32_any(blending, BITS32_WORDS(mesh->lod_group_count))));
     const bool every = r3d_lod_finest_untested(mesh, any);
     const int count = !every || mesh->cluster_lod == NULL ? mesh->cluster_count : mesh->lod_coarse_first;
     int drawn = 0;

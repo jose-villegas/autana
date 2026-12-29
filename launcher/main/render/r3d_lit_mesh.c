@@ -7,7 +7,7 @@
 #include <string.h>
 #include "asset/asset_entry.h"
 #include "collections/bytes.h"
-#include "math/scalar/mathi.h"
+#include "collections/mem.h"
 #include "render/lcol_format.h"
 #include "render/llod_format.h"
 #include "render/lmor_format.h"
@@ -294,8 +294,8 @@ r3d_lit_mesh_morph_from_asset(const asset_view_t* morph, r3d_lit_mesh_t* mesh) {
         || ((flags & LMOR_LANDING) != 0 && mesh->face_colors != NULL)) {
         return ASSET_ERR_FORMAT;
     }
-    const uint64_t deltas_at = LMOR_HEADER_SIZE + mathi_size_ceil(clusters, ENTRY_ALIGNMENT);
-    const uint64_t landing_at = deltas_at + mathi_size_ceil((size_t)vertices * LMOR_AXES, ENTRY_ALIGNMENT);
+    const uint64_t deltas_at = LMOR_HEADER_SIZE + mem_align_up(clusters, ENTRY_ALIGNMENT);
+    const uint64_t landing_at = deltas_at + mem_align_up((size_t)vertices * LMOR_AXES, ENTRY_ALIGNMENT);
     const uint64_t end = landing_at + ((flags & LMOR_LANDING) != 0 ? (uint64_t)vertices * LMOR_LANDING_SIZE : 0U);
     if (end != morph->size) {
         return ASSET_ERR_BOUNDS;

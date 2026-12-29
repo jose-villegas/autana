@@ -466,7 +466,8 @@ def preprocessed_lines(build, root, paths=None):
         source = Path(entry["file"])
         if not source.is_absolute():
             source = Path(entry["directory"]) / source
-        if not source.resolve().is_relative_to(root) or (paths is not None and source.resolve() not in paths):
+        source = source.resolve()
+        if not source.is_relative_to(root) or (paths is not None and source not in paths):
             continue
         command = compile_flags(entry)
         # No stdin: one inherited from a parent without a usable handle fails the start on Windows.
@@ -533,9 +534,10 @@ def fragment_entries(site, root, config):
 
 def build_sites(root, build):
     placements = sites(root, build["owned"])
-    c_sites = [root / site.path for site in placements if site.path.endswith((".c", ".h"))]
-    paths = None if any(path.suffix == ".h" for path in c_sites) else set(c_sites)
-    alive = preprocessed_lines(build["build"], root, paths)
+    # A budgeted macro lives at its uses. Only a queried header line needs every translation unit.
+    locations = {site.label: site.uses or [(site.path, site.line)] for site in placements}
+    paths = {root / path for lines in locations.values() for path, _ in lines if path.endswith((".c", ".h"))}
+    alive = preprocessed_lines(build["build"], root, None if any(p.suffix == ".h" for p in paths) else paths)
     enabled = {}
     for site in placements:
         site.required = [entry for entry in site.required if (root / entry[2], entry[3]) in alive]
@@ -543,7 +545,7 @@ def build_sites(root, build):
             site.entries = fragment_entries(site, root, build["config"])
             enabled[site.label] = bool(site.entries)
         else:
-            enabled[site.label] = any((root / path, line) in alive for path, line in site.uses) if site.uses else (root / site.path, site.line) in alive
+            enabled[site.label] = any((root / path, line) in alive for path, line in locations[site.label])
     return placements, lambda site: enabled[site.label]
 
 

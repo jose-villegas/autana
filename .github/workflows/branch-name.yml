@@ -11,8 +11,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # Both parents of GitHub's test merge, even when the branch is behind.
-          fetch-depth: 2
+          # Every commit of the PR and its base, without old trees. Checkout makes the partial clone:
+          # git 2.56.1 can crash turning a shallow clone into one.
+          fetch-depth: 0
+          filter: tree:0
       - name: Check PR branch name
         env:
           HEAD_REF: ${{ github.head_ref }}
@@ -29,9 +31,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           COMMITS: ${{ github.event.pull_request.commits }}
         run: |
-          # Every commit: a shallow cut would drop the ones behind a merge of the base branch.
-          git fetch --no-tags --filter=tree:0 --unshallow origin "$HEAD_SHA" "$BASE"
-          # The base ref can advance between the event and the fetch.
+          # The base ref can advance between the event and the fetch, and a shallow cut
+          # would drop the commits behind a merge of the base branch.
           if [ "$(git rev-list --count "$BASE..$HEAD_SHA")" != "$COMMITS" ]; then
             echo "Incomplete PR commit range, expected $COMMITS commits" >&2
             exit 1

@@ -510,8 +510,7 @@ void scene_hierarchy_update_active(scene_t* scene, scene_row_t entity);
 /* True when drawing the mesh as it is gives the same picture. */
 bool scene_transform_is_identity(const mat4f_t* transform);
 
-#define SCENE_STORAGE_RESERVE(layout, end, member, type, count)                                                        \
-    ((layout).member = mem_carve(&(end), sizeof(type) * (size_t)(count), _Alignof(type)))
+#define SCENE_STORAGE_RESERVE(layout, end, member, type, count) ((layout).member = MEM_CARVE_ARRAY(&(end), type, count))
 int scene_renderer_index(const scene_t* scene, scene_row_t entity);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 void scene_draw_checkpoint_capture(checkpoint_t* saved);

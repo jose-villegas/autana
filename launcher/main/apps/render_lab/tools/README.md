@@ -684,7 +684,7 @@ sequenceDiagram
 ```
 
 A flight starts at the speed that crosses the scene corner to corner in
-`RENDER_LAB_FLY_CROSSING_S` seconds, whatever its units. The camera's clip
+`FLY_MOTION_CROSSING_S` seconds, whatever its units. The camera's clip
 pauses while it flies. Closing the window, `render fly release`, a scene
 switch or `RENDER_LAB_FLY_IDLE_MS` with no line puts the camera back, its
 clip paused or playing as it was before.

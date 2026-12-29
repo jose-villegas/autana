@@ -90,17 +90,6 @@ r3d_lod_blending(const uint32_t* arrived, int groups) {
     return arrived + BITS32_WORDS(groups);
 }
 
-/* Whether any of a mesh's `groups` is coarse in `coarse`. */
-static inline bool
-r3d_lod_any(const uint32_t* coarse, int groups) {
-    for (int w = 0; w < (int)BITS32_WORDS(groups); w++) {
-        if (coarse[w] != 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /* Whether, with `any_coarse` false, every cluster drawn is known without a
  * test: all of a mesh without levels, or the finest, which levels laid out
  * apart (lod_finest_root set) put first, up to lod_coarse_first. */

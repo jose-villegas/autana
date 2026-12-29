@@ -1,8 +1,8 @@
 # physics
 
 State advanced by integrating forces: each step pushes it by springs, pressure
-or gravity it is given. It uses one package, [math](../math/README.md)
-(`set(physics_requires math)` in `CMakeLists.txt`).
+or gravity it is given. It uses [math](../math/README.md) for vectors and
+[collections](../collections/README.md) for storage layout.
 
 | Folder | Holds |
 |---|---|

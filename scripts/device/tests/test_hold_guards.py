@@ -156,6 +156,41 @@ class HoldGuardTests(Store):
         self.store.cancel(BOARD_A, ticket)
         self.store.cancel(BOARD_A, second)
 
+    def test_wait_observes_release_lapse_death_and_never_enqueues(self):
+        path = self.store.lock_path(BOARD_A)
+        for ending in ("release", "death", "human", "lapse"):
+            with self.subTest(ending=ending), \
+                    mock.patch.object(self.store, "is_alive", return_value=True) as alive:
+                if ending == "human":
+                    self.store.reserve_human(BOARD_A, "person", "bench")
+                else:
+                    token = self.take(seconds=device_lock.WAIT_POLL_SECONDS if ending == "lapse" else None)
+                before = path.read_bytes()
+
+                def finish_hold(seconds):
+                    self.assertEqual(path.read_bytes(), before)
+                    if ending == "release":
+                        self.store.release(BOARD_A, token)
+                    elif ending == "human":
+                        self.store.end_human(BOARD_A)
+                    elif ending == "death":
+                        alive.return_value = False
+                    else:
+                        self.clock.advance(seconds)
+
+                with mock.patch.object(self.store, "enqueue") as enqueue, \
+                        mock.patch.object(device.time, "sleep", side_effect=finish_hold) as sleep:
+                    self.assertEqual(self.main("wait-free", "--cap", "0"), device_lock.EXIT_BUSY)
+                    sleep.assert_not_called()
+                    self.assertEqual(self.main("wait-free", "--cap", "5"), 0)
+                    sleep.assert_called_once()
+                    enqueue.assert_not_called()
+                if ending in ("death", "lapse"):
+                    self.assertEqual(path.read_bytes(), before)
+                    self.store.release(BOARD_A, token)
+                else:
+                    self.assertFalse(path.exists())
+
     def test_until_released_reclaims_reused_pid_only_on_this_host(self):
         token = self.take(pid=123)
         with mock.patch.object(device_lock, "process_start",

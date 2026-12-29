@@ -23,6 +23,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "collections/mem.h"
 #include "core/app_heap.h"
 
 #if defined(ESP_PLATFORM) || defined(HOST_HEAP_ARENA)
@@ -169,7 +170,7 @@ memory_alloc_aligned(size_t bytes, size_t align, memory_kind_t kind) {
     void* block = memory_alloc(bytes + align - 1, kind);
     return (memory_aligned_t){
         .block = block,
-        .at = block == NULL ? NULL : (void*)(((uintptr_t)block + align - 1) & ~(uintptr_t)(align - 1)),
+        .at = block == NULL ? NULL : (void*)mem_align_up((uintptr_t)block, align),
     };
 }
 
