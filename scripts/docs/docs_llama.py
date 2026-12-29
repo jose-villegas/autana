@@ -34,6 +34,7 @@ from array import array
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from atomic_output import atomic_output  # noqa: E402
 import autana_config  # noqa: E402
 
 RELEASE = "b11188"
@@ -108,15 +109,14 @@ def download(source, target, expected):
     if target.is_file() and sha256(target) == expected:
         return
     target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_suffix(target.suffix + ".part")
     print(f"downloading {source}", file=sys.stderr)
-    with urllib.request.urlopen(source) as response, open(partial, "wb") as out:
-        shutil.copyfileobj(response, out, 1 << 20)
-    actual = sha256(partial)
-    if actual != expected:
-        partial.unlink()
-        sys.exit(f"docs_llama: {target.name} has SHA-256 {actual}, expected {expected}")
-    partial.replace(target)
+    with atomic_output(target, binary=True) as out:
+        with urllib.request.urlopen(source) as response:
+            shutil.copyfileobj(response, out, 1 << 20)
+        out.close()
+        actual = sha256(out.name)
+        if actual != expected:
+            sys.exit(f"docs_llama: {target.name} has SHA-256 {actual}, expected {expected}")
 
 
 def setup(chat=False):
@@ -332,9 +332,8 @@ class VectorCache:
         if not (self.dirty or stale):
             return
         self.file.parent.mkdir(parents=True, exist_ok=True)
-        partial = self.file.with_suffix(".part")
-        partial.write_text(json.dumps({"vectors": self.rows, "seen": self.seen}), encoding="utf-8")
-        partial.replace(self.file)
+        with atomic_output(self.file) as output:
+            output.write(json.dumps({"vectors": self.rows, "seen": self.seen}))
         self.dirty = False
 
 

@@ -78,6 +78,8 @@ from producer import DEPENDS_FOLDER, EXCLUSIVE, NEEDS, ROOT, Found, find  # noqa
 
 sys.path.insert(0, str(ROOT / "launcher/tools"))
 from build.find_cc import host_cc  # noqa: E402
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+from atomic_output import atomic_output  # noqa: E402
 
 # compare_images needs Pillow, which preflight reports on rather than crash importing.
 sys.path.insert(0, str(ROOT / "launcher/tools/render"))
@@ -254,9 +256,8 @@ def read_records(path):
 def write_records(path, records):
     """Whole or not at all: written beside the record, then moved over it."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(path.name + ".partial")
-    partial.write_text(json.dumps(records, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
-    os.replace(partial, path)
+    with atomic_output(path, newline="\n") as output:
+        output.write(json.dumps(records, indent=1, sort_keys=True) + "\n")
 
 
 def probe_sources(depends):
