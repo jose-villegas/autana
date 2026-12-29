@@ -1,7 +1,10 @@
 # Render Lab
 
 A development-only lab for the renderer: software-rendered mesh scenes behind
-one HUD and scene picker. Each scene has a key, and `render scenes` lists them.
+one HUD and scene picker: flights through Bistro and Sponza, capybaras, simulated
+water that sloshes as the board tilts, and stress scenes. Each scene has a key, and
+`render scenes` lists them. The [host renderer](tools/README.md) draws them without
+the board.
 
 BOOT opens the menu. A drag pauses playback and moves the camera; release to
 coast. The HUD flashes each change of mode or strength, and a scene starts in

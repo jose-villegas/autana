@@ -10,7 +10,7 @@ To inspect an existing screen first, run
 [`launcher_home_render_host.sh`](../../launcher/tools/render/scenes/launcher_home_render_host.sh)
 from Git Bash on Windows or a terminal on Linux. It writes BMPs (and PNGs with
 Pillow) to `results/render/launcher_home/`. You need a host C compiler, as in
-the [README](../../README.md#try-it-without-a-board).
+[Host Tests](../testing/Host-Tests.md#install-what-you-need).
 
 ## The face
 

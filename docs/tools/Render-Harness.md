@@ -6,17 +6,19 @@ diffing any of them against a device capture.
 [`testing/README.md`](../testing/README.md) is the host/device test split
 this sits inside.
 
-On Windows, run the `.sh` commands below in Git Bash. On Linux, use a
-terminal. You need a host C compiler; [the README](../../README.md#try-it-without-a-board)
-lists setup commands. A **scene** is a named screen and fixture input for the
-host renderer.
+First [install a C compiler, CMake and Python and clone the
+repository](../testing/Host-Tests.md#install-what-you-need); ESP-IDF and a board
+are not needed. Run the `.sh` commands below from the checkout, in Git Bash on
+Windows or a terminal on Linux. A **scene** is a named screen and fixture input
+for the host renderer.
 
 ```sh
-./launcher/tools/render/scenes/launcher_home_render_host.sh
+./launcher/tools/render/scenes/scene_viewer_render_host.sh    # the Sponza atrium
+./launcher/tools/render/scenes/launcher_home_render_host.sh   # the home screen
 ```
 
-Open `launcher/tools/results/render/launcher_home/landscape.bmp`
-for the home screen. The reference below explains how scenes are declared,
+Open `landscape.bmp` in `launcher/tools/results/render/scene_viewer/` or
+`launcher_home/`; with Pillow installed there is a PNG beside it. The reference below explains how scenes are declared,
 checked, and compared with device captures.
 
 ## Viewing a scene file

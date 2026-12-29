@@ -12,7 +12,7 @@ The first result is a new launcher entry. Put one `app_<name>.c` file in
 `APP_REGISTER()`. The build discovers the file; the shell calls `enter()`
 when selected, `frame()` once per screen update, and `exit()` when leaving.
 For a board-free first run of the existing firmware, use the
-[README's host render](../../README.md#try-it-without-a-board).
+[host render](../tools/Render-Harness.md).
 
 An app is an `app_t` (not `const`: the registry links it through its own
 `next` field) plus one `APP_REGISTER()` line. It is not a task or a process:
