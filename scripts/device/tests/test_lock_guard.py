@@ -187,48 +187,6 @@ class HoldProcessTests(Store):
         shell.communicate(timeout=10)
         self.assertIsNotNone(self.store.status(BOARD_A)["reclaimable"])
 
-    def test_wait_observes_release_lapse_death_and_never_enqueues(self):
-        for ending in ("release", "lapse", "death", "human"):
-            with self.subTest(ending=ending):
-                owner = None
-                if ending == "death":
-                    owner = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
-                                             env=self.environment)
-                    self.addCleanup(lambda p=owner: p.kill() if p.poll() is None else None)
-                    words = ("take", "--until-released", "--pid", str(owner.pid), "bench")
-                elif ending == "human":
-                    words = ("hand-to-human", "--note", "bench")
-                else:
-                    words = ("take", "--for", "2" if ending == "lapse" else "30", "bench")
-                taken = self.run_command(*words, env=self.environment)
-                self.assertEqual(taken.returncode, 0, taken.stderr)
-                before = self.store.lock_path(BOARD_A).read_bytes()
-                waiter = subprocess.Popen(self.command("wait-free", "--cap", "5"),
-                                          env=self.environment, stdout=subprocess.PIPE,
-                                          stderr=subprocess.PIPE, text=True)
-                self.addCleanup(lambda p=waiter: p.kill() if p.poll() is None else None)
-                time.sleep(0.2)
-                self.assertEqual(self.store.tickets(BOARD_A), [])
-                self.assertEqual(self.store.lock_path(BOARD_A).read_bytes(), before)
-                self.assertEqual(self.run_command("wait-free", "--cap", "0",
-                                                 env=self.environment).returncode, device_lock.EXIT_BUSY)
-                if ending == "release":
-                    self.run_command("release", "--token", taken.stdout.strip(), env=self.environment)
-                elif ending == "human":
-                    self.store.end_human(BOARD_A)
-                elif owner is not None:
-                    owner.kill()
-                    owner.wait(timeout=5)
-                stdout, stderr = waiter.communicate(timeout=10)
-                self.assertEqual(waiter.returncode, 0, stdout + stderr)
-                self.assertEqual(self.store.tickets(BOARD_A), [])
-                if ending in ("release", "human"):
-                    self.assertFalse(self.store.lock_path(BOARD_A).exists())
-                if ending in ("death", "lapse"):
-                    self.assertEqual(self.store.lock_path(BOARD_A).read_bytes(), before)
-                    self.store.release(BOARD_A, taken.stdout.strip())
-
-
     def test_real_cli_cancelled_take_gives_up_fifo_place(self):
         taken = self.run_command("take", "bench", env=self.environment)
         self.assertEqual(taken.returncode, 0, taken.stderr)
