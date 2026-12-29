@@ -393,6 +393,17 @@ draw_sliver(sliver_kind_t kind, const r3d_span_target_t* target, const r3d_span_
     }
 }
 
+/* `whole` held to the columns `first` up to `end`, drawing into CANVAS_DOOR and its tags into `tags`. */
+static r3d_span_target_t
+door_window(const r3d_span_target_t* whole, void* tags, int first, int end) {
+    r3d_span_target_t window = *whole;
+    window.rows.attachment[GFX_ATTACHMENT_COLOR].pixels = canvases[CANVAS_DOOR].color;
+    window.rows.attachment[GFX_ATTACHMENT_DEPTH].pixels = canvases[CANVAS_DOOR].depth;
+    window.rows.attachment[GFX_ATTACHMENT_FURTHER].pixels = tags;
+    r3d_span_set_columns(&window, first, end);
+    return window;
+}
+
 /* The sliver again in windows of columns side by side, so steep and cut at
  * once: the whole draw's colour, depth and tags, which CANVAS_PLAIN and
  * CANVAS_REST's depth hold. */
@@ -400,20 +411,10 @@ static void
 check_sliver_in_windows(sliver_kind_t kind, const r3d_span_target_t* whole,
                         const r3d_span_vertex_t v[R3D_SPAN_CORNERS]) {
     static const int edges[] = {0, 7, 15, 22, W};
-#if R3D_PATHS
-    const uint64_t before = r3d_path_hits("span.cut_left");
-#endif
     for (size_t k = 0; k + 1 < sizeof edges / sizeof edges[0]; k++) {
-        r3d_span_target_t window = *whole;
-        window.rows.attachment[GFX_ATTACHMENT_COLOR].pixels = canvases[CANVAS_DOOR].color;
-        window.rows.attachment[GFX_ATTACHMENT_DEPTH].pixels = canvases[CANVAS_DOOR].depth;
-        window.rows.attachment[GFX_ATTACHMENT_FURTHER].pixels = canvases[CANVAS_REST].color;
-        r3d_span_set_columns(&window, edges[k], edges[k + 1]);
+        r3d_span_target_t window = door_window(whole, canvases[CANVAS_REST].color, edges[k], edges[k + 1]);
         draw_sliver(kind, &window, v);
     }
-#if R3D_PATHS
-    TEST_ASSERT_GREATER_THAN_UINT64(before, r3d_path_hits("span.cut_left"));
-#endif
     TEST_ASSERT_EQUAL_MEMORY(canvases[CANVAS_PLAIN].depth, canvases[CANVAS_DOOR].depth, sizeof(uint16_t) * W * H);
     TEST_ASSERT_EQUAL_MEMORY(canvases[CANVAS_PLAIN].color, canvases[CANVAS_DOOR].color, sizeof(uint16_t) * W * H);
     TEST_ASSERT_EQUAL_MEMORY(canvases[CANVAS_REST].depth, canvases[CANVAS_REST].color, sizeof(uint16_t) * W * H);
@@ -1091,16 +1092,11 @@ test_windows_of_columns_match_a_whole_draw_which_cuts_no_triangle(void) {
         (image_t){canvases[CANVAS_REST].color, IMAGE_U16, W, H, IMAGE_PITCH(IMAGE_U16, W)};
     r3d_span_target_t window[WINDOWS];
     for (int k = 0; k < WINDOWS; k++) {
-        window[k] = whole;
-        window[k].rows.attachment[GFX_ATTACHMENT_COLOR].pixels = canvases[CANVAS_DOOR].color;
-        window[k].rows.attachment[GFX_ATTACHMENT_DEPTH].pixels = canvases[CANVAS_DOOR].depth;
-        window[k].rows.attachment[GFX_ATTACHMENT_FURTHER].pixels = canvases[CANVAS_REST].depth;
-        r3d_span_set_columns(&window[k], edges[k], edges[k + 1]);
+        window[k] = door_window(&whole, canvases[CANVAS_REST].depth, edges[k], edges[k + 1]);
     }
     uint32_t state = 4242u;
 #if R3D_PATHS
-    r3d_path_forget();
-    uint64_t windows_cut = 0;
+    uint64_t cut = 0;
 #endif
     for (int i = 0; i < CUT_TRIANGLES; i++) {
         if (i % CUT_LAYERS == 0) {
@@ -1109,22 +1105,28 @@ test_windows_of_columns_match_a_whole_draw_which_cuts_no_triangle(void) {
         r3d_span_vertex_t v[3];
         random_overlapping_triangle(&state, v);
         const cut_fill_t fill = (cut_fill_t)(i % CUT_FILLS);
+#if R3D_PATHS
+        const uint64_t before = r3d_path_hits("span.walk.checked");
+#endif
         draw_cut_fill(fill, &whole, v);
 #if R3D_PATHS
-        TEST_ASSERT_EQUAL_UINT_MESSAGE(windows_cut, r3d_path_hits("span.cut_left"), "a whole draw cut a triangle");
+        /* A capped fill takes the checked walk uncut too, where it is steep. */
+        if (fill != CUT_CAPPED) {
+            TEST_ASSERT_EQUAL_UINT64_MESSAGE(before, r3d_path_hits("span.walk.checked"), "a whole draw cut a triangle");
+        }
 #endif
         for (int k = 0; k < WINDOWS; k++) {
             draw_cut_fill(fill, &window[k], v);
         }
 #if R3D_PATHS
-        windows_cut = r3d_path_hits("span.cut_left");
+        cut += fill != CUT_CAPPED ? r3d_path_hits("span.walk.checked") - before : 0;
 #endif
         TEST_ASSERT_EQUAL_MEMORY(canvases[CANVAS_PLAIN].depth, canvases[CANVAS_DOOR].depth, sizeof(uint16_t) * W * H);
         TEST_ASSERT_EQUAL_MEMORY(canvases[CANVAS_PLAIN].color, canvases[CANVAS_DOOR].color, sizeof(uint16_t) * W * H);
         TEST_ASSERT_EQUAL_MEMORY(canvases[CANVAS_REST].color, canvases[CANVAS_REST].depth, sizeof(uint16_t) * W * H);
     }
 #if R3D_PATHS
-    TEST_ASSERT_GREATER_THAN_UINT(0, windows_cut);
+    TEST_ASSERT_GREATER_THAN_UINT64(0, cut);
 #endif
 }
 

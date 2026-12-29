@@ -65,7 +65,6 @@ R3D_PATH(walk_face, "span.walk.face");
 R3D_PATH(walk_gouraud, "span.walk.gouraud");
 R3D_PATH(walk_gouraud_clipped, "span.walk.gouraud_clipped");
 R3D_PATH(walk_checked, "span.walk.checked");
-R3D_PATH(cut_left, "span.cut_left");
 
 typedef struct {
     int32_t base[ATTRIBUTES]; /* plane origins during setup, then attributes carried at the left edge */
@@ -1115,7 +1114,6 @@ static inline __attribute__((always_inline)) recti_t
 uncut_box(recti_t box, recti_t centres, gradients_t* g) {
     const int left = mathi_max(centres.x, 0);
     if (box.x != left) {
-        R3D_PATH_HIT(cut_left);
         g->depth_cap = R3D_DEPTH_NEAREST;
         return (recti_t){left, box.y, recti_right(box) - left, box.h};
     }
