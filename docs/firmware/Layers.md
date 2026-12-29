@@ -153,6 +153,7 @@ flowchart BT
     p_image --> p_math
     p_kinematics --> p_math
     p_physics --> p_math
+    p_physics --> p_collections
     p_testkit --> p_math
 ```
 <!-- /generated: package-requires-diagram -->
@@ -162,7 +163,7 @@ packages it declares, so the firmware, the host tests and the tools all build it
 It declares them on one line of its own `CMakeLists.txt`, which both builds read:
 
 ```cmake
-set(physics_requires math)
+set(physics_requires math collections)
 include("${CMAKE_CURRENT_LIST_DIR}/../testkit/cmake/Package.cmake")
 package_add()   # REQUIRES for ESP-IDF, target_link_libraries for plain CMake
 ```

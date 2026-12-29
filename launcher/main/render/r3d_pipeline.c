@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "collections/mem.h"
 #include "collections/sort.h"
 #include "core/job.h"
 #include "display/viewport.h"
@@ -132,7 +133,7 @@ _Static_assert(_Alignof(r3d_pipeline_work_t) <= R3D_PIPELINE_WORK_ALIGNMENT, "pi
 
 size_t
 r3d_pipeline_work_bytes(void) {
-    return mathi_size_ceil(sizeof(r3d_pipeline_work_t), R3D_PIPELINE_WORK_ALIGNMENT);
+    return mem_align_up(sizeof(r3d_pipeline_work_t), R3D_PIPELINE_WORK_ALIGNMENT);
 }
 
 typedef struct {

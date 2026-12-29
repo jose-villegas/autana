@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "math/scalar/mathi.h"
+#include "collections/mem.h"
 #include "render/r3d_pipeline.h"
 #include "render/raster.h"
 
@@ -77,29 +77,20 @@ typedef struct {
 /* Where the census list starts, past the head. */
 #define RASTER_CULLED_AT sizeof(raster_census_head_t)
 
-/* Where the kept copies start, past the census list of `lengths`. */
 static inline size_t
-raster_census_copies_at(raster_lengths_t lengths) {
-    return mathi_size_ceil(RASTER_CULLED_AT + (sizeof(uint16_t) * lengths.culled)
-                               + (sizeof(r3d_pipeline_curve_row_t) * lengths.curve_rows),
-                           _Alignof(r3d_batch_draw_t));
+raster_census_layout(const raster_t* raster, uintptr_t base, raster_buffers_t* b) {
+    const raster_lengths_t n = raster_lengths(raster);
+    size_t end = RASTER_CULLED_AT;
+    b->depth_near = (float*)base;
+    b->culled = (uint16_t*)(base + MEM_CARVE_ARRAY(&end, uint16_t, n.culled));
+    b->visible_curves =
+        (r3d_pipeline_curve_row_t*)(base + MEM_CARVE_ARRAY(&end, r3d_pipeline_curve_row_t, n.curve_rows));
+    b->copies = (r3d_batch_draw_t*)(base + MEM_CARVE_ARRAY(&end, r3d_batch_draw_t, n.copies));
+    b->order = (raster_instance_order_t*)(base + MEM_CARVE_ARRAY(&end, raster_instance_order_t, n.ordered_instances));
+    return mem_align_up(end, RASTER_CACHE_WAY);
 }
 
-static inline size_t
-raster_census_order_at(raster_lengths_t lengths) {
-    return mathi_size_ceil(raster_census_copies_at(lengths) + sizeof(r3d_batch_draw_t) * lengths.copies,
-                           _Alignof(raster_instance_order_t));
-}
-
-/* The census's share of scratch, rounded up to whole cache ways. */
-static inline size_t
-raster_culled_bytes_of(raster_lengths_t lengths) {
-    return mathi_size_ceil(raster_census_order_at(lengths)
-                               + sizeof(raster_instance_order_t) * lengths.ordered_instances,
-                           RASTER_CACHE_WAY);
-}
-
-/* raster_culled_bytes_of() for `raster`'s instances and batches. */
+/* The census's share of `raster`'s scratch, in whole cache ways. */
 size_t raster_culled_bytes(const raster_t* raster);
 
 /* The census's head: the start of `raster`'s scratch block (raster_carve()). */
@@ -171,27 +162,18 @@ void raster_lens(const raster_t* raster, const render_view_t* view, int position
 static inline raster_buffers_t
 raster_carve(const raster_t* raster) {
     const uintptr_t base = (uintptr_t)raster->scratch;
-    uintptr_t p = base;
     raster_buffers_t b;
-    b.depth_near = (float*)p;
-    b.culled = (uint16_t*)(p + RASTER_CULLED_AT);
-    const raster_lengths_t lengths = raster_lengths(raster);
-    b.visible_curves = (r3d_pipeline_curve_row_t*)(p + RASTER_CULLED_AT + (sizeof(*b.culled) * lengths.culled));
-    b.copies = (r3d_batch_draw_t*)(p + raster_census_copies_at(lengths));
-    b.order = (raster_instance_order_t*)(p + raster_census_order_at(lengths));
-    p += raster_culled_bytes_of(lengths);
+    size_t end = raster_census_layout(raster, base, &b);
     const raster_capacity_t capacity = raster_capacity(raster);
-    b.cs = (r3d_pipeline_vertex_t*)p;
-    p += sizeof(r3d_pipeline_vertex_t) * (size_t)capacity.vertices;
-    b.rows = (r3d_pipeline_rows_t*)p;
-    p += sizeof(r3d_pipeline_rows_t) * (size_t)capacity.clusters;
+    b.cs = (r3d_pipeline_vertex_t*)(base + MEM_CARVE_ARRAY(&end, r3d_pipeline_vertex_t, capacity.vertices));
+    b.rows = (r3d_pipeline_rows_t*)(base + MEM_CARVE_ARRAY(&end, r3d_pipeline_rows_t, capacity.clusters));
     raster_picture(raster, &b.picture);
-    p = (uintptr_t)gfx_target_carve(&b.picture, (void*)p);
-    b.upscale = (uint16_t*)p;
-    p += gfx_attachment_bytes(IMAGE_U16, raster->destination_width + (2 * raster->destination_height), 1);
-    p = base + mathi_size_ceil((size_t)(p - base), R3D_PIPELINE_WORK_ALIGNMENT);
-    b.work[0] = (r3d_pipeline_work_t*)p;
-    b.work[1] = (r3d_pipeline_work_t*)(p + r3d_pipeline_work_bytes());
-    b.draw = (void*)(p + (2 * r3d_pipeline_work_bytes()));
+    end = (uintptr_t)gfx_target_carve(&b.picture, (void*)(base + end)) - base;
+    b.upscale = (uint16_t*)(base + end);
+    end += gfx_attachment_bytes(IMAGE_U16, raster->destination_width + (2 * raster->destination_height), 1);
+    const size_t work = r3d_pipeline_work_bytes();
+    b.work[0] = (r3d_pipeline_work_t*)(base + mem_carve(&end, 2 * work, R3D_PIPELINE_WORK_ALIGNMENT));
+    b.work[1] = (r3d_pipeline_work_t*)((uintptr_t)b.work[0] + work);
+    b.draw = (void*)(base + end);
     return b;
 }

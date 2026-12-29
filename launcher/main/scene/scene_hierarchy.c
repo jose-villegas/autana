@@ -5,7 +5,6 @@
  * only for entities with children; a renderer's model is its own world.
  */
 #include <assert.h>
-#include <stdalign.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -34,8 +33,8 @@ scene_hierarchy_open(scene_t* scene) {
         return true;
     }
     size_t end = 0;
-    const size_t worlds = mem_carve(&end, sizeof(mat4f_t) * (size_t)worlds_needed, alignof(mat4f_t));
-    const size_t owners = mem_carve(&end, sizeof(scene_row_t) * (size_t)worlds_needed, alignof(scene_row_t));
+    const size_t worlds = MEM_CARVE_ARRAY(&end, mat4f_t, worlds_needed);
+    const size_t owners = MEM_CARVE_ARRAY(&end, scene_row_t, worlds_needed);
     uint8_t* block = scene_allocate_kept(end);
     if (block == NULL) {
         return false;

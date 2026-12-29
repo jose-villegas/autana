@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "collections/mem.h"
 #include "gfx/target/gfx_color.h"
 #include "image/image.h"
 #include "simd/copy.h"
@@ -78,7 +79,7 @@ gfx_target_end_row(const gfx_target_t* target) {
 static inline size_t
 gfx_attachment_bytes(image_format_t format, int width, int rows) {
     const size_t pitch = IMAGE_PITCH(format, width);
-    return (pitch * (size_t)rows + 3U) & ~(size_t)3U;
+    return mem_align_up(pitch * (size_t)rows, sizeof(uint32_t));
 }
 
 static inline size_t

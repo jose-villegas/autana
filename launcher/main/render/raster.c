@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "collections/mem.h"
 #include "collections/sort.h"
 #include "core/job.h"
 #include "core/memory.h"
@@ -1660,7 +1661,7 @@ draw_post(const raster_t* raster, const render_view_t* view, draw_work_t* work) 
         memset(target, 0, sizeof *target);
         void* scratch = NULL;
         if (raster->post->scratch_bytes != 0) {
-            scratch = (void*)mathi_size_ceil(raster_geometry_end(work), _Alignof(max_align_t));
+            scratch = (void*)mem_align_up(raster_geometry_end(work), _Alignof(max_align_t));
         }
         /* Each of the draw's rects, or none: every column of its rows. */
         const recti_t rows = {0, work->first_row, raster->width, work->end_row - work->first_row};
@@ -1824,7 +1825,8 @@ raster_lengths(const raster_t* raster) {
 
 size_t
 raster_culled_bytes(const raster_t* raster) {
-    return raster_culled_bytes_of(raster_lengths(raster));
+    raster_buffers_t buffers;
+    return raster_census_layout(raster, 0, &buffers);
 }
 
 size_t

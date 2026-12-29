@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(TOOLS), str(TOOLS / "render")]
+from build import packages
 from r3d.import_settings import MESHLET_TRIANGLES, load_import_settings
 from render.engine_sources import engine_sources
 from test_r3d_import import write_import
@@ -195,7 +196,8 @@ int main(void) {
 ''')
             binary = work / "probe.exe"
             sources, flags = engine_sources("tune")
-            built = subprocess.run(["gcc", "-std=gnu11", *flags, probe, *sources,
+            built = subprocess.run(["gcc", "-std=gnu11", *flags, *(f"-I{root}" for root in packages.include_roots()),
+                                    probe, *sources,
                                     "-o", str(binary)], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True)

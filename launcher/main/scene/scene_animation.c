@@ -1,7 +1,6 @@
 /* Scene animation owns component bindings and buffers; entity and cluster jobs synchronize before bounds refit. */
 #include <assert.h>
 #include <limits.h>
-#include <stdalign.h>
 #include <stdlib.h>
 #include <string.h>
 #include "anim/anim_tracks_format.h"
@@ -102,12 +101,10 @@ scene_anim_targets_t
 scene_anim_targets(const scene_asset_t* asset, const scene_t* scene, size_t prefix_bytes) {
     const int entities = asset->entity_count;
     size_t end = prefix_bytes;
-    const size_t targets = mem_carve(&end, sizeof(anim_target_t) * (size_t)entities, alignof(anim_target_t));
-    const size_t components = mem_carve(&end, sizeof(anim_component_ref_t) * (size_t)entities * SCENE_COMPONENT_COUNT,
-                                        alignof(anim_component_ref_t));
+    const size_t targets = MEM_CARVE_ARRAY(&end, anim_target_t, entities);
+    const size_t components = MEM_CARVE_ARRAY(&end, anim_component_ref_t, entities * SCENE_COMPONENT_COUNT);
     const int constraints = asset->position_constraint_count + asset->aim_constraint_count;
-    const size_t descriptors =
-        mem_carve(&end, sizeof(anim_component_fields_t) * (size_t)constraints, alignof(anim_component_fields_t));
+    const size_t descriptors = MEM_CARVE_ARRAY(&end, anim_component_fields_t, constraints);
     uint8_t* block = memory_alloc(end, MEMORY_APP);
     scene_anim_targets_t out = {.block = block, .count = entities};
     if (block == NULL) {
