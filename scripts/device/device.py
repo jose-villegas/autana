@@ -2378,9 +2378,19 @@ def batch(args, store, board):
     extra_flags = (["--perf-scope"] if args.perf_scope else []) + layout_flags(args)
     patterns = test_patterns(getattr(args, "test_filter", None))
     require_filter_fits(patterns, args.worktree, args.flash)
-    if args.out and (len(args.suite) != 1 or args.runs != 1):
-        raise RuntimeError("--out only makes sense with exactly one --suite and --runs 1 - "
-                           "several captures cannot all land on one path")
+    if args.runs < 1:
+        raise RuntimeError("--runs must be positive")
+    if args.out:
+        if len(args.suite) != 1:
+            raise RuntimeError("--out only makes sense with exactly one --suite")
+        target = Path(args.out)
+        if target.is_dir():
+            raise RuntimeError(f"--out needs a file name: {target} is a directory")
+        try:
+            with tempfile.NamedTemporaryFile(dir=target.parent):
+                pass
+        except OSError as error:
+            raise RuntimeError(f"--out cannot write in {target.parent}: {error}") from error
     if (args.perf_scope or layout_flags(args)) and not args.flash:
         raise RuntimeError("--perf-scope, --layout-seed and --hot-tunables select the image built - "
                            "they need --flash")
@@ -2424,12 +2434,13 @@ def batch(args, store, board):
             pending = set(patterns) if len(args.suite) > 1 else None
             for suite_name in args.suite:
                 capture_at = now()
-                if single:
-                    out, purpose = args.out, args.purpose
-                else:
-                    resolved, _ = resolve_capture_path(
-                        args.out, "runsuite-" + suite_name + "-run" + str(run), args.owner,
-                        capture_at)
+                out, purpose = args.out, args.purpose
+                if not single:
+                    if args.out:
+                        resolved = target.with_name(f"{target.stem}-run{run}{target.suffix}")
+                    else:
+                        resolved, _ = resolve_capture_path(
+                            None, f"runsuite-{suite_name}-run{run}", args.owner, capture_at)
                     out, purpose = str(resolved), f"{args.purpose} ({suite_name} run {run}/{args.runs})"
                 suite_args = argparse.Namespace(
                     owner=args.owner, wait=args.wait, suite=suite_name, out=out, purpose=purpose,
@@ -2767,8 +2778,8 @@ def main(argv=None):
                                    "comma-separate for several")
     batch_parser.add_argument("--idle-seconds", type=float, default=300)
     batch_parser.add_argument("--out",
-                              help="write the one capture here instead of the default path - "
-                                   "only with exactly one --suite and --runs 1")
+                              help="write captures for one suite here. Multiple runs add "
+                                   "-run1, -run2, ... before the last extension")
     batch_parser.add_argument("--expect-build-id",
                               help="refuse to run any suite unless the image just flashed "
                                    "carries this BUILD_ID")

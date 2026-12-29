@@ -2149,7 +2149,7 @@ class BatchTests(unittest.TestCase):
         self.assertEqual([args.console_send for args in calls["suite_args"]], [lines] * 4)
 
     def run_batch(self, suites=("run_sand_perf_suite",), runs=3, fail_run=None,
-                  perf_scope=False, script_text="--diag --dev --perf-scope", out=False,
+                  perf_scope=False, script_text="--diag --dev --perf-scope", out=None,
                   expect_build_id=None, flashed_build_id="abc123-diag", flash=True,
                   test_filter=None, filter_error_run=None, error_class=None,
                   layout_seed=0, truncated_run=None, console_send=None, suites_header=SUITES_HEADER_TEXT, replies=None):
@@ -2213,7 +2213,7 @@ class BatchTests(unittest.TestCase):
                 (worktree / SUITES_HEADER).parent.mkdir(parents=True)
                 (worktree / SUITES_HEADER).write_text(suites_header, encoding="utf-8")
             calls["worktree"] = str(worktree.resolve())
-            out_path = str(Path(directory) / "raw.txt") if out else None
+            out_path = str(Path(directory) / out) if out else None
             args = Namespace(owner="agent", purpose="p", wait=0, worktree=str(worktree),
                              variant="diag", suite=list(suites), runs=runs, perf_scope=perf_scope,
                              max_seconds=1, idle_seconds=None, out=out_path,
@@ -2234,7 +2234,9 @@ class BatchTests(unittest.TestCase):
                 except device.TestFilterError as error:
                     code = "filter error"
                     calls["filter_error"] = str(error)
-                except RuntimeError:
+                except RuntimeError as error:
+                    if "--out" in str(error):
+                        self.assertEqual(calls["events"], [])
                     if expect_build_id and expect_build_id != flashed_build_id:
                         calls["flash_connection"].close.assert_called_once_with()
                         self.assertEqual(calls["run_suite"], [])
@@ -2483,7 +2485,7 @@ class BatchTests(unittest.TestCase):
 
     def test_a_single_entry_with_out_still_uses_it_directly(self):
         _, calls, _, _ = self.run_batch(
-            suites=("run_sand_perf_suite",), runs=1, flash=False, out=True)
+            suites=("run_sand_perf_suite",), runs=1, flash=False, out="raw.txt")
         self.assertTrue(calls["run_suite"][0][1].endswith("raw.txt"))
 
     def test_a_single_entry_purpose_carries_no_run_suffix(self):
@@ -2518,16 +2520,29 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(calls["build"], [["--layout-seed", "3"]])
 
     def test_out_is_used_for_one_suite_one_run(self):
-        _, calls, _, _ = self.run_batch(suites=("run_sand_perf_suite",), runs=1, out=True)
+        _, calls, _, _ = self.run_batch(suites=("run_sand_perf_suite",), runs=1, out="raw.txt")
         self.assertTrue(calls["run_suite"][0][1].endswith("raw.txt"))
 
-    def test_out_with_more_than_one_run_is_refused(self):
-        with self.assertRaisesRegex(RuntimeError, "--out only makes sense"):
-            self.run_batch(suites=("run_sand_perf_suite",), runs=2, out=True)
+    def test_out_numbers_every_run_before_the_last_extension(self):
+        for out, expected in (("raw.perf.txt", ["raw.perf-run1.txt", "raw.perf-run2.txt"]),
+                              ("raw", ["raw-run1", "raw-run2"])):
+            with self.subTest(out=out):
+                code, calls, _, _ = self.run_batch(runs=2, out=out)
+                self.assertEqual(code, 0)
+                self.assertEqual([Path(args.out).name for args in calls["suite_args"]], expected)
+
+    def test_out_needs_a_writable_parent_before_build_or_lock(self):
+        for flash in (True, False):
+            with self.subTest(flash=flash), self.assertRaisesRegex(RuntimeError, "--out.*missing"):
+                self.run_batch(runs=1, out="missing/raw.log", flash=flash)
+
+    def test_out_rejects_zero_runs(self):
+        with self.assertRaisesRegex(RuntimeError, "--runs must be positive"):
+            self.run_batch(runs=0, out="raw.txt")
 
     def test_out_with_more_than_one_suite_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "--out only makes sense"):
-            self.run_batch(suites=("run_sand_perf_suite", "run_gfx_suite"), runs=1, out=True)
+            self.run_batch(suites=("run_sand_perf_suite", "run_gfx_suite"), runs=1, out="raw.txt")
 
     def test_expect_build_id_matching_the_flash_runs_normally(self):
         code, calls, _, _ = self.run_batch(runs=1, expect_build_id="abc123-diag")
