@@ -134,7 +134,9 @@ sides, so rare blossoms keep their share. A page draws in one hue, so the
 layers have separate pages.
 
 The planes cross in the plant's own shade. Each texel therefore takes its light
-at the piece it shows, once from the front and once from behind.
+at the piece it shows, once from the front and once from behind. The pieces are
+finer than a pixel, so a quad's corners average them in linear light. Averaged
+after the gamma, a crown of sunlit and shaded leaves comes out too dark.
 
 Leaves are finer than a pixel, so a clump's silhouette is the share of each
 pixel its leaves cover, not a yes or no. That overlap counts what the cards

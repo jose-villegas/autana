@@ -6,7 +6,7 @@ from r3d import face_fit
 from r3d.cards.bake import QUAD_TRIANGLES, opaque_samples, quad_points
 from r3d.curves.curve_fit import light_curve
 from r3d.geometry import compact, corner_normals, face_normals, vertex_normals
-from r3d.light import encode_srgb8, light, merge_matching_colours, points_seen, sample_albedo, to_srgb8
+from r3d.light import encode_srgb8, light, merge_matching_colours, points_seen, sample_albedo, to_srgb8, tone_mapped
 from r3d.lit_mesh import POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK
 from r3d.objects.instances import place, place_triangles
 from r3d.source import midsurface
@@ -156,9 +156,10 @@ def shade_cards(src, job, scene, group, shape, occluder, bounce):
             points = np.einsum("ij,ijk->ik", weights, p[corners])
             normals = face_normals(p, faces)[0][face]
             if lit_at is not None:
-                # Each side of a texel takes the light that falls on the piece it shows there.
+                # Each side of a texel takes the light that falls on the piece it shows there. The pieces are finer than
+                # a pixel, so the eye sums them in linear light and the fit does too.
                 thin = np.full(len(points), src.names[group.material] in src.double_sided)
-                lit = np.hstack([to_srgb8(samples * light(
+                lit = np.hstack([tone_mapped(samples * light(
                     place(view[:, 0], instance.linear, instance.position), place(view[:, 1], instance.linear, 0.0), thin,
                     occluder, scene.lights, job.bake.ray_offset, bounce=bounce, ao=job.bake.ao,
                     bounce_intensity=scene.indirect.intensity), scene.tonemap_white) for view in spots])
@@ -169,7 +170,8 @@ def shade_cards(src, job, scene, group, shape, occluder, bounce):
                 lit = np.tile(to_srgb8(samples * radiance, scene.tonemap_white), 2)
             else:
                 lit = solid_light(points, normals, samples, occluder, scene, job, bounce=bounce)
-            colours = face_fit.vertex_colours(len(p), shape['tris'], face, weights, np.ones(len(face)), lit)
+            fit = len(p), shape['tris'], face, weights, np.ones(len(face)), lit
+            colours = face_fit.vertex_colours(*fit) if lit_at is None else encode_srgb8(face_fit.vertex_values(*fit))
         copies.append((instance, (p, colours, faces, shape['labels'])))
     shape['copies'] = copies
 
