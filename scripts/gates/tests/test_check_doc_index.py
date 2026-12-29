@@ -53,7 +53,8 @@ class GifTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
             (root / "docs").mkdir()
-            (root / "README.md").write_text("# A\n", encoding="utf-8")
+            (root / "README.md").write_text("[b](docs/b.md)\n", encoding="utf-8")
+            (root / "docs/b.md").write_text("# B\n", encoding="utf-8")
             (root / "a.gif").touch()
             with contextlib.redirect_stdout(io.StringIO()) as said:
                 self.assertEqual(check_doc_index.main(["--root", folder]), 0)
