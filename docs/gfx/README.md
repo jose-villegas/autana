@@ -40,15 +40,15 @@ So the design is: send only what changed.
 
 ```mermaid
 flowchart TB
-    DRAW["draw_* calls<br/>or direct writes"] --> TGT["gfx_target.h<br/>clip + translate"]
-    TGT --> SEL{"gfx_mode_current()"}
-    SEL -->|"GFX_LAYOUT_FULL_FB"| FB["framebuffer<br/>368 x 448 RGB565, PSRAM"]
+    DRAW["draw_* or<br/>direct writes"] --> TGT["gfx_target.h<br/>clip + offset"]
+    TGT --> SEL["gfx_mode_current()"]
+    SEL -->|"GFX_LAYOUT_FULL_FB"| FB["framebuffer<br/>368 x 448<br/>PSRAM"]
     SEL -->|"GFX_LAYOUT_BANDS"| BR["2-slot band ring<br/>internal DMA RAM"]
-    SEL -->|"GFX_LAYOUT_INDEXED"| IX["index image<br/>internal RAM"]
+    SEL -->|"GFX_LAYOUT_INDEXED"| IX["index image<br/>internal or PSRAM"]
     DRAW -.->|"marks"| DT["gfx_dirty.h<br/>7 x 4 cell grid + leaves"]
     SEL -->|"GFX_LAYOUT_DOUBLE_FB"| DB["back + front<br/>2 x PSRAM framebuffers"]
     DB -->|"front"| PT
-    FB --> PT["present task, core 1"]
+    FB -->|"RGB565"| PT["core 1 present"]
     IX -->|"LUT expand"| PT
     DT --> PT
     PT -->|"copy"| BNC["strip_bounce<br/>internal DMA RAM"]

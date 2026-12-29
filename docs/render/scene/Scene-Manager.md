@@ -50,7 +50,7 @@ finds its record by slot range, so its cost does not depend on the scene.
 A scene holds packed component arrays indexed by a row: the entity's index
 in the SCNE entry. Attaching clips allocates the animator's bindings and pose
 buffers in PSRAM. A skin's model matrices, palette and output mesh share one
-internal RAM block. Lit colors and the world-space normal palette use a
+`MEMORY_FAST` block. Lit colors and the world-space normal palette use a
 second when the scene has directional lights or nonzero ambient. A baked-only
 scene reserves no runtime-light storage.
 

@@ -24,7 +24,8 @@ untimed reference step advances the sequence.
 
 The reported values average the per-frame cycle medians across the replay.
 Cold invalidates flash instructions and rodata before every timed frame.
-The input buffer stays in internal RAM and is freed after each pass.
+Replay inputs live in PSRAM. Trial frames use internal RAM if they fit,
+otherwise PSRAM. Each pass frees both buffers.
 
 Microseconds derive from the configured CPU frequency. Frame percentages use
 `SAND_STEP_HZ`, including for the whole-step row. Timing excludes cache
