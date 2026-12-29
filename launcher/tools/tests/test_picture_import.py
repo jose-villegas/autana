@@ -118,7 +118,7 @@ class PictureImportTests(unittest.TestCase):
         job = self.job(budget=300, scene=board(CROSS))
         geometry, data = self.baked(job)
         # The one view looks straight at it, so neither its edge nor its back is seen.
-        self.assertEqual([row["reason"] for row in geometry.mesh_report["pictures"]], ["plain flat board", "unseen"])
+        self.assertEqual([row["reason"] for row in geometry.mesh_report["pictures"]], ["flat board", "unseen"])
         self.assertEqual(geometry.fixed_count, 10)
         self.assertEqual(geometry.mesh_report["scene_total"], len(geometry.tris))
         cross = geometry.positions[geometry.tris[-geometry.fixed_count:]]

@@ -70,7 +70,7 @@ What is left may become [curves](Mesh-Import.md#curves) or be
 
 | Picture | Length of a texel |
 |---|---|
-| Sign | A drawn pixel where a probe sees it nearest; up to `PLAIN_TEXELS` of them on a plain back |
+| Sign | A drawn pixel where a probe sees it nearest; a plain side has none |
 | Wall | `texel` |
 | Lettering on a wall | `PRINT` of the wall's texel |
 | Plant | A drawn pixel at `CLOSE` near planes |
@@ -124,17 +124,27 @@ list them all:
 - Its object is a board around it: no deeper than `BOARD_DEPTH` of the face's
   short side, with the face at least `OUTLINE` of its outline seen head-on.
 - It does not repeat its texture, and the texture cuts no holes in it.
-- Its brightness varies by `CONTRAST` or more, as lettering does.
+
+Its print only decides how it is drawn: a picture where its brightness varies by
+`CONTRAST` or more, as lettering does, and otherwise the one colour that covers
+most of it.
 
 ### What happens to the board
 
 Print and board go onto one plane, whole. The print can then neither flicker
 against its board nor sink into it.
 
+- **Edge:** where a probe sees the board's depth as more than a switch between
+  [levels](../frame/Levels-of-Detail.md) may show, each side stays on its own
+  plane with plain sides between them. Otherwise the board is flat.
+
 - **What goes:** the part the face is on, the parts that close around it and
   those within their outline.
-- **Both sides:** a board seen from both sides has a picture on each, half way
-  through it; otherwise its one picture lies on its front.
+- **Both sides:** a flat board seen from both sides has a picture on each, half
+  way through it; otherwise its one picture lies on its front.
+- **Without a print:** such a board is taken after the plants, and only if it
+  needs no more triangles than the simplifier would leave. What another rule has
+  stays there, but the board takes back pieces of its edge from a wall.
 - **Brackets:** a part that stands off stays a mesh. Its end is carried to the
   board's plane and the triangles that reach it are held there.
 - **Thin objects:** one no deeper than a drawn pixel goes onto its picture
@@ -153,26 +163,6 @@ each channel.
 Letters fixed straight to a front are not a board. They are the wall rule's:
 see [Lettering on a wall](#lettering-on-a-wall).
 
-### A plain board
-
-A sign whose print is too even for a picture, such as a one-coloured cross, is
-drawn as its own shape in plain colours
-([`source/boards.py`](../../../launcher/tools/r3d/source/boards.py)):
-
-- It passed every test above but `CONTRAST`, its outline takes more than a
-  rectangle's two triangles, and it takes no more triangles than the
-  [simplifier](Mesh-Import.md#shared-shape-error) would leave of it at least.
-- Its outline strays from the source by no more than the switch between
-  [levels](../frame/Levels-of-Detail.md) may.
-- Where a probe sees its edge deeper than that, each side stays on its own plane
-  with the edge between them. Otherwise it is flat, as a sign is.
-- Each side has the colour that covers most of it, so a faint print is lost.
-- It is taken after the plants. What another rule has stays there, except that
-  the board takes back pieces of its edge from a wall.
-
-Its report rows read `plain board` or `plain flat board`, or `on another's
-board` for its other side.
-
 ### Why a sign was left alone
 
 A face smaller than `SHARE` of its whole source object, or without a texture, has
@@ -188,7 +178,7 @@ it an object of its own. For the others, `reason` says what kept them:
 | `not flat` | It bends by more than a drawn pixel at the nearest view. |
 | `small` | It is too small at the nearest view to hold a tile. |
 | `cut out` | Its texture cuts holes into it. |
-| `contrast` | Its luminance spreads less than `CONTRAST`; vertex colours show it. |
+| `plain: ...` | It has no print and its board could not be taken: one of these or of the reasons below, or `more triangles`. |
 | `has a hole`, `more than one part`, `outline crosses itself`, `no area` | Its outline is not one plain loop. |
 | `in a unit` | It holds bars or a lattice, which may become a card. |
 

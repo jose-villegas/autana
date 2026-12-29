@@ -1,14 +1,16 @@
 """Flat faces that are their object's picture, a sign's or a poster's, found by shape and look alone.
 
 A face is one flat connected piece of an object, at least SHARE of its surface. It is the object's picture when the
-object is a board around it (BOARD_DEPTH, OUTLINE) and it is flat to a drawn pixel at the nearest view, is opaque, does
-not repeat its texture and has CONTRAST. It leaves the mesh as its own outline, a few triangles, and an upright tile of
-what it shows (texture/picture_pages.py). An object no deeper than a drawn pixel goes onto the picture whole. Every face
-of that size is reported with what kept it out.
+object is a board around it (BOARD_DEPTH, OUTLINE) and it is flat to a drawn pixel at the nearest view, is opaque and
+does not repeat its texture. It leaves the mesh as its own outline, a few triangles, and an upright tile of what it
+shows (texture/picture_pages.py) or, without CONTRAST, in the one colour that covers most of it. An object no deeper
+than a drawn pixel goes onto the picture whole. Every face of that size is reported with what kept it out.
 
 A picture takes its whole board with it: the part the face is on, those that close around it and those within their
-outline go onto one plane, sides and body too. Several faces on one side of a board are one picture. A part that
-stands off that outline, a bracket, stays geometry; its end on the board is carried to the plane and held there (End)."""
+outline. Where a view sees the board's edge, each side stays on its own plane with the edge between them; otherwise
+all of it goes onto one. A board without a print is taken last, and where that costs no triangles (plain_pictures()).
+Several faces on one side of a board are one picture. A part that stands off that outline, a bracket, stays geometry;
+its end on the board is carried to it and held there (End)."""
 from typing import NamedTuple
 
 import numpy as np
@@ -24,7 +26,7 @@ SHARE = 1 / 8
 BOARD_DEPTH = 1 / 2
 # The least share of its object's outline, the convex one seen head-on: a pane is part of a window, not its picture.
 OUTLINE = 1 / 8
-# Display steps of 255, the spread of a picture's luminance away from its edge.
+# Display steps of 255, the spread of a picture's luminance away from its edge: with less, it is not worth texels.
 CONTRAST = 20.0
 # Neighbours whose normals turn less than this lie in one piece.
 FLAT_COS = np.cos(np.radians(10.0))
@@ -42,10 +44,6 @@ CELLS = 8
 STEP_CELLS = 1.5
 # Drawn pixels an end carried to a board's plane stops short of it, so the two never share a depth.
 END_GAP = 0.25
-# A seen back is no picture: its tile takes texels this many times as long where that moves it, in the mean square, by
-# no more than PLAIN_LOSS display steps. Two street signs' backs lose 8 and 10; at four times, 14, and it shows.
-PLAIN_TEXELS = 2
-PLAIN_LOSS = 12.0
 # A part that ends on a board is held whole up to this many triangles: thinned, an arm stops short of its wall. The
 # street's bracket arms have 4 to 27.
 ARM_TRIANGLES = 32
@@ -68,12 +66,21 @@ class Picture(NamedTuple):
     axes: np.ndarray     # (3, 3) rows: right, up, normal
     corner: np.ndarray   # (3,) the tile's top left, on the plane
     size: tuple          # (width, height), source units
-    tile: np.ndarray     # (height, width, 3) linear
+    tile: np.ndarray     # (height, width, 3) linear; a single texel when it is plain
     points: np.ndarray   # (n, 3) the outline's corners
     faces: np.ndarray    # (t, 3) into points, counter-clockwise from the front
     uv: np.ndarray       # (3, 2) the texture at the tile's top left, top right and bottom left; NaN where it bends
     lift: float = 0.0    # from the plane out to the front it shows, where its light falls
     ends: tuple = ()     # the Ends on its board, listed with one of a board's pictures
+    rim: tuple = ()      # its board's edge as plain Pictures, listed likewise
+
+    @property
+    def printed(self):
+        return self.tile.size > 3
+
+    def parts(self):
+        """What is drawn of it: itself, then the edge."""
+        return self, *self.rim
 
     def across(self):
         """Each outline point as its share of the tile's width and height, from the top left."""
@@ -383,10 +390,10 @@ def _welded_parts(corners):
     return connected_components(graph, directed=False)[1][weld[:, 0]]
 
 
-def _ends(src, rest, rows, pictures, axes, low, high, gap, planes=None):
+def _ends(src, rest, rows, pictures, axes, low, high, gap):
     """The Ends of an object's triangles `rest` on its board, the triangles `rows` from `low` to `high` along `axes`
-    now drawn as `pictures`. One moves as a whole: into every outline, and to `gap` short of the plane, or of the
-    lower and upper of `planes`, unless it already crosses it or lies between them."""
+    now drawn as `pictures`. One moves as a whole: into every outline, and to `gap` short of what is drawn unless it
+    already reaches it."""
     from scipy.spatial import cKDTree
 
     if not len(rest):
@@ -403,7 +410,7 @@ def _ends(src, rest, rows, pictures, axes, low, high, gap, planes=None):
     away, _ = cKDTree((np.column_stack([xs, ys]) - 0.5) * cell + start).query(corners[..., :2].reshape(-1, 2))
     over = away.reshape(-1, 3) <= reach
     level = (corners[..., 2] >= low - reach) & (corners[..., 2] <= high + reach)
-    lower, upper = planes or (float(pictures[0].points[0] @ axes[2]),) * 2
+    drawn = np.concatenate([part.points for picture in pictures for part in picture.parts()]) @ axes[2]
     # Corners of one end share a triangle.
     weld = weld_map(corners.reshape(-1, 3))[1].reshape(-1, 3)
     group = _joined(weld, over)
@@ -417,10 +424,10 @@ def _ends(src, rest, rows, pictures, axes, low, high, gap, planes=None):
         shift = np.zeros(3)
         for picture in pictures:
             shift[:2] += _into_outline(points[:, :2] + shift[:2], picture.points[picture.faces] @ axes[:2].T)
-        if across.max() < lower:
-            shift[2] = lower - gap - points[:, 2].max()
-        elif across.min() > upper:
-            shift[2] = upper + gap - points[:, 2].min()
+        if across.max() < drawn.min():
+            shift[2] = drawn.min() - gap - points[:, 2].max()
+        elif across.min() > drawn.max():
+            shift[2] = drawn.max() + gap - points[:, 2].min()
         arm = mine.any(axis=1)
         arm |= small & np.isin(part, part[arm])
         out.append(End(rest[arm], np.unique(src.tri_v[rest][mine]), shift @ axes))
@@ -464,24 +471,28 @@ def carried(p, pictures):
     return p
 
 
-def _back(src, rows, face, normal, pixel, record, **board):
-    """_picture() of a board's plain back, in longer texels where they show the same."""
-    fine = _picture(src, rows, face, normal, pixel, record, **board)
-    coarse_record = dict(record)
-    coarse = _picture(src, rows, face, normal, pixel, coarse_record, texel=PLAIN_TEXELS * pixel, **board)
-    (height, width), (h, w) = fine.tile.shape[:2], coarse.tile.shape[:2]
-    shown = coarse.tile[np.arange(height) * h // height][:, np.arange(width) * w // width]
-    apart = 255 * (np.clip(shown, 0, 1) ** (1 / LIGHT_GAMMA) - np.clip(fine.tile, 0, 1) ** (1 / LIGHT_GAMMA))
-    if np.sqrt((apart ** 2).mean()) > PLAIN_LOSS:
-        return fine
-    record.update(coarse_record)
-    return coarse
+def _rim(src, rows, front, depth, lift):
+    """The edge of a board `depth` deep behind its Picture `front`: a plain Picture per side of the outline, in the
+    look of the source's edge triangles `rows`. The outline may run up to `lift` inside them, where no light falls."""
+    area = face_normals(src.p, src.tri_v[rows])[1]
+    colours = _seen(src, rows, np.arange(len(rows)), np.full((len(rows), 3), 1 / 3), float(area.mean()))[0]
+    order = np.argsort(colours, axis=0, kind="stable")
+    reached = np.cumsum(area[order], axis=0)
+    colour = np.take_along_axis(colours, order, axis=0)[(reached >= reached[-1] / 2).argmax(axis=0), np.arange(3)]
+    material = int(np.bincount(src.tri_m[rows], weights=area).argmax())
+    down, out = depth * front.axes[2], []
+    for a, b in zip(front.points, np.roll(front.points, -1, axis=0)):
+        out.append(Picture(front.owner, np.empty(0, dtype=int), material, upright_axes(np.cross(b - a, down)), a,
+                           (float(np.linalg.norm(b - a)), depth), colour.reshape(1, 1, 3),
+                           np.array([a, a - down, b - down, b]), np.array([[0, 1, 2], [0, 2, 3]]),
+                           np.full((3, 2), np.nan), lift))
+    return tuple(out)
 
-
-def _flattened(src, whole, sides, normals, nearest, focal, held):
-    """`sides`, one or two back to back as (Picture, pixel, record), as the Pictures of their whole board: half way
-    through it, or on the front when no view sees a lone side's back. A back that is seen is printed as it looks, a
-    side of its own. Raises _Rejected to leave them as they are."""
+def _flattened(src, whole, sides, normals, nearest, focal, tolerance, held, spent):
+    """`sides`, one or two back to back as (Picture, pixel, record), as the Pictures of their whole board. Where a view
+    sees its edge deeper than `tolerance` drawn pixels they stay on their own planes, the edge between them; otherwise
+    they go half way through it, or on the front when no view sees a lone side's back. A back that is seen is a side of
+    its own. Raises _Rejected to leave them as they are, as when they take more triangles than `spent` of the board."""
     axes = upright_axes(sides[0][0].axes[2])
     faces = [picture.rows for picture, _, _ in sides]
     rows, edges = _board(src, whole, faces, axes)
@@ -495,22 +506,33 @@ def _flattened(src, whole, sides, normals, nearest, focal, held):
         least = nearest(src.p[src.tri_v[back]].mean(axis=1), normals[back]).min() if len(back) else np.inf
         if np.isfinite(least):
             shown.append((back, edges[0], least / focal, dict(sides[0][2], nearest=round(float(least), 1))))
-    plane = (low + high) / 2 if len(shown) == 2 else high
+    rim = rows[np.abs(normals[rows] @ axes[2]) < FLAT_COS]
+    least = nearest(src.p[src.tri_v[rim]].mean(axis=1), normals[rim]).min() if len(rim) else np.inf
+    solid = (high - low) * focal > tolerance * least
+    planes = (high, low) if solid else ((low + high) / 2,) * 2 if len(shown) == 2 else (high, high)
     out = []
     for k, ((face, edge, pixel, record), normal, at, front) in enumerate(
-            zip(shown, (axes[2], -axes[2]), (plane, -plane), (high, -low))):
-        drawn = _picture if k < len(sides) else _back
-        picture = drawn(src, rows, face, normal, pixel, record, plane=at, edge=edge)
+            zip(shown, (axes[2], -axes[2]), (planes[0], -planes[1]), (high, -low))):
+        picture = _picture(src, rows, face, normal, pixel, record, plane=at, edge=rows if solid else edge,
+                           printed=sides[k][0].printed if k < len(sides) else None)
         out.append(picture._replace(lift=front - at))
+    if solid:
+        through = (high - low) * axes[2]
+        out[1:] = [back._replace(points=out[0].points - through, faces=out[0].faces[:, ::-1]) for back in out[1:]]
+        out[0] = out[0]._replace(rim=_rim(src, rim, out[0], high - low, shown[0][2]))
+    count = [sum(len(part.faces) for part in picture.parts()) for picture in out]
+    if spent is not None and sum(count) > spent(rows):
+        raise _Rejected("more triangles")
     if len(out) == 2:
         # Each source triangle leaves with one of them.
         out = [out[0]._replace(rows=np.setdiff1d(rows, shown[1][0])), out[1]._replace(rows=shown[1][0])]
     ends = _ends(src, np.setdiff1d(whole, rows), rows, out, axes, low, high,
                  END_GAP * min(pixel for _, _, pixel, _ in shown))
     out[0] = out[0]._replace(ends=ends)
+    kind = "solid board" if solid else "flat board"
     for k, ((_, _, _, record), flat) in enumerate(zip(shown, out)):
-        record.update(triangles=len(flat.rows), outline=len(flat.faces), thickness=round(high - low, 1),
-                      reason="flat board" if k < len(sides) else "back of a flat board")
+        record.update(status="picture", triangles=len(flat.rows), outline=count[k], thickness=round(high - low, 1),
+                      reason=kind if k < len(sides) else f"back of a {kind}")
     return list(zip(out, (record for _, _, _, record in shown)))
 
 
@@ -528,9 +550,10 @@ def _boards(src, whole, sides):
     return sorted(boards, key=lambda board: board[0])
 
 
-def _flat_boards(src, whole, sides, normals, nearest, focal, held):
-    """The (Picture, record) of each of one object's `sides`, its boards flat, then of the backs they show. Sides
-    that look the same way from one board leave as one picture, the first's, and the others' is None."""
+def _whole_boards(report, src, whole, sides, normals, *judged, spent=None):
+    """The Pictures of one object's `sides`, each with its whole board, then of the backs they show, whose rows join the
+    `report`. Sides that look the same way from one board leave as one. `judged` is _flattened()'s, as is `spent`, given
+    for plain sides: one that _flattened() rejects is no picture, where a print stays one without its board."""
     out, backs = {}, []
     boards = _boards(src, whole, sides)
     taken = np.zeros(0, dtype=int)
@@ -538,7 +561,7 @@ def _flat_boards(src, whole, sides, normals, nearest, focal, held):
         way = np.array([sides[i][0].axes[2] @ sides[board[0]][0].axes[2] for i in board])
         looks = [[i for i, on in zip(board, mask) if on] for mask in (way >= FLAT_COS, way <= -FLAT_COS) if mask.any()]
         flat = [(sides[i][0], sides[i][2]) for i in board]
-        if len(sides[board[0]][0].rows) == len(whole):
+        if spent is None and len(sides[board[0]][0].rows) == len(whole):
             picture, _, record = sides[board[0]]
             record["thickness"] = round(float(np.ptp(src.p[src.tri_v[whole]] @ picture.axes[2])), 1)
         else:
@@ -547,26 +570,31 @@ def _flat_boards(src, whole, sides, normals, nearest, focal, held):
                     raise _Rejected("faces apart")
                 merged = [(sides[look[0]][0]._replace(rows=np.concatenate([sides[i][0].rows for i in look])),
                            *sides[look[0]][1:]) for look in looks]
-                shown = _flattened(src, whole, merged, normals, nearest, focal, held)
+                shown = _flattened(src, whole, merged, normals, *judged, spent)
                 rows = np.concatenate([picture.rows for picture, _ in shown])
                 if np.isin(rows, np.concatenate([taken, *(other for _, other in boards[:k] + boards[k + 1:])])).any():
                     raise _Rejected("another board's")
-                flat = {i: (None, dict(sides[i][2], triangles=0, outline=0, reason="on another's board")) for i in board}
+                other = dict(status="picture", triangles=0, outline=0, reason="on another's board")
+                flat = {i: (None, other) for i in board}
                 flat.update((look[0], drawn) for look, drawn in zip(looks, shown))
                 flat = [flat[i] for i in board]
                 backs += shown[len(looks):]
                 taken = np.union1d(taken, rows)
             except _Rejected as why:
                 for i in board:
-                    sides[i][2]["reason"] = f"no flat board: {why}"
+                    sides[i][2]["reason"] = f"no flat board: {why}" if spent is None else f"plain: {why}"
+                flat = flat if spent is None else []
         out.update(zip(board, flat))
-    return [out[i] for i in sorted(out)] + backs
+    for i, (_, record) in out.items():
+        sides[i][2].update(record)
+    report += [record for _, record in backs]
+    return [picture for picture, _ in [*(out[i] for i in sorted(out)), *backs] if picture is not None]
 
 
-def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None, texel=None, stray=None):
+def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None, printed=None):
     """The Picture the object's triangles `rows` show from the front of their flat `piece`, on its plane or, for a
-    board, on the one at `plane` along `normal`, as far as its triangles `edge` reach. A texel is a drawn `pixel` long
-    unless `texel` says. With `stray` the outline is what shows, slits and all, to within that many drawn pixels."""
+    board, on the one at `plane` along `normal`, as far as its triangles `edge` reach. A texel is a drawn `pixel` long.
+    Without a print, which `printed` says or else its contrast, it is plain, and has no outline but its board's."""
     from scipy import ndimage
 
     axes = upright_axes(normal)
@@ -579,7 +607,7 @@ def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None, 
     size = high - low
     if max(size) < ALIGN * pixel:
         raise _Rejected("small")
-    width, height = tile_sides(size, texel or pixel)
+    width, height = tile_sides(size, pixel)
     record.update(texels=f"{width}x{height}")
     cell = size / (np.array([width, height]) * CELLS)
 
@@ -599,25 +627,29 @@ def _picture(src, rows, piece, normal, pixel, record, *, plane=None, edge=None, 
     tile = image.reshape(height, CELLS, width, CELLS, 3).mean(axis=(1, 3))
     texels = covered.reshape(height, CELLS, width, CELLS).all(axis=(1, 3))
     contrast = _contrast(tile, texels)
-    record.update(contrast=round(contrast, 1))
-    if plane is None and contrast < CONTRAST:
-        raise _Rejected("contrast")
-    own = on_tile(reach)[..., :2].reshape(-1, 2) * [1, -1] + [0, height * CELLS]
-    tolerance = max(STEP_CELLS, 0.5 * pixel / cell.max())
-    if stray is not None:
-        points, faces = _outline(covered, own, max(STEP_CELLS, stray * pixel / cell.max()))
-    elif plane is None:
-        points, faces = _outline(covered, own, tolerance)
-        plane = float(np.average(flat[..., 2]))
-    else:
-        # A slit between a face and its frame shows the nearest of them.
-        ends = _rasterised(on_tile(reach), covered.shape)[0] >= 0
-        points, faces = _outline(ndimage.binary_fill_holes(ends), own, tolerance)
-    placed = np.column_stack([points * cell + low, np.full(len(points), plane)]) @ axes
+    if printed is None:
+        record.update(contrast=round(contrast, 1))
+        printed = contrast >= CONTRAST
     materials, counts = np.unique(src.tri_m[piece], return_counts=True)
     material = int(materials[counts.argmax()])
+    uv = _tile_uv(src, piece, low, size, flat, material)
+    if not printed:
+        tile, uv = np.median(rgb, axis=0).reshape(1, 1, 3), np.full((3, 2), np.nan)
+        record.update(texels="")
+    own = on_tile(reach)[..., :2].reshape(-1, 2) * [1, -1] + [0, height * CELLS]
+    tolerance = max(STEP_CELLS, 0.5 * pixel / cell.max())
+    if plane is None:
+        points, faces = np.zeros((0, 2)), np.zeros((0, 3), dtype=int)
+        if printed:
+            points, faces = _outline(covered, own, tolerance)
+        plane = float(np.average(flat[..., 2]))
+    else:
+        # A slit between a print and its frame shows the nearest of them.
+        ends = _rasterised(on_tile(reach), covered.shape)[0] >= 0
+        points, faces = _outline(ndimage.binary_fill_holes(ends) if printed else ends, own, tolerance)
+    placed = np.column_stack([points * cell + low, np.full(len(points), plane)]) @ axes
     return Picture(int(src.tri_o[rows[0]]), rows, material, axes, np.array([low[0], high[1], plane]) @ axes,
-                   tuple(size), tile, placed, faces, _tile_uv(src, piece, low, size, flat, material))
+                   tuple(size), tile, placed, faces, uv)
 
 
 def nearest_seen(query, views, face_lens):
@@ -633,14 +665,30 @@ def nearest_seen(query, views, face_lens):
     return nearest
 
 
-def find_pictures(src, nearest, focal, held=None, plain=None):
-    """(pictures, report): the Pictures of `src` (mesh_source.load_source's), and a row for every textured face of
-    at least SHARE of its object. `nearest(points, normals)` is the least depth a view sees each point's front at,
-    infinite where none does, and `focal` the drawn pixels a unit of slope covers. A board with a triangle that is
-    `held` (a mask) keeps its form. The list `plain` is given (its object's triangles, its own, normal, drawn pixel, report
-    row) of each face that only its contrast keeps out."""
+def plain_pictures(report, src, plain, nearest, focal, tolerance, held, walled, spent):
+    """The Pictures of the boards `plain`, as find_pictures() leaves them, whose rows in its `report` are updated. They
+    take nothing `held` (a mask), and of what a wall has, the mask `walled`, only a board's edge. Each takes no more
+    triangles than `spent(rows)`, what the simplifier would leave of the ones it replaces."""
+    normals = face_normals(src.p, src.tri_v)[0]
+    found = []
+    for whole, sides in plain:
+        mine = held.copy()
+        for picture, _, _ in sides:
+            mine[picture.rows] |= walled[picture.rows]
+        found += _whole_boards(report, src, whole, sides, normals, nearest, focal, tolerance, mine, spent=spent)
+    return [picture._replace(ends=tuple(end for end in picture.ends if not (held | walled)[end.rows].any()))
+            for picture in found]
+
+
+def find_pictures(src, nearest, focal, tolerance, held=None):
+    """(pictures, report, plain): the Pictures of `src` (mesh_source.load_source's), a row for every textured face of
+    at least SHARE of its object, and for plain_pictures() the faces without a print, by object.
+    `nearest(points, normals)` is the least depth a view sees each point's front at,
+    infinite where none does, and `focal` the drawn pixels a unit of slope covers. A board's
+    edge is seen from `tolerance` drawn pixels. A board with a triangle that is
+    `held` (a mask) keeps its form."""
     if not len(src.tri_v):
-        return [], []
+        return [], [], []
     tri_o, tri_m = np.asarray(src.tri_o), np.asarray(src.tri_m)
     piece, normals, area = flat_pieces(src.p, src.tri_v, tri_o)
     of_object = np.bincount(tri_o, weights=area)
@@ -661,14 +709,14 @@ def find_pictures(src, nearest, focal, held=None, plain=None):
     count = [len(points) for points in samples]
     depth = (np.minimum.reduceat(nearest(np.concatenate(samples), np.repeat(normal, count, axis=0)),
                                  np.r_[0, np.cumsum(count)[:-1]]) if members else np.zeros(0))
-    pictures, report = [], []
+    pictures, report, plain = [], [], []
     pieces_of = {}
     for index, k in enumerate(large):
         pieces_of.setdefault(int(holder[k]), []).append(index)
     for owner, own in sorted(pieces_of.items()):
         whole = by_object[ends[owner]:ends[owner + 1]]
         left = np.setdiff1d(whole, np.concatenate([members[i] for i in own]))
-        sides = []
+        sides, blank = [], []
         # The nearest first: it takes what is left of an object flat enough to go onto it.
         for i in sorted(own, key=lambda i: (depth[i], -piece_area[large[i]], i)):
             rows, pixel = members[i], depth[i] / focal
@@ -694,20 +742,21 @@ def find_pictures(src, nearest, focal, held=None, plain=None):
                 except _Rejected:
                     if taken is rows:
                         raise
+                    picture = None
+                if taken is not rows and (picture is None or not picture.printed):
                     taken = rows
                     picture = _picture(src, taken, rows, normal[i], pixel, record)
             except _Rejected as why:
                 record["reason"] = str(why)
-                if plain is not None and str(why) == "contrast":
-                    plain.append((whole, rows, normal[i], pixel, record))
+                continue
+            if not picture.printed:
+                record["reason"] = "contrast"
+                blank.append((picture, pixel, record))
                 continue
             left = np.setdiff1d(left, taken)
             record.update(status="picture", reason="whole object" if len(taken) > len(rows) else "", triangles=len(taken),
                           outline=len(picture.faces))
             sides.append((picture, pixel, record))
-        flat = _flat_boards(src, whole, sides, normals, nearest, focal, held)
-        for (_, _, record), (_, new) in zip(sides, flat):
-            record.update(new)
-        report += [record for _, record in flat[len(sides):]]
-        pictures += [picture for picture, _ in flat if picture is not None]
-    return _shared_tiles(pictures), report
+        pictures += _whole_boards(report, src, whole, sides, normals, nearest, focal, tolerance, held)
+        plain += [(whole, blank)] if blank else []
+    return _shared_tiles(pictures), report, plain

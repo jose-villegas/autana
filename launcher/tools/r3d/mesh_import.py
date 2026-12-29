@@ -27,7 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import face_fit, lcol_asset, mesh_bundle, mesh_asset, log, shade  # noqa: E402
 from r3d.geometry import (  # noqa: E402
-    bounds_diagonal, compact, face_normals, grouped_indices, largest_piece, object_groups, vertex_normals, weld_keeping,
+    bounds_diagonal, compact, grouped_indices, largest_piece, object_groups, vertex_normals, weld_keeping,
 )
 from r3d.import_settings import (  # noqa: E402
     IMPOSTOR_ALWAYS, IMPOSTOR_AUTO, IMPOSTOR_NEVER, SettingsError, albedo_jobs, load_import_settings,
@@ -63,7 +63,6 @@ from r3d.bake_stages import NO_STAGES
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.scene_name import SUFFIX  # noqa: E402
 from r3d.source import selection  # noqa: E402
-from r3d.source.boards import Board  # noqa: E402
 from r3d.source.bodies import shade_bodies  # noqa: E402
 from r3d.source.walls import wall_pictures  # noqa: E402
 from r3d.source.selection import far_skins as far_skins
@@ -232,10 +231,14 @@ def shade_bars(src, bars, job, scene, occluder, bounce):
 def shade_pictures(found, job, scene, occluder, bounce, *, lit=False):
     """((points, colours, triangles, materials), owners, corner texels, page per triangle, LTEX entries) of the
     outlines of the Pictures `found`. A vertex holds its picture's mean colour under the scene's light; the page's
-    pattern, over that mean, turns it back into the picture. `lit` tiles already hold that light."""
-    packed = picture_pages.picture_pages([picture.tile for picture in found], lit=lit)
+    pattern, over that mean, turns it back into the picture. A plain one draws no page. `lit` tiles already hold that
+    light."""
+    packed = picture_pages.picture_pages([picture.tile for picture in found if picture.printed], lit=lit)
+    placed = iter(zip(packed.places, packed.means, strict=True))
     outlines, owners, texels, pages = [], [], [], []
-    for picture, place, mean in zip(found, packed.places, packed.means, strict=True):
+    for picture in found:
+        place, mean = next(placed) if picture.printed else (
+            None, texture_asset.BYTE_MAX * picture.tile[0, 0] ** (1 / texture_asset.GAMMA))
         points, faces = picture.points, picture.faces
         colours = np.tile(np.rint(mean), (len(points), 1))
         if not lit:
@@ -248,27 +251,11 @@ def shade_pictures(found, job, scene, occluder, bounce, *, lit=False):
             colours = face_fit.vertex_colours(len(points), faces, face, weights, area, shades)
         outlines.append((points, colours, faces, np.full(len(faces), picture.material)))
         owners.append(np.full(len(faces), picture.owner))
-        texels.append(picture_pages.place_texels(place, picture.across())[faces])
-        pages.append(np.full(len(faces), place.page))
+        texels.append(picture_pages.place_texels(place, picture.across())[faces] if place
+                      else np.zeros((*faces.shape, 2)))
+        pages.append(np.full(len(faces), place.page if place else held_pages.NONE))
     return (join_passes(outlines), *map(np.concatenate, (owners, texels, pages)),
             [scaled_texture.pack(page) for page in packed.pages])
-
-
-def shade_boards(boards, job, scene, occluder, bounce):
-    """shade_pictures() of the Boards `boards`, which draw no page: each triangle's own colour under the scene's light."""
-    first = np.cumsum([0, *(len(board.points) for board in boards)])
-    points, front, albedo = (np.concatenate([getattr(board, name) for board in boards])
-                             for name in ("points", "front", "albedo"))
-    faces = np.concatenate([board.faces + base for board, base in zip(boards, first)])
-    normals = np.zeros_like(points)
-    normals[faces.ravel()] = np.repeat(face_normals(points, faces)[0], 3, axis=0)
-    face, weights, area, samples, turned, _ = face_fit.face_points(front, normals, faces)
-    shades = (sided_light(samples, turned, np.zeros(len(samples), bool), albedo[face], albedo[face], occluder, scene, job,
-                          bounce=bounce)[:, :RGB_CHANNELS] if job.bake else encode_srgb8(albedo[face]))
-    colours = face_fit.vertex_colours(len(points), faces, face, weights, area, shades)
-    return ((points, colours, faces, np.concatenate([board.materials for board in boards])),
-            np.repeat([board.owner for board in boards], [len(board.faces) for board in boards]),
-            np.zeros((len(faces), 3, 2)), np.full(len(faces), held_pages.NONE), [])
 
 
 def textured_count(job, scene, src):
@@ -283,14 +270,12 @@ def textured_count(job, scene, src):
 
 
 def shade_flat(rest, job, scene, src, occluder, bounce, others=None):
-    """shade_pictures() of the signs, the boards and the walls in `rest`, and shade_bodies() of its plants, joined. Walls of one
+    """shade_pictures() of the signs and of the walls in `rest`, and shade_bodies() of its plants, joined. Walls of one
     main material share pages: a mesh draws no more than MATERIALS_MAX with its textured materials. `others` masks the triangles that neither a wall
     nor the mesh draws. None where nothing shows."""
     held = np.isin(np.arange(len(src.tri_v)), [row for picture in rest.pictures for row in picture.rows])
-    boards = [picture for picture in rest.pictures if isinstance(picture, Board)]
-    signs = [picture for picture in rest.pictures if not isinstance(picture, Board)]
+    signs = [part for picture in rest.pictures for part in picture.parts()]
     made = [shade_pictures(signs, job, scene, occluder, bounce)] if signs else []
-    made += [shade_boards(boards, job, scene, occluder, bounce)] if boards else []
     alike = {}
     for wall in rest.walls:
         for picture in wall_pictures(wall, job.settings.walls.texel, src, job, scene, occluder, bounce, held, others):
@@ -307,7 +292,8 @@ def shade_flat(rest, job, scene, src, occluder, bounce, others=None):
         return None
     outlines, owners, texels, pages, entries = zip(*made)
     return (join_passes(outlines), np.concatenate(owners), np.concatenate(texels),
-            np.concatenate([np.where(page == held_pages.NONE, page, page + base) for page, base in zip(pages, first)]), [e for own in entries for e in own])
+            np.concatenate([np.where(page == held_pages.NONE, page, page + base) for page, base in zip(pages, first)]),
+            [e for own in entries for e in own])
 
 
 def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):

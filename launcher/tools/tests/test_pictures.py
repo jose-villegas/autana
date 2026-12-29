@@ -85,10 +85,10 @@ class Scene:
                                textures=[None, self.texture], colors=None,
                                object_names=[f"object_{i}" for i in range(max(self.o) + 1)])
 
-    def found(self, depth=DEPTH, *, behind=False, held=None):
-        """The finder's answer to views in front of the signs, and `behind` them too."""
+    def found(self, depth=DEPTH, *, behind=False, held=None, tolerance=np.inf):
+        """The finder's answer to views in front of the signs, and `behind` them too. They see no edge by default."""
         return pictures.find_pictures(self.source(), lambda points, normals: np.where(
-            behind | (normals[:, 2] > -0.5), depth, np.inf), FOCAL, held)
+            behind | (normals[:, 2] > -0.5), depth, np.inf), FOCAL, tolerance, held)[:2]
 
 
 def reasons(report):
@@ -238,7 +238,7 @@ class BoardTests(unittest.TestCase):
         np.testing.assert_allclose(front.points[:, 2], -2.5, atol=1e-9)
         np.testing.assert_allclose(back.points[:, 2], -2.5, atol=1e-9)
         self.assertEqual((front.lift, back.lift), (3.5, 3.5))
-        np.testing.assert_allclose(back.tile, 1.0, atol=1e-6, err_msg="the plain back")
+        np.testing.assert_allclose(back.tile, np.ones((1, 1, 3)), atol=1e-6, err_msg="the plain back takes no texels")
         rows = np.concatenate([front.rows, back.rows])
         self.assertEqual(sorted(rows.tolist()), list(range(len(scene.v))))
 
@@ -304,9 +304,15 @@ class BoardTests(unittest.TestCase):
         (picture,), _ = self.arm(70).found()
         self.assertEqual(picture.ends, ())
 
-    def test_a_plain_back_takes_a_coarser_tile(self):
-        front, back = self.framed().found(behind=True)[0]
-        self.assertLess(back.tile.size, front.tile.size / 2)
+    def test_a_seen_edge_keeps_the_sides_on_their_own_planes(self):
+        for tolerance, kind in ((7.1, "flat board"), (6.9, "solid board")):
+            (front, back), report = self.framed().found(behind=True, tolerance=tolerance)
+            self.assertEqual(reasons(report), [("picture", kind), ("picture", f"back of a {kind}")])
+        self.assertEqual((front.points[:, 2].tolist(), back.points[:, 2].tolist()), ([1] * 4, [-6] * 4))
+        self.assertEqual((front.printed, back.printed, len(front.rim), front.lift), (True, False, 4, 0))
+        self.assertEqual([row["outline"] for row in report], [10, 2])
+        np.testing.assert_allclose([part.tile.ravel() for part in front.rim], 1.0)
+        np.testing.assert_allclose(sorted({*np.round(front.across().ravel(), 9)}), [0, 1], atol=1e-9)
 
     def test_a_board_a_unit_holds_keeps_its_form(self):
         (picture,), report = self.framed().found(held=np.arange(36) == 12)
@@ -376,9 +382,9 @@ class SharedTileTests(unittest.TestCase):
     def tiles(self, second):
         """The tiles of a sign seen near and one seen from three times as far, the second made by `second`."""
         scene = second(Scene().sign(), dict(owner=1, at=(500.0, 0.0, 0.0)))
-        found, _ = pictures.find_pictures(
+        found, *_ = pictures.find_pictures(
             scene.source(), lambda points, normals: np.where(
-                normals[:, 2] < -0.5, np.inf, np.where(points[:, 0] < 400, DEPTH, 3 * DEPTH)), FOCAL)
+                normals[:, 2] < -0.5, np.inf, np.where(points[:, 0] < 400, DEPTH, 3 * DEPTH)), FOCAL, np.inf)
         self.assertEqual(len(found), 2)
         return [picture.tile for picture in found]
 

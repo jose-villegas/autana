@@ -34,8 +34,7 @@ from r3d.reference_set import probe_face, probe_views
 from r3d.repair import seal_tolerance
 from r3d.source import midsurface
 from r3d.source.bodies import find_bodies
-from r3d.source.boards import find_boards
-from r3d.source.pictures import carried, find_pictures, nearest_seen
+from r3d.source.pictures import carried, find_pictures, nearest_seen, plain_pictures
 from r3d.source.walls import find_walls, open_views, outline_triangles, with_cut_outs, with_hidden_cut_outs
 from r3d.thin import pieces, thin, thin_keep
 from r3d.worker_pool import NULL_RECORDER
@@ -412,17 +411,26 @@ def drawn_focal(job, scene):
     return focal_px(*size, lens)
 
 
-def source_pictures(job, scene, src, units, bar_views, query, plain):
-    """(the source's Pictures, a report row per face looked at): the faces of `src` that leave the mesh as textured
-    outlines (source/pictures.py). A card or bar unit keeps its triangles. The list `plain` is given find_pictures()'s."""
+def seen_edge(job):
+    """The pixels of drawn_focal()'s picture that a change of level may show, scaled from the panel's."""
+    from r3d.cards.switch_inputs import bake_inputs as switch_inputs
+
+    panel, tolerance, _ = switch_inputs()
+    score = getattr(getattr(job.renderer, "fit", None), "score", None)
+    return tolerance if score is None else tolerance * min(score.size) / min(panel)
+
+
+def source_pictures(job, scene, src, units, bar_views, query):
+    """(the source's Pictures, a report row per face looked at, the plain faces for source_plain()): the faces of `src`
+    that leave the mesh as textured outlines (source/pictures.py). A card or bar unit keeps its triangles."""
     views, _ = bar_views()
     in_unit = np.zeros(len(src.tri_v), dtype=bool)
     for unit in units:
         in_unit[unit.triangles] = True
-    found, report = find_pictures(src, nearest_seen(query(), views.training, views.face_lens), drawn_focal(job, scene),
-                                  in_unit, plain)
+    found, report, plain = find_pictures(src, nearest_seen(query(), views.training, views.face_lens),
+                                         drawn_focal(job, scene), seen_edge(job), in_unit)
     kept = []
-    for picture, row in zip(found, (row for row in report if row["status"] == "picture"), strict=True):
+    for picture, row in zip(found, (row for row in report if row["outline"]), strict=True):
         if in_unit[picture.rows].any():
             row.update(status="kept", reason="in a unit")
         else:
@@ -434,34 +442,34 @@ def source_pictures(job, scene, src, units, bar_views, query, plain):
     log(f"pictures: {len(kept)} of {len(report)} faces; kept in the mesh: "
         + ", ".join(f"{reason} {count}" for reason, count in
                     sorted(Counter(row["reason"] for row in report if row["status"] == "kept").items())))
-    return kept, report
+    return kept, report, plain
 
 
-def source_boards(job, scene, src, units, plain, bar_views, query, held, walls):
-    """(the source's Boards (source/boards.py) among the faces `plain`, `walls` without what those take): a Board takes
-    nothing the mask `held` or a card has, and of a wall no more than its own edge."""
-    from r3d.cards.switch_inputs import bake_inputs as switch_inputs
+def source_plain(job, scene, src, units, plain, report, bar_views, query, held, walls):
+    """(the Pictures of the boards `plain`, `walls` without the edges those take). They take nothing `held` (a mask) nor
+    what a card may draw."""
     from r3d.objects import allocate
 
+    views, _ = bar_views()
+    nearest = nearest_seen(query(), views.training, views.face_lens)
+
     def spent(rows):
-        # The shared error is not solved yet. No error takes a piece below its count at the loosest cap.
+        # The shared error is not solved yet: this is the count at the loosest cap, of what a view sees.
+        rows = rows[np.isfinite(nearest(src.p[src.tri_v[rows]].mean(axis=1), face_normals(src.p, src.tri_v[rows])[0]))]
         used, triangles = np.unique(src.tri_v[rows], return_inverse=True)
         piece = allocate.Piece("board", src.p[used], triangles.reshape(-1, 3), 1)
-        return allocate.piece_count(piece, np.inf, allocate.MAX_FLOOR_SHARE)
+        return allocate.piece_count(piece, np.inf, allocate.MAX_FLOOR_SHARE) if len(rows) else 0
 
-    views, _ = bar_views()
-    size, tolerance, _ = switch_inputs()
     taken = held | card_decide.card_rows(src, job.settings, units)
     for unit in units:
         taken[unit.triangles] = True
-    score = getattr(getattr(job.renderer, "fit", None), "score", None)
-    boards = find_boards(src, plain, nearest_seen(query(), views.training, views.face_lens), drawn_focal(job, scene),
-                         tolerance * min(size if score is None else score.size) / min(size), taken,
-                         np.isin(np.arange(len(taken)), np.concatenate([[], *(wall.rows for wall in walls)])), spent)
-    for board in boards:
-        log(f"board: {src.object_names[board.owner]}: {len(board.rows)} -> {len(board.faces)} triangles")
-    gone = np.concatenate([[], *(board.rows for board in boards)])
-    return boards, [wall._replace(rows=wall.rows[~np.isin(wall.rows, gone)]) for wall in walls]
+    walled = np.isin(np.arange(len(taken)), np.concatenate([[], *(wall.rows for wall in walls)]))
+    found = plain_pictures(report, src, plain, nearest, drawn_focal(job, scene), seen_edge(job), taken, walled, spent)
+    for picture in found:
+        log(f"plain board: {src.object_names[picture.owner]}: {len(picture.rows)} -> "
+            f"{sum(len(part.faces) for part in picture.parts())} triangles")
+    gone = np.concatenate([[], *(picture.rows for picture in found)])
+    return found, [wall._replace(rows=wall.rows[~np.isin(wall.rows, gone)]) for wall in walls]
 
 
 def source_walls(job, scene, src, units, pictures, bar_views, query):
@@ -542,8 +550,8 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     pictures, picture_report, plain = [], None, []
     if getattr(settings, "pictures", False):
         with recorder.step("pictures", len(src.tri_v)) as step:
-            pictures, picture_report = source_pictures(job, scene, src, units, bar_views, query, plain)
-            step["triangles_out"] = sum(len(picture.faces) for picture in pictures)
+            pictures, picture_report, plain = source_pictures(job, scene, src, units, bar_views, query)
+            step["triangles_out"] = sum(len(part.faces) for picture in pictures for part in picture.parts())
 
     walls = []
     if getattr(settings, "walls", None) is not None:
@@ -562,13 +570,13 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
         taken = np.isin(np.arange(len(src.tri_v)), np.concatenate([[], *(body.rows for body in bodies)]))
 
     if plain:
-        with recorder.step("boards", len(src.tri_v)) as step:
+        with recorder.step("plain boards", len(src.tri_v)) as step:
             held = np.isin(np.arange(len(src.tri_v)), np.concatenate(
                 [[], *(own.rows for own in [*pictures, *bodies]),
                  *(end.rows for picture in pictures for end in picture.ends)]))
-            boards, walls = source_boards(job, scene, src, units, plain, bar_views, query, held, walls)
-            step["triangles_out"] = sum(len(board.faces) for board in boards)
-            pictures += boards
+            found, walls = source_plain(job, scene, src, units, plain, picture_report, bar_views, query, held, walls)
+            step["triangles_out"] = sum(len(part.faces) for picture in found for part in picture.parts())
+            pictures += found
 
     def fresh_ownership():
         ownership = StandInOwnership(len(src.tri_v))
