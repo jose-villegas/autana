@@ -77,7 +77,7 @@ time ([cull laps](../../tools/Frame-Cost.md)):
 The dropdown has each debug view's hatched bar, what it adds, and every stage
 in ms.
 
-<!-- generated: pipeline-frame-stages sha256=164350fdb088407388fa2533f82897c52c55f07e0498cb6d33e90ddb8cee51a9 -->
+<!-- generated: pipeline-frame-stages sha256=4dff6eddc0652f32e588bc0886d8d6ab0c04aea2ab1205a39454fc8de07bdccd -->
 ![Frame stages as shipped](../../images/render/pipeline-frame-stages.png)
 
 ![Inside cull, transform and draw](../../images/render/pipeline-frame-stages.sub-stages.png)
@@ -137,7 +137,7 @@ Board ms per frame from a perf-scope image, mean of 79 lap windows. A parent is 
 | frame.rest | 1.07 | 2% | +0.06 | +0.05 | +0.12 |
 | total | 51.23 | 100% | +7.47 | +5.04 | +34.40 |
 
-Board ms per frame, mean of 78 to 79 report windows per capture; a view adds the difference between its capture and the scene as shipped. Not captured: cull, boxes, probes, overdraw, copies, triangles.
+Board ms per frame, mean of 78 to 79 report windows per capture; a view adds the difference between its capture and the scene as shipped. Not captured: cull, boxes, probes, overdraw, copies, triangles, wireframe.
 
 </details>
 <!-- /generated: pipeline-frame-stages -->
