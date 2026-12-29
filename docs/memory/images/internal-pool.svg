@@ -8,47 +8,47 @@ python launcher/tools/build/memory_map.py &#45;&#45;chart pool docs/memory/image
 <text x="16" y="64" text-anchor="start">Measured free floor and largest block; linked ranges in address order</text>
 <text x="188" y="113" text-anchor="end">release</text>
 <text x="840" y="113" text-anchor="end" class="title">linked heap 161.5 KB (not measured at runtime)</text>
-<rect x="200.00" y="124" width="118.52" height="24" fill="#8c959f" data-label="ESP-IDF IRAM" data-bytes="78747"><title>ESP-IDF IRAM: 78747 B</title></rect>
+<rect x="200.00" y="124" width="118.93" height="24" fill="#8c959f" data-label="ESP-IDF IRAM" data-bytes="78747"><title>ESP-IDF IRAM: 78747 B</title></rect>
 <text x="206.00" y="141" text-anchor="start" class="inside">76.9 KB</text>
-<rect x="318.52" y="124" width="26.69" height="24" fill="#e36209" data-label="IRAM we place" data-bytes="17736"><title>IRAM we place: 17736 B</title></rect>
-<rect x="345.22" y="124" width="0.04" height="24" fill="#b1bac4" data-label="Split slack incl. pad" data-bytes="29"><title>Split slack incl. pad: 29 B</title></rect>
-<rect x="345.26" y="124" width="120.29" height="24" fill="#4c8bf5" data-label="DRAM data + BSS" data-bytes="79920"><title>DRAM data + BSS: 79920 B</title></rect>
-<text x="351.26" y="141" text-anchor="start" class="inside">78.0 KB</text>
-<rect x="465.55" y="124" width="248.84" height="24" fill="#2da44e" data-label="Internal heap" data-bytes="165328"><title>Internal heap: 165328 B</title></rect>
-<text x="471.55" y="141" text-anchor="start" class="inside">Internal heap 161.5 KB</text>
+<rect x="318.93" y="124" width="26.79" height="24" fill="#e36209" data-label="IRAM we place" data-bytes="17736"><title>IRAM we place: 17736 B</title></rect>
+<rect x="345.72" y="124" width="0.04" height="24" fill="#b1bac4" data-label="Split slack incl. pad" data-bytes="29"><title>Split slack incl. pad: 29 B</title></rect>
+<rect x="345.77" y="124" width="120.68" height="24" fill="#4c8bf5" data-label="DRAM data + BSS" data-bytes="79904"><title>DRAM data + BSS: 79904 B</title></rect>
+<text x="351.77" y="141" text-anchor="start" class="inside">78.0 KB</text>
+<rect x="466.45" y="124" width="249.72" height="24" fill="#2da44e" data-label="Internal heap" data-bytes="165344"><title>Internal heap: 165344 B</title></rect>
+<text x="472.45" y="141" text-anchor="start" class="inside">Internal heap 161.5 KB</text>
 <text x="200" y="158" text-anchor="start" class="note">not measured at runtime: release has no console, and its boot log is lost in the USB reset gap</text>
 <text x="200" y="182" text-anchor="start" class="note">IRAM left before the next 256 B split step: 13 B; past it, every byte comes from the heap (linked heap 161.5 KB)</text>
 <text x="188" y="225" text-anchor="end">dev</text>
 <text x="840" y="225" text-anchor="end" class="title">free 39.0 KB, largest 38 KB of 210.6 KB internal heap</text>
-<rect x="200.00" y="236" width="124.43" height="24" fill="#8c959f" data-label="ESP-IDF IRAM" data-bytes="82675"><title>ESP-IDF IRAM: 82675 B</title></rect>
+<rect x="200.00" y="236" width="124.87" height="24" fill="#8c959f" data-label="ESP-IDF IRAM" data-bytes="82675"><title>ESP-IDF IRAM: 82675 B</title></rect>
 <text x="206.00" y="253" text-anchor="start" class="inside">80.7 KB</text>
-<rect x="324.43" y="236" width="28.62" height="24" fill="#e36209" data-label="IRAM we place" data-bytes="19012"><title>IRAM we place: 19012 B</title></rect>
-<rect x="353.05" y="236" width="0.30" height="24" fill="#b1bac4" data-label="Split slack incl. pad" data-bytes="201"><title>Split slack incl. pad: 201 B</title></rect>
-<rect x="353.35" y="236" width="155.09" height="24" fill="#4c8bf5" data-label="DRAM data + BSS" data-bytes="103040"><title>DRAM data + BSS: 103040 B</title></rect>
-<text x="359.35" y="253" text-anchor="start" class="inside">100.6 KB</text>
-<rect x="508.44" y="236" width="205.95" height="24" fill="#2da44e" data-label="Internal heap" data-bytes="136832"><title>Internal heap: 136832 B</title></rect>
-<rect x="714.38" y="236" width="118.56" height="24" fill="#2da44e" data-label="Heap outside the linked pool" data-bytes="78772"><title>Heap outside the linked pool: 78772 B</title></rect>
-<rect x="508.44" y="236" width="264.45" height="24" fill="#116329" data-label="In use at runtime (floor)" data-bytes="175700"><title>In use at runtime (floor): 175700 B</title></rect>
-<text x="514.44" y="253" text-anchor="start" class="overlay-inside">in use 171.6 KB</text>
+<rect x="324.87" y="236" width="28.71" height="24" fill="#e36209" data-label="IRAM we place" data-bytes="19012"><title>IRAM we place: 19012 B</title></rect>
+<rect x="353.58" y="236" width="0.30" height="24" fill="#b1bac4" data-label="Split slack incl. pad" data-bytes="201"><title>Split slack incl. pad: 201 B</title></rect>
+<rect x="353.88" y="236" width="154.49" height="24" fill="#4c8bf5" data-label="DRAM data + BSS" data-bytes="102288"><title>DRAM data + BSS: 102288 B</title></rect>
+<text x="359.88" y="253" text-anchor="start" class="inside">99.9 KB</text>
+<rect x="508.37" y="236" width="207.80" height="24" fill="#2da44e" data-label="Internal heap" data-bytes="137584"><title>Internal heap: 137584 B</title></rect>
+<rect x="716.17" y="236" width="117.84" height="24" fill="#2da44e" data-label="Heap outside the linked pool" data-bytes="78020"><title>Heap outside the linked pool: 78020 B</title></rect>
+<rect x="508.37" y="236" width="265.37" height="24" fill="#116329" data-label="In use at runtime (floor)" data-bytes="175700"><title>In use at runtime (floor): 175700 B</title></rect>
+<text x="514.37" y="253" text-anchor="start" class="overlay-inside">in use 171.6 KB</text>
 <text x="200" y="270" text-anchor="start" class="note">after opening the app that leaves the least; capture from build ae437704909a-dev</text>
 <text x="200" y="294" text-anchor="start" class="note">IRAM left before the next 256 B split step: 185 B; past it, every byte comes from the heap (free 39.0 KB)</text>
 <text x="188" y="337" text-anchor="end">diag</text>
 <text x="840" y="337" text-anchor="end" class="title">free 21.2 KB, largest 21 KB of 192.9 KB internal heap</text>
-<rect x="200.00" y="348" width="125.12" height="24" fill="#8c959f" data-label="ESP-IDF IRAM" data-bytes="83131"><title>ESP-IDF IRAM: 83131 B</title></rect>
+<rect x="200.00" y="348" width="125.56" height="24" fill="#8c959f" data-label="ESP-IDF IRAM" data-bytes="83131"><title>ESP-IDF IRAM: 83131 B</title></rect>
 <text x="206.00" y="365" text-anchor="start" class="inside">81.2 KB</text>
-<rect x="325.12" y="348" width="28.62" height="24" fill="#e36209" data-label="IRAM we place" data-bytes="19012"><title>IRAM we place: 19012 B</title></rect>
-<rect x="353.74" y="348" width="0.39" height="24" fill="#b1bac4" data-label="Split slack incl. pad" data-bytes="257"><title>Split slack incl. pad: 257 B</title></rect>
-<rect x="354.12" y="348" width="188.54" height="24" fill="#4c8bf5" data-label="DRAM data + BSS" data-bytes="125264"><title>DRAM data + BSS: 125264 B</title></rect>
-<text x="360.12" y="365" text-anchor="start" class="inside">122.3 KB</text>
-<rect x="542.66" y="348" width="171.73" height="24" fill="#2da44e" data-label="Internal heap" data-bytes="114096"><title>Internal heap: 114096 B</title></rect>
-<rect x="714.38" y="348" width="125.62" height="24" fill="#2da44e" data-label="Heap outside the linked pool" data-bytes="83460"><title>Heap outside the linked pool: 83460 B</title></rect>
-<rect x="542.66" y="348" width="264.68" height="24" fill="#116329" data-label="In use at runtime (floor)" data-bytes="175852"><title>In use at runtime (floor): 175852 B</title></rect>
-<text x="548.66" y="365" text-anchor="start" class="overlay-inside">in use 171.7 KB</text>
+<rect x="325.56" y="348" width="28.71" height="24" fill="#e36209" data-label="IRAM we place" data-bytes="19012"><title>IRAM we place: 19012 B</title></rect>
+<rect x="354.27" y="348" width="0.39" height="24" fill="#b1bac4" data-label="Split slack incl. pad" data-bytes="257"><title>Split slack incl. pad: 257 B</title></rect>
+<rect x="354.66" y="348" width="186.97" height="24" fill="#4c8bf5" data-label="DRAM data + BSS" data-bytes="123792"><title>DRAM data + BSS: 123792 B</title></rect>
+<text x="360.66" y="365" text-anchor="start" class="inside">120.9 KB</text>
+<rect x="541.62" y="348" width="174.55" height="24" fill="#2da44e" data-label="Internal heap" data-bytes="115568"><title>Internal heap: 115568 B</title></rect>
+<rect x="716.17" y="348" width="123.83" height="24" fill="#2da44e" data-label="Heap outside the linked pool" data-bytes="81988"><title>Heap outside the linked pool: 81988 B</title></rect>
+<rect x="541.62" y="348" width="265.59" height="24" fill="#116329" data-label="In use at runtime (floor)" data-bytes="175852"><title>In use at runtime (floor): 175852 B</title></rect>
+<text x="547.62" y="365" text-anchor="start" class="overlay-inside">in use 171.7 KB</text>
 <text x="200" y="382" text-anchor="start" class="note">after opening the app that leaves the least; capture from build a74efe804a9e-diag</text>
 <text x="200" y="406" text-anchor="start" class="note">IRAM left before the next 256 B split step: 241 B; past it, every byte comes from the heap (free 21.2 KB)</text>
 <line x1="200" y1="432" x2="840" y2="432" stroke="#8c959f"/>
-<line x1="714.38" y1="432" x2="714.38" y2="435" stroke="#8c959f"/>
-<text x="714.38" y="480" text-anchor="end" class="note">pool end 0x3fcdb700, 333.8 KB</text>
+<line x1="716.17" y1="432" x2="716.17" y2="435" stroke="#8c959f"/>
+<text x="716.17" y="480" text-anchor="end" class="note">pool end 0x3fcdb700, 333.8 KB</text>
 <text x="200" y="456" text-anchor="start">0x3fc88000</text>
 <text x="840" y="456" text-anchor="end">measured heap total 210.6 KB</text>
 <text x="16" y="504" text-anchor="start">IRAM alias starts at 0x40378000; axis shows the DRAM alias</text>
