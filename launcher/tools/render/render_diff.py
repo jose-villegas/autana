@@ -27,155 +27,12 @@ Pillow, the same constraint screenshot.py works under.
 import argparse
 import json
 import os
-import struct
 import sys
-import zlib
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "device"))
 from board import PANEL_HEIGHT, PANEL_WIDTH  # noqa: E402  (path must be set up first)
-from screenshot import encode_png, turn_png  # noqa: E402
-
-BMP_HEADER_SIZE = 54
-
-
-class Image:
-    """Rows of (r, g, b) bytes, top row first; `alpha`, when the source had
-    an alpha channel, rows of one coverage byte a pixel (0 clear, 255 solid)."""
-
-    def __init__(self, width, height, rows, alpha=None):
-        self.width = width
-        self.height = height
-        self.rows = rows
-        self.alpha = alpha
-
-    @property
-    def opaque(self):
-        """True when no pixel's alpha is below 255."""
-        return self.alpha is None or all(min(row) == 255 for row in self.alpha)
-
-    def pixel(self, x, y):
-        row = self.rows[y]
-        return row[x * 3], row[x * 3 + 1], row[x * 3 + 2]
-
-    def coverage(self, x, y):
-        """The pixel's alpha, 255 for a source without one."""
-        return 255 if self.alpha is None else self.alpha[y][x]
-
-
-def read_bmp(data):
-    if data[:2] != b"BM":
-        raise ValueError("not a BMP")
-    pixel_offset, = struct.unpack_from("<I", data, 10)
-    width, height = struct.unpack_from("<ii", data, 18)
-    depth, = struct.unpack_from("<H", data, 28)
-    if depth != 24:
-        raise ValueError("expected a 24bpp BMP, got %dbpp" % depth)
-    if height <= 0:
-        raise ValueError("expected a positive (bottom-up) height, got %d" % height)
-
-    stride = ((width * 3 + 3) // 4) * 4
-    rows = []
-    for y in range(height):
-        start = pixel_offset + (height - 1 - y) * stride
-        bgr = data[start:start + width * 3]
-        rgb = bytearray(len(bgr))
-        rgb[0::3], rgb[1::3], rgb[2::3] = bgr[2::3], bgr[1::3], bgr[0::3]
-        rows.append(bytes(rgb))
-    return Image(width, height, rows)
-
-
-def _unfilter(raw, width, height, bpp):
-    """Undoes each scanline's filter, the five of the PNG spec (W3C PNG Specification),
-    Paeth included."""
-    stride = width * bpp
-    out = []
-    previous = bytearray(stride)
-    pos = 0
-    for _ in range(height):
-        method = raw[pos]
-        line = bytearray(raw[pos + 1:pos + 1 + stride])
-        pos += 1 + stride
-        for i in range(stride):
-            left = line[i - bpp] if i >= bpp else 0
-            up = previous[i]
-            upleft = previous[i - bpp] if i >= bpp else 0
-            if method == 0:
-                continue
-            if method == 1:
-                line[i] = (line[i] + left) & 0xff
-            elif method == 2:
-                line[i] = (line[i] + up) & 0xff
-            elif method == 3:
-                line[i] = (line[i] + (left + up) // 2) & 0xff
-            elif method == 4:
-                p = left + up - upleft
-                pa, pb, pc = abs(p - left), abs(p - up), abs(p - upleft)
-                if pa <= pb and pa <= pc:
-                    nearest = left
-                elif pb <= pc:
-                    nearest = up
-                else:
-                    nearest = upleft
-                line[i] = (line[i] + nearest) & 0xff
-            else:
-                raise ValueError("unknown PNG filter %d" % method)
-        out.append(bytes(line))
-        previous = line
-    return out
-
-
-def read_png(data):
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError("not a PNG")
-
-    pos = 8
-    header = None
-    palette = b""
-    idat = []
-    while pos < len(data):
-        length, = struct.unpack_from(">I", data, pos)
-        tag = data[pos + 4:pos + 8]
-        body = data[pos + 8:pos + 8 + length]
-        pos += 12 + length
-        if tag == b"IHDR":
-            header = struct.unpack(">IIBBBBB", body)
-        elif tag == b"PLTE":
-            palette = body
-        elif tag == b"IDAT":
-            idat.append(body)
-        elif tag == b"IEND":
-            break
-
-    if header is None:
-        raise ValueError("PNG with no IHDR")
-    width, height, depth, colour, compression, filtering, interlace = header
-    if depth != 8 or compression != 0 or filtering != 0 or interlace != 0:
-        raise ValueError("only 8-bit, non-interlaced PNGs are read here")
-    if colour not in (0, 2, 3, 6):
-        raise ValueError("unsupported PNG colour type %d" % colour)
-
-    samples = {0: 1, 2: 3, 3: 1, 6: 4}[colour]
-    lines = _unfilter(zlib.decompress(b"".join(idat)), width, height, samples)
-
-    rows = []
-    alpha = [] if colour == 6 else None
-    for line in lines:
-        if colour == 6:
-            alpha.append(bytes(line[3::4]))
-        if colour == 2:
-            rows.append(line)
-            continue
-        rgb = bytearray(width * 3)
-        for x in range(width):
-            if colour == 3:
-                index = line[x] * 3
-                rgb[x * 3:x * 3 + 3] = palette[index:index + 3]
-            elif colour == 0:
-                rgb[x * 3] = rgb[x * 3 + 1] = rgb[x * 3 + 2] = line[x]
-            else:
-                rgb[x * 3:x * 3 + 3] = line[x * 4:x * 4 + 3]
-        rows.append(bytes(rgb))
-    return Image(width, height, rows, alpha)
+from screenshot import turn_png  # noqa: E402
+from gfx.image_io import Image, read_bmp, read_png, write_png  # noqa: E402
 
 
 def load(path):
@@ -273,11 +130,6 @@ def masked(rects, x, y):
         if rx <= x < rx + rw and ry <= y < ry + rh:
             return True
     return False
-
-
-def write_png(path, width, height, rows):
-    with open(path, "wb") as f:
-        f.write(encode_png(width, height, rows))
 
 
 def main(argv=None):

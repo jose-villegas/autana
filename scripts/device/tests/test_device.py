@@ -28,7 +28,9 @@ from unittest import mock
 
 DEVICE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEVICE))
+sys.path.insert(0, str(DEVICE.parents[1] / "launcher/tools"))
 import device
+from gfx.image_io import encode_png, read_png
 from console_protocol import TUNE_REPLY_ENDS, TUNE_VALUE_MAX
 from fake_serial import FakeConnection, FakeUsbBoard, VanishingConnection
 import fake_flash  # noqa: E402
@@ -3858,30 +3860,19 @@ class TouchPointTests(unittest.TestCase):
     @staticmethod
     def coordinate_png(width, height):
         """Each pixel's red and green are its own x and y."""
-        import screenshot as screenshot_tool
-        return screenshot_tool.encode_png(width, height, (b"".join(bytes((x, y, 0)) for x in range(width))
-                                                          for y in range(height)))
+        return encode_png(width, height, (b"".join(bytes((x, y, 0)) for x in range(width))
+                                          for y in range(height)))
 
     @staticmethod
-    def pixels(png):
-        width, height = struct.unpack_from(">II", png, 16)
-        pos, compressed = 8, bytearray()
-        while pos < len(png):
-            length, = struct.unpack_from(">I", png, pos)
-            if png[pos + 4:pos + 8] == b"IDAT":
-                compressed += png[pos + 8:pos + 8 + length]
-            pos += length + 12
-        raw = zlib.decompress(compressed)
-        stride = 1 + width * 3
-        return {(x, y): tuple(raw[y * stride + 1 + x * 3:y * stride + 3 + x * 3])
-                for y in range(height) for x in range(width)}
+    def pixels(image):
+        return {(x, y): image.pixel(x, y)[:2] for y in range(image.height) for x in range(image.width)}
 
     def test_panel_point_finds_the_pixel_turn_png_moved_for_every_quarter(self):
         import screenshot as screenshot_tool
         width, height = 3, 5
         for quarter in range(4):
-            turned = self.pixels(screenshot_tool.turn_png(self.coordinate_png(width, height), quarter))
-            for (x, y), source in turned.items():
+            turned = read_png(screenshot_tool.turn_png(self.coordinate_png(width, height), quarter))
+            for (x, y), source in self.pixels(turned).items():
                 self.assertEqual(screenshot_tool.panel_point(x, y, quarter, width, height), source,
                                  f"quarter {quarter} at ({x}, {y})")
 
@@ -3921,21 +3912,6 @@ class ScreenshotCommandTests(unittest.TestCase):
         info = struct.pack("<IiiHHIIiiII", 40, width, height, 1, 24, 0,
                            len(pixel_data), 0, 0, 0, 0)
         return header + info + pixel_data
-
-    def image_shape(self, path):
-        data = Path(path).read_bytes()
-        return struct.unpack_from(">II", data, 16)
-
-    def first_pixel(self, path):
-        data = Path(path).read_bytes()
-        pos = 8
-        compressed = bytearray()
-        while pos < len(data):
-            length, = struct.unpack_from(">I", data, pos)
-            if data[pos + 4:pos + 8] == b"IDAT":
-                compressed += data[pos + 8:pos + 8 + length]
-            pos += length + 12
-        return zlib.decompress(compressed)[1:4]
 
     def wire_lines(self, bmp, state_json=None):
         encoded = base64.b64encode(bmp).decode("ascii")
@@ -3990,23 +3966,23 @@ class ScreenshotCommandTests(unittest.TestCase):
         args = Namespace(owner="agent", purpose="p", wait=0, out=out, timeout=1.0, **view)
         with mock.patch.object(device, "open_when_free", return_value=connection):
             device.screenshot(args, store, BOARD)
-        return out
+        return read_png(Path(out).read_bytes())
 
     def test_default_turns_the_framebuffer_to_the_board_shape_and_records_it(self):
         with tempfile.TemporaryDirectory() as directory:
             with contextlib.redirect_stdout(io.StringIO()) as output:
-                out = self.capture_marked(directory, 2)
+                image = self.capture_marked(directory, 2)
             self.assertIn("orientation_quarter=2", output.getvalue().splitlines())
             self.assertIn(str(Path(directory, "shot.json")), output.getvalue())
-            self.assertEqual(self.image_shape(out), (3, 2))
-            self.assertEqual(self.first_pixel(out), bytes((18, 17, 16)))
+            self.assertEqual((image.width, image.height), (3, 2))
+            self.assertEqual(image.rows[0][:3], bytes((18, 17, 16)))
             self.assertEqual(json.loads(Path(directory, "shot.json").read_text())["image_turn_quarter"], 3)
 
     def test_framebuffer_mode_keeps_the_bytes_orientation_and_records_zero_turn(self):
         with tempfile.TemporaryDirectory() as directory:
-            out = self.capture_marked(directory, 1, framebuffer=True)
-            self.assertEqual(self.image_shape(out), (2, 3))
-            self.assertEqual(self.first_pixel(out), bytes((15, 14, 13)))
+            image = self.capture_marked(directory, 1, framebuffer=True)
+            self.assertEqual((image.width, image.height), (2, 3))
+            self.assertEqual(image.rows[0][:3], bytes((15, 14, 13)))
             self.assertEqual(json.loads(Path(directory, "shot.json").read_text())["image_turn_quarter"], 0)
 
     def test_as_shown_undoes_the_ui_to_panel_turn_for_every_quarter(self):
@@ -4020,10 +3996,10 @@ class ScreenshotCommandTests(unittest.TestCase):
             (3, 1, (3, 2), (bottom_left, top_left, bottom_right, top_right)),
         ):
             with self.subTest(quarter=quarter), tempfile.TemporaryDirectory() as directory:
-                out = self.capture_marked(directory, quarter, as_shown=True)
-                self.assertEqual(self.image_shape(out), shape)
+                image = self.capture_marked(directory, quarter, as_shown=True)
+                self.assertEqual((image.width, image.height), shape)
                 width, height = shape
-                pixels = TouchPointTests.pixels(Path(out).read_bytes())
+                pixels = TouchPointTests.pixels(image)
                 self.assertEqual((pixels[0, 0], pixels[width - 1, 0],
                                   pixels[0, height - 1], pixels[width - 1, height - 1]), corners)
                 state = json.loads(Path(directory, "shot.json").read_text())
