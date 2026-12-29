@@ -98,6 +98,23 @@ class RefreshPrTests(unittest.TestCase):
             self.assertIn(reason, log.getvalue())
             self.assertEqual(request.call_count, 2 + len(replies))
 
+    def test_a_head_github_still_reports_from_before_the_push_is_read_again(self):
+        old, new = ({"number": 7, "node_id": "PR_node", "head": {"sha": sha}} for sha in ("before", "pushed"))
+        refused = {"errors": [{"message": "expected head oid does not match the current head oid"}]}
+        request = mock.Mock(side_effect=[[old], old, refused, new, {"data": {}}])
+        with mock.patch("time.sleep"):
+            refresh_pr.sync("refresh", "title", "text", request, auto_merge=True)
+        self.assertEqual(request.call_args.args[2]["variables"]["sha"], "pushed")
+
+    def test_a_head_that_never_matches_is_given_up_with_the_reason(self):
+        pull = {"number": 7, "node_id": "PR_node", "head": {"sha": "before"}}
+        refused = {"errors": [{"message": "expected head oid does not match the current head oid"}]}
+        request = mock.Mock(side_effect=lambda method, path, body=None: refused if path == "/graphql" else pull)
+        with mock.patch("time.sleep") as sleep, mock.patch("sys.stdout", new_callable=io.StringIO) as log:
+            self.assertFalse(refresh_pr.set_auto_merge(pull, True, request))
+        self.assertEqual(sleep.call_count, refresh_pr.HEAD_TRIES - 1)
+        self.assertEqual(log.getvalue().count("expected head oid"), 1)
+
     def test_auto_merge_cli_uses_global_graphql_endpoint(self):
         with mock.patch.dict(os.environ, GH_TOKEN="token", REFRESH_BRANCH="refresh"), \
                 tempfile.TemporaryDirectory() as directory:

@@ -7,6 +7,7 @@ GITHUB_REPOSITORY and REFRESH_BRANCH from the environment.
 from http.client import HTTPException
 import os
 import sys
+import time
 from urllib.error import HTTPError
 
 from github_api import call
@@ -20,6 +21,11 @@ DISABLE = """mutation($id: ID!) {
   disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId }
 }"""
 
+# Right after a push GitHub may still answer with the pull request's old head, and refuses auto-merge for it.
+STALE_HEAD = "expected head oid does not match"
+HEAD_TRIES = 6
+HEAD_WAIT_S = 5
+
 
 def open_pull(branch, request=call):
     owner = os.environ["GITHUB_REPOSITORY"].split("/")[0]
@@ -27,7 +33,7 @@ def open_pull(branch, request=call):
     return found[0] if found else None
 
 
-def set_auto_merge(pull, enable, request):
+def set_auto_merge(pull, enable, request, tries=HEAD_TRIES):
     number = pull["number"]
     if bool(pull.get("auto_merge")) == enable:
         print(f"PR #{number} auto-merge already {'on' if enable else 'off'}")
@@ -43,6 +49,9 @@ def set_auto_merge(pull, enable, request):
             print(f"PR #{number} auto-merge {'enabled' if enable else 'disabled'}")
             return True
         reason = " / ".join(error["message"] for error in errors)
+        if enable and STALE_HEAD in reason.lower() and tries > 1:
+            time.sleep(HEAD_WAIT_S)
+            return set_auto_merge(request("GET", f"/pulls/{number}"), True, request, tries - 1)
         if enable and len(errors) == 1 and "in clean status" in reason.lower():
             merged = request("PUT", f"/pulls/{number}/merge", {"sha": variables["sha"], "merge_method": "merge"})
             if merged["merged"]:
