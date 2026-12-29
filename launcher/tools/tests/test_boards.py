@@ -30,7 +30,7 @@ def board(outline, depth=6.0, steps=4):
     return scene
 
 
-def found(scene, depth=DEPTH, *, behind=True, taken=(), walled=(), tolerance=2.0):
+def found(scene, depth=DEPTH, *, behind=True, taken=(), walled=(), tolerance=2.0, spent=len):
     source, plain = scene.source(), []
 
     def nearest(points, normals):
@@ -38,7 +38,7 @@ def found(scene, depth=DEPTH, *, behind=True, taken=(), walled=(), tolerance=2.0
 
     signs, report = pictures.find_pictures(source, nearest, FOCAL, None, plain)
     held, wall = (np.isin(np.arange(len(source.tri_v)), rows) for rows in (taken, walled))
-    return signs, boards.find_boards(source, plain, nearest, FOCAL, tolerance, held, wall), report
+    return signs, boards.find_boards(source, plain, nearest, FOCAL, tolerance, held, wall, spent), report
 
 
 def reasons(report):
@@ -88,9 +88,17 @@ class BoardTests(unittest.TestCase):
         _, boards_, report = found(board([(0, 0), (60, 0), (60, 40), (0, 40)]))
         self.assertEqual((boards_, set(reasons(report))), ([], {("kept", "contrast")}))
 
-    def test_a_board_that_would_not_get_smaller_stays_geometry(self):
-        _, boards_, report = found(board(CROSS, steps=1))
-        self.assertEqual((boards_, set(reasons(report))), ([], {("kept", "contrast")}))
+    def test_a_board_that_costs_more_than_simplified_stays_geometry(self):
+        for count, taken in ((44, 1), (43, 0)):
+            _, boards_, report = found(board(CROSS), spent=lambda rows, count=count: count)
+            self.assertEqual(len(boards_), taken)
+        self.assertEqual(set(reasons(report)), {("kept", "contrast")})
+
+    def test_its_colour_is_the_one_that_covers_most_of_it(self):
+        dark, light = np.full(3, 0.01), np.full(3, 0.6)
+        colours = np.array([light, dark, dark, light])
+        np.testing.assert_allclose(boards._main_colour(colours, np.array([1.0, 2.0, 2.0, 1.0])), dark)
+        np.testing.assert_allclose(boards._main_colour(colours, np.array([3.0, 1.0, 1.0, 3.0])), light)
 
     def test_what_something_else_has_stays_with_it(self):
         self.assertEqual(found(board(CROSS), taken=[25])[1], [])

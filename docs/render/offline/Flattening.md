@@ -160,11 +160,13 @@ drawn as its own shape in plain colours
 ([`source/boards.py`](../../../launcher/tools/r3d/source/boards.py)):
 
 - It passed every test above but `CONTRAST`, its outline takes more than a
-  rectangle's two triangles, and it ends up with fewer triangles than it had.
+  rectangle's two triangles, and it takes no more triangles than the
+  [simplifier](Mesh-Import.md#shared-shape-error) would leave of it at least.
 - Its outline strays from the source by no more than the switch between
   [levels](../frame/Levels-of-Detail.md) may.
 - Where a probe sees its edge deeper than that, each side stays on its own plane
   with the edge between them. Otherwise it is flat, as a sign is.
+- Each side has the colour that covers most of it, so a faint print is lost.
 - It is taken after the plants. What another rule has stays there, except that
   the board takes back pieces of its edge from a wall.
 

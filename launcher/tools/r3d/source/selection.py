@@ -441,6 +441,13 @@ def source_boards(job, scene, src, units, plain, bar_views, query, held, walls):
     """(the source's Boards (source/boards.py) among the faces `plain`, `walls` without what those take): a Board takes
     nothing the mask `held` or a card has, and of a wall no more than its own edge."""
     from r3d.cards.switch_inputs import bake_inputs as switch_inputs
+    from r3d.objects import allocate
+
+    def spent(rows):
+        # The shared error is not solved yet. No error takes a piece below its count at the loosest cap.
+        used, triangles = np.unique(src.tri_v[rows], return_inverse=True)
+        piece = allocate.Piece("board", src.p[used], triangles.reshape(-1, 3), 1)
+        return allocate.piece_count(piece, np.inf, allocate.MAX_FLOOR_SHARE)
 
     views, _ = bar_views()
     size, tolerance, _ = switch_inputs()
@@ -450,7 +457,7 @@ def source_boards(job, scene, src, units, plain, bar_views, query, held, walls):
     score = getattr(getattr(job.renderer, "fit", None), "score", None)
     boards = find_boards(src, plain, nearest_seen(query(), views.training, views.face_lens), drawn_focal(job, scene),
                          tolerance * min(size if score is None else score.size) / min(size), taken,
-                         np.isin(np.arange(len(taken)), np.concatenate([[], *(wall.rows for wall in walls)])))
+                         np.isin(np.arange(len(taken)), np.concatenate([[], *(wall.rows for wall in walls)])), spent)
     for board in boards:
         log(f"board: {src.object_names[board.owner]}: {len(board.rows)} -> {len(board.faces)} triangles")
     gone = np.concatenate([[], *(board.rows for board in boards)])
