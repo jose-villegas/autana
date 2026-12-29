@@ -66,3 +66,8 @@ bool render_lab_textures_set_on(bool on);
  * a mesh's bake carries (render_settings_t.curves), 0 skips them. */
 bool render_lab_curves_on(void);
 bool render_lab_curves_set_on(bool on);
+
+/* The tunable render_lab.light_dither, the menu's LIGHT DITHER toggle: 1, the default, dithers
+ * the light of textured surfaces (render_settings_t.texture.light_dither), 0 takes the nearest level. */
+bool render_lab_light_dither_on(void);
+bool render_lab_light_dither_set_on(bool on);

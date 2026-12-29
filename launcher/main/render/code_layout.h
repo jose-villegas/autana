@@ -26,7 +26,7 @@
 /* The fill and row walk of a textured triangle that divides u and v by
  * depth, placed with the draw path as RENDER_SKIP_ATTR is: in IRAM they take
  * about a twentieth off the draw of near textured cards, all dividing.
- * IRAM budget: 1806 B */
+ * IRAM budget: 1802 B */
 #define RENDER_DIVIDE_ATTR RENDER_IRAM_ATTR
 /* Flash code off the hot draw (a masked texture's fill): linker.lf places it
  * after all other flash text, so it never sits between the per-triangle

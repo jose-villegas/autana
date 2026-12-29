@@ -20,7 +20,7 @@ flowchart LR
     Setup -- INDEX4 --> Tests{"divide<br/>tests"}
     Tests -- "any fails" --> Affine["affine walk"]
     Tests -- "all hold" --> Divided["divided walk:<br/>u, v by depth<br/>every segment"]
-    Cut --> Pixel["pixel: colormap<br/>at the dithered<br/>light level"]
+    Cut --> Pixel["pixel: colormap<br/>at its<br/>light level"]
     Affine --> Pixel
     Divided --> Pixel
 ```
@@ -58,8 +58,46 @@ material's own hue. The log says how many fit.
 | Steps | affine, or dividing by depth | affine |
 
 The light level is the vertex light's luminance, stepped across the triangle
-in 8.8. A 4x4 Bayer threshold at the pixel's screen position dithers it
-between two rows.
+in 8.8, and mostly falls between two rows.
+
+## Light dither
+
+`texture.light_dither` picks the row. On, the default, is ordered (Bayer)
+dithering: a 4x4 pattern of thresholds, fixed to the screen, gives each pixel
+the row above or below its light, so a patch averages the light between them.
+Off gives each pixel the nearest row: no pattern, but smooth light shows in
+steps.
+
+![Two places of Bistro's street, enlarged, with the light dither on and off: a grey wall in shade and a pale wall in sun](../../images/render/light-dither-bistro.png)
+
+On the grey wall the light changes slowly. Off cuts it into flat patches with
+hard edges; on hides the edges. The pale wall is nearly flat already, so on
+adds only its checks.
+
+![Two places of Sponza's atrium, enlarged, with the light dither on and off: the floor and a pale brick wall](../../images/render/light-dither-sponza.png)
+
+On Sponza's floor off draws the edge of a light level across the stones. On the
+pale bricks the texture hides both the steps and the pattern.
+
+The fill reads a table of thresholds either way, all half a level when off, so
+its pixel loops are the same and the second table is 16 bytes. Both take
+the same frame time. The textured scenes' mean frame, on board 2124 from one
+image:
+
+| Scene | On, ms | Off, ms |
+|---|---:|---:|
+| Bistro's street, portrait | 61.46 | 61.44 |
+| Bistro's street, landscape | 64.69 | 64.68 |
+| Sponza's atrium, portrait | 66.85 | 66.82 |
+| Sponza's atrium, landscape | 65.09 | 65.08 |
+
+More light levels would also shrink the steps, but 64 would double every tint's
+1 KB: about 1.2 MB more for the 1,185 tints of Bistro's street, which does not
+fit.
+
+A frame record carries the setting by name
+([SETTINGS](../../tools/Frame-Record-Format.md#settings)); an engine from
+before it skips the name and draws dithered.
 
 ## Mip level
 
@@ -143,4 +181,4 @@ CIE76 is the distance between two colours in CIELAB.
   against its source
 - [Mesh-Rendering.md](../Mesh-Rendering.md): the raster this fill is part of
 - [Render-Settings.md](../Render-Settings.md): `texture.divide_px`,
-  `texture.affine_bend` and `texture.far_level`
+  `texture.affine_bend`, `texture.far_level` and `texture.light_dither`

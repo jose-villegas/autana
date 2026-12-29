@@ -41,4 +41,9 @@ render_lab_settings_draw(const lab_scene_t* showing, int width) {
     if (ui_toggle(ui_next(), RENDER_LAB_CURVES_LABEL, &curves)) {
         (void)render_lab_curves_set_on(curves);
     }
+    bool dithered = render_lab_light_dither_on();
+    ui_row_centre(width, UI_ROW_HEIGHT);
+    if (ui_toggle(ui_next(), RENDER_LAB_LIGHT_DITHER_LABEL, &dithered)) {
+        (void)render_lab_light_dither_set_on(dithered);
+    }
 }

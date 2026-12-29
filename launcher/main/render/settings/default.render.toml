@@ -29,6 +29,7 @@ hysteresis_px = 4.0
 divide_px = 16
 affine_bend = 1.0
 far_level = 4
+light_dither = true
 
 [small_fill]
 ceiling = 4

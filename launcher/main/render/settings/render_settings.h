@@ -67,6 +67,7 @@ typedef struct {
     int divide_px; /* basic [0, RENDER_TEXTURE_DIVIDE_PX_MAX]: fewest pixels between divides by depth, fewer cost more; 0 is affine, near surfaces bend */
     float affine_bend; /* advanced [0.0, RENDER_TEXTURE_BEND_MAX]: texels a triangle may bend and still step affine; larger is faster, bends more */
     int far_level; /* basic [0, RENDER_TEXTURE_LEVEL_MAX]: first mip level drawn untextured, one colour a triangle; lower is faster; 0 textures every level */
+    bool light_dither; /* basic: mixes neighbouring light levels in an ordered 4x4 pattern; off shows smooth light in steps */
 } render_texture_settings_t;
 
 /* small_fill.style: the colour kernel above the always-flat side. */
