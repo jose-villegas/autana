@@ -88,9 +88,10 @@ scene keeps in PSRAM is taken from it:
   the app rewinds past it, so scenes still release in any order.
 - Releasing the last scene frees the scratch.
 - A scratch that must grow is freed before the larger one is taken. A draw
-  still refused has the scene's textures give up memory until it fits: their
-  tints, then their texels' copies (drawn from the pack after, slower, the same
-  picture), then the textures that need not draw. The log says which.
+  still refused has the loaded scenes' textures give up memory until it fits:
+  their tints, made again in the room left, then their texels' copies (drawn
+  from the pack after, slower, the same picture), then the textures that need
+  not draw; at each step the scenes not drawn go first. The log says which.
 - `scene_load()` mounts the scene's pack; `scene_load_from()` takes a pack, so
   a test can load from one it builds.
 - The pack outlives the scene, which reads its entry and every skin, skeleton

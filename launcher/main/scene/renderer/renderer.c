@@ -285,7 +285,8 @@ shared_texturing(const scene_t* scene, int i) {
 
 /* Gives renderer `i` of `scene` its pack mesh's textures, opened once per
  * mesh id, checked against its mesh, with their texels copied out of the
- * pack. The scene holds them, shared by its renderers, until it unloads. */
+ * pack. The scene holds them, shared by its renderers, until it unloads or
+ * gives them back (scene_textures_give()). */
 static bool
 open_texturing(scene_t* scene, int i, scene_failure_t* why) {
     scene_renderer_t* r = &scene->renderers[i];
@@ -327,8 +328,9 @@ set_textured(scene_t* scene, int i, bool on, scene_failure_t* why) {
         return false;
     }
     r3d_mesh_textures_t* block = r->texturing;
-    if (on && block->texels == NULL) {
-        (void)copy_texels(block); /* scene_textures_yield() freed them; refused, they stay in the pack */
+    if (on && block->texels == NULL && copy_texels(block)) { /* given back; refused, they stay in the pack */
+        (void)scene_tints_drop(&scene, 1);                   /* made over the pack's */
+        scene->tints_due = true;
     }
     /* Drawn plain a cut (MASK1) fills its whole card and a picture is blank,
      * so they never turn off, and a flat-shaded mesh, which draws plain,
@@ -417,68 +419,64 @@ scene_renderer_open_always(scene_t* scene) {
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
 
-/* Points the textures renderer `i` of `scene` opened back into the pack and frees their copies; whether any were. */
+/* Frees the texels' copies renderer `i` of `scene` took, drawn from the pack after; whether it had any. */
 static bool
 return_texels(const scene_t* scene, int i) {
     const scene_renderer_t* r = &scene->renderers[i];
-    if (!r->texturing_owner || r->texturing->texels == NULL) {
+    if (!r->texturing_owner || r->texturing->texels == NULL
+        || r3d_mesh_textures_to_pack(scene->pack, scene->asset.renderers[i].mesh, r->texturing) != ASSET_OK) {
         return false;
     }
-    const char* mesh_id = scene->asset.renderers[i].mesh;
-    uint8_t* copies = r->texturing->texels;
-    asset_view_t uvs;
-    if (r3d_texture_open_uvs(scene->pack, mesh_id, &uvs) != ASSET_OK
-        || r3d_mesh_textures_open(&uvs, scene->pack, mesh_id, &r->mesh, r->texturing) != ASSET_OK) {
-        r->texturing->texels = copies; /* a mesh swapped in since does not fit them */
-        return false;
-    }
-    memory_free(copies);
+    memory_free(r->texturing->texels);
+    r->texturing->texels = NULL;
     return true;
 }
 
-/* Has `scene` draw without the textures that need not draw, and frees them; whether it held any. */
-static bool
-return_textures(scene_t* scene) {
-    bool held = false;
-    /* The renderers that share a block let go before its owner frees it. */
-    for (int owners = 0; owners < 2; owners++) {
-        for (int i = 0; i < scene->asset.renderer_count; i++) {
-            scene_renderer_t* r = &scene->renderers[i];
-            if (r->texturing == NULL || r->texturing_owner != (owners == 1)) {
-                continue;
-            }
-            const bool drew_tiles = r->mesh.texturing == &r->texturing->texturing && !r->mesh.tiles_plain;
-            const bool always = always_textured(r);
-            if (drew_tiles) {
-                (void)set_textured(scene, i, false, NULL);
-            }
-            if (!always) {
-                scene_renderer_texturing_free(r);
-            }
-            held |= drew_tiles || !always;
-        }
+/* Has `mesh` draw without `block`, about to be freed. */
+static void
+forget_texturing(r3d_lit_mesh_t* mesh, const r3d_mesh_textures_t* block) {
+    if (mesh->texturing == &block->texturing) {
+        mesh->texturing = NULL;
+        mesh->tiles_plain = false;
     }
-    return held;
 }
 
-const char*
-scene_textures_yield(scene_t* const* scenes, int count) {
-    (void)scene_tints_drop(scenes, count); /* they point into the texels */
-    bool texels = false;
-    for (int k = 0; k < count; k++) {
-        scenes[k]->tints_due = true;
-        for (int i = 0; i < scenes[k]->asset.renderer_count; i++) {
-            texels |= return_texels(scenes[k], i);
+/* Has renderer `i` of `scene` draw without its textures unless they always
+ * draw, and frees them; whether it held any. */
+static bool
+return_textures(scene_t* scene, int i) {
+    scene_renderer_t* r = &scene->renderers[i];
+    if (r->texturing == NULL) {
+        return false;
+    }
+    const bool always = always_textured(r);
+    const bool drew_tiles = r->mesh.texturing == &r->texturing->texturing && !r->mesh.tiles_plain;
+    if (drew_tiles) {
+        (void)set_textured(scene, i, false, NULL);
+    }
+    if (!always) {
+        scene_skinned_renderer_t* skin = &scene->skinned_renderers[r->entity];
+        forget_texturing(&skin->bind, r->texturing);
+        forget_texturing(&skin->output.mesh, r->texturing);
+        scene_renderer_texturing_free(r);
+    }
+    return drew_tiles || !always;
+}
+
+bool
+scene_textures_give(scene_t* scene, scene_textures_part_t part) {
+    bool gave = scene_tints_drop(&scene, 1) && part == SCENE_TEXTURES_TINTS;
+    scene->tints_due = true;
+    for (int i = 0; part == SCENE_TEXTURES_TEXELS && i < scene->asset.renderer_count; i++) {
+        gave |= return_texels(scene, i);
+    }
+    /* The renderers that share a block let go before its owner frees it. */
+    for (int owners = 0; part == SCENE_TEXTURES_ALL && owners < 2; owners++) {
+        for (int i = 0; i < scene->asset.renderer_count; i++) {
+            gave |= scene->renderers[i].texturing_owner == (owners == 1) && return_textures(scene, i);
         }
     }
-    if (texels) {
-        return "drawn from the pack, slower";
-    }
-    bool textures = false;
-    for (int k = 0; k < count; k++) {
-        textures |= return_textures(scenes[k]);
-    }
-    return textures ? "not drawn" : NULL;
+    return gave;
 }
 
 void

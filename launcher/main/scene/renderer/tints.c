@@ -246,13 +246,13 @@ refuse(scene_t* const* scenes, int count) {
 }
 
 void
-scene_tints_fit(scene_t* const* scenes, int count, size_t wanted) {
+scene_tints_fit(scene_t* const* scenes, int count, size_t wanted, bool grew) {
     bool due = false;
     for (int k = 0; k < count; k++) {
         due |= scenes[k]->tints_due;
         scenes[k]->tints_due = false;
     }
-    if (due ? make(scenes, count, wanted, false) : wanted == 0 || room_beside(wanted, 0) > 0) {
+    if (due ? make(scenes, count, wanted, false) : (wanted == 0 && !grew) || room_beside(wanted, 0) > 0) {
         return;
     }
     if ((scene_tints_drop(scenes, count) || due) && !make(scenes, count, wanted, true)) {
@@ -315,7 +315,7 @@ scene_tints_checkpoint_prepare(checkpoint_t* saved, scene_t* scene) {
         scene_renderer_t* r = &scene->renderers[i];
         memcpy(&then, renderers + ((size_t)i * sizeof then), sizeof then);
         if (then.texturing != NULL && then.texturing != r->texturing) {
-            return false; /* freed since (scene_textures_yield()) */
+            return false; /* freed since (scene_textures_give()) */
         }
         take_up(&then, r);
         memcpy(renderers + ((size_t)i * sizeof then), &then, sizeof then);

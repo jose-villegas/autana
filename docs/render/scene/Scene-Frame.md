@@ -46,9 +46,8 @@ renderers and batches, and dropped when any scene is released. The raster's scra
 for the largest enabled mesh's working buffers, every enabled instance's
 census slot and the render size. Dynamic resolution reserves the finest
 step's raster block; the census list stays at the same offset across steps.
-The block grows only when the required storage exceeds its capacity. A
-taken block cannot grow, so growing takes a new one and leaves the old one
-for the next rewind.
+The block grows only when the required storage exceeds its capacity, the old
+one freed first.
 
 ## Beneath it
 

@@ -140,6 +140,7 @@ render_context_drop_scratch(render_context_t* c) {
     c->scratch = NULL;
     c->scratch_bytes = 0;
     c->raster.scratch = NULL;
+    c->raster.upscale.columns = NULL;   /* its maps too: the next block may have their address */
     render_partial_forget(&c->partial); /* the picture went with it */
     c->composed_again = NULL;
     c->kept = false;
@@ -308,11 +309,10 @@ scratch_needed(render_context_t* c) {
     return needed;
 }
 
-/* False when the scratch is too small for this draw and no larger
- * one could be had. */
+/* False when the scratch is smaller than `needed` and no larger one could be
+ * had. */
 static bool
-fit_scratch(render_context_t* c) {
-    const size_t needed = scratch_needed(c);
+fit_scratch(render_context_t* c, size_t needed) {
     if (needed > c->scratch_bytes) {
         render_context_drop_scratch(c); /* the heap may need its bytes for the larger one */
         c->scratch = memory_alloc(needed, MEMORY_APP);
@@ -729,20 +729,16 @@ render_context_shown(render_context_t* c, int64_t now_us, int64_t waited_us) {
     c->priced = false;
 }
 
-size_t
-render_context_draw_takes(render_context_t* c, const r3d_instance_t* instances, int count, const render_view_t* view) {
+bool
+render_context_fit(render_context_t* c, const r3d_instance_t* instances, int count, const render_view_t* view,
+                   size_t* still_takes) {
     const raster_t last = c->raster; /* the draw compares its view with the last frame's raster */
     aim_raster(c, instances, count, view, last.clear);
     const size_t needed = scratch_needed(c);
-    size_t takes = needed > c->scratch_bytes ? needed : 0;
-    if (c->generating && (c->framegen.width != c->raster.width || c->framegen.height != c->raster.height)) {
-        takes += framegen_target_bytes(c->raster.width, c->raster.height);
-    }
+    const bool target_fits = c->framegen.width == c->raster.width && c->framegen.height == c->raster.height;
+    *still_takes = c->generating && !target_fits ? framegen_target_bytes(c->raster.width, c->raster.height) : 0;
     c->raster = last;
-    if (needed > c->scratch_bytes) {
-        render_context_drop_scratch(c);
-    }
-    return takes;
+    return fit_scratch(c, needed);
 }
 
 bool
@@ -772,7 +768,7 @@ render_context_draw(render_context_t* c, const r3d_instance_t* instances, int co
     const bool held = drawn_held(c, view);
     const bool still = aim_still(c, view, held);
     const bool handed_back = aim_handed_back(c, held);
-    if (!fit_scratch(c)) {
+    if (!fit_scratch(c, scratch_needed(c))) {
         return false;
     }
     raster_t* r = &c->raster;

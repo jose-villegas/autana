@@ -9898,6 +9898,14 @@ textures_left(entity_t red) {
     return renderer_mesh(red)->texturing == NULL ? ROOM_PLAIN : block->texels == NULL ? ROOM_PACK : ROOM_COPIES;
 }
 
+/* Has the red quad's scene give up all its textures but those that always draw. */
+static void
+give_all_textures(entity_t red) {
+    for (int part = 0; part < SCENE_TEXTURES_PARTS; part++) {
+        (void)scene_textures_give(columns(entity_parent(red)), (scene_textures_part_t)part);
+    }
+}
+
 /* Draws and shows the whole picture afresh, into fx.pixels. */
 static void
 show_afresh(void) {
@@ -9934,8 +9942,7 @@ test_textures_give_way_to_a_draw_until_it_fits(void) {
     for (int fillers = FILLERS; fillers >= 0 && seen[ROOM_COPIES] == 0; fillers--) {
         TEST_ASSERT_TRUE(renderer_set_textured(red, false, NULL));
         render_context_drop_scratch(render_context_main());
-        (void)scene_textures_yield(&(scene_t*){columns(entity_parent(red))}, 1);
-        (void)scene_textures_yield(&(scene_t*){columns(entity_parent(red))}, 1);
+        give_all_textures(red);
         void* taken = leave_one_block(needed + ((size_t)FILLERS * FILLER_BYTES));
         for (int i = 0; i < fillers; i++) { /* a small request is not rounded up, as the room's is */
             void** filler = memory_alloc(FILLER_BYTES, MEMORY_APP);
@@ -9978,11 +9985,75 @@ test_textures_in_the_pack_draw_the_same_picture(void) {
     show_afresh();
     memcpy(fx.held, fx.pixels, sizeof(uint16_t) * SIZE * SIZE);
     TEST_ASSERT_EQUAL_INT(ROOM_COPIES, textures_left(red));
-    TEST_ASSERT_NOT_NULL(scene_textures_yield(&(scene_t*){columns(entity_parent(red))}, 1));
+    TEST_ASSERT_TRUE(scene_textures_give(columns(entity_parent(red)), SCENE_TEXTURES_TEXELS));
     TEST_ASSERT_EQUAL_INT(ROOM_PACK, textures_left(red));
     TEST_ASSERT_EQUAL_INT(0, shown_differing_from(fx.held));
     TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
     TEST_ASSERT_EQUAL_INT(ROOM_COPIES, textures_left(red));
+}
+
+/* Textures turned on again are tinted afresh: their tints pointed into the
+ * pack, and now go with their copies. */
+static void
+test_textures_turned_on_again_have_tints_of_their_copies(void) {
+    entity_t red;
+    show_textured_pair(&red);
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    TEST_ASSERT_TRUE(scene_textures_give(columns(entity_parent(red)), SCENE_TEXTURES_TEXELS));
+    render_textured_pair();
+    TEST_ASSERT_NOT_NULL(renderer_mesh(red)->tints);
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    TEST_ASSERT_NULL(renderer_mesh(red)->tints);
+    render_textured_pair();
+    TEST_ASSERT_NOT_NULL(renderer_mesh(red)->tints);
+}
+
+/* A picture always draws, so its textures are never freed: refused frame after
+ * frame it makes no tints, and has them once there is room. */
+static void
+test_a_picture_refused_its_draw_has_its_tints_once_there_is_room(void) {
+    entity_t red;
+    show_textured_pair(&red);
+    scene_unload_all();
+    make_textured_pack(TEXTURE_PICTURE);
+    red = entity_find(show("test_pair"), name_hash("red"));
+    frame(16);
+    render_context_drop_scratch(render_context_main());
+    void* taken = take_app_heap(HEAP_SCRAP_BYTES);
+    for (int i = 0; i < 2; i++) {
+        frame(16);
+        TEST_ASSERT_EQUAL_HEX16(SENTINEL, pixel(0.0F));
+        TEST_ASSERT_NULL(renderer_mesh(red)->tints);
+        TEST_ASSERT_TRUE(columns(entity_parent(red))->tints_due);
+    }
+    TEST_ASSERT_NOT_NULL(renderer_mesh(red)->texturing);
+    give_app_heap(taken);
+    frame(16);
+    TEST_ASSERT_NOT_EQUAL_HEX16(SENTINEL, pixel(0.0F));
+    TEST_ASSERT_NOT_NULL(renderer_mesh(red)->tints);
+}
+
+/* A loaded scene that is not drawn gives up its textures to the draw too. */
+static void
+test_a_scene_not_drawn_gives_its_textures_up_too(void) {
+    entity_t hidden;
+    show_textured_pair(&hidden);
+    TEST_ASSERT_TRUE(renderer_set_textured(hidden, true, NULL));
+    entity_set_enabled(entity_parent(hidden), false);
+    const entity_t red = entity_find(show("test_pair"), name_hash("red"));
+    TEST_ASSERT_TRUE(renderer_set_textured(red, true, NULL));
+    render_textured_pair();
+    const size_t needed = render_context_main()->scratch_bytes;
+    render_context_drop_scratch(render_context_main());
+    (void)scene_textures_give(columns(entity_parent(red)), SCENE_TEXTURES_TINTS);
+    (void)scene_textures_give(columns(entity_parent(hidden)), SCENE_TEXTURES_TINTS);
+
+    void* taken = take_app_heap(HEAP_SCRAP_BYTES);
+    render_textured_pair();
+    TEST_ASSERT_LESS_THAN_size_t(needed, memory_largest_block(MEMORY_APP));
+    TEST_ASSERT_EQUAL_INT(ROOM_PLAIN, textures_left(hidden));
+    TEST_ASSERT_EQUAL_INT(ROOM_PLAIN, textures_left(red));
+    give_app_heap(taken);
 }
 
 /* The red quad textured with a triangle in red and one towards blue, so with two tints. */
@@ -10709,6 +10780,9 @@ run_scene_suite(void) {
     RUN_TEST(test_textures_without_memory_for_tints_draw_the_material);
     RUN_TEST(test_textures_give_way_to_a_draw_until_it_fits);
     RUN_TEST(test_textures_in_the_pack_draw_the_same_picture);
+    RUN_TEST(test_textures_turned_on_again_have_tints_of_their_copies);
+    RUN_TEST(test_a_picture_refused_its_draw_has_its_tints_once_there_is_room);
+    RUN_TEST(test_a_scene_not_drawn_gives_its_textures_up_too);
     RUN_TEST(test_tints_pass_over_a_mesh_with_its_own_textures);
     RUN_TEST(test_tints_merge_to_the_room_left);
     RUN_TEST(test_tints_give_way_to_a_draw_that_wants_more);

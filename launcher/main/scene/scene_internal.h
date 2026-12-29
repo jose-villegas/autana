@@ -128,17 +128,26 @@ void scene_renderer_texturing_free(scene_renderer_t* r);
  * memory: `wanted` is what the draw will still take. Where the room, less
  * that and SCENE_TINTS_RESERVE_BYTES, is short of them, every drawn
  * renderer's groups merge, the least visible first over all of them, until
- * they fit; also when a draw comes to want more than the tints left. Without
- * room for any, or for the grouping, the materials draw in their own hue. */
-void scene_tints_fit(scene_t* const* scenes, int count, size_t wanted);
+ * they fit; also when a draw comes to want more than the tints left, or its
+ * scratch, taken already, `grew`. Without room for any, or for the grouping,
+ * the materials draw in their own hue. */
+void scene_tints_fit(scene_t* const* scenes, int count, size_t wanted, bool grew);
 /* Drops every tint of `scenes`, for all to be made afresh; whether any was. */
 bool scene_tints_drop(scene_t* const* scenes, int count);
 
-/* For a draw refused its memory: frees what `scenes`' textures hold that costs
- * the picture least. First their texels' copies, drawn from the pack after,
- * then all textures but those that always draw. Says which, or NULL when they
- * hold no more. Turning textures on again takes both back. */
-const char* scene_textures_yield(scene_t* const* scenes, int count);
+/* What a scene's textures hold, from what costs the picture least to give up:
+ * the tints, made again where there is room; the texels' copies, drawn from
+ * the pack after; and all textures but those that always draw. */
+typedef enum {
+    SCENE_TEXTURES_TINTS,
+    SCENE_TEXTURES_TEXELS,
+    SCENE_TEXTURES_ALL,
+    SCENE_TEXTURES_PARTS
+} scene_textures_part_t;
+
+/* Frees `part` of what `scene`'s textures hold; whether it held any. Its tints
+ * go with any part. Turning textures on again takes the rest back. */
+bool scene_textures_give(scene_t* scene, scene_textures_part_t part);
 
 /* Opens, at load, the textures of every static renderer whose mesh has some
  * that always draw (r3d_texture_mesh_always()), its tiles plain. Fails with
