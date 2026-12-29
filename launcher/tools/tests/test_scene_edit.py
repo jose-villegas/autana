@@ -17,10 +17,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from anim import clip_name  # noqa: E402
-from r3d import build_pack  # noqa: E402
+from r3d import build_pack, sh_probe_settings  # noqa: E402
 from scene import scene_edit  # noqa: E402
 from test_r3d_import import (  # noqa: E402
-    HEAD, NO_LEVELS, camera, renderer, sun_object,
+    HEAD, NO_LEVELS, REGION, camera, renderer, sun_object,
     write_import, write_scene)
 
 SUN_LINE = "rotation = [40.0, 30.0, 0.0]   # toward the front: above and to the right\n"
@@ -246,6 +246,88 @@ class SceneEditTests(unittest.TestCase):
         code, out, err = run("read", self.scene)
         self.assertEqual((code, out), (1, ""))
         self.assertIn("names must be unique", err)
+
+
+class ProbeEditTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = pathlib.Path(directory.name) / ("scene" + sh_probe_settings.REQUEST_SUFFIX)
+        self.path.write_bytes(b"# sampling\r\n")
+
+    def read(self):
+        code, out, err = run("read-probes", self.path)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
+    def test_comment_only(self):
+        result = self.read()
+        self.assertEqual(result["file"], str(self.path))
+        self.assertTrue(result["valid"])
+        self.assertIsNone(result["error"])
+        defaults = {item["key"]: item["default"] for item in result["keys"]}
+        self.assertEqual(defaults, dict(spacing="automatic", directions=sh_probe_settings.DIRECTIONS,
+                                        spp=sh_probe_settings.SPP))
+        for item in result["keys"]:
+            self.assertIsNone(item["line"])
+            self.assertIsNone(item["value"])
+
+    def test_camera_region_sets_default(self):
+        from r3d.views.probes import spacing_for
+
+        write_import(self.path.parent)
+        scene = write_scene(self.path.parent, renderer(extra="bake = true\n" + REGION) + camera(), HEAD)
+        region, near = scene_edit.import_settings.seal_camera(scene_edit.load(scene))
+        defaults = {item["key"]: item["default"] for item in self.read()["keys"]}
+        self.assertEqual(defaults["spacing"], spacing_for(*region, None, near))
+
+    def test_set_and_read_lines(self):
+        self.assertEqual(run("set-probes", self.path, "--set", "spp=2", "--set", "spacing=0.25")[0], 0)
+        self.assertEqual(self.path.read_bytes(), b"# sampling\r\nspp = 2\r\nspacing = 0.25\r\n")
+        keys = {item["key"]: item for item in self.read()["keys"]}
+        self.assertEqual(keys["spp"], dict(key="spp", value=2, line=2, default=sh_probe_settings.SPP))
+        self.assertEqual(keys["spacing"]["line"], 3)
+
+    def test_change_and_remove_keep_comments(self):
+        self.path.write_bytes(b'# sampling\r\n"spp"  =  2 # rays\r\nspacing=3 # units\r\ndirections=1_024')
+        self.assertEqual(run("set-probes", self.path, "--set", "spp=3", "--remove", "spacing")[0], 0)
+        self.assertEqual(self.path.read_bytes(), b'# sampling\r\n"spp"  =  3 # rays\r\n# units\r\ndirections=1_024')
+        self.assertIsNone(sh_probe_settings.load(self.path.with_name("scene.scene.toml")).spacing)
+
+    def test_equal_value_keeps_bytes(self):
+        original = b"directions=1_024\nspacing = 2.00 # units"
+        self.path.write_bytes(original)
+        self.assertEqual(run("set-probes", self.path, "--set", "directions=1024", "--set", "spacing=2")[0], 0)
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_fix_invalid_type_with_equal_number(self):
+        self.path.write_bytes(b"spp = 1.0 # count\n")
+        self.assertEqual(run("set-probes", self.path, "--set", "spp=1")[0], 0)
+        self.assertEqual(self.path.read_bytes(), b"spp = 1 # count\n")
+
+    def test_refused_edit_leaves_file_alone(self):
+        original = b"spp = 1\n"
+        self.path.write_bytes(original)
+        for bad in ("spacing=0", "directions=-2", "spp=true", "spp=1.0", "extra=2"):
+            with self.subTest(bad=bad):
+                first = "spp=2" if bad.startswith("spacing") else "spacing=2"
+                code, _, err = run("set-probes", self.path, "--set", first, "--set", bad)
+                self.assertEqual(code, 1)
+                self.assertIn(bad.split("=")[0], err)
+                self.assertEqual(self.path.read_bytes(), original)
+
+    def test_nonfinite_value_is_valid_json(self):
+        self.path.write_bytes(b"spacing = nan\n")
+        result = self.read()
+        self.assertFalse(result["valid"])
+        self.assertEqual(next(key["value"] for key in result["keys"] if key["key"] == "spacing"), "nan")
+
+    def test_unknown_key(self):
+        self.path.write_bytes(b"extra = 1\nspp = 2\n")
+        result = self.read()
+        self.assertFalse(result["valid"])
+        self.assertIn("extra", result["error"])
+        self.assertEqual(next(key["line"] for key in result["keys"] if key["key"] == "spp"), 2)
 
 
 WALK_KEYS = """# A walk round the box.
