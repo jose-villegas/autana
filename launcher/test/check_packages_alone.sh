@@ -73,6 +73,9 @@ for include_dir in $(package_include_dirs "$LAUNCHER_DIR"); do
         check "$package_dir" "$header" "$ALONE" "$CC_BIN" $CFLAGS $roots "$UNIT_DIR/unit.c"
         # C11 spells C++'s static_assert _Static_assert.
         printf '#define _Static_assert static_assert\nextern "C" {\n#include "%s"\n}\n' "$header" >"$UNIT_DIR/unit.cpp"
+        if [ "$header" = kinematics/fly/fly_motion.h ]; then
+            echo 'constexpr fly_motion_tuning_t tuning = FLY_MOTION_TUNING_DEFAULT_INIT;' >>"$UNIT_DIR/unit.cpp"
+        fi
         # shellcheck disable=SC2086
         check "$package_dir" "$header" "does not compile as C++" "$CXX_BIN" $CXXFLAGS $roots "$UNIT_DIR/unit.cpp"
     done

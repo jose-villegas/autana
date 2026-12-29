@@ -38,15 +38,15 @@ typedef struct {
     float pitch_limit;                      /* steepest pitch either way, at most FLY_MOTION_PITCH_LIMIT */
 } fly_motion_tuning_t;
 
-/* The tuning a flight takes when its caller has no other. */
-#define FLY_MOTION_TUNING_DEFAULT                                                                                      \
-    ((fly_motion_tuning_t){                                                                                            \
+#define FLY_MOTION_TUNING_DEFAULT_INIT                                                                                 \
+    {                                                                                                                  \
         .speed_step = FLY_MOTION_SPEED_STEP,                                                                           \
         .speed_min_ratio = FLY_MOTION_SPEED_MIN_RATIO,                                                                 \
         .speed_max_ratio = FLY_MOTION_SPEED_MAX_RATIO,                                                                 \
         .radians_per_pixel = FLY_MOTION_RADIANS_PER_PIXEL,                                                             \
         .pitch_limit = FLY_MOTION_PITCH_LIMIT,                                                                         \
-    })
+    }
+#define FLY_MOTION_TUNING_DEFAULT ((fly_motion_tuning_t)FLY_MOTION_TUNING_DEFAULT_INIT)
 
 typedef struct {
     transformf_t pose;

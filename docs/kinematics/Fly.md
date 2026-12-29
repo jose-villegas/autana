@@ -18,7 +18,7 @@ Keys move the transform, a drag turns it with a level horizon, and a wheel scale
 | Constant | Purpose |
 |---|---|
 | `FLY_MOTION_START_SPEED` | A start speed in metres per second, for a scene measured in metres |
-| `FLY_MOTION_TUNING_DEFAULT` | The tuning built from the defaults below |
+| `FLY_MOTION_TUNING_DEFAULT` | C expression built from `FLY_MOTION_TUNING_DEFAULT_INIT`, the brace initializer for C and C++20 |
 | `FLY_MOTION_SPEED_STEP` | Default speed ratio per wheel notch |
 | `FLY_MOTION_SPEED_MIN_RATIO`, `FLY_MOTION_SPEED_MAX_RATIO` | Default speed bounds, as multiples of the start speed |
 | `FLY_MOTION_RADIANS_PER_PIXEL` | Default turn per pixel of drag |
