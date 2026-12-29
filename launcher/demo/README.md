@@ -15,7 +15,7 @@ product the build fetches by its row in `launcher/bakes.lock`
   lives beside the scene. MTL and attribution stay
   text. Fetch sources with `git lfs pull --exclude=""` before importing or
   rendering a reference.
-- [Capybara](capybara/capybara.scene.toml) stands on a meadow, a plain square, under
+- [Capybara](capybara/capybara.scene.toml), modelled by Javiera Krinfokai, stands on a meadow, a plain square, under
   one sun, lit directly and baked per vertex. Its
   [import](capybara/capybara.import.toml) names the Blender source, whose glTF
   export is a cached bake the import reads the bind pose from; the

@@ -47,4 +47,5 @@ Autana has one maintainer and is not affiliated with Waveshare or Espressif.
 ## Model credits
 
 Bistro: [Amazon Lumberyard Bistro](http://developer.nvidia.com/orca/amazon-lumberyard-bistro), Amazon Lumberyard 2017, NVIDIA ORCA, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), [reduced](launcher/demo/bistro/source/copyright.txt).
-Sponza: [Crytek Sponza](https://casual-effects.com/data/), Frank Meinl, Crytek, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Both converted for the board, with baked light.
+Sponza: [Crytek Sponza](https://casual-effects.com/data/), Frank Meinl, Crytek, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Bistro and Sponza are converted for the board, with baked light.
+Capybara: Javiera Krinfokai.
