@@ -327,6 +327,63 @@ class WallTests(unittest.TestCase):
         _, (wall,) = found(house(pane=None, steps=6))
         self.assertAlmostEqual(wall.shape.area, WIDE * HIGH - 80 * 100, delta=1)
 
+    @staticmethod
+    def doorway(*depths, box=(160.0, 0.0, 240.0, 220.0)):
+        """A wall whose opening `box` reaches the ground, a board that far off its plane in each part of its width."""
+        left, bottom, right, top = box
+        scene = grid(Scene(), (0, 0, left, HIGH), 0.0, 6, 0)
+        grid(grid(scene, (right, 0, WIDE, HIGH), 0.0, 6, 0), (left, top, right, HIGH), 0.0, 6, 0)
+        edges = np.linspace(left, right, len(depths) + 1)
+        for k, depth in enumerate(depths):
+            if depth is not None:
+                grid(scene, (edges[k], bottom, edges[k + 1], top), depth, 12, 1, 1)
+        return scene
+
+    @needs_llvm
+    def test_a_door_that_reaches_the_ground_goes_whole(self):
+        """Its leaves do not span the opening alone, and one may lie deeper in the wall."""
+        deep = walls.BEHIND * TEXEL
+        for depths in ((-6.0, -6.0), (-6.0, -0.9 * deep)):
+            src, (wall,) = found(self.doorway(*depths))
+            self.assertEqual(len(wall.rows), len(src.tri_v))
+            self.assertAlmostEqual(wall.shape.area, WIDE * HIGH, delta=2)
+
+    @needs_llvm
+    def test_a_shop_front_of_windows_takes_its_door(self):
+        """Less wood than windows and door, but the windows are the front's own: it is no frame round a facade."""
+        panes, door = ((10, 60, 150, 310), (330, 60, 470, 160)), (160, 0, 320, 220)
+        scene = Scene()
+        for box in ((0, 0, 10, HIGH), (150, 0, 160, HIGH), (10, 0, 150, 60), (10, 310, 150, HIGH), (160, 220, 320, HIGH),
+                    (320, 0, 330, HIGH), (470, 0, WIDE, HIGH), (330, 0, 470, 60), (330, 160, 470, HIGH)):
+            grid(scene, box, 0.0, 2, 0)
+        for box in (*panes, door):
+            grid(scene, box, -12.0, 12, 1)
+        src, (wall,) = found(scene)
+        self.assertAlmostEqual(wall.shape.area, WIDE * HIGH, delta=2)
+        self.assertEqual(len(wall.rows), len(src.tri_v))
+
+    @needs_llvm
+    def test_a_house_far_behind_a_door_does_not_keep_it_open(self):
+        src, both = found(grid(self.doorway(-6.0), (0, 0, WIDE, HIGH), -2 * walls.DEEP * TEXEL, 12, 2))
+        front = max(both, key=lambda wall: wall.plane)
+        self.assertAlmostEqual(front.shape.area, WIDE * HIGH, delta=2)
+        self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), front.rows).all())
+
+    @needs_llvm
+    def test_an_opening_at_the_ground_that_leads_on_stays_open(self):
+        """A passage, a shop deeper than the wall, and a door that closes half of its opening."""
+        deep = walls.BEHIND * TEXEL
+        for depths in ((None,), (-1.5 * deep,), (-6.0, None)):
+            with self.subTest(depths):
+                src, (wall, *_) = found(self.doorway(*depths))
+                self.assertAlmostEqual(wall.shape.area, WIDE * HIGH - 80 * 220, delta=2)
+                self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 1), wall.rows).any())
+
+    @needs_llvm
+    def test_a_window_may_be_deeper_than_a_door(self):
+        _, (wall, *_) = found(house(steps=6, pane=-1.5 * walls.BEHIND * TEXEL))
+        self.assertAlmostEqual(wall.shape.area, WIDE * HIGH, delta=1)
+
     @needs_llvm
     def test_a_wall_leaves_the_front_across_the_house(self):
         """A look in at the back meets the front's blinds from inside. The street sees them."""
@@ -342,6 +399,23 @@ class WallTests(unittest.TestCase):
             (normals[:, 2] > 0) == (points[:, 2] > deep / 2), 1.0, np.inf), held=held)
         rear, = (wall for wall in both if wall.axes[2][2] < 0)
         self.assertFalse(np.isin(np.flatnonzero(src.tri_o == 1), rear.rows).any())
+
+    @needs_llvm
+    def test_a_frame_leaves_the_facade_inside_it_to_its_own_wall(self):
+        """Stone round a whole front, open at the ground, with brick close behind."""
+        scene = Scene()
+        for box in ((0, 0, 40, 400), (560, 0, 600, 400), (40, 360, 560, 400)):
+            grid(scene, box, 0.0, 6, 0)
+        src, both = found(grid(scene, (40, 0, 560, 360), -10.0, 12, 1))
+        front, = (wall for wall in both if wall.plane < -5)
+        self.assertTrue(np.isin(np.flatnonzero(src.tri_o == 1), front.rows).all())
+        self.assertFalse(any((src.tri_o[wall.rows] == 1).any() for wall in both if wall is not front))
+
+    @needs_llvm
+    def test_a_doors_own_picture_goes_into_the_wall_around_it(self):
+        """Large leaves are a wall of their own at first; the arch between the two would be torn."""
+        src, (wall,) = found(self.doorway(-LAYER - 6.0, box=(160.0, 0.0, 320.0, 260.0)))
+        self.assertEqual(len(wall.rows), len(src.tri_v))
 
     @needs_llvm
     def test_the_outline_covers_a_pane_taken_from_an_opening_at_its_edge(self):
