@@ -1100,7 +1100,7 @@ def main():
                 if args.require_pin and drift:
                     errors.append(f"{build['variant']}: IDF drift: {drift}")
                 build["report"] = check(placements, build["placed_inputs"], build["variant"], build["owned"], active, build["idf_commit"], pin["commit"], exact=not args.update_budgets, linker_entries=build["linker_entries"], inlines=build.get("inlines", ()), inspect_inline=args.check or args.update_budgets)
-                if not build["report"]:
+                if args.check and not build["report"]:
                     raise ValueError("no budgeted IRAM sites")
             except ValueError as error:
                 errors.append(f"{build['variant']}: {error}")

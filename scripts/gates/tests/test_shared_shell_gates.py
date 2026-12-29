@@ -95,7 +95,9 @@ class ShellGateTests(ShellGateTestCase):
 
     def test_empty_script_scans(self):
         self.git('init', '-q')
-        for script, shell in [('exec-bits', self.shell), ('shell-scripts', 'bash')]:
+        # On Windows a bare bash can be WSL's.
+        bash = self.shell if os.name == 'nt' else 'bash'
+        for script, shell in [('exec-bits', self.shell), ('shell-scripts', bash)]:
             with self.subTest(script=script):
                 gate = ROOT / f'scripts/gates/check-{script}.sh'
                 result = subprocess.run([shell, str(gate)], cwd=self.root, capture_output=True, text=True)

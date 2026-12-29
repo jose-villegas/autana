@@ -10,9 +10,9 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "scripts/gates")]
 from scripts.lib import local_schedule  # noqa: E402
-from scripts.gates import check_workflows  # noqa: E402
+import check_workflows  # noqa: E402
 
 MAIN = "refs/heads/main"
 BRANCH = "refs/heads/feature/x"
