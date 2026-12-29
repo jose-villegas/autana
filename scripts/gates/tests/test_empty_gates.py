@@ -9,6 +9,30 @@ import unittest
 import gate_tree
 
 GATES = Path(__file__).resolve().parents[1]
+FULL_SCANS = """\
+check_autana_source .
+check_comment_layers
+check_comment_length
+check_comment_symbols
+check_device_access
+check_file_headers
+find_narrative_comments --tombstones
+check_skip_facts .
+check_workflows
+check_suite_guards --launcher .
+check_magic_numbers --report
+check_style_audit --rule INCLUDE-DIRECTION
+check_style_audit
+check_doc_index
+check_doc_generated
+check_doc_constants
+check_doc_citations
+check_package_docs --root .
+check_generated_files
+check_generated_files --check-table
+check_format_roles notes.txt
+check_doc_constants --docs-ref HEAD
+strip_comment_rules --check ."""
 
 
 class EmptyScanTests(unittest.TestCase):
@@ -23,17 +47,7 @@ class EmptyScanTests(unittest.TestCase):
         with gate_tree.temporary_tree([("notes.txt", "unrelated")]) as root:
             gate_tree.commit(root, ".")
             (root / "scripts/autana/tests").mkdir(parents=True)
-            for command in (
-                "check_autana_source .", "check_comment_layers", "check_comment_length",
-                "check_comment_symbols", "check_device_access", "check_file_headers",
-                "find_narrative_comments --tombstones", "check_skip_facts .", "check_workflows",
-                "check_suite_guards --launcher .", "check_magic_numbers --report",
-                "check_style_audit --rule INCLUDE-DIRECTION", "check_style_audit",
-                "check_doc_index", "check_doc_generated", "check_doc_constants", "check_doc_citations",
-                "check_package_docs --root .", "check_generated_files", "check_generated_files --check-table",
-                "check_format_roles notes.txt", "check_doc_constants --docs-ref HEAD",
-                "strip_comment_rules --check .",
-            ):
+            for command in FULL_SCANS.splitlines():
                 with self.subTest(command=command):
                     self.assert_empty(root, command)
 
