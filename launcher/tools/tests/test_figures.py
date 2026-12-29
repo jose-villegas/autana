@@ -238,7 +238,8 @@ class RepeatedFrameTests(Folder):
         sequence = [3, 4, 5, 4, 3]
         self.assertEqual(self.total_for(sequence, 80), 5 * 80)
         slots = []
-        for frame, delay in zip(self.frames_of(self.folder / "a.webp"), figures.animation_delays(self.folder / "a.webp")):
+        clip = self.folder / "a.webp"
+        for frame, delay in zip(self.frames_of(clip), figures.animation_delays(clip)):
             slots += [COLOURS.index(tuple(frame[0, 0]))] * (delay // 80)
         self.assertEqual(slots, sequence)
 
