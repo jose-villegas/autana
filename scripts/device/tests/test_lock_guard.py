@@ -39,6 +39,7 @@ from console_protocol import TUNE_END, TUNE_ERR
 BOARD_A = "90:70:69:FE:A3:08"
 BOARD_B = "90:70:69:FE:B1:22"
 CANCELLATION_TIMEOUT_SECONDS = 5
+CLI_TIMEOUT_SECONDS = 90
 
 
 def usb(serial, port):
@@ -133,8 +134,9 @@ class HoldProcessTests(Store):
             self.assertTrue(ready.exists())
         return process
 
-    def wait_for_queue(self, count, *, cancelled=None):
-        deadline = time.monotonic() + (CANCELLATION_TIMEOUT_SECONDS if cancelled else 20)
+    def wait_for_queue(self, count, *, cancelled=None, deadline=None):
+        if deadline is None:
+            deadline = time.monotonic() + (CANCELLATION_TIMEOUT_SECONDS if cancelled else 20)
         while True:
             pending = self.store.status(BOARD_A)["queue"]
             alive = cancelled and self.store.owner_alive(cancelled)
@@ -186,40 +188,30 @@ class HoldProcessTests(Store):
         self.assertIsNotNone(self.store.status(BOARD_A)["reclaimable"])
 
     def test_real_cli_cancelled_take_gives_up_fifo_place(self):
-        taken = self.run_command("take", "bench", env=self.environment)
-        self.assertEqual(taken.returncode, 0, taken.stderr)
+        token = self.store.acquire(BOARD_A, "bench", "take")["token"]
         launcher = ENGINE / "tools" / ("autana.cmd" if os.name == "nt" else "autana")
-        command = [str(launcher), "--board", BOARD_A, "--wait", "600",
-                   "lock", "take", "cancelled"]
-        first = self.start_process(command)
-        ticket = self.queued_waiter()
-        next_waiter = self.start_waiter(wait="600")
-        self.wait_for_queue(2)
+        wait = str(device_lock.DEFAULT_STALE_SECONDS)
+        deadline = time.monotonic() + CLI_TIMEOUT_SECONDS
+        first = self.start_process([str(launcher), "--board", BOARD_A, "--wait", wait,
+                                    "lock", "take", "cancelled"])
+        ticket = self.queued_waiter(deadline)
+        next_waiter = self.start_process(self.command("run", "--", sys.executable, "-c", "pass", wait=wait))
+        head, following = self.wait_for_queue(2, deadline=deadline)
+        self.assertEqual(head["ticket"], ticket["ticket"])
+        # autana names itself in --owner. The ticket PID belongs to its device child, even through cmd.exe.
+        autana_pid = int(ticket["owner"].rsplit(":", 1)[1])
+        self.assertNotEqual(autana_pid, ticket["pid"])
+        self.assertIsNone(first.poll())
         if os.name == "nt":
-            parents = subprocess.check_output(
-                ["powershell.exe", "-NoProfile", "-Command",
-                 f"$ancestor = {ticket['pid']}; "
-                 "$deadline = (Get-Date).AddSeconds(10); "
-                 "do { $entry = Get-CimInstance Win32_Process -Filter "
-                 "('ProcessId=' + $ancestor); $ancestor = $entry.ParentProcessId } "
-                 "while ($entry.CommandLine -notmatch 'scripts[\\\\/]autana[\\\\/]autana.py' "
-                 "-and $ancestor -and (Get-Date) -lt $deadline); "
-                 "if ($entry.CommandLine -notmatch 'scripts[\\\\/]autana[\\\\/]autana.py') "
-                 "{ throw 'autana interpreter not found' }; $entry.ProcessId"],
-                text=True)
-            autana_pid = int(parents.strip())
-            subprocess.run(["taskkill", "/F", "/PID", str(autana_pid)], check=True,
-                           capture_output=True)
+            os.kill(autana_pid, signal.SIGTERM)
         else:
-            autana_pid = int(device_lock.linux_stat_fields(ticket["pid"])[1])
-            arguments = Path(f"/proc/{autana_pid}/cmdline").read_bytes().split(b"\0")
-            self.assertIn(str(ENGINE / "scripts/autana/autana.py").encode(), arguments,
-                          "refusing to kill a process that is not the autana interpreter")
-            os.kill(autana_pid, signal.SIGKILL)
-        first.communicate(timeout=15)
-        self.wait_for_queue(1, cancelled=ticket)
-        self.store.release(BOARD_A, taken.stdout.strip())
-        stdout, stderr = next_waiter.communicate(timeout=15)
+            self.assertEqual(autana_pid, first.pid)
+            first.kill()
+        [remaining] = self.wait_for_queue(1, cancelled=ticket, deadline=deadline)
+        self.assertEqual(remaining["ticket"], following["ticket"])
+        first.communicate(timeout=deadline - time.monotonic())
+        self.store.release(BOARD_A, token)
+        stdout, stderr = next_waiter.communicate(timeout=deadline - time.monotonic())
         self.assertEqual(next_waiter.returncode, 0, stdout + stderr)
         self.assertFalse(self.store.lock_path(BOARD_A).exists())
 
@@ -319,8 +311,8 @@ class HoldProcessTests(Store):
                     self.assertTrue(self.store.check_token(BOARD_A, token))
                     self.store.release(BOARD_A, token)
 
-    def queued_waiter(self):
-        [ticket] = self.wait_for_queue(1)
+    def queued_waiter(self, deadline=None):
+        [ticket] = self.wait_for_queue(1, deadline=deadline)
         pid = ticket["pid"]
         self.addCleanup(self.stop_waiter, pid, device_lock.process_start(pid))
         return ticket
