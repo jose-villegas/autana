@@ -80,9 +80,20 @@ On Sponza's floor off draws the edge of a light level across the stones. On the
 pale bricks the texture hides both the steps and the pattern.
 
 The fill reads a table of thresholds either way, all half a level when off, so
-its pixel loops are the same and the second table is 16 bytes. More light
-levels would also shrink the steps, but 64 would double every tint's 1 KB:
-about 1.2 MB more for the 1,185 tints of Bistro's street, which does not fit.
+its pixel loops are the same and the second table is 16 bytes. Both take
+the same frame time. The textured scenes' mean frame, on board 2124 from one
+image:
+
+| Scene | On, ms | Off, ms |
+|---|---:|---:|
+| Bistro's street, portrait | 61.46 | 61.44 |
+| Bistro's street, landscape | 64.69 | 64.68 |
+| Sponza's atrium, portrait | 66.85 | 66.82 |
+| Sponza's atrium, landscape | 65.09 | 65.08 |
+
+More light levels would also shrink the steps, but 64 would double every tint's
+1 KB: about 1.2 MB more for the 1,185 tints of Bistro's street, which does not
+fit.
 
 A frame record carries the setting by name
 ([SETTINGS](../../tools/Frame-Record-Format.md#settings)); an engine from
