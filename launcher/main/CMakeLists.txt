@@ -230,29 +230,19 @@ endif()
 # own declaration (main/idf_component.yml) to see its headers.
 # esp32_s3_touch_amoled_1_8 is the board's BSP. REQUIRES is read before any
 # CONFIG_* is set, so a second board brings its BSP in its own component.
-set(app_reqs esp_codec_dev esp_driver_i2s math simd kinematics physics image hash collections microui esp32_s3_touch_amoled_1_8 esp_lcd heap esp_timer
+launcher_packages()
+set(app_reqs esp_codec_dev esp_driver_i2s ${all_packages} microui esp32_s3_touch_amoled_1_8 esp_lcd heap esp_timer
              esp_driver_i2c esp_driver_tsens esp_hw_support esp_psram spi_flash esp_partition
              fatfs esp_driver_sdmmc sdmmc
              esp_driver_usb_serial_jtag esp_driver_uart esp_ringbuf vfs nvs_flash esp_app_format espcoredump
              waveshare__esp_lcd_sh8601 espressif__esp_lcd_touch espressif__esp_lcd_co5300
-             # perfmon, unity, testkit and esp_mm (a perf suite's cache control) are
-             # listed unconditionally, NOT inside the block below: ESP-IDF
-             # expands REQUIRES in an early pass
-             # where CONFIG_* is not yet defined, so a Kconfig-gated REQUIRES
-             # silently does nothing; SRCS and compile definitions are
-             # evaluated later and do work, which makes the failure look
-             # baffling: the code compiles but cannot find the header.
-             #
-             # This costs release nothing. IDF puts them in the component
-             # graph either way; REQUIRES only decides whether main can see
-             # their headers. With nothing built that references them,
-             # --gc-sections drops them from the image.
-             perfmon unity testkit esp_mm)
+             # IDF expands REQUIRES before CONFIG_* exists. Keep test packages,
+             # perfmon, unity and esp_mm visible even when suites are disabled.
+             perfmon unity esp_mm)
 
 if(CONFIG_LAUNCHER_SELFTEST)
-    launcher_glob(suite_srcs "${CMAKE_CURRENT_LIST_DIR}/../test/suites/suite_*.c"
-        "${CMAKE_CURRENT_LIST_DIR}/../packages/*/tests/suite_*.c"
-        "${CMAKE_CURRENT_LIST_DIR}/../packages/*/bench/suite_*.c")
+    launcher_glob(suite_srcs "${CMAKE_CURRENT_LIST_DIR}/../test/suites/suite_*.c")
+    list(PREPEND suite_srcs ${package_suites})
     # SCOPE: full is the default and stays globbed, so nothing can lose
     # coverage by accident; a scope only ever NARROWS, and only when asked
     # for by name (CONFIG_LAUNCHER_SELFTEST_SCOPE_*, Kconfig.projbuild). The

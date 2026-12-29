@@ -34,7 +34,8 @@ class FixtureLauncher(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.launcher = Path(temp.name) / "launcher"
-        (self.launcher / "packages").mkdir(parents=True)
+        module = "packages/testkit/cmake/Package.cmake"
+        self.write(module, (ROOT / "launcher" / module).read_text(encoding="utf-8"))
 
     def write(self, path, text=""):
         target = self.launcher / path
@@ -55,12 +56,20 @@ class PackageListing(FixtureLauncher):
     def setUp(self):
         super().setUp()
         for name in ("alpha", "beta"):
+            self.write(f"packages/{name}/CMakeLists.txt")
             self.write(f"packages/{name}/include/{name}/{name}.h")
             self.write(f"packages/{name}/src/deep/{name}.c")
             self.write(f"packages/{name}/src/{name}.h")
             self.write(f"packages/{name}/tests/suite_{name}.c")
             self.write(f"packages/{name}/tests/helper.c")
         self.write("packages/loose/README.md")
+
+    def test_test_only_package_has_suites_but_no_render_target(self):
+        self.write("packages/beta/CMakeLists.txt", "set(beta_test_only TRUE)\n")
+        self.write("packages/beta/bench/suite_speed.c")
+        self.assertEqual(["alpha", "beta"], self.lines("package_list all_packages"))
+        self.assertEqual(["alpha"], self.lines("package_list render_packages"))
+        self.assertIn("packages/beta/bench/suite_speed.c", self.names("package_suites"))
 
     def test_include_roots_are_each_packages_include_folder(self):
         self.assertEqual(["packages/alpha/include", "packages/beta/include"], self.names("package_include_dirs"))
@@ -78,8 +87,8 @@ class PackageListing(FixtureLauncher):
                          self.names("package_suites"))
 
     def test_no_packages_prints_nothing_and_succeeds(self):
-        shutil.rmtree(self.launcher / "packages")
-        (self.launcher / "packages").mkdir()
+        for name in ("alpha", "beta"):
+            shutil.rmtree(self.launcher / "packages" / name)
         for function in ("package_include_dirs", "package_includes", "package_sources", "package_suites"):
             with self.subTest(function=function):
                 self.assertEqual([], self.lines(function))
