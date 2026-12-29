@@ -50,7 +50,7 @@ contact_images() {
                 --contact-shape "$shape" --contact-warp "$warp" \
                 -o "$clip.bmp" --video "$clip.avi" > "$clip-console.log" 2> "$clip.log"
             run "$PYTHON" launcher/tools/docs/figures.py clip "$clip.avi" \
-                "$RENDER_OUT/contact-$shape-warp-$warp.gif" --fps "$CONTACT_VIDEO_FPS" --crop-box $CONTACT_VIDEO_CROP
+                "$RENDER_OUT/contact-$shape-warp-$warp.webp" --fps "$CONTACT_VIDEO_FPS" --crop-box $CONTACT_VIDEO_CROP
         done
     done
 
@@ -97,7 +97,7 @@ run "$W/render_lab_render" --quarter 1 --no-hud --scene stress-few-butterflies -
     --frames "$BUTTERFLY_FRAMES" --dt "$BUTTERFLY_DT" -o "$W/butterflies-motion.bmp" \
     --video "$W/butterflies-motion.avi" 2> "$W/butterflies.log"
 run "$PYTHON" launcher/tools/docs/figures.py clip "$W/butterflies-motion.avi" \
-    "$OUT/render-lab-butterflies.gif" --fps "1000/$BUTTERFLY_DT"
+    "$OUT/render-lab-butterflies.webp" --fps "1000/$BUTTERFLY_DT"
 
 # The length of a scene's camera path in ms, as the renderer states it: path_ms SCENE.
 path_ms() {
@@ -174,7 +174,7 @@ run "$W/render_lab_render" --quarter 1 --no-hud --scene herd-8 --frames "$HERD_F
     --set render_lab.orbit_ms="$((HERD_FRAMES * HERD_DT * HERD_TURNS))" --set render_lab.orbit_zoom="$HERD_ZOOM" \
     -o "$W/herd-motion.bmp" \
     --video "$W/herd-motion.avi" 2> "$W/herd.log"
-run "$PYTHON" launcher/tools/docs/figures.py clip "$W/herd-motion.avi" "$OUT/render-lab-herd.gif" --fps "1000/$HERD_DT"
+run "$PYTHON" launcher/tools/docs/figures.py clip "$W/herd-motion.avi" "$OUT/render-lab-herd.webp" --fps "1000/$HERD_DT"
 
 # The capybara's whole run down Sponza's atrium, rest to rest, at 10 frames a
 # second: a coarser step samples a gallop stride too few times to read.
@@ -184,7 +184,7 @@ run "$W/render_lab_render" --quarter 1 --no-hud --scene capybara-sponza --frames
     --dt "$CAPYBARA_SPONZA_DT" -o "$W/capybara-sponza-motion.bmp" --video "$W/capybara-sponza-motion.avi" \
     2> "$W/capybara-sponza.log"
 run "$PYTHON" launcher/tools/docs/figures.py clip "$W/capybara-sponza-motion.avi" \
-    "$OUT/render-lab-capybara-sponza.gif" --fps "1000/$CAPYBARA_SPONZA_DT"
+    "$OUT/render-lab-capybara-sponza.webp" --fps "1000/$CAPYBARA_SPONZA_DT"
 
 # The README's capybaras: the big one's run, textures asked for, then through black to the herd. The run starts in
 # full gallop at the blue curtain, so a still of the first frame shows the demo, passes the green and the red one

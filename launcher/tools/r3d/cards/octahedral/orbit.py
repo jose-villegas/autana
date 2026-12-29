@@ -2,10 +2,10 @@
 """One prototype circled: its textured source beside its crossed cards and its octahedral views, the source in its
 albedo and each impostor as the board draws a MASK1 card: its page's tint, the mean of its cards' corner colours, lit
 at the dithered luminance level of those corners. Then each impostor dimmed with the pixels where its silhouette
-differs from the source's in magenta. Writes a looping GIF to --out.
+differs from the source's in magenta. Writes a looping WebP to --out.
 
     python launcher/tools/r3d/cards/octahedral/orbit.py SCENE.scene.toml --object NAME (--match TEXT | --material NAME)
-        --side N --out OUT.gif
+        --side N --out OUT.webp
 
 The prototype is picked as compare.py picks one. The eye circles the prototype's sphere above its centre, so the
 octahedral grid covers the upper half. Colours are unlit albedo in 8-bit display values, before the panel's RGB565.
@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'render'))
 
 from docs.figures import save_animation  # noqa: E402
-from docs.plot_style import GIF_FPS, GIF_FRAMES, GIF_MILLISECONDS_PER_SECOND  # noqa: E402
+from docs.plot_style import CLIP_FPS, CLIP_FRAMES, MILLISECONDS_PER_SECOND  # noqa: E402
 from r3d.cards.impostor import MASK_CUT, make_impostor, shape_sphere  # noqa: E402
 from r3d.cards.octahedral.compare import carved_object, prototypes  # noqa: E402
 from r3d.cards.octahedral.views import PLANE_AXES, UP_AXIS, make_view_impostor  # noqa: E402
@@ -49,10 +49,10 @@ BAYER_SIDE = 4  # the span fill's ordered dither, bayer4x4 in image/pixel/bayer.
 
 
 def eyes(centre, radius):
-    """GIF_FRAMES eye positions evenly around the up axis, ORBIT_ELEVATION_DEGREES above the centre."""
+    """CLIP_FRAMES eye positions evenly around the up axis, ORBIT_ELEVATION_DEGREES above the centre."""
     elevation = np.radians(ORBIT_ELEVATION_DEGREES)
-    turns = 2 * np.pi * np.arange(GIF_FRAMES) / GIF_FRAMES
-    offsets = np.zeros((GIF_FRAMES, 3))
+    turns = 2 * np.pi * np.arange(CLIP_FRAMES) / CLIP_FRAMES
+    offsets = np.zeros((CLIP_FRAMES, 3))
     offsets[:, PLANE_AXES[0]] = np.cos(elevation) * np.cos(turns)
     offsets[:, PLANE_AXES[1]] = np.cos(elevation) * np.sin(turns)
     offsets[:, UP_AXIS] = np.sin(elevation)
@@ -192,7 +192,7 @@ def main(argv=None):
             differences.append(captioned(Image.fromarray(marked), f'{count} px differ'))
         frames.append(np.concatenate([np.asarray(panel) for panel in panels + differences], axis=1))
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    save_animation(frames, args.out, GIF_MILLISECONDS_PER_SECOND / GIF_FPS)
+    save_animation(frames, args.out, MILLISECONDS_PER_SECOND / CLIP_FPS)
     return 0
 
 

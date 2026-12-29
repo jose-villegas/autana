@@ -7,7 +7,7 @@ of four moves vertices most.
     python launcher/tools/r3d/skin/skin_sheet.py ASSET.glb IMAGES TABLES [--sheet CLIP[:PHASE]]
 
 Needs Pillow, a C compiler and the mesh baker's dependencies. --sheet names the clip drawn; the first clip when left out.
-IMAGES receives skin-skeleton.gif, skin-weights.gif and skin-influences.png.
+IMAGES receives skin-skeleton.webp, skin-weights.webp and skin-influences.png.
 TABLES receives skin-influence-counts.md, how many source influences the
 vertices have, and skin-weight-example.md, one vertex's weights through
 quantize_weights, for generated_blocks.py --tables.
@@ -184,8 +184,8 @@ def main():
         influences, worst = influence_figure(clip, engine, radius)
     for directory in (args.images, args.tables):
         directory.mkdir(parents=True, exist_ok=True)
-    clip.save(args.images / "skin-skeleton.gif", skeleton)
-    clip.save(args.images / "skin-weights.gif", weight_frames)
+    clip.save(args.images / "skin-skeleton.webp", skeleton)
+    clip.save(args.images / "skin-weights.webp", weight_frames)
     save_png(influences, args.images / "skin-influences.png")
     (args.tables / "skin-influence-counts.md").write_text(influence_counts(asset, worst) + "\n", encoding="utf-8")
     (args.tables / "skin-weight-example.md").write_text(weight_example(asset) + "\n", encoding="utf-8")

@@ -7,7 +7,7 @@ frame, what the panel shows today between renders, is scored beside it.
 
     framegen_score.py --renderer EXE --scene KEY --scene-file SCENE.toml
         --camera NAME --size WxH --csv OUT.csv
-        [--video OUT.mp4] [--still OUT.png] [--clip OUT.gif] [--sheet OUT.png] [--work DIR]
+        [--video OUT.mp4] [--still OUT.png] [--clip OUT.webp] [--sheet OUT.png] [--work DIR]
 
 Each row also scores the cracks: the pinholes a one-pixel splat leaves
 (warp.warp), and the luma error on them with the frame before's pixel there
@@ -18,7 +18,7 @@ from the one before it (warped, its holes filled from that frame as the
 render context does), and the holes in red over the warp.
 --still writes that picture for the sampled frame whose one-step warp opens
 the most holes that are not pinholes (disocclusions and screen edges), and
---clip CLIP_FRAMES of them around it as a GIF at the display rate. --sheet
+--clip CLIP_FRAMES of them around it as a WebP at the display rate. --sheet
 writes render_compare's sheet of that frame and the sampled frame the
 generated one strays from most (true | generated | difference), and beside it
 the crops of where they differ most. --cracks writes the sampled frame whose
@@ -64,7 +64,7 @@ SAMPLE_EVERY = 20
 FRAME_POSE_LAG = 1
 HOLE_RED = (255, 0, 0)
 VIDEO_ZOOM = 2
-# A GIF's frames at the raster's own size, so a clip stays a docs-sized file.
+# A clip's frames at the raster's own size, so a clip stays a docs-sized file.
 CLIP_ZOOM = 1
 CLIP_FRAMES = 60
 MS_PER_SECOND = 1000

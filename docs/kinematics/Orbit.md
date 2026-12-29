@@ -42,7 +42,7 @@ v \gets v + (\Delta/\Delta t-v)(1-2^{-\Delta t/h_d})
 The 3D orbit shows held yaw and pitch steering, a released fling, and a reset to home.
 The pose's +z faces the target; the speed strip tracks both turns.
 
-![3D orbit with pose axes, a fading trail and pitch-limit circles through held steering, fling and reset to home; signed yaw and pitch speeds below](../images/kinematics/orbit-fling.gif)
+![3D orbit with pose axes, a fading trail and pitch-limit circles through held steering, fling and reset to home; signed yaw and pitch speeds below](../images/kinematics/orbit-fling.webp)
 
 After release, speed halves every $`h`$ seconds (`ORBIT_MOTION_FLING_HALF_LIFE_S`),
 each angle stepped by `follow_coast` ([Follow](Follow.md#coast)). A speed below

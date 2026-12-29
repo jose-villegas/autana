@@ -1,6 +1,9 @@
-"""check_doc_index.resolved_link turns a link on a page into the repository path it names."""
+"""check_doc_index.resolved_link turns a link on a page into the repository path it names; a .gif under docs/ fails."""
+import contextlib
+import io
 import pathlib
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -43,6 +46,20 @@ class ResolvedLinkTests(unittest.TestCase):
 
     def test_a_link_from_a_page_at_the_top_resolves_there(self):
         self.assertEqual(check_doc_index.resolved_link("README.md", "docs/a.md#x"), "docs/a.md")
+
+
+class GifTests(unittest.TestCase):
+    def test_a_gif_under_docs_fails_and_one_elsewhere_does_not(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            (root / "docs").mkdir()
+            (root / "README.md").write_text("# A\n", encoding="utf-8")
+            (root / "a.gif").touch()
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                self.assertEqual(check_doc_index.main(["--root", folder]), 0)
+                (root / "docs/b.gif").touch()
+                self.assertEqual(check_doc_index.main(["--root", folder]), 1)
+            self.assertIn("docs/b.gif: make it a .webp", said.getvalue())
 
 
 if __name__ == "__main__":

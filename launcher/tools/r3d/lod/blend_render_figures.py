@@ -4,7 +4,7 @@
 
 Renders the path at the finest level, with the pick's switches drawn as they are (lod.blend switch) and blended
 (lod.blend on, which dithers a mesh without morph targets), and blended again with each --morph mesh given its
-morph targets (morph_packs.py). lod-blend-pop.gif plays the whole path, the middle of each arm's frame side by
+morph targets (morph_packs.py). lod-blend-pop.webp plays the whole path, the middle of each arm's frame side by
 side, so each level switch shows as the camera closes in; a coarse lod.tolerance_px in --render makes each
 switch large enough to see. lod-blend-pop.png zooms on the frame and square
 of that middle whose frame-to-frame change differs most from the finest level's, on luma averaged over the screen door's tile
@@ -38,9 +38,9 @@ ARMS = (("finest", FINEST, False), ("switch", SWITCHES, False), ("dither", blend
         ("morph", blended("on", None), True))  # (name, settings, reads the morph packs)
 CROP = POP_SQUARE  # pixels a side of the square shown
 ZOOM = 4  # each shown pixel's side in the figures
-VIEW = 224  # pixels a side of the middle of each frame the GIF plays
-STRIDE = 3  # path frames per GIF frame
-FRAME_MS = 100  # each GIF frame, slowed so each switch can be seen
+VIEW = 224  # pixels a side of the middle of each frame the clip plays
+STRIDE = 3  # path frames per clip frame
+FRAME_MS = 100  # each clip frame, slowed so each switch can be seen
 DIFFERENCE_GAIN = 4  # the difference panels' brightness per level of difference
 
 
@@ -123,7 +123,7 @@ def main():
     frames = [row([captioned(video[i], f"{name} {i}") for name, video in videos.items()])
               for i in range(0, len(finest), STRIDE)]
     args.out.mkdir(parents=True, exist_ok=True)
-    save_animation(frames, args.out / "lod-blend-pop.gif", FRAME_MS)
+    save_animation(frames, args.out / "lod-blend-pop.webp", FRAME_MS)
     sheet = []
     for name, video in videos.items():
         if video is finest:

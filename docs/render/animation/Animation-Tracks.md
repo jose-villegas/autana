@@ -496,7 +496,7 @@ and pause on an empty or frozen previous slot return false.
 Below, a skinned mesh's clips play first to second, then to a third,
 interrupted half way by a play back to the first:
 
-![The skeleton through the three blends: the shown pose in black between the current clip alone and the previous slot](../../images/anim/anim-blend.gif)
+![The skeleton through the three blends: the shown pose in black between the current clip alone and the previous slot](../../images/anim/anim-blend.webp)
 
 ![Blend weight against app time, ramping 0 to 1 after each play and restarting from the frozen pose at the interruption; below, one joint's turn as shown, as the current clip alone and in the previous slot](../../images/anim/anim-blend.png)
 

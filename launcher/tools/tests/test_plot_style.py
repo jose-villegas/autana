@@ -1,11 +1,11 @@
-"""plot_style saves figures and global-palette GIFs and closes what it opens."""
+"""plot_style saves figures and lossless animations and closes what it opens."""
 import pathlib
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from docs import figures, plot_style
+from docs import plot_style
 
 from PIL import Image
 
@@ -19,7 +19,7 @@ class SaveTests(unittest.TestCase):
             self.assertTrue(path.read_bytes().startswith(b"\x89PNG"))
         self.assertNotIn(fig.number, plot_style.plt.get_fignums())
 
-    def test_gif_global_palette_frames_and_close(self):
+    def test_an_animation_keeps_its_frames_and_closes_the_figure(self):
         frames = 5
         fig, axis = plot_style.subplots(1, 1, (2, 2))
         line, = axis.plot([], [], color=plot_style.SLOTS[0])
@@ -31,19 +31,11 @@ class SaveTests(unittest.TestCase):
             line.set_data([0, index + 1], [0, index + 1])
 
         with tempfile.TemporaryDirectory() as directory:
-            path = pathlib.Path(directory) / "deep" / "chart.gif"
+            path = pathlib.Path(directory) / "deep" / "chart.webp"
             plot_style.save_animation(fig, draw, frames, path, fps=10)
-            with Image.open(path) as gif:
-                self.assertEqual(gif.n_frames, frames)
-                self.assertEqual(gif.getpalette()[:3], [255, 255, 255])
-                self.assertEqual(len(gif.getpalette()) // 3, figures.GIF_COLOURS)
-                self.assertEqual(gif.info["loop"], 0)
-                self.assertNotIn("comment", gif.info)
-                palette = gif.getpalette()
-                for index in range(frames):
-                    gif.seek(index)
-                    self.assertTrue(set(gif.convert("RGB").getdata()) <=
-                                    set(zip(palette[::3], palette[1::3], palette[2::3])))
+            with Image.open(path) as clip:
+                self.assertEqual((clip.n_frames, clip.info["loop"]), (frames, 0))
+                self.assertEqual(clip.convert("RGB").getpixel((0, 0)), (255, 255, 255))
             first = path.read_bytes()
             self.assertNotIn(fig.number, plot_style.plt.get_fignums())
             fig, axis = plot_style.subplots(1, 1, (2, 2))

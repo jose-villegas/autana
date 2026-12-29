@@ -1,4 +1,4 @@
-"""figures.py writes every doc PNG and GIF one way: PNGs without metadata, GIFs on the one global palette."""
+"""figures.py writes every doc PNG and animation one way: PNGs without metadata, and clips cut from AVIs."""
 import pathlib
 import struct
 import subprocess
@@ -8,20 +8,16 @@ import unittest
 from unittest import mock
 
 import numpy as np
-from PIL import Image, PngImagePlugin
+from PIL import Image, ImageSequence, PngImagePlugin
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from docs import figures, plot_style  # noqa: E402
+from docs import figures  # noqa: E402
 from render.check_avi import read_video  # noqa: E402
 from test_render_compare import avi_bytes  # noqa: E402
 
 
-THEME = ("#ffffff", "#000000", plot_style.INK, plot_style.MUTED, plot_style.FAINT, *plot_style.SLOTS,
-         plot_style.DARK_BACKGROUND, plot_style.DARK_INK, plot_style.DARK_MUTED, plot_style.DARK_FAINT)
-
-
-def palette_colours():
-    return [tuple(int(v) for v in row) for row in figures.gif_palette()[0]]
+# Colours to tell frames apart by.
+COLOURS = [figures.index_hue(index, byte=True) for index in range(101)]
 
 
 class Folder(unittest.TestCase):
@@ -30,68 +26,22 @@ class Folder(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.folder = pathlib.Path(directory.name)
 
-    def gif_frames(self, path):
-        with Image.open(path) as gif:
-            frames = []
-            for index in range(gif.n_frames):
-                gif.seek(index)
-                frames.append(np.asarray(gif.convert("RGB")))
-            return frames, gif.info
+    def frames_of(self, path):
+        with Image.open(path) as clip:
+            return [np.asarray(frame.convert("RGB")) for frame in ImageSequence.Iterator(clip)]
 
 
-class PaletteTests(unittest.TestCase):
-    def test_the_palette_is_one_full_table_of_distinct_colours_led_by_the_theme(self):
-        colours = palette_colours()
-        self.assertEqual(len(colours), figures.GIF_COLOURS)
-        self.assertEqual(len(set(colours)), figures.GIF_COLOURS)
-        self.assertEqual(colours[:2], [(255, 255, 255), (0, 0, 0)])
-
-    def test_a_theme_that_no_longer_fits_beside_the_fitted_colours_is_refused(self):
-        with mock.patch.object(figures, "GIF_FITTED", figures.GIF_FITTED[1:]):
-            with self.assertRaisesRegex(ValueError, "not 256"):
-                figures.gif_palette.__wrapped__()
-
-    def test_nearest_picks_the_closest_row(self):
-        table = np.array([[0.0, 0, 0], [1, 0, 0], [0, 5, 0]])
-        points = np.array([[0.9, 0, 0], [0, 4, 0], [0.1, 0.1, 0]] * 5000)
-        self.assertEqual(figures.nearest(points, table).tolist(), [1, 2, 0] * 5000)
-
-    def test_packed_colours_round_trip(self):
-        colours = np.array([[0, 0, 0], [255, 255, 255], [1, 2, 3], [200, 100, 50]], np.uint8)
-        self.assertEqual(figures.unpacked_colours(figures.packed_colours(colours)).tolist(), colours.tolist())
-
-
-class SaveGifTests(Folder):
-    def test_every_gif_carries_the_global_palette_and_palette_colours_come_back_exact(self):
-        colours = palette_colours()
-        frames = [np.full((4, 4, 3), colours[index], np.uint8) for index in (0, 7, 200)]
-        figures.save_gif(frames, self.folder / "deep/a.gif", 100)
-        figures.save_gif([np.full((2, 3, 3), colours[50], np.uint8)], self.folder / "b.gif", 100)
-        for name in ("deep/a.gif", "b.gif"):
-            with Image.open(self.folder / name) as gif:
-                self.assertEqual(gif.getpalette()[:3 * figures.GIF_COLOURS], [v for c in colours for v in c])
-        shown, info = self.gif_frames(self.folder / "deep/a.gif")
-        self.assertEqual([tuple(frame[0, 0]) for frame in shown], [colours[0], colours[7], colours[200]])
-        self.assertEqual((info["loop"], info["duration"]), (0, 100))
-
-    def test_an_off_palette_colour_takes_its_nearest_entry_in_oklab(self):
-        colour = np.array([[222, 179, 94]], np.uint8)
-        table = np.array(palette_colours(), np.uint8)
-        expected = table[figures.nearest(figures.oklab(colour), figures.oklab(table))[0]]
-        figures.save_gif([np.tile(colour, (3, 3, 1))], self.folder / "a.gif", 50)
-        shown, _ = self.gif_frames(self.folder / "a.gif")
-        self.assertEqual(tuple(shown[0][1, 1]), tuple(expected))
-
+class SaveAnimationTests(Folder):
     def test_pillow_images_and_arrays_give_the_same_bytes_every_time(self):
         rng = np.random.default_rng(3)
         frames = [rng.integers(0, 256, (8, 8, 3), dtype=np.uint8) for _ in range(3)]
-        figures.save_gif(frames, self.folder / "a.gif", 80)
-        figures.save_gif([Image.fromarray(frame) for frame in frames], self.folder / "b.gif", 80)
-        self.assertEqual((self.folder / "a.gif").read_bytes(), (self.folder / "b.gif").read_bytes())
+        figures.save_animation(frames, self.folder / "a.webp", 80)
+        figures.save_animation([Image.fromarray(frame) for frame in frames], self.folder / "b.webp", 80)
+        self.assertEqual((self.folder / "a.webp").read_bytes(), (self.folder / "b.webp").read_bytes())
 
 
 class ClipTests(unittest.TestCase):
-    def test_a_lower_rate_shows_the_last_frame_landed_on_each_gif_frame(self):
+    def test_a_lower_rate_shows_the_last_frame_landed_on_each_shown_frame(self):
         self.assertEqual(figures.clip(range(10), 10, 5), [0, 2, 4, 6, 8])
         self.assertEqual(figures.clip(range(10), 10, 4), [1, 3, 6, 8])
 
@@ -109,45 +59,44 @@ class ClipTests(unittest.TestCase):
         self.assertEqual(figures.clip(range(100), 10, 10, seconds=0.5), [0, 1, 2, 3, 4])
 
 
-class GifFromAviTests(Folder):
+class ClipFromAviTests(Folder):
     def test_the_avi_is_resampled_and_turned_counterclockwise(self):
-        colours = palette_colours()
         frames = []
         for index in range(6):
-            picture = np.full((2, 3, 3), colours[index], np.uint8)
-            picture[0, 0] = colours[100]  # the top-left corner, to see the turn
+            picture = np.full((2, 3, 3), COLOURS[index], np.uint8)
+            picture[0, 0] = COLOURS[100]  # the top-left corner, to see the turn
             frames.append(Image.fromarray(picture))
         avi = self.folder / "clip.avi"
         avi.write_bytes(avi_bytes(3, 2, frames, 100))
-        figures.main(["clip", str(avi), str(self.folder / "clip.gif"), "--fps", "5", "--quarter", "1"])
-        shown, info = self.gif_frames(self.folder / "clip.gif")
-        self.assertEqual([tuple(frame[1, 1]) for frame in shown], [colours[0], colours[2], colours[4]])
+        figures.main(["clip", str(avi), str(self.folder / "clip.webp"), "--fps", "5", "--quarter", "1"])
+        shown = self.frames_of(self.folder / "clip.webp")
+        self.assertEqual([tuple(frame[1, 1]) for frame in shown], [COLOURS[0], COLOURS[2], COLOURS[4]])
         self.assertEqual(shown[0].shape, (3, 2, 3))
-        self.assertEqual(tuple(shown[0][2, 0]), colours[100])  # counterclockwise: top-left goes to bottom-left
-        self.assertEqual(info["duration"], 200)
+        self.assertEqual(tuple(shown[0][2, 0]), COLOURS[100])  # counterclockwise: top-left goes to bottom-left
+        self.assertEqual(figures.animation_delays(self.folder / "clip.webp"), [200] * 3)
 
     def test_crop_box_uses_the_rotated_frame(self):
-        colours = palette_colours()
-        picture = Image.new("RGB", (3, 2), colours[0])
-        picture.putpixel((0, 0), colours[100])
+        picture = Image.new("RGB", (3, 2), COLOURS[0])
+        picture.putpixel((0, 0), COLOURS[100])
         avi = self.folder / "clip.avi"
-        output = self.folder / "clip.gif"
+        output = self.folder / "clip.webp"
         avi.write_bytes(avi_bytes(3, 2, [picture], 100))
 
         figures.main(["clip", str(avi), str(output), "--fps", "10", "--quarter", "1",
                       "--crop-box", "0", "1", "1", "3"])
 
-        shown, _ = self.gif_frames(output)
+        shown = self.frames_of(output)
         self.assertEqual(shown[0].shape, (2, 1, 3))
-        self.assertEqual(tuple(shown[0][1, 0]), colours[100])
+        self.assertEqual(tuple(shown[0][1, 0]), COLOURS[100])
 
     def test_rate_replaces_the_avis_own(self):
-        frames = [Image.new("RGB", (2, 2), palette_colours()[index]) for index in range(4)]
+        frames = [Image.new("RGB", (2, 2), COLOURS[index]) for index in range(4)]
         avi = self.folder / "clip.avi"
         avi.write_bytes(avi_bytes(2, 2, frames, 100))
-        figures.animation_from_avis([avi], self.folder / "clip.gif", 5, rate=5)
-        shown, info = self.gif_frames(self.folder / "clip.gif")
-        self.assertEqual((len(shown), info["duration"]), (4, 200))
+        figures.animation_from_avis([avi], self.folder / "clip.webp", 5, rate=5)
+        shown = self.frames_of(self.folder / "clip.webp")
+        self.assertEqual(len(shown), 4)
+        self.assertEqual(figures.animation_delays(self.folder / "clip.webp"), [200] * 4)
 
 
 class SavePngTests(Folder):
@@ -177,13 +126,7 @@ def solid(colour, width=3, height=2):
 
 
 def total_ms(path):
-    """What a viewer shows: the sum of every GIF frame's duration."""
-    with Image.open(path) as gif:
-        total = 0
-        for index in range(gif.n_frames):
-            gif.seek(index)
-            total += gif.info["duration"]
-        return total
+    return sum(figures.animation_delays(path))
 
 
 class RenderSceneTests(Folder):
@@ -213,11 +156,11 @@ class RenderSceneTests(Folder):
 
 
 class ClipBase(Folder):
-    """AVIs whose every frame has its own colour, so the frames a GIF shows can be told apart."""
+    """AVIs whose every frame has its own colour, so the frames a clip shows can be told apart."""
 
     def setUp(self):
         super().setUp()
-        self.colours = palette_colours()[10:20]
+        self.colours = COLOURS[10:20]
 
     def avi(self, count=10, dt_ms=100):
         path = self.folder / "clip.avi"
@@ -225,9 +168,9 @@ class ClipBase(Folder):
         return path
 
     def shown_indexes(self, *flags, count=10, dt_ms=100):
-        out = self.folder / "clip.gif"
+        out = self.folder / "clip.webp"
         figures.main(["clip", str(self.avi(count, dt_ms)), str(out), *flags])
-        frames, _ = self.gif_frames(out)
+        frames = self.frames_of(out)
         return [self.colours.index(tuple(frame[0, 0])) for frame in frames]
 
 
@@ -254,120 +197,76 @@ class ClipFlagTests(ClipBase):
         self.assertEqual(self.shown_indexes("--fps", "10", "--first", "4", "--seconds", "0.3"), [4, 5, 6])
 
     def test_the_function_takes_the_same_flags(self):
-        out = self.folder / "f.gif"
+        out = self.folder / "f.webp"
         # The AVI's own 10 gives 2.
         figures.animation_from_avis([self.avi()], out, 20, rate=20, first=1, end=9, seconds=0.2)
-        frames, _ = self.gif_frames(out)
+        frames = self.frames_of(out)
         self.assertEqual([self.colours.index(tuple(frame[0, 0])) for frame in frames], [1, 2, 3, 4])
 
 
 class FrameRateTests(ClipBase):
     def test_a_fractional_fps_resamples_a_25_fps_clip_at_80_ms_a_frame(self):
-        out = self.folder / "clip.gif"
+        out = self.folder / "clip.webp"
         figures.main(["clip", str(self.avi(10, 40)), str(out), "--fps", "25/2"])
-        frames, _ = self.gif_frames(out)
+        frames = self.frames_of(out)
         self.assertEqual([self.colours.index(tuple(f[0, 0])) for f in frames], [0, 2, 4, 6, 8])
         self.assertEqual(total_ms(out), 5 * 80)
 
     def test_rate_on_the_command_line_replaces_the_avis_own(self):
-        # The AVI says 10 fps; at --rate 20, a 10 fps GIF takes every second frame.
+        # The AVI says 10 fps; at --rate 20, a 10 fps clip takes every second frame.
         self.assertEqual(self.shown_indexes("--fps", "10", "--rate", "20", count=8), [0, 2, 4, 6])
 
-    def test_fps_15_delays_come_from_cumulative_centiseconds(self):
-        out = self.folder / "clip.gif"
+    def test_fps_15_delays_come_from_cumulative_milliseconds(self):
+        out = self.folder / "clip.webp"
         figures.main(["clip", str(self.avi(6)), str(out), "--fps", "15", "--rate", "15"])
-        self.assertEqual(self.durations(out), [70, 60, 70, 70, 60, 70])
-        self.assertEqual(sum(self.durations(out)), 6 * 1000 / 15)
-
-    def durations(self, path):
-        with Image.open(path) as gif:
-            out = []
-            for index in range(gif.n_frames):
-                gif.seek(index)
-                out.append(gif.info["duration"])
-            return out
+        self.assertEqual(figures.animation_delays(out), [67, 66, 67, 67, 66, 67])
+        self.assertEqual(total_ms(out), 6 * 1000 / 15)
 
 
 class RepeatedFrameTests(Folder):
     def total_for(self, sequence, frame_ms):
-        colours = palette_colours()
-        figures.save_gif([solid(colours[index]) for index in sequence], self.folder / "a.gif", frame_ms)
-        return total_ms(self.folder / "a.gif")
+        figures.save_animation([solid(COLOURS[index]) for index in sequence], self.folder / "a.webp", frame_ms)
+        return total_ms(self.folder / "a.webp")
 
     def test_a_run_of_identical_frames_keeps_its_time(self):
-        self.assertEqual(self.total_for([5] * 7, 80), 7 * 80)
+        self.assertEqual(self.total_for([5] * 7 + [6], 80), 8 * 80)
 
-    def test_a_single_frame_shows_for_one_frame_time(self):
-        self.assertEqual(self.total_for([5], 80), 80)
+    def test_frames_that_never_change_are_a_still(self):
+        self.assertEqual(self.total_for([5] * 7, 80), 0)
 
     def test_a_palindrome_keeps_its_time_and_order(self):
         sequence = [3, 4, 5, 4, 3]
         self.assertEqual(self.total_for(sequence, 80), 5 * 80)
-        frames, _ = self.gif_frames(self.folder / "a.gif")
-        colours = palette_colours()
         slots = []
-        with Image.open(self.folder / "a.gif") as gif:
-            for index, frame in enumerate(frames):
-                gif.seek(index)
-                slots += [colours.index(tuple(frame[0, 0]))] * (gif.info["duration"] // 80)
+        for frame, delay in zip(self.frames_of(self.folder / "a.webp"), figures.animation_delays(self.folder / "a.webp")):
+            slots += [COLOURS.index(tuple(frame[0, 0]))] * (delay // 80)
         self.assertEqual(slots, sequence)
 
     def test_the_time_matches_whether_or_not_frames_merge_at_15_fps(self):
-        # Within one centisecond (the GIF's resolution) of frames * frame_ms, merged or not.
+        # Within one millisecond (a WebP's resolution) of frames * frame_ms, merged or not.
         frame_ms = 1000 / 15
-        for sequence in ([5] * 6, [3, 4, 5, 6, 7, 8], [3, 4, 5, 4, 3], [5]):
+        for sequence in ([5] * 6 + [6], [3, 4, 5, 6, 7, 8], [3, 4, 5, 4, 3]):
             with self.subTest(sequence=sequence):
-                self.assertLessEqual(abs(self.total_for(sequence, frame_ms) - len(sequence) * frame_ms), 10)
+                self.assertLessEqual(abs(self.total_for(sequence, frame_ms) - len(sequence) * frame_ms), 1)
 
 
-class SaveGifInputTests(Folder):
-    def gif_bytes(self, frames):
-        figures.save_gif(frames, self.folder / "x.gif", 40)
-        return (self.folder / "x.gif").read_bytes()
+class SaveAnimationInputTests(Folder):
+    def clip_bytes(self, frames):
+        figures.save_animation(frames, self.folder / "x.webp", 40)
+        return (self.folder / "x.webp").read_bytes()
 
     def test_rgba_and_palette_images_give_their_rgb_equivalents_bytes(self):
         rng = np.random.default_rng(5)
         rgb = [Image.fromarray(rng.integers(0, 256, (6, 5, 3), dtype=np.uint8)) for _ in range(2)]
-        expected = self.gif_bytes(rgb)
-        self.assertEqual(self.gif_bytes([image.convert("RGBA") for image in rgb]), expected)
+        expected = self.clip_bytes(rgb)
+        self.assertEqual(self.clip_bytes([image.convert("RGBA") for image in rgb]), expected)
         paletted = [image.convert("P") for image in rgb]
-        self.assertEqual(self.gif_bytes(paletted), self.gif_bytes([image.convert("RGB") for image in paletted]))
-        self.assertNotEqual(self.gif_bytes(paletted), expected)  # the 256-colour reduction really changed them
+        self.assertEqual(self.clip_bytes(paletted), self.clip_bytes([image.convert("RGB") for image in paletted]))
+        self.assertNotEqual(self.clip_bytes(paletted), expected)  # the 256-colour reduction really changed them
 
     def test_frames_of_different_sizes_raise(self):
         with self.assertRaises(ValueError):
-            figures.save_gif([solid((1, 2, 3), 4, 4), solid((1, 2, 3), 5, 4)], self.folder / "x.gif", 40)
-
-
-class OklabTests(Folder):
-    def test_save_gif_picks_the_oklab_nearest_entry_not_the_rgb_nearest(self):
-        table = np.array(palette_colours(), np.int64)
-        lab_table = figures.oklab(table)
-        rng = np.random.default_rng(11)
-        found = None
-        for colour in rng.integers(0, 256, (3000, 3)):
-            by_rgb = int(((table - colour) ** 2).sum(1).argmin())
-            by_lab = int(((lab_table - figures.oklab(colour[None])) ** 2).sum(1).argmin())
-            if by_rgb != by_lab:
-                found = colour, by_rgb, by_lab
-                break
-        self.assertIsNotNone(found, "no colour whose OKLab and RGB nearest entries differ")
-        colour, by_rgb, by_lab = found
-        figures.save_gif([np.tile(colour.astype(np.uint8), (2, 2, 1))], self.folder / "a.gif", 50)
-        shown, _ = self.gif_frames(self.folder / "a.gif")
-        self.assertEqual(tuple(shown[0][0, 0]), tuple(table[by_lab]))
-        self.assertNotEqual(tuple(table[by_lab]), tuple(table[by_rgb]))
-
-
-class ThemeInPaletteTests(Folder):
-    def test_the_palette_starts_with_the_theme_in_order(self):
-        self.assertEqual(palette_colours()[:len(THEME)], [figures.rgb(name) for name in THEME])
-
-    def test_every_theme_colour_round_trips_through_save_gif_exactly(self):
-        wanted = [figures.rgb(name) for name in THEME]
-        figures.save_gif([solid(colour) for colour in wanted], self.folder / "t.gif", 100)
-        shown, _ = self.gif_frames(self.folder / "t.gif")
-        self.assertEqual([tuple(int(v) for v in frame[0, 0]) for frame in shown], wanted)
+            figures.save_animation([solid((1, 2, 3), 4, 4), solid((1, 2, 3), 5, 4)], self.folder / "x.webp", 40)
 
 
 class ReadVideoTests(Folder):
@@ -433,18 +332,17 @@ class QuarterTests(Folder):
 
     EXPECTED = {0: ((2, 3), (0, 0)), 1: ((3, 2), (2, 0)), 2: ((2, 3), (1, 2)), 3: ((3, 2), (0, 1))}
 
-    def test_gif_turns_each_quarter_counterclockwise(self):
-        colours = palette_colours()
-        picture = solid(colours[5])
-        picture[0, 0] = colours[100]
+    def test_a_clip_turns_each_quarter_counterclockwise(self):
+        picture = solid(COLOURS[5])
+        picture[0, 0] = COLOURS[100]
         self.folder.joinpath("q.avi").write_bytes(avi_bytes(3, 2, [picture], 100))
         for quarter, (shape, marker) in self.EXPECTED.items():
             with self.subTest(quarter=quarter):
-                out = self.folder / f"q{quarter}.gif"
+                out = self.folder / f"q{quarter}.webp"
                 figures.main(["clip", str(self.folder / "q.avi"), str(out), "--fps", "10", "--quarter", str(quarter)])
-                shown, _ = self.gif_frames(out)
+                shown = self.frames_of(out)
                 self.assertEqual(shown[0].shape[:2], shape)
-                at = np.argwhere((shown[0] == colours[100]).all(2))
+                at = np.argwhere((shown[0] == COLOURS[100]).all(2))
                 self.assertEqual(at.tolist(), [list(marker)])
 
     def test_png_turns_each_quarter_the_same_way(self):

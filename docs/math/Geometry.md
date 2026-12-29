@@ -89,7 +89,7 @@ It rejects the box when $`d+r<0`$ and clears the plane's mask bit when
 $`d-r\ge0`$. When it returns false, the bits of planes the box crosses
 stay set; a box in a loose corner is not rejected.
 
-![Fixed observer view of boxes switching between inside, intersecting and outside as a camera moves and turns through the field](../images/math/box3-frustum.gif)
+![Fixed observer view of boxes switching between inside, intersecting and outside as a camera moves and turns through the field](../images/math/box3-frustum.webp)
 
 Boxes switch between inside, intersecting and outside as the camera moves.
 A box crossing planes separately can stay intersecting while outside the
@@ -196,7 +196,7 @@ with the squared radius (Arvo 1990<sup>[[83]](../Citations.md#arvo-1990)</sup>).
 | `spheref_overlaps_box(s, b)` | closest box point inside the sphere | $`q=\mathrm{closest\_point}(b,c)`$<br>$`\lVert q-c\rVert^2\le r^2`$ |
 | `spheref_from_spheres(s, units)` | convert position ticks to float units | $`(c\,units,\ r\,units)`$ |
 
-![Fixed view of a sphere moving past and into a box, with miss, touch and overlap states, a closest point and a dashed centre-to-closest line](../images/math/box3-sphere-overlap.gif)
+![Fixed view of a sphere moving past and into a box, with miss, touch and overlap states, a closest point and a dashed centre-to-closest line](../images/math/box3-sphere-overlap.webp)
 
 The closest box point decides whether the moving sphere misses, touches or overlaps.
 

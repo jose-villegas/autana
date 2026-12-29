@@ -23,8 +23,8 @@ Every view, drawn at the same pose:
 
 The depth and depth-tile views along a flythrough:
 
-![The depth view along a flythrough](../../images/render/sponza-depth.gif)
-![The depth-tile view along a flythrough](../../images/render/sponza-tiles.gif)
+![The depth view along a flythrough](../../images/render/sponza-depth.webp)
+![The depth-tile view along a flythrough](../../images/render/sponza-tiles.webp)
 
 | Call | What it does with the row |
 |---|---|

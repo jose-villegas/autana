@@ -136,7 +136,7 @@ An octahedral impostor stores a view of the prototype for each cell of an octahe
 upper half<sup>[[168]](../../Citations.md#brucks-2018)</sup>. A copy draws the one view whose cell holds its eye
 direction, with no blend. Its error is the jump between neighbouring views, which shrinks only as the grid grows.
 
-![A prototype circled: the source's silhouette, its crossed cards' and its octahedral views', pixels that differ from the source in magenta](../../images/render/gpu/impostor-orbit.gif)
+![A prototype circled: the source's silhouette, its crossed cards' and its octahedral views', pixels that differ from the source in magenta](../../images/render/gpu/impostor-orbit.webp)
 
 | | Crossed cards | Octahedral views |
 |---|---|---|
