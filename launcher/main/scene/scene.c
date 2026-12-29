@@ -5,7 +5,6 @@
 
 #include <assert.h>
 #include <math.h>
-#include <stdalign.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -120,7 +119,6 @@ scene_set_take(memory_take_fn take) {
     }
     const memory_take_fn replaced = kept_take;
     kept_take = take;
-    render_context_set_take(render_context_main(), take);
     return replaced;
 }
 
@@ -139,21 +137,17 @@ typedef struct {
 static scene_t*
 instantiate(const scene_asset_t* asset, const director_load_t* load) {
     size_t total = place(asset, NULL);
-    const size_t directors_at =
-        mem_carve(&total, asset->director_count * sizeof(scene_director_t), alignof(scene_director_t));
-    const size_t tracks_at = mem_carve(&total, load->unique_count * sizeof(anim_tracks_t), alignof(anim_tracks_t));
-    const size_t fields_at =
-        mem_carve(&total, (load->field_count - load->block_fields) * sizeof(anim_bound_t), alignof(anim_bound_t));
-    const size_t drivers_at =
-        mem_carve(&total, load->driver_count * sizeof(scene_director_driver_t), alignof(scene_director_driver_t));
-    const size_t enabled_at =
-        mem_carve(&total, load->enabled_count * sizeof(scene_director_enabled_t), alignof(scene_director_enabled_t));
+    const size_t directors_at = MEM_CARVE_ARRAY(&total, scene_director_t, asset->director_count);
+    const size_t tracks_at = MEM_CARVE_ARRAY(&total, anim_tracks_t, load->unique_count);
+    const size_t fields_at = MEM_CARVE_ARRAY(&total, anim_bound_t, load->field_count - load->block_fields);
+    const size_t drivers_at = MEM_CARVE_ARRAY(&total, scene_director_driver_t, load->driver_count);
+    const size_t enabled_at = MEM_CARVE_ARRAY(&total, scene_director_enabled_t, load->enabled_count);
     if (load->clip_keys > SIZE_MAX - total
         || load->time_keys > (SIZE_MAX - total - load->clip_keys) / sizeof(uint32_t)) {
         return NULL;
     }
-    const size_t times_at = mem_carve(&total, load->time_keys * sizeof(uint32_t), alignof(uint32_t));
-    const size_t slots_at = mem_carve(&total, load->clip_keys, alignof(uint8_t));
+    const size_t times_at = MEM_CARVE_ARRAY(&total, uint32_t, load->time_keys);
+    const size_t slots_at = MEM_CARVE_ARRAY(&total, uint8_t, load->clip_keys);
     uint8_t* block = scene_allocate_kept(total);
     if (block == NULL) {
         return NULL;
@@ -289,7 +283,7 @@ open_lod_bits(scene_t* scene) {
     if (words == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
     }
-    scene->lod_bits = scene_allocate(words * sizeof(uint32_t), MEMORY_INTERNAL);
+    scene->lod_bits = scene_allocate(words * sizeof(uint32_t), MEMORY_INTERNAL_FIRST);
     if (scene->lod_bits == NULL) {
         return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
     }
@@ -353,15 +347,14 @@ batch_colour_sets(const scene_asset_t* asset, const scene_asset_batch_t* row) {
 }
 
 /* The copies of each batch: its renderer's mesh, opened at colour set 0,
- * checked against every copy's set; its chunks into internal RAM, the cull's
- * first read. */
+ * checked against every copy's set. */
 static scene_failure_t
 open_batches(scene_t* scene, const asset_pack_t* pack) {
     const scene_asset_t* asset = &scene->asset;
     if (asset->batch_count == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
     }
-    scene->chunks = scene_allocate(sizeof *scene->chunks * asset->chunk_count, MEMORY_INTERNAL);
+    scene->chunks = scene_allocate(sizeof *scene->chunks * asset->chunk_count, MEMORY_INTERNAL_FIRST);
     if (scene->chunks == NULL) {
         return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
     }
@@ -725,9 +718,8 @@ prepare_writers(const scene_asset_t* asset, const asset_pack_t* pack, const char
         return scene_failure_make(SCENE_OK, ASSET_OK, id);
     }
     size_t bytes = asset->director_count * sizeof *directors->clips;
-    const size_t masks = mem_carve(&bytes, 2 * asset->entity_count * sizeof **writes, alignof(scene_field_mask_t));
-    const size_t flags =
-        mem_carve(&bytes, driven ? asset->entity_count * sizeof **protected_rows : 0, alignof(uint16_t));
+    const size_t masks = MEM_CARVE_ARRAY(&bytes, scene_field_mask_t, 2 * asset->entity_count);
+    const size_t flags = MEM_CARVE_ARRAY(&bytes, uint16_t, driven ? asset->entity_count : 0);
     const scene_anim_targets_t targets = scene_anim_targets(asset, NULL, bytes);
     if (targets.block == NULL) {
         return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, id);
@@ -865,8 +857,6 @@ forget(scene_root_t* record) {
         free_columns(scene);
         record->scene = NULL;
         if (!any_scene()) {
-            /* Nothing left to draw: drop the scratch, so whoever lent it can
-             * take it back. */
             render_context_drop_scratch(render_context_main());
         }
     }

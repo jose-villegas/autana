@@ -10,9 +10,9 @@ When a changed file is a doc image, the figure index and its thumbnails are rege
 
     python scripts/ci/refresh_branch.py BRANCH MESSAGE [--tables DIR] [FILE ...]
 
-Each FILE is a repository-relative path as the run left it; one the run deleted is deleted. REFRESH_REMOTE
-names the remote (origin by default). Exits 0 having pushed BRANCH, or 3 when main already matches
-the run and there is nothing to commit.
+Each FILE is a repository-relative path as the run left it; one the run deleted is deleted, and one main
+deleted since the run's commit stays deleted. REFRESH_REMOTE names the remote (origin by default). Exits 0
+having pushed BRANCH, or 3 when main already matches the run and there is nothing to commit.
 """
 import argparse
 import os
@@ -50,10 +50,12 @@ def refresh(root, branch, message, tables, images, remote="origin", derive=None)
             else:
                 kept[image] = None
         git("fetch", "--depth=1", remote, "main", cwd=root)
+        deleted = git("diff", "-z", "--name-only", "--no-renames", "--diff-filter=D", "HEAD", "FETCH_HEAD", cwd=root)
+        images = [image for image in images if image not in deleted.split("\0")]
         git("reset", "-q", "--hard", cwd=root)
         git("switch", "-q", "-C", branch, "FETCH_HEAD", cwd=root)
-        for image, copy in kept.items():
-            target = root / image
+        for image in images:
+            copy, target = kept[image], root / image
             if copy is None:
                 git("rm", "-q", "--ignore-unmatch", "--", image, cwd=root)
                 continue

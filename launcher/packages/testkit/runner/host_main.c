@@ -11,25 +11,22 @@
 
 static void
 list_suites(void) {
-    for (size_t i = 0; i < suites_count(); i++) {
-        puts(suites_at(i)->name);
-    }
+    SUITES_FOREACH(suite) { puts(suite->name); }
 }
 
 static int
 run_named(int argc, char** argv) {
     int errors = 0;
     for (int arg = 1; arg < argc; arg++) {
-        const suite_entry_t* suite = NULL;
-        for (size_t i = 0; i < suites_count(); i++) {
-            if (strcmp(argv[arg], suites_at(i)->name) == 0) {
-                suite = suites_at(i);
+        bool found = false;
+        SUITES_FOREACH(entry) {
+            if (strcmp(argv[arg], entry->name) == 0) {
+                entry->fn();
+                found = true;
                 break;
             }
         }
-        if (suite != NULL) {
-            suite->fn();
-        } else {
+        if (!found) {
             (void)fprintf(stderr, "Unknown suite: %s\n", argv[arg]);
             errors++;
         }
@@ -42,7 +39,7 @@ main(int argc, char** argv) {
     int errors = 0;
     if (argc == 2 && strcmp(argv[1], TESTKIT_LIST_OPTION) == 0) {
         list_suites();
-        return suites_dropped() != 0 || suites_count() == 0 ? EXIT_FAILURE : EXIT_SUCCESS;
+        return suites_dropped() != 0 || SUITES_EMPTY() ? EXIT_FAILURE : EXIT_SUCCESS;
     }
     UNITY_BEGIN();
     if (argc == 1) {
@@ -50,7 +47,7 @@ main(int argc, char** argv) {
     } else if (argc == 2 && strcmp(argv[1], TESTKIT_ON_REQUEST_OPTION) == 0) {
         errors += suites_run(true);
     } else {
-        errors += run_named(argc, argv) + suites_dropped() + (suites_count() == 0);
+        errors += run_named(argc, argv) + suites_dropped() + SUITES_EMPTY();
     }
     int failures = UNITY_END();
     return failures != 0 || errors != 0 ? EXIT_FAILURE : EXIT_SUCCESS;

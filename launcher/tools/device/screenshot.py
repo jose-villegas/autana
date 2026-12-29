@@ -18,33 +18,24 @@ rather than at the timeout. Anything else on the wire, ordinary
 ESP_LOG output in particular, is ignored rather than treated as an
 error, since the device keeps logging normally while it streams.
 
-The device streams its frame as a 24bpp BMP (see screenshot_bmp_header() in
-gfx/capture/screenshot.h), the simplest thing to emit from a microcontroller with
-no image library on it, but nothing here ever writes that BMP to disk:
-bmp_bytes_to_png() below converts it to PNG entirely in memory, and a
-capture's output gets only the PNG. This is genuinely lossless, not just
-smaller; PNG's compression is DEFLATE, the same as zlib/gzip, so every pixel
-round-trips exactly; this is not JPEG. Standard library only (zlib +
-struct), no Pillow; Pillow is not installed in the ESP-IDF python env this
-module actually runs under, so depending on it would silently produce no
-image at all. write_capture() also writes a same-named .json beside the
-.png if a SCREENSHOT_STATE: line arrived.
+The device streams a bottom-up BMP. gfx.image_io converts its rows to PNG
+in memory under ESP-IDF's Python without Pillow. write_capture() writes a
+same-named .json beside the .png if a SCREENSHOT_STATE: line arrived.
 """
 
 import base64
 import json
 import os
 import re
-import struct
 import time
 import sys
-import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts/lib"))
 
 import board_serial  # noqa: E402
+from gfx.image_io import encode_png, read_bmp, read_png  # noqa: E402
 from build.c_header import read_define  # noqa: E402
 
 # autana runs this and asks the device, never launcher/main, so the size comes from the vendor
@@ -61,8 +52,6 @@ REFUSED_PREFIX = "SCREENSHOT_REFUSED:"
 END_LINE = "SCREENSHOT_END"
 
 TRIGGER = b"SCREENSHOT\n"
-# PNG colour types: one grey, three RGB or four RGBA samples per pixel.
-PNG_GREY, PNG_RGB, PNG_RGBA = 0, 2, 6
 
 
 class ScreenshotRefused(RuntimeError):
@@ -70,68 +59,9 @@ class ScreenshotRefused(RuntimeError):
     is this exception's, e.g. "band mode, and no room in PSRAM..."."""
 
 
-def encode_png(width: int, height: int, rows, colour: int = PNG_RGB) -> bytes:
-    """An 8-bit PNG of `rows` in PNG colour type `colour`, top row first, unfiltered.
-    A chunk is a 4-byte big-endian length, the 4-byte type, the data, then a
-    big-endian CRC32 over type+data; the file is these end to end after the
-    fixed 8-byte signature."""
-    def chunk(tag, data):
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
-
-    raw = b"".join(b"\x00" + bytes(row) for row in rows)    # filter byte 0 = None
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, colour, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
-
-
 def bmp_bytes_to_png(bmp: bytes) -> bytes:
-    """Converts an in-memory 24bpp BMP (the exact bytes screenshot_dump()
-    streams, see screenshot_bmp_header()'s own comment for the byte layout)
-    into an in-memory PNG. No Pillow, no temp file: a minimal PNG is just
-    the 8-byte signature, an IHDR chunk, one IDAT chunk holding
-    zlib.compress() of the raw scanlines (each prefixed with a filter byte;
-    0 = "None" is correct and simplest here), and an empty IEND chunk.
-
-    Two orderings BMP and PNG disagree on, both handled below: BMP stores
-    rows bottom-up (screenshot_bmp_header() always writes a positive
-    biHeight; see its own comment) while PNG wants top-down, and BMP's
-    pixel order is B,G,R while PNG wants R,G,B. Getting either backwards
-    produces an image that LOOKS like a real screenshot: upside-down, or
-    blue-tinted, which is worse than no image at all.
-
-    Width/height/row-stride are read out of the BMP header rather than
-    assumed, so this keeps working unchanged if the panel resolution ever
-    does, the same "trust what the device announced" reasoning the
-    SCREENSHOT_BEGIN size check in read_screenshot() already applies.
-    """
-    if bmp[0:2] != b"BM":
-        raise ValueError("not a BMP: missing the 'BM' signature")
-
-    pixel_offset, = struct.unpack_from("<I", bmp, 10)
-    width, height = struct.unpack_from("<ii", bmp, 18)
-    bits_per_pixel, = struct.unpack_from("<H", bmp, 28)
-    if bits_per_pixel != 24:
-        raise ValueError(f"expected a 24bpp BMP, got {bits_per_pixel}bpp")
-    if height <= 0:
-        # screenshot_bmp_header() only ever writes a positive (bottom-up)
-        # height - a value <= 0 here means this isn't this tool's BMP.
-        raise ValueError(f"expected a positive (bottom-up) height, got {height}")
-
-    stride = ((width * 3 + 3) // 4) * 4     # BMP pads every row to 4 bytes
-
-    scanlines = []
-    for image_row in range(height):
-        # BMP's first stored row is the BOTTOM of the image; PNG's first
-        # written row is the TOP - so PNG row N reads BMP's stored row
-        # (height - 1 - N).
-        bmp_row = height - 1 - image_row
-        row_start = pixel_offset + bmp_row * stride
-        bgr = bmp[row_start:row_start + width * 3]
-
-        rgb = bytearray(len(bgr))
-        rgb[0::3], rgb[1::3], rgb[2::3] = bgr[2::3], bgr[1::3], bgr[0::3]
-        scanlines.append(rgb)
-
-    return encode_png(width, height, scanlines)
+    image = read_bmp(bmp)
+    return encode_png(image.width, image.height, image.rows)
 
 
 # The turn a screenshot gets when no view is asked for: landscape, the same
@@ -164,35 +94,9 @@ def turn_png(png: bytes, quarter: int) -> bytes:
     if quarter == 0:
         return png
 
-    pos = 8
-    header = None
-    compressed = bytearray()
-    while pos < len(png):
-        length, = struct.unpack_from(">I", png, pos)
-        tag = png[pos + 4:pos + 8]
-        data = png[pos + 8:pos + 8 + length]
-        if tag == b"IHDR":
-            header = struct.unpack(">IIBBBBB", data)
-        elif tag == b"IDAT":
-            compressed += data
-        pos += length + 12
-
-    if header is None:
-        raise ValueError("not a PNG: no IHDR chunk")
-    width, height, depth, colour, compression, filter_method, interlace = header
-    if (depth, colour, compression, filter_method, interlace) != (8, 2, 0, 0, 0):
-        raise ValueError("expected an 8-bit RGB PNG without interlace")
-
-    raw = zlib.decompress(compressed)
-    stride = width * 3
-    rows = []
-    for y in range(height):
-        start = y * (stride + 1)
-        if raw[start] != 0:
-            raise ValueError("expected unfiltered PNG rows")
-        rows.append(raw[start + 1:start + 1 + stride])
-
-    rows = turn_rgb_rows(rows, width, height, quarter)
+    image = read_png(png, rgb_only=True, unfiltered=True)
+    width, height = image.width, image.height
+    rows = turn_rgb_rows(image.rows, width, height, quarter)
     out_width, out_height = (height, width) if quarter % 2 else (width, height)
     return encode_png(out_width, out_height, rows)
 

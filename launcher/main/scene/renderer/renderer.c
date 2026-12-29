@@ -73,7 +73,7 @@ renderer_reserve_lod(entity_t entity, size_t words) {
         return false;
     }
     const size_t total = scene->lod_bit_words + more;
-    uint32_t* storage = scene_allocate(total * sizeof(*storage), MEMORY_INTERNAL);
+    uint32_t* storage = scene_allocate(total * sizeof(*storage), MEMORY_INTERNAL_FIRST);
     if (storage == NULL) {
         return false;
     }
@@ -285,7 +285,8 @@ shared_texturing(const scene_t* scene, int i) {
 
 /* Gives renderer `i` of `scene` its pack mesh's textures, opened once per
  * mesh id, checked against its mesh, with their texels copied out of the
- * pack. The scene holds them, shared by its renderers, until it unloads. */
+ * pack. The scene holds them, shared by its renderers, until it unloads or
+ * gives them back (scene_textures_give()). */
 static bool
 open_texturing(scene_t* scene, int i, scene_failure_t* why) {
     scene_renderer_t* r = &scene->renderers[i];
@@ -327,6 +328,12 @@ set_textured(scene_t* scene, int i, bool on, scene_failure_t* why) {
         return false;
     }
     r3d_mesh_textures_t* block = r->texturing;
+    if (on && block->texels == NULL) {
+        /* Given back: the tints made over the pack's go first, for the copies' room. Refused, they stay in the pack. */
+        (void)scene_tints_drop(&scene, 1);
+        scene->tints_due = true;
+        (void)copy_texels(block);
+    }
     /* Drawn plain a cut (MASK1) fills its whole card and a picture is blank,
      * so they never turn off, and a flat-shaded mesh, which draws plain,
      * cannot take one. Opened before a mesh swap, they must still fit the
@@ -412,6 +419,66 @@ scene_renderer_open_always(scene_t* scene) {
         tint_mesh(scene, r);
     }
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
+}
+
+/* Frees the texels' copies renderer `i` of `scene` took, drawn from the pack after; whether it had any. */
+static bool
+return_texels(const scene_t* scene, int i) {
+    const scene_renderer_t* r = &scene->renderers[i];
+    if (!r->texturing_owner || r->texturing->texels == NULL
+        || r3d_mesh_textures_to_pack(scene->pack, scene->asset.renderers[i].mesh, r->texturing) != ASSET_OK) {
+        return false;
+    }
+    memory_free(r->texturing->texels);
+    r->texturing->texels = NULL;
+    return true;
+}
+
+/* Has `mesh` draw without `block`, about to be freed. */
+static void
+forget_texturing(r3d_lit_mesh_t* mesh, const r3d_mesh_textures_t* block) {
+    if (mesh->texturing == &block->texturing) {
+        mesh->texturing = NULL;
+        mesh->tiles_plain = false;
+    }
+}
+
+/* Has renderer `i` of `scene` draw without its textures unless they always
+ * draw, and frees them; whether it held any. */
+static bool
+return_textures(scene_t* scene, int i) {
+    scene_renderer_t* r = &scene->renderers[i];
+    if (r->texturing == NULL) {
+        return false;
+    }
+    const bool always = always_textured(r);
+    const bool drew_tiles = r->mesh.texturing == &r->texturing->texturing && !r->mesh.tiles_plain;
+    if (drew_tiles) {
+        (void)set_textured(scene, i, false, NULL);
+    }
+    if (!always) {
+        scene_skinned_renderer_t* skin = &scene->skinned_renderers[r->entity];
+        forget_texturing(&skin->bind, r->texturing);
+        forget_texturing(&skin->output.mesh, r->texturing);
+        scene_renderer_texturing_free(r);
+    }
+    return drew_tiles || !always;
+}
+
+bool
+scene_textures_give(scene_t* scene, scene_textures_part_t part) {
+    bool gave = scene_tints_drop(&scene, 1) && part == SCENE_TEXTURES_TINTS;
+    scene->tints_due = true;
+    for (int i = 0; part == SCENE_TEXTURES_TEXELS && i < scene->asset.renderer_count; i++) {
+        gave |= return_texels(scene, i);
+    }
+    /* The renderers that share a block let go before its owner frees it. */
+    for (int owners = 0; part == SCENE_TEXTURES_ALL && owners < 2; owners++) {
+        for (int i = 0; i < scene->asset.renderer_count; i++) {
+            gave |= scene->renderers[i].texturing_owner == (owners == 1) && return_textures(scene, i);
+        }
+    }
+    return gave;
 }
 
 void

@@ -74,23 +74,24 @@ shell runs its systems' `app_exit` phase, which for scenes is
 the scratch, so nothing an app loaded outlives it. An app may release a scene
 itself sooner.
 
-The shell lends the manager the app arena with `scene_set_take()`. What a
-scene keeps in PSRAM, and the render context's scratch, are taken from it:
+The shell lends the manager the app arena with `scene_set_take()`. Other blocks use the heaps below.
 
 | Piece | From |
 |---|---|
 | The scene's block, its shown renderers' mesh copies, its animators' storage | the app arena |
-| The raster scratch block | the app arena |
-| Skinning output and skin light storage, while the skin's entity is active; light tables | the internal heap |
+| The raster scratch block, textures and their tints | the app heap |
+| Skinning output and skin light storage while the entity is active | `MEMORY_FAST` |
+| Light tables, LOD bits and batch chunks | `MEMORY_INTERNAL_FIRST` |
 | A development debug view's state | the PSRAM heap |
 
 - `scene_release()` frees the heap pieces only. Arena memory goes back when
   the app rewinds past it, so scenes still release in any order.
-- Releasing the last scene drops the scratch, so an app that marks before
-  `scene_load()` may rewind after `scene_release()`.
-- A scratch that must grow takes a new block and leaves the old to the arena.
-  When the arena refuses, the context keeps the old block: that frame is not
-  drawn, and a later one the block fits is.
+- Releasing the last scene frees the scratch.
+- A scratch that must grow is freed before the larger one is taken. A draw
+  still refused has the loaded scenes' textures give up memory until it fits:
+  their tints, made again in the room left, then their texels' copies (drawn
+  from the pack after, slower, the same picture), then the textures that need
+  not draw; at each step the scenes not drawn go first. The log says which.
 - `scene_load()` mounts the scene's pack; `scene_load_from()` takes a pack, so
   a test can load from one it builds.
 - The pack outlives the scene, which reads its entry and every skin, skeleton

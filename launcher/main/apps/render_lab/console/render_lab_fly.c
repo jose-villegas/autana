@@ -38,7 +38,7 @@ take_off(void) {
         .director = director,
         .home = transform_local(camera),
         /* In the world's terms, as fly_motion turns about the world's up, whatever the camera's parents. */
-        .fly = fly_motion_start(transform_world(camera), render_lab_fly_start_speed(scene_bounds(camera)),
+        .fly = fly_motion_start(transform_world(camera), fly_motion_start_speed(scene_bounds(camera)),
                                 FLY_MOTION_TUNING_DEFAULT),
     };
     if (handle_is_none(director)) {

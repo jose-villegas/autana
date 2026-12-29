@@ -151,8 +151,18 @@ test_a_pitch_limit_past_the_steepest_is_held_to_it(void) {
     TEST_ASSERT_EQUAL_FLOAT(FLY_MOTION_PITCH_LIMIT, fly.tuning.pitch_limit);
 }
 
+static void
+test_a_flight_crosses_its_scene_in_the_same_time_whatever_its_units(void) {
+    const box3f_t metres = {{0.0F, 0.0F, 0.0F}, {3.0F, 4.0F, 12.0F}}; /* 13 corner to corner */
+    const box3f_t centimetres = {vec3f_scale(metres.lo, 100.0F), vec3f_scale(metres.hi, 100.0F)};
+    TEST_ASSERT_FLOAT_WITHIN(TOLERANCE, 13.0F / FLY_MOTION_CROSSING_S, fly_motion_start_speed(metres));
+    TEST_ASSERT_FLOAT_WITHIN(1.0E-2F, 1300.0F / FLY_MOTION_CROSSING_S, fly_motion_start_speed(centimetres));
+    TEST_ASSERT_EQUAL_FLOAT(FLY_MOTION_START_SPEED, fly_motion_start_speed(box3f_empty()));
+}
+
 void
 suite_fly_motion(void) {
+    RUN_TEST(test_a_flight_crosses_its_scene_in_the_same_time_whatever_its_units);
     RUN_TEST(test_no_input_or_no_time_leaves_the_pose);
     RUN_TEST(test_forward_moves_speed_times_dt_along_the_pose_forward);
     RUN_TEST(test_right_moves_along_the_pose_right);

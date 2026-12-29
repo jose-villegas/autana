@@ -164,7 +164,7 @@ play(const water_config_t* config) {
     row.frame_us = memory_alloc((size_t)capacity * sizeof(int32_t), MEMORY_APP);
     row.update_us = memory_alloc((size_t)capacity * sizeof(int32_t), MEMORY_APP);
     row.draw_us = memory_alloc((size_t)capacity * sizeof(int32_t), MEMORY_APP);
-    report = memory_alloc(FRAME_COST_REPORT_MAX, MEMORY_INTERNAL);
+    report = memory_alloc(FRAME_COST_REPORT_MAX, MEMORY_PSRAM);
     TEST_ASSERT_TRUE(row.frame_us != NULL && row.update_us != NULL && row.draw_us != NULL && report != NULL);
     /* Untimed: the tour's upright refill. */
     (void)lab_test_frame_dt(0, false, NULL);

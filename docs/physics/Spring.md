@@ -50,7 +50,7 @@ The free ends mirror their own offset for the missing neighbour. Without
 stiffness or damping, the long-wavelength speed is $`\sqrt{T/256}`$ columns per
 tick. `SPRING_LINE_TICK_MS` sets the tick duration.
 
-![One central nudge sends a wave toward both free ends and fades to rest; the active half-open range is shaded](../images/physics/spring-line-wave.gif)
+![One central nudge sends a wave toward both free ends and fades to rest; the active half-open range is shaded](../images/physics/spring-line-wave.webp)
 
 The active range expands at most one column per tick and trims quiet ends.
 A nudge or poke uses the compact bump $`(1-t^2)^2`$ for $`\lvert t\rvert<1`$,

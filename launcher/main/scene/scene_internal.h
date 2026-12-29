@@ -131,6 +131,24 @@ void scene_renderer_texturing_free(scene_renderer_t* r);
  * they fit; also when a draw comes to want more than the tints left. Without
  * room for any, or for the grouping, the materials draw in their own hue. */
 void scene_tints_fit(scene_t* const* scenes, int count, size_t wanted);
+/* Whether SCENE_TINTS_RESERVE_BYTES stay free beside the tints held and a draw's `wanted`. */
+bool scene_tints_have_room(size_t wanted);
+/* Drops every tint of `scenes`, for all to be made afresh; whether any was. */
+bool scene_tints_drop(scene_t* const* scenes, int count);
+
+/* What a scene's textures hold, from what costs the picture least to give up:
+ * the tints, made again where there is room; the texels' copies, drawn from
+ * the pack after; and all textures but those that always draw. */
+typedef enum {
+    SCENE_TEXTURES_TINTS,
+    SCENE_TEXTURES_TEXELS,
+    SCENE_TEXTURES_ALL,
+    SCENE_TEXTURES_PARTS
+} scene_textures_part_t;
+
+/* Frees `part` of what `scene`'s textures hold; whether it held any. Its tints
+ * go with any part. Turning textures on again takes the rest back. */
+bool scene_textures_give(scene_t* scene, scene_textures_part_t part);
 
 /* Opens, at load, the textures of every static renderer whose mesh has some
  * that always draw (r3d_texture_mesh_always()), its tiles plain. Fails with
@@ -391,7 +409,7 @@ struct scene {
     size_t block_bytes;
     scene_skinned_renderer_t* skinned_renderers;
     r3d_batch_t* batches;     /* one per SCNE batch, its renderer's */
-    r3d_copy_chunk_t* chunks; /* every batch's chunks, internal RAM: what the cull reads first */
+    r3d_copy_chunk_t* chunks; /* every batch's chunks, read first by the cull */
     uint16_t* world_slots;    /* one per entity: its index in `worlds`, or SCENE_WORLD_SLOT_NONE when childless */
     int world_count;
     mat4f_t* worlds;             /* one per entity with children, in entity order */
@@ -492,8 +510,7 @@ void scene_hierarchy_update_active(scene_t* scene, scene_row_t entity);
 /* True when drawing the mesh as it is gives the same picture. */
 bool scene_transform_is_identity(const mat4f_t* transform);
 
-#define SCENE_STORAGE_RESERVE(layout, end, member, type, count)                                                        \
-    ((layout).member = mem_carve(&(end), sizeof(type) * (size_t)(count), _Alignof(type)))
+#define SCENE_STORAGE_RESERVE(layout, end, member, type, count) ((layout).member = MEM_CARVE_ARRAY(&(end), type, count))
 int scene_renderer_index(const scene_t* scene, scene_row_t entity);
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 void scene_draw_checkpoint_capture(checkpoint_t* saved);
@@ -502,7 +519,8 @@ void scene_checkpoint_capture(checkpoint_t* saved, scene_t* scene);
 /* Readies `saved` to be restored over tints made or freed since its capture:
  * every scene holds the tints it was saved with, made again where they are not
  * those held now, or, saved waiting for them, the ones its mesh got since.
- * False when they do not fit; the scene then makes its own at its next draw. */
+ * False when they do not fit, or the textures they tint are gone; the scene
+ * then makes its own at its next draw. */
 bool scene_draw_checkpoint_prepare(checkpoint_t* saved);
 bool scene_tints_checkpoint_prepare(checkpoint_t* saved, scene_t* scene);
 void scene_animation_checkpoint_capture(checkpoint_t* saved, scene_t* scene);

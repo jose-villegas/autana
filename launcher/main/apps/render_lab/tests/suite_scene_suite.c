@@ -45,8 +45,7 @@ fly(void) {
     scene_suite_release(&flown);
 }
 
-/* The frame scratch is the arena's too: kept past the rewind, the next
- * flight's scene would load over it. */
+/* All it took: its arena memory and the frame scratch. */
 static void
 test_each_flight_beside_a_held_scene_gives_back_all_it_took(void) {
     fixture();

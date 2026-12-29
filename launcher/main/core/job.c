@@ -112,6 +112,7 @@ job_bring_up(void) {
         return false;
     }
 
+    /* FreeRTOS requires internal task stacks with this configuration. */
     job_stack = memory_alloc(JOB_CORE1_STACK_BYTES, MEMORY_INTERNAL);
     if (job_stack == NULL) {
         job_unavailable = true;

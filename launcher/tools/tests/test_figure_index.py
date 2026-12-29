@@ -1,5 +1,5 @@
 """The figure index lists every doc image with its picture, its pages and its producer, and keeps a small
-copy of each GIF that matches the GIF."""
+copy of each animation that matches it."""
 import contextlib
 import io
 import pathlib
@@ -34,8 +34,8 @@ class EmbeddedTests(unittest.TestCase):
                           ("docs/images/math/b.png", "B & C")])
 
     def test_a_link_one_folder_short_resolves_beside_the_page_not_into_docs_images(self):
-        self.assertEqual(figure_index.embedded("docs/render/frame/Page.md", '<img src="../images/render/a.gif">'),
-                         [("docs/render/images/render/a.gif", "")])
+        self.assertEqual(figure_index.embedded("docs/render/frame/Page.md", '<img src="../images/render/a.webp">'),
+                         [("docs/render/images/render/a.webp", "")])
 
     def test_a_picture_inside_a_tilde_fence_is_not_shown(self):
         text = "~~~markdown\n![A](../images/math/a.png)\n~~~\n![B](../images/math/b.png)\n"
@@ -56,7 +56,7 @@ class OpenedTests(unittest.TestCase):
 
 
 class Tree(unittest.TestCase):
-    """A checkout outside git: docs/images/math/wide.png and narrow.png, a GIF, and pages that show them."""
+    """A checkout outside git: docs/images/math/wide.png and narrow.png, an animation, and pages that show them."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -67,7 +67,7 @@ class Tree(unittest.TestCase):
         Image.new("RGB", (400, 100), "white").save(self.root / "docs/images/math/wide.png")
         Image.new("RGB", (40, 10), "black").save(self.root / "docs/images/math/narrow.png")
         frames = [Image.new("RGB", (320, 80), colour) for colour in ("red", "green", "blue", "white")]
-        save_animation(frames, self.root / "docs/images/anim/spin.gif", 100)
+        save_animation(frames, self.root / "docs/images/anim/spin.webp", 100)
 
     def snapshot(self):
         return {path.relative_to(self.root).as_posix(): path.read_bytes()
@@ -77,7 +77,7 @@ class Tree(unittest.TestCase):
 class IndexTests(Tree):
     def setUp(self):
         super().setUp()
-        write(self.root / "docs/math/One.md", "![](../images/math/wide.png)\n![Spinning](../images/anim/spin.gif)\n")
+        write(self.root / "docs/math/One.md", "![](../images/math/wide.png)\n![Spinning](../images/anim/spin.webp)\n")
         write(self.root / "docs/math/Two.md", "![Wide | white](../images/math/wide.png)\n")
 
     def index(self, check=False):
@@ -91,7 +91,7 @@ class IndexTests(Tree):
         return (self.root / figure_index.PAGE).read_text(encoding="utf-8")
 
     def thumbnail(self):
-        return self.root / figure_index.thumbnail_of("docs/images/anim/spin.gif")
+        return self.root / figure_index.thumbnail_of("docs/images/anim/spin.webp")
 
     def test_rows_carry_the_first_alt_every_page_and_the_producer(self):
         self.index()
@@ -104,7 +104,7 @@ class IndexTests(Tree):
         narrow = rows["../images/math/narrow.png"]
         self.assertIn('width="40"', narrow)
         self.assertIn(f"| {figure_index.NOTHING} | {figure_index.NOTHING} | not declared yet |", narrow)
-        self.assertIn('src="figure-thumbnails/anim/spin.gif"', rows["../images/anim/spin.gif"])
+        self.assertIn('src="figure-thumbnails/anim/spin.webp"', rows["../images/anim/spin.webp"])
 
     def test_the_summary_counts_each_area(self):
         self.index()
@@ -117,13 +117,13 @@ class IndexTests(Tree):
         differences, _ = self.index(check=True)
         self.assertEqual(differences, ["shown nowhere docs/images/math/narrow.png"])
 
-    def test_a_gif_copy_is_narrow_on_the_palette_and_as_long_as_the_gif(self):
+    def test_a_copy_is_narrow_and_as_long_as_the_animation(self):
         self.index()
         with Image.open(self.thumbnail()) as copy:
             self.assertEqual(copy.size, (figure_index.THUMBNAIL_WIDTH, 40))
             self.assertEqual(copy.n_frames, 2)
         delays = animation_delays(self.thumbnail())
-        self.assertEqual(sum(delays), sum(animation_delays(self.root / "docs/images/anim/spin.gif")))
+        self.assertEqual(sum(delays), sum(animation_delays(self.root / "docs/images/anim/spin.webp")))
         self.assertTrue(all(delay >= figure_index.THUMBNAIL_FRAME_MS for delay in delays))
 
     def test_check_reports_without_writing_and_passes_once_written(self):
@@ -136,17 +136,17 @@ class IndexTests(Tree):
         self.index()
         self.assertEqual(self.index(check=True)[0], [])
 
-    def test_a_changed_gif_makes_its_copy_stale(self):
+    def test_a_changed_animation_makes_its_copy_stale(self):
         self.index()
-        save_animation([Image.new("RGB", (320, 80), "red")] * 4, self.root / "docs/images/anim/spin.gif", 100)
-        self.assertTrue(any(line.startswith(f"changed {figure_index.THUMBNAILS}/anim/spin.gif")
+        save_animation([Image.new("RGB", (320, 80), "red")] * 4, self.root / "docs/images/anim/spin.webp", 100)
+        self.assertTrue(any(line.startswith(f"changed {figure_index.THUMBNAILS}/anim/spin.webp")
                             for line in self.index(check=True)[0]))
 
-    def test_a_copy_whose_gif_is_gone_is_an_orphan_and_removed(self):
+    def test_a_copy_whose_animation_is_gone_is_an_orphan_and_removed(self):
         self.index()
-        (self.root / "docs/images/anim/spin.gif").unlink()
+        (self.root / "docs/images/anim/spin.webp").unlink()
         differences, _ = self.index(check=True)
-        self.assertIn(f"orphan {figure_index.THUMBNAILS}/anim/spin.gif: its animation under "
+        self.assertIn(f"orphan {figure_index.THUMBNAILS}/anim/spin.webp: its animation under "
                       f"{figure_index.IMAGES}/ is gone", differences)
         self.index()
         self.assertFalse(self.thumbnail().exists())

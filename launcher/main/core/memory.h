@@ -23,6 +23,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "collections/mem.h"
 #include "core/app_heap.h"
 
 #if defined(ESP_PLATFORM) || defined(HOST_HEAP_ARENA)
@@ -34,21 +35,18 @@
 #endif
 
 typedef enum {
-    MEMORY_INTERNAL, /* on-chip RAM */
-    MEMORY_8BIT,     /* anything a byte access reaches, internal or external */
-    MEMORY_DMA,      /* what the heap hands out as DMA-capable: internal only */
-    MEMORY_APP,      /* the current app visit */
-    MEMORY_PSRAM,    /* external RAM: large and slow */
-    MEMORY_FAST,     /* on-chip RAM while MEMORY_FAST_INTERNAL_RESERVE stays free, else external RAM,
-                      * each fallback counted */
+    MEMORY_INTERNAL,       /* on-chip RAM */
+    MEMORY_8BIT,           /* anything a byte access reaches, internal or external */
+    MEMORY_DMA,            /* what the heap hands out as DMA-capable: internal only */
+    MEMORY_APP,            /* the current app visit */
+    MEMORY_PSRAM,          /* external RAM: large and slow */
+    MEMORY_FAST,           /* leave MEMORY_FAST_INTERNAL_RESERVE free, else use external RAM */
+    MEMORY_INTERNAL_FIRST, /* on-chip RAM if it fits, else external RAM */
 } memory_kind_t;
 
-/* What MEMORY_FAST leaves free on chip: it takes on-chip RAM only while
- * this much stays free after the block, for the strict requests that
- * come later (a DMA buffer, a task stack, an indexed picture), which have
- * nowhere else to go. Sized for the largest, an indexed picture at a
- * 2-pixel cell, (368 / 2) x (448 / 2) = 41216 bytes; gfx_indexed.c refuses
- * a picture larger than this. */
+/* MEMORY_FAST leaves room on chip for DMA buffers, task stacks and an
+ * indexed picture at a 2-pixel cell, (368 / 2) x (448 / 2) = 41216 bytes.
+ * gfx_indexed.c refuses a picture larger than this reserve. */
 #define MEMORY_FAST_INTERNAL_RESERVE (41u * 1024u)
 
 size_t memory_free_bytes(memory_kind_t kind);
@@ -88,12 +86,10 @@ size_t memory_psram_bytes(void);
  * no kind lands once internal RAM runs short. */
 bool memory_in_psram(const void* p);
 
-/* Prints every region of this kind and its blocks to the console, then
- * where MEMORY_FAST has fallen back (memory_fast_fallbacks()). */
+/* Prints the heap regions and the call sites that fell back to external RAM. */
 void memory_dump(memory_kind_t kind);
 
-/* What MEMORY_FAST has placed in external RAM since boot because on-chip RAM
- * could not fit it: how many blocks and their bytes, freed or not. */
+/* Successful MEMORY_FAST and MEMORY_INTERNAL_FIRST fallbacks since boot, freed or not. */
 typedef struct {
     uint32_t count;
     size_t bytes;
@@ -113,36 +109,32 @@ memory_caps(memory_kind_t kind) {
         case MEMORY_DMA: return MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
         case MEMORY_APP: __builtin_trap();
         case MEMORY_PSRAM: return MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+        case MEMORY_INTERNAL_FIRST:
         case MEMORY_FAST: return MALLOC_CAP_8BIT; /* its size queries span both RAMs */
     }
     return MALLOC_CAP_8BIT;
 }
 
-/* External RAM for a MEMORY_FAST request on-chip RAM could not fit, counted
- * against its call site; NULL when that is full too. Out of line, so the
- * call site is its return address. */
+/* Out of line so the return address identifies the allocation site. */
 void* memory_fast_fallback(size_t bytes);
 #endif
 
-/* A byte-addressable block of this kind, or NULL when none is that large. A
- * request for one kind never falls back to another: running out where the
- * buffer was meant to live is the failure a caller has to see. MEMORY_FAST
- * is the one kind that does, for a buffer that is faster on-chip but must
- * not fail for want of it. */
+/* A byte-addressable block of this kind, or NULL if no suitable block fits. */
 static inline __attribute__((always_inline)) void*
 memory_alloc(size_t bytes, memory_kind_t kind) {
     if (kind == MEMORY_APP) {
         return app_heap_alloc(bytes);
     }
 #if MEMORY_HEAP_CAPS
-    if (kind != MEMORY_FAST) {
+    if (kind != MEMORY_FAST && kind != MEMORY_INTERNAL_FIRST) {
         return heap_caps_malloc(bytes, memory_caps(kind));
     }
     /* The free total, not the largest block: on the board the largest
      * on-chip block is already below the reserve while an app runs, so a
      * one-block rule would never take on-chip RAM at all. */
     const uint32_t on_chip = memory_caps(MEMORY_INTERNAL);
-    const bool leaves_reserve = heap_caps_get_free_size(on_chip) >= bytes + MEMORY_FAST_INTERNAL_RESERVE;
+    const size_t reserve = kind == MEMORY_FAST ? MEMORY_FAST_INTERNAL_RESERVE : 0;
+    const bool leaves_reserve = reserve == 0 || heap_caps_get_free_size(on_chip) >= bytes + reserve;
     void* block = leaves_reserve ? heap_caps_malloc(bytes, on_chip) : NULL;
     return block != NULL ? block : memory_fast_fallback(bytes);
 #else
@@ -178,7 +170,7 @@ memory_alloc_aligned(size_t bytes, size_t align, memory_kind_t kind) {
     void* block = memory_alloc(bytes + align - 1, kind);
     return (memory_aligned_t){
         .block = block,
-        .at = block == NULL ? NULL : (void*)(((uintptr_t)block + align - 1) & ~(uintptr_t)(align - 1)),
+        .at = block == NULL ? NULL : (void*)mem_align_up((uintptr_t)block, align),
     };
 }
 

@@ -26,7 +26,7 @@ from scipy.spatial import Delaunay
 TOOLS = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TOOLS))
 from docs.figures import index_hue  # noqa: E402
-from docs.plot_style import (FAINT, GIF_FPS, INK, LABEL_SIZE, MUTED, TITLE_SIZE, save,  # noqa: E402
+from docs.plot_style import (FAINT, CLIP_FPS, INK, LABEL_SIZE, MUTED, TITLE_SIZE, save,  # noqa: E402
                              save_animation, subplots)
 from r3d import mesh_asset, mesh_bundle  # noqa: E402
 from r3d.lit_mesh import read_rest_mesh  # noqa: E402
@@ -157,7 +157,7 @@ def tree(mesh, path):
         frame(0)
         save(figure, path)
     else:
-        save_animation(figure, frame, ORBIT_FRAMES, path, GIF_FPS)
+        save_animation(figure, frame, ORBIT_FRAMES, path, CLIP_FPS)
 
 
 def ranges(mesh, path):
@@ -249,7 +249,7 @@ def build(path):
         frame(frames // 2)
         save(figure, path)
     else:
-        save_animation(figure, frame, frames, path, GIF_FPS)
+        save_animation(figure, frame, frames, path, CLIP_FPS)
 
 
 def read_baked_mesh(path, rest):
@@ -265,12 +265,12 @@ def main(argv=None):
     parser.add_argument("--mesh", type=pathlib.Path, required=True)
     parser.add_argument("--out", type=pathlib.Path, required=True)
     parser.add_argument("--rest", help="a .bundle's rest mesh: the bake's output name without its suffix")
-    parser.add_argument("--still", action="store_true", help="PNG stills in place of the GIFs")
+    parser.add_argument("--still", action="store_true", help="PNG stills in place of the clips")
     args = parser.parse_args(argv)
     if args.mesh.suffix == mesh_bundle.SUFFIX and not args.rest:
         parser.error("--rest names a .bundle's rest mesh")
     mesh = read_baked_mesh(args.mesh, args.rest)
-    moving = ".png" if args.still else ".gif"
+    moving = ".png" if args.still else ".webp"
     tree(mesh, args.out / f"baked-mesh-tree{moving}")
     ranges(mesh, args.out / "baked-mesh-ranges.png")
     build(args.out / f"meshlet-build{moving}")

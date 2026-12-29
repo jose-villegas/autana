@@ -291,6 +291,7 @@ present_start(void) {
         return false;
     }
 
+    /* FreeRTOS requires internal task stacks with this configuration. */
     StackType_t* const present_stack = memory_alloc(PRESENT_TASK_STACK_BYTES, MEMORY_INTERNAL);
     if (present_stack == NULL) {
         ESP_LOGE(TAG, "Could not allocate the present task's %u byte stack", (unsigned)PRESENT_TASK_STACK_BYTES);
@@ -1060,13 +1061,11 @@ gfx_checkpoint_capture(checkpoint_t* saved) {
         {(void*)&interlace_on, sizeof interlace_on},
 #ifdef ESP_PLATFORM
         {(void*)&frame_parity, sizeof frame_parity},
-#if CONFIG_LAUNCHER_DEVELOPMENT
-        {(void*)overlay_bordered, sizeof overlay_bordered},
-#endif
 #endif
         {(void*)&dev_present_send_us, sizeof dev_present_send_us},
         {(void*)&dev_present_wait_us, sizeof dev_present_wait_us},
 #if CONFIG_LAUNCHER_DEVELOPMENT
+        {(void*)&overlay_bordered, sizeof overlay_bordered},
         {(void*)&debug_overlay_on, sizeof debug_overlay_on},
         {(void*)&leaf_overlay_on, sizeof leaf_overlay_on},
         {(void*)&dev_strips_sent_full, sizeof dev_strips_sent_full},

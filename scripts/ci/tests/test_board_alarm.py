@@ -160,6 +160,18 @@ class BoardAlarmTests(unittest.TestCase):
             self.assertEqual(sorted(alarm.night_ends(directory)), [NOW - timedelta(hours=1), NOW])
             self.assertEqual(alarm.last_board_success(Repository(), NOW, alarm.night_ends(directory)), NOW)
 
+    def test_idle_lanes_cannot_refresh_an_expired_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            expired = NOW - alarm.SUCCESS_WINDOW - timedelta(seconds=1)
+            night(directory, '2124', selftest='failed', ended=expired)
+            night(directory, '20E8', 'not_run', 'busy', steps=('not_run_busy',))
+            night(directory, 'aaaa', 'not_run', 'deadline', steps=('not_run_deadline',))
+            night(directory, 'bbbb', 'not_run', steps=('build_failed', 'skipped_same_image'))
+            nights = list(alarm.night_ends(directory))
+            self.assertEqual(nights, [expired])
+            self.assertEqual(alarm.check(Repository(), NOW, ['2124'], ['2124'], nights=nights),
+                             [f'No board success within {alarm.SUCCESS_WINDOW}'])
+
     def test_night_red_only_on_ceilings_clears_but_a_missing_board_still_raises(self):
         with tempfile.TemporaryDirectory() as directory:
             # The self-test completed with scenes over their frame-time ceilings: the lane failed, the board ran.
@@ -421,14 +433,16 @@ class BoardAlarmTests(unittest.TestCase):
             dict(annotation_level='failure', message=f'lane 2124: self-test FAIL test_{n}') for n in range(30)] + [
             dict(annotation_level='warning', message='slow')]
         self.assertEqual(alarm.run_errors(42, request),
-                         [f'nightly: lane 2124: self-test FAIL test_{n}' for n in range(alarm.ERROR_LINES)])
+                         [f'nightly: lane 2124: self-test FAIL test_{n}' for n in range(alarm.ERROR_LINES)] + ['and 10 more'])
         self.assertFalse(any('/check-runs/2/' in path for _, path, _ in request.calls))
         with mock.patch.object(alarm, 'call', request), mock.patch.object(alarm, 'run_url', return_value='logs'), \
                 mock.patch.dict(os.environ, GITHUB_RUN_ID='42'), mock.patch.object(alarm, 'raise_alarm') as raised:
             self.assertEqual(alarm.main(['raise', '--kind', 'red', '--errors', '--reason', 'nightly failed']), 0)
         reason = raised.call_args.args[1].split('\n')
         self.assertEqual(reason[:2], ['nightly failed', '- nightly: lane 2124: self-test FAIL test_0'])
-        self.assertEqual(len(reason), 1 + alarm.ERROR_LINES)
+        self.assertEqual((len(reason), reason[-1]), (2 + alarm.ERROR_LINES, '- and 10 more'))
+        request.annotations['/check-runs/1/annotations'] = [dict(annotation_level='failure', message='only one')]
+        self.assertEqual(alarm.run_errors(42, request), ['nightly: only one'])
 
     def test_pages_is_down_on_a_failed_main_build_or_no_recent_deploy(self):
         runs = f'/actions/workflows/{alarm.PAGES_WORKFLOW}/runs'
@@ -500,9 +514,10 @@ class BoardAlarmTests(unittest.TestCase):
         self.assertEqual(jobs['alarm']['if'], 'always()')
         steps = [step for step in jobs['alarm']['steps'] if 'board_alarm.py' in step.get('run', '')]
 
-        def acts(result, ran, ref='refs/heads/main'):
-            """The alarm commands the workflow runs for a nightly job's result and its boards_ran output."""
+        def acts(result, ran, ref='refs/heads/main', selftest=''):
+            """The alarm commands the workflow runs for a nightly job's result and its boards_ran and selftest outputs."""
             values = {'needs.nightly.outputs.boards_ran': ran, 'needs.nightly.result': result, 'github.ref': ref,
+                      'needs.nightly.outputs.selftest': selftest,
                       '&&': ' and ', '||': ' or '}
             fired = []
             for step in steps:
@@ -517,6 +532,7 @@ class BoardAlarmTests(unittest.TestCase):
         for result, ran, expected in (
                 ('success', 'true', ['clear down', 'clear red']),
                 ('failure', 'true', ['clear down', 'raise red']),
+                ('failure', 'build_failed', ['raise red']),
                 # Every board busy, or the plan held past the last start: both alarms stay as they are.
                 ('success', 'skipped', []),
                 # A skipped night whose publishing failed says nothing about the boards either.
@@ -534,6 +550,19 @@ class BoardAlarmTests(unittest.TestCase):
                 self.assertEqual(acts(result, ran), expected)
         self.assertEqual(acts('failure', 'true', 'refs/heads/feature/x'), ['clear down'])
         self.assertEqual(acts('success', 'true', 'refs/heads/feature/x'), ['clear down'])
+        # A night without a self-test raises its own issue beside whatever its performance steps raise.
+        missing = 'night 2026-12-29: no board ran the self-test to its end'
+        self.assertEqual(jobs['nightly']['outputs']['selftest'], '${{ steps.lanes.outputs.selftest }}')
+        for result, ran, others in (('success', 'true', ['clear down', 'clear red']),
+                                    ('failure', 'true', ['clear down', 'raise red']),
+                                    ('success', 'skipped', []), ('failure', 'false', ['raise down'])):
+            with self.subTest(result=result, ran=ran):
+                self.assertEqual(acts(result, ran, selftest=missing), others + ['raise selftest'])
+        self.assertEqual(acts('failure', 'true', selftest='ran'), ['clear down', 'raise red', 'clear selftest'])
+        self.assertEqual(acts('success', 'true', 'refs/heads/feature/x', missing), ['clear down'])
+        raising = next(step for step in steps if '--kind selftest' in step['run'] and ' raise ' in step['run'])
+        self.assertEqual(raising['env'], {'MISSING': '${{ needs.nightly.outputs.selftest }}'})
+        self.assertIn('--reason "$MISSING"', raising['run'])
 
     def test_a_skipped_night_is_no_board_success(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -567,12 +596,13 @@ class BoardAlarmTests(unittest.TestCase):
         conditions = {step['name']: step['if'] for step in steps if 'if' in step}
         ran = "needs.nightly.outputs.boards_ran == 'true'"
         self.assertEqual(conditions['Raise the board-ci-red alarm'],
-                         f"github.ref == 'refs/heads/main' && needs.nightly.result == 'failure' && {ran}")
+                         f"github.ref == 'refs/heads/main' && needs.nightly.result == 'failure' && "
+                         f"({ran} || needs.nightly.outputs.boards_ran == 'build_failed')")
         self.assertEqual(conditions['Clear the board-ci-red alarm'],
                          f"github.ref == 'refs/heads/main' && needs.nightly.result == 'success' && {ran}")
         kinds = lambda steps: [step['run'].split('--kind ')[1].split()[0] for step in steps
                                if 'board_alarm.py' in step.get('run', '')]
-        self.assertEqual(kinds(steps), ['down', 'down', 'red', 'red'])
+        self.assertEqual(kinds(steps), ['down', 'down', 'red', 'red', 'selftest', 'selftest'])
         # The nightly alone owns the red alarm: a dispatched Board CI never ran the lanes that failed.
         board_ci = yaml.safe_load((root / 'board-ci.yml').read_text())['jobs']['alarm']['steps']
         self.assertEqual(kinds(board_ci), ['down', 'down'])

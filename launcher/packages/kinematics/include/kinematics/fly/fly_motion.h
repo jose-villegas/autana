@@ -12,12 +12,15 @@
 
 #include <stdbool.h>
 
+#include "math/geometry/box3f.h"
 #include "math/linear/transformf.h"
 #include "math/linear/vec2f.h"
 #include "math/linear/vec3f.h"
 #include "math/scalar/math_const.h"
 
-/* A start speed in metres per second, for a scene measured in metres. */
+/* Seconds a flight takes to cross its scene corner to corner at the start speed. */
+#define FLY_MOTION_CROSSING_S        20.0F
+/* Metres per second, for a scene measured in metres. */
 #define FLY_MOTION_START_SPEED       4.0F
 /* One wheel notch up multiplies the speed by this; one down divides by it. */
 #define FLY_MOTION_SPEED_STEP        1.25F
@@ -37,15 +40,15 @@ typedef struct {
     float pitch_limit;                      /* steepest pitch either way, at most FLY_MOTION_PITCH_LIMIT */
 } fly_motion_tuning_t;
 
-/* The tuning a flight takes when its caller has no other. */
-#define FLY_MOTION_TUNING_DEFAULT                                                                                      \
-    ((fly_motion_tuning_t){                                                                                            \
+#define FLY_MOTION_TUNING_DEFAULT_INIT                                                                                 \
+    {                                                                                                                  \
         .speed_step = FLY_MOTION_SPEED_STEP,                                                                           \
         .speed_min_ratio = FLY_MOTION_SPEED_MIN_RATIO,                                                                 \
         .speed_max_ratio = FLY_MOTION_SPEED_MAX_RATIO,                                                                 \
         .radians_per_pixel = FLY_MOTION_RADIANS_PER_PIXEL,                                                             \
         .pitch_limit = FLY_MOTION_PITCH_LIMIT,                                                                         \
-    })
+    }
+#define FLY_MOTION_TUNING_DEFAULT ((fly_motion_tuning_t)FLY_MOTION_TUNING_DEFAULT_INIT)
 
 typedef struct {
     transformf_t pose;
@@ -62,6 +65,12 @@ typedef struct {
     vec2f_t look;
     float wheel;
 } fly_motion_steer_t;
+
+static inline float
+fly_motion_start_speed(box3f_t bounds) {
+    return box3f_is_empty(bounds) ? FLY_MOTION_START_SPEED
+                                  : vec3f_length(vec3f_sub(bounds.hi, bounds.lo)) / FLY_MOTION_CROSSING_S;
+}
 
 /* Flying from `pose` at `speed`, in the scene's units per second, as
  * `tuning` says; its pitch limit is held to FLY_MOTION_PITCH_LIMIT. The

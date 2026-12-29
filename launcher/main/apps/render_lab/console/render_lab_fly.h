@@ -16,19 +16,14 @@
 #include "build/build_variant.h"
 #include "console/console_number.h"
 #include "kinematics/fly/fly_motion.h"
-#include "math/geometry/box3f.h"
 
 /* A flight with no line for this long ends, so a pulled cable never leaves
  * the camera flying on the last keys held. */
-#define RENDER_LAB_FLY_IDLE_MS    1000
-
-/* A flight starts at the speed that crosses the drawn scene's box, corner to
- * corner, in this many seconds, whatever units the scene is in. */
-#define RENDER_LAB_FLY_CROSSING_S 20.0F
+#define RENDER_LAB_FLY_IDLE_MS 1000
 
 /* A steering line's numbers: three key axes, then the drag's two, then the wheel. */
-#define RENDER_LAB_FLY_AXES       3
-#define RENDER_LAB_FLY_NUMBERS    (RENDER_LAB_FLY_AXES + 3)
+#define RENDER_LAB_FLY_AXES    3
+#define RENDER_LAB_FLY_NUMBERS (RENDER_LAB_FLY_AXES + 3)
 
 /* Reads "<right> <up> <forward> <drag x> <drag y> <wheel>": each key axis -1,
  * 0 or 1, the drag in whole pixels, the wheel in whole notches. False, and
@@ -50,16 +45,6 @@ render_lab_fly_parse(const char* args, fly_motion_steer_t* out) {
         .wheel = (float)v[5],
     };
     return true;
-}
-
-/* The speed a flight over `bounds` starts at: RENDER_LAB_FLY_CROSSING_S
- * corner to corner, or FLY_MOTION_START_SPEED over an empty box. */
-static inline float
-render_lab_fly_start_speed(box3f_t bounds) {
-    if (box3f_is_empty(bounds)) {
-        return FLY_MOTION_START_SPEED;
-    }
-    return vec3f_length(vec3f_sub(bounds.hi, bounds.lo)) / RENDER_LAB_FLY_CROSSING_S;
 }
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST

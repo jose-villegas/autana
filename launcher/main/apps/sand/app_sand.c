@@ -562,10 +562,7 @@ start_sim(void) {
     input_ready = false;
     overlays_skipped_reason_logged = false;
 
-    /* The index image before the sim buffers: it must live in internal RAM
-     * and has no fallback, while the sim buffers are plain malloc and spill
-     * to PSRAM when internal RAM runs short. Asked for the other way round,
-     * the sim buffers take the internal block and the grant is denied. */
+    /* Give the index image first choice of on-chip RAM for painting and expansion. */
     apply_gfx_action(sand_colour_on_start_sim(&colour_state, (sand_colour_mode_t)color_mode));
 
     const bool buffers_ok = alloc_sim_buffers(&buffers);

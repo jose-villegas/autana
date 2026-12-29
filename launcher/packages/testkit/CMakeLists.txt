@@ -8,7 +8,7 @@ if(ESP_PLATFORM)
     if(testkit_arch STREQUAL "xtensa")
         list(APPEND testkit_idf_requires perfmon)
     endif()
-    idf_component_register(SRCS ${testkit_harness}
+    idf_component_register(SRCS ${testkit_harness} LDFRAGMENTS "linker.lf"
                            INCLUDE_DIRS "include" REQUIRES ${testkit_requires} ${testkit_idf_requires})
     return()
 endif()

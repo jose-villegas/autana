@@ -18,7 +18,9 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[5] / "tools"))
 import host_render  # noqa: E402
+from gfx import image_io  # noqa: E402
 
 # One label per way the panel is turned: portrait, landscape, landscape flipped.
 TURNS = {
@@ -32,18 +34,9 @@ GREY_SLACK = 12  # the 565 expansion makes a grey's channels differ by a few lev
 
 def read_bmp(path):
     """A 24-bit bottom-up BMP as (width, height, list of rows of (r, g, b))."""
-    data = path.read_bytes()
-    offset = int.from_bytes(data[10:14], "little")
-    width = int.from_bytes(data[18:22], "little", signed=True)
-    height = int.from_bytes(data[22:26], "little", signed=True)
-    assert int.from_bytes(data[28:30], "little") == 24, "not a 24-bit BMP"
-    assert height > 0, "not bottom-up"
-    stride = (width * 3 + 3) // 4 * 4
-    rows = []
-    for y in range(height):
-        start = offset + (height - 1 - y) * stride
-        rows.append([(data[start + 3 * x + 2], data[start + 3 * x + 1], data[start + 3 * x]) for x in range(width)])
-    return width, height, rows
+    image = image_io.read_bmp(path.read_bytes())
+    rows = [list(zip(row[0::3], row[1::3], row[2::3])) for row in image.rows]
+    return image.width, image.height, rows
 
 
 def is_grey(px):

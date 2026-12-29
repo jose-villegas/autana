@@ -92,9 +92,9 @@ again over `far_swell_out_ms` before `image_start_ms`, so they are flat
 and cheap under the crossfade, where the photograph covers them; the axis
 lines keep theirs.
 
-![Main (left) and the swell over the far grid (right), 2.55 to 4.2 s](far_swell/main-vs-far-swell.gif)
+![Main (left) and the swell over the far grid (right), 2.55 to 4.2 s](far_swell/main-vs-far-swell.webp)
 
-![Before the trim (left) and the far grid flat under the crossfade (right), 3.3 to 4.9 s](far_swell/crossfade-main-vs-trim.gif)
+![Before the trim (left) and the far grid flat under the crossfade (right), 3.3 to 4.9 s](far_swell/crossfade-main-vs-trim.webp)
 
 ![The two frames that differ most, 4.02 and 4.04 s, under the photograph's dither](far_swell/crossfade-main-vs-trim.crops.png)
 

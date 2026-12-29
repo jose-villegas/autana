@@ -99,7 +99,7 @@ test_capybara_sponza_runner_casts_its_silhouette(void) {
 }
 
 /* Every scene, lap after lap: a switch gives back all the leaving scene took
- * from the app arena, its frame scratch included, so each lap ends with the
+ * from the app arena, so each lap ends with the
  * arena where the first ended, and leaving puts it back where entering found it. */
 static void
 test_scene_switches_keep_the_arena_flat(void) {

@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "core/tune.h"
@@ -65,25 +66,48 @@ typedef enum {
 } lab_view_tunable_t;
 
 /* One lab's view tunables: their values, and where TUNE_ENABLED, the entries
- * and names the console SETs them through. */
+ * the console SETs them through. */
 typedef struct {
     int32_t value[LAB_VIEW_COUNT];
 #if TUNE_ENABLED
     tune_owner_t owner;
     tune_entry_t entry[LAB_VIEW_COUNT];
-    char name[LAB_VIEW_COUNT][TUNE_NAME_MAX + 1];
 #endif
 } lab_view_t;
 
 /* Sets every tunable to its default and, where TUNE_ENABLED, registers them
- * as "<name>.<tunable>", once, before the console runs (LAB_VIEW()). */
-void lab_view_register(lab_view_t* view, const char* name);
+ * under `names`, which it keeps, once, before the console runs (LAB_VIEW()). */
+void lab_view_register(lab_view_t* view, const char* const names[LAB_VIEW_COUNT]);
+
+/* Constants, so they stay in flash: internal RAM is short in a diagnostics build. */
+#if TUNE_ENABLED
+#define LAB_VIEW_NAMES(name)                                                                                           \
+    {                                                                                                                  \
+        [LAB_VIEW_SCALE] = name ".scale",                                                                              \
+        [LAB_VIEW_PRESENT] = name ".present",                                                                          \
+        [LAB_VIEW_LAYOUT] = name ".layout",                                                                            \
+        [LAB_VIEW_ORBIT_MS] = name ".orbit_ms",                                                                        \
+        [LAB_VIEW_ORBIT_ZOOM] = name ".orbit_zoom",                                                                    \
+        [LAB_VIEW_PAN] = name ".pan",                                                                                  \
+        [LAB_VIEW_ZOOM] = name ".zoom",                                                                                \
+        [LAB_VIEW_TURN_STRONG] = name ".turn_strong",                                                                  \
+        [LAB_VIEW_PAN_STRONG] = name ".pan_strong",                                                                    \
+        [LAB_VIEW_ZOOM_STRONG] = name ".zoom_strong",                                                                  \
+        [LAB_VIEW_HOME_MS] = name ".home_ms",                                                                          \
+    }
+#else
+#define LAB_VIEW_NAMES(name) {NULL}
+#endif
 
 /* Defines a lab's view tunables and registers them as "<name>.<tunable>"
  * before app_main(): LAB_VIEW(my_view, "my_lab") owns my_lab.scale ... */
 #define LAB_VIEW(symbol, name)                                                                                         \
     lab_view_t symbol;                                                                                                 \
-    __attribute__((constructor)) static void symbol##_register(void) { lab_view_register(&symbol, name); }
+    _Static_assert(sizeof(name ".zoom_strong") - 1 <= TUNE_NAME_MAX, name " is too long a name to SET its tunables");  \
+    __attribute__((constructor)) static void symbol##_register(void) {                                                 \
+        static const char* const names[LAB_VIEW_COUNT] = LAB_VIEW_NAMES(name);                                         \
+        lab_view_register(&symbol, names);                                                                             \
+    }
 
 int lab_view_scale(const lab_view_t* view);
 camera_present_t lab_view_present(const lab_view_t* view);

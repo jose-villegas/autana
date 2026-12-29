@@ -11,7 +11,7 @@ from asset import table_asset
 from build.c_header import read_define
 from gfx.image_asset import load_source
 from board import PANEL_WIDTH, PANEL_HEIGHT
-from render_diff import read_png
+from gfx.image_io import read_png
 
 TYPE = table_asset.TYPE
 SUFFIX = ".curve.toml"

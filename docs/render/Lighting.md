@@ -112,7 +112,7 @@ $n \cdot l$:
 E(n) = E_{\mathrm{amb}}(n) + \sum_{j} c_j I_j \max(0,\, n \cdot l_j)
 ```
 
-![Albedo, the ambient and each of four lights alone, and the lit sum, over a gallop](images/skin-light-terms.gif)
+![Albedo, the ambient and each of four lights alone, and the lit sum, over a gallop](images/skin-light-terms.webp)
 
 $`E_{\mathrm{amb}}`$ is the flat `[ambient]`, or, when the scene has a probe
 grid, an L1 spherical-harmonic sample at the mover's centre: a constant plus a

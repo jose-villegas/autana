@@ -15,7 +15,8 @@
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-MAIN_DIR="$HERE/../main"
+# shellcheck source=../tools/build/packages.sh
+. "$HERE/../tools/build/packages.sh"
 
 CC_BIN=""
 for c in cc gcc clang; do
@@ -54,7 +55,8 @@ for build in "board|-DESP_PLATFORM|esp_timer_get_time heap_caps_malloc heap_caps
     wanted_list=${rest#*|}
     for opt in -O0 -O2; do
         # shellcheck disable=SC2086
-        "$CC_BIN" -std=c11 -Wall -Wextra -Werror $defines $opt -I "$MAIN_DIR" -I "$HERE/stubs" \
+        "$CC_BIN" -std=c11 -Wall -Wextra -Werror $defines $opt -I "$HERE/stubs" \
+            $(firmware_includes "$HERE/..") \
             -c "$work/caller.c" -o "$work/caller.o"
         symbols=$(nm "$work/caller.o")
         for wanted in $wanted_list; do

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "collections/mem.h"
 #include "collections/sort.h"
 #include "core/job.h"
 #include "core/memory.h"
@@ -575,7 +576,7 @@ dither_blending(const r3d_lit_mesh_t* mesh, uint32_t* coarse, int blend) {
     const int groups = mesh->lod_group_count;
     const uint32_t* blending = r3d_lod_blending(r3d_lod_arrived(coarse, groups), groups);
     /* No group blending this frame: the plain cull, as with lod.blend off. */
-    return r3d_lod_any(blending, groups) ? blending : NULL;
+    return bits32_any(blending, BITS32_WORDS(groups)) ? blending : NULL;
 }
 
 /* The lens drawn `instance`, kept copy `copy` when not NULL, is drawn with:
@@ -1660,7 +1661,7 @@ draw_post(const raster_t* raster, const render_view_t* view, draw_work_t* work) 
         memset(target, 0, sizeof *target);
         void* scratch = NULL;
         if (raster->post->scratch_bytes != 0) {
-            scratch = (void*)mathi_size_ceil(raster_geometry_end(work), _Alignof(max_align_t));
+            scratch = (void*)mem_align_up(raster_geometry_end(work), _Alignof(max_align_t));
         }
         /* Each of the draw's rects, or none: every column of its rows. */
         const recti_t rows = {0, work->first_row, raster->width, work->end_row - work->first_row};
@@ -1824,7 +1825,8 @@ raster_lengths(const raster_t* raster) {
 
 size_t
 raster_culled_bytes(const raster_t* raster) {
-    return raster_culled_bytes_of(raster_lengths(raster));
+    raster_buffers_t buffers;
+    return raster_census_layout(raster, 0, &buffers);
 }
 
 size_t
