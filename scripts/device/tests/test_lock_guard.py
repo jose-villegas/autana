@@ -1270,6 +1270,7 @@ class FlashTests(Store):
         selftest = Namespace(owner="agent", purpose="p", wait=0, worktree=str(worktree), out=None,
                              perf_scope=False, max_seconds=5, idle_seconds=None)
         with self.scripts(write=silent_write), \
+                mock.patch.object(device, "registered_suites", return_value=batch.suite), \
                 mock.patch.object(device, "run_suite", side_effect=suite), \
                 mock.patch.object(device, "await_console"), \
                 mock.patch.object(device, "reset_and_capture",
@@ -1953,6 +1954,7 @@ class SuiteFailureTests(Store):
         """device.batch(args) with the build, the image write, the boot wait
         and git stubbed, plus `stubs` (name: patch keywords) on device."""
         stubs = {"build_image": {}, "write_image": {"return_value": ("abc", FakeConnection())}, "await_console": {},
+                 "registered_suites": {"return_value": args.suite},
                  "git_commit": {"return_value": "c0ffee"}, **stubs}
         with contextlib.ExitStack() as stack:
             for name, keywords in stubs.items():
@@ -1962,11 +1964,11 @@ class SuiteFailureTests(Store):
             return device.batch(args, self.store, BOARD_A)
 
     def test_batch_release_skips_console_wait(self):
-        args = self.batch_args(runs=0)
+        args = self.batch_args(runs=1)
         args.variant = "release"
         console = mock.Mock()
         connection = mock.Mock()
-        self.batched(args, await_console={"new": console},
+        self.batched(args, await_console={"new": console}, run_suite={"return_value": 0},
                      write_image={"return_value": ("abc", connection)})
         console.assert_not_called()
         connection.close.assert_called_once_with()
@@ -2061,6 +2063,7 @@ class BatchLockTests(Store):
 
     def setUp(self):
         super().setUp()
+        self.enterContext(mock.patch.object(device, "registered_suites", return_value=["sand"]))
         header = self.root / SUITES_HEADER
         header.parent.mkdir(parents=True)
         shutil.copy(ENGINE / SUITES_HEADER, header)

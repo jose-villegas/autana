@@ -40,9 +40,6 @@ from device_capture import (BOOTS_FROM_RESET, BOOTS_ON_RUNNING, BUILD_ID_BYTES_R
                             suite_failure_signs, test_matches)
 from suite_filter import SUITES_HEADER, filter_limits
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
-from check_suite_guards import registered_suites
-
 from process_tree import run_process_tree, install_console_interrupt_handler
 SUITE_RESULT = re.compile(rb":\d+:.*:(PASS|FAIL)(?:\r?$|:)", re.MULTILINE)
 BOARD_ENV = autana_config.BOARD_ENV
@@ -2363,6 +2360,13 @@ def touch_point(x, y):
     import screenshot as screenshot_tool
 
     return screenshot_tool.panel_point(x, y, screenshot_tool.DEFAULT_TURN_QUARTER)
+
+
+def registered_suites(worktree):
+    """The suites worktree registers. Loaded on use, so no other command needs the gates."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gates"))
+    import check_suite_guards
+    return check_suite_guards.registered_suites(worktree)
 
 
 def batch(args, store, board):
