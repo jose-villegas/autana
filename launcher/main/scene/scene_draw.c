@@ -480,6 +480,14 @@ give_part(scene_textures_part_t part, bool of_drawn) {
     return gave;
 }
 
+/* Has every loaded scene give up its tints; whether any held them. */
+static bool
+give_tints(void) {
+    bool gave = give_part(SCENE_TEXTURES_TINTS, false);
+    gave |= give_part(SCENE_TEXTURES_TINTS, true);
+    return gave;
+}
+
 /* Has them give up the part that costs the picture least, scenes not drawn
  * first; false when they hold no more. */
 static bool
@@ -545,8 +553,7 @@ fit_draw(const scene_t* scene, int count) {
     const size_t held = context->scratch_bytes;
     size_t takes;
     bool fits = render_context_fit(context, drawn.instances, count, &drawn_view, &takes);
-    if (fits && context->scratch_bytes != held && !scene_tints_have_room(takes)
-        && (give_part(SCENE_TEXTURES_TINTS, false) | give_part(SCENE_TEXTURES_TINTS, true))) {
+    if (fits && context->scratch_bytes != held && !scene_tints_have_room(takes) && give_tints()) {
         /* Grown behind the tints it splits what is left: taken again before they are made. */
         render_context_drop_scratch(context);
         fits = render_context_fit(context, drawn.instances, count, &drawn_view, &takes);
