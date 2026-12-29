@@ -68,7 +68,8 @@ def crossed_cards(points, area, bounds, *, bounded=False, upright=CROSSED_VERTIC
     # Ray origins and mesh vertices are stored as float32 by the tracer.
     padding = np.spacing(np.float32(np.abs(bounds).max()))
     cards = []
-    for normal in (*normals, up):
+    # A bounded card stands in for a far copy, which the eye sees from the side: one lying flat shows only as a line.
+    for normal in normals if bounded else (*normals, up):
         card = card_from(centre, normal, points, epsilon=0.)
         if bounded:
             card = bounded_card(card, bounds, up)

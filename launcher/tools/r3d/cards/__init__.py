@@ -51,6 +51,8 @@ CLUMP_SILHOUETTE_MIN = 0.30
 CARD_MASK_TEXELS = 32
 # A far card's long side stays small enough for all crossed masks to share one page.
 IMPOSTOR_TEXELS = 32
+# Schaufler's validity bound for a planar stand-in: flattening it moves nothing by more than one output pixel.
+IMPOSTOR_MAX_DEVIATION_PX = 1.0
 # Stored MASK1 levels, including level zero.
 CARD_MIP_LEVELS = 3
 # Copy match metadata for the represented source object names of a partial material.

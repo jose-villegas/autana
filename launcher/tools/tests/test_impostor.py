@@ -99,9 +99,8 @@ class ImpostorTests(unittest.TestCase):
         settings, src = source_of(self.root, {'box': (BOX * SIDE, BOX_FACES)})
         impostor = make_impostor(src, carved_of(src, 0), settings.alpha_keep, settings.seed)
         self.assertIsNotNone(impostor)
-        cards = len(impostor.shape['page_of_card'])
-        self.assertTrue(3 <= cards <= 4, cards)
-        self.assertEqual(len(impostor.shape['tris']), 2 * cards)
+        self.assertEqual(len(impostor.shape['page_of_card']), 2, "one upright card along each side")
+        self.assertEqual(len(impostor.shape['tris']), 4)
         self.assertEqual(impostor.error, max(impostor.silhouette, impostor.depth))
         self.assertLess(impostor.silhouette, SIDE / 8, "the box's outline is kept within a fraction of its side")
         self.assertLess(impostor.openness, 0.05, "a box has no holes")
@@ -117,6 +116,45 @@ class ImpostorTests(unittest.TestCase):
         page, = shape['pages']
         for level in page.levels:
             self.assertEqual(label(np.array(level), np.ones((3, 3)))[1], len(shape['masks']))
+
+    def test_a_part_drawn_on_its_own_card_is_left_out(self):
+        from r3d.cards.impostor import make_impostor
+
+        shelf = BOX * SIDE + [2 * SIDE, 0, 0]
+        both = np.concatenate([BOX * SIDE, shelf]), np.concatenate([BOX_FACES, BOX_FACES + len(BOX)])
+        settings, src = source_of(self.root, {'box': both})
+        apart = np.arange(len(src.tri_v)) >= len(BOX_FACES)
+        width = [np.ptp(make_impostor(src, carved_of(src, 0), settings.alpha_keep, settings.seed, apart=rows)
+                        .shape['positions'][:, 0]) for rows in (None, apart)]
+        np.testing.assert_allclose(width, [3 * SIDE, SIDE], rtol=.1)
+        self.assertIsNone(make_impostor(src, carved_of(src, 0), settings.alpha_keep, settings.seed,
+                                        apart=np.ones(len(src.tri_v), bool)))
+
+    def test_each_side_of_a_card_is_lit_on_the_skin_it_shows(self):
+        from r3d.cards.impostor import make_impostor
+
+        settings, src = source_of(self.root, {'box': (BOX * SIDE, BOX_FACES)})
+        shape = make_impostor(src, carved_of(src, 0), settings.alpha_keep, settings.seed).shape
+        self.assertEqual(len(shape['lit_at']), 2)
+        for (_, views), normal in zip(shape['lit_at'], shape['normals'][::4]):
+            for view, side in zip(views, (1, -1)):
+                points, facing = view[:, 0], view[:, 1]
+                skin = np.minimum(np.abs(points), np.abs(points - SIDE)).min(axis=1)
+                np.testing.assert_allclose(skin, 0, atol=SIDE / 100)
+                self.assertGreater(side * float((facing @ normal).min()), 0)
+
+    def test_the_stored_mask_is_as_fine_as_its_switch_shows(self):
+        from r3d.cards.impostor import stored_texels
+        from r3d.cards.pages import PAIR_MASK_SIDES, pack_pages
+
+        for pixels in (4, 12, 33, 100):
+            side = stored_texels(pixels)
+            self.assertGreaterEqual(side, pixels)
+            self.assertTrue(all(other < pixels for other in PAIR_MASK_SIDES if other < side))
+        self.assertEqual(stored_texels(500), PAIR_MASK_SIDES[-1])
+        for side in PAIR_MASK_SIDES:
+            (page,), _ = pack_pages([np.ones((side, side), bool)] * 2, side=None)
+            self.assertEqual(len(page), 2 * side + 16)
 
     def test_an_open_deep_shape_has_more_depth_error_and_openness_than_a_solid_one_of_its_size(self):
         from r3d.cards.impostor import make_impostor
@@ -196,7 +234,6 @@ class ImpostorTests(unittest.TestCase):
     def test_summed_switch_can_recover_from_a_smallest_step_loss(self):
         from r3d.cards.impostor import sweep_pixels
 
-        # Its cards stay within a pixel at every height, so only the counts decide.
         slab = {'slab': (SLAB, BOX_FACES)}
         # (intersection, union, wrong order, source) for the impostor and the level.
         tiny = ((0, 1, 0, 1), (1, 1, 0, 1))
@@ -325,17 +362,14 @@ class ImpostorTests(unittest.TestCase):
         self.assertNotEqual(self.sweep(slab, impostor=replace(viewed, view_of=lambda direction: 0))[1],
                             self.sweep(slab, impostor=plain)[1])
 
-    def test_slab_switches_at_the_largest_height_its_cards_stay_within_a_pixel(self):
-        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, sweep_pixels
+    def test_slab_switches_at_the_largest_height_its_cards_match_the_level(self):
+        from r3d.cards.impostor import sweep_pixels
 
         slab = BOX * [SIDE, SIDE, SIDE / 8], BOX_FACES
         coarse = plate(SIDE / 2, SIDE / 2, SIDE / 8)
         switch, rows = self.sweep({'slab': slab}, coarse)
         self.assertEqual([row.pixels for row in rows], list(sweep_pixels(SWEEP_RENDER_SIZE[1])))
-        within = [row.pixels for row in rows if row.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX]
-        # The slab's depth puts its farthest vertex more than a pixel off its card at the largest heights.
-        self.assertLess(max(within), rows[0].pixels)
-        self.assertEqual(switch, max(within))
+        self.assertEqual(switch, rows[0].pixels)
         for row in rows:
             self.assertGreater(row.iou, row.level_iou)
             self.assertEqual(row.wrong_order, row.level_wrong_order)
@@ -471,6 +505,7 @@ class ImpostorTests(unittest.TestCase):
 
     def test_two_copies_share_the_far_mesh_and_its_pages(self):
         from r3d import lcol_asset, lod_asset, mesh_asset, mesh_bundle, mesh_import
+        from r3d.cards.impostor import stored_texels
         from r3d.texture import texture_asset
 
         job, scene, geometry = self.bake_repeats(SHARED_VIEW_REGION)
@@ -484,10 +519,10 @@ class ImpostorTests(unittest.TestCase):
         self.assertNotIn(lod_asset.name_for_mesh(far), {name for name, _, _ in entries})
         page, = [texture_asset.decode(blob) for name, kind, blob in entries
                  if kind == texture_asset.TYPE and name.startswith(far)]
-        self.assertLess(len(page.levels[0]), 256)
+        report, = geometry.mesh_report['impostors']
+        self.assertLessEqual(len(page.levels[0]), 2 * stored_texels(report['switch_px']) + 16)
         colours, = [blob for name, _, blob in entries if name == lcol_asset.name_for_mesh(far)]
         self.assertEqual(len(lcol_asset.decode(colours)[3]), 2)
-        report, = geometry.mesh_report['impostors']
         self.assertTrue(report['qualified'])
         self.assertIn(report['switch_px'], [row['pixels'] for row in report['sweep']])
         self.assertAlmostEqual(first['far_error'], report['error'], places=5)
@@ -657,15 +692,14 @@ class SwitchRowTests(unittest.TestCase):
         self.assertFalse(empty.switches())
         self.assertFalse(empty.measured())
 
-    def test_always_card_needs_evidence_and_bounds_empty_steps(self):
+    def test_always_card_needs_evidence(self):
         from dataclasses import replace
-        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, SwitchRow, always_card
+        from r3d.cards.impostor import SwitchRow, always_card
 
         empty = SwitchRow(4, 1., 1., 0, 0, 1., 1., 0, 0, 0.)
         self.assertFalse(always_card([empty]))
         visible = replace(empty, pixels=8, source_pixels=1, summed_source_pixels=1)
         self.assertTrue(always_card([visible, empty]))
-        self.assertFalse(always_card([visible, replace(empty, deviation_px=2 * IMPOSTOR_MAX_DEVIATION_PX)]))
 
     def test_visible_replacement_without_source_loses_overlap_and_order(self):
         from r3d.cards.impostor import BACKGROUND_ID, switch_counts, switch_metrics
@@ -695,16 +729,13 @@ class SwitchRowTests(unittest.TestCase):
                 row = next(csv.DictReader(stream))
             self.assertEqual((row['source_pixels'], row['summed_source_pixels']), ('0', '0'))
 
-    def test_cards_only_needs_every_row_to_pass_within_a_pixel(self):
-        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX, SwitchRow, always_card
+    def test_cards_only_needs_every_row_to_pass(self):
+        from r3d.cards.impostor import SwitchRow, always_card
 
-        passing = SwitchRow(8, 1., 0., 0, 0, 1., 0., 0, 0, IMPOSTOR_MAX_DEVIATION_PX, 1, 1)
+        passing = SwitchRow(8, 1., 0., 0, 0, 1., 0., 0, 0, 1., 1, 1)
         failing = SwitchRow(4, 0., 1., 1, 0, 0., 1., 1, 0, 0., 1, 1)
-        parallax = SwitchRow(16, 1., 0., 0, 0, 1., 0., 0, 0, 2 * IMPOSTOR_MAX_DEVIATION_PX, 1, 1)
         self.assertTrue(always_card([passing]))
         self.assertFalse(always_card([passing, failing]))
-        self.assertTrue(parallax.summed_passes())
-        self.assertFalse(always_card([parallax, passing]))
         self.assertFalse(always_card([]))
 
     def switch_row(self, deviation_px, *, summed_iou=1., summed_level_iou=0.):
@@ -712,25 +743,12 @@ class SwitchRowTests(unittest.TestCase):
 
         return SwitchRow(8, 1., 0., 0, 0, summed_iou, summed_level_iou, 0, 0, deviation_px, 1, 1)
 
-    def test_a_deviation_of_exactly_a_pixel_switches_and_just_over_does_not(self):
-        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
+    def test_the_pictures_decide_the_switch_whatever_the_cards_deviation(self):
+        self.assertTrue(self.switch_row(20.).switches())
 
-        self.assertTrue(self.switch_row(IMPOSTOR_MAX_DEVIATION_PX).switches())
-        over = np.nextafter(IMPOSTOR_MAX_DEVIATION_PX, np.inf)
-        self.assertFalse(self.switch_row(over).switches())
-
-    def test_a_failing_summed_test_blocks_a_switch_within_a_pixel(self):
-        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
-
-        row = self.switch_row(IMPOSTOR_MAX_DEVIATION_PX / 2, summed_iou=.5, summed_level_iou=1.)
+    def test_a_failing_summed_test_blocks_a_switch(self):
+        row = self.switch_row(0., summed_iou=.5, summed_level_iou=1.)
         self.assertFalse(row.summed_passes())
-        self.assertFalse(row.switches())
-
-    def test_a_passing_summed_test_does_not_switch_beyond_a_pixel(self):
-        from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
-
-        row = self.switch_row(2 * IMPOSTOR_MAX_DEVIATION_PX)
-        self.assertTrue(row.summed_passes())
         self.assertFalse(row.switches())
 
     def test_always_card_needs_rows_and_every_row_to_switch(self):

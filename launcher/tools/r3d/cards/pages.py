@@ -9,6 +9,9 @@ from r3d.texture.texture_asset import MASK1_SIZE_LOG2_MIN, SIZE_LOG2_MAX
 PAGE_SIDE = 1 << SIZE_LOG2_MAX
 # The default page reserves one coarsest-mip texel on either side of the mask.
 PAGE_MASK_SIDE = PAGE_SIDE - 2 * (1 << (CARD_MIP_LEVELS - 1))
+# The longest side at which two square masks share a page, for each page side from the smallest.
+PAIR_MASK_SIDES = tuple((1 << log2 - 1) - 2 * (1 << (CARD_MIP_LEVELS - 1))
+                        for log2 in range(MASK1_SIZE_LOG2_MIN + CARD_MIP_LEVELS, SIZE_LOG2_MAX + 1))
 
 
 def pack_pages(masks, levels=CARD_MIP_LEVELS, *, side=PAGE_SIDE):

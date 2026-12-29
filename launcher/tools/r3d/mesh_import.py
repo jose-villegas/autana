@@ -17,6 +17,7 @@ third_party/upstream/meshoptimizer. Every mesh is written unless one is named.
 
 import argparse
 from dataclasses import asdict, replace
+from functools import partial
 import pathlib
 import sys
 from types import SimpleNamespace
@@ -55,8 +56,9 @@ from r3d.objects import allocate, skirts
 from r3d.objects.stand_ins import BOX_TRIANGLES, box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
+from r3d.cards.pages import PAIR_MASK_SIDES
 from r3d.cards.impostor import (SwitchView, always_card, coarsest_triangles, drawn_levels, make_impostor,
-                                measured_switch, single_card, with_switch_error)
+                                measured_switch, single_card, stored_texels, with_switch_error)
 from r3d.texture import held_pages, picture_pages, scaled_texture, texture_asset, uv_transfer
 from r3d.worker_pool import NULL_RECORDER
 from r3d.bake_stages import NO_STAGES
@@ -181,7 +183,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
         for index, shape in enumerate(shapes):
             # The level writes into its shape, so a kept one brings the shape with it.
             shape, (row, stored, drawn) = stages.kept("far_level", lambda shape=shape: (
-                shape, bake_far_level(original_src, job, scene, geometry, shape, view, sweep_details, recorder)), index)
+                shape, bake_far_level(original_src, job, scene, geometry, shape, view, sweep_details, recorder,
+                                      apart=made.ownership.claimed)), index)
             shapes[index] = shape
             for copies in prototype_groups(shape, double_sided).values():
                 mesh_bundle.prototype_rows(job, src, shape, copies, copy_names=copy_names)
@@ -527,16 +530,18 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
     return geometry
 
 
-def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, recorder):
+def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, recorder, *, apart=None):
     """Attach the masked sibling if it saves triangles and matches the level it replaces; the triangles it adds to the
-    stored and drawn totals, which fall when the sibling replaces the prototype's mesh levels at every height."""
+    stored and drawn totals, which fall when the sibling replaces the prototype's mesh levels at every height. The
+    source rows in the mask `apart` have a stand-in of their own."""
     copies = shape['copies']
     finest = len(copies[0][1][2])
     name = src.object_names[int(copies[0][0].object_name)]
     policy = shape['rule'].get('impostor', IMPOSTOR_AUTO)
     authored = policy == IMPOSTOR_ALWAYS
     # The sweep needs the camera region's query; an authored impostor is made without it.
-    impostor = (make_impostor(src, shape, job.settings.alpha_keep, job.settings.seed)
+    cards = partial(make_impostor, src, shape, job.settings.alpha_keep, job.settings.seed, apart=apart)
+    impostor = (cards()
                 if (view.query is not None or authored) and policy != IMPOSTOR_NEVER else None)
     one_card = impostor is not None and single_card(impostor)
     if one_card and not authored:
@@ -565,6 +570,9 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
         candidate = candidate and (authored or triangles < coarsest)
         if candidate or details is not None:
             switch, sweep = measured_switch(src, shape, impostor, scene, levels, view, details=details)
+            texels = PAIR_MASK_SIDES[-1] if switch is None else stored_texels(switch * view.panel_scale)
+            if texels < PAIR_MASK_SIDES[-1]:
+                impostor = cards(texels=texels) or impostor
             impostor = with_switch_error(impostor, shape, switch, view.limit)
     qualified = candidate and (authored or switch is not None)
     cards_only = qualified and (authored or always_card(sweep))

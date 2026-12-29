@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from r3d.cards.impostor import BACKGROUND_ID, IMPOSTOR_MAX_DEVIATION_PX, SwitchRow  # noqa: E402
+from r3d.cards.impostor import BACKGROUND_ID, SwitchRow  # noqa: E402
 from r3d.import_settings import load_scene, scene_mesh_renderer  # noqa: E402
 from r3d.mesh_import import REPO, bake_geometry  # noqa: E402
 
@@ -37,10 +37,9 @@ WRONG_ORDER = (246, 94, 74)
 def report_tables(out, shapes, details):
     lines = ['# Impostor switch sweep', '', 'Eye distances are in source units.', '',
              'Each height compares the impostor with the level the copy draws there. The switch is the largest height',
-             f'where the card deviation is at most {IMPOSTOR_MAX_DEVIATION_PX:g} panel px, IoU from summed intersections and',
-             'unions meets or exceeds that level and summed wrong-order pixels are no higher. Each sum covers that',
-             'height and smaller rows and must include visible source pixels for a switch.',
-             'Cards alone require a switch at every measured height and acceptable deviation at every height.']
+             'where IoU from summed intersections and unions meets or exceeds that level and summed wrong-order pixels',
+             'are no higher. Each sum covers that height and smaller rows and must include visible source pixels.',
+             'Cards alone require a switch at every measured height.']
     with (out / 'switch.csv').open('w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS)
         writer.writeheader()

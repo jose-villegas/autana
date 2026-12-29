@@ -7,12 +7,12 @@ from types import SimpleNamespace
 import numpy as np
 from scipy.ndimage import binary_erosion
 
-from r3d.cards import IMPOSTOR_TEXELS
 from r3d.cards.bake import bake_card
 from r3d.cards.choose import material_samples, plane_axes
-from r3d.cards.emit import card_corners, masked_shape
+from r3d.cards.emit import card_corners, local_shape, masked_shape
+from r3d.cards.pages import PAIR_MASK_SIDES
 from r3d.cards.volume import crossed_cards, replace_with_cards, ring_directions
-from r3d.geometry import compact
+from r3d.geometry import compact, face_normals
 from r3d.light import AlphaTest
 from r3d.lit_mesh import cut_count, object_cuts
 from r3d.mesh_source import with_triangles
@@ -28,8 +28,8 @@ IMPOSTOR_SWEEP_REGION_SAMPLES = 3
 IMPOSTOR_SWEEP_DIRECTION_DECIMALS = 12
 BACKGROUND_ID = -1
 MASK_CUT = 0.5
-# Schaufler's validity bound for a planar impostor: its error stays under one output pixel.
-IMPOSTOR_MAX_DEVIATION_PX = 1.0
+# Opaque texels of a card whose light is measured.
+LIT_TEXELS = 512
 
 
 @dataclass(frozen=True)
@@ -84,9 +84,9 @@ class SwitchRow:
         return self.summed_iou >= self.summed_level_iou and self.summed_wrong_order <= self.summed_level_wrong_order
 
     def switches(self):
-        """The impostor may stand in at this height: the summed picture saw the source, its cards stay within a pixel
-        of the geometry, and the summed picture is no worse than the level's."""
-        return self.measured() and self.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX and self.summed_passes()
+        """The impostor may stand in at this height: the summed picture saw the source and is no worse than the
+        level's. The level drawn there has its own error, so the impostor is held to that and to no limit of its own."""
+        return self.measured() and self.summed_passes()
 
 
 @dataclass
@@ -109,8 +109,7 @@ def sweep_pixels(height):
 def always_card(rows):
     """A copy whose impostor may stand in at every measured height needs no level, so its impostor stands in for
     its geometry everywhere."""
-    return any(row.measured() for row in rows) and all(
-        row.switches() if row.measured() else row.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX for row in rows)
+    return any(row.measured() for row in rows) and all(row.switches() for row in rows if row.measured())
 
 
 def shape_sphere(carved):
@@ -468,9 +467,41 @@ def row_span_count(mask):
     return (mask.shape[1] - occupied.argmax(axis=1) - occupied[:, ::-1].argmax(axis=1)).sum()
 
 
-def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
+def stored_texels(pixels):
+    """The mask side a card switching in at `pixels` on the panel needs: a texel a pixel, on the smallest page whose
+    two masks have it, or the finest there is."""
+    return next((side for side in PAIR_MASK_SIDES if side >= pixels), PAIR_MASK_SIDES[-1])
+
+
+def lit_spots(card, mask, query):
+    """Where on the card opaque texels lie, and the point and normal of the source each shows from the front and from
+    behind (shade.shade_cards): the light inside a solid is not the light on its skin."""
+    y, x = np.nonzero(mask)
+    pick = np.linspace(0, len(y) - 1, min(len(y), LIT_TEXELS)).astype(int)
+    at = np.column_stack([x[pick] + .5, y[pick] + .5]) / mask.shape[::-1]
+    flat = card['lo'] + at * (card['hi'] - card['lo'])
+    on_card = card['c'] + flat[:, :1] * card['a'] + flat[:, 1:] * card['b']
+    spots, found = np.zeros((2, len(at), 2, 3)), np.zeros((2, len(at)), bool)
+    for view, (depth, side) in enumerate(((card['depth'][1], -1), (card['depth'][0], 1))):
+        points, ray, tri = query.first_hit(on_card + depth * card['n'], np.tile(side * card['n'], (len(at), 1)))
+        normals = face_normals(query.positions, query.tris[tri])[0]
+        normals *= np.where(normals @ card['n'] * side > 0, -1, 1)[:, None]
+        spots[view, ray] = np.stack([points, normals], axis=1)
+        found[view, ray] = True
+    hit = found.any(axis=0)
+    # A side whose ray slips past a thin edge takes the other side's piece.
+    return at[hit], np.stack([np.where(found[view, hit, None, None], spots[view, hit], spots[1 - view, hit])
+                              for view in range(2)])
+
+
+def make_impostor(src, carved, keep_alpha, seed, *, texels=PAIR_MASK_SIDES[-1], apart=None) -> Impostor | None:
+    """The cards of a prototype's first copy, without the source rows in the mask `apart`, which are drawn on their
+    own. `texels` is the mask's long side."""
     first, _ = carved['copies'][0]
-    ids = np.flatnonzero(src.tri_o == int(first.object_name))
+    own = src.tri_o == int(first.object_name)
+    ids = np.flatnonzero(own if apart is None else own & ~apart)
+    if not len(ids):
+        return None
     sub, _, (points, _, area, opaque, hits) = material_samples(src, ids, keep_alpha, seed)
     if not opaque.any():
         return None
@@ -479,7 +510,7 @@ def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
     candidates = crossed_cards(points[opaque], area[opaque], bounds, bounded=True)
     if not candidates:
         return None
-    texel_size = max(max(card['hi'] - card['lo']) for card in candidates) / IMPOSTOR_TEXELS
+    texel_size = max(max(card['hi'] - card['lo']) for card in candidates) / texels
     query = RayQuery(bounds, triangles, hit_filter=AlphaTest(sub, keep_alpha))
     name = src.names[material]
     kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
@@ -494,7 +525,8 @@ def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
         quads.append(quad)
         colours.append(rgb)
         masks.append(mask)
-        cards.append(card)
+        at, spots = lit_spots(card, mask, query)
+        cards.append(dict(card, lit_at=(at, spots)) if len(at) else card)
         extent = (card['hi'] - card['lo']).prod()
         covered = np.count_nonzero(mask)
         openness_sum += (1 - covered / row_span_count(mask)) * extent
@@ -504,6 +536,5 @@ def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
     silhouette, depth = view_errors(query, bounds, quads, cards, masks, texel_size)
     openness = float(openness_sum / card_area)
     shape = masked_shape(name, material, quads, colours, masks, cards, side=None, whole=True)
-    shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
-    shape['normals'] = place(shape['normals'], first.linear.T, 0.0)
+    local_shape(shape, {}, first)
     return Impostor(shape, silhouette, depth, openness, max(silhouette, depth), card_deviation(bounds, triangles, cards))

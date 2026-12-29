@@ -19,8 +19,8 @@ from r3d.poses import focal_px
 from r3d.reference_set import PROBE_SEED, probe_views
 from r3d.views import probes
 from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_OBJECTS, CARD_MATCH_UNIT,
-                       CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR, SAMPLES_PER_TRIANGLE,
-                       UNIT_SLAB_RETRIES)
+                       CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS, IMPOSTOR_MAX_DEVIATION_PX, PROBE_WEIGHT_FLOOR,
+                       SAMPLES_PER_TRIANGLE, UNIT_SLAB_RETRIES)
 from r3d.cards.pages import PAGE_MASK_SIDE, PAGE_SIDE, pack_pages
 from r3d.cards.volume import card_prediction, crossed_cards, crossed_planes, ring_views, score_views, silhouette_iou
 from r3d.texture.texture_asset import mask_texture, pack_ltex
@@ -66,8 +66,6 @@ def unit_pixel(unit, copies, views):
 
 def unit_epsilon(unit, pixel):
     """Half-depth per panel pixel, bounded by the unit's own half-depth and ray precision."""
-    from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
-
     reach = unit.extents[2] if unit.lattice else min(unit.extents[2], IMPOSTOR_MAX_DEVIATION_PX * pixel)
     outer = np.float32(np.abs(unit.centre).max() + np.linalg.norm(unit.extents))
     return reach + float(np.spacing(outer))
