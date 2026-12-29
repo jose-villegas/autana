@@ -32,7 +32,7 @@ class SaveTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / "deep" / "chart.gif"
-            plot_style.save_gif(fig, draw, frames, path, fps=10)
+            plot_style.save_animation(fig, draw, frames, path, fps=10)
             with Image.open(path) as gif:
                 self.assertEqual(gif.n_frames, frames)
                 self.assertEqual(gif.getpalette()[:3], [255, 255, 255])
@@ -49,7 +49,7 @@ class SaveTests(unittest.TestCase):
             fig, axis = plot_style.subplots(1, 1, (2, 2))
             line, = axis.plot([], [], color=plot_style.SLOTS[0])
             axis.set(xlim=(0, frames), ylim=(0, frames))
-            plot_style.save_gif(fig, draw, frames, path, fps=10)
+            plot_style.save_animation(fig, draw, frames, path, fps=10)
             self.assertEqual(first, path.read_bytes())
         self.assertEqual(seen[:frames], list(range(frames)))
         self.assertNotIn(fig.number, plot_style.plt.get_fignums())

@@ -45,7 +45,7 @@ from gfx_color import rgb888_array_of_rgb565  # noqa: E402
 from video_encode import VideoWriter  # noqa: E402
 import warp  # noqa: E402
 from build.c_header import read_define  # noqa: E402
-from docs.figures import save_gif  # noqa: E402
+from docs.figures import save_animation  # noqa: E402
 from board import PANEL_HEIGHT, PANEL_WIDTH  # noqa: E402
 from r3d.import_settings import flight_clip, load_scene  # noqa: E402
 from r3d.poses import sample_camera_rows  # noqa: E402
@@ -182,7 +182,7 @@ def write_video(frame_path, lens, poses, frames, out):
 
 
 def write_clip(frame_path, lens, poses, frames, out):
-    save_gif([video_frame(frame_path, lens, poses, frame, CLIP_ZOOM) for frame in frames], out, DISPLAY_STEP_MS)
+    save_animation([video_frame(frame_path, lens, poses, frame, CLIP_ZOOM) for frame in frames], out, DISPLAY_STEP_MS)
 
 
 def write_sheet(frame_path, lens, poses, frames, out):

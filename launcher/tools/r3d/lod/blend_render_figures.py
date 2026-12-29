@@ -28,7 +28,7 @@ sys.path.insert(0, str(HERE.parents[1]))
 sys.path.insert(0, str(HERE.parents[1] / "render"))
 from check_avi import read_video  # noqa: E402
 from coverage_table import ROOT  # noqa: E402
-from docs.figures import save_gif, save_png  # noqa: E402
+from docs.figures import save_animation, save_png  # noqa: E402
 from morph_packs import morph_packs  # noqa: E402
 from morph_table import AVERAGED, FINEST, POP_SQUARE, SWITCHES, blended, square_changes  # noqa: E402
 from render.host_build import build_host  # noqa: E402
@@ -123,7 +123,7 @@ def main():
     frames = [row([captioned(video[i], f"{name} {i}") for name, video in videos.items()])
               for i in range(0, len(finest), STRIDE)]
     args.out.mkdir(parents=True, exist_ok=True)
-    save_gif(frames, args.out / "lod-blend-pop.gif", FRAME_MS)
+    save_animation(frames, args.out / "lod-blend-pop.gif", FRAME_MS)
     sheet = []
     for name, video in videos.items():
         if video is finest:

@@ -73,4 +73,4 @@ scripted tilt angle, and encodes the loop as a GIF.
 | Image | Shows |
 |---|---|
 | `sand-menu.png` | the title screen |
-| `sand-simulation.gif` | the volcano, lake and grove inside its turning panel, made by `make_volcano_clip.py`; `--contact <path>` also writes a six-frame inspection strip |
+| `sand-simulation.webp` | the volcano, lake and grove inside its turning panel, made by `make_volcano_clip.py`; `--contact <path>` also writes a six-frame inspection strip |

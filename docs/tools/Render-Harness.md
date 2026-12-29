@@ -6,17 +6,19 @@ diffing any of them against a device capture.
 [`testing/README.md`](../testing/README.md) is the host/device test split
 this sits inside.
 
-On Windows, run the `.sh` commands below in Git Bash. On Linux, use a
-terminal. You need a host C compiler; [the README](../../README.md#try-it-without-a-board)
-lists setup commands. A **scene** is a named screen and fixture input for the
-host renderer.
+First [install a C compiler, CMake and Python and clone the
+repository](../testing/Host-Tests.md#install-what-you-need); ESP-IDF and a board
+are not needed. Run the `.sh` commands below from the checkout, in Git Bash on
+Windows or a terminal on Linux. A **scene** is a named screen and fixture input
+for the host renderer.
 
 ```sh
-./launcher/tools/render/scenes/launcher_home_render_host.sh
+./launcher/tools/render/scenes/scene_viewer_render_host.sh    # the Sponza atrium
+./launcher/tools/render/scenes/launcher_home_render_host.sh   # the home screen
 ```
 
-Open `launcher/tools/results/render/launcher_home/landscape.bmp`
-for the home screen. The reference below explains how scenes are declared,
+Open `landscape.bmp` in `launcher/tools/results/render/scene_viewer/` or
+`launcher_home/`; with Pillow installed there is a PNG beside it. The reference below explains how scenes are declared,
 checked, and compared with device captures.
 
 ## Viewing a scene file
@@ -135,9 +137,23 @@ and write. Its ID and private key are `secrets.DOC_REFRESH_APP_ID` and
 | Image | Shows |
 |---|---|
 | `overview/launcher-home.png` | the launcher listing the release build's apps, read from the app folders |
-| `overview/launcher-home.gif` | the same, rocking the board either way |
-| `overview/boot-anim.gif` | the boot animation in landscape orientation |
+| `overview/boot-launcher.webp` | a power-on: boot dissolving into the launcher at its own timing, the board then rocking; a fade closes the loop |
 | `ui/*.png` | each face example in its states, and the States tables of `docs/ui/` (`ui_examples_render_host.sh`, `ui_examples_doc.py`); source uses the [usage example rule](Generated-Files.md#usage-examples) |
+
+### Flight videos
+
+The README's Bistro and Sponza clips show the whole camera path, one image
+pixel for each rendered one. The same render at full size and the path's own
+speed is an MP4, too large for git's history: it is an asset of the
+[`videos` release](https://github.com/jose-villegas/autana/releases/tag/videos),
+which the `doc-images` workflow replaces on each run on main. A browser
+downloads a release asset, so the Pages build copies both to pages that play
+them; a new render shows there from the site's next build, a day at most.
+
+| Video | Plays at | Shows |
+|---|---|---|
+| `bistro-flight.mp4` | [flights/bistro](https://jose-villegas.github.io/autana/flights/bistro.html) | the Bistro street's path, textured |
+| `sponza-flight.mp4` | [flights/sponza](https://jose-villegas.github.io/autana/flights/sponza.html) | Sponza's flythrough, textured |
 
 Measured CPU tables are refreshed with the images. `doc_images_demo.sh` and
 the dynamic-resolution report write one Markdown table per block name into

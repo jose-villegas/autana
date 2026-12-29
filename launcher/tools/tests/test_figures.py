@@ -119,7 +119,7 @@ class GifFromAviTests(Folder):
             frames.append(Image.fromarray(picture))
         avi = self.folder / "clip.avi"
         avi.write_bytes(avi_bytes(3, 2, frames, 100))
-        figures.main(["gif", str(avi), str(self.folder / "clip.gif"), "--fps", "5", "--quarter", "1"])
+        figures.main(["clip", str(avi), str(self.folder / "clip.gif"), "--fps", "5", "--quarter", "1"])
         shown, info = self.gif_frames(self.folder / "clip.gif")
         self.assertEqual([tuple(frame[1, 1]) for frame in shown], [colours[0], colours[2], colours[4]])
         self.assertEqual(shown[0].shape, (3, 2, 3))
@@ -134,7 +134,7 @@ class GifFromAviTests(Folder):
         output = self.folder / "clip.gif"
         avi.write_bytes(avi_bytes(3, 2, [picture], 100))
 
-        figures.main(["gif", str(avi), str(output), "--fps", "10", "--quarter", "1",
+        figures.main(["clip", str(avi), str(output), "--fps", "10", "--quarter", "1",
                       "--crop-box", "0", "1", "1", "3"])
 
         shown, _ = self.gif_frames(output)
@@ -145,7 +145,7 @@ class GifFromAviTests(Folder):
         frames = [Image.new("RGB", (2, 2), palette_colours()[index]) for index in range(4)]
         avi = self.folder / "clip.avi"
         avi.write_bytes(avi_bytes(2, 2, frames, 100))
-        figures.gif_from_avi(avi, self.folder / "clip.gif", 5, rate=5)
+        figures.animation_from_avis([avi], self.folder / "clip.gif", 5, rate=5)
         shown, info = self.gif_frames(self.folder / "clip.gif")
         self.assertEqual((len(shown), info["duration"]), (4, 200))
 
@@ -226,13 +226,13 @@ class ClipBase(Folder):
 
     def shown_indexes(self, *flags, count=10, dt_ms=100):
         out = self.folder / "clip.gif"
-        figures.main(["gif", str(self.avi(count, dt_ms)), str(out), *flags])
+        figures.main(["clip", str(self.avi(count, dt_ms)), str(out), *flags])
         frames, _ = self.gif_frames(out)
         return [self.colours.index(tuple(frame[0, 0])) for frame in frames]
 
 
 class ClipFlagTests(ClipBase):
-    """gif_from_avi and the gif command cut with --first, --end and --seconds (fps == rate: each frame once)."""
+    """animation_from_avis and the clip command cut with --first, --end and --seconds (fps == rate: each frame once)."""
 
     def test_first_alone_drops_the_start(self):
         self.assertEqual(self.shown_indexes("--fps", "10", "--first", "6"), [6, 7, 8, 9])
@@ -255,7 +255,8 @@ class ClipFlagTests(ClipBase):
 
     def test_the_function_takes_the_same_flags(self):
         out = self.folder / "f.gif"
-        figures.gif_from_avi(self.avi(), out, 20, rate=20, first=1, end=9, seconds=0.2)  # the AVI's own 10 gives 2
+        # The AVI's own 10 gives 2.
+        figures.animation_from_avis([self.avi()], out, 20, rate=20, first=1, end=9, seconds=0.2)
         frames, _ = self.gif_frames(out)
         self.assertEqual([self.colours.index(tuple(frame[0, 0])) for frame in frames], [1, 2, 3, 4])
 
@@ -263,7 +264,7 @@ class ClipFlagTests(ClipBase):
 class FrameRateTests(ClipBase):
     def test_a_fractional_fps_resamples_a_25_fps_clip_at_80_ms_a_frame(self):
         out = self.folder / "clip.gif"
-        figures.main(["gif", str(self.avi(10, 40)), str(out), "--fps", "25/2"])
+        figures.main(["clip", str(self.avi(10, 40)), str(out), "--fps", "25/2"])
         frames, _ = self.gif_frames(out)
         self.assertEqual([self.colours.index(tuple(f[0, 0])) for f in frames], [0, 2, 4, 6, 8])
         self.assertEqual(total_ms(out), 5 * 80)
@@ -274,7 +275,7 @@ class FrameRateTests(ClipBase):
 
     def test_fps_15_delays_come_from_cumulative_centiseconds(self):
         out = self.folder / "clip.gif"
-        figures.main(["gif", str(self.avi(6)), str(out), "--fps", "15", "--rate", "15"])
+        figures.main(["clip", str(self.avi(6)), str(out), "--fps", "15", "--rate", "15"])
         self.assertEqual(self.durations(out), [70, 60, 70, 70, 60, 70])
         self.assertEqual(sum(self.durations(out)), 6 * 1000 / 15)
 
@@ -440,7 +441,7 @@ class QuarterTests(Folder):
         for quarter, (shape, marker) in self.EXPECTED.items():
             with self.subTest(quarter=quarter):
                 out = self.folder / f"q{quarter}.gif"
-                figures.main(["gif", str(self.folder / "q.avi"), str(out), "--fps", "10", "--quarter", str(quarter)])
+                figures.main(["clip", str(self.folder / "q.avi"), str(out), "--fps", "10", "--quarter", str(quarter)])
                 shown, _ = self.gif_frames(out)
                 self.assertEqual(shown[0].shape[:2], shape)
                 at = np.argwhere((shown[0] == colours[100]).all(2))

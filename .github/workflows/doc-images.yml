@@ -156,6 +156,15 @@ jobs:
           name: rendered-docs
           path: ${{ runner.temp }}/rendered-docs
 
+      # The README's flights link to these. The release keeps them out of git's history; only the newest are kept.
+      - name: Publish the flight videos
+        if: github.ref == 'refs/heads/main'
+        run: |
+          gh release view videos > /dev/null 2>&1 ||
+            gh release create videos --prerelease --title "Flight videos" \
+              --notes "The README's camera flights at full size and speed, replaced by the Doc Images workflow."
+          gh release upload videos launcher/tools/results/doc_images/work/cpu/render_lab/*-flight.mp4 --clobber
+
       - name: Every step made its images
         run: |
           [ ! -s "$RUNNER_TEMP/failed.txt" ] || { cat "$RUNNER_TEMP/failed.txt" >&2; exit 1; }

@@ -1,9 +1,11 @@
 # Figure index
 
 Every image under `docs/images/`, a section per area: its picture, what it
-shows, the pages that show it and the producer that makes it. A GIF is shown
-by a small copy under `figure-thumbnails/`; click a picture for the full
-image. [`figures_runner.py index`](../../launcher/tools/docs/figures_runner.py)
+shows, the pages that show it and the producer that makes it. An animation is
+shown by a small copy under `figure-thumbnails/`; click a picture for the full
+image. A GIF becomes a WebP only when its figure is next regenerated for its
+own reasons, since git keeps the old file either way.
+[`figures_runner.py index`](../../launcher/tools/docs/figures_runner.py)
 writes this page and those copies, and `index --check` fails when either
 is stale, so rerun it after changing an image or the pages that show one.
 
@@ -15,7 +17,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [input](#input) | 15 | 0 | 0 |
 | [kinematics](#kinematics) | 8 | 4 | 0 |
 | [math](#math) | 25 | 25 | 0 |
-| [overview](#overview) | 66 | 0 | 0 |
+| [overview](#overview) | 67 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
 | [render](#render) | 159 | 38 | 0 |
@@ -143,13 +145,14 @@ is stale, so rerun it after changing an image or the pages that show one.
 
 | Picture | What it shows | Shown in | Made by |
 |---|---|---|---|
-| <a href="../images/overview/boot-anim.gif"><img src="figure-thumbnails/overview/boot-anim.gif" width="160" alt=""></a> | The boot animation growing a grid and moving the camera through it before fading to black | [README](../../README.md) | not declared yet |
-| <a href="../images/overview/launcher-home.gif"><img src="figure-thumbnails/overview/launcher-home.gif" width="160" alt=""></a> | The launcher listing Falling Sand and Render Lab, its backdrop ridge levelling as the board rocks | [README](../../README.md) | not declared yet |
+| <a href="../images/overview/boot-launcher.webp"><img src="figure-thumbnails/overview/boot-launcher.webp" width="160" alt=""></a> | The boot animation growing a grid and moving the camera through it, dissolving into the launcher, whose backdrop ridge levels as the board rocks | [README](../../README.md) | not declared yet |
 | <a href="../images/overview/launcher-home.png"><img src="../images/overview/launcher-home.png" width="160" alt=""></a> | The launcher, rendered on a host with the release build's apps | [firmware/README](../firmware/README.md) | not declared yet |
+| <a href="../images/overview/render-lab-bistro-flight.webp"><img src="figure-thumbnails/overview/render-lab-bistro-flight.webp" width="160" alt=""></a> | A camera flying the whole path along a textured Paris street of cafes, trees and parked scooters in baked light, shown at 2x speed; the board draws about 15 frames a second. Click for the full video | [README](../../README.md) | not declared yet |
 | <a href="../images/overview/render-lab-butterflies.gif"><img src="figure-thumbnails/overview/render-lab-butterflies.gif" width="160" alt=""></a> | Butterfly wing motion | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-capybara-sponza.gif"><img src="figure-thumbnails/overview/render-lab-capybara-sponza.gif" width="160" alt=""></a> | Capybara in Sponza: the capybara's run down the atrium, rest to rest, under a third-person camera | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
-| <a href="../images/overview/render-lab-herd.gif"><img src="figure-thumbnails/overview/render-lab-herd.gif" width="160" alt=""></a> | Eight skinned capybaras walking, running and standing still on a meadow as the camera turns slowly round the herd | [README](../../README.md), [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
-| <a href="../images/overview/render-lab-sponza.gif"><img src="figure-thumbnails/overview/render-lab-sponza.gif" width="160" alt=""></a> | A camera moving through the textured Crytek Sponza atrium, its stone and fabric lit by baked light that keeps the coloured bounce | [README](../../README.md) | not declared yet |
+| <a href="../images/overview/render-lab-capybaras.webp"><img src="figure-thumbnails/overview/render-lab-capybaras.webp" width="160" alt=""></a> | A capybara galloping past the blue, green and red curtains of the Sponza atrium, lit by the room and with its shadow under it, then eight capybaras walking and running on a meadow as the camera turns round them | [README](../../README.md) | not declared yet |
+| <a href="../images/overview/render-lab-herd.gif"><img src="figure-thumbnails/overview/render-lab-herd.gif" width="160" alt=""></a> | Herd 8: eight capybaras walking, each clip at the pace of its ground speed | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
+| <a href="../images/overview/render-lab-sponza-flight.webp"><img src="figure-thumbnails/overview/render-lab-sponza-flight.webp" width="160" alt=""></a> | A camera moving through the textured Crytek Sponza atrium, its stone and fabric lit by baked light that keeps the coloured bounce; the board draws about 15 frames a second. Click for the full video | [README](../../README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-baked-tree.png"><img src="../images/overview/render-lab-stress-baked-tree.png" width="160" alt=""></a> | Stress baked tree: the inside of a ring | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-batch-copies.png"><img src="../images/overview/render-lab-stress-batch-copies.png" width="160" alt=""></a> | Sponza atrium at the start of the flythrough | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-big-tris.png"><img src="../images/overview/render-lab-stress-big-tris.png" width="160" alt=""></a> | Stress big tris: a few triangles over most of the picture | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
@@ -206,9 +209,9 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/overview/render-lab-stress-two-sided.png"><img src="../images/overview/render-lab-stress-two-sided.png" width="160" alt=""></a> | Stress two-sided: a wall of cubes drawn from both sides | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-uniform-full.png"><img src="../images/overview/render-lab-stress-uniform-full.png" width="160" alt=""></a> | Uniform plane covering the view | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/render-lab-stress-uniform-mid.png"><img src="../images/overview/render-lab-stress-uniform-mid.png" width="160" alt=""></a> | Uniform plane with intermediate coverage | [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
-| <a href="../images/overview/render-lab-water.gif"><img src="figure-thumbnails/overview/render-lab-water.gif" width="160" alt=""></a> | Water in a glass tank, seen from slightly above, sloshing as the board rocks side to side, splashing as it flips over and straight back twice, then settling | [README](../../README.md), [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
+| <a href="../images/overview/render-lab-water.webp"><img src="figure-thumbnails/overview/render-lab-water.webp" width="160" alt=""></a> | Water in a glass tank, seen from slightly above, sloshing as the board rocks side to side, splashing as it flips over and straight back twice, then settling | [README](../../README.md), [launcher/main/apps/render_lab/tools/README](../../launcher/main/apps/render_lab/tools/README.md) | not declared yet |
 | <a href="../images/overview/sand-menu.png"><img src="../images/overview/sand-menu.png" width="160" alt=""></a> | Falling Sand title screen | [sand/README](../sand/README.md) | not declared yet |
-| <a href="../images/overview/sand-simulation.gif"><img src="figure-thumbnails/overview/sand-simulation.gif" width="160" alt=""></a> | A volcano spilling toward a lake beside growing and burning trees as the board turns | [README](../../README.md) | not declared yet |
+| <a href="../images/overview/sand-simulation.webp"><img src="figure-thumbnails/overview/sand-simulation.webp" width="160" alt=""></a> | A volcano spilling toward a lake beside growing and burning trees as the board turns | [README](../../README.md) | not declared yet |
 
 ## physics
 

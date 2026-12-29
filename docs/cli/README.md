@@ -8,9 +8,9 @@ It asks the board and never reads or writes `launcher/main` or
 `launcher/packages`: source tools such as `launcher/tools/tune/apply.py` do
 that (`scripts/gates/check_autana_source.py` holds it to this).
 
-New here: set up `autana` as in [the README](../../README.md#run-it-on-the-board),
+New here: set up `autana` as in [First setup](../tools/Build-Environment.md#first-setup),
 then run `autana flash dev` and `autana monitor 30` (Git Bash on Windows).
-No board? Try the [host render](../../README.md#try-it-without-a-board).
+No board? Try the [host render](../tools/Render-Harness.md).
 
 ```mermaid
 flowchart LR

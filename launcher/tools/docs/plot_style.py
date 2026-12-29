@@ -88,8 +88,8 @@ WIRE_ALPHA = 0.45
 WIRE_WIDTH = 0.6
 
 
-def save_gif(fig, draw_frame, frames, path, fps):
-    """Draw `frames` frames of the figure on white and write them as a looping GIF on the global palette."""
+def save_animation(fig, draw_frame, frames, path, fps):
+    """Draw `frames` frames of the figure on white and write them as a looping .gif or lossless .webp."""
     images = []
     try:
         fig.set_dpi(min(fig.dpi, DPI))
@@ -100,7 +100,7 @@ def save_gif(fig, draw_frame, frames, path, fps):
             images.append(np.asarray(fig.canvas.buffer_rgba())[:, :, :3].copy())
     finally:
         plt.close(fig)
-    figures.save_gif(images, path, GIF_MILLISECONDS_PER_SECOND / fps)
+    figures.save_animation(images, path, GIF_MILLISECONDS_PER_SECOND / fps, lossless=True)
 
 
 DARK_BACKGROUND = "#0d1117"

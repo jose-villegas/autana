@@ -914,7 +914,7 @@ class ReferenceVideoWriter:
 def video_sheet(rows, out, label_a, label_b, fps, crop):
     """Synchronous video pairs as labelled rows, cropped identically, sampled into one GIF."""
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-    from docs.figures import save_gif
+    from docs.figures import save_animation
     runs = [read_video(path) for _, a, b in rows for path in (a, b)]
     rate = runs[0][0]
     if any(other != rate for other, _ in runs):
@@ -927,7 +927,7 @@ def video_sheet(rows, out, label_a, label_b, fps, crop):
         panels = [[(f"{title}: {label_a}", pictures[2 * row]),
                    (f"{title}: {label_b}", pictures[2 * row + 1])] for row, (title, _, _) in enumerate(rows)]
         shown.append(still_sheet(panels))
-    save_gif(shown, out, 1000 / fps)
+    save_animation(shown, out, 1000 / fps)
 
 
 MATERIAL_PANEL_MIN = 180

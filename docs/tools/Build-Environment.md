@@ -2,6 +2,26 @@
 
 Which ESP-IDF `autana build` uses, and where its build folders live.
 
+## First setup
+
+1. Get the code; on Windows use [Git Bash](https://git-scm.com/download/win) for
+   this and every command here:
+
+   ```sh
+   git clone https://github.com/jose-villegas/autana.git
+   cd autana
+   ./tools/autana build dev
+   ```
+
+2. Without the ESP-IDF commit of `launcher/idf-pin.json` it stops and prints
+   the commands that clone and install it. Run those, then build again. On
+   Windows the build enters the ESP-IDF environment through `cmd` by itself.
+3. To call `autana` by name in new terminals, run
+   `scripts/add-tools-to-path.sh` from the checkout you keep.
+
+The firmware runs on the Waveshare ESP32-S3-Touch-AMOLED-1.8 only. A board
+that does not answer: [Flashing and recovery](../notes/Flashing-and-Toolchain.md#flashing-and-recovery).
+
 ## Which ESP-IDF
 
 `launcher/tools/build/espressif.py` picks the checkout, names it and its

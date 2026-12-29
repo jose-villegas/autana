@@ -12,7 +12,7 @@ from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "docs"))
 import figure_index  # noqa: E402
-from figures import gif_delays, save_gif  # noqa: E402
+from figures import animation_delays, save_animation  # noqa: E402
 
 PAGE = (f"# Figures\n\n<!-- generated: {figure_index.BLOCK} check: {figure_index.CHECK} -->\n"
         f"<!-- /generated: {figure_index.BLOCK} -->\n")
@@ -67,7 +67,7 @@ class Tree(unittest.TestCase):
         Image.new("RGB", (400, 100), "white").save(self.root / "docs/images/math/wide.png")
         Image.new("RGB", (40, 10), "black").save(self.root / "docs/images/math/narrow.png")
         frames = [Image.new("RGB", (320, 80), colour) for colour in ("red", "green", "blue", "white")]
-        save_gif(frames, self.root / "docs/images/anim/spin.gif", 100)
+        save_animation(frames, self.root / "docs/images/anim/spin.gif", 100)
 
     def snapshot(self):
         return {path.relative_to(self.root).as_posix(): path.read_bytes()
@@ -122,8 +122,8 @@ class IndexTests(Tree):
         with Image.open(self.thumbnail()) as copy:
             self.assertEqual(copy.size, (figure_index.THUMBNAIL_WIDTH, 40))
             self.assertEqual(copy.n_frames, 2)
-        delays = gif_delays(self.thumbnail())
-        self.assertEqual(sum(delays), sum(gif_delays(self.root / "docs/images/anim/spin.gif")))
+        delays = animation_delays(self.thumbnail())
+        self.assertEqual(sum(delays), sum(animation_delays(self.root / "docs/images/anim/spin.gif")))
         self.assertTrue(all(delay >= figure_index.THUMBNAIL_FRAME_MS for delay in delays))
 
     def test_check_reports_without_writing_and_passes_once_written(self):
@@ -138,7 +138,7 @@ class IndexTests(Tree):
 
     def test_a_changed_gif_makes_its_copy_stale(self):
         self.index()
-        save_gif([Image.new("RGB", (320, 80), "red")] * 4, self.root / "docs/images/anim/spin.gif", 100)
+        save_animation([Image.new("RGB", (320, 80), "red")] * 4, self.root / "docs/images/anim/spin.gif", 100)
         self.assertTrue(any(line.startswith(f"changed {figure_index.THUMBNAILS}/anim/spin.gif")
                             for line in self.index(check=True)[0]))
 
@@ -146,7 +146,7 @@ class IndexTests(Tree):
         self.index()
         (self.root / "docs/images/anim/spin.gif").unlink()
         differences, _ = self.index(check=True)
-        self.assertIn(f"orphan {figure_index.THUMBNAILS}/anim/spin.gif: its GIF under "
+        self.assertIn(f"orphan {figure_index.THUMBNAILS}/anim/spin.gif: its animation under "
                       f"{figure_index.IMAGES}/ is gone", differences)
         self.index()
         self.assertFalse(self.thumbnail().exists())

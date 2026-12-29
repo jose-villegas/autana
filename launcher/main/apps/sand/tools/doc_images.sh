@@ -20,4 +20,4 @@ mkdir -p "$W"
 sh launcher/main/apps/sand/tools/sand_menu_render_host.sh -o "$W" > "$W/menu.log"
 "$PYTHON" launcher/tools/docs/figures.py png "$W/title-landscape.bmp" "$OUT/sand-menu.png"
 
-"$PYTHON" launcher/main/apps/sand/tools/make_volcano_clip.py -o "$OUT/sand-simulation.gif" > "$W/clip.log"
+"$PYTHON" launcher/main/apps/sand/tools/make_volcano_clip.py -o "$OUT/sand-simulation.webp" > "$W/clip.log"

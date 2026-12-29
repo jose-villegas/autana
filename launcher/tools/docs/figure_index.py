@@ -1,7 +1,7 @@
 """The figure index: docs/tools/Figures.md, a section per area of docs/images/ with every image's picture,
 what it shows (the first alt text a page gives it), the pages that show it and the producer that
-makes it. A still is shown scaled to THUMBNAIL_WIDTH; a GIF by a small animated copy under THUMBNAILS,
-made from the committed GIF, so the page does not load every full GIF. figures_runner.py index runs it.
+makes it. A still is shown scaled to THUMBNAIL_WIDTH; an animation by a small animated copy under THUMBNAILS,
+made from the committed one, so the page does not load every full animation. figures_runner.py index runs it.
 """
 import html
 import io
@@ -30,7 +30,8 @@ IMAGES = "docs/images"
 THUMBNAILS = "docs/tools/figure-thumbnails"
 THUMBNAIL_WIDTH = 160
 THUMBNAIL_FRAME_MS = 200  # a copy shows a frame at least this long, which keeps it small
-PICTURES = (".png", ".gif")
+ANIMATIONS = (".gif", ".webp")
+PICTURES = (".png", *ANIMATIONS)
 NOTHING = "—"
 MARKDOWN_IMAGE = re.compile(r"!\[([^\]]*)\]\(\s*(?:<([^>]*)>|([^)\s]+))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
 # ![alt][label], ![alt][] and ![alt], each naming a `[label]: target` definition.
@@ -87,7 +88,7 @@ def opened(source):
 
 
 def thumbnail_of(image):
-    """Where the index's copy of a GIF under docs/images/ goes."""
+    """Where the index's copy of an animation under docs/images/ goes."""
     return f"{THUMBNAILS}/{image.removeprefix(IMAGES + '/')}"
 
 
@@ -102,7 +103,7 @@ def cell(text):
 def picture(image, source):
     """The Picture cell: the thumbnail, linking to the image; `source` opens a still."""
     from PIL import Image
-    if image.endswith(".gif"):
+    if image.endswith(ANIMATIONS):
         shown, width = thumbnail_of(image), THUMBNAIL_WIDTH
     else:
         with Image.open(source) as still:
@@ -137,34 +138,34 @@ def body(images, sources, shown, owner):
 
 
 def index(owner, check=False, root=ROOT):
-    """Write the page and the GIF thumbnails, or with `check` say what differs; returns the differences.
+    """Write the page and the animations' thumbnails, or with `check` say what differs; returns the differences.
     `owner(image)` is the script that declares an image under docs/images/, or None. An image no page
     shows is a difference: show it or stop making it; so is a picture a page shows that is not a tracked file."""
     from compare_images import compare, load_frames
-    from docs.figures import gif_delays, shrink_gif
+    from docs.figures import animation_delays, shrink_animation
     images = sorted(name for name in tracked_files(root, [IMAGES]) if name.endswith(PICTURES))
     shown = showings(root)
     differences = [f"shown nowhere {image}" for image in images if image not in shown]
     tracked = set(tracked_files(root))
     differences += [f"missing {image}, shown in {', '.join(page for page, _ in pages)}"
                     for image, pages in sorted(shown.items()) if image not in tracked]
-    wanted = {thumbnail_of(image): image for image in images if image.endswith(".gif")}
+    wanted = {thumbnail_of(image): image for image in images if image.endswith(ANIMATIONS)}
     kept = set(tracked_files(root, [THUMBNAILS])) | {thumbnail for thumbnail in wanted if (root / thumbnail).is_file()}
     sources = readable(root, [*images, *sorted(kept & set(wanted))])
     with tempfile.TemporaryDirectory() as work:
         for thumbnail, image in wanted.items():
             made = pathlib.Path(work) / thumbnail
-            shrink_gif(opened(sources[image]), made, THUMBNAIL_WIDTH, THUMBNAIL_FRAME_MS)
+            shrink_animation(opened(sources[image]), made, THUMBNAIL_WIDTH, THUMBNAIL_FRAME_MS)
             how = "new thumbnail" if thumbnail not in kept else (
                 compare(load_frames(made), load_frames(opened(sources[thumbnail])))
-                or (gif_delays(made) != gif_delays(opened(sources[thumbnail])) and "frame delays"))
+                or (animation_delays(made) != animation_delays(opened(sources[thumbnail])) and "frame delays"))
             if how:
                 differences.append(f"changed {thumbnail}: {how}")
                 if not check:
                     (root / thumbnail).parent.mkdir(parents=True, exist_ok=True)
                     (root / thumbnail).write_bytes(made.read_bytes())
     for stale in sorted(kept - set(wanted)):
-        differences.append(f"orphan {stale}: its GIF under {IMAGES}/ is gone")
+        differences.append(f"orphan {stale}: its animation under {IMAGES}/ is gone")
         if not check:
             (root / stale).unlink(missing_ok=True)
     if replace_block(root / PAGE, BLOCK, body(images, sources, shown, owner), check, CHECK):

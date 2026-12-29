@@ -21,7 +21,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'render'))
 
-from docs.figures import save_gif  # noqa: E402
+from docs.figures import save_animation  # noqa: E402
 from docs.plot_style import GIF_FPS, GIF_FRAMES, GIF_MILLISECONDS_PER_SECOND  # noqa: E402
 from r3d.cards.impostor import MASK_CUT, make_impostor, shape_sphere  # noqa: E402
 from r3d.cards.octahedral.compare import carved_object, prototypes  # noqa: E402
@@ -192,7 +192,7 @@ def main(argv=None):
             differences.append(captioned(Image.fromarray(marked), f'{count} px differ'))
         frames.append(np.concatenate([np.asarray(panel) for panel in panels + differences], axis=1))
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    save_gif(frames, args.out, GIF_MILLISECONDS_PER_SECOND / GIF_FPS)
+    save_animation(frames, args.out, GIF_MILLISECONDS_PER_SECOND / GIF_FPS)
     return 0
 
 
