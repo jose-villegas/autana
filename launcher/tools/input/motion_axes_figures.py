@@ -87,7 +87,7 @@ def main():
     data, output, cc = probe_data(__file__, (), __doc__)
     model = DeviceModel()
     axes_figure(model, np.array(data["frames"][0]["pose"]), output / "motion-axes.png")
-    rotation_figure(data, model, output / "motion-rotation.gif")
+    rotation_figure(data, model, output / "motion-rotation.webp")
 
 
 if __name__ == "__main__":

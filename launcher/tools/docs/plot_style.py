@@ -79,9 +79,9 @@ def style_axes(axis, title, *, square=False, title_y=None):
         spine.set_color(FAINT)
 
 
-GIF_FRAMES = 60
-GIF_FPS = 10
-GIF_MILLISECONDS_PER_SECOND = 1000
+CLIP_FRAMES = 60
+CLIP_FPS = 10
+MILLISECONDS_PER_SECOND = 1000
 WIRE_SAMPLES = 49
 WIRE_STRIDE = 8
 WIRE_ALPHA = 0.45
@@ -89,7 +89,7 @@ WIRE_WIDTH = 0.6
 
 
 def save_animation(fig, draw_frame, frames, path, fps):
-    """Draw `frames` frames of the figure on white and write them as a looping .gif or lossless .webp."""
+    """Draw `frames` frames of the figure on white and write them as a looping .webp."""
     images = []
     try:
         fig.set_dpi(min(fig.dpi, DPI))
@@ -100,7 +100,7 @@ def save_animation(fig, draw_frame, frames, path, fps):
             images.append(np.asarray(fig.canvas.buffer_rgba())[:, :, :3].copy())
     finally:
         plt.close(fig)
-    figures.save_animation(images, path, GIF_MILLISECONDS_PER_SECOND / fps, lossless=True)
+    figures.save_animation(images, path, MILLISECONDS_PER_SECOND / fps)
 
 
 DARK_BACKGROUND = "#0d1117"

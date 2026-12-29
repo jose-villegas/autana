@@ -22,11 +22,11 @@ import tomllib
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS / "device"))
-sys.path.insert(0, str(TOOLS / "render"))
+sys.path.insert(0, str(TOOLS))
 
 from build.c_header import read_define, read_version  # noqa: E402
 import gfx_color  # noqa: E402
-from render_diff import read_png  # noqa: E402
+from gfx.image_io import read_png  # noqa: E402
 
 FORMAT_OWNER = TOOLS.parent / "main/draw/draw_image_format.h"
 TYPE = b"IMAG"

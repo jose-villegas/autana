@@ -7,13 +7,13 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from math_figures import PANEL_SIZE, PANEL_TITLE_ROOM, ROOT
 from docs.figures import probe_into_folder
 from docs.producer import Producer
-from docs.plot_style import GIF_FRAMES, GIF_FPS, FAINT, LABEL_SIZE, SLOTS, save, save_animation, subplots
+from docs.plot_style import CLIP_FRAMES, CLIP_FPS, FAINT, LABEL_SIZE, SLOTS, save, save_animation, subplots
 import numpy as np
 
 PROBE = pathlib.Path(__file__).with_name("signal_figures_probe.c")
 SOURCES = (PROBE, *(ROOT / "launcher/packages/math/src/signal" / name for name in ("goertzel.c", "pitch.c")))
 PRODUCER = Producer(area="math", needs=("host",), run=("--cc", "{cc}", "--out", "{out}"),
-                    outputs=("goertzel-response.png", "goertzel-sweep.gif", "pitch-curve.png"))
+                    outputs=("goertzel-response.png", "goertzel-sweep.webp", "pitch-curve.png"))
 PANELS = 2
 AMPLITUDE_MAX = 1.1
 REFERENCE_ALPHA = 0.6
@@ -61,7 +61,7 @@ def sweep_animation(data, output):
         for column, line in enumerate(lines):
             line.set_data(hz[:index + 1], amplitudes[:index + 1, column])
 
-    save_animation(fig, draw, GIF_FRAMES, output, GIF_FPS)
+    save_animation(fig, draw, CLIP_FRAMES, output, CLIP_FPS)
 
 
 def pitch_figure(data, output):
@@ -81,7 +81,7 @@ def pitch_figure(data, output):
 def main():
     data, out = probe_into_folder(__doc__, SOURCES)
     response_figure(data["response"], data["sample_rate_hz"], out / "goertzel-response.png")
-    sweep_animation(data, out / "goertzel-sweep.gif")
+    sweep_animation(data, out / "goertzel-sweep.webp")
     pitch_figure(data, out / "pitch-curve.png")
     return 0
 

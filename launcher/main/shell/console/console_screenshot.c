@@ -23,7 +23,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "image/pixel/rgb565.h"
 
 static const char* TAG = "screenshot";
 
@@ -160,19 +159,12 @@ emit_begin_and_header(uint32_t total_bytes) {
     console_emit_line("SCREENSHOT_DATA:", header_b64);
 }
 
-/* Bottom-to-top, matching the bottom-up rows screenshot_bmp_header()
- * declares (positive biHeight). BMP's own pixel order is B, G, R, so each
- * pixel goes through rgb565be_to_rgb888() (rgb565.h, tested by
- * suite_image_pixel.c) rather than re-deriving the byte swap here. */
 static void
 emit_rows(size_t row_bytes, size_t row_b64_bytes) {
     for (int32_t y = GFX_HEIGHT - 1; y >= 0; y--) {
         gfx_read_panel_row(y, pixels);
         for (int32_t x = 0; x < GFX_WIDTH; x++) {
-            const uint32_t rgb = rgb565be_to_rgb888(pixels[x]);
-            row[(x * 3) + 0] = (uint8_t)(rgb);
-            row[(x * 3) + 1] = (uint8_t)(rgb >> 8);
-            row[(x * 3) + 2] = (uint8_t)(rgb >> 16);
+            screenshot_bmp_store_pixel(row + (x * SCREENSHOT_BMP_PIXEL_BYTES), pixels[x]);
         }
         console_base64_encode(row, (int32_t)row_bytes, row_b64);
         row_b64[row_b64_bytes - 1] = '\0';
@@ -191,7 +183,7 @@ console_screenshot_dump(const input_t* input, const app_t* current_app) {
     const uint32_t total_bytes = SCREENSHOT_BMP_HEADER_SIZE + pixel_bytes;
 
     const size_t pixels_bytes = (size_t)GFX_WIDTH * sizeof(gfx_color_t);
-    const size_t row_bytes = (size_t)GFX_WIDTH * 3;
+    const size_t row_bytes = (size_t)GFX_WIDTH * SCREENSHOT_BMP_PIXEL_BYTES;
     const size_t row_b64_bytes = ((size_t)GFX_WIDTH * 4) + 1;
 
     if (!alloc_row_buffers(pixels_bytes, row_bytes, row_b64_bytes)) {

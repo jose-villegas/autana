@@ -14,7 +14,7 @@ from matplotlib.transforms import offset_copy
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
 from build.c_header import read_define
-from docs.plot_style import (FAINT, GIF_FPS, INK, LABEL_SIZE, MUTED, SLOTS, TITLE_SIZE, figure, save_animation,
+from docs.plot_style import (FAINT, CLIP_FPS, INK, LABEL_SIZE, MUTED, SLOTS, TITLE_SIZE, figure, save_animation,
                              style_axes)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
@@ -265,6 +265,6 @@ class DeviceAnimation:
         for cursor in self.cursors:
             cursor.set_xdata([time] * 2)
 
-    def save(self, output, frames, draw_frame, fps=GIF_FPS):
+    def save(self, output, frames, draw_frame, fps=CLIP_FPS):
         self.fig.set_dpi(ANIMATION_DPI)
         save_animation(self.fig, draw_frame, frames, output, fps)

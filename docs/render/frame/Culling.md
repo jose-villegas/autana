@@ -7,7 +7,7 @@ triangle that would fill nothing.
 
 | Bistro | Sponza |
 |---|---|
-| ![Bistro's fates from behind the camera](../../images/render/cull-bistro-chase.gif) | ![Sponza's fates from behind the camera](../../images/render/cull-sponza-chase.gif) |
+| ![Bistro's fates from behind the camera](../../images/render/cull-bistro-chase.webp) | ![Sponza's fates from behind the camera](../../images/render/cull-sponza-chase.webp) |
 
 The chase view shows culled clusters through a grey screen door. Kept
 clusters are outlined blue if they miss setup, red if hidden, or green if

@@ -1,5 +1,5 @@
 """The figure index reads every spelling of an embedded image, lists each image once with the first alt a page
-gives it, and keeps a GIF's small copy in step with the GIF in pixels, frame count and frame delays."""
+gives it, and keeps an animation's small copy in step with it in pixels, frame count and frame delays."""
 import contextlib
 import io
 import pathlib
@@ -123,7 +123,7 @@ class IndexSourcesTests(Tree):
     def setUp(self):
         super().setUp()
         write(self.root / "docs/math/One.md", "![](../images/math/wide.png) ![](../images/math/narrow.png)\n"
-                                              "![Spin](../images/anim/spin.gif)\n")
+                                              "![Spin](../images/anim/spin.webp)\n")
 
     def index(self, check=False, root=None):
         owner = {"docs/images/math/wide.png": "launcher/tools/math/plots.py"}.get
@@ -132,14 +132,14 @@ class IndexSourcesTests(Tree):
         return differences, warnings.getvalue()
 
     def thumbnail(self):
-        return self.root / figure_index.thumbnail_of("docs/images/anim/spin.gif")
+        return self.root / figure_index.thumbnail_of("docs/images/anim/spin.webp")
 
     def keep_pixels_with_delays(self, delays):
-        with Image.open(self.thumbnail()) as gif:
+        with Image.open(self.thumbnail()) as copy:
             frames = []
-            for number in range(gif.n_frames):
-                gif.seek(number)
-                frames.append(gif.convert("RGB"))
+            for number in range(copy.n_frames):
+                copy.seek(number)
+                frames.append(copy.convert("RGB"))
         save_animation(frames, self.thumbnail(), delays=delays)
 
     def test_the_svgs_and_jpegs_under_docs_images_are_not_listed(self):
@@ -157,7 +157,7 @@ class IndexSourcesTests(Tree):
         written = animation_delays(self.thumbnail())
         self.keep_pixels_with_delays([100, sum(written) - 100])
         differences, _ = self.index(check=True)
-        self.assertIn(f"changed {figure_index.THUMBNAILS}/anim/spin.gif: frame delays", differences)
+        self.assertIn(f"changed {figure_index.THUMBNAILS}/anim/spin.webp: frame delays", differences)
         self.assertEqual(animation_delays(self.thumbnail()), [100, sum(written) - 100])
         self.index()
         self.assertEqual(animation_delays(self.thumbnail()), written)
@@ -167,7 +167,7 @@ class IndexSourcesTests(Tree):
         self.index()
         save_animation([Image.new("RGB", (160, 40), "red")], self.thumbnail(), 100)
         differences, _ = self.index(check=True)
-        self.assertEqual(differences, [f"changed {figure_index.THUMBNAILS}/anim/spin.gif: 2 frames vs 1 frames"])
+        self.assertEqual(differences, [f"changed {figure_index.THUMBNAILS}/anim/spin.webp: 2 frames vs 1 frames"])
 
     def test_an_unchanged_copy_yields_nothing(self):
         self.index()
@@ -176,22 +176,22 @@ class IndexSourcesTests(Tree):
 
     def test_check_writes_and_deletes_nothing_even_a_nested_orphan(self):
         self.index()
-        write(self.root / figure_index.THUMBNAILS / "deep/er/gone.gif", "stale")
+        write(self.root / figure_index.THUMBNAILS / "deep/er/gone.webp", "stale")
         (self.root / figure_index.PAGE).write_text("# Figures\n\n" + PAGE.split("\n\n", 1)[1] + "edited\n",
                                                    encoding="utf-8", newline="\n")
         before = self.snapshot()
         differences, _ = self.index(check=True)
-        self.assertIn(f"orphan {figure_index.THUMBNAILS}/deep/er/gone.gif: its animation under "
+        self.assertIn(f"orphan {figure_index.THUMBNAILS}/deep/er/gone.webp: its animation under "
                       f"{figure_index.IMAGES}/ is gone", differences)
         self.assertEqual(self.snapshot(), before)
         self.index()
-        self.assertFalse((self.root / figure_index.THUMBNAILS / "deep/er/gone.gif").exists())
+        self.assertFalse((self.root / figure_index.THUMBNAILS / "deep/er/gone.webp").exists())
 
 
 class BlobFallbackTests(Tree):
     def test_check_reads_images_and_copies_git_holds_when_the_disk_has_none(self):
         write(self.root / "docs/math/One.md", "![](../images/math/wide.png)\n![](../images/math/narrow.png)\n"
-                                              "![Spin](../images/anim/spin.gif)\n")
+                                              "![Spin](../images/anim/spin.webp)\n")
         owner = {}.get
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertTrue(figure_index.index(owner, False, self.root))

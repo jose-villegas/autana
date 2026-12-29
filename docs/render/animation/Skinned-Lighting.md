@@ -4,7 +4,7 @@ A skinned mesh is lit on the CPU, one colour per vertex, in each frame its
 pose or lights change. Each vertex's albedo is multiplied by the light its
 skinned normal receives, then tone mapped and gamma encoded like the bake.
 
-![Albedo, the light from the ambient and from each of four lights alone, and the albedo lit by their sum, over a gallop](../images/skin-light-terms.gif)
+![Albedo, the light from the ambient and from each of four lights alone, and the albedo lit by their sum, over a gallop](../images/skin-light-terms.webp)
 
 | Term | What it adds |
 |---|---|
@@ -57,7 +57,7 @@ light setter, or a light entity's `SCENE_FLAG_SKIN_DIRTY` or move
 
 ## How normals follow the bones
 
-![The skinned normal as colour, how much blending shortened it, the mesh lit direct and renormalised, and how much darker direct is, over a gallop](../images/skin-light-normals.gif)
+![The skinned normal as colour, how much blending shortened it, the mesh lit direct and renormalised, and how much darker direct is, over a gallop](../images/skin-light-normals.webp)
 
 Each joint's normal palette entry is the inverse-transpose of
 `entity_world * joint_palette`: its cofactor matrix over its determinant. So
@@ -144,7 +144,7 @@ The [host benchmark](#host-comparison)'s variants, each beside its error
 against renormalised float lighting of the source normals; the board table
 above measures packed normals, so its errors differ:
 
-![The capybara lit by each variant over a gallop, each beside its error against the reference](../images/skin-light-sheet.gif)
+![The capybara lit by each variant over a gallop, each beside its error against the reference](../images/skin-light-sheet.webp)
 
 ## Light and transfer
 

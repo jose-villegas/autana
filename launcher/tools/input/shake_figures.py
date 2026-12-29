@@ -3,7 +3,7 @@
 With --samples FILE --trace PNG it also runs a recorded capture's linear
 acceleration through the reader and plots, for each --step NAME:LABEL, the
 size, the smoothed size and the level against the START and FULL thresholds.
---animation GIF plays the same windows on the device model, posed
+--animation WEBP plays the same windows on the device model, posed
 from the capture's gravity, with its acceleration and the reader beside it.
 FILE holds one "step ms ax ay az lx ly lz" line in mg per motion sample.
 """
@@ -15,7 +15,7 @@ from matplotlib.lines import Line2D
 
 from input_figures import ROOT, run_probe
 from device_model import DeviceAnimation, DeviceModel, facing_yaw, pose_from_down
-from docs.plot_style import FAINT, GIF_FPS, INK, LABEL_SIZE, MUTED, SLOTS, save, style_axes, subplots
+from docs.plot_style import FAINT, CLIP_FPS, INK, LABEL_SIZE, MUTED, SLOTS, save, style_axes, subplots
 
 PROBE = Path(__file__).with_name("shake_figures_probe.c")
 SOURCES = (PROBE, ROOT / "launcher/main/input/motion/shake.c")
@@ -142,7 +142,7 @@ def animation_figure(data, model, samples, steps, output):
     middles = [(left + right) / 2 for left, right in zip(edges, edges[1:])]
     size.set_xticks(middles, [])
     level.set_xticks(middles, [label for label, _ in picked], fontsize=LABEL_SIZE)
-    slowed = 1 / (GIF_FPS * CLIP_STRIDE * sample_s)
+    slowed = 1 / (CLIP_FPS * CLIP_STRIDE * sample_s)
     animation.legend([Line2D([], [], color=DOWN, label="down (1 g)"),
                       Line2D([], [], color=ACCELERATION,
                              label=f"device acceleration (1 g = 1/{ACCELERATION_G_PER_UNIT} of down)")]

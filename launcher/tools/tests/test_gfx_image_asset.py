@@ -10,16 +10,14 @@ import unittest
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-sys.path.insert(0, str(TOOLS / "device"))
 
 from asset.asset_pack import parse_pack  # noqa: E402
 from build.c_header import read_define  # noqa: E402
 from entry_bytes import edited  # noqa: E402
 from gfx import image_asset  # noqa: E402
 from gfx.image_asset import HEADER, ImageError  # noqa: E402
-from render_diff import read_png  # noqa: E402
 from r3d import build_pack  # noqa: E402
-from screenshot import PNG_RGBA, encode_png  # noqa: E402
+from gfx.image_io import PNG_RGBA, encode_png, read_png  # noqa: E402
 
 AT_FORMAT, AT_WIDTH, AT_STRIDE, AT_PIXELS = 2, 4, 8, 12
 

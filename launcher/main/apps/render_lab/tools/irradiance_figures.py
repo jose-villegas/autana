@@ -26,7 +26,7 @@ from docs.producer import Producer
 
 PRODUCER = Producer(
     area="render", needs=("host", "bakes"),
-    outputs=("capybara-sponza-irradiance.gif", "capybara-sponza-irradiance-sheet.png"),
+    outputs=("capybara-sponza-irradiance.webp", "capybara-sponza-irradiance-sheet.png"),
     run=("--scene", "capybara-sponza", "--duration-ms", "18500", "--stem", "capybara-sponza-irradiance",
          "--reference-scene", "launcher/demo/sponza/sponza.scene.toml",
          "--glb-bake", "capybara.glb", "--entity", "capybara", "--times-ms", "3000", "6200", "12000",
@@ -195,7 +195,7 @@ def main():
     render(binary, args.scene, movie.with_suffix(".bmp"), "--pose-json", poses, *timing, "--video", movie,
            view="shaded", assets=assets)
     args.out.mkdir(parents=True, exist_ok=True)
-    animation_from_avis([movie], args.out / f"{args.stem}.gif", MS_PER_SECOND / args.dt_ms)
+    animation_from_avis([movie], args.out / f"{args.stem}.webp", MS_PER_SECOND / args.dt_ms)
     folders = matched_stills(movie, poses, args.times_ms or pose_times(args.duration_ms), args.dt_ms,
                              args.entity, args.work)
     for term, asset_dir in copies.items():

@@ -29,9 +29,9 @@ class JobInputsTests(unittest.TestCase):
         self.assertEqual(job_inputs.matching_paths([change], manifest,
             {'launcher/main/core.c', change['filename']}), [])
 
-    def test_added_docs_gif_skips_firmware(self):
+    def test_added_docs_animation_skips_firmware(self):
         manifest = {'files': ['launcher/main/core.c', 'docs/README.md'], 'directories': []}
-        change = {'filename': 'docs/new/images/x.gif', 'status': 'added'}
+        change = {'filename': 'docs/new/images/x.webp', 'status': 'added'}
         self.assertEqual(job_inputs.matching_paths([change], manifest,
             set(manifest['files'])), [])
 
