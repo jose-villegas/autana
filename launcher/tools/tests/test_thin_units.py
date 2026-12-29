@@ -119,6 +119,15 @@ class StripTests(unittest.TestCase):
         self.assertLess(along_outline(samples, knots)[1].max(),
                         along_outline(samples, samples[[0, first, -1]])[1].max())
 
+class CutOutQuadTests(unittest.TestCase):
+    def test_a_cut_out_quad_whose_two_faces_disagree_is_one_unit(self):
+        points = np.column_stack([emit.QUAD_CORNERS * [4., 80.], np.zeros(4)])
+        owners, dropped = np.zeros(2, int), np.array([True, False])
+        unit, = find_units(points, emit.QUAD_TRIANGLES, owners, dropped, tested=np.ones(2, bool))
+        np.testing.assert_array_equal(unit.triangles, [0, 1])
+        self.assertEqual(find_units(points, emit.QUAD_TRIANGLES, owners, np.zeros(2, bool), tested=np.ones(2, bool)), [])
+
+
 class LatticeTests(unittest.TestCase):
     def test_floor_refines_merged_openings_or_returns_the_whole_lattice(self):
         from dataclasses import replace
