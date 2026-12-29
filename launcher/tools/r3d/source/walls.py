@@ -72,6 +72,7 @@ class Wall(NamedTuple):
     shape: object     # its outline in the plane, a shapely polygon or several
     prints: tuple = ()  # the boxes around the cut-outs it shows finer
     stays: np.ndarray = np.empty(0, dtype=int)  # triangles in front of any wall that no picture prints
+    doors: tuple = ()  # the boxes around the gaps closed at its foot, which have tiles of their own
 
     def placed(self, points, off=0.0):
         return np.column_stack([points, np.full(len(points), self.plane + off)]) @ self.axes
@@ -306,7 +307,8 @@ def _with_doorways(src, corners, found, solid, used, query, rng, texel):
         if gap.is_empty:
             continue
         shape = _joined(wall.shape.union(gap), texel).simplify(SLACK * texel)
-        walls[number] = _with_parts(src, corners, wall._replace(shape=shape), solid, used, query, texel)
+        wall = wall._replace(shape=shape, doors=(*wall.doors, shapely.box(*gap.bounds)))
+        walls[number] = _with_parts(src, corners, wall, solid, used, query, texel)
         used[walls[number].rows] = True
     return walls
 
@@ -596,11 +598,14 @@ def outline_triangles(shape):
 
 
 def _tiles(wall, texel):
-    """(polygon, texel length) of each tile: the printed cut-outs, then the wall in cells a page wide."""
+    """(polygon, texel length) of each tile: the printed cut-outs, the doors, whose colours would be lost among a light
+    wall's on one page, then the wall in cells a page wide."""
     import shapely
 
     prints = shapely.union_all(list(wall.prints))
-    for region, length in [*((box, PRINT * texel) for box in polygons(prints)), (wall.shape.difference(prints), texel)]:
+    doors = shapely.union_all(list(wall.doors)).difference(prints)
+    for region, length in [*((box, PRINT * texel) for box in polygons(prints)), *((box, texel) for box in polygons(doors)),
+                           (wall.shape.difference(prints).difference(doors), texel)]:
         if region.is_empty:
             continue
         low, high = np.reshape(region.bounds, (2, 2))

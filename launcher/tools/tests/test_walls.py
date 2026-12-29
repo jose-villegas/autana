@@ -349,6 +349,19 @@ class WallTests(unittest.TestCase):
             self.assertAlmostEqual(wall.shape.area, WIDE * HIGH, delta=2)
 
     @needs_llvm
+    def test_a_door_has_pictures_of_its_own(self):
+        """A page has 16 colours: on one with a light wall, a dark door is left a single one."""
+        import shapely
+
+        src, (wall,) = found(self.doorway(-6.0, -6.0))
+        drawn = [shapely.union_all(shapely.polygons(picture.points[picture.faces][..., :2]))
+                 for picture in walls.wall_pictures(wall, TEXEL, src, JOB, None, None, None)]
+        door = shapely.box(160, 0, 240, 220)
+        own = [shape for shape in drawn if shape.intersection(door).area > 1]
+        self.assertAlmostEqual(sum(shape.area for shape in own), door.area, delta=2)
+        self.assertAlmostEqual(sum(shape.area for shape in drawn), WIDE * HIGH, delta=2)
+
+    @needs_llvm
     def test_a_shop_front_of_windows_takes_its_door(self):
         """Less wood than windows and door, but the windows are the front's own: it is no frame round a facade."""
         panes, door = ((10, 60, 150, 310), (330, 60, 470, 160)), (160, 0, 320, 220)
