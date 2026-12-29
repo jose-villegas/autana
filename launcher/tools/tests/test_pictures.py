@@ -401,8 +401,20 @@ class BoardTests(unittest.TestCase):
                     normals[:, 2] > -0.5, DEPTH, np.inf), FOCAL, np.inf)
                 self.assertEqual((len(found), report[0]["reason"]), (count, "flat board" if count else "one colour"))
 
+    def test_a_seam_does_not_raise_what_the_mesh_would_take(self):
+        source = self.framed().source()
+        normals = face_normals(source.p, source.tri_v)[0]
+        rows = np.arange(len(source.tri_v))
+        first, weld = np.unique(source.p, axis=0, return_index=True, return_inverse=True)[1:]
+        whole = SimpleNamespace(p=source.p[first], tri_v=weld.reshape(-1)[source.tri_v])
+        counts = [pictures._simplified_count(src, rows, normals, lambda points, normals: np.ones(len(points)))
+                  for src in (source, whole)]
+        self.assertEqual(*counts)
+        self.assertLess(counts[0], len(rows))
+
     def test_a_board_dearer_than_its_mesh_stays_geometry(self):
-        for mesh, count, reason in ((10, 1, ("picture", "solid board")), (9, 0, ("kept", "more triangles"))):
+        for mesh, count, reason in ((10, 1, ("picture", "solid board")), (9, 1, ("picture", "flat board")),
+                                    (1, 0, ("kept", "more triangles"))):
             with self.subTest(mesh), mock.patch.object(pictures, "_simplified_count", return_value=mesh):
                 found, report = self.framed().found(tolerance=1.0)
                 self.assertEqual((len(found), reasons(report)), (count, [reason]))

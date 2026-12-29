@@ -496,20 +496,21 @@ def _rim(src, rows, front, depth, lift):
 
 
 def _simplified_count(src, rows, normals, nearest):
-    """The fewest triangles the simplifier may leave of what a view sees of the triangles `rows`."""
+    """The triangles the simplifier leaves at its floor of what a view sees of the triangles `rows`, welded."""
     from r3d.objects import allocate
 
     rows = rows[np.isfinite(nearest(src.p[src.tri_v[rows]].mean(axis=1), normals[rows]))]
-    used, triangles = np.unique(src.tri_v[rows], return_inverse=True)
-    return allocate.piece_count(allocate.Piece("board", src.p[used], triangles.reshape(-1, 3), 1), np.inf,
-                                allocate.MAX_FLOOR_SHARE)
+    points = src.p[src.tri_v[rows]].reshape(-1, 3)
+    first, weld = weld_map(points)
+    return allocate.piece_count(allocate.Piece("board", points[first], weld.reshape(-1, 3), 1), np.inf)
 
 
 def _flattened(src, whole, sides, normals, nearest, focal, tolerance, held):
     """`sides`, one or two back to back as (Picture, pixel, record), as the Pictures of their whole board. Where a view
-    sees its edge deeper than `tolerance` drawn pixels they stay on their own planes, the edge between them; otherwise
-    they go half way through it, or on the front when no view sees a lone side's back. A back that is seen is printed
-    as it looks, a side of its own. Raises _Rejected to leave them as they are."""
+    sees its edge deeper than `tolerance` drawn pixels they stay on their own planes, the edge between them, unless that
+    takes more triangles than the mesh; otherwise they go half way through it, or on the front when no view sees a lone
+    side's back. A back that is seen is printed as it looks, a side of its own. Raises _Rejected to leave them as they
+    are."""
     axes = upright_axes(sides[0][0].axes[2])
     faces = [picture.rows for picture, _, _ in sides]
     rows, edges = _board(src, whole, faces, axes)
@@ -539,6 +540,8 @@ def _flattened(src, whole, sides, normals, nearest, focal, tolerance, held):
         out[0] = out[0]._replace(rim=_rim(src, rim, out[0], high - low, shown[0][2]))
     if sum(len(part.faces) for picture in out for part in picture.parts()) > _simplified_count(
             src, rows, normals, nearest):
+        if solid:
+            return _flattened(src, whole, sides, normals, nearest, focal, np.inf, held)
         raise _Rejected("more triangles")
     if len(out) == 2:
         # Each source triangle leaves with one of them.
