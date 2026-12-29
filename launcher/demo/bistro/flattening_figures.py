@@ -1,10 +1,11 @@
 """The before-and-after pictures of docs/render/offline/Flattening.md: a balcony corner, a hedge and a shop sign.
 
 Both sides are starts of the whole street at one allowed error, so what differs is what the three settings changed: the
-triangles drawn, and what broke. A start is drawn textured at its finest level, before the fit. `--with` is the locked
+triangles drawn, and what broke. A start is drawn textured at its finest level, before the fit. `--with` is a locked
 start; `--without` is baked once by hand from the commit of that start less geometry.pictures, bodies and walls, at the
-shared error and floor share it settled on (297.773 and 0.2) with the triangle limits lifted. Prints a table of what each
-view draws and its frame time by r3d/cost_model.py, which knows no textures.
+shared error and floor share it settled on (297.773 and 0.2) with the triangle limits lifted. The declared run reads the
+two from a folder git ignores: put them there first. Prints a table of what each view draws and its frame time by
+r3d/cost_model.py, which knows no textures.
 """
 
 import argparse
@@ -24,6 +25,14 @@ HERE = pathlib.Path(__file__).resolve().parent
 TOOLS = HERE.parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "render"))
+from docs.producer import Producer  # noqa: E402
+
+PRODUCER = Producer(area="render", needs=("host", "gpu"),
+                    run=("--without", "launcher/tools/results/flattening/without.bundle",
+                         "--with", "launcher/tools/results/flattening/with.bundle", "--out", "{out}"),
+                    outputs=("flattening-balcony.png", "flattening-hedge.png", "flattening-sign.png"),
+                    reads=("launcher/tools/results/flattening/without.bundle",
+                           "launcher/tools/results/flattening/with.bundle"))
 
 SCENE, IMPORT, OBJECT = "bistro.scene.toml", "bistro.import.toml", "street_fitted_full"
 TEXTURES = "bistro.textures.toml"
@@ -191,7 +200,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", required=True, type=pathlib.Path)
     parser.add_argument("--without", required=True, type=pathlib.Path, help="the start baked without the three settings")
-    parser.add_argument("--with", required=True, type=pathlib.Path, dest="flattened", help="the locked start")
+    parser.add_argument("--with", required=True, type=pathlib.Path, dest="flattened", help="a locked start")
     args = parser.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
     starts = {"without": args.without.read_bytes(), "with": args.flattened.read_bytes()}

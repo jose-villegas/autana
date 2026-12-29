@@ -27,9 +27,10 @@
 # files for one picture. It prints "same <image>" or "changed <image>: <how>"
 # per image and "changed <doc>#<name>" per changed table, and exits 1 when
 # any changed. An image in the folder that no script made is reported as
-# "orphan" and also exits 1. Exit 2 means the images or tables could not be
-# made or compared; the failed command is printed, with the end of each log
-# that records a failure (a command's own error goes to its log).
+# "orphan" and also exits 1, unless its declared producer needs a GPU or a
+# board. Exit 2 means the images or tables could not be made or compared; the
+# failed command is printed, with the end of each log that records a failure
+# (a command's own error goes to its log).
 #
 # A step that fails loses only its own images: the rest are compared or
 # written, "failed <command>" names each such step, "unmade <image>" each
@@ -75,6 +76,9 @@ CULL_LEVEL=2
 CULL_CLIP_FPS=8
 # Where Bistro's high view looks down on its street over the ground square: the depth figure's first frame.
 DEPTH_FIT_AT_MS=54300
+
+# What the declared producers this script runs may need (figures_runner.py --needs).
+FIGURE_NEEDS=host,bakes
 
 AUDIO_ONLY=0
 if [ "${1:-}" = --audio ]; then
@@ -330,7 +334,7 @@ attempt "$PYTHON" launcher/tools/input/motion_calibration_figures.py --cc "$cc" 
 # bake cache, in parallel. A run whose inputs match its record is skipped and leaves the committed images in
 # $OUT; deleting launcher/tools/results/doc_images/fingerprints.json runs them all.
 figures_start=$(date +%s)
-attempt "$PYTHON" launcher/tools/docs/figures_runner.py build --keep-going --needs host,bakes --changed --into "$OUT" \
+attempt "$PYTHON" launcher/tools/docs/figures_runner.py build --keep-going --needs "$FIGURE_NEEDS" --changed --into "$OUT" \
     > "$WORK/figures.log"
 # The job log shows what the record saved: the producers skipped and the time the runner took.
 grep '^unchanged ' "$WORK/figures.log" >&2 || true
@@ -559,12 +563,13 @@ for name in $made_list; do
         *) echo "unreadable $name: $result" >&2; exit 2 ;;
     esac
 done
+elsewhere=$("$PYTHON" launcher/tools/docs/figures_runner.py list --outputs --beyond "$FIGURE_NEEDS") || exit 2
 for name in $kept_list; do
     if [ "$AUDIO_ONLY" = 1 ]; then
         case "$name" in audio/*) ;; *) continue ;; esac
     fi
     case "$name" in render/gpu/*|render/meshlets/*) continue ;; esac
-    if [ ! -f "$OUT/$name" ]; then
+    if [ ! -f "$OUT/$name" ] && ! printf '%s\n' "$elsewhere" | grep -qxF -- "$name"; then
         # With a failed step, no telling its images from an orphan.
         if [ -s "$FAILED_STEPS" ]; then
             echo "unmade $name"

@@ -9,7 +9,8 @@ image, without a list kept anywhere else.
 
 Images no producer declares are made by
 [`render_doc_images.sh`](../../launcher/tools/render/render_doc_images.sh),
-which also calls this runner with `--changed` for the declared ones.
+which also calls this runner with `--changed` for the declared ones. It leaves
+the images of a producer that needs a GPU or a board as they are.
 
 ## Declaring a producer
 
@@ -66,7 +67,7 @@ From the repository root, with a Python that has Pillow, numpy and matplotlib:
 
 | Command | What it does |
 |---|---|
-| `list [--area AREA]` | each producer: script, area, needs, image count |
+| `list [--area AREA]` | each producer: script, area, needs, image count; `--beyond host,bakes` keeps those that need more than that |
 | `which docs/images/math/frustum.png` | the producer that makes it, the data it reads, and the command that rebuilds it |
 | `build --area math` | make that area's images and copy them into `docs/images/` |
 | `check --area math` | make them and compare with the committed images |
