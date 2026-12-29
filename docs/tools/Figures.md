@@ -3,8 +3,7 @@
 Every image under `docs/images/`, a section per area: its picture, what it
 shows, the pages that show it and the producer that makes it. An animation is
 shown by a small copy under `figure-thumbnails/`; click a picture for the full
-image. A GIF becomes a WebP only when its figure is next regenerated for its
-own reasons, since git keeps the old file either way.
+image.
 [`figures_runner.py index`](../../launcher/tools/docs/figures_runner.py)
 writes this page and those copies, and `index --check` fails when either
 is stale, so rerun it after changing an image or the pages that show one.
