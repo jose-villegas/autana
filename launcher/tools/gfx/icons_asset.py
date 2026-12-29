@@ -33,10 +33,9 @@ import tomllib
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-sys.path.insert(0, str(TOOLS / "render"))
 
 from gfx import image_asset  # noqa: E402
-from render_diff import read_png  # noqa: E402
+from gfx.image_io import read_png  # noqa: E402
 
 SUFFIX = ".icons.toml"
 NAME_MAX = 31  # an entry name's characters, as the pack table holds them

@@ -11,12 +11,12 @@ A camera can draw half the rows and let the present fill the rest.
 `CAMERA_PRESENT_SCANLINE` darkens every second row, `CAMERA_PRESENT_DOUBLE`
 repeats it, and `CAMERA_PRESENT_NEAREST` (the default) draws the full height.
 
-The GIFs show the same flythrough in each mode. The dark lines run along the
+The clips show the same flythrough in each mode. The dark lines run along the
 panel's rows, which is vertical in this orientation.
 
 | NEAREST | SCANLINE | DOUBLE |
 |---|---|---|
-| ![Nearest presentation](../../images/render/sponza-present-nearest.gif) | ![Scanline presentation](../../images/render/sponza-present-scanline.gif) | ![Doubled presentation](../../images/render/sponza-present-double.gif) |
+| ![Nearest presentation](../../images/render/sponza-present-nearest.webp) | ![Scanline presentation](../../images/render/sponza-present-scanline.webp) | ![Doubled presentation](../../images/render/sponza-present-double.webp) |
 
 One call turns it on; there are no other settings:
 

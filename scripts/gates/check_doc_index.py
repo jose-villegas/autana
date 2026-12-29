@@ -2,7 +2,8 @@
 """Fail when a tracked document under docs/ cannot be reached by following
 Markdown links from the repository's README.md, or when a link's `#anchor`
 matches neither a heading GitHub will generate that id for nor an explicit
-`<a id="...">` in the target.
+`<a id="...">` in the target. A `.gif` under docs/ fails too: a doc animation is a
+`.webp` (docs/tools/Doc-Figures.md).
 
     python scripts/gates/check_doc_index.py [--root ROOT]
 
@@ -244,6 +245,9 @@ def main(argv):
     orphans = check(root)
     bad_anchors = check_anchors(root)
     bad_options = check_option_links(root)
+    gifs = tracked_files(root, ["docs/*.gif"])
+    for name in gifs:
+        print(f"{name}: make it a .webp")
     for doc in orphans:
         print(f"{doc}: not reachable by links from {START}")
     for doc, number, target, fragment, reason in bad_anchors:
@@ -253,7 +257,7 @@ def main(argv):
     print(f"{len(orphans)} unindexed document{'' if len(orphans) == 1 else 's'}, "
           f"{len(bad_anchors)} anchor link{'' if len(bad_anchors) == 1 else 's'} to no real heading, "
           f"{len(bad_options)} option row{'' if len(bad_options) == 1 else 's'} not linked to its heading")
-    return 1 if (orphans or bad_anchors or bad_options) else 0
+    return 1 if (gifs or orphans or bad_anchors or bad_options) else 0
 
 
 if __name__ == "__main__":

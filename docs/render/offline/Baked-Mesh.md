@@ -18,7 +18,7 @@ including carved copies identified by their shape id.
 Triangles group into **clusters**, the leaves of a tree rooted at `nodes[0]`:
 one box test culls a subtree. Positions are `int16`, `position_scale` per unit.
 
-![A baked mesh's clusters, then the tree level by level with one root-to-leaf path bold](../../images/render/baked-mesh-tree.gif)
+![A baked mesh's clusters, then the tree level by level with one root-to-leaf path bold](../../images/render/baked-mesh-tree.webp)
 
 *Clusters, then each level's boxes with one root-to-leaf path bold.*
 
@@ -49,7 +49,7 @@ The binary splits then collapse into nodes of up to `R3D_LIT_NODE_CHILDREN_MAX` 
 a subtree past `R3D_LIT_TREE_DEPTH_MAX` is built again by median splits within the levels it has left, and the bake log says so.
 Coarse clusters hang in runs under nodes of their own.
 
-![The clusterizer cutting a small flat patch into meshlets, one per step](../../images/render/meshlet-build.gif)
+![The clusterizer cutting a small flat patch into meshlets, one per step](../../images/render/meshlet-build.webp)
 
 *The importer's clusterizer call on a flat patch, limit 16: whole meshlets in
 emitted order, since meshoptimizer has no per-triangle hook.*

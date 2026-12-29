@@ -12,14 +12,13 @@ import unittest
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-sys.path.insert(0, str(TOOLS / "device"))
 
 from asset.asset_pack import parse_pack  # noqa: E402
 from gfx import icons_asset, image_asset  # noqa: E402
 from gfx.icons_asset import IconsError  # noqa: E402
 from gfx.image_asset import HEADER, ImageError  # noqa: E402
 from r3d import build_pack  # noqa: E402
-from screenshot import PNG_GREY, encode_png  # noqa: E402
+from gfx.image_io import PNG_GREY, encode_png  # noqa: E402
 
 # Two 3x2 cells side by side, ink "X": a plus-ish mark and a bar.
 ATLAS = ["X.X...",

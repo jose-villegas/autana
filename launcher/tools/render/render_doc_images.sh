@@ -39,8 +39,8 @@
 # generated_blocks.py rewrites the matching named blocks; --check compares
 # them without writing.
 #
-# A GIF is drawn from the one palette in figures.py and a WebP by the encoder the
-# pinned Pillow carries, so an animation's pixels are the same on every OS.
+# An animation is a WebP by the encoder the pinned Pillow carries, so its pixels
+# are the same on every OS.
 
 set -eu
 
@@ -71,8 +71,8 @@ PLAYBACK_CLIPS="walk gallop idle"
 RATE_CLIPS="idle walk gallop"
 # The tree depth whose node boxes the cull figures draw.
 CULL_LEVEL=2
-# The cull chase GIFs play one path sample per frame at this rate.
-CULL_GIF_FPS=8
+# The cull chase clips play one path sample per frame at this rate.
+CULL_CLIP_FPS=8
 # Where Bistro's high view looks down on its street over the ground square: the depth figure's first frame.
 DEPTH_FIT_AT_MS=54300
 
@@ -319,13 +319,13 @@ attempt "$PYTHON" launcher/tools/input/shake_figures.py --cc "$cc" --out "$OUT/i
     > "$WORK/shake_figures.log"
 attempt "$PYTHON" launcher/tools/input/gravity_figures.py --cc "$cc" --out "$OUT/input" \
     > "$WORK/gravity_figures.log"
-# --orphans scans this runner: gravity-trust.png, gravity-bias.gif, gravity-reader.gif, gravity-motion.gif
+# --orphans scans this runner: gravity-trust.png, gravity-bias.webp, gravity-reader.webp, gravity-motion.webp
 attempt "$PYTHON" launcher/tools/input/motion_axes_figures.py --cc "$cc" --out "$OUT/input" \
     > "$WORK/motion_axes_figures.log"
-# --orphans scans this runner: motion-axes.png, motion-rotation.gif
+# --orphans scans this runner: motion-axes.png, motion-rotation.webp
 attempt "$PYTHON" launcher/tools/input/motion_calibration_figures.py --cc "$cc" --out "$OUT/input" \
     > "$WORK/motion_calibration_figures.log"
-# --orphans scans this runner: motion-calibration-round.gif, motion-calibration-fit.png
+# --orphans scans this runner: motion-calibration-round.webp, motion-calibration-fit.png
 # The producers that declare their images (launcher/tools/docs/producer.py) and need only this machine and the
 # bake cache, in parallel. A run whose inputs match its record is skipped and leaves the committed images in
 # $OUT; deleting launcher/tools/results/doc_images/fingerprints.json runs them all.
@@ -336,9 +336,9 @@ attempt "$PYTHON" launcher/tools/docs/figures_runner.py build --keep-going --nee
 grep '^unchanged ' "$WORK/figures.log" >&2 || true
 echo "figures_runner.py took $(($(date +%s) - figures_start)) s" >&2
 attempt "$PYTHON" launcher/tools/physics/spring_figures.py --cc "$cc" --out "$OUT/physics" > "$WORK/spring_figures.log"
-# --orphans scans this runner: spring-line-wave.gif, spring-line-spacetime.png
+# --orphans scans this runner: spring-line-wave.webp, spring-line-spacetime.png
 attempt "$PYTHON" launcher/tools/kinematics/orbit_figures.py --cc "$cc" --out "$OUT/kinematics" > "$WORK/orbit_figures.log"
-# --orphans scans this runner: orbit-fling.gif, orbit-fling-decay.png, orbit-reset-spring.png, orbit-fit-distance.png
+# --orphans scans this runner: orbit-fling.webp, orbit-fling-decay.png, orbit-reset-spring.png, orbit-fit-distance.png
 
 fi
 
@@ -382,14 +382,14 @@ attempt "$PYTHON" launcher/tools/r3d/skin/skin_sheet.py "$skin_asset" "$OUT/rend
     --sheet "$SKIN_CLIP" > "$WORK/skin_sheet.log"
 attempt "$PYTHON" launcher/tools/r3d/skin/skin_figures.py --cc "$cc" --out "$OUT/render/skin-limb.png" \
     > "$WORK/skin_figures.log"
-# --orphans scans this runner: skin-skeleton.gif, skin-weights.gif, skin-influences.png, skin-limb.png
+# --orphans scans this runner: skin-skeleton.webp, skin-weights.webp, skin-influences.png, skin-limb.png
 
 # The scene playback figures: those clips through the animation layer's playheads and blends.
 run mkdir -p "$OUT/anim"
 # shellcheck disable=SC2086 # PLAYBACK_CLIPS is three words
 attempt "$PYTHON" launcher/tools/anim/playback/playback_figures.py "$skin_asset" $PLAYBACK_CLIPS --cc "$cc" \
     --out "$OUT/anim" > "$WORK/playback_figures.log"
-# --orphans scans this runner: anim-playhead.png, anim-blend.png, anim-nlerp.png, anim-blend.gif
+# --orphans scans this runner: anim-playhead.png, anim-blend.png, anim-nlerp.png, anim-blend.webp
 # shellcheck disable=SC2086 # RATE_CLIPS is three words
 attempt "$PYTHON" launcher/tools/anim/playback/rate_figures.py "$skin_asset" $RATE_CLIPS --out "$OUT/anim/anim-rate-lag.png" > "$WORK/rate_figures.log"
 # --orphans scans this runner: anim-rate-lag.png
@@ -408,7 +408,7 @@ attempt "$R3D_PYTHON" launcher/tools/r3d/bake_figures/light_figures.py --out "$O
 # The baked mesh's figures: the demo scene's delivered mesh, its clusters and tree, and the clusterizer's build.
 attempt "$R3D_PYTHON" launcher/tools/r3d/bake_figures/mesh_figures.py --mesh "$tree_mesh" --rest "$tree_stem" --out "$OUT/render" \
     > "$WORK/mesh_figures.log" 2>&1
-# --orphans scans this runner: baked-mesh-tree.gif, baked-mesh-ranges.png, meshlet-build.gif
+# --orphans scans this runner: baked-mesh-tree.webp, baked-mesh-ranges.png, meshlet-build.webp
 
 # Dynamic resolution's tables and chart, from the board capture and the
 # reference scores kept beside its page.
@@ -441,7 +441,7 @@ attempt "$PYTHON" launcher/tools/r3d/dynres_replay.py docs/render/data/dynamic-r
 
 # Frame generation: every mesh scene's warped frames scored on the host.
 attempt sh launcher/tools/r3d/framegen/framegen_docs.sh --out "$OUT/render" "$OUT/tables" > "$WORK/framegen.log" 2>&1
-# --orphans scans this runner: framegen-bistro-holes.png, framegen-bistro-path.png, framegen-bistro-path-dark.png, framegen-bistro.gif, framegen-sponza-holes.png, framegen-bistro-sheet.png, framegen-bistro-sheet.crops.png, framegen-bistro-cracks.png
+# --orphans scans this runner: framegen-bistro-holes.png, framegen-bistro-path.png, framegen-bistro-path-dark.png, framegen-bistro.webp, framegen-sponza-holes.png, framegen-bistro-sheet.png, framegen-bistro-sheet.crops.png, framegen-bistro-cracks.png
 
 # The frame stages as shipped, what is inside the lapped stages, and what
 # each debug view adds, from the pipeline captures beside the page.
@@ -462,10 +462,10 @@ for cull in "launcher/demo/bistro/bistro.scene.toml street_fitted_full cull-bist
         --label "$label" --level "$CULL_LEVEL" --out "$OUT/render" --tables "$OUT/tables" --work "$WORK/cull" \
         "$@" > "$WORK/$stem.log"
     attempt "$PYTHON" launcher/tools/docs/figures.py clip "$WORK/cull/$stem-chase.avi" \
-        "$OUT/render/$stem-chase.gif" --rate "$CULL_GIF_FPS" --fps "$CULL_GIF_FPS"
+        "$OUT/render/$stem-chase.webp" --rate "$CULL_CLIP_FPS" --fps "$CULL_CLIP_FPS"
 done
-# --orphans scans this runner: cull-bistro-sheet.png, cull-bistro-counts.png, cull-bistro-chase.gif,
-# overdraw-bistro-sheet.png, cull-sponza-sheet.png, cull-sponza-counts.png, cull-sponza-chase.gif
+# --orphans scans this runner: cull-bistro-sheet.png, cull-bistro-counts.png, cull-bistro-chase.webp,
+# overdraw-bistro-sheet.png, cull-sponza-sheet.png, cull-sponza-counts.png, cull-sponza-chase.webp
 attempt "$PYTHON" launcher/tools/render/cull_cost.py docs/render/data/cull-cost-board.log --tables "$OUT/tables" \
     --chart "$OUT/render/cull-cost.png" > "$WORK/cull_cost.log"
 
@@ -477,7 +477,7 @@ attempt "$PYTHON" launcher/tools/render/settings/lod_figure.py "$OUT/render/lod-
 attempt "$PYTHON" launcher/tools/render/depth_figures.py --scene launcher/demo/bistro/bistro.scene.toml \
     --object street_fitted_full --object ground --camera camera --at-ms "$DEPTH_FIT_AT_MS" \
     --out "$OUT/render/depth-fit-bistro.png" --work "$WORK/depth" > "$WORK/depth.log"
-# --orphans scans this runner: depth-fit-bistro-diff.png, depth-fit-bistro-diff.crops.png, depth-fit-bistro.gif
+# --orphans scans this runner: depth-fit-bistro-diff.png, depth-fit-bistro-diff.crops.png, depth-fit-bistro.webp
 
 # The same locked bakes drawn with the view's curves off and on, cut where they add the most.
 attempt "$PYTHON" launcher/tools/render/curves_figures.py --scene launcher/demo/bistro/bistro.scene.toml \

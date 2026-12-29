@@ -796,7 +796,7 @@ def _gpu(args, out, work, executor):
     if args.orbit_material:
         executor.submit(run, [sys.executable, ROOT / "launcher/tools/r3d/cards/octahedral/orbit.py", scene_path,
                               "--object", args.object, "--material", args.orbit_material, "--side", args.orbit_side,
-                              "--out", out / "render/gpu/impostor-orbit.gif"], work / "orbit.log",
+                              "--out", out / "render/gpu/impostor-orbit.webp"], work / "orbit.log",
                         estimates=ORBIT_BYTES).result()
     write_sweep_csv(out / "sweep.csv", sweep)
     plot_pareto(out / "render/gpu/appearance-pareto.png", sweep)

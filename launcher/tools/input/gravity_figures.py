@@ -181,9 +181,9 @@ def main():
     style_axes(axis, "Acceleration trust weight against magnitude deviation")
     save(fig, output / "gravity-trust.png")
     model = DeviceModel()
-    bias_figure(data, model, output / "gravity-bias.gif")
-    reader_figure(data, model, output / "gravity-reader.gif")
-    motion_figure(data, model, output / "gravity-motion.gif")
+    bias_figure(data, model, output / "gravity-bias.webp")
+    reader_figure(data, model, output / "gravity-reader.webp")
+    motion_figure(data, model, output / "gravity-motion.webp")
 
 
 if __name__ == "__main__":

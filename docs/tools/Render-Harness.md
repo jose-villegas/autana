@@ -85,7 +85,7 @@ compiler's `-MM` list.
 
 The CPU and GPU stages own the files under `docs/images/`, run from the
 repository root. `launcher/tools/render/doc_images_demo.sh` makes the demo's
-bake comparisons, view GIFs, fidelity and import sheets and CPU tables through
+bake comparisons, view clips, fidelity and import sheets and CPU tables through
 `scene_viewer.sh`, selecting one renderer with `--object NAME`.
 Run alone, it needs `PYTHON` set to an interpreter with Pillow and NumPy.
 `render_doc_images.sh` passes it the demo scene file and `OBJECT`, the object
@@ -264,7 +264,7 @@ to the GPU gate while another run of this workflow on main is unfinished.
 The gate holds the concurrency group, then checks only the latest record.
 Refresh jobs queue instead of replacing each other (`queue: max`). A run
 renders its trigger commit even after main moves; the refresh branch is built
-on main's head, and inputs changed since render after the next night.
+on main's head without the files main has deleted since, and inputs changed since render after the next night.
 
 The first refresh step, `scripts/ci/gpu_refresh_gate.sh`, is the flowchart's
 GPU half, persisting `GPU_ENV` through `GITHUB_ENV` for later steps.
