@@ -493,6 +493,7 @@ gfx_band_frame_begin(void) {
     }
 }
 
+/* Whether the band gfx_band_next() just handed out changed this frame. */
 static bool
 gfx_band_dirty(void) {
     const int row0 = band_render_row0;
@@ -502,6 +503,7 @@ gfx_band_dirty(void) {
     return band_frame_force_all || dirty_band_extent(row0, row1, &x0, &x1);
 }
 
+/* Passes over that band unsent: the panel keeps what it shows there. */
 static void
 gfx_band_skip(void) {
     GFX_PRESENT_GUARD();
