@@ -6,6 +6,7 @@
 [![Build (Development)](https://github.com/jose-villegas/autana/actions/workflows/build-diagnostics.yml/badge.svg?branch=main)](https://github.com/jose-villegas/autana/actions/workflows/build-diagnostics.yml)
 
 Firmware for the [Waveshare ESP32-S3-Touch-AMOLED-1.8](https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm) that draws falling sand, water and 3D scenes in software, steered by touch and tilt.
+
 The papers and specifications behind its techniques are in [Citations](docs/Citations.md).
 
 <table>
