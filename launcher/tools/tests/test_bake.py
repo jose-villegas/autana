@@ -5,6 +5,7 @@ for byte. build_pack.py's tree path has its own suite, test_asset_pack.py."""
 import contextlib
 import copy
 import dataclasses
+import functools
 import hashlib
 import io
 import json
@@ -870,8 +871,12 @@ class FittedBakeCase(unittest.TestCase):
         self.root = pathlib.Path(self.directory.name)
         self.cache = self.root / "cache"
         self.scene_path = write_fitted_tree(self.root, self.names, extra=self.extra)
-        self.start = next(item for item in self.bakes({}) if item.kind == "mesh" and not item.packed)
-        self.reference = next(item for item in self.bakes({}) if item.kind == "reference")
+        # Each listing needs fresh scene and lock inputs, but the tools stay fixed until cache_clear().
+        digest = bake.tool_digest
+        self.enterContext(mock.patch.object(bake, "tool_digest", functools.cache(lambda stage: digest(stage))))
+        found = self.bakes({})
+        self.start = next(item for item in found if item.kind == "mesh" and not item.packed)
+        self.reference = next(item for item in found if item.kind == "reference")
 
     def tearDown(self):
         self.directory.cleanup()
@@ -2523,6 +2528,7 @@ def first_mesh(found):
     return next(item for item in found if item.output.endswith(bake.BUNDLE_SUFFIX))
 
 
+@bake.batch
 def current_lock(path):
     """Writes the lock the tree's own keys need to `path`, every row with a placeholder digest: what the
     key tests read instead of the repo's lock, which a re-keying change leaves stale until it is re-locked."""
