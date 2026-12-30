@@ -4079,6 +4079,39 @@ test_a_scene_with_two_cameras_is_seen_from_the_one_activated_by_name(void) {
 }
 
 static void
+fly_at(float x) {
+    transformf_t pose = transform_world(camera_active());
+    transformf_set_position(&pose, (vec3f_t){x, 0, -CAMERA_DISTANCE});
+    scene_set_view_pose(&pose);
+}
+
+static void
+test_releasing_the_active_scene_ends_its_flight(void) {
+    fixture();
+    const entity_t pair = show("test_pair");
+    fly_at(4);
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x00FF00), pixel(0.0F));
+    scene_release(pair);
+    show("test_solo");
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x0000FF), pixel(0.0F));
+}
+
+static void
+test_flight_survives_a_camera_switch_within_its_scene_only(void) {
+    fixture();
+    const entity_t twin = show("test_twin");
+    fly_at(2);
+    TEST_ASSERT_TRUE(camera_activate(entity_find(twin, name_hash("right"))));
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(-2.0F));
+    show("test_solo");
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x0000FF), pixel(0.0F));
+}
+
+static void
 test_the_flight_camera_is_the_first_on_a_path_else_the_first(void) {
     fixture();
     entity_t still_then_flight = load("test_still_then_flight");
@@ -7188,6 +7221,51 @@ rate_fixture(void) {
     }
     scene->animation_frame = 1;
     return scene;
+}
+
+static void
+test_view_pose_draws_the_offscreen_herd_at_its_scene_cadence(void) {
+    typedef struct {
+        uint32_t time, owed;
+        mat4f_t joints[RIG_JOINTS];
+    } copy_t;
+
+    copy_t* straight = suite_test_calloc(HERD_POOL, sizeof(*straight));
+    for (int flight = 0; flight <= 1; flight++) {
+        scene_t* herd = rate_fixture();
+        const entity_t solo = show("test_solo");
+        entity_set_enabled(entity_find(solo, name_hash("blue")), false);
+        const entity_t camera = camera_active();
+        const transformf_t pose = transform_world(camera);
+        put_at(camera, CAMERA_DISTANCE * SIZE, 0);
+        render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+        settings.anim.mid_px = settings.anim.far_px = 1;
+        settings.anim.hysteresis_px = 0;
+        render_context_set_settings(render_context_main(), &settings);
+        if (flight) {
+            scene_set_view_pose(&pose);
+        }
+        for (int i = 0; i <= 2 * settings.anim.far_every; i++) {
+            frame(ANIM_RATE_DT_MS);
+        }
+        TEST_ASSERT_EQUAL(flight, render_context_main()->frame.stats.triangles > 0);
+        for (int e = 0; e < HERD_POOL; e++) {
+            const scene_animator_t* a = &herd->animators[e];
+            const mat4f_t* joints = herd->skinned_renderers[e].model;
+            copy_t* copy = &straight[e];
+            if (!flight) {
+                copy->time = a->layer.current.playhead.t_ms;
+                copy->owed = a->owed_ms;
+                memcpy(copy->joints, joints, sizeof copy->joints);
+            } else {
+                TEST_ASSERT_EQUAL_UINT32(copy->time, a->layer.current.playhead.t_ms);
+                TEST_ASSERT_EQUAL_UINT32(copy->owed, a->owed_ms);
+                TEST_ASSERT_EQUAL_MEMORY(copy->joints, joints, sizeof copy->joints);
+                TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_FAR, a->tier);
+            }
+        }
+        release_fixture();
+    }
 }
 
 static void
@@ -10904,6 +10982,7 @@ run_scene_suite(void) {
     RUN_TEST(test_authored_skin_load_allocation_failures_release_lighting);
     RUN_TEST(test_translation_only_camera_clip_retains_rotation);
     RUN_TEST(test_a_camera_view_stands_at_its_pose_looking_down_the_rotated_plus_z);
+    RUN_TEST(test_view_pose_draws_the_offscreen_herd_at_its_scene_cadence);
     RUN_TEST(test_animation_rate_debt_matches_every_frame_across_loops_and_blends);
     RUN_TEST(test_animation_rate_staggers_eight_copies);
     RUN_TEST(test_animation_rate_speed_and_pause_settle_previous_time);
@@ -11082,6 +11161,8 @@ run_scene_suite(void) {
     RUN_TEST(test_a_compose_with_no_framebuffer_writes_nothing);
     RUN_TEST(test_leaving_an_app_while_paused_lifts_the_pause);
     RUN_TEST(test_a_scene_with_two_cameras_is_seen_from_the_one_activated_by_name);
+    RUN_TEST(test_releasing_the_active_scene_ends_its_flight);
+    RUN_TEST(test_flight_survives_a_camera_switch_within_its_scene_only);
     RUN_TEST(test_the_flight_camera_is_the_first_on_a_path_else_the_first);
     RUN_TEST(test_a_camera_without_a_path_follows_its_entitys_transform);
     RUN_TEST(test_the_render_scale_changes_the_picture_and_a_larger_one_grows_the_scratch);

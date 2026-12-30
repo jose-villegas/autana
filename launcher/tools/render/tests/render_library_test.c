@@ -1,13 +1,177 @@
-/* Load the shared host and exercise consecutive runs without a scene pack; given a folder holding room.apak,
- * check instead what a camera cut does. */
+/* Load the shared host and exercise consecutive runs or, with room.apak, camera cuts and flight. */
 #include "render_library.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void
 draw(const provider_frame_t* frame) {
     (void)frame;
+}
+
+static void
+step(const render_library_t* api, int frames) {
+    for (int i = 0; i < frames; i++) {
+        api->render_host_step(16, &(input_t){0});
+    }
+}
+
+static bool
+same_transform(transformf_t a, transformf_t b) {
+    return memcmp(&a.position, &b.position, sizeof a.position) == 0
+           && memcmp(&a.rotation, &b.rotation, sizeof a.rotation) == 0
+           && memcmp(&a.scale, &b.scale, sizeof a.scale) == 0;
+}
+
+static bool
+check_restore(const render_library_t* api, render_host_checkpoint_t* saved, bool cut, const transformf_t* pose) {
+    if (saved == NULL || !api->render_host_restore(saved)) {
+        return false;
+    }
+    const render_context_t* context = api->render_scene_provider()->render_context();
+    const uint32_t round = context->raster.pick_round;
+    step(api, 1);
+    const transformf_t eye = pose != NULL ? *pose : api->transform_world(api->camera_active());
+    if (context->raster.pick_round != (cut ? 1 : round + 1) || context->frame_view.position.x != eye.position.x) {
+        fprintf(stderr, "restore with pose=%d: expected cut=%d, pick round %u -> %u\n", pose != NULL, cut,
+                (unsigned)round, (unsigned)context->raster.pick_round);
+        return false;
+    }
+    return true;
+}
+
+static bool
+check_flight(const render_library_t* api, render_host_checkpoint_t* start, entity_t camera, transformf_t pose) {
+    const render_context_t* context = api->render_scene_provider()->render_context();
+    const entity_t card = api->entity_find(api->entity_parent(camera), api->name_hash("card"));
+    const entity_t director = api->camera_director(camera);
+    step(api, 6);
+    const transformf_t eye = api->transform_world(camera);
+    const transformf_t prop = api->transform_world(card);
+    const uint32_t time = api->director_time_ms(director);
+    if (!api->render_host_restore(start) || same_transform(eye, api->transform_world(camera))
+        || same_transform(prop, api->transform_world(card))) {
+        fprintf(stderr, "the director must move both entities\n");
+        return false;
+    }
+    api->scene_set_view_pose(&pose);
+    bool ok = context->raster.pick_round == 0;
+    step(api, 1);
+    pose.position.x += 0.01F;
+    api->scene_set_view_pose(&pose);
+    ok &= context->raster.pick_round == 1;
+    step(api, 5);
+    if (!same_transform(eye, api->transform_world(camera)) || !same_transform(prop, api->transform_world(card))
+        || api->director_time_ms(director) != time || context->frame_view.position.x != pose.position.x) {
+        fprintf(stderr, "flight changed the director's result or missed the pose\n");
+        ok = false;
+    }
+    render_host_checkpoint_t* flight = api->render_host_save();
+    pose.position.x += 0.01F;
+    api->scene_set_view_pose(&pose);
+    ok &= check_restore(api, flight, false, &pose);
+    pose.position.x += 10;
+    api->scene_set_view_pose(&pose);
+    api->camera_cut(camera);
+    step(api, 1);
+    if (context->raster.pick_round != 1 || context->frame_view.position.x != pose.position.x) {
+        fprintf(stderr, "a jump in flight must pick every level from the new pose\n");
+        ok = false;
+    }
+    ok &= check_restore(api, start, true, &pose);
+    api->scene_set_view_pose(NULL);
+    ok &= context->raster.pick_round == 0;
+    ok &= check_restore(api, start, false, NULL);
+    if (flight == NULL || !api->render_host_restore(flight) || !same_transform(eye, api->transform_world(camera))
+        || !same_transform(prop, api->transform_world(card)) || api->director_time_ms(director) != time
+        || !api->director_playing(director)) {
+        fprintf(stderr, "flight checkpoint lost the directed scene\n");
+        ok = false;
+    }
+    ok &= check_restore(api, flight, true, NULL);
+    ok &= api->director_time_ms(director) > time;
+    api->render_host_checkpoint_free(flight);
+    return ok;
+}
+
+static bool
+check_views(const render_library_t* api, transformf_t pose) {
+    render_context_t* context = api->render_scene_provider()->render_context();
+    const transformf_t observer = api->transform_world(api->camera_active());
+    api->render_context_set_observer(context, &observer);
+    api->scene_set_view_pose(&pose);
+    const float x = pose.position.x;
+    pose.position.x = 0;
+    bool ok = true;
+    for (int v = RENDER_DEBUG_VIEW_SHADED; v <= RENDER_DEBUG_VIEW_COUNT; v++) {
+        api->render_context_set_debug_view(context, v);
+        step(api, 1);
+        transformf_t seen;
+        const render_debug_view_t* view = api->render_context_debug_view(v);
+        if (context->frame_view.position.x != x || context->debug_view != v
+            || (view != NULL && view->second_view != NULL
+                && (!api->render_context_observer_pose(context, &seen) || !same_transform(seen, observer)))) {
+            fprintf(stderr, "wrong camera or observer in %s\n", api->render_context_debug_view_name(v));
+            ok = false;
+        }
+    }
+    api->render_context_set_debug_view(context, RENDER_DEBUG_VIEW_SHADED);
+    api->render_context_set_observer(context, NULL);
+    api->scene_set_view_pose(NULL);
+    return ok;
+}
+
+static bool
+check_camera_switch(const render_library_t* api, render_host_checkpoint_t* start, entity_t camera, transformf_t pose) {
+    const render_context_t* context = api->render_scene_provider()->render_context();
+    const entity_t visitor = api->entity_find(api->entity_parent(camera), api->name_hash("visitor"));
+    api->scene_set_view_pose(&pose);
+    bool ok = api->camera_activate(visitor);
+    step(api, 1);
+    if (api->camera_active().id != visitor.id || context->frame_view.position.x != pose.position.x) {
+        fprintf(stderr, "switching to the visitor lost the flight pose or failed to activate it\n");
+        ok = false;
+    }
+    api->scene_set_view_pose(NULL);
+    step(api, 1);
+    const float x = api->transform_world(visitor).position.x;
+    if (api->camera_active().id != visitor.id || context->frame_view.position.x != x) {
+        fprintf(stderr, "leaving flight missed the visitor's view\n");
+        ok = false;
+    }
+    if (!check_restore(api, start, false, NULL) || api->camera_active().id != camera.id
+        || context->frame_view.position.x == x) {
+        fprintf(stderr, "restore missed the original camera's view\n");
+        ok = false;
+    }
+    return ok;
+}
+
+static bool
+check_picture(const render_library_t* api, entity_t camera, transformf_t pose) {
+    const render_host_image_t image = api->render_host_image();
+    const size_t bytes = image.stride * (size_t)image.height;
+    uint8_t* expected = malloc(bytes);
+    if (expected == NULL) {
+        return false;
+    }
+    api->director_pause(api->camera_director(camera));
+    step(api, 8);
+    memcpy(expected, image.bgr, bytes);
+    api->scene_set_view_pose(&pose);
+    step(api, 8);
+    bool ok = memcmp(expected, image.bgr, bytes) != 0;
+    memcpy(expected, image.bgr, bytes);
+    api->scene_set_view_pose(NULL);
+    api->transform_set_local(camera, pose);
+    step(api, 8);
+    ok &= memcmp(expected, image.bgr, bytes) == 0;
+    free(expected);
+    if (!ok) {
+        fprintf(stderr, "view pose and placed camera pictures differ or never moved\n");
+    }
+    return ok;
 }
 
 /* A placed camera moves on, its level picks spread over frames; a host that jumped it cuts, and the next step
@@ -22,15 +186,20 @@ check_camera_jump(const render_library_t* api, const char* packs) {
     }
     const render_context_t* context = api->render_scene_provider()->render_context();
     const entity_t camera = api->camera_active();
-    api->render_host_step(16, &(input_t){0});
+    step(api, 1);
     render_host_checkpoint_t* held = api->render_host_save();
-    api->render_host_step(16, &(input_t){0});
-    bool ok = held != NULL && api->render_host_restore(held);
-    api->director_pause(api->camera_director(camera));
+    bool ok = held != NULL;
     transformf_t pose = api->transform_local(camera);
-    const uint32_t round = context->raster.pick_round;
     pose.position.x += 1;
     pose.cached = false;
+    if (ok) {
+        ok &= check_flight(api, held, camera, pose);
+        ok &= check_views(api, pose);
+        ok &= check_camera_switch(api, held, camera, pose);
+        ok &= check_picture(api, camera, pose);
+    }
+    const uint32_t round = context->raster.pick_round;
+    pose.position.x += 1;
     api->transform_set_local(camera, pose);
     if (round == 0 || context->raster.pick_round != round) {
         fprintf(stderr, "a placed camera lost the frame history\n");

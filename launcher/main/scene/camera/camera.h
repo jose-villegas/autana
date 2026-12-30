@@ -3,6 +3,8 @@
 
 #include <stdbool.h>
 
+#include "build/build_variant.h"
+#include "math/linear/transformf.h"
 #include "scene/camera/lens.h"
 #include "scene/entity/entity.h"
 
@@ -30,6 +32,14 @@ entity_t camera_active(void);
  * drops what it carried from earlier frames, as it does on activation and on
  * a seek. Smaller moves converge within a few frames and need no cut. */
 void camera_cut(entity_t camera);
+
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+/* Draw through the active lens from a copy of this world pose, or NULL for
+ * the camera's own. Switching cameras within a scene keeps the pose;
+ * deactivation or changing scenes clears it. Skins keep the scene camera's
+ * cadence. For a jump between poses call camera_cut(camera_active()). */
+void scene_set_view_pose(const transformf_t* pose);
+#endif
 
 /* No camera is active, so nothing is drawn, until the next camera_activate(). */
 void camera_deactivate(void);

@@ -40,8 +40,13 @@ static bool stepped;  /* scene_render() ran, and scene_compose() has not yet */
 static bool rendered; /* it drew, and scene_compose() has not upscaled it */
 static bool contact_blobs;
 static bool refused; /* the context had no scratch for the active camera, logged once */
-/* The active camera's view: here, not on the draw's stack. */
+/* Kept off the draw's stack. */
 static render_view_t drawn_view;
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+static transformf_t view_pose;
+static bool has_view_pose;
+static bool feedback_from_pose; /* A checkpoint carries the mode of its feedback; the pose stays live. */
+#endif
 /* The scenes this frame draws: the active camera's first, then every other
  * ready one whose root is enabled, by root slot. */
 static scene_t* drawn_scenes[SCENE_ROOTS_MAX];
@@ -79,8 +84,21 @@ scene_hold_time(bool hold) {
     time_held = hold;
 }
 
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+static void
+clear_view_pose(void) {
+    has_view_pose = false;
+    feedback_from_pose = false;
+}
+#endif
+
 void
 scene_draw_activate(scene_t* scene, int camera) {
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    if (active.scene != NULL && active.scene != scene) {
+        clear_view_pose();
+    }
+#endif
     active = (active_t){scene, camera};
     drawn_set = 0;
     render_context_forget(render_context_main());
@@ -92,6 +110,9 @@ scene_draw_activate(scene_t* scene, int camera) {
 
 void
 camera_deactivate(void) {
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    clear_view_pose();
+#endif
     active = (active_t){NULL, 0};
     rendered = false;
     stepped = false;
@@ -205,13 +226,12 @@ scene_drawn_instances(void) {
     return drawn.instances;
 }
 
-/* The drawn view's size measure, built at its first use in a frame. */
+/* The active camera's size measure, built at its first use in a frame. */
 typedef struct {
     r3d_lod_measure_t measure;
     bool ready;
 } size_measure_t;
 
-/* `bounds`' drawn radius in pixels, through `m`'s measure. */
 static float
 drawn_radius(box3f_t bounds, size_measure_t* m) {
     if (!m->ready) {
@@ -422,9 +442,38 @@ fill_changed(void) {
     return same ? changes : -1;
 }
 
-/* The active camera's view from its entity's world, into `drawn_view`. Its own
- * frame, gone before the draw: the pose and the world walk stay off the
- * draw's stack. */
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+static void
+cut_view(void) {
+    render_context_forget(render_context_main());
+    feedback_from_pose = has_view_pose;
+}
+
+void
+scene_set_view_pose(const transformf_t* pose) {
+    const bool enabled = pose != NULL;
+    if (has_view_pose != enabled) {
+        has_view_pose = enabled;
+        cut_view();
+    }
+    if (pose != NULL) {
+        view_pose = *pose;
+    }
+}
+
+/* Keep the temporary lens_view() result off the raster's stack. */
+static __attribute__((noinline)) void
+apply_view_pose(const scene_camera_t* camera) {
+    if (feedback_from_pose != has_view_pose) {
+        cut_view();
+    }
+    if (has_view_pose) {
+        drawn_view = lens_view(&camera->lens, &view_pose, drawn_view.viewport);
+    }
+}
+#endif
+
+/* Its own frame keeps the pose and the world walk off the draw's stack. */
 static __attribute__((noinline)) void
 active_view(const scene_t* scene, const scene_camera_t* camera, viewport_t viewport) {
     const transformf_t pose = scene_row_world(scene->root, camera->entity);
@@ -594,6 +643,10 @@ draw_active(uint32_t dt_ms, int quarter, int width, int height) {
         if (count + batches == 0) {
             return;
         }
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+        /* Skin cadence follows the scene camera, even in a close-up. */
+        apply_view_pose(camera);
+#endif
         render_context_set_changed(render_context_main(), changed, fill_changed());
         raster_t* raster = &render_context_main()->raster;
         static raster_post_t post = {.draw = post_draw};
@@ -679,6 +732,7 @@ scene_composed(void) {
 void
 scene_draw_checkpoint_capture(checkpoint_t* saved) {
     CHECKPOINT_CAPTURE(saved, active);
+    CHECKPOINT_CAPTURE(saved, feedback_from_pose);
     CHECKPOINT_CAPTURE(saved, paused);
     CHECKPOINT_CAPTURE(saved, time_held);
     CHECKPOINT_CAPTURE(saved, expanded);
