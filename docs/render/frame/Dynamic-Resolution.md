@@ -224,7 +224,7 @@ The questions the split answers, as differences between two sizes:
 
 - A width equal to the panel's or half of it upscales whole rows or pixel pairs. Any other width pays the mapped upscale on top, so both ladders keep to those two widths.
 - Halving the height saves more than halving the width, since edges and attribute carry follow the height, so a ladder cuts the height first.
-- A size half as wide and at most half as tall composes into the half picture, in about a third of a full upscale's time.
+- A size half as wide and at most half as tall composes into the half picture, which takes far less time than a full upscale.
 - So 184x179 costs less than isotropic 2.5x (147x179), and 184x149 less than 3x (122x149): the upscale they save outweighs the pixels they keep.
 - The one-core setup stage barely moves with size; no step goes under it.
 
@@ -243,7 +243,7 @@ The questions the split answers, as differences between two sizes:
 
 Each scene's camera path is drawn once per step of a height-first ladder, holding the step and advancing the clock a fixed amount per frame, so frame i shows the same pose at every step. Water's simulation cannot seek, so its scripted tour restarts at each step and plays the same water. The model is fitted on all of these frames. Textured Bistro has no row: this capture does not hold it.
 
-On these frames a scene pays 11 to 12 ms outside the draw and the compose, and Water about 64 ms, most of it simulation. The replay learns that cost as the context does ([the budget](#the-budget)).
+A scene also pays for what lies outside the draw and the compose, and Water by far the most, mostly for its simulation. The replay learns that cost as the context does ([the budget](#the-budget)).
 
 <!-- generated: dynres-steps sha256=58cabb0d2e8a278448daccea930369c4b99337ac0747e678076f42acfab34339 -->
 | Scenario | 368x448 | 368x358 | 368x298 | 368x224 | 184x224 | 184x179 | 184x149 | 184x112 |
@@ -288,7 +288,7 @@ Whole frame in milliseconds.
 - On a scene over budget the predictor spends most frames at the floor, which cuts the mean and cuts the p95 more.
 - Its heaviest frames still run over the target: triangle count binds them, and render size cannot reduce it.
 - Water is over the target at every size: its cost outside the draw alone passes it.
-- One model serves every scene. Fitted to one scene alone it misses that scene by less, which `dynres_replay.py` prints for each, but the live refit is within 5% by the third frame in all of them.
+- One model serves every scene. Fitted to one scene alone it misses that scene by less, which `dynres_replay.py` prints for each, but the live refit corrects the price within the first frames.
 
 ## The policies on the board
 
@@ -341,7 +341,7 @@ Online refit: 1000 calls, mean 3.903 us, max 78 us per call.
 What the table shows:
 
 - **Over budget.** On the camera path the half scale is almost always over the target, and every policy ends near its ladder's last step, still often over. On the tour, the height ladder holds the target in all but the heaviest frames.
-- **Worst frame.** Each flight's maximum is its first frame, 35 to 46 ms above its second.
+- **Worst frame.** Each flight's maximum is its first frame, far above its second.
 - **Reaction.** The predictor steps on the frame the load arrives, the controller a window later.
 - **Switches.** Neither flaps: the cooldown spaces the controller's steps, and the finer-step margin keeps the predictor off a step it just left.
 - **Quality.** The scorer's dE is mostly the bake against the reference, a floor every size shares, so the differences are small and the order is what counts.
