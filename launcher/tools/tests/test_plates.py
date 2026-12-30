@@ -120,6 +120,22 @@ class Plates(unittest.TestCase):
         src.tri_m[2:4] = 1
         self.assertFalse(joined(src))
 
+    def test_a_support_behind_the_gaps_does_not_break_up_a_top(self):
+        src = panels(depth=1)
+        src.tri_v = np.vstack([src.tri_v, len(src.p) + BOX_FACES[:2]])
+        src.p = np.vstack([src.p, [[0, 13, -0.25], [62, 13, -0.25], [0, 17, -0.25], [62, 17, -0.25]]])
+        src.tri_m = np.r_[src.tri_m, 1, 1]
+        src.tri_o = np.r_[src.tri_o, 0, 0]
+        plate, = joined(src)
+        self.assertEqual(len(plate.faces), 2)
+        self.assertFalse(src.tri_m[plate.rows].any())
+
+    def test_a_tilted_row_can_show_overlapping_edges(self):
+        src = panels(gap=-.5, count=5, width=8)
+        src.p[:, 2] += np.tile([-1., 1.], len(src.p) // 2)
+        plate, = joined(src)
+        self.assertEqual(len(plate.faces), 2)
+
     def test_a_fitted_outline_keeps_a_step_beyond_one_pixel(self):
         src = panels(count=4, depth=1)
         src.p[16:, 1] += 5
@@ -136,6 +152,22 @@ class Plates(unittest.TestCase):
         front = face_normals(plate.points, plate.faces)[0][0, 2] > 0
         self.assertTrue((plate.colours[:, :3] == (210 if front else 40)).all())
         self.assertTrue((plate.colours[:, 3:] == (40 if front else 210)).all())
+
+    def test_unseen_underside_does_not_veto_a_plain_top(self):
+        src = panels(depth=1)
+
+        def light(p, n, rgb):
+            stripe = (p[:, :1] > 20) & (p[:, :1] < 42)
+            return rgb * np.where((n[:, 2:] < 0) & stripe, 225, 40)
+
+        def nearest(p, n):
+            return np.where(n[:, 2] > 0, 100., np.inf)
+
+        free = np.ones(len(src.tri_v), bool)
+        plate, = plates.joined(src, free, nearest, 100, light=light)
+        self.assertEqual(len(plate.faces), 2)
+        self.assertTrue(plate.double)
+        self.assertEqual(plate.colours.shape, (4, 6))
 
     def test_a_shadow_across_the_middle_gets_one_extra_cut(self):
         def light(p, n, rgb):

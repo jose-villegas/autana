@@ -13,6 +13,7 @@ from r3d.geometry import corner_edges, face_normals, grouped_indices, object_gro
 from r3d.light import LIGHT_GAMMA
 from r3d.obj import alpha_tested
 from r3d.objects import allocate
+from r3d.shade import COVERED_WEIGHT
 from r3d.source import pictures
 from r3d.source.walls import outline_triangles
 
@@ -60,7 +61,7 @@ def _groups(src, free):
                 yield [parts[k] for k in group]
 
 
-def _fit(points, faces, shape, sides, *, double=False):
+def _fit(points, faces, shape, sides, *, double=False, seen=None):
     """Best vertex colours on the same source pixels for each candidate. A miss contributes black."""
     colours, loss = [], []
     for sign, on, target in sides:
@@ -68,13 +69,15 @@ def _fit(points, faces, shape, sides, *, double=False):
         drawn = faces if double else faces[front]
         owner, weights = pictures._rasterised(points[drawn] * [1, 1, sign], shape)
         hit = owner[on] >= 0
-        if not hit.any():
-            return None, np.inf
-        face, bary = owner[on][hit], weights[on][hit]
-        rgb = face_fit.vertex_colours(len(points), drawn, face, bary, np.ones(len(face)), target[hit])
         delta = target.astype(float)
-        delta[hit] -= np.einsum("ij,ijk->ik", bary, rgb[drawn[face]])
-        loss.append(np.sqrt(np.mean(delta ** 2)))
+        if hit.any():
+            face, bary = owner[on][hit], weights[on][hit]
+            rgb = face_fit.vertex_colours(len(points), drawn, face, bary, np.ones(len(face)), target[hit])
+            delta[hit] -= np.einsum("ij,ijk->ik", bary, rgb[drawn[face]])
+        else:
+            rgb = np.zeros((len(points), 3), dtype=int)
+        weight = 1 if seen is None or sign in seen else COVERED_WEIGHT
+        loss.append(np.sqrt(weight * np.mean(delta ** 2)))
         colours.append(rgb)
     return np.hstack(colours), max(loss)
 
@@ -93,7 +96,7 @@ def _split(points, faces):
     return p, t
 
 
-def _paint(src, rows, flat, points, faces, double, pixel, light, shown, source_double):
+def _paint(src, rows, flat, points, faces, double, pixel, light, shown, source_double, seen):
     """Light original surfaces, including tilted slats, before fitting colours on the plane."""
     origin = flat[..., :2].min(axis=(0, 1))
     flat[..., :2] -= origin
@@ -119,10 +122,10 @@ def _paint(src, rows, flat, points, faces, double, pixel, light, shown, source_d
         target.append((sign, on, display))
 
     p = np.column_stack([(points - origin) / pixel, np.zeros(len(points))])
-    colours, loss = _fit(p, faces, shape, target, double=double)
+    colours, loss = _fit(p, faces, shape, target, double=double, seen=seen)
     if loss > pictures.PLAIN_LOSS and len(faces) == 2 and shown >= 4 and len(points) == 4:
         cut, split = _split(p, faces)
-        tint, error = _fit(cut, split, shape, target, double=double)
+        tint, error = _fit(cut, split, shape, target, double=double, seen=seen)
         if error < loss:
             p, faces, colours, loss = cut, split, tint, error
     if loss > pictures.PLAIN_LOSS:
@@ -133,12 +136,27 @@ def _paint(src, rows, flat, points, faces, double, pixel, light, shown, source_d
         floor = allocate.piece_error(piece, np.inf)
         _, reduced, _ = piece._candidate(allocate.sample_error(piece, floor))
         original = flat.reshape(-1, 3)[first]
-        if colours is None or loss > _fit(original, reduced, shape, target, double=source_double)[1]:
+        if loss > _fit(original, reduced, shape, target, double=source_double, seen=seen)[1]:
             return
     return p[:, :2] * pixel + origin, faces, colours
 
 
-def _plate(src, parts, rows, pixel, double, shown, light, other):
+def _overlap(shapes, pixel):
+    """Tilted edges can overlap by a pixel. A second layer reaches past the edge or covers a part's centre."""
+    import shapely
+
+    tree = shapely.STRtree(shapes)
+    a, b = tree.query(shapes, predicate="intersects")
+    a, b = a[a < b], b[a < b]
+    if not len(a):
+        return False
+    centres = shapely.point_on_surface(shapes)
+    cores = shapely.buffer(shapes, -pixel / 2)
+    return (shapely.contains(shapes[a], centres[b]).any() or shapely.contains(shapes[b], centres[a]).any()
+            or shapely.intersects(cores[a], cores[b]).any())
+
+
+def _plate(src, parts, rows, pixel, double, shown, light, other, visible):
     import shapely
 
     centre, axes, local = principal_frame(src.p[np.unique(src.tri_v[rows])])
@@ -159,14 +177,18 @@ def _plate(src, parts, rows, pixel, double, shown, light, other):
     if not front.all():
         axes[:, [0, 2]] *= -1
         flat[..., [0, 2]] *= -1
+        area = -area
     source_double = double
     double = double or (front.all() and back.all())
+    seen = set(np.sign(area[visible[:, 0]])) | set(np.sign(-area[visible[:, 1]]))
+    if not seen.intersection({1, -1}):
+        return
 
     triangles = shapely.polygons(flat[..., :2])
     triangles[area == 0] = None
-    shapes = [shapely.union_all(group) for group in np.split(triangles, starts[1:])]
+    shapes = np.array([shapely.union_all(group) for group in np.split(triangles, starts[1:])])
     surface = shapely.union_all(shapes)
-    if not surface.area or not np.isclose(surface.area, sum(s.area for s in shapes)):
+    if not surface.area or _overlap(shapes, pixel):
         return
     box = surface.minimum_rotated_rectangle
     if surface.area < LATTICE_FILL_MAX * box.area:
@@ -180,14 +202,15 @@ def _plate(src, parts, rows, pixel, double, shown, light, other):
     if not outline.is_valid or shapely.hausdorff_distance(closed.exterior, outline.exterior) > pixel:
         return
     if len(other):
-        behind = (src.p[src.tri_v[other]] - centre) @ axes
-        near = np.max(np.abs(behind[..., 2]), axis=1) <= depth / 2 + pixel
-        if near.any() and shapely.intersects(outline.difference(surface), shapely.polygons(behind[near, :, :2])).any():
+        # A strip occupying the gap is different from a support passing underneath it.
+        x, y, z = ((src.p[src.tri_v[other]].mean(axis=1) - centre) @ axes).T
+        near = np.abs(z) <= depth / 2
+        if near.any() and shapely.contains_xy(outline.difference(surface), x[near], y[near]).any():
             return
     points, faces = outline_triangles(outline)
     if not len(faces) or len(faces) > shown:
         return
-    painted = _paint(src, rows, flat, points, faces, double, pixel, light, shown, source_double)
+    painted = _paint(src, rows, flat, points, faces, double, pixel, light, shown, source_double, seen)
     if painted is None:
         return
     points, faces, colours = painted
@@ -203,17 +226,19 @@ def joined(src, free, nearest, focal, double_sided=(), *, shown=None, light=None
     all_rows = np.concatenate(members)
     tris = src.tri_v[all_rows]
     centres, normals = src.p[tris].mean(axis=1), face_normals(src.p, tris)[0]
-    depth = nearest(centres, normals)
+    depth = np.full((len(tris), 2), np.inf)
+    depth[:, 0] = nearest(centres, normals)
     both = np.array([name in double_sided for name in src.names])[src.tri_m[all_rows]]
     if both.any():
-        depth[both] = np.minimum(depth[both], nearest(centres[both], -normals[both]))
-    pixels = np.minimum.reduceat(depth, np.r_[0, np.cumsum(list(map(len, members)))[:-1]]) / focal
+        depth[both, 1] = nearest(centres[both], -normals[both])
+    depths = np.split(depth, np.cumsum(list(map(len, members)))[:-1])
     objects = grouped_indices(src.tri_o)
-    for parts, rows, pixel in zip(groups, members, pixels):
+    for parts, rows, distances in zip(groups, members, depths):
+        pixel = distances.min() / focal
         count = len(rows) if shown is None else np.count_nonzero(shown[rows])
         if count and 0 < pixel < np.inf:
             other = np.setdiff1d(objects[src.tri_o[rows[0]]], rows)
             double = src.names[src.tri_m[rows[0]]] in double_sided
-            plate = _plate(src, parts, rows, pixel, double, count, light, other)
+            plate = _plate(src, parts, rows, pixel, double, count, light, other, np.isfinite(distances))
             if plate is not None:
                 yield plate
