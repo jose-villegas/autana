@@ -93,6 +93,16 @@ class Plates(unittest.TestCase):
         shape['masks'][1][:] = False
         self.assertIsNone(card_plates.replace_quad(*args))
 
+    def test_a_fitting_inside_the_outline_tolerance_can_keep_the_existing_quad(self):
+        from r3d.source import card_plates
+
+        args = self.card()
+        shape = args[2]
+        shape['positions'][[0, 2], 0] = -.7
+        shape['masks'][1][:] = False
+        plane, _ = card_plates.replace_quad(*args)
+        self.assertAlmostEqual(plane['copies'][0][1][0][:, 0].min(), -.7)
+
     def test_new_coverage_of_one_fitting_cannot_pay_for_losing_another(self):
         from r3d.source import card_plates
 
@@ -116,6 +126,15 @@ class Plates(unittest.TestCase):
         copy, mesh = shape['copies'][0]
         prototype = 0, mesh[0][:4] + [1.5, 0., 0.], mesh[2][:2], False
         self.assertIsNone(card_plates._candidate(src, group.triangles, mesh, shape, *options, prototype, copy))
+
+    def test_a_one_sided_placement_cannot_point_away_from_the_source(self):
+        src, group, shape, *_ = self.card()
+        rows = group.triangles[:6]
+        points = shape['positions'][:4]
+        faces = shape['tris'][:2]
+        if face_normals(points, faces)[0][0, 2] > 0:
+            faces = faces[:, ::-1]
+        self.assertIsNone(plates._outline(src, np.split(rows, 3), rows, [], 1., False, placed=(points, faces)))
 
     def test_one_outline_with_the_same_front_and_two_triangles(self):
         src = panels()

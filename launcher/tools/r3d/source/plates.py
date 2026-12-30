@@ -125,7 +125,7 @@ def _overlap(shapes, pixel, flat, starts):
             or shapely.intersects(cores[a], cores[b]).any())
 
 
-def _outline(src, parts, rows, other, pixel, double):
+def _outline(src, parts, rows, other, pixel, double, *, placed=None):
     import shapely
 
     centre, axes, local = principal_frame(src.p[np.unique(src.tri_v[rows])])
@@ -158,7 +158,18 @@ def _outline(src, parts, rows, other, pixel, double):
     # Every point, including the middle of a gap, must lie within one pixel of actual material.
     reach = surface.buffer(pixel * allocate.OUTLINE_SPILL_PIXELS)
     outline = box
-    if not reach.covers(box):
+    if placed is not None:
+        points, faces = placed
+        normal = np.cross(*np.diff(points[faces[0]], axis=0))
+        length = np.linalg.norm(normal)
+        if not length or (not double and normal @ axes[:, 2] <= 0):
+            return
+        if np.abs((src.p[src.tri_v[rows]] - points[0]) @ normal).max() > FLAT_FRONT_SHIFT_PX * pixel * length:
+            return
+        outline = shapely.MultiPoint(((points - centre) @ axes)[:, :2]).convex_hull
+        if not outline.area or not reach.covers(outline) or not outline.buffer(pixel).covers(surface):
+            return
+    elif not reach.covers(box):
         closed = surface.buffer(pixel, join_style="mitre").buffer(-pixel, join_style="mitre")
         if closed.is_empty or closed.geom_type != "Polygon" or closed.interiors:
             return
@@ -177,6 +188,8 @@ def _outline(src, parts, rows, other, pixel, double):
             strips = shapely.polygons(adjacent[near, :, :2])
             if shapely.relate_pattern(strips[shapely.area(strips) > 0], gaps, "2********").any():
                 return
+    if placed is not None:
+        return points, faces, double
     points, faces = outline_triangles(outline)
     if len(faces):
         return centre + points @ axes[:, :2].T, faces, double

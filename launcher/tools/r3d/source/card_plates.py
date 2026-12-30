@@ -61,7 +61,7 @@ def _keeps_fittings(src, other, mesh, masks, index, points, faces, double, views
     return not (before & ~kept & ~after).any()
 
 
-def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prototype, copy):
+def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prototype, copy, *, keep_quad=False):
     p, rgb, t, _ = mesh
     for parts in _panels(src, rows):
         source = np.concatenate(parts)
@@ -80,6 +80,10 @@ def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prot
         index = int(apart.argmin())
         if apart[index] > pixel * plates.FLAT_FRONT_SHIFT_PX:
             continue
+        vertices = slice(4 * index, 4 * index + 4)
+        quad = t[2 * index:2 * index + 2] - vertices.start
+        if keep_quad:
+            points, faces = p[vertices], quad
         candidate = prototype
         if candidate is None:
             local = place(points - copy.position, copy.linear.T, 0.)
@@ -87,12 +91,10 @@ def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prot
         elif index != candidate[0] or double != candidate[3]:
             continue
         placed, faces = place_triangles(candidate[1], candidate[2], copy)
-        if _apart(placed, points) > pixel:
+        if plates._outline(src, parts, source, other, pixel, double, placed=(placed, faces)) is None:
             continue
         points = placed
         target = samples.colours(src, source, light)
-        vertices = slice(4 * index, 4 * index + 4)
-        quad = t[2 * index:2 * index + 2] - vertices.start
         before = samples.loss(target, p[vertices], rgb[vertices], quad, True, shape['masks'][index])
         colours, after = samples.fit(target, points, faces, double)
         if after <= before and _keeps_fittings(src, other, mesh, shape['masks'], index, points, faces, double,
@@ -102,10 +104,18 @@ def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prot
 
 def replace_quad(src, group, shape, views, query, focal, doubles, light):
     """Keep a shared prototype shared. A partial win would require an extra stored mesh."""
+    for keep_quad in (False, True):
+        result = _shared(src, group, shape, views, query, focal, doubles, light, keep_quad)
+        if result is not None:
+            return result
+
+
+def _shared(src, group, shape, views, query, focal, doubles, light, keep_quad):
     prototype, copies, exclude = None, [], []
     for unit, (copy, mesh) in zip(group.copies, shape['copies'], strict=True):
         rows = group.units[int(unit.object_name)].unit.triangles
-        candidate = _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prototype, copy)
+        candidate = _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prototype, copy,
+                               keep_quad=keep_quad)
         if candidate is None:
             return
         prototype, source, lit = candidate
