@@ -41,6 +41,16 @@ def lamp():
             np.concatenate([faces + offset for (_, faces), offset in zip(meshes, offsets)]), meshes[2][0])
 
 
+def relief():
+    """A flat stone with raised pieces on its face, all in one object and one material."""
+    ball, faces = sphere(rings=8)
+    meshes = [(ball * [HEIGHT / 2, HEIGHT / 2, 20], faces)]
+    meshes += [(ball * [12, 40, 9] + [x, y, 22], faces) for x in (-60, 0, 60) for y in (-60, 60)]
+    offsets = np.cumsum([0, *(len(points) for points, _ in meshes)])
+    return (np.concatenate([points for points, _ in meshes]),
+            np.concatenate([own + offset for (_, own), offset in zip(meshes, offsets)]))
+
+
 def faces_across(points, tris):
     """Flat fans that close each height the mesh spans, so a point inside it lies on one."""
     heights = np.unique(points[tris][..., 1])
@@ -63,7 +73,7 @@ def emit(points, faces, error, copies=2):
         passes.extend(real(*args, **kwargs))
         return passes
 
-    allocation = simplify.Allocation(tri_o=owners, object_names=("lamp", "lamp2")[:copies], material_names=("metal",),
+    allocation = simplify.Allocation(tri_o=owners, object_names=tuple(f"lamp{k}" for k in range(copies)), material_names=("metal",),
                                      selection=dict.fromkeys(range(copies), {"match": {"object": "lamp*"}}), shapes=[])
     labels = np.zeros_like(owners)
     with patch.object(allocate, "allocate", side_effect=at_error), patch.object(simplify, "_shared_passes", side_effect=shared):
@@ -91,22 +101,22 @@ class LostPartTests(unittest.TestCase):
         # A post that is left as a sliver is about its own radius, 5, away.
         self.assertLessEqual(SurfaceDistance(p[t]).farthest(post), 2.5)
 
-    def test_a_shape_with_a_single_copy_restores_nothing(self):
-        points, faces, post = lamp()
-        with patch.object(LostParts, "completed", side_effect=AssertionError("restored")):
-            p, t, _ = emit(points, faces, 70., copies=1)
-        self.assertGreater(SurfaceDistance(p[t]).farthest(post), 5)
+    def test_a_joined_shape_that_costs_more_is_not_drawn(self):
+        points, faces = relief()
+        for copies in (1, 3):
+            with self.subTest(copies=copies), \
+                 patch.object(LostParts, "joined", autospec=True, side_effect=LostParts.joined) as joined:
+                _, t, _ = emit(points, faces, 70., copies)
+                whole = joined(*joined.call_args.args)
+                self.assertLess(len(t), sum(len(tris) for _, _, tris, _ in whole))
 
     def test_pieces_that_touch_become_one_surface_at_fewer_triangles(self):
         points, faces, post = stacked()
         labels = np.zeros(len(faces), int)
         whole = points, points, faces, labels
         parts = LostParts(points, points, faces, labels, LOST, 0)
-        nothing = points, points, faces[:0], labels[:0]
-        with patch.object(parts, "joined", return_value=None):
-            apart = sum(len(t) for _, _, t, _ in parts.completed(nothing, None))
-        p, _, t, _ = simplify.join_passes(parts.completed(whole, None))
-        self.assertLess(len(t), apart)
+        p, _, t, _ = simplify.join_passes(parts.joined_where_cheaper(whole, None))
+        self.assertLess(len(t), len(faces) / 4)
         self.assertLessEqual(SurfaceDistance(p[t]).farthest(post), LOST)
         # Nothing opens between the pieces: the axis stays inside or within half a lost stretch of the surface.
         axis = np.column_stack([np.zeros(90), np.linspace(10, HEIGHT - 10, 90), np.zeros(90)])
@@ -114,14 +124,14 @@ class LostPartTests(unittest.TestCase):
 
     def test_a_joined_shape_refuses_to_hold_a_vertex(self):
         points, faces, _ = stacked()
-        with patch.object(LostParts, "drawn_whole", autospec=True, side_effect=LostParts.drawn_whole) as whole:
+        with patch.object(LostParts, "joined_where_cheaper", autospec=True, side_effect=LostParts.joined_where_cheaper) as made:
             shape = emit(points, faces, 70.)[2]
-            self.assertTrue(whole(*whole.call_args.args))
+            self.assertGreater(len(made(*made.call_args.args)), 1)
         self.assertIsNone(shape.run(np.array([0])))
 
     def test_a_shape_that_lost_nothing_stays_as_it_is(self):
         points, faces, _ = stacked()
-        with patch.object(LostParts, "completed", side_effect=AssertionError("restored")):
+        with patch.object(LostParts, "joined_where_cheaper", side_effect=AssertionError("joined")):
             _, t, _ = emit(points, faces, 0.)
         self.assertEqual(len(t), len(faces))
 
@@ -134,18 +144,6 @@ class LostPartTests(unittest.TestCase):
         source = SurfaceDistance(points[faces])
         for p, _, t, _ in parts.joined(0, None):
             self.assertLessEqual(source.farthest(surface_samples(p[t], LOST)), LOST)
-
-    def test_a_rod_of_another_material_on_a_drawn_wall_is_not_missing(self):
-        ball, faces = sphere(rings=8)
-        wall, rod = ball * [HEIGHT / 2, HEIGHT / 2, 20], tube(1, -40, 40)
-        points = np.concatenate([wall, rod[0] + [0, 0, 20], rod[0] + [0, 0, 400]])
-        labels = np.repeat([0, 1, 1], [len(faces), len(rod[1]), len(rod[1])])
-        tris = np.concatenate([faces, rod[1] + len(wall), rod[1] + len(wall) + len(rod[0])])
-        parts = LostParts(points, points, tris, labels, LOST, 0)
-        drawn = labels == 0
-        drawn[-1] = True
-        lost = [int(rows[0]) for rows in parts.missing(points, tris[drawn], labels[drawn])]
-        self.assertEqual([len(faces) + len(rod[1])], lost)
 
     def test_a_restored_frame_keeps_its_opening(self):
         outer, inner = np.array([[-1., -1], [1, -1], [1, 1], [-1, 1]]) * 50, np.array([[-1., -1], [1, -1], [1, 1], [-1, 1]]) * 40
@@ -166,13 +164,14 @@ class LostPartTests(unittest.TestCase):
         for side in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)):
             self.assertTrue(np.any(normals @ side > 0), side)
 
-    def test_a_ball_made_coarse_is_not_drawn_twice(self):
+    def test_a_ball_made_coarse_is_not_lost(self):
         ball, faces = sphere(rings=8)
         ball = ball * HEIGHT / 2
         p, t, _ = emit(ball, faces, 70., copies=1)
-        self.assertGreater(SurfaceDistance(p[t]).farthest(ball), LOST)
+        surface = SurfaceDistance(p[t])
+        self.assertGreater(surface.farthest(ball), LOST)
         parts = LostParts(ball, ball, faces, np.zeros(len(faces), int), LOST, 0)
-        self.assertEqual([], list(parts.missing(p, t, np.zeros(len(t), int))))
+        self.assertEqual([], list(parts._beyond(surface, parts.by_label[0])))
 
     def test_a_loose_bit_too_short_to_miss_stays_out(self):
         points, faces, _ = lamp()

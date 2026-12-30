@@ -1,4 +1,4 @@
-"""Keep the connected parts of a repeated shape: joined into one surface, or each with its own shape."""
+"""Draw the connected parts of a repeated shape as one surface where that takes fewer triangles."""
 
 from functools import cached_property
 import pathlib
@@ -58,44 +58,31 @@ class LostParts:
         found = {}
         for rows in grouped_indices(connected_parts(self.points, self.tris, self.labels)).values():
             corners = self.points[self.tris[rows]]
-            # No stretch of a part this small is long enough to miss while its label is drawn elsewhere.
+            # No stretch of a part this small is long enough to miss.
             small = np.ptp(corners.reshape(-1, 3), axis=0).max() <= 2 * self.lost
             reach = np.inf if small else max(self.lost, thickness(corners))
             samples = surface_samples(corners, self.lost) if self.lost > 0 else corners.reshape(-1, 3)
             found.setdefault(int(self.labels[rows[0]]), []).append((rows, reach, samples))
         return found
 
-    def missing(self, points, tris, labels):
-        """The rows of each part with a point farther than the lost distance from any drawn face, and of every part of a
-        label without a face.
-
-        A surface moved by less than its own thickness is still there: a coarse ball is not a lost one."""
-        drawn = np.unique(labels)
-        surface = SurfaceDistance(points[tris]) if len(tris) else None
-        for label, parts in self.by_label.items():
-            yield from self._beyond(surface if label in drawn else None, parts)
-
     @staticmethod
     def _beyond(surface, parts):
+        """The rows of each part with a point farther than the lost distance from the surface. A surface moved by less
+        than a part's own thickness still draws it: a coarse ball is not a lost one."""
         for rows, reach, samples in parts:
-            if surface is None or reach < np.inf and surface.farthest(samples) > reach:
+            if reach < np.inf and surface.farthest(samples) > reach:
                 yield rows
 
-    def completed(self, mesh, held):
-        """The meshes that draw `mesh` (positions, colours, triangles, labels) and what it lost: each missing part's own
-        shape, or its label's joined shape in place of all the label's faces where that takes fewer triangles. A label
-        that lost nothing is joined too where that is cheaper."""
+    def joined_where_cheaper(self, mesh, held):
+        """The meshes that draw `mesh` (positions, colours, triangles, labels), with each label's joined shape in place of
+        the label's faces where that takes fewer triangles. More than one mesh if any label is joined."""
         p, c, t, m = mesh
-        found = {label: [] for label in self.by_label}
-        for rows in self.missing(p, t, m):
-            found[int(self.labels[rows[0]])].append(self.shape(rows, held))
         keep, added = np.ones(len(t), dtype=bool), []
-        for label, shapes in found.items():
-            whole = self.joined(label, held)
-            if whole and _count(whole) < np.count_nonzero(m == label) + _count(shapes):
+        for label, faces in zip(*np.unique(m, return_counts=True)):
+            whole = self.joined(int(label), held)
+            if whole and _count(whole) < faces:
                 keep &= m != label
-                shapes = whole
-            added.extend(shapes)
+                added.extend(whole)
         return [(p, c, t[keep], m[keep]), *added]
 
     def joined(self, label, held):
@@ -109,11 +96,6 @@ class LostParts:
         if label not in self.wholes:
             self.wholes[label] = self._joined(label, parts, rows, used)
         return self.wholes[label]
-
-    def drawn_whole(self, labels):
-        """The labels a completed mesh with these triangle `labels` draws by their joined shape."""
-        return [label for label, whole in self.wholes.items()
-                if whole and np.count_nonzero(labels == label) == _count(whole)]
 
     def _joined(self, label, parts, rows, used):
         from scipy.spatial import cKDTree

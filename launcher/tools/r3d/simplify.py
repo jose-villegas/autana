@@ -364,20 +364,18 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
         positions, rgb[first_indices], triangles, shape.materials, budget, options,
         union if np.any(union) else None, error, sample)
     p, c, t, kept = stand_in.positions, stand_in.rgb, stand_in.tris, stand_in.kept
-    meshes, whole = [(p, c, t, stand_in.materials)], False
+    meshes = [(p, c, t, stand_in.materials)]
     lost = lost_distance(positions)
-    if len(shape.instances) > 1 and error >= lost:
+    if error >= lost:
         source = LostParts(positions, rgb[first_indices], triangles, shape.materials, lost, options)
-        meshes = source.completed(meshes[0], union)
-        whole = bool(source.drawn_whole(np.concatenate([materials for *_, materials in meshes])))
-    else:
-        # A single copy, or a shape held too near its source to lose a part, only keeps its materials.
-        for material in np.setdiff1d(shape.materials, stand_in.materials):
-            rows = shape.materials == material
-            used, local = np.unique(triangles[rows], return_inverse=True)
-            floor = shape_at_floor(positions[used], rgb[first_indices[used]], local.reshape(-1, 3),
-                                   shape.materials[rows], options, union[used])
-            meshes.append((floor.positions, floor.rgb, floor.tris, floor.materials))
+        meshes = source.joined_where_cheaper(meshes[0], union)
+    whole = len(meshes) > 1
+    for material in np.setdiff1d(shape.materials, stand_in.materials):
+        rows = shape.materials == material
+        used, local = np.unique(triangles[rows], return_inverse=True)
+        floor = shape_at_floor(positions[used], rgb[first_indices[used]], local.reshape(-1, 3),
+                               shape.materials[rows], options, union[used])
+        meshes.append((floor.positions, floor.rgb, floor.tris, floor.materials))
     # The allocation retry charges the extra faces once per prototype and once per drawn copy.
     p, c, t, mat = join_passes(meshes) if len(meshes) > 1 else meshes[0]
     row = dict(whole=whole, objects=[int(i.object_name) for i in shape.instances], copies=len(shape.instances),
