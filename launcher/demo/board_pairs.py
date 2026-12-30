@@ -14,8 +14,10 @@ import statistics
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "launcher/demo/bistro"), str(ROOT / "launcher/tools"), str(ROOT / "launcher/tools/r3d"),
-                str(ROOT / "launcher/tools/render")]
+sys.path.insert(0, str(ROOT / "launcher/tools/render"))
+sys.path.insert(0, str(ROOT / "launcher/tools/r3d"))
+sys.path.insert(0, str(ROOT / "launcher/tools"))
+sys.path.insert(0, str(ROOT / "launcher/demo/bistro"))
 from docs.producer import Producer  # noqa: E402
 from dynres_replay import LINE, US_PER_MS, whole  # noqa: E402
 from flattening_figures import SPOTS, VIEW_SECONDS, VIEW_STILL  # noqa: E402
