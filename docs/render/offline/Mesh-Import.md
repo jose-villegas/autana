@@ -355,7 +355,7 @@ the same source samples. The biggest gains per triangle spend the room in both b
 For generated unit cards, `source/card_plates.py` compares a matching masked quad with a
 two-triangle plane before allocating the rest. The plane wins ties. All placements must win
 to share the same stored geometry. If the fitted plane fails, the importer tries the card's
-own rectangle without its mask, under the same outline and lighting limits. Every visible
+depth with a rectangle around its opaque texels, under the same outline and lighting limits. Every visible
 sample of a fitting that needed that quad must still be covered. The importer repacks the
 remaining masks and keeps only their source rows hidden from the fit. The original card
 generator still runs on the whole unit.

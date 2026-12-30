@@ -103,6 +103,18 @@ class Plates(unittest.TestCase):
         plane, _ = card_plates.replace_quad(*args)
         self.assertAlmostEqual(plane['copies'][0][1][0][:, 0].min(), -.7)
 
+    def test_only_opaque_texels_define_the_card_outline(self):
+        from r3d.source import card_plates
+
+        args = self.card()
+        shape = args[2]
+        shape['positions'][[0, 2], 0] = -1.5
+        shape['masks'][0][:, 0] = False
+        shape['masks'][1][:] = False
+        plane, _ = card_plates.replace_quad(*args)
+        edge = plane['copies'][0][1][0][:, 0].min()
+        self.assertTrue(-1. <= edge < 0.)
+
     def test_new_coverage_of_one_fitting_cannot_pay_for_losing_another(self):
         from r3d.source import card_plates
 

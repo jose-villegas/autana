@@ -42,6 +42,25 @@ def _apart(a, b):
     return np.maximum(distance.min(axis=-2).max(axis=-1), distance.min(axis=-1).max(axis=-1))
 
 
+def _mask_outline(points, faces, quad, mask):
+    """Keep the card's depth, enclosing its opaque texels along the fitted outline's axes."""
+    origin = quad[0]
+    normal = np.cross(*np.diff(points[faces[0]], axis=0))
+    edges = points[1:] - points[0]
+    u = edges[np.argmin(np.linalg.norm(edges, axis=1))]
+    n = np.cross(quad[1] - origin, quad[2] - origin)
+    if n @ normal < 0:
+        n = -n
+    v = np.cross(n, u)
+    axes = np.stack((np.cross(v, n), v))
+    axes /= np.linalg.norm(axes, axis=1)[:, None]
+    size = np.array(mask.shape[::-1]) - 1 / emit.UV_SCALE
+    cells = np.argwhere(mask)[:, ::-1]
+    corners = np.minimum((cells[:, None] + emit.QUAD_CORNERS) / size, 1.)
+    xy = corners.reshape(-1, 2) @ ((quad[1:3] - origin) @ axes.T)
+    return origin + (xy.min(axis=0) + emit.QUAD_CORNERS * np.ptp(xy, axis=0)) @ axes
+
+
 def _keeps_fittings(src, other, mesh, masks, index, points, faces, double, views, query, doubles):
     """Keep every visible fitting sample that depended on the removed quad."""
     if not len(other):
@@ -82,10 +101,14 @@ def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prot
             continue
         vertices = slice(4 * index, 4 * index + 4)
         quad = t[2 * index:2 * index + 2] - vertices.start
-        if keep_quad:
-            points, faces = p[vertices], quad
         candidate = prototype
         if candidate is None:
+            if keep_quad:
+                mask = shape['masks'][index]
+                if not mask.any():
+                    continue
+                points = _mask_outline(points, faces, p[vertices], mask)
+                faces = emit.QUAD_TRIANGLES
             local = place(points - copy.position, copy.linear.T, 0.)
             candidate = index, local, faces[:, ::-1] if copy.mirrored else faces, double
         elif index != candidate[0] or double != candidate[3]:
