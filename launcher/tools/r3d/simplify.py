@@ -341,6 +341,7 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
     from scipy.spatial import cKDTree
     from .objects.instances import place, place_triangles
     from .objects.lost_parts import LostParts, lost_distance
+    from .objects.stand_ins import shape_at_floor
     from .objects.surface_match import JoinedInstance
 
     positions, triangles = shape.positions, shape.triangles
@@ -363,12 +364,22 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
         positions, rgb[first_indices], triangles, shape.materials, budget, options,
         union if np.any(union) else None, error, sample)
     p, c, t, kept = stand_in.positions, stand_in.rgb, stand_in.tris, stand_in.kept
-    source = LostParts(positions, rgb[first_indices], triangles, shape.materials, lost_distance(positions), options)
-    meshes = source.completed((p, c, t, stand_in.materials), union)
+    meshes, whole = [(p, c, t, stand_in.materials)], False
+    if len(shape.instances) > 1:
+        source = LostParts(positions, rgb[first_indices], triangles, shape.materials, lost_distance(positions), options)
+        meshes = source.completed(meshes[0], union)
+        whole = bool(source.drawn_whole(np.concatenate([materials for *_, materials in meshes])))
+    else:
+        # A single copy keeps its materials, not its thin parts.
+        for material in np.setdiff1d(shape.materials, stand_in.materials):
+            rows = shape.materials == material
+            used, local = np.unique(triangles[rows], return_inverse=True)
+            floor = shape_at_floor(positions[used], rgb[first_indices[used]], local.reshape(-1, 3),
+                                   shape.materials[rows], options, union[used])
+            meshes.append((floor.positions, floor.rgb, floor.tris, floor.materials))
     # The allocation retry charges the extra faces once per prototype and once per drawn copy.
     p, c, t, mat = join_passes(meshes) if len(meshes) > 1 else meshes[0]
-    row = dict(whole=bool(source.drawn_whole(mat)), objects=[int(i.object_name) for i in shape.instances],
-                       copies=len(shape.instances),
+    row = dict(whole=whole, objects=[int(i.object_name) for i in shape.instances], copies=len(shape.instances),
                        joined=sum(isinstance(i, JoinedInstance) for i in shape.instances),
                        budget=budget, policy=('lock' if np.any(union) else policies[int(shape.instances[0].object_name)]),
                        locked_vertices=int(union.sum()), output_triangles=len(t),

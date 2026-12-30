@@ -411,7 +411,7 @@ A visible material part left without a triangle gets its own floor shape beside 
 collapsed surface. No triangle is removed for it, since a neighbouring part
 may have spread over its area.
 
-A repeated shape also keeps its connected parts ([`lost_parts.py`](../../../launcher/tools/r3d/objects/lost_parts.py)). A
+A shape with more than one copy also keeps its connected parts ([`lost_parts.py`](../../../launcher/tools/r3d/objects/lost_parts.py)). A
 part is lost when a point of it lies more than `LOST_PIXELS` from every drawn triangle, with the object as large as fits
 the panel's short side, and more than the part's own thickness. A part no longer than twice that stays out while its
 material is drawn elsewhere in the shape. Each material is drawn in the cheaper of two ways:

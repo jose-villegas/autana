@@ -48,9 +48,11 @@ def faces_across(points, tris):
     return np.concatenate([(square + [0, y, 0])[[[0, 1, 2], [0, 2, 3]]] for y in heights])
 
 
-def emit(points, faces, error):
-    """The simplified triangles of a repeated shape at a fixed shared error, and its pass."""
-    owners, passes = np.zeros(len(faces), int), []
+def emit(points, faces, error, copies=2):
+    """The simplified triangles of a shape's first copy at a fixed shared error, and its pass."""
+    owners, passes = np.repeat(np.arange(copies), len(faces)), []
+    faces = np.concatenate([faces + k * len(points) for k in range(copies)])
+    points = np.concatenate([points + [k * 4 * HEIGHT, 0, 0] for k in range(copies)])
     real = simplify._shared_passes
 
     def at_error(pieces, *_args, **_kwargs):
@@ -61,12 +63,14 @@ def emit(points, faces, error):
         passes.extend(real(*args, **kwargs))
         return passes
 
-    allocation = simplify.Allocation(tri_o=owners, object_names=("lamp",), material_names=("metal",),
-                                     selection={0: {"match": {"object": "lamp"}}}, shapes=[])
+    allocation = simplify.Allocation(tri_o=owners, object_names=("lamp", "lamp2")[:copies], material_names=("metal",),
+                                     selection=dict.fromkeys(range(copies), {"match": {"object": "lamp*"}}), shapes=[])
+    labels = np.zeros_like(owners)
     with patch.object(allocate, "allocate", side_effect=at_error), patch.object(simplify, "_shared_passes", side_effect=shared):
-        simplify.simplify(points, np.zeros_like(points), faces, owners, None, colour_deviation=1, allocation=allocation)
-    p, _, t, _ = simplify.join_passes(passes[0].meshes)
-    return p, t, passes[0]
+        simplify.simplify(points, np.zeros_like(points), faces, labels, None, colour_deviation=1, allocation=allocation)
+    shape, = passes
+    p, _, t, _ = shape.meshes[0]
+    return p, t, shape
 
 
 def stacked():
@@ -83,8 +87,15 @@ class LostPartTests(unittest.TestCase):
     def test_a_thin_post_between_a_base_and_a_head_stays(self):
         points, faces, post = lamp()
         p, t, _ = emit(points, faces, 70.)
-        self.assertLess(len(t), len(faces) / 4)
-        self.assertLessEqual(SurfaceDistance(p[t]).farthest(post), LOST)
+        self.assertLess(len(t), len(faces) / 3)
+        # A post that is left as a sliver is about its own radius, 5, away.
+        self.assertLessEqual(SurfaceDistance(p[t]).farthest(post), 2.5)
+
+    def test_a_shape_with_a_single_copy_restores_nothing(self):
+        points, faces, post = lamp()
+        with patch.object(LostParts, "completed", side_effect=AssertionError("restored")):
+            p, t, _ = emit(points, faces, 70., copies=1)
+        self.assertGreater(SurfaceDistance(p[t]).farthest(post), 5)
 
     def test_pieces_that_touch_become_one_surface_at_fewer_triangles(self):
         points, faces, post = stacked()
@@ -148,9 +159,11 @@ class LostPartTests(unittest.TestCase):
 
     def test_a_ball_made_coarse_is_not_drawn_twice(self):
         ball, faces = sphere(rings=8)
-        with patch.object(LostParts, "shape", side_effect=AssertionError("restored")):
-            p, t, _ = emit(ball * HEIGHT / 2, faces, 70.)
-        self.assertGreater(SurfaceDistance(p[t]).farthest(ball * HEIGHT / 2), LOST)
+        ball = ball * HEIGHT / 2
+        p, t, _ = emit(ball, faces, 70., copies=1)
+        self.assertGreater(SurfaceDistance(p[t]).farthest(ball), LOST)
+        parts = LostParts(ball, ball, faces, np.zeros(len(faces), int), LOST, 0)
+        self.assertEqual([], list(parts.missing(p, t, np.zeros(len(t), int))))
 
     def test_a_loose_bit_too_short_to_miss_stays_out(self):
         points, faces, _ = lamp()
