@@ -79,6 +79,24 @@ HELPER = SCRIPTS / "lib" / "crash_reported_unittest.py"
 SEM_NOGPFAULTERRORBOX = 0x2
 
 
+# A small system DLL under LLVM's name, freed as Python exits.
+UNLOADS_LLVM = '''import atexit, ctypes, os, shutil, unittest
+from ctypes import wintypes
+kernel32 = ctypes.WinDLL("kernel32")
+kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+kernel32.FreeLibrary.argtypes = [wintypes.HMODULE]
+copy = shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "version.dll"), os.path.abspath("LLVM-C.dll"))
+def free():
+    kernel32.FreeLibrary(library._handle)
+    print("loaded after its last free:", bool(kernel32.GetModuleHandleW("LLVM-C.dll")))
+class One(unittest.TestCase):
+    def test_loads(self):
+        global library
+        library = ctypes.WinDLL(copy)
+        atexit.register(free)
+'''
+
+
 def run_helper(directory, test_source):
     """The helper discovering one test file in a tests/ folder under `directory`, run from `directory`."""
     tests = Path(directory, "tests")
@@ -114,6 +132,13 @@ class CrashReportedUnittestTests(unittest.TestCase):
         finally:
             kernel32.SetErrorMode(before)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows unloads the DLL")
+    def test_llvm_stays_loaded_until_the_process_ends(self):
+        with tempfile.TemporaryDirectory() as directory:
+            done = run_helper(directory, UNLOADS_LLVM)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("loaded after its last free: True", done.stdout)
 
 
 class QuietTeeTests(unittest.TestCase):
