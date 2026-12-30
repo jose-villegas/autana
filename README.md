@@ -23,6 +23,15 @@ The papers and specifications behind its techniques are in [Citations](docs/Cita
 - [Input Lab](docs/input/Touch.md): measures how precise the touch panel is
 - [Self Test](docs/tools/Build-Variants.md): checks the hardware
 
+## Edit its scenes on your computer
+
+[Loupe](https://github.com/jose-villegas/loupe) is Autana's desktop editor: open these scenes, change them and look inside a frame, without a board.
+
+<table>
+<tr><th width="33%">Move objects</th><th width="33%">Shape camera paths</th><th width="33%">See the baked light</th></tr>
+<tr><td width="33%"><a href="https://github.com/jose-villegas/loupe"><img src="https://raw.githubusercontent.com/jose-villegas/loupe/main/docs/shots/editor.png" width="100%" alt="Loupe with the capybara scene open and move handles on the capybara"></a></td><td width="33%"><a href="https://github.com/jose-villegas/loupe"><img src="https://raw.githubusercontent.com/jose-villegas/loupe/main/docs/shots/path-keys.png" width="100%" alt="Loupe with Sponza open, a camera's path and its keys drawn over the picture"></a></td><td width="33%"><a href="https://github.com/jose-villegas/loupe"><img src="https://raw.githubusercontent.com/jose-villegas/loupe/main/docs/shots/probes-view.png" width="100%" alt="Loupe with Sponza open, a grid of balls showing the light baked at each probe"></a></td></tr>
+</table>
+
 ## Run it on the board
 
 [Install it from the browser](https://jose-villegas.github.io/autana/flash/). To build it yourself, do the [first setup](docs/tools/Build-Environment.md#first-setup), then:
