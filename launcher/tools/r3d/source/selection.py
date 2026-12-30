@@ -402,6 +402,12 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                            bodies=bodies, aggregates=aggregates, free_rows=free_rows)
 
 
+def score_plates(job, scene):
+    """The comparison fits vertex colours. A flat bake replaces them with a separate per-face light pass."""
+    return (getattr(getattr(job.settings, 'fit', None), 'probes', None) is not None
+            and getattr(scene, 'camera', None) and not getattr(job.renderer, 'face_samples', None))
+
+
 def drawn_focal(job, scene, *, panel=False):
     """The pixels a unit of slope covers where the renderer's fit is scored, or drawn by default."""
     from r3d.cards.switch_inputs import bake_inputs as switch_inputs
@@ -648,8 +654,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             inputs = SimpleNamespace(src=src, settings=settings, scene=scene, query=query())
             if foliage.recover(inputs, trial, parents, claim):
                 plan = trial
-        if (getattr(settings.fit, 'probes', None) is not None and getattr(scene, 'camera', None)
-                and any(group.unit is not None and 'masks' in shape for group, shape, _ in plan.accepted)):
+        if score_plates(job, scene) and any(g.unit is not None and 'masks' in s for g, s, _ in plan.accepted):
             from r3d.mesh_source import path_light_for
             from r3d.source import card_plates
 

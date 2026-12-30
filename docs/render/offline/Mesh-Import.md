@@ -337,7 +337,7 @@ with the baked colour as an appearance attribute<sup>[[13]](../../Citations.md#h
 The baked colour steers which edges collapse. Losing one panel colour step costs as much as moving
 the surface by `colour_deviation` source units. A smaller value favours shape over colour detail.
 
-After simplification and opening repairs, `source/plates.py` tries one outline for adjacent
+In smooth imports with probes, after simplification and opening repairs, `source/plates.py` tries one outline for adjacent
 opaque pieces of one object and material. They must fill at least 80% of their rectangle.
 At the median distance of the eyes that see them, moving onto the plane may cost two panel
 pixels. Every point on the outline and inside it must be within one pixel of projected

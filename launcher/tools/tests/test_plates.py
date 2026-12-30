@@ -41,18 +41,21 @@ def joined(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles
 
 
 class Plates(unittest.TestCase):
-    def test_only_the_winning_quad_loses_its_mask_and_the_other_gets_a_smaller_page(self):
+    def card(self):
         from r3d.cards import decide, emit
         from r3d.objects.instances import Instance
-        from r3d.source import card_plates
 
         src = panels()
+        panel = np.array([[0., 0, 0], [62, 0, 0], [0, 30, 0], [62, 30, 0]])
+        rail = panel * [.03, 1, 1] + [-1.5, 0, -.2]
+        src.tri_v = np.vstack([src.tri_v, len(src.p) + emit.QUAD_TRIANGLES])
+        src.p = np.vstack([src.p, rail])
+        src.tri_o = np.r_[src.tri_o, 0, 0]
+        src.tri_m = np.r_[src.tri_m, 1, 1]
         src.object_names = ['group']
         unit = SimpleNamespace(triangles=np.arange(len(src.tri_v)), lattice=False, outline=None, is_row=True)
         copy = Instance('0', np.eye(3), np.zeros(3), False, 0.)
         group = decide.CardGroup(0, None, (copy,), unit.triangles, unit, {0: decide.UnitCopy(0, 0, unit)})
-        panel = np.array([[0., 0, 0], [62, 0, 0], [0, 30, 0], [62, 30, 0]])
-        rail = panel * [.03, 1, 1] + [0, 0, -4]
         masks = [np.ones((32, 64), bool), np.ones((24, 6), bool)]
         masks[0][:, 12:18] = False
         shape = emit.masked_shape('a', 0, [panel, rail], [np.ones_like(panel)] * 2, masks, [dict(n=[0, 0, 1])] * 2)
@@ -63,14 +66,40 @@ class Plates(unittest.TestCase):
         views = SimpleNamespace(training=[[31., 15., 100., 0., 0., -1.]], held_out=[],
                                 face_lens=1., record={'spacing': 100.})
         query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
-        plane, remaining = card_plates.replace_quad(src, group, shape, views, query, 100, (), None)
+        return src, group, shape, views, query, 100, (1,), None
+
+    def test_only_the_winning_quad_loses_its_mask_and_the_other_gets_a_smaller_page(self):
+        from r3d.cards import decide
+        from r3d.source import card_plates
+
+        args = self.card()
+        src, group, shape = args[:3]
+        plane, remaining = card_plates.replace_quad(*args)
         self.assertNotIn('vertex_uvs', plane)
         self.assertEqual(len(plane['copies'][0][1][2]), 2)
-        np.testing.assert_array_equal(remaining['copies'][0][1][0], rail)
-        np.testing.assert_array_equal(remaining['masks'][0], masks[1])
+        np.testing.assert_array_equal(remaining['copies'][0][1][0], src.p[-4:])
+        np.testing.assert_array_equal(remaining['masks'][0], shape['masks'][1])
         self.assertLess(len(remaining['pages'][0].levels[0]), len(shape['pages'][0].levels[0]))
         self.assertEqual(len(shape['tris']), 4)
-        self.assertFalse(decide.replaced_triangles(src, [remaining['rule']['match']], units=[unit]).any())
+        hidden = decide.replaced_triangles(src, [remaining['rule']['match']], units=[group.unit])
+        np.testing.assert_array_equal(hidden, src.tri_m == 1)
+
+    def test_a_panel_quad_that_also_carries_the_rail_stays_masked(self):
+        from r3d.source import card_plates
+
+        args = self.card()
+        shape = args[2]
+        shape['positions'][[0, 2], 0] = -1.5
+        shape['masks'][1][:] = False
+        self.assertIsNone(card_plates.replace_quad(*args))
+
+    def test_a_shared_plane_must_match_each_placed_outline(self):
+        from r3d.source import card_plates
+
+        src, group, shape, *options = self.card()
+        copy, mesh = shape['copies'][0]
+        prototype = 0, mesh[0][:4] + [1.5, 0., 0.], mesh[2][:2], False
+        self.assertIsNone(card_plates._candidate(src, group.triangles, mesh, shape, *options, prototype, copy))
 
     def test_one_outline_with_the_same_front_and_two_triangles(self):
         src = panels()
@@ -351,3 +380,8 @@ class Plates(unittest.TestCase):
         self.assertEqual(geometry.mesh_report["stored_total"], 2)
         self.assertEqual(geometry.mesh_report["object_triangles"], [dict(name="one", triangles=2)])
         self.assertEqual(len(geometry.held), 2)
+        renderer.face_samples = (1, 1, 1, 1)
+        plan.ownership = selection.StandInOwnership(len(rows))
+        with patch.object(mesh_import, "simplify", reduced):
+            flat = mesh_import.allocated_geometry(job, scene, src, plan, False)
+        self.assertEqual(len(flat.tris), 3)

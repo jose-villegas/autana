@@ -466,8 +466,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
             tri_double = np.isin(tri_mat, double_sided).astype(np.int64)
             if allocation.output_owners is not None:
                 output_owners = allocation.output_owners
-            if (getattr(getattr(settings, "fit", None), "probes", None) is not None and
-                    getattr(scene, "camera", None) and len(rest.free_rows)):
+            if selection.score_plates(job, scene) and len(rest.free_rows):
                 free = np.zeros(len(source.tri_v), bool)
                 free[rest.free_rows] = True
                 free &= ~ownership.claimed

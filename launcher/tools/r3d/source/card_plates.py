@@ -37,6 +37,30 @@ def _remaining(shape, remove, match):
     return rest
 
 
+def _apart(a, b):
+    distance = np.linalg.norm(a[..., :, None, :] - b, axis=-1)
+    return np.maximum(distance.min(axis=-2).max(axis=-1), distance.min(axis=-1).max(axis=-1))
+
+
+def _keeps_fittings(src, other, mesh, masks, index, points, faces, double, views, query, doubles):
+    """The replacement and surviving quads must cover at least as much visible support area together."""
+    if not len(other):
+        return True
+    samples = plate_fit.visible(src.p, src.tri_v[other], np.isin(src.tri_m[other], doubles), views, query)
+    if samples is None:
+        return True
+    p, _, t, _ = mesh
+    after = samples.hits(points, faces, double)[0] >= 0
+    kept = np.zeros_like(after)
+    for i, mask in enumerate(masks):
+        hit = samples.hits(p[4*i:4*i+4], t[2*i:2*i+2] - 4*i, True, mask)[0] >= 0
+        if i == index:
+            before = hit
+        else:
+            kept |= hit
+    return samples.weight[after & ~kept].sum() >= samples.weight[before & ~kept].sum()
+
+
 def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prototype, copy):
     p, rgb, t, _ = mesh
     for parts in _panels(src, rows):
@@ -46,29 +70,34 @@ def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prot
         if samples is None:
             continue
         pixel = samples.depth / focal
-        fit = plates._outline(src, parts, source, np.setdiff1d(rows, source), pixel, mat in doubles)
+        other = np.setdiff1d(rows, source)
+        fit = plates._outline(src, parts, source, other, pixel, mat in doubles)
         if fit is None or len(fit[1]) != 2:
             continue
         points, faces, double = fit
         # Match all corners, so a nearby narrow rail cannot pay for the broad panel above it.
-        distance = np.linalg.norm(p.reshape(-1, 4, 1, 3) - points, axis=-1)
-        apart = np.maximum(distance.min(axis=1).max(axis=1), distance.min(axis=2).max(axis=1))
+        apart = _apart(p.reshape(-1, 4, 3), points)
         index = int(apart.argmin())
         if apart[index] > pixel * plates.FLAT_FRONT_SHIFT_PX:
             continue
-        if prototype is None:
+        candidate = prototype
+        if candidate is None:
             local = place(points - copy.position, copy.linear.T, 0.)
-            prototype = index, local, faces[:, ::-1] if copy.mirrored else faces, double
-        elif index != prototype[0] or double != prototype[3]:
+            candidate = index, local, faces[:, ::-1] if copy.mirrored else faces, double
+        elif index != candidate[0] or double != candidate[3]:
             continue
-        points, faces = place_triangles(prototype[1], prototype[2], copy)
+        placed, faces = place_triangles(candidate[1], candidate[2], copy)
+        if _apart(placed, points) > pixel:
+            continue
+        points = placed
         target = samples.colours(src, source, light)
         vertices = slice(4 * index, 4 * index + 4)
         quad = t[2 * index:2 * index + 2] - vertices.start
         before = samples.loss(target, p[vertices], rgb[vertices], quad, True, shape['masks'][index])
         colours, after = samples.fit(target, points, faces, double)
-        if after <= before:
-            return prototype, source, (points, colours, faces, np.full(len(faces), mat))
+        if after <= before and _keeps_fittings(src, other, mesh, shape['masks'], index, points, faces, double,
+                                               views, query, doubles):
+            return candidate, source, (points, colours, faces, np.full(len(faces), mat))
 
 
 def replace_quad(src, group, shape, views, query, focal, doubles, light):
@@ -125,4 +154,8 @@ def replace_units(plan, job, scene, focal, occluder, bounce):
         stored = len(group.prototypes())
         report.update(match=match, cards=len(shape['masks']) - 1, plane_copies=len(group.copies),
                       pages=stored * len(pages), texture_bytes=stored * sum(len(pack_ltex(p)) for p in pages))
+        total = plan.reports[src.names[group.material]]
+        if 'groups' in total:
+            for key in ('pages', 'texture_bytes'):
+                total[key] = sum(row[key] for row in total['groups'])
         plan.accepted[i] = group, dict(rest, plane=plane) if rest else plane, report
