@@ -1,4 +1,4 @@
-"""Draw the connected parts of a repeated shape as one surface where that takes fewer triangles."""
+"""Draw the connected parts of a shape as one surface where that takes fewer triangles."""
 
 from functools import cached_property
 import pathlib
@@ -7,7 +7,7 @@ import sys
 import numpy as np
 
 from ..geometry import BOX_FACES, grouped_indices, object_groups, surface_samples, weld_map
-from ..meshopt import ERROR_ABSOLUTE, PRUNE, merge_vertex_locks, simplify_with_update
+from ..meshopt import ERROR_ABSOLUTE, PRUNE, simplify_with_update
 from .detail import SourceSurface
 from .joined_shape import joined_surface
 from .stand_ins import box_minimum, box_stand_in, shape_at_floor
@@ -46,7 +46,7 @@ def _count(meshes):
 
 
 class LostParts:
-    """The connected parts of a repeated shape. One counts as lost with a point farther than `lost` from what is drawn."""
+    """The connected parts of a shape. One counts as lost with a point farther than `lost` from what is drawn."""
 
     def __init__(self, points, colours, tris, labels, lost, options):
         self.points, self.colours, self.tris, self.labels = points, colours, tris, labels
@@ -133,27 +133,26 @@ class LostParts:
             if any(surface.farthest(joint(k)) > SHAPE_SHARE * lost for k in gone):
                 continue
             meshes = [(p, self.colours[used[search.query(p)[1]]], t, np.full(len(t), label)),
-                      *(self.shape(parts[k][0], None) for k in gone)]
+                      *(self.shape(parts[k][0]) for k in gone)]
             corners = np.concatenate([own[faces] for own, _, faces, _ in meshes])
             if len(corners) < least and source.matches_shape(corners.reshape(-1, 3), np.arange(corners.size // 3).reshape(-1, 3)):
                 best, least = meshes, len(corners)
         return best
 
-    def shape(self, rows, held):
+    def shape(self, rows):
         """(positions, colours, triangles, labels) of the part's simplest shape within SHAPE_SHARE of the lost distance."""
         used, tris = np.unique(self.tris[rows], return_inverse=True)
         tris = tris.reshape(-1, 3)
-        locks = None if held is None or not np.any(held[used]) else held[used]
-        key = int(rows[0]), None if locks is None else locks.tobytes()
+        key = int(rows[0])
         if key not in self.shapes:
             self.shapes[key] = self._shape(self.points[used], self.colours[used], tris, self.labels[rows],
-                                           SHAPE_SHARE * self.lost, locks)
+                                           SHAPE_SHARE * self.lost)
         return self.shapes[key]
 
-    def _shape(self, points, colours, tris, labels, error, locks):
+    def _shape(self, points, colours, tris, labels, error):
         source = SourceSurface(points, tris)
         least = box_minimum(points, tris)
-        if locks is None and least < len(tris):
+        if least < len(tris):
             box = box_stand_in(points, colours, tris, labels)
             corners = box.positions[box.tris]
             # Both ways: a box round an open frame lies near all of the frame, and fills its opening.
@@ -161,15 +160,14 @@ class LostParts:
                     and SurfaceDistance(points[tris]).farthest(surface_samples(corners, error)) <= error / SHAPE_SHARE):
                 return box.positions, box.rgb, box.tris, box.materials
         whole = points, tris, colours
-        held = merge_vertex_locks(points, locks, source.flap_locks)
 
         def run(asked):
-            p, c, t, _ = simplify_with_update(points, colours, tris, 0, 0.0, ERROR_ABSOLUTE, vertex_lock=held,
+            p, c, t, _ = simplify_with_update(points, colours, tris, 0, 0.0, ERROR_ABSOLUTE, vertex_lock=source.flap_locks,
                                               target_error=asked)
             return whole if len(t) == len(tris) else (p, t, c)
 
         p, t, c = source.measured(error, run, whole)[0]
         if len(t) < least:
-            floor = shape_at_floor(points, colours, tris, labels, self.options, locks)
+            floor = shape_at_floor(points, colours, tris, labels, self.options, None)
             return floor.positions, floor.rgb, floor.tris, floor.materials
         return p, c, t, np.full(len(t), labels[0])

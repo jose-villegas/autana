@@ -778,14 +778,14 @@ class SwitchRowTests(unittest.TestCase):
 class ReplacedLevelTests(unittest.TestCase):
     """Which mesh level an impostor takes the place of: no renderer needed."""
 
-    def replaced(self, switch_px, *errors, failing=()):
+    def replaced(self, switch_px, *errors, failing=(), unseen=()):
         from r3d.cards.impostor import SwitchView, replaced_level
 
         passing = [pixels for pixels in (16, 8, 4, 2) if pixels <= (switch_px or 0) and pixels not in failing]
         # A copy one unit across: at a height of h pixels it still holds the levels of an error up to 2 / h.
         meshes = [SimpleNamespace(lod=[()] if own else None, position_scale=10,
                                   groups=[(0, 0, 0, 0, round(error * 10), 0) for error in own]) for own in errors]
-        rows = [SimpleNamespace(pixels=pixels, measured=lambda: True, switches=lambda pixels=pixels: pixels in passing)
+        rows = [SimpleNamespace(pixels=pixels, measured=lambda pixels=pixels: pixels not in unseen, switches=lambda pixels=pixels: pixels in passing)
                 for pixels in (16, 8, 4, 2)]
         return replaced_level(meshes, dict(positions=np.array([[-.5, 0, 0], [.5, 0, 0]])), switch_px, rows,
                               SwitchView(None, (), 1.0, 1.5, .5))
@@ -799,7 +799,11 @@ class ReplacedLevelTests(unittest.TestCase):
         self.assertEqual(self.replaced(16, (.5, .9), failing=(4,)), (2, .9))
 
     def test_a_level_better_at_a_larger_height_stays_and_the_impostor_follows_it(self):
-        self.assertEqual(self.replaced(16, (.5,), failing=(4,)), (2, None))
+        # The error a copy still holds at 2 pixels and no longer at 4, above the level's own.
+        self.assertEqual(self.replaced(16, (.5,), failing=(4,)), (2, 1.0))
+        self.assertEqual(self.replaced(16, (.5,), failing=(4,), unseen=(4,)), (2, .5), 'an unseen height says nothing')
+        # A mirrored copy that has already moved on does not hide the level that won.
+        self.assertEqual(self.replaced(16, (.5,), (.3, .9), failing=(4,)), (2, 1.0))
         # Better at every height it is drawn at: the impostor beat the finest level only.
         self.assertEqual(self.replaced(16, (.5, .9), failing=(4, 2)), (None, None))
 

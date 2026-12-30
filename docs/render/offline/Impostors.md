@@ -85,13 +85,13 @@ their worst side overlaps it no less than the level's worst side. A card with ho
 that is a little too large, and fails here. A shape that fails keeps that level, and the next coarser one is tried.
 
 A height is measured if the source shows the copy in at least one pixel at that height or a smaller one.
-The impostor switches in at the largest measured height where it passes. With no measured heights,
-the prototype keeps its mesh.
+The impostor switches in at the largest measured height where it passes, unless a coarse level is better at a larger
+one. With no measured heights, the prototype keeps its mesh.
 
 The impostor takes the place of the first coarse level drawn at or under that height: it gets that level's error, so
 it is drawn where the level would be, and the bake leaves out that level and every coarser one. Down to there the
-copy draws its finer levels. A level that is better at any height stays, with every finer one, and the impostor
-follows it.
+copy draws its finer levels. A level that is better at a larger height stays, with every finer one, and the
+impostor comes in below that height.
 
 The prototype drops its mesh levels if it switches at every measured height. The runtime holds a copy far while its projected far error stays inside the LOD band, so a still
 camera never flickers between rungs.

@@ -145,22 +145,23 @@ class SwitchView:
 
 def replaced_level(meshes, carved, switch_px, rows, view):
     """(height, error) of the first coarse level the impostor takes the place of: the one a copy still holds at the
-    largest height it switches at. A level that is better at any height stays, with every finer one. (height, None)
-    where the impostor follows the levels that stay, or where only the finest is drawn."""
+    largest height it switches at. A level that is better at a larger height stays, with every finer one; an impostor
+    that beats none further down follows it, with the error a copy just lets go of at that height. (height, None) where
+    only the finest level is drawn."""
     errors = [np.asarray(mesh.groups)[:, 4] / mesh.position_scale for mesh in meshes if mesh.lod is not None]
-    better, after = 0.0, None
+    better, after = 0.0, (None, None)
     for row in rows:
         limit = view.held * 2 * shape_sphere(carved)[1] / row.pixels
         held = [float(error[error <= limit].max()) for error in errors if (error <= limit).any()]
         if not held or not row.measured():
             continue
         if not row.switches():
-            better, after = max(held), None
+            better, after = max(held), (None, None)
         elif min(held) > better:
             return row.pixels, min(held)
-        else:
-            after = after or row.pixels
-    return (after if better else switch_px), None
+        elif after[0] is None:
+            after = row.pixels, limit
+    return after if better else (switch_px, None)
 
 
 def with_switch_error(impostor, carved, switch_px, limit_px, replaced=None):

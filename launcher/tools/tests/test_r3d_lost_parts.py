@@ -1,4 +1,4 @@
-"""A repeated shape keeps its connected parts, joined into one surface or each with its own shape."""
+"""A shape's connected parts are drawn as one surface where that takes fewer triangles."""
 
 import pathlib
 import sys
@@ -12,6 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d import simplify
 from r3d.objects import allocate
 from r3d.objects.detail import SurfaceDistance
+from r3d.geometry import BOX_FACES
 from r3d.objects.lost_parts import LostParts, surface_samples
 from test_r3d_detail import sphere
 
@@ -42,13 +43,12 @@ def lamp():
 
 
 def relief():
-    """A flat stone with raised pieces on its face, all in one object and one material."""
-    ball, faces = sphere(rings=8)
-    meshes = [(ball * [HEIGHT / 2, HEIGHT / 2, 20], faces)]
-    meshes += [(ball * [12, 40, 9] + [x, y, 22], faces) for x in (-60, 0, 60) for y in (-60, 60)]
-    offsets = np.cumsum([0, *(len(points) for points, _ in meshes)])
-    return (np.concatenate([points for points, _ in meshes]),
-            np.concatenate([own + offset for (_, own), offset in zip(meshes, offsets)]))
+    """A flat stone with raised bars on its face, all in one object and one material."""
+    boxes = [([HEIGHT / 2, HEIGHT / 2, 20], [0, 0, 0])]
+    boxes += [([10, 40, 10], [x, y, 24]) for x in (-60, 0, 60) for y in (-60, 60)]
+    corners = 2. * np.indices((2, 2, 2)).reshape(3, -1).T - 1
+    return (np.concatenate([corners * half + middle for half, middle in boxes]),
+            np.concatenate([BOX_FACES + k * len(corners) for k in range(len(boxes))]))
 
 
 def faces_across(points, tris):
@@ -152,7 +152,7 @@ class LostPartTests(unittest.TestCase):
         quads = [(a, b, 4 + b, 4 + a), (8 + a, 12 + a, 12 + b, 8 + b), (a, 8 + a, 8 + b, b), (4 + a, 4 + b, 12 + b, 12 + a)]
         tris = np.concatenate([np.concatenate([np.column_stack([i, j, k]), np.column_stack([i, k, m])]) for i, j, k, m in quads])
         parts = LostParts(ring, ring, tris, np.zeros(len(tris), int), LOST, 0)
-        p, _, t, _ = parts.shape(np.arange(len(tris)), None)
+        p, _, t, _ = parts.shape(np.arange(len(tris)))
         self.assertGreater(SurfaceDistance(p[t]).farthest(np.zeros((1, 3))), 30)
 
     def test_a_restored_part_is_drawn_from_every_side(self):
