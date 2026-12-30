@@ -689,7 +689,10 @@ def tool_digests():
 
 
 class ToolDigests:
-    """Look up only the stages a bake key needs. A standalone mesh needs none."""
+    """Look up stages on demand and share source hashes within one bakes_in call."""
+
+    def __init__(self):
+        self.sources = {}
 
     def __getitem__(self, stage):
         return tool_digest(stage)
@@ -761,10 +764,18 @@ def is_blend(settings):
     return settings.source["path"].suffix.lower() == BLEND_SUFFIX
 
 
+def source_hash(settings, tools):
+    """Only file contents and names are shared. Export clips belong to each import."""
+    path = settings.source["path"]
+    sources = getattr(tools, "sources", {})
+    if path not in sources:
+        sources[path] = content_checksum(path).decode() if is_blend(settings) else source_digest(settings)
+    return sources[path]
+
+
 def blend_key(settings, tools):
     """The key of a .blend source's export: the file, the actions it exports and the exporter."""
-    blend = settings.source["path"]
-    return digest(["blend", content_checksum(blend).decode(), settings.source.get("clips"), tools["blend"]])
+    return digest(["blend", source_hash(settings, tools), settings.source.get("clips"), tools["blend"]])
 
 
 def import_recipe(settings, tools):
@@ -773,7 +784,7 @@ def import_recipe(settings, tools):
     recipe = {name: canonical(value) for name, value in vars(settings).items()
               if name not in ("path", "source", "out_dir", "mesh_dir", "named", "variants", "fit")
               and (name != "walls" or value is not None)}
-    return recipe, {"blend": blend_key(settings, tools)} if is_blend(settings) else source_digest(settings)
+    return recipe, {"blend": blend_key(settings, tools)} if is_blend(settings) else source_hash(settings, tools)
 
 
 def mesh_recipe(job, scene, tools):

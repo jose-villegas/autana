@@ -21,7 +21,7 @@ from anim import clip_name, tracks_asset  # noqa: E402
 from asset import asset_pack  # noqa: E402
 from asset.asset_directory import build_directory, parse_directory  # noqa: E402
 from asset.asset_pack import PackError, build_pack as make_pack, parse_pack  # noqa: E402
-from r3d import build_pack, scene_asset, scene_name
+from r3d import build_pack, import_settings, scene_asset, scene_name
 from asset.engine_frame import to_engine
 from test_engine_frame import mesh_entry, write_mesh  # noqa: E402
 from r3d.import_settings import SettingsError, flight_clip, load_scene  # noqa: E402
@@ -146,6 +146,51 @@ def contents(packs):
 
 
 class BuilderTests(unittest.TestCase):
+    def test_two_imports_checksum_each_source_file_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory).resolve()
+            obj = write(root / "m.obj", "mtllib m.mtl\n")
+            material = write(root / "m.mtl", "newmtl paint\nmap_Kd paint.png\n")
+            texture = write(root / "paint.png", "paint")
+            for name in ("one", "two"):
+                import_file(root, f"{name}.import.toml", name)
+            with mock.patch.object(bake, "tool_digest", return_value="mesh"), \
+                    mock.patch.object(import_settings, "content_checksum",
+                                      wraps=import_settings.content_checksum) as checksum:
+                found = bake.bakes_in(*build_pack.pack_jobs([root]), starts={})
+            self.assertEqual(len(found), 2)
+            self.assertCountEqual(checksum.call_args_list, [mock.call(path) for path in (obj, material, texture)])
+
+    def test_blend_imports_share_the_checksum_but_keep_their_clips(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory).resolve()
+            blend = write(root / "m.blend", "model")
+            for name in ("walk", "run"):
+                write(root / f"{name}.import.toml", SOURCE.replace("m.obj", blend.name)
+                      + f'clips = ["{name}"]\n[output]\nname = "{name}"\n')
+            with mock.patch.object(bake, "tool_digest", return_value="tool"), \
+                    mock.patch.object(bake, "content_checksum", wraps=bake.content_checksum) as checksum:
+                found = bake.bakes_in(*build_pack.pack_jobs([root]), starts={})
+            self.assertEqual(len({item.key for item in found if item.kind == "blend"}), 2)
+            checksum.assert_called_once_with(blend)
+
+    def test_each_bake_scan_digests_the_current_source_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            obj = write(root / "m.obj", "v 0 0 0\n")
+            write(root / "m.mtl", "")
+            for name in ("one", "two"):
+                import_file(root, f"{name}.import.toml", name)
+            packs, jobs = build_pack.pack_jobs([root])
+            with mock.patch.object(bake, "tool_digest", return_value="mesh"), \
+                    mock.patch.object(bake, "source_digest", wraps=bake.source_digest) as digest:
+                before = bake.bakes_in(packs, jobs, starts={})
+                write(obj, "v 1 0 0\n")
+                after = bake.bakes_in(packs, jobs, starts={})
+            self.assertEqual(digest.call_count, 2)
+            for first, second in zip(before, after, strict=True):
+                self.assertNotEqual(first.key, second.key)
+
     def test_each_free_import_is_a_pack_named_after_it(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
