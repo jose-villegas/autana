@@ -23,6 +23,12 @@ The papers and specifications behind its techniques are in [Citations](docs/Cita
 - [Input Lab](docs/input/Touch.md): measures how precise the touch panel is
 - [Self Test](docs/tools/Build-Variants.md): checks the hardware
 
+## Edit its scenes on your computer
+
+[Loupe](https://github.com/jose-villegas/loupe) is Autana's desktop editor: open these scenes, change them and look inside a frame, without a board.
+
+<a href="https://github.com/jose-villegas/loupe"><img src="https://raw.githubusercontent.com/jose-villegas/loupe/main/docs/shots/editor.png" width="100%" alt="Loupe with the capybara scene open: its objects on the left, the scene with move handles in the middle, the selected object's settings on the right"></a>
+
 ## Run it on the board
 
 [Install it from the browser](https://jose-villegas.github.io/autana/flash/). To build it yourself, do the [first setup](docs/tools/Build-Environment.md#first-setup), then:
