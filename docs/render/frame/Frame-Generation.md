@@ -266,11 +266,10 @@ Each scene's path played in real time on the board, per mode:
 | capybara-sponza | on | 16 ms | 32.4 fps | 47.7 ms | 50% | 112 |
 <!-- /generated: framegen-modes -->
 
-- At the same budget, frame generation shows more frames at about the same
-  rows: Bistro shows 33.5 fps instead of 26.5, at 163 rows instead of 166,
-  and its p95 frame falls from 50.8 ms to 47.9 ms.
-- A tighter budget turns the saving into rate: Bistro shows 37.4 fps at a
-  16 ms budget.
+- **At the same budget**, compare a scene's rows with generation off and on: it
+  shows more frames at nearly the same drawn height, and its p95 frame is no
+  slower.
+- **A tighter budget** turns the saving into rate, at a lower drawn height.
 - The rate gains less than the cost table suggests: every update, drawn or
   generated, also pays the frame's own work outside the render, a few
   milliseconds.

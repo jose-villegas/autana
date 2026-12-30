@@ -47,6 +47,8 @@ BOARD_SIZE = (184, 224)
 FLATTENING = r"(?m)^(pictures|bodies|walls) = .*\n"
 # A held view's keys in seconds from its start: the spline through them stands still between the middle two.
 VIEW_KEYS, VIEW_SECONDS = (0.0, 0.25, 1.75, 1.95), 2.0
+# The part of a view to measure: its levels are picked by then, and it is still.
+VIEW_STILL = (0.5, 1.75)
 
 
 @dataclass(frozen=True)
