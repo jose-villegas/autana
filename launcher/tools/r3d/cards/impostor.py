@@ -135,12 +135,32 @@ class SwitchView:
         """The projected error a copy turns far under: the LOD tolerance less its hysteresis."""
         return self.tolerance - self.hysteresis
 
+    @property
+    def held(self):
+        """The projected error up to which a copy coming nearer still holds a coarse level or its far card."""
+        return self.tolerance + self.hysteresis
 
-def with_switch_error(impostor, carved, switch_px, limit_px):
+
+def replaced_level(meshes, carved, switch_px, rows, view):
+    """(height, error) of the first coarse level the impostor takes the place of: the one a copy still holds at the
+    largest measured height up to `switch_px` that has any. (switch_px, None) where only the finest level is drawn."""
+    errors = [np.asarray(mesh.groups)[:, 4] / mesh.position_scale for mesh in meshes if mesh.lod is not None]
+    for pixels in (row.pixels for row in rows if switch_px is not None and row.pixels <= switch_px):
+        limit = view.held * 2 * shape_sphere(carved)[1] / pixels
+        held = [float(error[error <= limit].max()) for error in errors if (error <= limit).any()]
+        if held:
+            return pixels, min(held)
+    return switch_px, None
+
+
+def with_switch_error(impostor, carved, switch_px, limit_px, replaced=None):
     """The impostor with the far error that turns a copy far at `switch_px`: its projected error is then `limit_px`,
-    the LOD tolerance less its hysteresis. It stays far a little closer than that, so that it never flickers."""
+    the LOD tolerance less its hysteresis. It stays far a little closer than that, so that it never flickers. One that
+    takes the place of a level has the error `replaced` of that level, so it is drawn just where the level would be."""
     if switch_px is None:
         return impostor
+    if replaced is not None:
+        return replace(impostor, error=replaced)
     _, radius = shape_sphere(carved)
     return replace(impostor, error=max(impostor.error, limit_px * 2 * radius / switch_px))
 
@@ -277,9 +297,10 @@ def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source
 def measured_switch(src, carved, impostor, scene, levels, view, *,
                     details=None, apart=None) -> tuple[int | None, list[SwitchRow]]:
     """Judge the impostor at each height against the level the copy draws there: `levels[object_id](tolerance)`
-    is the cut at a model-space tolerance, and a height projects the copy's sphere so that `view.tolerance` pixels of
-    the measured picture span that tolerance. `view.panel_scale` is the panel's pixels per measured pixel, in which
-    each row states the impostor's card deviation as parallax at the copy's nearest point. The source rows in the mask
+    is the cut at a model-space tolerance, and a height projects the copy's sphere so that `view.held` pixels of
+    the measured picture span that tolerance: the coarsest cut a copy coming nearer still holds there.
+    `view.panel_scale` is the panel's pixels per measured pixel, in which each row states the impostor's card deviation
+    as parallax at the copy's nearest point. The source rows in the mask
     `apart` have a stand-in of their own, so they stay in every picture as a neighbour."""
     if scene is None or scene.region is None:
         return None, []
@@ -322,7 +343,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
 
         def level_mesh(pixels):
             """The cut drawn at `pixels`, placed, and its triangles: one array object per cut."""
-            level_points, level_tris = levels[object_id](view.tolerance * 2 * radius / pixels)
+            level_points, level_tris = levels[object_id](view.held * 2 * radius / pixels)
             return place(level_points, copy.linear, copy.position), level_tris
 
         def level_version(level_points, level_tris):

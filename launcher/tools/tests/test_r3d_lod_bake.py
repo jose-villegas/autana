@@ -114,6 +114,18 @@ class BakedLevelsTest(unittest.TestCase):
         self.assertEqual(len(self.plain.tris), len(lit_mesh.finest_triangles(self.levelled)[2]))
         self.assertGreater(len(self.levelled.tris), len(self.plain.tris))
 
+    def test_levels_from_an_error_up_can_be_left_out(self):
+        points, rgb, triangles, double = wavy_grid()
+        errors = np.unique(np.asarray(self.levelled.groups)[:, 4])
+        self.assertGreater(len(errors), 1)
+        below = read_back(bake_lit_mesh(points, rgb, triangles, double, lod=True,
+                                        levels_below=errors[-1] / self.levelled.position_scale))
+        np.testing.assert_array_equal(np.unique(np.asarray(below.groups)[:, 4]), errors[:-1])
+        self.assertEqual(corner_set(lit_mesh.finest_triangles(below)),
+                         corner_set(lit_mesh.finest_triangles(self.levelled)))
+        none = bake_lit_mesh(points, rgb, triangles, double, lod=True, levels_below=0)
+        self.assertEqual(len(none.tris), len(self.plain.tris))
+
     def test_the_root_holds_the_finest_clusters_tree_then_the_coarse_clusters_tree(self):
         nodes, finest = self.levelled.nodes, lit_mesh.finest(self.levelled)
 

@@ -411,6 +411,7 @@ class ImpostorTests(unittest.TestCase):
         self.assertIs(with_switch_error(raised, dict(positions=SLAB), None, SWEEP_TOLERANCE), raised)
         retained = with_switch_error(raised, dict(positions=SLAB), switch, SWEEP_TOLERANCE / 2)
         self.assertEqual(raised.error, retained.error)
+        self.assertEqual(with_switch_error(raised, dict(positions=SLAB), switch, SWEEP_TOLERANCE, .25).error, .25)
 
     def test_sweep_cli_writes_tables_and_crops(self):
         from r3d.cards.impostor_sweep import COPY, LABEL_GAP, PANELS, main
@@ -772,6 +773,33 @@ class SwitchRowTests(unittest.TestCase):
         self.assertFalse(always_card([]))
         self.assertTrue(always_card([self.switch_row(0.), self.switch_row(0.)]))
         self.assertFalse(always_card([self.switch_row(0.), self.switch_row(0., summed_iou=0., summed_level_iou=1.)]))
+
+
+class ReplacedLevelTests(unittest.TestCase):
+    """Which mesh level an impostor takes the place of: no renderer needed."""
+
+    def replaced(self, switch_px, *errors):
+        from r3d.cards.impostor import SwitchView, replaced_level
+
+        # A copy one unit across: at a height of h pixels it still holds the levels of an error up to 2 / h.
+        meshes = [SimpleNamespace(lod=[()] if own else None, position_scale=10,
+                                  groups=[(0, 0, 0, 0, round(error * 10), 0) for error in own]) for own in errors]
+        rows = [SimpleNamespace(pixels=pixels) for pixels in (16, 8, 4, 2)]
+        return replaced_level(meshes, dict(positions=np.array([[-.5, 0, 0], [.5, 0, 0]])), switch_px, rows,
+                              SwitchView(None, (), 1.0, 1.5, .5))
+
+    def test_the_first_coarse_level_held_at_or_under_the_switch_is_replaced(self):
+        # Only the finest level is drawn at 16 and 8 pixels, whatever the pictures say there.
+        self.assertEqual(self.replaced(16, (.5, .9)), (4, .5))
+        self.assertEqual(self.replaced(2, (.5, .9)), (2, .9))
+
+    def test_a_shape_without_coarse_levels_keeps_its_switch(self):
+        self.assertEqual(self.replaced(8, ()), (8, None))
+        self.assertEqual(self.replaced(8, (5.,)), (8, None))
+        self.assertEqual(self.replaced(None, (.5,)), (None, None))
+
+    def test_mirrored_copies_share_the_lower_error(self):
+        self.assertEqual(self.replaced(4, (.5,), (.4,)), (4, .4))
 
 
 class CoarsestCutTests(unittest.TestCase):

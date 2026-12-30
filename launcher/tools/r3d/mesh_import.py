@@ -58,7 +58,7 @@ from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
 from r3d.cards.pages import PAIR_MASK_SIDES
 from r3d.cards.impostor import (SwitchView, always_card, coarsest_triangles, drawn_levels, make_impostor,
-                                measured_switch, single_card, stored_texels, with_switch_error)
+                                measured_switch, replaced_level, single_card, stored_texels, with_switch_error)
 from r3d.texture import held_pages, picture_pages, scaled_texture, texture_asset, uv_transfer
 from r3d.worker_pool import NULL_RECORDER
 from r3d.bake_stages import NO_STAGES
@@ -570,10 +570,17 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
         candidate = candidate and (authored or triangles < coarsest)
         if candidate or details is not None:
             switch, sweep = measured_switch(src, shape, impostor, scene, levels, view, details=details, apart=apart)
+            switch, replaced = replaced_level([mesh for mesh, _ in meshes.values()], shape, switch, sweep, view)
             texels = PAIR_MASK_SIDES[-1] if switch is None else stored_texels(switch * view.panel_scale)
             if texels < PAIR_MASK_SIDES[-1]:
                 impostor = cards(texels=texels) or impostor
-            impostor = with_switch_error(impostor, shape, switch, view.limit)
+            impostor = with_switch_error(impostor, shape, switch, view.limit, replaced)
+            if candidate and replaced is not None:
+                # The level the impostor beats, and every coarser one, would only be drawn where the impostor is.
+                for (mirrored, _), group in groups.items():
+                    meshes[group[0][0].object_name] = shape_mesh(
+                        job, scene, geometry, shape, group, np.diag([-1 if mirrored else 1, 1, 1]), double_sided,
+                        recorder, levels_below=replaced)
     qualified = candidate and (authored or switch is not None)
     cards_only = qualified and (authored or always_card(sweep))
     stored = drawn = texture_bytes = level_bytes = level_triangles = 0
@@ -732,8 +739,9 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
     return entries, rows
 
 
-def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder):
-    """Build the stored prototype and its levels with colour sets in copy row order."""
+def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder, levels_below=None):
+    """Build the stored prototype and its levels of an error under `levels_below`, or all of them, with colour sets in
+    copy row order."""
     masked = "vertex_uvs" in shape
     flat = job.renderer.face_samples and not masked
     first, lit = copies[0]
@@ -756,6 +764,8 @@ def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recor
             colours.append(rgb[t].reshape(-1, rgb.shape[1]))
     width = colours[0].shape[1]
     keys = np.concatenate(colours, axis=1)
+    if levels_below is not None:
+        options['levels_below'] = levels_below
     mesh = build_lit_mesh(local, None if flat else keys,
                           tris, double, face_rgb=keys if flat else None,
                           colourless=True, recorder=recorder, mesh_builder=bake_lit_mesh,

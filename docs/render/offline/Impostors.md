@@ -74,7 +74,7 @@ at that height is off too, so the cards are held to that level's picture.
 
 The bake sweeps each prototype from the camera's region at heights from `IMPOSTOR_SWEEP_MIN_PIXELS` up to the
 panel's height, an octave and its half-step at a time. At each height it renders the scene with the copy drawn
-as its source, as the level drawn there, and as the impostor.
+as its source, as the coarsest level a copy coming nearer still holds there, and as the impostor.
 
 The impostor passes at a height if its overlap with the source, summed from the smallest height up, is at least the
 level's. The overlap counts what the scene lets through, so a pixel in front of or behind the wrong neighbour is lost
@@ -83,6 +83,10 @@ from it. Parts with a stand-in of their own count as neighbours.
 A height is measured if the source shows the copy in at least one pixel at that height or a smaller one.
 The impostor switches in at the largest measured height where it passes. With no measured heights,
 the prototype keeps its mesh.
+
+The impostor takes the place of the first coarse level drawn at or under that height: it gets that level's error, so
+it is drawn where the level would be, and the bake leaves out that level and every coarser one. Down to there the
+copy draws its finer levels.
 
 The prototype drops its mesh levels if it switches at every measured height. The runtime holds a copy far while its projected far error stays inside the LOD band, so a still
 camera never flickers between rungs.
