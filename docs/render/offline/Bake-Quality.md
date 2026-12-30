@@ -17,10 +17,10 @@ camera-path poses; the scores are defined in
 <details>
 <summary>Fidelity scores</summary>
 
-<!-- generated: sponza-fidelity sha256=5349de402cdc67ada3f534fd6ba2b835e8cd53e2ebb1db2e050e97da732130b7 -->
+<!-- generated: sponza-fidelity sha256=5444535d8aca346a09103b45adfbc0cc7d50cf28787e82f1a5ad10b9227675f1 -->
 | Variant | Mean dE76 | p95 dE76 | Blurred dE76 | Mean FLIP | Luma SSIM | Edge dE76 | Interior dE76 |
 |---|---|---|---|---|---|---|---|
-| atrium_fitted_full | 6.008 | 17.663 | 2.645 | 0.1490 | 0.7375 | 11.284 | 4.858 |
+| atrium_fitted_full | 6.088 | 17.763 | 2.758 | 0.1522 | 0.7358 | 11.367 | 4.941 |
 <!-- /generated: sponza-fidelity -->
 
 </details>
