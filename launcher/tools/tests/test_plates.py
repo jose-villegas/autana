@@ -3,6 +3,7 @@ import pathlib
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -214,3 +215,34 @@ class Plates(unittest.TestCase):
         on = np.ones((3, 3), bool)
         _, loss = plates._fit(p, np.array([[0, 1, 2]]), on.shape, [(-1, on, np.full((9, 3), 150))])
         self.assertGreater(loss, 100)
+
+    def test_a_plate_alone_is_held_and_charged_once(self):
+        from r3d import mesh_import
+        from r3d.source import selection
+
+        src = panels(depth=1)
+        src.object_names, src.two_sided = ["one"], False
+        rows = np.arange(len(src.tri_v))
+        views = SimpleNamespace(training=[], held_out=[], face_lens=1.)
+        plan = SimpleNamespace(source=src, kept=src, keep=slice(None), selected={}, units=[], rows=rows,
+                               cut=np.zeros(2, bool), pictures=[], walls=[], bodies=[], copy_objects=[], meshes=[],
+                               returned=np.zeros(len(rows), bool), ownership=selection.StandInOwnership(len(rows)),
+                               reference=False, query=lambda: None, bar_views=lambda: (views, 32), masked_objects=[],
+                               accepted=[], reports=None, picture_report=None, body_report=None, rest=None, dropped=None)
+        steps = SimpleNamespace(dense_edge=None, colour_deviation=1., seal_seams=False)
+        settings = SimpleNamespace(position_scale=None, double_sided=[], curves=False, simplify=steps, alpha_keep=None,
+                                   seed=1, thin=None, fit=SimpleNamespace(probes=SimpleNamespace()))
+        renderer = SimpleNamespace(visibility=None, variant=SimpleNamespace(triangles=4), fit=SimpleNamespace())
+        job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
+        camera = SimpleNamespace(components={"camera": SimpleNamespace(near_z=1., half_fov_short_tan=.62)})
+        scene = SimpleNamespace(camera=camera, region=None)
+        with patch.object(selection, "nearest_seen", return_value=lambda p, n: np.full(len(p), 300.)):
+            geometry = mesh_import.allocated_geometry(job, scene, src, plan, False)
+        self.assertEqual(len(geometry.tris), 2)
+        self.assertTrue(geometry.tri_double.all())
+        self.assertEqual(geometry.rgb.shape[1], 6)
+        self.assertTrue(plan.ownership.claimed.all())
+        self.assertEqual(geometry.mesh_report["scene_total"], 2)
+        self.assertEqual(geometry.mesh_report["stored_total"], 2)
+        self.assertEqual(geometry.mesh_report["object_triangles"], [dict(name="one", triangles=2)])
+        self.assertEqual(len(geometry.held), 2)

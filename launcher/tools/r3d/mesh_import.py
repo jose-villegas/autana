@@ -442,9 +442,9 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
     track = getattr(renderer, "fit", None) is not None
     split_rate = allocate.SPLIT_RATE if track else 0.0
     with recorder.step("simplify", len(tris)) as step:
-        if len(required_owners) or required_parts:
+        if (len(required_owners) or required_parts) and (len(tris) or stand_ins):
             steps = settings.simplify
-            openings, camera = None, seal_camera(scene)
+            openings, camera = None, seal_camera(scene) if len(tris) else None
             if camera is not None:
                 cover = [p[t] for (p, _, t, _), _, _ in fixed]
                 both = [np.full(len(o), double) for _, o, double in fixed]
