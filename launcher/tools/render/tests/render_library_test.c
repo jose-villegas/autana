@@ -123,6 +123,32 @@ check_views(const render_library_t* api, transformf_t pose) {
 }
 
 static bool
+check_camera_switch(const render_library_t* api, render_host_checkpoint_t* start, entity_t camera, transformf_t pose) {
+    const render_context_t* context = api->render_scene_provider()->render_context();
+    const entity_t visitor = api->entity_find(api->entity_parent(camera), api->name_hash("visitor"));
+    api->scene_set_view_pose(&pose);
+    bool ok = api->camera_activate(visitor);
+    step(api, 1);
+    if (api->camera_active().id != visitor.id || context->frame_view.position.x != pose.position.x) {
+        fprintf(stderr, "switching to the visitor lost the flight pose or failed to activate it\n");
+        ok = false;
+    }
+    api->scene_set_view_pose(NULL);
+    step(api, 1);
+    const float x = api->transform_world(visitor).position.x;
+    if (api->camera_active().id != visitor.id || context->frame_view.position.x != x) {
+        fprintf(stderr, "leaving flight missed the visitor's view\n");
+        ok = false;
+    }
+    if (!check_restore(api, start, false, NULL) || api->camera_active().id != camera.id
+        || context->frame_view.position.x == x) {
+        fprintf(stderr, "restore missed the original camera's view\n");
+        ok = false;
+    }
+    return ok;
+}
+
+static bool
 check_picture(const render_library_t* api, entity_t camera, transformf_t pose) {
     const render_host_image_t image = api->render_host_image();
     const size_t bytes = image.stride * (size_t)image.height;
@@ -169,6 +195,7 @@ check_camera_jump(const render_library_t* api, const char* packs) {
     if (ok) {
         ok &= check_flight(api, held, camera, pose);
         ok &= check_views(api, pose);
+        ok &= check_camera_switch(api, held, camera, pose);
         ok &= check_picture(api, camera, pose);
     }
     const uint32_t round = context->raster.pick_round;

@@ -69,6 +69,7 @@ typedef struct {
     X(mat4f_t, transform_world_matrix, (entity_t))                                                                     \
     X(void, transform_set_local, (entity_t, transformf_t))                                                             \
     X(entity_t, camera_active, (void))                                                                                 \
+    X(bool, camera_activate, (entity_t))                                                                               \
     X(void, camera_cut, (entity_t))                                                                                    \
     X(void, scene_set_view_pose, (const transformf_t*))                                                                \
     X(entity_t, camera_director, (entity_t))                                                                           \
