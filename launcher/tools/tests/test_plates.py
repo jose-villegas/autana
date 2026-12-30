@@ -139,6 +139,42 @@ class Plates(unittest.TestCase):
         prototype = 0, mesh[0][:4] + [1.5, 0., 0.], mesh[2][:2], False
         self.assertIsNone(card_plates._candidate(src, group.triangles, mesh, shape, *options, prototype, copy))
 
+    def shared_card(self, scores):
+        from dataclasses import replace
+
+        from r3d.source import card_plates
+
+        src, group, shape, *options = self.card()
+        group = replace(group, copies=group.copies * len(scores))
+        shape['copies'] *= len(scores)
+        seen = []
+
+        def loss(samples, *args):
+            weight, before, after = scores[len(seen) % len(scores)]
+            samples.weight[:] = weight / len(samples.weight)
+            seen.append(after)
+            return before
+
+        def fit(samples, target, points, faces, double):
+            return np.zeros_like(points), seen[-1]
+
+        with patch.object(plate_fit.Samples, 'loss', loss), patch.object(plate_fit.Samples, 'fit', fit):
+            result = card_plates.replace_quad(src, group, shape, *options)
+        self.assertEqual(len(seen), len(scores) * (1 if result else 2))
+        return result
+
+    def test_one_slightly_worse_copy_cannot_veto_a_better_shared_plane(self):
+        plane, _ = self.shared_card([(1, 10, 11), (1, 10, 8), (1, 10, 9)])
+        self.assertEqual(len(plane['copies']), 3)
+
+    def test_one_better_copy_cannot_save_a_worse_shared_plane(self):
+        self.assertIsNone(self.shared_card([(1, 11, 10), (1, 8, 10), (1, 9, 10)]))
+
+    def test_shared_loss_pools_weighted_squares_and_gives_the_plane_a_tie(self):
+        self.assertIsNone(self.shared_card([(1, 10, 1), (1, 10, 16)]))
+        self.assertIsNotNone(self.shared_card([(5, 10, 1), (1, 10, 16)]))
+        self.assertIsNotNone(self.shared_card([(1, 10, 11), (1, 11, 10)]))
+
     def test_a_one_sided_placement_cannot_point_away_from_the_source(self):
         src, group, shape, *_ = self.card()
         rows = group.triangles[:6]

@@ -358,12 +358,13 @@ weighted squared error per triangle. The importer lights both versions of that p
 the same source samples. The biggest gains per triangle spend the room in both budgets first.
 
 For generated unit cards, `source/card_plates.py` compares a matching masked quad with a
-two-triangle plane before allocating the rest. The plane wins ties. All placements must win
-to share the same stored geometry. If the fitted plane fails, the importer tries the card's
-depth with a rectangle around its opaque texels, under the same outline and lighting limits. Every visible
-sample of a fitting that needed that quad must still be covered. The importer repacks the
-remaining masks and keeps only their source rows hidden from the fit. The original card
-generator still runs on the whole unit.
+two-triangle plane before allocating the rest. A shared quad gets one decision: sum the
+weighted squared errors over all seeing eyes and copies. The plane wins ties. Each copy
+must still fit the outline and cover every visible fitting sample that needed that quad.
+If the fitted plane fails, the importer tries a rectangle around the opaque texels at the
+card's depth under the same rules. The importer repacks the remaining masks and keeps
+only their source rows hidden from the fit. The original card generator still runs on
+the whole unit.
 
 Each `[[objects.meshes]]` rule carves out matching source objects:
 

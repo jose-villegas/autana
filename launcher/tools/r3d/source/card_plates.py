@@ -1,5 +1,6 @@
 """Trade a unit's masked quad for an opaque plane when every placement can use the same two faces."""
 import json
+from math import fsum
 from types import SimpleNamespace
 
 import numpy as np
@@ -120,9 +121,9 @@ def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prot
         target = samples.colours(src, source, light)
         before = samples.loss(target, p[vertices], rgb[vertices], quad, True, shape['masks'][index])
         colours, after = samples.fit(target, points, faces, double)
-        if after <= before and _keeps_fittings(src, other, mesh, shape['masks'], index, points, faces, double,
-                                               views, query, doubles):
-            return candidate, source, (points, colours, faces, np.full(len(faces), mat))
+        if _keeps_fittings(src, other, mesh, shape['masks'], index, points, faces, double, views, query, doubles):
+            lit = points, colours, faces, np.full(len(faces), mat)
+            return candidate, source, lit, samples.weight.sum() * (before ** 2 - after ** 2)
 
 
 def replace_quad(src, group, shape, views, query, focal, doubles, light):
@@ -135,15 +136,19 @@ def replace_quad(src, group, shape, views, query, focal, doubles, light):
 
 def _shared(src, group, shape, views, query, focal, doubles, light, keep_quad):
     prototype, copies, exclude = None, [], []
+    gains = []
     for unit, (copy, mesh) in zip(group.copies, shape['copies'], strict=True):
         rows = group.units[int(unit.object_name)].unit.triangles
         candidate = _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prototype, copy,
                                keep_quad=keep_quad)
         if candidate is None:
             return
-        prototype, source, lit = candidate
+        prototype, source, lit, gain = candidate
+        gains.append(gain)
         copies.append((copy, lit))
         exclude.append(np.flatnonzero(np.isin(rows, source)).tolist())
+    if fsum(gains) < 0:
+        return
     index, _, _, double = prototype
     match = dict(shape['rule']['match'], plane_rows=exclude)
     plane = dict(name=shape['name'], rule=dict(match=match, plane=index), copies=copies, double=double,
