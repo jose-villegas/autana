@@ -1,33 +1,71 @@
 # Package.cmake: how a launcher/packages/<name>/ package builds, for both builds.
 # Its CMakeLists.txt calls project() outside ESP-IDF, sets <name>_requires, then
-# includes this file and calls package_add().
+# includes this file and calls package_add(). cmake -DPACKAGE_LIST=<name> -P Package.cmake
+# prints a discovery list without configuring the packages.
 
-# Adds every package in <name>_requires the plain-CMake build does not have yet.
-# A package added this way is not top level, so its own tests stay off.
-function(package_add_requires name)
-    foreach(required IN LISTS ${name}_requires)
+# ESP-IDF also reads the component in script mode, where CONFIGURE_DEPENDS is forbidden.
+if(NOT CMAKE_SCRIPT_MODE_FILE)
+    set(launcher_watch CONFIGURE_DEPENDS)
+endif()
+macro(launcher_glob output)
+    file(GLOB_RECURSE ${output} ${launcher_watch} ${ARGN})
+endmacro()
+
+set(package_c_pattern "src/*.c")
+get_filename_component(packages_dir "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+launcher_glob(testkit_harness "${packages_dir}/testkit/harness/*.c")
+
+macro(launcher_packages)
+    foreach(group all_packages render_packages test_packages standalone_packages package_sources package_suites)
+        set(${group} "")
+    endforeach()
+    file(GLOB package_lists ${launcher_watch} "${packages_dir}/*/CMakeLists.txt")
+    if(NOT CMAKE_SCRIPT_MODE_FILE)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${package_lists})
+    endif()
+    foreach(package_list IN LISTS package_lists)
+        get_filename_component(package_dir "${package_list}" DIRECTORY)
+        get_filename_component(package "${package_dir}" NAME)
+        list(APPEND all_packages ${package})
+        # One line per declaration so discovery never has to configure the package.
+        file(STRINGS "${package_list}" test_only REGEX "^set\\(${package}_test_only TRUE\\)")
+        if(test_only)
+            list(APPEND test_packages ${package})
+        else()
+            list(APPEND render_packages ${package})
+        endif()
+        if(IS_DIRECTORY "${package_dir}/tests")
+            list(APPEND standalone_packages "${package_dir}")
+        endif()
+        launcher_glob(package_srcs "${package_dir}/${package_c_pattern}")
+        list(APPEND package_sources ${package_srcs})
+        launcher_glob(suites "${package_dir}/tests/suite_*.c" "${package_dir}/bench/suite_*.c")
+        list(APPEND package_suites ${suites})
+    endforeach()
+endmacro()
+
+if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+    launcher_packages()
+    file(GLOB includes "${packages_dir}/*/include")
+    list(TRANSFORM ${PACKAGE_LIST} APPEND "\n" OUTPUT_VARIABLE lines)
+    string(CONCAT listing ${lines})
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E echo_append "${listing}")
+endif()
+
+function(package_add_requires)
+    foreach(required IN LISTS ARGN)
         if(NOT TARGET ${required})
-            add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../${required}" "${CMAKE_BINARY_DIR}/packages/${required}")
+            add_subdirectory("${packages_dir}/${required}" "${CMAKE_BINARY_DIR}/packages/${required}")
         endif()
     endforeach()
 endfunction()
 
-# Registers the calling package: its folder's name, include/ as the include root,
-# src/**/*.c as its sources (none makes it header-only), plus src/**/*.S in the
-# firmware only, and <name>_requires as what it uses. ESP-IDF registers it as a
-# component; plain CMake (a standalone build) gets a library target of that
-# name, plus the package's tests when it is the top-level project.
-#
 # A macro, not a function: ESP-IDF's idf_component_register sets COMPONENT_LIB in
 # its caller's scope, and its script-mode pass, which only reads requirements and
 # forbids CONFIGURE_DEPENDS, reads them from the CMakeLists.txt scope and returns.
 macro(package_add)
     get_filename_component(package_name "${CMAKE_CURRENT_LIST_DIR}" NAME)
-    if(CMAKE_SCRIPT_MODE_FILE)
-        file(GLOB_RECURSE package_srcs "${CMAKE_CURRENT_LIST_DIR}/src/*.c")
-    else()
-        file(GLOB_RECURSE package_srcs CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/src/*.c")
-    endif()
+    launcher_glob(package_srcs "${CMAKE_CURRENT_LIST_DIR}/${package_c_pattern}")
     if(package_srcs)
         set(package_scope PUBLIC)
     else()
@@ -35,11 +73,7 @@ macro(package_add)
     endif()
 
     if(ESP_PLATFORM)
-        if(CMAKE_SCRIPT_MODE_FILE)
-            file(GLOB_RECURSE package_asm "${CMAKE_CURRENT_LIST_DIR}/src/*.S")
-        else()
-            file(GLOB_RECURSE package_asm CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/src/*.S")
-        endif()
+        launcher_glob(package_asm "${CMAKE_CURRENT_LIST_DIR}/src/*.S")
         list(APPEND package_srcs ${package_asm})
         idf_component_register(SRCS ${package_srcs} INCLUDE_DIRS "include" REQUIRES ${${package_name}_requires})
         if(package_srcs AND NOT CMAKE_SCRIPT_MODE_FILE)
@@ -48,7 +82,7 @@ macro(package_add)
             target_compile_options(${COMPONENT_LIB} PRIVATE "$<$<COMPILE_LANGUAGE:C>:${package_c_refusals}>")
         endif()
     else()
-        package_add_requires(${package_name})
+        package_add_requires(${${package_name}_requires})
         if(package_srcs)
             add_library(${package_name} STATIC ${package_srcs})
         else()

@@ -115,6 +115,14 @@ HOST_HEAP_ARENA_ALWAYSINTERNAL_BYTES=$(device_profile_require DP_SPIRAM_ALWAYSIN
 # heap_arena.c with every define the real compile has.
 HEAP_ARENA_DEFINES="-DHOST_HEAP_ARENA -DHOST_HEAP_ARENA_BYTES=$HOST_HEAP_ARENA_BYTES -DHOST_HEAP_ARENA_PSRAM_BYTES=$HOST_HEAP_ARENA_PSRAM_BYTES -DHOST_HEAP_ARENA_ALWAYSINTERNAL_BYTES=$HOST_HEAP_ARENA_ALWAYSINTERNAL_BYTES"
 
+if ! command -v cmake > /dev/null 2>&1; then
+    echo "No CMake found." >&2
+    echo "  Windows: winget install Kitware.CMake" >&2
+    echo "  Debian:  sudo apt install cmake" >&2
+    exit 1
+fi
+# shellcheck source=../tools/build/packages.sh
+. "$TEST_DIR/../tools/build/packages.sh"
 SOURCES="
 $TEST_DIR/host_main.c
 $TEST_DIR/clock_fake.c
@@ -122,9 +130,7 @@ $TEST_DIR/stubs/clock_sync_stub.c
 $TEST_DIR/input_fake.c
 $TEST_DIR/suites.c
 $TEST_DIR/timing.c
-$LAUNCHER_DIR/packages/testkit/harness/bench.c
-$LAUNCHER_DIR/packages/testkit/harness/cleanup.c
-$LAUNCHER_DIR/packages/testkit/harness/registry.c
+$(package_list testkit_harness "$LAUNCHER_DIR")
 $TEST_DIR/frame_profile.c
 $TEST_DIR/ui_probe.c
 $TEST_DIR/heap_arena.c
@@ -193,12 +199,6 @@ $MAIN_DIR/../tools/r3d/triangle_sizes.c
 
 # The engine's drawing, assets, tune, jobs, pending requests and renderer: autana::render_engine's
 # own list (tools/render/engine_sources.cmake), read rather than repeated.
-if ! command -v cmake > /dev/null 2>&1; then
-    echo "No CMake found." >&2
-    echo "  Windows: winget install Kitware.CMake" >&2
-    echo "  Debian:  sudo apt install cmake" >&2
-    exit 1
-fi
 # cmake, like make below, is a native program and reads native paths.
 . "$TEST_DIR/../../scripts/lib/native_path.sh"
 ENGINE=$(cmake -DENGINE_PART=tests -P "$(to_native "$LAUNCHER_DIR/tools/render/engine_sources.cmake")")
@@ -212,9 +212,6 @@ for shared_source in $UI_SOURCES; do
 $LAUNCHER_DIR/$shared_source"
 done
 
-# Every package's sources and suites, found the same way (tools/build/packages.sh).
-# shellcheck source=../tools/build/packages.sh
-. "$TEST_DIR/../tools/build/packages.sh"
 SOURCES="$SOURCES
 $(package_sources "$LAUNCHER_DIR")
 $(package_suites "$LAUNCHER_DIR")"
@@ -438,7 +435,7 @@ SU_LIST="$BUILD_DIR/su_sources.txt"
 SU_SOURCES=""
 for f in $SOURCES; do
     case "$f" in
-        "$TEST_DIR"/* | "$LAUNCHER_DIR/packages/testkit/harness"/* | */suite_*.c) SU_SOURCES="$SU_SOURCES $f" ;;
+        "$TEST_DIR"/* | */packages/testkit/harness/* | */suite_*.c) SU_SOURCES="$SU_SOURCES $f" ;;
     esac
 done
 printf '%s\n' $SU_SOURCES | sed '/^$/d' | to_native | squash >"$SU_LIST"

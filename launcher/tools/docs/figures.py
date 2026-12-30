@@ -28,10 +28,7 @@ from docs.probe_standard import PROBE_STANDARD  # noqa: E402
 from docs.producer import DEPENDS_FOLDER  # noqa: E402
 from render.check_avi import read_video  # noqa: E402
 from render.colour_maths import oklab_from_linear, srgb_decode  # noqa: E402
-
-# Every probe links the packages whole, as a library: a package function an engine source starts
-# calling never leaves a probe with an undefined reference.
-PROBE_SUPPORT = tuple(sorted((ROOT / "launcher/packages").glob("*/src/**/*.c")))
+from render.engine_sources import engine_sources  # noqa: E402
 
 
 def build_probe(cc, sources, directory, engine=None):
@@ -41,7 +38,8 @@ def build_probe(cc, sources, directory, engine=None):
     if engine:
         flags.extend(engine.FLAGS)
         sources = (*sources, *engine.SOURCES)
-    sources = list(dict.fromkeys(str(pathlib.Path(source).resolve()) for source in (*sources, *PROBE_SUPPORT)))
+    packages, _ = engine_sources("packages")
+    sources = list(dict.fromkeys(str(pathlib.Path(source).resolve()) for source in (*sources, *packages)))
     if os.environ.get(DEPENDS_FOLDER):
         for source in sources:
             listing = tempfile.NamedTemporaryFile(suffix=".d", dir=os.environ[DEPENDS_FOLDER], delete=False).name

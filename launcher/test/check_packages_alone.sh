@@ -57,14 +57,16 @@ check() { # package-dir, file, what a failure means, compile command...
 
 UNIT_DIR=$(mktemp -d)
 trap 'rm -rf "$UNIT_DIR"' EXIT
+test_packages=$(package_list test_packages "$LAUNCHER_DIR")
+testkit=$(testkit_includes "$LAUNCHER_DIR")
 for include_dir in $(package_include_dirs "$LAUNCHER_DIR"); do
     package_dir=$(dirname "$include_dir")
     roots=""
     for reached in $(package_reachable "$package_dir"); do
         [ -d "$reached/include" ] && roots="$roots -I $reached/include"
     done
-    if grep -q "^set($(basename "$package_dir")_test_only TRUE)" "$package_dir/CMakeLists.txt"; then
-        roots="$roots $(testkit_includes "$LAUNCHER_DIR")"
+    if printf '%s\n' "$test_packages" | grep -Fxq "${package_dir##*/}"; then
+        roots="$roots $testkit"
     fi
     # A header goes in through a one-line unit, spelled as its includers spell it.
     for header in $(cd "$include_dir" && find . -name '*.h' | sed 's|^\./||' | sort); do
@@ -81,10 +83,7 @@ for include_dir in $(package_include_dirs "$LAUNCHER_DIR"); do
         check "$package_dir" "${source#"$package_dir"/}" "$ALONE" "$CC_BIN" $CFLAGS $roots "$source"
     done
     # Tests and benchmarks get testkit with what testkit itself declares.
-    test_roots="$roots $(testkit_includes "$LAUNCHER_DIR")"
-    for reached in $(package_reachable "$LAUNCHER_DIR/packages/testkit"); do
-        [ -d "$reached/include" ] && test_roots="$test_roots -I $reached/include"
-    done
+    test_roots="$roots $testkit"
     for folder in tests bench; do
         [ -d "$package_dir/$folder" ] || continue
         for source in $(find "$package_dir/$folder" -name '*.c' | sort); do

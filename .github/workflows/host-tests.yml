@@ -79,8 +79,8 @@ jobs:
       - name: Standalone package tests
         if: ${{ !cancelled() }}
         run: |
-          for package in launcher/packages/*/; do
-            [ -d "${package}tests" ] || continue
+          packages=$(cmake -DPACKAGE_LIST=standalone_packages -P launcher/packages/testkit/cmake/Package.cmake)
+          for package in $packages; do
             name=$(basename "$package")
             cmake -S "$package" -B "build/packages/$name" -DCMAKE_C_COMPILER=gcc
             cmake --build "build/packages/$name" --parallel
