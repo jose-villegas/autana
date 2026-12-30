@@ -99,3 +99,7 @@ build fails when the image outgrows the partition.
 `idf.py assets-flash` writes just that region, in seconds, after a change to
 the meshes alone. The QEMU image carries it because it merges every file in
 `flash_args`.
+
+To try a scratch bake on the board, set `AUTANA_STAND_IN_PACKS` to a folder of
+`.apak` files for the build or flash: each takes the place of the tree's pack of its
+name in a development or diagnostics image. A release build refuses them.

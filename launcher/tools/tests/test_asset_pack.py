@@ -297,6 +297,36 @@ class DevelopmentPackTests(unittest.TestCase):
             self.assertEqual(set(build_pack.pack_files([root])), {"common", "console"})
             self.assertEqual(set(build_pack.pack_bytes([root])), {"common", "console"})
 
+    def test_a_development_image_takes_a_stand_in_pack_and_a_release_never_does(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for mesh in ("one", "two"):
+                import_file(root / "src", f"{mesh}.import.toml", mesh)
+                write_mesh(root / "src" / f"{mesh}.bundle")
+            image, stand_ins = root / "assets.bin", root / "stand-ins"
+            stand_ins.mkdir()
+            stand_in = make_pack([("one", LIT_MESH, b"another")])
+            (stand_ins / "one.apak").write_bytes(stand_in)
+
+            def packed(*flags):
+                with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said):
+                    code = build_pack.main([str(root / "src"), "-o", str(root / "out"), "--image", str(image), *flags])
+                return code, said.getvalue()
+
+            with mock.patch.dict(os.environ, {build_pack.STAND_INS: str(stand_ins)}):
+                code, said = packed("--development")
+                self.assertEqual(code, 0)
+                self.assertIn(str(stand_ins / "one.apak"), said)
+                held = parse_directory(image.read_bytes())
+                self.assertEqual(held["one"], stand_in)
+                self.assertNotEqual(held["two"], stand_in)
+                self.assertEqual(packed()[0], build_pack.REFUSED_STATUS)
+                (stand_ins / "three.apak").write_bytes(stand_in)
+                code, said = packed("--development")
+                self.assertEqual(code, build_pack.REFUSED_STATUS)
+                self.assertIn("three", said)
+            self.assertEqual(packed("--development")[0], 0)
+            self.assertNotEqual(parse_directory(image.read_bytes())["one"], stand_in)
     def test_invalid_pack_settings_name_the_file(self):
         for setting, message in (("development = 1", "boolean"), ('development = "true"', "boolean"),
                                  ("development = []", "boolean"), ("unknown = true", "unknown keys")):

@@ -111,6 +111,9 @@ FETCHED = (mesh_bundle.SUFFIX, SOUND)
 FOLDER_PACK = ".pack.toml"
 PACK_DEVELOPMENT, PACK_RENDER = "development", "render"
 PACK_SUFFIX = ".apak"
+# The environment variable naming a folder whose packs stand in for the tree's in a development image: how a
+# scratch bake gets onto a board. An image that ships refuses it.
+STAND_INS = "AUTANA_STAND_IN_PACKS"
 # The exit status for a refused input file, and what its readers raise.
 REFUSED_STATUS = 3
 REFUSED = (SettingsError, PackError, tracks_asset.TracksError, scene_asset.SceneError, image_asset.ImageError,
@@ -578,6 +581,20 @@ def write_packs(out, packs, image=None):
     return changed
 
 
+def stand_in(packs, folder, development):
+    """Puts each pack of `folder` in place of the one of its name in `packs`, saying so."""
+    files = sorted(pathlib.Path(folder).glob("*" + PACK_SUFFIX))
+    if not development or not files:
+        raise SettingsError(f"{STAND_INS}={folder}: " + ("it holds no pack" if development else
+                                                         "only a development image takes stand-in packs"))
+    for path in files:
+        name = path.name.removesuffix(PACK_SUFFIX)
+        if name not in packs:
+            raise SettingsError(f"{path}: the image has no pack {name!r}")
+        packs[name] = path.read_bytes()
+        print(f"{name}{PACK_SUFFIX}: {path} stands in for the tree's")
+
+
 def list_reads(paths, folder):
     """Into `folder`, a dependency list (.d) of what packing `paths` reads beside the bakes the lock pins: this
     script, the root files and each entry made from a source file. figures_runner.py sets the folder
@@ -659,6 +676,8 @@ def main(argv=None):
                                record=record)
         if packs is None:
             return 0
+        if args.image and os.environ.get(STAND_INS):
+            stand_in(packs, os.environ[STAND_INS], args.development)
         if os.environ.get(DEPENDS_FOLDER):
             list_reads(paths, os.environ[DEPENDS_FOLDER])
         if args.skip_unlocked:
