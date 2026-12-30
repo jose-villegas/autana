@@ -4079,6 +4079,39 @@ test_a_scene_with_two_cameras_is_seen_from_the_one_activated_by_name(void) {
 }
 
 static void
+fly_at(float x) {
+    transformf_t pose = transform_world(camera_active());
+    transformf_set_position(&pose, (vec3f_t){x, 0, -CAMERA_DISTANCE});
+    scene_set_view_pose(&pose);
+}
+
+static void
+test_releasing_the_active_scene_ends_its_flight(void) {
+    fixture();
+    const entity_t pair = show("test_pair");
+    fly_at(4);
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x00FF00), pixel(0.0F));
+    scene_release(pair);
+    show("test_solo");
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x0000FF), pixel(0.0F));
+}
+
+static void
+test_flight_survives_a_camera_switch_within_its_scene_only(void) {
+    fixture();
+    const entity_t twin = show("test_twin");
+    fly_at(2);
+    TEST_ASSERT_TRUE(camera_activate(entity_find(twin, name_hash("right"))));
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0xFF0000), pixel(-2.0F));
+    show("test_solo");
+    frame(16);
+    TEST_ASSERT_EQUAL_HEX16(RGB565BE(0x0000FF), pixel(0.0F));
+}
+
+static void
 test_the_flight_camera_is_the_first_on_a_path_else_the_first(void) {
     fixture();
     entity_t still_then_flight = load("test_still_then_flight");
@@ -11128,6 +11161,8 @@ run_scene_suite(void) {
     RUN_TEST(test_a_compose_with_no_framebuffer_writes_nothing);
     RUN_TEST(test_leaving_an_app_while_paused_lifts_the_pause);
     RUN_TEST(test_a_scene_with_two_cameras_is_seen_from_the_one_activated_by_name);
+    RUN_TEST(test_releasing_the_active_scene_ends_its_flight);
+    RUN_TEST(test_flight_survives_a_camera_switch_within_its_scene_only);
     RUN_TEST(test_the_flight_camera_is_the_first_on_a_path_else_the_first);
     RUN_TEST(test_a_camera_without_a_path_follows_its_entitys_transform);
     RUN_TEST(test_the_render_scale_changes_the_picture_and_a_larger_one_grows_the_scratch);

@@ -84,8 +84,21 @@ scene_hold_time(bool hold) {
     time_held = hold;
 }
 
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+static void
+clear_view_pose(void) {
+    has_view_pose = false;
+    feedback_from_pose = false;
+}
+#endif
+
 void
 scene_draw_activate(scene_t* scene, int camera) {
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    if (active.scene != NULL && active.scene != scene) {
+        clear_view_pose();
+    }
+#endif
     active = (active_t){scene, camera};
     drawn_set = 0;
     render_context_forget(render_context_main());
@@ -97,6 +110,9 @@ scene_draw_activate(scene_t* scene, int camera) {
 
 void
 camera_deactivate(void) {
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    clear_view_pose();
+#endif
     active = (active_t){NULL, 0};
     rendered = false;
     stepped = false;
@@ -131,10 +147,6 @@ scene_draw_release(void) {
     render_context_release(render_context_main());
     paused = false;
     time_held = false;
-#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-    has_view_pose = false;
-    feedback_from_pose = false;
-#endif
 }
 
 bool

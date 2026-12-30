@@ -35,8 +35,9 @@ void camera_cut(entity_t camera);
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 /* Draw through the active lens from a copy of this world pose, or NULL for
- * the camera's own. Skin animation keeps the scene camera's cadence even
- * in close-up. For a jump between poses call camera_cut(camera_active()). */
+ * the camera's own. Switching cameras within a scene keeps the pose;
+ * deactivation or changing scenes clears it. Skins keep the scene camera's
+ * cadence. For a jump between poses call camera_cut(camera_active()). */
 void scene_set_view_pose(const transformf_t* pose);
 #endif
 
