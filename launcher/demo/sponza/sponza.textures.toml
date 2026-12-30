@@ -1,8 +1,8 @@
 # The renderers of sponza.scene.toml drawn textured (render/texture/), each by
 # its scene object; launcher/tools/r3d/texture/texture_settings.py reads it.
-# Of the atrium's materials only the floor and the bricks draw textured; the
-# rest stay vertex coloured.
+# Of the atrium's materials only the floor, the bricks and the gallery's square
+# pillars (column_c) draw textured; the rest stay vertex coloured.
 [[renderers]]
 object = "atrium_fitted_full"
-materials = ["floor", "bricks"]
+materials = ["floor", "bricks", "column_c"]
 size = 64
