@@ -6,9 +6,10 @@
 #
 # light-dither flies both textured scenes from one image, the light dither on and off. flattening flashes Bistro's
 # street without geometry.pictures, bodies and walls and with them, from PACKS as flattening_figures.py --packs writes
-# it, and turns settle off, so no frame of a held view spends time refining. Run it under one lock: autana lock run -- launcher/demo/board_pairs.sh ...
+# it, and turns settle off, so no frame of a held view spends time refining. Run it under one lock:
+# autana lock run -- launcher/demo/board_pairs.sh ...
 set -euo pipefail
-[ $# -ge 2 ] || { sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2; }
 pair=$1 out=$2 packs=${3:-}
 capture="$out/$pair-board.log"
 case $pair in
