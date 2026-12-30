@@ -104,7 +104,7 @@ render_lab_test_replay_pose(const char* tag, entity_t entity, uint32_t duration_
     TEST_ASSERT_GREATER_THAN_INT(0, draws);
     suite_add_test_cleanup(release_pose_line);
     if (pose_line == NULL) {
-        pose_line = memory_alloc(sizeof *pose_line, MEMORY_INTERNAL);
+        pose_line = memory_alloc(sizeof *pose_line, MEMORY_PSRAM);
     }
     TEST_ASSERT_NOT_NULL(pose_line);
     pose_line_t* out = pose_line;

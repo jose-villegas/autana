@@ -47,7 +47,7 @@ flowchart LR
 | [Double framebuffer](#framebuffer-layouts) | a second frame of PSRAM for drawing during the send | a second frame of PSRAM | off | `gfx_mode_enter()` with `GFX_LAYOUT_DOUBLE_FB` | [Modes](../gfx/Targets-and-Modes.md#modes) |
 | [Clear on send](#framebuffer-layouts) | core 1's bus time for core 0's clear | none | off | `.clear_on_send` in a `GFX_LAYOUT_DOUBLE_FB` request | [Present](../gfx/Present.md#present-who-runs-it) |
 | [Band ring](#framebuffer-layouts) | kept content for a freed framebuffer | 0 extra internal on the device; frees the PSRAM frame | off | `GFX_LAYOUT_BANDS` and a `draw_band` callback | [The band ring](../gfx/Band-Ring.md#the-band-ring) |
-| [Indexed](#framebuffer-layouts) | colours for one byte a cell | grid bytes internal; frees the PSRAM frame | off | `GFX_LAYOUT_INDEXED` | [Indexed mode](../gfx/Targets-and-Modes.md#indexed-mode) |
+| [Indexed](#framebuffer-layouts) | colours for one byte a cell | grid prefers internal RAM and frees the PSRAM frame | off | `GFX_LAYOUT_INDEXED` | [Indexed mode](../gfx/Targets-and-Modes.md#indexed-mode) |
 
 ### Present policy
 

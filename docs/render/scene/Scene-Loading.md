@@ -74,14 +74,14 @@ shell runs its systems' `app_exit` phase, which for scenes is
 the scratch, so nothing an app loaded outlives it. An app may release a scene
 itself sooner.
 
-The shell lends the manager the app arena with `scene_set_take()`. What a
-scene keeps in PSRAM is taken from it:
+The shell lends the manager the app arena with `scene_set_take()`. Other blocks use the heaps below.
 
 | Piece | From |
 |---|---|
 | The scene's block, its shown renderers' mesh copies, its animators' storage | the app arena |
 | The raster scratch block, textures and their tints | the app heap |
-| Skinning output and skin light storage, while the skin's entity is active; light tables | the internal heap |
+| Skinning output and skin light storage while the entity is active | `MEMORY_FAST` |
+| Light tables, LOD bits and batch chunks | `MEMORY_INTERNAL_FIRST` |
 | A development debug view's state | the PSRAM heap |
 
 - `scene_release()` frees the heap pieces only. Arena memory goes back when

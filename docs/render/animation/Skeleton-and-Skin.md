@@ -165,8 +165,8 @@ and vertex counts. Property animators use no skeleton.
 
 | Block | Where | Sized by | Holds |
 |---|---|---|---|
-| Skin output | internal RAM, one per mesh, with model matrices and palette | `r3d_skin_output_bytes()`, carved by `r3d_skin_output_init()` | positions, cluster bounds, node bounds |
-| Lit colours and normal palette | internal RAM, only with lights or nonzero ambient | [Skinned lighting](Skinned-Lighting.md#memory) | lit colours per vertex, a normal matrix per joint; unlit skins keep the bind-colour pointer |
+| Skin output | `MEMORY_FAST`, one per mesh, with model matrices and palette | `r3d_skin_output_bytes()`, carved by `r3d_skin_output_init()` | positions, cluster bounds, node bounds |
+| Lit colours and normal palette | `MEMORY_FAST`, only with lights or nonzero ambient | [Skinned lighting](Skinned-Lighting.md#memory) | lit colours per vertex, a normal matrix per joint; unlit skins keep the bind-colour pointer |
 | Components | PSRAM | entity count | animators, skinned renderers |
 
 Unloading the scene frees all of them.

@@ -8,7 +8,7 @@ if(ESP_PLATFORM)
         list(APPEND testkit_idf_requires perfmon)
     endif()
     idf_component_register(SRCS "harness/bench.c" "harness/cleanup.c" "harness/registry.c"
-                           INCLUDE_DIRS "include" REQUIRES ${testkit_requires} ${testkit_idf_requires})
+                           LDFRAGMENTS "linker.lf" INCLUDE_DIRS "include" REQUIRES ${testkit_requires} ${testkit_idf_requires})
     return()
 endif()
 

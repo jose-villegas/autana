@@ -36,7 +36,7 @@ the request into a grant and is pure; `gfx_mode_enter()` also allocates.
 |---|---|---|---|---|
 | Request | the default | `GFX_LAYOUT_BANDS` | `GFX_LAYOUT_INDEXED` | `GFX_LAYOUT_DOUBLE_FB` |
 | App writes | pixels, anywhere | pixels, one band at a time | palette indices, `gfx_indexed_image()` | pixels, whole frame |
-| Buffer | 322 KiB, PSRAM | 2 x `GFX_BAND_HEIGHT` rows, DMA RAM | grid_w x grid_h bytes, internal RAM | 2 x `GFX_FRAMEBUFFER_BYTES`, PSRAM |
+| Buffer | 322 KiB, PSRAM | 2 x `GFX_BAND_HEIGHT` rows, DMA RAM | grid_w x grid_h bytes, internal RAM if they fit, otherwise PSRAM | 2 x `GFX_FRAMEBUFFER_BYTES`, PSRAM |
 | Who sends | present task | gfx, from the shell's frame loop | present task | present task |
 | Sends | dirty cells, runs or strips | dirty bands, whole | dirty strips, whole | every strip, whole |
 | Content kept between frames | yes | **no**: a band is gone once sent | yes | front only; redraw every back pixel |

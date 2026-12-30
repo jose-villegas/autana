@@ -44,7 +44,7 @@ flowchart TB
     TGT --> SEL{"gfx_mode_current()"}
     SEL -->|"GFX_LAYOUT_FULL_FB"| FB["framebuffer<br/>368 x 448 RGB565, PSRAM"]
     SEL -->|"GFX_LAYOUT_BANDS"| BR["2-slot band ring<br/>internal DMA RAM"]
-    SEL -->|"GFX_LAYOUT_INDEXED"| IX["index image<br/>internal RAM"]
+    SEL -->|"GFX_LAYOUT_INDEXED"| IX["index image<br/>internal RAM first"]
     DRAW -.->|"marks"| DT["gfx_dirty.h<br/>7 x 4 cell grid + leaves"]
     SEL -->|"GFX_LAYOUT_DOUBLE_FB"| DB["back + front<br/>2 x PSRAM framebuffers"]
     DB -->|"front"| PT

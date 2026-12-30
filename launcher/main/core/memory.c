@@ -89,7 +89,7 @@ memory_in_psram(const void* p) {
     return esp_ptr_external_ram(p);
 }
 
-/* The first call sites MEMORY_FAST fell back at, each counted; one past
+/* The first sites that fell back to external RAM, each counted; one past
  * them counts only in the total. Either core may allocate, so each count is
  * atomic and a site claims its slot by compare-and-swap. */
 #define MEMORY_FALLBACK_SITES 8
@@ -141,7 +141,8 @@ memory_dump(memory_kind_t kind) {
         heap_caps_dump(memory_caps(kind));
     }
     const memory_fallbacks_t total = memory_fast_fallbacks();
-    (void)printf("MEMORY_FAST fell back to external RAM %u times, %zu bytes\n", (unsigned)total.count, total.bytes);
+    (void)printf("MEMORY_FAST and MEMORY_INTERNAL_FIRST fell back to external RAM %u times, %zu bytes\n",
+                 (unsigned)total.count, total.bytes);
     for (size_t i = 0; i < MEMORY_FALLBACK_SITES; i++) {
         const void* site = __atomic_load_n(&fallback_sites[i].site, __ATOMIC_RELAXED);
         if (site != NULL) {

@@ -184,9 +184,9 @@ and zero ambient allocates nothing: its skins draw their bind colours.
 
 | Block | Where | Size | Lives while |
 |---|---|---|---|
-| Decode and encode tables | internal RAM, one `r3d_skin_light_transfer_t` per scene | `R3D_SKIN_LIGHT_DECODE_SIZE` uint16 plus one byte per radiance bin | an attached skin and a light or nonzero ambient |
-| Lit colours and normal palette | internal RAM, one block per skin | `R3D_SKIN_LIGHT_CHANNELS` bytes per vertex, a `mat3f_t` per joint | the skin is attached in a lit scene |
-| Irradiance table and its scale | internal RAM, in the scene's `r3d_skin_lights_t` | `R3D_SKIN_LIGHT_TABLE_CELLS` cells | at least one renderer is in table mode |
+| Decode and encode tables | `MEMORY_INTERNAL_FIRST`, one `r3d_skin_light_transfer_t` per scene | `R3D_SKIN_LIGHT_DECODE_SIZE` uint16 plus one byte per radiance bin | an attached skin and a light or nonzero ambient |
+| Lit colours and normal palette | `MEMORY_FAST`, one block per skin | `R3D_SKIN_LIGHT_CHANNELS` bytes per vertex, a `mat3f_t` per joint | the skin is attached in a lit scene |
+| Irradiance table and its scale | `MEMORY_INTERNAL_FIRST`, one `r3d_skin_light_table_t` per scene | `R3D_SKIN_LIGHT_TABLE_CELLS` cells | at least one renderer is in table mode |
 | Scene components, world-light set | PSRAM | the modes table's scene PSRAM bytes | the scene |
 
 The first light allocates every attached skin's block in one transaction; a

@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "driver/i2c_master.h"
+#include "esp_attr.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
 #include "esp_log.h"
@@ -35,7 +36,7 @@ static const char* TAG = "post";
 
 /* Results are retained rather than only logged. A board in the field may have
  * nothing attached to its serial port, so they have to be showable on screen. */
-static post_result_t results[POST_MAX_CHECKS];
+static EXT_RAM_BSS_ATTR post_result_t results[POST_MAX_CHECKS];
 static int checks_run;
 static int checks_failed;
 

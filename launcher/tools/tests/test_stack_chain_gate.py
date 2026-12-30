@@ -44,11 +44,11 @@ class StackChainTests(unittest.TestCase):
                 "    RUN_TEST(test_host_only);\n"
                 "#endif\n"
                 "}\n"
-                f"#define SUITE_{kind}(fn, ...) SUITE_REGISTER_IMPL(fn)\n"
-                "#define SUITE_REGISTER_IMPL(fn) void fn##_register(void) { suite_link(&fn##_entry); }\n"
+                '#include "testkit/suite.h"\n'
                 f"SUITE_{kind}\n(run_example{reason});\n"
             )
-            roots, edges = gate.runner_registrations([([cc], directory, str(source), "")])
+            include = pathlib.Path(gate.LAUNCHER) / "packages/testkit/include"
+            roots, edges = gate.runner_registrations([([cc, "-DESP_PLATFORM", "-I", str(include)], directory, str(source), "")])
             if kind.startswith("HOST_ONLY"):
                 self.assertEqual(({}, []), (roots, edges))
             else:

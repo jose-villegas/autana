@@ -283,7 +283,7 @@ open_lod_bits(scene_t* scene) {
     if (words == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
     }
-    scene->lod_bits = scene_allocate(words * sizeof(uint32_t), MEMORY_INTERNAL);
+    scene->lod_bits = scene_allocate(words * sizeof(uint32_t), MEMORY_INTERNAL_FIRST);
     if (scene->lod_bits == NULL) {
         return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
     }
@@ -347,15 +347,14 @@ batch_colour_sets(const scene_asset_t* asset, const scene_asset_batch_t* row) {
 }
 
 /* The copies of each batch: its renderer's mesh, opened at colour set 0,
- * checked against every copy's set; its chunks into internal RAM, the cull's
- * first read. */
+ * checked against every copy's set. */
 static scene_failure_t
 open_batches(scene_t* scene, const asset_pack_t* pack) {
     const scene_asset_t* asset = &scene->asset;
     if (asset->batch_count == 0) {
         return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
     }
-    scene->chunks = scene_allocate(sizeof *scene->chunks * asset->chunk_count, MEMORY_INTERNAL);
+    scene->chunks = scene_allocate(sizeof *scene->chunks * asset->chunk_count, MEMORY_INTERNAL_FIRST);
     if (scene->chunks == NULL) {
         return scene_failure_make(SCENE_ERR_MEMORY, ASSET_OK, scene->root->id);
     }
