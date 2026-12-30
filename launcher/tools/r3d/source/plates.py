@@ -9,7 +9,7 @@ from scipy.spatial import cKDTree
 from r3d.cards.flush import FLAT_FRONT_SHIFT_PX
 from r3d.cards.units import LATTICE_FILL_MAX, UNIT_BAR_REACH, UNIT_PARALLEL_COS, UNIT_PLANARITY_MAX
 from r3d.geometry import (compact, corner_edges, edge_uses, face_normals, grouped_indices, nearest_triangles,
-                          object_groups, principal_frame, triangle_search, weld_map)
+                          object_groups, open_edges, principal_frame, triangle_search, weld_map)
 from r3d.obj import alpha_tested
 from r3d.objects import allocate
 from r3d.source import pictures, plate_fit
@@ -231,6 +231,35 @@ def _rim(points, faces, corners, pixel):
             return np.array([a, b, b + height * out, a + height * out]), np.array([[0, 1, 2], [0, 2, 3]]), True
 
 
+def _attached(panel, edge, drawn, corners, pixel):
+    """Anchor a rectangle to the closest whole boundary edge of the surviving rim."""
+    vertices, indices = np.unique(drawn.reshape(-1, 3), axis=0, return_inverse=True)
+    boundary, parents = open_edges(indices.reshape(-1, 3))
+    if not len(boundary):
+        return
+    pairs = vertices[np.vstack([boundary, boundary[:, ::-1]])]
+    distance = np.linalg.norm(pairs - edge, axis=2).max(axis=1)
+    i = distance.argmin()
+    if not 0 < distance[i] <= pixel:
+        return
+    a, b = pairs[i]
+    along = (b - a) / np.linalg.norm(b - a)
+    across = panel.points.mean(axis=0) - a
+    across -= along * (along @ across)
+    # The rim's triangle and the panel must lie on opposite sides of the join.
+    if (drawn[parents[i % len(boundary)]].mean(axis=0) - a) @ across >= 0:
+        return
+    across /= np.linalg.norm(across)
+    normal = np.cross(along, across)
+    # Allow for parallax at 45 degrees on the free edge. The outline still limits the result to one pixel.
+    reach = ((corners - a) @ across + np.abs((corners - a) @ normal)).max()
+    points = np.array([a, b, b + reach * across, a + reach * across])
+    faces = np.array([[0, 1, 2], [0, 2, 3]])
+    if normal @ face_normals(panel.points, panel.faces)[0][0] < 0:
+        faces = faces[:, ::-1]
+    return points, faces
+
+
 def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, protected=None):
     """A simplified face belongs to the source triangle nearest its centre within its object and material."""
     p, c, t, m = mesh
@@ -238,9 +267,8 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
     assigned = {}
     free = free & ~alpha_tested(src.textures)[src.tri_m]
 
-    def compare(whole, rows, shape, samples):
+    def matching(whole, rows):
         obj, mat = src.tri_o[rows[0]], src.tri_m[rows[0]]
-        points, faces, double = shape
         if (obj, mat) not in assigned:
             indices = drawn.get(obj, np.empty(0, int))
             indices = indices[m[indices] == mat]
@@ -248,7 +276,11 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
             closest = nearest_triangles(p[t[indices]].mean(axis=1), triangle_search(src.p[src.tri_v[source]]))[0]
             assigned[obj, mat] = indices, source[closest]
         indices, closest = assigned[obj, mat]
-        remove = indices[np.isin(closest, rows)]
+        return indices[np.isin(closest, rows)]
+
+    def compare(rows, shape, samples, remove):
+        mat = src.tri_m[rows[0]]
+        points, faces, double = shape
         if protected is not None and protected[remove].any():
             return
         limit = max(2, len(remove))
@@ -272,13 +304,17 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
             continue
         pixel = samples.depth / focal
         shape = _outline(src, parts, rows, np.setdiff1d(whole, rows), pixel, double)
-        if shape and (offer := compare(whole, rows, shape, samples)):
-            yield offer
+        if shape and (offer := compare(rows, shape, samples, matching(whole, rows))):
             free[rows] = False
-            if len(shape[1]) == 2:
-                panels.append((whole, shape, pixel))
+            panels.append((whole, parts, offer, pixel))
 
-    for whole, (points, faces, _), pixel in panels:
+    rims, joins = [], {}
+    for index, (whole, parts, panel, pixel) in enumerate(panels):
+        points, faces = panel.plate.points, panel.plate.faces
+        if len(faces) != 2:
+            continue
+        attached = None
+        start = len(rims)
         vertices, local = compact(src.p, src.tri_v[whole])
         labels = object_groups(vertices, local, whole)
         for group in grouped_indices(labels).values():
@@ -293,9 +329,36 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
             if samples is None:
                 continue
             shape = _rim(points, faces, corners, samples.depth / focal)
-            if shape and (offer := compare(whole, rows, shape, samples)):
-                yield offer
+            if not shape:
+                continue
+            remove = matching(whole, rows)
+            if offer := compare(rows, shape, samples, remove):
+                rims.append(offer)
                 free[rows] = False
+            elif len(remove) and attached is None:
+                source = src.p[src.tri_v[panel.plate.rows]]
+                placed = _attached(panel.plate, shape[0][:2], p[t[remove]], source, pixel)
+                if placed:
+                    attached = rows, placed
+        if attached is not None and len(rims) == start:
+            joins[index] = attached
+
+    # A later panel may have claimed this rim. Only attach to geometry that stays in the draw.
+    for index, (whole, parts, panel, pixel) in enumerate(panels):
+        if index not in joins or not free[joins[index][0]].all():
+            yield panel
+            continue
+        _, placed = joins[index]
+        rows = panel.plate.rows
+        double = src.tri_m[rows[0]] in doubles
+        shape = _outline(src, parts, rows, np.setdiff1d(whole, rows), pixel, double, placed=placed)
+        if shape:
+            samples = plate_fit.visible(src.p, src.tri_v[rows], double, views, query)
+            fit = compare(rows, shape, samples, panel.remove)
+            if fit and fit.after <= panel.after and fit.cost == panel.cost:
+                panel = fit
+        yield panel
+    yield from rims
 
 
 def select(src, free, views, query, focal, mesh, owners, allocation, triangles, light, protected):

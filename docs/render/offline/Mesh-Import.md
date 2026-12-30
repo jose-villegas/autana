@@ -348,7 +348,10 @@ A solid rim along a whole long edge can compete even when it projects less than 
 pixel beyond the panel. It can extend up to half the panel's width. Its broad face
 must be nearly parallel to the panel, and both sides must cover at least 80% of the
 strip within the same pixel limits. It shares the edge but keeps its own material,
-lighting and triangle cost.
+lighting and triangle cost. If the existing rim wins, the importer can anchor the
+panel to its open edge. Both endpoints must be within one pixel. The refitted panel
+must still pass the outline checks and match or beat the unattached panel's lit
+score at the same triangle count.
 
 `source/plate_fit.py` fits each side's vertex colours to lit source samples. All selected
 probe faces see the same samples through the source, with the card fitter's depth weights.

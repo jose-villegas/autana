@@ -336,6 +336,44 @@ class Plates(unittest.TestCase):
         self.assertEqual(list(plates.choose(choices, strip.gain, lambda delta: delta <= 0)), [panel, strip])
         self.assertEqual(list(plates.choose(choices, strip.gain + 1, lambda delta: True)), [panel])
 
+    def surviving_rim(self, start):
+        src = panels()
+        first = len(src.tri_v)
+        front = len(src.p) + BOX_FACES[:2]
+        src.tri_v = np.vstack([src.tri_v, front, front[:, ::-1]])
+        rim = [[0, start, 0], [62, start, 0], [0, start + 6, 0], [62, start + 6, 0]]
+        src.p = np.vstack([src.p, rim])
+        src.tri_m = np.r_[src.tri_m, 1, 1, 1, 1]
+        src.tri_o = np.zeros(len(src.tri_v), int)
+
+        def shade(p, n, rgb):
+            return rgb * np.clip((p[:, 1:2] - start) * 40, 0, 255)
+
+        drawn = [0, 1, first, first + 1]
+        choices = offers(src, drawn=drawn, light=shade, eyes=[100])
+        self.assertEqual(len(choices), 1)
+        return choices[0], rim
+
+    def test_a_panel_can_share_the_open_edge_of_a_better_surviving_rim(self):
+        panel, rim = self.surviving_rim(30.25)
+        self.assertEqual(panel.cost, 0)
+        self.assertEqual(panel.after, 0)
+        self.assertTrue(set(map(tuple, rim[:2])).issubset(map(tuple, panel.plate.points)))
+
+    def test_attaching_must_not_lose_the_top_of_the_panel(self):
+        panel, _ = self.surviving_rim(29.5)
+        self.assertAlmostEqual(panel.plate.points[:, 1].max(), 30.)
+
+    def test_a_rim_cannot_attach_by_its_far_edge_or_an_internal_diagonal(self):
+        panel = joined(panels(), drawn=[])[0]
+        edge = np.array([[0, 30., 0], [62, 30., 0]])
+        corners = panel.points[panel.faces]
+        far = edge + [0, .5, 0]
+        inner = np.array([15, 30.1, 0])
+        outer = np.array([45, 32., 0])
+        for drawn in ([*far, inner], [*far, inner, *far, outer]):
+            self.assertIsNone(plates._attached(panel, edge, np.reshape(drawn, (-1, 3, 3)), corners, 1.))
+
     def test_a_strip_crossing_the_gaps_can_have_its_centre_over_a_piece(self):
         src = panels(depth=1)
         src.tri_v = np.vstack([src.tri_v, len(src.p) + BOX_FACES[:2]])
