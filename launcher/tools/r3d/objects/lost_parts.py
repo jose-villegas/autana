@@ -1,20 +1,16 @@
 """Keep the connected parts of a shape: joined into one surface, or each with its own shape."""
 
 from functools import cached_property
-import pathlib
-import sys
 
 import numpy as np
 
+from ..cards.switch_inputs import bake_inputs
 from ..geometry import BOX_FACES, grouped_indices, object_groups, surface_samples, weld_map
 from ..meshopt import ERROR_ABSOLUTE, PRUNE, simplify_with_update
 from .detail import SourceSurface
 from .joined_shape import joined_surface
 from .stand_ins import box_minimum, box_stand_in, shape_at_floor
 from .surface_distance import SurfaceDistance
-
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "device"))
-from board import PANEL_HEIGHT, PANEL_WIDTH  # noqa: E402  (path must be set up first)
 
 # At 12 pixels the street light's post stays lost, and at 6 the rule costs half as much again.
 LOST_PIXELS = 8
@@ -31,7 +27,7 @@ def connected_parts(points, tris, labels):
 
 def lost_distance(points):
     """LOST_PIXELS in source units, where the object just fits the panel's short side."""
-    return LOST_PIXELS * np.ptp(points, axis=0).max() / min(PANEL_WIDTH, PANEL_HEIGHT)
+    return LOST_PIXELS * np.ptp(points, axis=0).max() / min(bake_inputs()[0])
 
 
 def thickness(corners):
