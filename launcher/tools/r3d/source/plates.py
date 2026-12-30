@@ -8,8 +8,8 @@ from scipy.spatial import cKDTree
 
 from r3d.cards.flush import FLAT_FRONT_SHIFT_PX
 from r3d.cards.units import LATTICE_FILL_MAX, UNIT_BAR_REACH, UNIT_PARALLEL_COS, UNIT_PLANARITY_MAX
-from r3d.geometry import (corner_edges, grouped_indices, nearest_triangles, object_groups, principal_frame,
-                          triangle_search, weld_map)
+from r3d.geometry import (compact, corner_edges, edge_uses, face_normals, grouped_indices, nearest_triangles,
+                          object_groups, principal_frame, triangle_search, weld_map)
 from r3d.obj import alpha_tested
 from r3d.objects import allocate
 from r3d.source import pictures, plate_fit
@@ -195,21 +195,51 @@ def _outline(src, parts, rows, other, pixel, double, *, placed=None):
         return centre + points @ axes[:, :2].T, faces, double
 
 
+def _rim(points, faces, corners, pixel):
+    """A narrow solid edging along a whole long side. Both skins must cover the strip up to the panel."""
+    import shapely
+
+    normal = face_normals(points, faces)[0][0]
+    edges, _, counts = edge_uses(faces)
+    for a, b in points[edges[counts == 1]]:
+        length = np.linalg.norm(b - a)
+        along = (b - a) / length
+        out = np.cross(normal, along)
+        if (points.mean(axis=0) - a) @ out > 0:
+            out = -out
+        width = ((a - points) @ out).max()
+        if length <= width:
+            continue
+        flat = (corners - a) @ np.stack([along, out, normal]).T
+        x, y, z = np.moveaxis(flat, -1, 0)
+        height = y.max()
+        if (not pixel < height <= width * pictures.BOARD_DEPTH or abs(y.min()) > pixel
+                or abs(x.min()) > pixel or abs(x.max() - length) > pixel
+                or np.abs(z).max() > FLAT_FRONT_SHIFT_PX * pixel):
+            continue
+        box = shapely.box(0, 0, length, height)
+        normals = np.cross(flat[:, 1] - flat[:, 0], flat[:, 2] - flat[:, 0])
+        area = normals[:, 2]
+        broad = normals[np.abs(area).argmax()]
+        if abs(broad[2]) < UNIT_PARALLEL_COS * np.linalg.norm(broad):
+            continue
+        for side in (area > 0, area < 0):
+            skin = shapely.union_all(shapely.polygons(flat[side, :, :2]))
+            if skin.intersection(box).area < LATTICE_FILL_MAX * box.area or not skin.buffer(pixel).covers(box):
+                break
+        else:
+            return np.array([a, b, b + height * out, a + height * out]), np.array([[0, 1, 2], [0, 2, 3]]), True
+
+
 def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, protected=None):
     """A simplified face belongs to the source triangle nearest its centre within its object and material."""
     p, c, t, m = mesh
     drawn = grouped_indices(owners)
     assigned = {}
-    for whole, parts in _groups(src, free & ~alpha_tested(src.textures)[src.tri_m]):
-        rows = np.concatenate(parts)
+    free = free & ~alpha_tested(src.textures)[src.tri_m]
+
+    def compare(whole, rows, shape, samples):
         obj, mat = src.tri_o[rows[0]], src.tri_m[rows[0]]
-        samples = plate_fit.visible(src.p, src.tri_v[rows], mat in doubles, views, query)
-        if samples is None:
-            continue
-        other = np.setdiff1d(whole, rows)
-        shape = _outline(src, parts, rows, other, samples.depth / focal, mat in doubles)
-        if shape is None:
-            continue
         points, faces, double = shape
         if (obj, mat) not in assigned:
             indices = drawn.get(obj, np.empty(0, int))
@@ -220,10 +250,10 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
         indices, closest = assigned[obj, mat]
         remove = indices[np.isin(closest, rows)]
         if protected is not None and protected[remove].any():
-            continue
+            return
         limit = max(2, len(remove))
         if len(faces) > min(len(rows), limit):
-            continue
+            return
         target = samples.colours(src, rows, light)
         before = samples.loss(target, p, c, t[remove], mat in doubles)
         colours, after = samples.fit(target, points, faces, double)
@@ -231,7 +261,41 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
             points, faces = _split(points, faces)
             colours, after = samples.fit(target, points, faces, double)
         if after <= before and (len(remove) >= len(faces) or after < before):
-            yield Offer(Plate(points, faces, rows, double, colours), remove, before, after, samples.weight.sum())
+            return Offer(Plate(points, faces, rows, double, colours), remove, before, after, samples.weight.sum())
+
+    panels = []
+    for whole, parts in _groups(src, free):
+        rows = np.concatenate(parts)
+        double = src.tri_m[rows[0]] in doubles
+        samples = plate_fit.visible(src.p, src.tri_v[rows], double, views, query)
+        if samples is None:
+            continue
+        pixel = samples.depth / focal
+        shape = _outline(src, parts, rows, np.setdiff1d(whole, rows), pixel, double)
+        if shape and (offer := compare(whole, rows, shape, samples)):
+            yield offer
+            free[rows] = False
+            if len(shape[1]) == 2:
+                panels.append((whole, shape, pixel))
+
+    for whole, (points, faces, _), pixel in panels:
+        vertices, local = compact(src.p, src.tri_v[whole])
+        labels = object_groups(vertices, local, whole)
+        for group in grouped_indices(labels).values():
+            rows = whole[group]
+            mat = src.tri_m[rows[0]]
+            if not free[rows].all() or (src.tri_m[rows] != mat).any():
+                continue
+            corners = src.p[src.tri_v[rows]]
+            if _rim(points, faces, corners, pixel) is None:
+                continue
+            samples = plate_fit.visible(src.p, src.tri_v[rows], mat in doubles, views, query)
+            if samples is None:
+                continue
+            shape = _rim(points, faces, corners, samples.depth / focal)
+            if shape and (offer := compare(whole, rows, shape, samples)):
+                yield offer
+                free[rows] = False
 
 
 def select(src, free, views, query, focal, mesh, owners, allocation, triangles, light, protected):

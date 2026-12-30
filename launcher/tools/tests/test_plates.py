@@ -252,6 +252,30 @@ class Plates(unittest.TestCase):
         src.tri_o = np.r_[src.tri_o, 0, 0]
         self.assertTrue(joined(src, drawn=[]))
 
+    def test_a_missing_or_back_facing_rim_gets_its_own_lit_faces_against_the_panel_edge(self):
+        src = panels(depth=1)
+        first = len(src.tri_v)
+        src.tri_v = np.vstack([src.tri_v, len(src.p) + BOX_FACES])
+        src.p = np.vstack([src.p, [[62 * (k & 1), 30.25 + 6 * ((k >> 1) & 1), k >> 2] for k in range(8)]])
+        src.tri_m = np.r_[src.tri_m, np.ones(len(BOX_FACES), int)]
+        src.tri_o = np.zeros(len(src.tri_v), int)
+        src.colors = np.ones_like(src.p)
+        src.colors[-8:] = 0.
+        for drawn in ([], [first + 2, first + 3]):
+            panel, rim = joined(src, drawn=drawn)
+            self.assertTrue(rim.double)
+            self.assertEqual(len(rim.faces), 2)
+            self.assertEqual(len({*map(tuple, panel.points)} & {*map(tuple, rim.points)}), 2)
+            np.testing.assert_array_equal(rim.rows, np.arange(first, len(src.tri_v)))
+            self.assertEqual(rim.colours.max(), 0)
+        self.assertEqual(len(joined(src, held=[first], drawn=[])), 1)
+        for scale, offset in [(.5, 0), (1., 3)]:
+            src.p[-8:] = [[62 * scale * (k & 1), 30.25 + offset + 6 * ((k >> 1) & 1), k >> 2] for k in range(8)]
+            self.assertEqual(len(joined(src, drawn=[])), 1)
+        src.p[-8:] = [[62 * (k & 1), 30.1 + 1.5 * ((k >> 1) & 1), (k >> 2) + 1.2 * ((k >> 1) & 1)]
+                      for k in range(8)]
+        self.assertEqual(len(joined(src, drawn=[])), 1)
+
     def test_a_strip_crossing_the_gaps_can_have_its_centre_over_a_piece(self):
         src = panels(depth=1)
         src.tri_v = np.vstack([src.tri_v, len(src.p) + BOX_FACES[:2]])

@@ -344,6 +344,11 @@ pixels. Every point on the outline and inside it must be within one pixel of pro
 material. This limits the gaps it can fill to two pixels. Held parts, carved objects and
 source cutouts keep their own geometry.
 
+A narrow rim that runs along a whole long edge can compete separately. Its broad face
+must be nearly parallel to the panel, and both sides must cover at least 80% of the
+strip within the same pixel limits. It shares the edge but keeps its own material,
+lighting and triangle cost.
+
 `source/plate_fit.py` fits each side's vertex colours to lit source samples. All selected
 probe faces see the same samples through the source, with the card fitter's depth weights.
 A miss costs 255 display steps. A plane must match or beat the repaired mesh's RMS on those
