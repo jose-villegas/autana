@@ -27,7 +27,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import face_fit, lcol_asset, mesh_bundle, mesh_asset, log, shade  # noqa: E402
 from r3d.geometry import (  # noqa: E402
-    bounds_diagonal, compact, grouped_indices, largest_piece, object_groups, vertex_normals, weld_keeping,
+    bounds_diagonal, compact, grouped_indices, largest_piece, object_groups, owner_diagonals, vertex_normals,
+    weld_keeping,
 )
 from r3d.import_settings import (  # noqa: E402
     IMPOSTOR_ALWAYS, IMPOSTOR_AUTO, IMPOSTOR_NEVER, SettingsError, albedo_jobs, load_import_settings,
@@ -296,6 +297,13 @@ def shade_flat(rest, job, scene, src, occluder, bounce, others=None):
             [e for own in entries for e in own])
 
 
+def whole_diagonals(source, visible_rows, pictures):
+    """For each object that gave faces to `pictures`, the diagonal of those with what is left; 0 for the others."""
+    rows = np.concatenate([visible_rows, *(picture.rows for picture in pictures)]).astype(int)
+    rows = rows[np.isin(source.tri_o[rows], [picture.owner for picture in pictures])]
+    return owner_diagonals(source.p, source.tri_v[rows], source.tri_o[rows], len(source.object_names))
+
+
 def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
     """Allocate a fixed source selection, stopping before far levels."""
     settings, renderer = job.settings, job.renderer
@@ -455,7 +463,8 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                              if job.bake and carve else None,
                 report=mesh_report, shapes=shapes, held=holds != FREE,
                 bar_count=fixed_count, stand_ins=stand_ins, defer_skirts=bool(getattr(renderer, "face_samples", None)),
-                camera=camera, openings=openings)
+                camera=camera, openings=openings,
+                whole_diagonals=whole_diagonals(source, rest.visible_rows, rest.pictures))
             pinned = holds == PINNED
             if track and pinned.any():
                 locked = held_parts.records(positions, tris, owners, tri_mat, pinned,

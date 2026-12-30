@@ -95,6 +95,7 @@ class Piece:
     measure: Callable | None = None
     fixed: int = 0
     constant: bool = False
+    whole_diagonal: float = 0.0  # with what its object gave to pictures, 0 when that is nothing
 
     def _candidate(self, error):
         if self.constant:
@@ -269,10 +270,15 @@ class Piece:
     def diagonal(self):
         return bounds_diagonal(self.positions)
 
+    @property
+    def span(self):
+        """The diagonal its error is a share of: what a picture leaves of an object is seen at the object's size."""
+        return max(self.diagonal, self.whole_diagonal)
+
     @cached_property
     def _measured_curve(self):
         """The error grid and the running minima for its measured prefix."""
-        diagonal = self.diagonal
+        diagonal = self.span
         errors = [0.0]
         if diagonal > 0 and not self.constant:
             errors.extend(diagonal * FLOOR_SHARE * GRID_STEP ** k for k in range(-GRID_FINE_STEPS, 0))
@@ -367,7 +373,7 @@ def _measure(pieces, limits, pool=None):
 
 
 def cap(piece, share) -> float:
-    return min(share * piece.diagonal, piece.outline_limit)
+    return min(share * piece.span, piece.outline_limit)
 
 
 def piece_error(piece, error, share=FLOOR_SHARE) -> float:

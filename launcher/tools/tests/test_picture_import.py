@@ -114,6 +114,13 @@ class PictureImportTests(unittest.TestCase):
         self.assertEqual(picture.rows.tolist(), list(range(len(source.tri_v))))
         self.assertEqual([row["reason"] for row in plan.picture_report], ["solid board", "on another's board"])
 
+    def test_only_an_object_with_a_picture_is_sized_with_it(self):
+        p = np.array([(0, 0, 0), (3, 0, 0), (3, 4, 0), (0, 1, 0)], dtype=float)
+        source = SimpleNamespace(p=p, tri_v=np.array([(0, 1, 2), (0, 1, 3), (0, 1, 2)]), tri_o=np.array([0, 0, 1]),
+                                 object_names=["sign", "wall", "gone"])
+        diagonals = mesh_import.whole_diagonals(source, np.array([1, 2]), [SimpleNamespace(owner=0, rows=np.array([0]))])
+        self.assertEqual(diagonals.tolist(), [5.0, 0.0, 0.0])
+
     @needs_llvm
     def test_pictures_alone_stay_inside_the_budget(self):
         with self.assertRaisesRegex(SettingsError, "budget 1"):

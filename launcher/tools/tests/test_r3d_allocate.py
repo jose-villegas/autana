@@ -218,6 +218,14 @@ class SharedErrorTests(unittest.TestCase):
         self.maximum = owner.piece_error(self.large, np.inf)
         self.coarse = [owner.piece_count(piece, self.maximum) for piece in (self.large, self.small)]
 
+    def test_a_part_of_an_object_may_err_as_the_whole(self):
+        part = owner.Piece("part", self.small.positions, self.tris, 1, whole_diagonal=self.large.diagonal)
+        part.__dict__["_outline_floor"] = self.small._outline_floor
+        self.assertEqual(owner.cap(part, owner.FLOOR_SHARE),
+                         min(owner.FLOOR_SHARE * self.large.diagonal, self.small.outline_limit))
+        self.assertGreater(owner.cap(part, owner.FLOOR_SHARE), owner.cap(self.small, owner.FLOOR_SHARE))
+        self.assertLess(owner.piece_count(part, np.inf), self.coarse[1])
+
     def test_thin_table_is_counted_and_emitted(self):
         top = np.array([[0, 0, .02], [.02, 0, .02], [0, .02, .02], [.02, .02, .02]])
         leg = np.array([[0, 0, 0], [.01, 0, .02], [0, 0, .02]])

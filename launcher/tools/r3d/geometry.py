@@ -33,6 +33,15 @@ def bounds_diagonal(positions):
     return float(np.linalg.norm(np.ptp(positions, axis=0)))
 
 
+def owner_diagonals(p, tris, tri_o, count):
+    """The bounds diagonal of each of `count` owners, 0 for one without triangles."""
+    low, high = np.full((count, 3), np.inf), np.full((count, 3), -np.inf)
+    owners = np.repeat(tri_o, 3)
+    np.minimum.at(low, owners, p[tris.ravel()])
+    np.maximum.at(high, owners, p[tris.ravel()])
+    return np.linalg.norm(np.where(high >= low, high - low, 0.0), axis=1)
+
+
 def triangle_areas(p, tris):
     return 0.5 * np.linalg.norm(np.cross(p[tris[:, 1]] - p[tris[:, 0]], p[tris[:, 2]] - p[tris[:, 0]]), axis=1)
 
