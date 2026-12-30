@@ -59,7 +59,7 @@ class CaptureTests(unittest.TestCase):
             board_pairs.read(text, ("on", "off"))
 
     def test_a_flight_the_harness_ran_again_counts_once(self):
-        """The first test after a boot runs twice when its first run left heap in use, and the second is judged."""
+        """The first test after a boot runs again when it left heap in use: the last flight is the one read."""
         again = run("on", flights(7000)) + run("on", flights(1000)).split("\n", 1)[1]
         runs = board_pairs.read(again + "".join(run(arm, flights(1000)) for arm in ("off", "on", "off")), ("on", "off"))
         self.assertEqual(runs["on"][0], {scene: [(1.0, 100)] * 50 for scene in board_pairs.SCENES})

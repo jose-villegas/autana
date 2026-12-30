@@ -340,8 +340,6 @@ test_dynres_steps(void) {
     }
     log_step_frames(records, frames, size);
     memory_free(records);
-    release_fixture();
-    suite_clear_test_cleanup();
 }
 #endif
 

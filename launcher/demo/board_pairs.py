@@ -45,7 +45,7 @@ def read(text, arms):
             found = LINE.search(line)
             frames = runs[order[-1]][-1].setdefault(found[1], [])
             if int(found[6]) == 0:
-                frames.clear()  # the harness runs a boot's first test again and judges that run
+                frames.clear()  # the harness ran the test again to check its heap: either flight serves
             if int(found[6]) != len(frames):
                 raise ValueError(f"run {len(order)} of {found[1]} misses frames before {found[6]}")
             values = (field.split(":") for field in found[8].split())

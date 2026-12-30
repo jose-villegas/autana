@@ -24,7 +24,7 @@ for arm in $arms $arms; do
         on) settings="--set render.texture_light_dither=1" ;;
         off) settings="--set render.texture_light_dither=0" ;;
         *)
-            settings="--set render.partial_redraw=0 --set render.settle_frame_us=0" flash=--flash
+            settings="--set render.settle_frame_us=0" flash=--flash
             export AUTANA_STAND_IN_PACKS="$packs/$arm"
             ;;
     esac
