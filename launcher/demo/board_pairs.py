@@ -1,9 +1,10 @@
-"""What a frame costs on the board with one thing changed: the blocks Flattening.md and Texture-Mapping.md take from
+"""What a frame costs on the board with one thing changed: Flattening.md's plot and Texture-Mapping.md's block from
 docs/render/data/<pair>-board.log, each two runs of either arm, alternating, on one board.
 
-    python launcher/demo/board_pairs.py [--check]
+    python launcher/demo/board_pairs.py [--check]    the block
+    python launcher/demo/board_pairs.py --out DIR    the plot
 
-board_pairs.sh makes a capture: an `arm: NAME` line before each run, then its `dynres_steps:` lines
+board_pairs.sh makes a capture: an `arm: NAME` line before each run, its board and build, then its `dynres_steps:` lines
 (suite_render_lab_frame_profile.c), a frame of the camera path each at the half size.
 """
 import argparse
@@ -14,11 +15,16 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "launcher/demo/bistro"), str(ROOT / "launcher/tools"), str(ROOT / "launcher/tools/r3d"),
                 str(ROOT / "launcher/tools/render")]
-from doc_tables import markdown  # noqa: E402
+from docs.producer import Producer  # noqa: E402
 from dynres_replay import LINE, US_PER_MS, whole  # noqa: E402
 from flattening_figures import SPOTS, VIEW_SECONDS, VIEW_STILL  # noqa: E402
 from generated_blocks import replace_block  # noqa: E402
 
+PRODUCER = Producer(area="render", needs=("host",), run=("--out", "{out}"), outputs=("flattening-board.png",),
+                    reads=("docs/render/data/flattening-board.log",))
+PLOT, PLOT_SIZE = "flattening-board.png", (8.0, 2.6)  # inches
+FLATTENING, LIGHT_DITHER = (ROOT / f"docs/render/data/{pair}-board.log" for pair in ("flattening", "light-dither"))
+PAGE = ROOT / "docs/render/frame/Texture-Mapping.md"
 COMMAND = "python launcher/demo/board_pairs.py --check"
 ARM = "arm: "
 RUNS = 2
@@ -38,6 +44,8 @@ def read(text, arms):
                 raise ValueError(f"a broken line in run {len(order)}: {line[:80]}")
             found = LINE.search(line)
             frames = runs[order[-1]][-1].setdefault(found[1], [])
+            if int(found[6]) == 0:
+                frames.clear()  # the harness runs a boot's first test again and judges that run
             if int(found[6]) != len(frames):
                 raise ValueError(f"run {len(order)} of {found[1]} misses frames before {found[6]}")
             values = (field.split(":") for field in found[8].split())
@@ -50,21 +58,21 @@ def read(text, arms):
 
 
 def light_dither(text):
-    """What turning the light dither off changes, beside how far two runs of one setting are apart."""
+    """A frame of each scene's flight with the light dither on and off, and how far two runs of one setting are apart."""
     runs = read(text, ("on", "off"))
     said = []
     for scene, title in SCENES.items():
         on, off = ([statistics.fmean(ms for ms, _ in run[scene]) for run in runs[arm]] for arm in ("on", "off"))
-        change, apart = statistics.fmean(off) - statistics.fmean(on), max(max(arm) - min(arm) for arm in (on, off))
-        said.append(f"- **{title}:** {statistics.fmean(on):.1f} ms a frame with it on. Off, "
-                    + ("the change is smaller than two runs of one setting are apart" if abs(change) <= apart
-                       else f"{abs(change):.2f} ms {'more' if change > 0 else 'less'}")
-                    + f" ({apart:.2f} ms).")
+        apart = max(max(arm) - min(arm) for arm in (on, off))
+        said.append(f"{title}: {statistics.fmean(on) * US_PER_MS:,.0f} us a frame on, "
+                    f"{statistics.fmean(off) * US_PER_MS:,.0f} us off; "
+                    f"two runs of one setting are up to {apart * US_PER_MS:,.0f} us apart.")
     return "\n".join(said)
 
 
-def flattening(text):
-    """Each held view's triangles and frame, without the three settings and with them."""
+def held_views(text):
+    """{view: {arm: (triangles, milliseconds a frame)}} of Bistro's street held still, without the three settings and
+    with them."""
     runs = read(text, ("without", "with"))
     (scene,) = runs["with"][0]
     step = int(LINE.search(text)[5]) / MS_PER_S
@@ -75,28 +83,36 @@ def flattening(text):
         (triangles,) = {count for _, count in frames}
         return triangles, statistics.fmean(ms for ms, _ in frames)
 
-    rows = []
-    for index, view in enumerate(SPOTS):
-        (more, slow), (fewer, fast) = held("without", index), held("with", index)
-        rows.append((view.capitalize(), f"{more:,}", f"{fewer:,}", f"{slow:.1f}", f"{fast:.1f}"))
-    return markdown(["View", "Triangles without", "Triangles with", "Frame without, ms", "Frame with, ms"], rows)
+    return {view: {arm: held(arm, index) for arm in runs} for index, view in enumerate(SPOTS)}
 
 
-BLOCKS = (("flattening", flattening, "docs/render/offline/Flattening.md"),
-          ("light-dither", light_dither, "docs/render/frame/Texture-Mapping.md"))
+def draw_flattening(views, path):
+    """A bar for each view and arm: the triangles it draws, and its frame."""
+    from docs.plot_style import SLOTS, save, stacked_barh, style_axes, subplots
+
+    figure, axes = subplots(1, 2, PLOT_SIZE)
+    bars = [(view, arm, value) for view, arms in views.items() for arm, value in arms.items()]
+    colours = dict(zip(("without", "with"), SLOTS))
+    for axis, index, title, form in zip(axes, (0, 1), ("Triangles drawn", "Milliseconds a frame"), ("{:,}", "{:.1f}")):
+        stacked_barh(axis, [(f"{view}, {arm}", [(arm, value[index])]) for view, arm, value in bars], colours,
+                     [form.format(value[index]) for *_, value in bars])
+        style_axes(axis, title)
+    axes[1].tick_params(labelleft=False)
+    save(figure, path)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--check", action="store_true", help="fail when a page differs from its capture")
+    made = parser.add_mutually_exclusive_group()
+    made.add_argument("--check", action="store_true", help="fail when Texture-Mapping.md differs from its capture")
+    made.add_argument("--out", type=pathlib.Path, help="draw Flattening.md's plot into this folder instead")
     args = parser.parse_args(argv)
-    stale = []
-    for name, body, page in BLOCKS:
-        text = (ROOT / f"docs/render/data/{name}-board.log").read_text(encoding="utf-8")
-        if replace_block(ROOT / page, f"{name}-board", body(text), args.check, COMMAND):
-            stale.append(page)
-    if args.check and stale:
-        print(f"{', '.join(stale)}: not what the capture says; run python launcher/demo/board_pairs.py")
+    if args.out:
+        draw_flattening(held_views(FLATTENING.read_text(encoding="utf-8")), args.out / PLOT)
+        return 0
+    body = light_dither(LIGHT_DITHER.read_text(encoding="utf-8"))
+    if replace_block(PAGE, "light-dither-board", body, args.check, COMMAND) and args.check:
+        print(f"{PAGE.name}: not what the capture says; run python launcher/demo/board_pairs.py")
         return 1
     return 0
 

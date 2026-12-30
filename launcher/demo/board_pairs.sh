@@ -32,6 +32,6 @@ for arm in $arms $arms; do
     autana suite run_render_lab_dynres_steps_suite $flash ${flash:+--perf-scope} --test "$views" $settings \
         --out "$out/run.log"
     flash=""
-    { echo "arm: $arm"; grep -a 'dynres_steps:' "$out/run.log" | tr -d '\r'; } >> "$capture"
+    { echo "arm: $arm"; grep -hE '^- (Board|Build):' "$out/run.md"; grep -a 'dynres_steps:' "$out/run.log" | tr -d '\r'; } >> "$capture"
 done
-rm -f "$out/run.log"
+rm -f "$out/run.log" "$out/run.md"
