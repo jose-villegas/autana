@@ -58,6 +58,7 @@ clone. Standard library only; Python 3.12 or later.
 
 import argparse
 import ast
+import bisect
 import concurrent.futures
 import contextvars
 import dataclasses
@@ -376,7 +377,7 @@ def find_module(name, package, level, roots):
 @functools.cache
 def imports_bake(tree):
     return any(isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").split(".")[0] == "bake"
-               for node in ast.walk(tree))
+               for node in code_units.walked_nodes(tree))
 
 
 @functools.cache
@@ -386,7 +387,7 @@ def imported_names(tree):
 
 
 def _imported_names(tree):
-    for node in ast.walk(tree):
+    for node in code_units.walked_nodes(tree):
         if isinstance(node, ast.Import):
             yield from ((alias.name, 0) for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -439,7 +440,7 @@ def plumbing_lines(tree):
     """The lines of a module's import statements and sys.path edits: where its code lives, not what it
     computes. The files they reach are in the stage by content, so a move that rewrites them keys the same."""
     lines = set()
-    for node in ast.walk(tree):
+    for node in code_units.walked_nodes(tree):
         plumbing = isinstance(node, (ast.Import, ast.ImportFrom))
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
             plumbing = ast.unparse(node.value.func) in ("sys.path.insert", "sys.path.append")
@@ -451,7 +452,7 @@ def plumbing_lines(tree):
 def string_statement_spans(tree):
     """Spans of statements that are only a string, which compute nothing."""
     return [((node.lineno, node.col_offset), (node.end_lineno, node.end_col_offset))
-            for node in ast.walk(tree) if isinstance(node, ast.Expr)
+            for node in code_units.walked_nodes(tree) if isinstance(node, ast.Expr)
             and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)]
 
 
@@ -482,9 +483,19 @@ def code_tokens(path, lines=None, skip=(), tokens=None):
     """A file's tokens, or those of lines `lines` (first, last) outside the `skip` spans, without comments,
     docstrings, blank lines, layout or import plumbing: the same on every Python from 3.12, and wherever the
     file lives. `tokens` is the file's line_tokens when the caller has them."""
+    if tokens is None:
+        tokens = line_tokens(path)
+    if lines is not None:
+        first, last = lines
+        tokens = tokens[bisect.bisect_left(tokens, (first,)):bisect.bisect_left(tokens, (last + 1,))]
+    return _code_tokens(tokens, tuple(skip))
+
+
+@functools.cache
+def _code_tokens(tokens, skip):
     kept = []
-    for line, kind, text in tokens or line_tokens(path):
-        if lines is not None and not (lines[0] <= line <= lines[1] and not any(a <= line <= b for a, b in skip)):
+    for line, kind, text in tokens:
+        if skip and any(a <= line <= b for a, b in skip):
             continue
         if kind == "NEWLINE" and (not kept or kept[-1][0] in SHAPE_TOKENS):
             continue
@@ -566,6 +577,25 @@ def input_module(path):
     return module
 
 
+@functools.cache
+def header_calls(tree):
+    readers = ("read_define", "read_defines", "read_version", "read_enum", "checked_struct")
+    return tuple(node for node in code_units.walked_nodes(tree) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Name) and node.func.id in readers)
+
+
+@command_cache
+def header_defines(header, header_text):
+    """A named math constant can depend on other headers, so share values only within the request."""
+    values = {}
+    for name in re.findall(r"^#define\s+(\w+)\s+[^\n]+", header_text, re.MULTILINE):
+        try:
+            values[name] = read_define(header, name)
+        except RuntimeError:
+            pass
+    return values
+
+
 def native_inputs(files):
     """Data inputs from hooks callable as bake_inputs() and what the stage compiles.
 
@@ -587,34 +617,26 @@ def native_inputs(files):
             if len(args.posonlyargs) + len(args.args) == len(args.defaults) and None not in args.kw_defaults:
                 keyed[relative(path)] = digest(input_module(path).bake_inputs())
         headers = set()
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id in ("read_define", "read_defines", "read_version", "read_enum", "checked_struct")):
-                try:
-                    header = pathlib.Path(eval(compile(ast.Expression(node.args[0]), str(path), "eval"),
-                                               {"__builtins__": {}}, constants)).resolve()
-                except (NameError, TypeError, ValueError, IndexError):
-                    continue
-                headers.add(header)
-                if node.func.id == "read_enum":
-                    name = (node.args[1].value if len(node.args) > 1 and isinstance(node.args[1], ast.Constant)
-                            else None)
-                    by_name = enums.setdefault(header, {})
-                    if name not in by_name:
-                        by_name[name] = read_enum(header, name)
-                    continue
+        for node in header_calls(tree):
+            try:
+                header = pathlib.Path(eval(compile(ast.Expression(node.args[0]), str(path), "eval"),
+                                           {"__builtins__": {}}, constants)).resolve()
+            except (NameError, TypeError, ValueError, IndexError):
+                continue
+            headers.add(header)
+            if node.func.id == "read_enum":
+                name = (node.args[1].value if len(node.args) > 1 and isinstance(node.args[1], ast.Constant)
+                        else None)
+                by_name = enums.setdefault(header, {})
+                if name not in by_name:
+                    by_name[name] = read_enum(header, name)
+                continue
+            if header not in defines:
                 try:
                     header_text = header.read_text(encoding="utf-8")
                 except OSError as error:
                     raise SettingsError(f"{path}:{node.lineno}: cannot resolve read_define header: {error}") from error
-                if header not in defines:
-                    values = {}
-                    for name in re.findall(r"^#define\s+(\w+)\s+[^\n]+", header_text, re.MULTILINE):
-                        try:
-                            values[name] = read_define(header, name)
-                        except RuntimeError:
-                            pass
-                    defines[header] = values
+                defines[header] = header_defines(header, header_text)
         for value in constants.values():
             for item in path_constants(value):
                 if holder(item) is not None:
