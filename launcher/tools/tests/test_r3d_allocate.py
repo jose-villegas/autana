@@ -1095,7 +1095,7 @@ class SharedErrorTests(unittest.TestCase):
 
         # The stand-in is cut short on purpose: only the counts matter here.
         with (patch.object(simplify, "stand_in_within", side_effect=stand),
-              patch.object(LostParts, "completed", side_effect=lambda mesh, held: [mesh])):
+              patch.object(LostParts, "completed", side_effect=lambda mesh: [mesh])):
             lit = Mock(side_effect=shade)
             _, report = self.emit_scene(p, self.tris, owners, ("prototype",), limit,
                                         selection={0: {"match": {"object": "prototype"}}}, shapes=shapes, shade=lit)

@@ -414,15 +414,17 @@ may have spread over its area.
 Where the allowed error can lose a part, a shape is also tried with all its connected parts
 ([`lost_parts.py`](../../../launcher/tools/r3d/objects/lost_parts.py)). A part is lost when a point of it lies more than
 `LOST_PIXELS` from every drawn triangle, with the object as large as fits the panel's short side, and more than the
-part's own thickness. Each material is drawn in the cheaper of two ways:
+part's own thickness; a material left without a triangle lost all its parts. A shape with a locked vertex is not tried.
+Each material is drawn in the cheaper of two ways:
 
 | Way | What is drawn |
 |---|---|
 | Parts | The collapsed surface, and beside it each lost part's simplest shape: its box where that is close enough. |
-| Joined | All parts as one closed surface ([`joined_shape.py`](../../../launcher/tools/r3d/objects/joined_shape.py)) at the cheapest count that passes the shape checks, so a lamp's base, shaft and head share one outline. It has none of the source's vertices, so the leak check cannot hold any. |
+| Joined | All parts as one closed surface ([`joined_shape.py`](../../../launcher/tools/r3d/objects/joined_shape.py)) at the cheapest count that passes the shape checks, so a lamp's base, shaft and head share one outline. |
 
 The result is drawn only if the whole shape takes fewer triangles than collapsed, so what joining saves pays for the
 parts, and a relief never costs more. Where the collapsed shape is already cheaper, thin parts it lost stay lost.
+The parts have none of the source's vertices, so the leak check cannot hold any.
 
 Both windings of a lone flap with a free edge lock their corners at
 meshoptimizer's position precision.

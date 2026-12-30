@@ -374,10 +374,10 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
     # The allocation retry charges the extra faces once per prototype and once per drawn copy.
     p, c, t, mat = join_passes(meshes)
     lost, whole = lost_distance(positions), False
-    if error >= lost:
+    # Neither a joined surface nor a restored part holds the source's vertices.
+    if error >= lost and not np.any(union):
         source = LostParts(positions, rgb[first_indices], triangles, shape.materials, lost, options)
-        completed = join_passes(source.completed((p, c, t, mat), union))
-        # Only joining takes triangles away, so what is cheaper has a joined surface.
+        completed = join_passes(source.completed(meshes[0]))
         whole = len(completed[2]) < len(t)
         if whole:
             p, c, t, mat = completed
@@ -566,7 +566,7 @@ def _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, opt
             nonlocal whole
             held = locks
             if len(pins):
-                # A joined shape has none of the source's vertices to hold.
+                # A shape drawn by its parts has none of the source's vertices to hold.
                 if whole:
                     return None
                 held = locks.copy()

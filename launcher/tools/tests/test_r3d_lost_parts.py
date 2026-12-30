@@ -59,11 +59,12 @@ def faces_across(points, tris):
     return np.concatenate([(square + [0, y, 0])[[[0, 1, 2], [0, 2, 3]]] for y in heights])
 
 
-def emit(points, faces, error, copies=2):
+def emit(points, faces, error, copies=2, labels=None, held=None):
     """The simplified triangles of a shape's first copy at a fixed shared error, and its pass."""
     owners, passes = np.repeat(np.arange(copies), len(faces)), []
     faces = np.concatenate([faces + k * len(points) for k in range(copies)])
     points = np.concatenate([points + [k * 4 * HEIGHT, 0, 0] for k in range(copies)])
+    held = None if held is None else np.arange(len(faces)) == held
     real = simplify._shared_passes
 
     def at_error(pieces, *_args, **_kwargs):
@@ -75,8 +76,8 @@ def emit(points, faces, error, copies=2):
         return passes
 
     allocation = simplify.Allocation(tri_o=owners, object_names=tuple(f"lamp{k}" for k in range(copies)), material_names=("metal",),
-                                     selection=dict.fromkeys(range(copies), {"match": {"object": "lamp*"}}), shapes=[])
-    labels = np.zeros_like(owners)
+                                     selection=dict.fromkeys(range(copies), {"match": {"object": "lamp*"}}), shapes=[], held=held)
+    labels = np.zeros_like(owners) if labels is None else np.tile(labels, copies)
     with patch.object(allocate, "allocate", side_effect=at_error), patch.object(simplify, "_shared_passes", side_effect=shared):
         simplify.simplify(points, np.zeros_like(points), faces, labels, None, colour_deviation=1, allocation=allocation)
     shape, = passes
@@ -111,6 +112,21 @@ class LostPartTests(unittest.TestCase):
                 tried = completed(*completed.call_args.args)
                 self.assertLess(len(t), sum(len(tris) for _, _, tris, _ in tried))
 
+    def test_a_material_that_vanished_comes_back_whole(self):
+        points, faces, _ = stacked()
+        strings = [CORNERS * [1, 6, 1] + [x, 12, 0] for x in (-43, 43)]
+        tris = np.concatenate([faces, BOX_FACES + len(points), BOX_FACES + len(points) + len(CORNERS)])
+        labels = np.repeat([0, 1], [len(faces), 2 * len(BOX_FACES)])
+        points = np.concatenate([points, *strings])
+        for string in strings:
+            self.assertLess(SurfaceDistance(points[faces]).farthest(string), LOST, "lost by its distance too")
+        meshes = LostParts(points, points, tris, labels, LOST, 0).completed((points, points, faces, labels[:len(faces)]))
+        self.assertEqual(2 * len(BOX_FACES), sum(np.count_nonzero(m == 1) for _, _, _, m in meshes))
+        # The floor a vanished material is drawn at must not hide that it vanished.
+        with patch.object(LostParts, "completed", autospec=True, side_effect=LostParts.completed) as completed:
+            emit(points, tris, 70., labels=labels)
+        self.assertNotIn(1, completed.call_args.args[1][3])
+
     def test_a_lost_part_of_another_material_comes_back_beside_the_joined_surface(self):
         points, faces, _ = stacked()
         strings = [CORNERS * [1, 30, 1] + [x, HEIGHT / 2, 0] for x in (100, 200)]
@@ -118,7 +134,7 @@ class LostPartTests(unittest.TestCase):
         points, labels = np.concatenate([points, *strings]), np.repeat([0, 1], [len(faces), 2 * len(BOX_FACES)])
         drawn = len(tris) - len(BOX_FACES)
         parts = LostParts(points, points, tris, labels, LOST, 0)
-        p, _, t, m = simplify.join_passes(parts.completed((points, points, tris[:drawn], labels[:drawn]), None))
+        p, _, t, m = simplify.join_passes(parts.completed((points, points, tris[:drawn], labels[:drawn])))
         self.assertLess(len(t), drawn)
         self.assertLessEqual(SurfaceDistance(p[t[m == 1]]).farthest(strings[1]), LOST)
 
@@ -127,7 +143,7 @@ class LostPartTests(unittest.TestCase):
         labels = np.zeros(len(faces), int)
         whole = points, points, faces, labels
         parts = LostParts(points, points, faces, labels, LOST, 0)
-        p, _, t, _ = simplify.join_passes(parts.completed(whole, None))
+        p, _, t, _ = simplify.join_passes(parts.completed(whole))
         self.assertLess(len(t), len(faces) / 4)
         self.assertLessEqual(SurfaceDistance(p[t]).farthest(post), LOST)
         # Nothing opens between the pieces: the axis stays inside or within half a lost stretch of the surface.
@@ -141,13 +157,11 @@ class LostPartTests(unittest.TestCase):
         self.assertLess(len(t), len(made.call_args.args[1][2]), "not joined")
         self.assertIsNone(shape.run(np.array([0])))
 
-    def test_a_material_with_a_held_vertex_keeps_its_faces(self):
+    def test_a_shape_with_a_locked_vertex_is_not_joined(self):
         points, faces, _ = stacked()
-        parts = LostParts(points, points, faces, np.zeros(len(faces), int), LOST, 0)
-        whole = points, points, faces, np.zeros(len(faces), int)
-        for held, kept in ((None, False), (np.arange(len(points)) == 0, True)):
-            _, _, t, _ = parts.completed(whole, held)[0]
-            self.assertEqual(kept, len(t) == len(faces))
+        with patch.object(LostParts, "completed", side_effect=AssertionError("completed")):
+            _, _, shape = emit(points, faces, 70., copies=1, held=0)
+        self.assertTrue(shape.row["locked_vertices"])
 
     def test_a_shape_that_lost_nothing_stays_as_it_is(self):
         points, faces, _ = stacked()
@@ -162,7 +176,7 @@ class LostPartTests(unittest.TestCase):
         faces = np.concatenate([f + k * len(p) for k, (p, f) in enumerate(storeys)])
         parts = LostParts(points, points, faces, np.zeros(len(faces), int), LOST, 0)
         source = SurfaceDistance(points[faces])
-        for p, _, t, _ in parts.joined(0, None):
+        for p, _, t, _ in parts.joined(0):
             self.assertLessEqual(source.farthest(surface_samples(p[t], LOST)), LOST)
 
     def test_a_restored_frame_keeps_its_opening(self):

@@ -73,30 +73,31 @@ class LostParts:
             if reach < np.inf and surface.farthest(samples) > reach:
                 yield rows
 
-    def completed(self, mesh, held):
-        """The meshes that draw `mesh` (positions, colours, triangles, labels; faces of every label) with each label's
-        joined shape in place of its faces where that is cheaper than those with the parts they lost, and those parts
-        beside them where not."""
+    def completed(self, mesh):
+        """The meshes that draw `mesh` (positions, colours, triangles, labels) with each label's joined shape in place of
+        its faces where that is cheaper than those with the parts they lost, and those parts beside them where not. A
+        label without faces lost all its parts."""
         p, c, t, m = mesh
-        surface = SurfaceDistance(p[t])
+        surface = SurfaceDistance(p[t]) if len(t) else None
         keep, added = np.ones(len(t), dtype=bool), []
         for label, parts in self.by_label.items():
             faces = np.count_nonzero(m == label)
-            shapes = [self.shape(rows) for rows in self._beyond(surface, parts)]
-            whole = self.joined(label, held)
+            lost = self._beyond(surface, parts) if faces else (rows for rows, _, _ in parts)
+            shapes = [self.shape(rows) for rows in lost]
+            whole = self.joined(label)
             if whole and triangle_count(whole) < faces + triangle_count(shapes):
                 keep &= m != label
                 shapes = whole
             added.extend(shapes)
         return [(p, c, t[keep], m[keep]), *added]
 
-    def joined(self, label, held):
+    def joined(self, label):
         """The meshes that draw the label's parts as one closed surface, at the count that is cheapest with the shapes
-        of the parts it still loses and passes a collapse's shape checks. None with a held vertex or a single part."""
+        of the parts it still loses and passes a collapse's shape checks. None with a single part."""
         parts = self.by_label[label]
         rows = np.concatenate([part[0] for part in parts])
         used = np.unique(self.tris[rows])
-        if len(parts) < 2 or held is not None and np.any(held[used]):
+        if len(parts) < 2:
             return None
         if label not in self.wholes:
             self.wholes[label] = self._joined(label, parts, rows, used)
