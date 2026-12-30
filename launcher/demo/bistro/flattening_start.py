@@ -1,4 +1,5 @@
-"""Bakes the whole street's start without geometry.pictures, bodies and walls, the other side of flattening_figures.py.
+"""Bakes the whole street's start, its mesh before the appearance fit, without geometry.pictures, bodies and walls:
+the other side of flattening_figures.py.
 
     python launcher/demo/bistro/flattening_start.py --out DIR
 

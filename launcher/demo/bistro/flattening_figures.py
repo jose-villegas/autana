@@ -1,15 +1,13 @@
 """The before-and-after pictures of docs/render/offline/Flattening.md: a balcony corner, a hedge and a shop sign.
 
 Both sides are starts of the whole street at one allowed error, so what differs is what the three settings changed: the
-triangles drawn, and what broke. A start is drawn textured at its finest level, before the fit. `--with` is a locked
-start; `--without` is baked once by hand from the commit of that start less geometry.pictures, bodies and walls, at the
-shared error and floor share it settled on (297.773 and 0.2) with the triangle limits lifted. The declared run reads the
-two from a folder git ignores: put them there first.
+triangles drawn, and what broke. A start is drawn textured at its finest level, before the fit. `--with` is a locked start; `--without` is what flattening_start.py bakes, at the error that start settled on. The declared
+run reads the two from a folder git ignores: put them there first.
 
     python launcher/demo/bistro/flattening_figures.py --without START --with START --packs DIR
 
 writes both streets as packs for a board, DIR/without and DIR/with: textured, with their levels, and the three views for
-a camera path, each held still. board_pairs.py has the rest of the capture and reads it.
+a camera path, each held still. board_pairs.sh makes the capture from them, and board_pairs.py draws it.
 """
 
 import argparse

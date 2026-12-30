@@ -83,8 +83,10 @@ On Sponza's floor off draws the edge of a light level across the stones. On the
 pale bricks the texture hides both the steps and the pattern.
 
 The fill reads a table of thresholds either way, all half a level when off, so
-its pixel loops are the same, and the two cannot be told apart by their time on
-the board. A flight through each scene:
+its pixel loops are the same and neither setting is the cheaper one. Below is
+the mean frame of a flight through each scene on the board, in microseconds. The
+gap between on and off is close to the gap between two runs of one setting, and
+its sign changes with the scene:
 
 <!-- generated: light-dither-board check: python launcher/demo/board_pairs.py --check -->
 Bistro's street: 69,410 us a frame on, 69,402 us off; two runs of one setting are up to 7 us apart.

@@ -100,6 +100,8 @@ build fails when the image outgrows the partition.
 the meshes alone. The QEMU image carries it because it merges every file in
 `flash_args`.
 
-To try a scratch bake on the board, set `AUTANA_STAND_IN_PACKS` to a folder of
-`.apak` files for the build or flash: each takes the place of the tree's pack of its
-name in a development or diagnostics image. A release build refuses them.
+To try a scratch bake on the board, pack it with `build_pack.py -o DIR --replace
+NAME=FILE` and set `AUTANA_STAND_IN_PACKS` to DIR for the build or flash. Each
+`.apak` file there takes the place of the tree's pack of its name in a development
+or diagnostics image. The build stops at a folder without packs, at a name the
+image does not have, and in release.

@@ -4,8 +4,9 @@ docs/render/data/<pair>-board.log, each two runs of either arm, alternating, on 
     python launcher/demo/board_pairs.py [--check]    the block
     python launcher/demo/board_pairs.py --out DIR    the plot
 
-board_pairs.sh makes a capture: an `arm: NAME` line before each run, its board and build, then its `dynres_steps:` lines
-(suite_render_lab_frame_profile.c), a frame of the camera path each at the half size.
+board_pairs.sh makes a capture. A run is an `arm: NAME` line, its board and build, then `dynres_steps:` lines
+(suite_render_lab_frame_profile.c) of the camera path's frames in order at the half size, each frame as
+whole:draw:upscale:triangles with the times in microseconds.
 """
 import argparse
 import pathlib
@@ -23,6 +24,7 @@ from generated_blocks import replace_block  # noqa: E402
 PRODUCER = Producer(area="render", needs=("host",), run=("--out", "{out}"), outputs=("flattening-board.png",),
                     reads=("docs/render/data/flattening-board.log",))
 PLOT, PLOT_SIZE = "flattening-board.png", (8.0, 2.6)  # inches
+TICKS = 5
 FLATTENING, LIGHT_DITHER = (ROOT / f"docs/render/data/{pair}-board.log" for pair in ("flattening", "light-dither"))
 PAGE = ROOT / "docs/render/frame/Texture-Mapping.md"
 COMMAND = "python launcher/demo/board_pairs.py --check"
@@ -87,16 +89,17 @@ def held_views(text):
 
 
 def draw_flattening(views, path):
-    """A bar for each view and arm: the triangles it draws, and its frame."""
+    """A bar for each view and arm: the triangles of the clusters it keeps, and its frame."""
     from docs.plot_style import SLOTS, save, stacked_barh, style_axes, subplots
 
     figure, axes = subplots(1, 2, PLOT_SIZE)
     bars = [(view, arm, value) for view, arms in views.items() for arm, value in arms.items()]
     colours = dict(zip(("without", "with"), SLOTS))
-    for axis, index, title, form in zip(axes, (0, 1), ("Triangles drawn", "Milliseconds a frame"), ("{:,}", "{:.1f}")):
+    for axis, index, title, form in zip(axes, (0, 1), ("Triangles in the clusters kept", "Milliseconds a frame"), ("{:,}", "{:.1f}")):
         stacked_barh(axis, [(f"{view}, {arm}", [(arm, value[index])]) for view, arm, value in bars], colours,
                      [form.format(value[index]) for *_, value in bars])
         style_axes(axis, title)
+        axis.locator_params(axis="x", nbins=TICKS)
     axes[1].tick_params(labelleft=False)
     save(figure, path)
 

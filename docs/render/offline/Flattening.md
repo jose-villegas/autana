@@ -82,8 +82,28 @@ settings, at the sign, the [balcony](#walls) and the [hedge](#dense-plants).
   [appearance fit](Appearance-Fit.md).
 
 [`flattening_figures.py`](../../../launcher/demo/bistro/flattening_figures.py)
-draws them and counts the triangles. Its street without the settings is a bake
-made by hand.
+draws them and counts the triangles.
+[`flattening_start.py`](../../../launcher/demo/bistro/flattening_start.py) bakes
+the street without the settings, at the error the shipped one settled on.
+
+### On the board
+
+Both streets with their textures and coarser levels, drawn at half the panel's
+width and height and held still at the three places:
+
+![Bars for the balcony, the hedge and the sign, without the three settings and with them: the triangles in the clusters kept and the time of a frame](../../images/render/flattening-board.png)
+
+Look at the right-hand bars: with the settings a frame takes a little less time
+at all three places. The left-hand bars change little, and the balcony's is even
+slightly longer. At one allowed error, what the settings mostly buy is the look
+above.
+
+The left-hand count is not the one above the pictures. The board counts every
+triangle in the [clusters](../frame/Culling.md), or groups of triangles, that it
+keeps, even those that face away or lie off screen, and draws coarser levels far
+away. The pictures' labels count the triangles in view, all at the finest level.
+[`board_pairs.py`](../../../launcher/demo/board_pairs.py) draws the plot from a
+capture that [`board_pairs.sh`](../../../launcher/demo/board_pairs.sh) makes.
 
 ## What you lose
 

@@ -269,7 +269,9 @@ Each scene's path played in real time on the board, per mode:
 - **At the same budget**, compare a scene's rows with generation off and on: it
   shows more frames at nearly the same drawn height, and its p95 frame is no
   slower.
-- **A tighter budget** turns the saving into rate, at a lower drawn height.
+- **At a tighter budget**, with generation on, a scene shows more frames, each
+  drawn at a lower height. Once the height is at its lowest, a tighter budget
+  changes almost nothing.
 - The rate gains less than the cost table suggests: every update, drawn or
   generated, also pays the frame's own work outside the render, a few
   milliseconds.
