@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make, check and look up the doc images that producers declare (see producer.py).
 
-    figures_runner.py list [--area AREA] [--outputs]
+    figures_runner.py list [--area AREA] [--outputs] [--beyond NEED,...]
     figures_runner.py which IMAGE ...
     figures_runner.py build [SELECTION] [--into DIR] [--changed] [--keep-going] [--jobs N]
     figures_runner.py check [SELECTION] [--changed] [--jobs N]
@@ -11,7 +11,8 @@
 
 list prints each producer's script, area, needs and image count; --outputs
 prints every declared image instead (a glob as the committed images it
-matches). which names the producer of an image (a path under docs/images/,
+matches); --beyond keeps the producers a machine with only those needs cannot
+run. which names the producer of an image (a path under docs/images/,
 with or without that prefix) and the command that makes it.
 
 build and check select every producer, those of one area, those whose needs
@@ -127,6 +128,13 @@ def select(found, area, needs, scripts):
     if not chosen:
         raise Failed("no producer matches the selection")
     return chosen
+
+
+def beyond(found, needs):
+    """The producers with a need outside `needs`: what build --needs leaves."""
+    if needs - set(NEEDS):
+        raise Failed(f"--beyond takes {','.join(NEEDS)}")
+    return [item for item in found if set(item.producer.needs) - needs]
 
 
 def expand(chosen):
@@ -462,6 +470,7 @@ def main(argv=None):
     listing = commands.add_parser("list")
     listing.add_argument("--area")
     listing.add_argument("--outputs", action="store_true")
+    listing.add_argument("--beyond", type=lambda value: set(value.split(",")))
     commands.add_parser("which").add_argument("images", nargs="+")
     commands.add_parser("index").add_argument("--check", action="store_true")
     for name in ("build", "check"):
@@ -490,7 +499,8 @@ def main(argv=None):
             return int(bool(differences) and args.check)
         if args.command == "list":
             kept = made_files(IMAGES) if args.outputs else set()
-            for item in (item for item in found.values() if args.area in (None, item.producer.area)):
+            listed = found.values() if args.beyond is None else beyond(found.values(), args.beyond)
+            for item in (item for item in listed if args.area in (None, item.producer.area)):
                 if args.outputs:
                     print("\n".join(sorted({name for name in kept if claims(item.images, name)} |
                                            {image for image in item.images if not glob.has_magic(image)})))

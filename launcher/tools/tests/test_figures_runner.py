@@ -282,6 +282,12 @@ class RunnerTests(TreeTest):
         code, out, _ = self.tree.run("list", "--outputs")
         self.assertEqual((code, out.split()), (0, ["fig/one.png", "fig/two-x.png"]))
 
+    def test_list_beyond_leaves_out_the_producers_those_needs_cover(self):
+        self.tree.producer("a/one.py", ["fig/one.png"], ["one.png"], needs=("host", "bakes"))
+        self.tree.producer("b/two.py", ["fig/two.png"], ["two.png"], needs=("host", "gpu"))
+        self.assertEqual(self.tree.run("list", "--outputs", "--beyond", "host,bakes"), (0, "fig/two.png\n", ""))
+        self.assertEqual(self.tree.run("list", "--beyond", "laser")[0], 2)
+
     def test_needs_selects_the_producers_one_machine_can_run(self):
         self.tree.producer("a/one.py", ["fig/one.png"], ["one.png"])
         self.tree.producer("b/two.py", ["fig/two.png"], ["two.png"], needs=("host", "gpu"))
