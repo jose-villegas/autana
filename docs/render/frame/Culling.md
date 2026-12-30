@@ -252,19 +252,19 @@ Sponza's fitted full bake along its flythrough:
 
 ![Sponza's counts along its path](../../images/render/cull-sponza-counts.png)
 
-<!-- generated: cull-sponza sha256=a9f9277d1002b08e235ad2a46b1c82a3c86e2b7bcf8282b68c89c37def15e53c -->
+<!-- generated: cull-sponza sha256=cc724b88cc8ae7ea647922381c7bcd917c91e86a39f6fd9a75e6529216b38bd8 -->
 | Per frame, path mean | Sponza |
 |---|---|
-| Nodes visited / cut | 247 / 59 |
-| Clusters tested / kept | 616 / 478 |
-| Kept clusters: not set up / hidden / skipped / drawn | 54 / 133 / 0 / 291 |
-| Triangles submitted | 11901 |
-| Submitted triangles behind the near plane | 214 (2 %) |
-| Submitted triangles clipped | 224 (2 %) |
-| Submitted triangles miss every pixel centre | 3637 (31 %) |
-| Submitted triangles facing away | 2518 (21 %) |
-| Submitted triangles set up | 5309 (45 %) |
-| Submitted triangles covering pixels | 2493 (21 %) |
+| Nodes visited / cut | 246 / 58 |
+| Clusters tested / kept | 621 / 490 |
+| Kept clusters: not set up / hidden / skipped / drawn | 55 / 140 / 0 / 295 |
+| Triangles submitted | 11822 |
+| Submitted triangles behind the near plane | 194 (2 %) |
+| Submitted triangles clipped | 223 (2 %) |
+| Submitted triangles miss every pixel centre | 3577 (30 %) |
+| Submitted triangles facing away | 2514 (21 %) |
+| Submitted triangles set up | 5314 (45 %) |
+| Submitted triangles covering pixels | 2494 (21 %) |
 <!-- /generated: cull-sponza -->
 
 ## What a cluster and a triangle cost
