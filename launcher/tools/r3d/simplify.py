@@ -340,7 +340,7 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
                  options, budget, error, sample):
     from scipy.spatial import cKDTree
     from .objects.instances import place, place_triangles
-    from .objects.lost_parts import LostParts, lost_distance, triangle_count
+    from .objects.lost_parts import LostParts, lost_distance
     from .objects.stand_ins import shape_at_floor
     from .objects.surface_match import JoinedInstance
 
@@ -371,15 +371,16 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
         floor = shape_at_floor(positions[used], rgb[first_indices[used]], local.reshape(-1, 3),
                                shape.materials[rows], options, union[used])
         meshes.append((floor.positions, floor.rgb, floor.tris, floor.materials))
+    # The allocation retry charges the extra faces once per prototype and once per drawn copy.
+    p, c, t, mat = join_passes(meshes)
     lost, whole = lost_distance(positions), False
     if error >= lost:
         source = LostParts(positions, rgb[first_indices], triangles, shape.materials, lost, options)
-        completed = source.completed(meshes[0], union)
+        completed = join_passes(source.completed((p, c, t, mat), union))
         # Only joining takes triangles away, so what is cheaper has a joined surface.
-        whole = triangle_count(completed) < triangle_count(meshes)
-        meshes = completed if whole else meshes
-    # The allocation retry charges the extra faces once per prototype and once per drawn copy.
-    p, c, t, mat = join_passes(meshes) if len(meshes) > 1 else meshes[0]
+        whole = len(completed[2]) < len(t)
+        if whole:
+            p, c, t, mat = completed
     row = dict(whole=whole, objects=[int(i.object_name) for i in shape.instances], copies=len(shape.instances),
                        joined=sum(isinstance(i, JoinedInstance) for i in shape.instances),
                        budget=budget, policy=('lock' if np.any(union) else policies[int(shape.instances[0].object_name)]),

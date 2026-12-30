@@ -74,15 +74,15 @@ class LostParts:
                 yield rows
 
     def completed(self, mesh, held):
-        """The meshes that draw `mesh` (positions, colours, triangles, labels) with each label's joined shape in place of
-        its faces where that is cheaper than those with the parts they lost, and those parts beside them where not."""
+        """The meshes that draw `mesh` (positions, colours, triangles, labels; faces of every label) with each label's
+        joined shape in place of its faces where that is cheaper than those with the parts they lost, and those parts
+        beside them where not."""
         p, c, t, m = mesh
-        surface = SurfaceDistance(p[t]) if len(t) else None
+        surface = SurfaceDistance(p[t])
         keep, added = np.ones(len(t), dtype=bool), []
         for label, parts in self.by_label.items():
             faces = np.count_nonzero(m == label)
-            lost = self._beyond(surface, parts) if faces else (rows for rows, _, _ in parts)
-            shapes = [self.shape(rows) for rows in lost]
+            shapes = [self.shape(rows) for rows in self._beyond(surface, parts)]
             whole = self.joined(label, held)
             if whole and triangle_count(whole) < faces + triangle_count(shapes):
                 keep &= m != label

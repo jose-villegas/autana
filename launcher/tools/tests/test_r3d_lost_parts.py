@@ -137,9 +137,17 @@ class LostPartTests(unittest.TestCase):
     def test_a_joined_shape_refuses_to_hold_a_vertex(self):
         points, faces, _ = stacked()
         with patch.object(LostParts, "completed", autospec=True, side_effect=LostParts.completed) as made:
-            shape = emit(points, faces, 70.)[2]
-            self.assertGreater(len(made(*made.call_args.args)), 1)
+            _, t, shape = emit(points, faces, 70.)
+        self.assertLess(len(t), len(made.call_args.args[1][2]), "not joined")
         self.assertIsNone(shape.run(np.array([0])))
+
+    def test_a_material_with_a_held_vertex_keeps_its_faces(self):
+        points, faces, _ = stacked()
+        parts = LostParts(points, points, faces, np.zeros(len(faces), int), LOST, 0)
+        whole = points, points, faces, np.zeros(len(faces), int)
+        for held, kept in ((None, False), (np.arange(len(points)) == 0, True)):
+            _, _, t, _ = parts.completed(whole, held)[0]
+            self.assertEqual(kept, len(t) == len(faces))
 
     def test_a_shape_that_lost_nothing_stays_as_it_is(self):
         points, faces, _ = stacked()
