@@ -137,6 +137,16 @@ class Plates(unittest.TestCase):
         plate, = joined(src)
         self.assertEqual(len(plate.faces), 2)
 
+    def test_a_small_overlap_of_parallel_layers_stays_separate(self):
+        src = panels(gap=-.5, count=2)
+        src.p[8:, 2] += .5
+        self.assertFalse(joined(src))
+
+    def test_one_corner_can_touch_inside_a_pixel(self):
+        src = panels(count=2)
+        src.p[8, 0] = 19.9
+        self.assertEqual(len(joined(src)), 1)
+
     def test_a_fitted_outline_keeps_a_step_beyond_one_pixel(self):
         src = panels(count=4, depth=1)
         src.p[16:, 1] += 5

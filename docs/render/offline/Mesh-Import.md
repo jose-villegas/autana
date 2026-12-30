@@ -340,8 +340,9 @@ the surface by `colour_deviation` source units. A smaller value favours shape ov
 Before a scene fit simplifies the rest, `source/plates.py` tries one outline for adjacent opaque
 pieces of one object and material. They must fill at least 80% of their rectangle. At the nearest
 probe that sees them, gaps and movement onto the plane may span two panel pixels each, the
-outline error one. Tilted edges can overlap by a pixel. A layer covering another piece's
-centre stays separate. Cards, held parts and carved objects keep their own geometry.
+outline error one. Tilted edges can overlap by a pixel in width. Flat pieces may share one
+pixel of area. A layer covering another piece's centre stays separate. Cards, held parts
+and carved objects keep their own geometry.
 
 Each side takes its vertex colours from the lit source pieces. A side no probe sees gets the
 colour fitter's covered weight. A quadrilateral can split once across the middle to keep a

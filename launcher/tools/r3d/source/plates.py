@@ -141,15 +141,22 @@ def _paint(src, rows, flat, points, faces, double, pixel, light, shown, source_d
     return p[:, :2] * pixel + origin, faces, colours
 
 
-def _overlap(shapes, pixel):
+def _overlap(shapes, pixel, flat, starts):
     """Tilted edges can overlap by a pixel. A second layer reaches past the edge or covers a part's centre."""
     import shapely
 
     tree = shapely.STRtree(shapes)
     a, b = tree.query(shapes, predicate="intersects")
     a, b = a[a < b], b[a < b]
-    if not len(a):
+    area = shapely.area(shapely.intersection(shapes[a], shapes[b]))
+    if not area.any():
         return False
+    # The broad face of a louvre leans away from the fitted plane.
+    normals = np.cross(flat[:, 1] - flat[:, 0], flat[:, 2] - flat[:, 0])
+    broad = np.array([group[np.abs(group[:, 2]).argmax()] for group in np.split(normals, starts[1:])])
+    level = np.abs(broad[:, 2]) >= pictures.FLAT_COS * np.linalg.norm(broad, axis=1)
+    if area[level[a] | level[b]].sum() > pixel ** 2:
+        return True
     centres = shapely.point_on_surface(shapes)
     cores = shapely.buffer(shapes, -pixel / 2)
     return (shapely.contains(shapes[a], centres[b]).any() or shapely.contains(shapes[b], centres[a]).any()
@@ -188,7 +195,7 @@ def _plate(src, parts, rows, pixel, double, shown, light, other, visible):
     triangles[area == 0] = None
     shapes = np.array([shapely.union_all(group) for group in np.split(triangles, starts[1:])])
     surface = shapely.union_all(shapes)
-    if not surface.area or _overlap(shapes, pixel):
+    if not surface.area or _overlap(shapes, pixel, flat, starts):
         return
     box = surface.minimum_rotated_rectangle
     if surface.area < LATTICE_FILL_MAX * box.area:
