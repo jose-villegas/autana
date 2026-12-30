@@ -58,6 +58,7 @@ clone. Standard library only; Python 3.12 or later.
 
 import argparse
 import ast
+import bisect
 import concurrent.futures
 import contextvars
 import dataclasses
@@ -482,9 +483,19 @@ def code_tokens(path, lines=None, skip=(), tokens=None):
     """A file's tokens, or those of lines `lines` (first, last) outside the `skip` spans, without comments,
     docstrings, blank lines, layout or import plumbing: the same on every Python from 3.12, and wherever the
     file lives. `tokens` is the file's line_tokens when the caller has them."""
+    if tokens is None:
+        tokens = line_tokens(path)
+    if lines is not None:
+        first, last = lines
+        tokens = tokens[bisect.bisect_left(tokens, (first,)):bisect.bisect_left(tokens, (last + 1,))]
+    return _code_tokens(tokens, tuple(skip))
+
+
+@functools.cache
+def _code_tokens(tokens, skip):
     kept = []
-    for line, kind, text in tokens or line_tokens(path):
-        if lines is not None and not (lines[0] <= line <= lines[1] and not any(a <= line <= b for a, b in skip)):
+    for line, kind, text in tokens:
+        if skip and any(a <= line <= b for a, b in skip):
             continue
         if kind == "NEWLINE" and (not kept or kept[-1][0] in SHAPE_TOKENS):
             continue
