@@ -26,7 +26,7 @@ A scene names the renderers it draws textured, and their materials, in its
 
 ![The same frame's squares that differ most, zoomed: source, vertex colours and textured](../../images/render/bistro-street-textured.crops.png)
 
-![Sponza's atrium on host: the source render, the vertex colours alone, and the floor and bricks textured, with each one's CIE76 error against the source](../../images/render/sponza-atrium-textured.png)
+![Sponza's atrium on host: the source render, the vertex colours alone, and the floor, bricks and square gallery pillars textured, with each one's CIE76 error against the source](../../images/render/sponza-atrium-textured.png)
 
 ![The same frame's squares that differ most, zoomed: source, vertex colours and textured](../../images/render/sponza-atrium-textured.crops.png)
 
