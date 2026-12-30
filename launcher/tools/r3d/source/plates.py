@@ -1,4 +1,4 @@
-"""Side-by-side pieces whose gaps, relief and outline fit one plain surface at the nearest eye."""
+"""Fit adjacent opaque pieces to one outline and compare it with their share of the repaired mesh."""
 from typing import NamedTuple
 
 import numpy as np
@@ -6,15 +6,13 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from r3d import face_fit
 from r3d.cards.flush import FLAT_FRONT_SHIFT_PX
 from r3d.cards.units import LATTICE_FILL_MAX, UNIT_BAR_REACH, UNIT_PARALLEL_COS, UNIT_PLANARITY_MAX
-from r3d.geometry import corner_edges, face_normals, grouped_indices, object_groups, principal_frame, weld_map
-from r3d.light import LIGHT_GAMMA
+from r3d.geometry import (corner_edges, grouped_indices, nearest_triangles, object_groups, principal_frame,
+                          triangle_search, weld_map)
 from r3d.obj import alpha_tested
 from r3d.objects import allocate
-from r3d.shade import COVERED_WEIGHT
-from r3d.source import pictures
+from r3d.source import pictures, plate_fit
 from r3d.source.walls import outline_triangles
 
 
@@ -24,6 +22,37 @@ class Plate(NamedTuple):
     rows: np.ndarray
     double: bool
     colours: np.ndarray
+
+
+class Offer(NamedTuple):
+    plate: Plate
+    remove: np.ndarray
+    before: float
+    after: float
+
+    @property
+    def cost(self):
+        return len(self.plate.faces) - len(self.remove)
+
+    @property
+    def gain(self):
+        return (self.before - self.after) / self.cost
+
+
+def choose(offers, price, fits):
+    """Spend savings before adding any triangles. `fits` sees the cumulative change to both budgets."""
+    delta = 0
+    repairs = []
+    for offer in offers:
+        if offer.cost <= 0:
+            delta += offer.cost
+            yield offer
+        elif offer.gain >= price:
+            repairs.append(offer)
+    for offer in sorted(repairs, key=lambda x: -x.gain):
+        if fits(delta + offer.cost):
+            delta += offer.cost
+            yield offer
 
 
 def _groups(src, free):
@@ -58,28 +87,7 @@ def _groups(src, free):
         graph = coo_matrix((np.ones(same.sum(), bool), (a[same], b[same])), shape=(len(parts),) * 2)
         for group in grouped_indices(connected_components(graph, directed=False)[1]).values():
             if len(group) > 1:
-                yield [parts[k] for k in group]
-
-
-def _fit(points, faces, shape, sides, *, double=False, seen=None):
-    """Best vertex colours on the same source pixels for each candidate. A miss contributes black."""
-    colours, loss = [], []
-    for sign, on, target in sides:
-        front = np.linalg.det(np.diff(points[faces, :2], axis=1)) * sign > 0
-        drawn = faces if double else faces[front]
-        owner, weights = pictures._rasterised(points[drawn] * [1, 1, sign], shape)
-        hit = owner[on] >= 0
-        delta = target.astype(float)
-        if hit.any():
-            face, bary = owner[on][hit], weights[on][hit]
-            rgb = face_fit.vertex_colours(len(points), drawn, face, bary, np.ones(len(face)), target[hit])
-            delta[hit] -= np.einsum("ij,ijk->ik", bary, rgb[drawn[face]])
-        else:
-            rgb = np.zeros((len(points), 3), dtype=int)
-        weight = 1 if seen is None or sign in seen else COVERED_WEIGHT
-        loss.append(np.sqrt(weight * np.mean(delta ** 2)))
-        colours.append(rgb)
-    return np.hstack(colours), max(loss)
+                yield whole, [parts[k] for k in group]
 
 
 def _split(points, faces):
@@ -91,67 +99,20 @@ def _split(points, faces):
         c, d = d, c
     p = np.vstack([points, (points[[a, b]] + points[[c, d]]) / 2])
     t = np.array([[a, 4, d], [d, 4, 5], [4, c, 5], [5, c, b]])
-    if np.linalg.det(np.diff(p[t[0], :2], axis=0)) < 0:
+    if np.cross(*np.diff(p[t[0]], axis=0)) @ np.cross(*np.diff(points[faces[0]], axis=0)) < 0:
         t = t[:, ::-1]
     return p, t
-
-
-def _paint(src, rows, flat, points, faces, double, pixel, light, shown, source_double, seen):
-    """Light original surfaces, including tilted slats, before fitting colours on the plane."""
-    origin = flat[..., :2].min(axis=(0, 1))
-    flat[..., :2] -= origin
-    pixel = max(pixel, flat[..., :2].max() / pictures.BOARD_CELLS)
-    flat /= pixel
-    extent = np.ceil(flat[..., 1::-1].max(axis=(0, 1)))
-    shape = tuple(np.maximum(1, extent.astype(int)))
-    target = []
-    normals = face_normals(src.p, src.tri_v[rows])[0]
-    for sign in ((1, -1) if double else (1,)):
-        owner, weights = pictures._rasterised(flat * [1, 1, sign], shape)
-        on = owner >= 0
-        if not on.any():
-            return
-        rgb, _ = pictures._seen(src, rows, owner, weights, pixel ** 2)
-        if light is None:
-            display = 255 * np.clip(rgb, 0, 1) ** (1 / LIGHT_GAMMA)
-        else:
-            pick = owner[on]
-            pos = np.einsum("ij,ijk->ik", weights[on], src.p[src.tri_v[rows[pick]]])
-            towards = np.sign(np.linalg.det(np.diff(flat[pick, :, :2], axis=1))) * sign
-            display = light(pos, normals[pick] * towards[:, None], rgb)
-        target.append((sign, on, display))
-
-    p = np.column_stack([(points - origin) / pixel, np.zeros(len(points))])
-    colours, loss = _fit(p, faces, shape, target, double=double, seen=seen)
-    if loss > pictures.PLAIN_LOSS and len(faces) == 2 and shown >= 4 and len(points) == 4:
-        cut, split = _split(p, faces)
-        tint, error = _fit(cut, split, shape, target, double=double, seen=seen)
-        if error < loss:
-            p, faces, colours, loss = cut, split, tint, error
-    if loss > pictures.PLAIN_LOSS:
-        # Compare with the simplifier at the pieces' own outline floor, before the shared error is known.
-        corners = src.p[src.tri_v[rows]].reshape(-1, 3)
-        first, indices = weld_map(corners)
-        piece = allocate.Piece("plate", corners[first], indices.reshape(-1, 3), 1)
-        floor = allocate.piece_error(piece, np.inf)
-        _, reduced, _ = piece._candidate(allocate.sample_error(piece, floor))
-        original = flat.reshape(-1, 3)[first]
-        if loss > _fit(original, reduced, shape, target, double=source_double, seen=seen)[1]:
-            return
-    return p[:, :2] * pixel + origin, faces, colours
 
 
 def _overlap(shapes, pixel, flat, starts):
     """Tilted edges can overlap by a pixel. A second layer reaches past the edge or covers a part's centre."""
     import shapely
 
-    tree = shapely.STRtree(shapes)
-    a, b = tree.query(shapes, predicate="intersects")
+    a, b = shapely.STRtree(shapes).query(shapes, predicate="intersects")
     a, b = a[a < b], b[a < b]
     area = shapely.area(shapely.intersection(shapes[a], shapes[b]))
     if not area.any():
         return False
-    # The broad face of a louvre leans away from the fitted plane.
     normals = np.cross(flat[:, 1] - flat[:, 0], flat[:, 2] - flat[:, 0])
     broad = np.array([group[np.abs(group[:, 2]).argmax()] for group in np.split(normals, starts[1:])])
     level = np.abs(broad[:, 2]) >= pictures.FLAT_COS * np.linalg.norm(broad, axis=1)
@@ -163,7 +124,7 @@ def _overlap(shapes, pixel, flat, starts):
             or shapely.intersects(cores[a], cores[b]).any())
 
 
-def _plate(src, parts, rows, pixel, double, shown, light, other, visible):
+def _outline(src, parts, rows, other, pixel, double):
     import shapely
 
     centre, axes, local = principal_frame(src.p[np.unique(src.tri_v[rows])])
@@ -174,8 +135,7 @@ def _plate(src, parts, rows, pixel, double, shown, light, other, visible):
     axes = axes[:, [1, 2, 0]]
     axes[:, 2] = np.cross(axes[:, 0], axes[:, 1])
     flat = (src.p[src.tri_v[rows]] - centre) @ axes
-    edges = np.diff(flat[..., :2], axis=1)
-    area = np.linalg.det(edges)
+    area = np.linalg.det(np.diff(flat[..., :2], axis=1))
     starts = np.r_[0, np.cumsum(list(map(len, parts)))[:-1]]
     sides = [np.add.reduceat(np.maximum(sign * area, 0), starts) for sign in (1, -1)]
     front, back = (side > pictures.OUTLINE * np.maximum(*sides) for side in sides)
@@ -184,13 +144,7 @@ def _plate(src, parts, rows, pixel, double, shown, light, other, visible):
     if not front.all():
         axes[:, [0, 2]] *= -1
         flat[..., [0, 2]] *= -1
-        area = -area
-    source_double = double
     double = double or (front.all() and back.all())
-    seen = set(np.sign(area[visible[:, 0]])) | set(np.sign(-area[visible[:, 1]]))
-    if not seen.intersection({1, -1}):
-        return
-
     triangles = shapely.polygons(flat[..., :2])
     triangles[area == 0] = None
     shapes = np.array([shapely.union_all(group) for group in np.split(triangles, starts[1:])])
@@ -200,52 +154,95 @@ def _plate(src, parts, rows, pixel, double, shown, light, other, visible):
     box = surface.minimum_rotated_rectangle
     if surface.area < LATTICE_FILL_MAX * box.area:
         return
-    # Growing both edges by one pixel bridges a two-pixel gap. A hole still inside must stay open.
-    closed = surface.buffer(pixel, join_style="mitre").buffer(-pixel, join_style="mitre")
-    if closed.is_empty or closed.geom_type != "Polygon" or closed.interiors:
-        return
-    loop = pictures._simplified(np.asarray(closed.exterior.coords[:-1]) / pixel, allocate.OUTLINE_SPILL_PIXELS)
-    outline = shapely.Polygon(loop * pixel) if len(loop) >= 3 else box
-    if not outline.is_valid or shapely.hausdorff_distance(closed.exterior, outline.exterior) > pixel:
-        return
+    # Every point, including the middle of a gap, must lie within one pixel of actual material.
+    reach = surface.buffer(pixel * allocate.OUTLINE_SPILL_PIXELS)
+    outline = box
+    if not reach.covers(box):
+        closed = surface.buffer(pixel, join_style="mitre").buffer(-pixel, join_style="mitre")
+        if closed.is_empty or closed.geom_type != "Polygon" or closed.interiors:
+            return
+        loop = pictures._simplified(np.asarray(closed.exterior.coords[:-1]) / pixel, allocate.OUTLINE_SPILL_PIXELS)
+        if len(loop) < 3:
+            return
+        outline = shapely.Polygon(loop * pixel)
+        if not outline.is_valid or not reach.covers(outline) or not outline.buffer(pixel).covers(surface):
+            return
     if len(other):
-        # A strip occupying the gap is different from a support passing underneath it.
         x, y, z = ((src.p[src.tri_v[other]].mean(axis=1) - centre) @ axes).T
         near = np.abs(z) <= depth / 2
-        if near.any() and shapely.contains_xy(outline.difference(surface), x[near], y[near]).any():
+        # A rim can meet the pieces anywhere within their outline tolerance.
+        if near.any() and shapely.contains_xy(outline.buffer(-pixel).difference(surface), x[near], y[near]).any():
             return
     points, faces = outline_triangles(outline)
-    if not len(faces) or len(faces) > shown:
-        return
-    painted = _paint(src, rows, flat, points, faces, double, pixel, light, shown, source_double, seen)
-    if painted is None:
-        return
-    points, faces, colours = painted
-    return Plate(centre + points @ axes[:, :2].T, faces, rows, double, colours)
+    if len(faces):
+        return centre + points @ axes[:, :2].T, faces, double
 
 
-def joined(src, free, nearest, focal, double_sided=(), *, shown=None, light=None):
-    """Plates among the unclaimed source triangles, measured in panel pixels from every probe."""
-    groups = list(_groups(src, free & ~alpha_tested(src.textures)[src.tri_m]))
-    if not groups:
-        return
-    members = [np.concatenate(parts) for parts in groups]
-    all_rows = np.concatenate(members)
-    tris = src.tri_v[all_rows]
-    centres, normals = src.p[tris].mean(axis=1), face_normals(src.p, tris)[0]
-    depth = np.full((len(tris), 2), np.inf)
-    depth[:, 0] = nearest(centres, normals)
-    both = np.array([name in double_sided for name in src.names])[src.tri_m[all_rows]]
-    if both.any():
-        depth[both, 1] = nearest(centres[both], -normals[both])
-    depths = np.split(depth, np.cumsum(list(map(len, members)))[:-1])
-    objects = grouped_indices(src.tri_o)
-    for parts, rows, distances in zip(groups, members, depths):
-        pixel = distances.min() / focal
-        count = len(rows) if shown is None else np.count_nonzero(shown[rows])
-        if count and 0 < pixel < np.inf:
-            other = np.setdiff1d(objects[src.tri_o[rows[0]]], rows)
-            double = src.names[src.tri_m[rows[0]]] in double_sided
-            plate = _plate(src, parts, rows, pixel, double, count, light, other, np.isfinite(distances))
-            if plate is not None:
-                yield plate
+def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, protected=None):
+    """A simplified face belongs to the source triangle nearest its centre within its object and material."""
+    p, c, t, m = mesh
+    drawn = grouped_indices(owners)
+    assigned = {}
+    for whole, parts in _groups(src, free & ~alpha_tested(src.textures)[src.tri_m]):
+        rows = np.concatenate(parts)
+        obj, mat = src.tri_o[rows[0]], src.tri_m[rows[0]]
+        samples = plate_fit.visible(src.p, src.tri_v[rows], mat in doubles, views, query)
+        if samples is None:
+            continue
+        other = np.setdiff1d(whole, rows)
+        shape = _outline(src, parts, rows, other, samples.depth / focal, mat in doubles)
+        if shape is None:
+            continue
+        points, faces, double = shape
+        if (obj, mat) not in assigned:
+            indices = drawn.get(obj, np.empty(0, int))
+            indices = indices[m[indices] == mat]
+            source = whole[src.tri_m[whole] == mat]
+            closest = nearest_triangles(p[t[indices]].mean(axis=1), triangle_search(src.p[src.tri_v[source]]))[0]
+            assigned[obj, mat] = indices, source[closest]
+        indices, closest = assigned[obj, mat]
+        remove = indices[np.isin(closest, rows)]
+        if protected is not None and protected[remove].any():
+            continue
+        limit = max(2, len(remove))
+        if len(faces) > min(len(rows), limit):
+            continue
+        target = samples.colours(src, rows, light)
+        before = samples.loss(target, p, c, t[remove], mat in doubles)
+        colours, after = samples.fit(target, points, faces, double)
+        if after > before and len(points) == 4 and len(faces) == 2 and limit >= 4:
+            points, faces = _split(points, faces)
+            colours, after = samples.fit(target, points, faces, double)
+        if after <= before and (len(remove) >= len(faces) or after < before):
+            yield Offer(Plate(points, faces, rows, double, colours), remove, before, after)
+
+
+def select(src, free, views, query, focal, mesh, owners, allocation, triangles, light, protected):
+    """Only restorations can increase the rest count. Keep the existing split reserve when the count falls."""
+    report = allocation.report
+    drawn, stored = report['scene_total'], report['stored_total']
+    reserve = report['split_reserve']
+    doubles = allocation.double_sided
+    choices = list(offers(src, free, views, query, focal, mesh, owners, doubles, light, protected=protected))
+    price = 0.
+    if any(offer.cost > 0 for offer in choices):
+        price = plate_fit.repair_price(allocation.last_repair, doubles, views, query)
+
+    def extra(delta):
+        return allocate.split_reserve(max(0, delta), allocation.split_rate)
+
+    def fits(delta):
+        change = delta + reserve + extra(delta)
+        return allocate.within(drawn + change, stored + change, triangles, allocation.ceiling)
+
+    chosen = list(choose(choices, price, fits))
+    if chosen:
+        delta = sum(offer.cost for offer in chosen)
+        report.update(scene_total=drawn + delta, stored_total=stored + delta, output_triangles=drawn + delta,
+                      split_reserve=reserve + extra(delta), plate_price=price,
+                      plate_triangles=sum(len(offer.plate.faces) for offer in chosen))
+        for offer in chosen:
+            owner = int(src.tri_o[offer.plate.rows[0]])
+            counts = report['object_triangles']
+            counts[owner] = counts.get(owner, 0) - len(offer.remove)
+    return chosen

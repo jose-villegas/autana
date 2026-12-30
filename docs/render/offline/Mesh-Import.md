@@ -337,18 +337,20 @@ with the baked colour as an appearance attribute<sup>[[13]](../../Citations.md#h
 The baked colour steers which edges collapse. Losing one panel colour step costs as much as moving
 the surface by `colour_deviation` source units. A smaller value favours shape over colour detail.
 
-Before a scene fit simplifies the rest, `source/plates.py` tries one outline for adjacent opaque
-pieces of one object and material. They must fill at least 80% of their rectangle. At the nearest
-probe that sees them, gaps and movement onto the plane may span two panel pixels each, the
-outline error one. Tilted edges can overlap by a pixel in width. Flat pieces may share one
-pixel of area. A layer covering another piece's centre stays separate. Cards, held parts
-and carved objects keep their own geometry.
+After simplification and opening repairs, `source/plates.py` tries one outline for adjacent
+opaque pieces of one object and material. They must fill at least 80% of their rectangle.
+At the median distance of the eyes that see them, moving onto the plane may cost two panel
+pixels. Every point on the outline and inside it must be within one pixel of projected
+material. This limits the gaps it can fill to two pixels. Cards, held parts and carved
+objects keep their own geometry.
 
-Each side takes its vertex colours from the lit source pieces. A side no probe sees gets the
-colour fitter's covered weight. A quadrilateral can split once across the middle to keep a
-shadow. The outline must fit the visible triangle count and lose at most 12 display steps RMS
-or do as well as the pieces simplified at their own floor. Missing samples count as black.
-The shared budget pays for accepted outlines alongside the held bars.
+`source/plate_fit.py` fits each side's vertex colours to lit source samples. All selected
+probe faces see the same samples through the source, with the card fitter's depth weights.
+A miss costs 255 display steps. A plane must match or beat the repaired mesh's RMS on those
+rays. A quadrilateral can split once across the middle to keep a shadow. Replacing zero or
+one triangle with two also has to earn at least the last paid repair's RMS reduction per
+triangle. That price uses the repair pass's colours before its final relight. The biggest
+gains per triangle spend the room in both scene budgets first.
 
 Each `[[objects.meshes]]` rule carves out matching source objects:
 

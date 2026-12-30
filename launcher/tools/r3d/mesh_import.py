@@ -62,7 +62,7 @@ from r3d.worker_pool import NULL_RECORDER
 from r3d.bake_stages import NO_STAGES
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.scene_name import SUFFIX  # noqa: E402
-from r3d.source import selection  # noqa: E402
+from r3d.source import plates, selection  # noqa: E402
 from r3d.source.bodies import shade_bodies  # noqa: E402
 from r3d.source.walls import wall_pictures  # noqa: E402
 from r3d.source.selection import far_skins as far_skins
@@ -319,7 +319,6 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
         uncovered = set(part_rows(src.tri_o[masked_rows], src.tri_m[masked_rows]))
         uncovered.difference_update(part_rows(src.tri_o[claimed], src.tri_m[claimed]))
         required_parts.update(key for key in uncovered if key[0] not in rest.copy_objects)
-    del plan
     src, occluder = rest.src, rest.occluder
     selected, curve_parts, points = rest.selected, rest.curve_parts, rest.points
     drawn_elsewhere, copy_objects = rest.drawn_elsewhere, rest.copy_objects
@@ -401,17 +400,6 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                 mesh_report['picture_triangles'] = picture_count
         fixed = [(outlines, picture_owners, False)] if picture_count else []
         fixed += [(bars, bar_owners, True)] if bar_count else []
-        for double in (False, True):
-            batch = [p for p in rest.plates if p.double == double]
-            if not batch:
-                continue
-            rows = np.concatenate([p.rows[:len(p.faces)] for p in batch])
-            mesh = join_passes([(p.points, p.colours, p.faces, source.tri_m[p.rows[:len(p.faces)]]) for p in batch])
-            fixed.append((mesh, source.tri_o[rows], double))
-            represented.update(part_rows(source.tri_o[rows], mesh[3]))
-        if rest.plates:
-            mesh_report['plate_triangles'] = sum(len(p.faces) for p in rest.plates)
-            log(f"held plates: {len(rest.plates)} outlines, {mesh_report['plate_triangles']} triangles")
         missing = required_parts - represented
         missing_objects = np.setdiff1d(required_owners, [obj for obj, _ in represented])
         stand_ins = {}
@@ -475,6 +463,47 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
             tri_double = np.isin(tri_mat, double_sided).astype(np.int64)
             if allocation.output_owners is not None:
                 output_owners = allocation.output_owners
+            if (getattr(getattr(settings, "fit", None), "probes", None) is not None and
+                    getattr(scene, "camera", None) and len(rest.free_rows)):
+                free = np.zeros(len(source.tri_v), bool)
+                free[rest.free_rows] = True
+                free &= ~ownership.claimed
+                protected = np.zeros(len(tris), bool)
+                if locked is not None:
+                    protected = held_parts.match(positions, tris, scale.get("position_scale", POSITION_SCALE),
+                                                 locked, output_owners, tri_mat)
+                if deferred_skirts is not None:
+                    protected[deferred_skirts.adjacent] = True
+
+                def light(p, n, albedo):
+                    return sided_light(p, n, np.zeros(len(p), bool), albedo, albedo, occluder, scene, job,
+                                       bounce=bounce)[:, :3]
+
+                mesh = positions, rgb, tris, tri_mat
+                chosen = plates.select(source, free, plan.bar_views()[0], plan.query(),
+                                       selection.drawn_focal(job, scene, panel=True), mesh, output_owners, allocation,
+                                       renderer.variant.triangles, light if job.bake else None, protected)
+                if chosen:
+                    keep = np.ones(len(tris), bool)
+                    for offer in chosen:
+                        keep[offer.remove] = False
+                        ownership.claim(offer.plate.rows, 'plate')
+                    for double in (False, True):
+                        batch = [o.plate for o in chosen if o.plate.double == double]
+                        if batch:
+                            rows = np.concatenate([p.rows[:len(p.faces)] for p in batch])
+                            mesh = join_passes([(p.points, p.colours, p.faces, source.tri_m[p.rows[:len(p.faces)]])
+                                                for p in batch])
+                            fixed.append((mesh, source.tri_o[rows], double))
+                    fixed_count += mesh_report['plate_triangles']
+                    if deferred_skirts is not None:
+                        adjacent = np.cumsum(keep)[deferred_skirts.adjacent] - 1
+                        deferred_skirts = replace(deferred_skirts, adjacent=adjacent)
+                    used, indices = np.unique(tris[keep], return_inverse=True)
+                    positions, rgb, tris = positions[used], rgb[used], indices.reshape(-1, 3)
+                    tri_mat, tri_double, output_owners = tri_mat[keep], tri_double[keep], output_owners[keep]
+                    log(f"held plates: {len(chosen)} outlines, {(~keep).sum()} -> {mesh_report['plate_triangles']} "
+                        f"triangles, last repair {mesh_report['plate_price']:.3g} RMS per triangle")
         elif settings.simplify and fixed_count:
             drawn, stored = (count + fixed_count for count in card_triangles)
             reserve = allocate.split_reserve(fixed_count, split_rate)

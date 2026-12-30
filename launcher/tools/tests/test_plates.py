@@ -10,7 +10,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d.geometry import BOX_FACES, face_normals  # noqa: E402
-from r3d.source import plates  # noqa: E402
+from r3d.source import plate_fit, plates  # noqa: E402
 
 
 def panels(gap=1., count=3, width=20., depth=0.):
@@ -20,14 +20,24 @@ def panels(gap=1., count=3, width=20., depth=0.):
         t.extend(len(p) + (BOX_FACES if depth else BOX_FACES[:2]))
         p.extend([[x + width * (k & 1), 30. * ((k >> 1) & 1), depth * (k >> 2)] for k in range(8)])
     return SimpleNamespace(p=np.array(p), tri_v=np.array(t), tri_o=np.zeros(len(t), int), tri_m=np.zeros(len(t), int),
-                           textures=[None, None], names=['a', 'b'], colors=None, materials={}, tri_t=None)
+                           textures=[None, None], names=['a', 'b'], colors=None, materials={}, tri_t=None, uv=None)
 
 
-def joined(src, pixel=1., held=(), light=None):
+def joined(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles=()):
     free = np.ones(len(src.tri_v), bool)
     free[list(held)] = False
-    options = {} if light is None else dict(light=light)
-    return list(plates.joined(src, free, lambda p, n: np.full(len(p), pixel * 100), 100, **options))
+    if eyes is None:
+        eyes = [pixel * 100, -pixel * 100] if np.isfinite(pixel) else []
+    views = SimpleNamespace(training=[[31., 15., z, 0., 0., -np.sign(z)] for z in eyes], held_out=[],
+                            face_lens=1., record={'spacing': 100.})
+    if drawn is None:
+        drawn = np.arange(len(src.tri_v))
+    rgb = np.ones_like(src.p) * 255 if src.colors is None else 255 * src.colors ** (1 / 2.2)
+    if light:
+        rgb = light(src.p, np.broadcast_to([0, 0, 1], src.p.shape), rgb / 255)
+    mesh = src.p, rgb, src.tri_v[drawn], src.tri_m[drawn]
+    query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+    return [offer.plate for offer in plates.offers(src, free, views, query, 100, mesh, src.tri_o[drawn], doubles, light)]
 
 
 class Plates(unittest.TestCase):
@@ -40,16 +50,17 @@ class Plates(unittest.TestCase):
         np.testing.assert_array_equal(np.sort(plate.rows), np.arange(len(src.tri_v)))
         np.testing.assert_allclose(np.ptp(plate.points, axis=0), [62, 30, 0], atol=1e-6)
 
-    def test_gap_and_depth_follow_the_closest_view(self):
+    def test_gap_and_depth_follow_the_usual_view(self):
         src = panels(gap=2.1, depth=1)
         self.assertFalse(joined(src))
-        plate, = joined(src, 2)
+        plate, = joined(src, 2, drawn=[])
         self.assertTrue(plate.double)
         self.assertEqual(len(plate.faces), 2)
         np.testing.assert_allclose(plate.points[:, 2], .5)
         src = panels(depth=4.1)
         self.assertFalse(joined(src))
-        self.assertTrue(joined(src, 2))
+        self.assertTrue(joined(src, 2, drawn=[]))
+        self.assertTrue(joined(src, eyes=[70., 220., 240.], drawn=[]))
 
     def test_another_owner_material_plane_or_winding_stays_apart(self):
         for field in ('tri_m', 'tri_o', 'height', 'winding'):
@@ -70,19 +81,14 @@ class Plates(unittest.TestCase):
         overlapping.p[8:, 2] += 1
         self.assertFalse(joined(overlapping))
 
-    def test_a_double_sided_sheet_sees_the_closer_eye_behind_it(self):
+    def test_a_double_sided_sheet_sees_the_eyes_behind_it(self):
         src = panels(gap=1.5)
-
-        def nearest(p, n):
-            return np.where(n[:, 2] > 0, 100., 50.)
-
-        free = np.ones(len(src.tri_v), bool)
-        self.assertFalse(list(plates.joined(src, free, nearest, 100, ('a',))))
+        self.assertFalse(joined(src, eyes=[100., -50., -55.], doubles=(0,)))
 
     def test_a_surface_can_hold_a_gradual_colour_change(self):
         src = panels()
         src.colors = np.broadcast_to(.25 + .01 * src.p[:, :1], src.p.shape)
-        plate, = joined(src)
+        plate, = joined(src, drawn=[])
         self.assertEqual(len(plate.faces), 2)
         self.assertGreater(np.ptp(plate.colours[:, 0]), 80)
 
@@ -99,7 +105,7 @@ class Plates(unittest.TestCase):
         src.colors[:8, 0] = 0
         self.assertFalse(joined(src))
         src.colors[:] = .4
-        self.assertTrue(joined(src))
+        self.assertTrue(joined(src, drawn=[]))
 
     def test_a_stepped_edge_cannot_cost_more_than_the_source(self):
         src = panels(count=2)
@@ -127,14 +133,22 @@ class Plates(unittest.TestCase):
         src.p = np.vstack([src.p, [[0, 13, -0.25], [62, 13, -0.25], [0, 17, -0.25], [62, 17, -0.25]]])
         src.tri_m = np.r_[src.tri_m, 1, 1]
         src.tri_o = np.r_[src.tri_o, 0, 0]
-        plate, = joined(src)
+        plate, = joined(src, drawn=[])
         self.assertEqual(len(plate.faces), 2)
         self.assertFalse(src.tri_m[plate.rows].any())
+
+    def test_a_border_touching_the_outline_is_not_a_strip_between_pieces(self):
+        src = panels(depth=1)
+        src.tri_v = np.vstack([src.tri_v, len(src.p) + BOX_FACES[:2]])
+        src.p = np.vstack([src.p, [[0, 0, .5], [62, 0, .5], [0, .75, .5], [62, .75, .5]]])
+        src.tri_m = np.r_[src.tri_m, 1, 1]
+        src.tri_o = np.r_[src.tri_o, 0, 0]
+        self.assertTrue(joined(src, drawn=[]))
 
     def test_a_tilted_row_can_show_overlapping_edges(self):
         src = panels(gap=-.5, count=5, width=8)
         src.p[:, 2] += np.tile([-1., 1.], len(src.p) // 2)
-        plate, = joined(src)
+        plate, = joined(src, drawn=[])
         self.assertEqual(len(plate.faces), 2)
 
     def test_a_small_overlap_of_parallel_layers_stays_separate(self):
@@ -150,7 +164,7 @@ class Plates(unittest.TestCase):
     def test_a_fitted_outline_keeps_a_step_beyond_one_pixel(self):
         src = panels(count=4, depth=1)
         src.p[16:, 1] += 5
-        plate, = joined(src)
+        plate, = joined(src, drawn=np.arange(6))
         self.assertGreater(len(plate.faces), 2)
         self.assertLessEqual(len(plate.faces), 6)
         self.assertAlmostEqual(np.ptp(plate.points[:, 1]), 35)
@@ -159,7 +173,7 @@ class Plates(unittest.TestCase):
         def light(p, n, rgb):
             return np.where(n[:, 2:] > 0, 210, 40) * rgb
 
-        plate, = joined(panels(depth=1), light=light)
+        plate, = joined(panels(), doubles=(0,), light=light, drawn=[])
         front = face_normals(plate.points, plate.faces)[0][0, 2] > 0
         self.assertTrue((plate.colours[:, :3] == (210 if front else 40)).all())
         self.assertTrue((plate.colours[:, 3:] == (40 if front else 210)).all())
@@ -171,11 +185,7 @@ class Plates(unittest.TestCase):
             stripe = (p[:, :1] > 20) & (p[:, :1] < 42)
             return rgb * np.where((n[:, 2:] < 0) & stripe, 225, 40)
 
-        def nearest(p, n):
-            return np.where(n[:, 2] > 0, 100., np.inf)
-
-        free = np.ones(len(src.tri_v), bool)
-        plate, = plates.joined(src, free, nearest, 100, light=light)
+        plate, = joined(src, eyes=[100.], light=light, drawn=[])
         self.assertEqual(len(plate.faces), 2)
         self.assertTrue(plate.double)
         self.assertEqual(plate.colours.shape, (4, 6))
@@ -189,23 +199,24 @@ class Plates(unittest.TestCase):
         self.assertLess(plate.colours.min(), 55)
         self.assertGreater(plate.colours.max(), 190)
 
-    def test_only_visible_free_pieces_pay_for_an_outline(self):
-        from r3d.source.selection import plate_floors
+    def test_the_same_stripes_can_replace_a_hole_but_not_intact_pieces(self):
+        src = panels()
+        src.colors = np.ones_like(src.p)
+        src.colors[8:16] = 0.
+        self.assertFalse(joined(src))
+        for drawn in ([], [0], [1, 2]):
+            plate, = joined(src, drawn=drawn)
+            self.assertEqual(len(plate.faces), 2)
 
-        src = panels(depth=1)
-        seen = np.zeros(len(src.tri_v), bool)
-        claimed = np.zeros_like(seen)
-        plan = SimpleNamespace(source=src, returned=claimed.copy(), ownership=SimpleNamespace(claimed=claimed))
-        rows = np.arange(len(seen))
-        def nearest(p, n):
-            return np.full(len(p), 100.)
+    def test_savings_pay_for_missing_pieces_in_gain_order_at_the_scene_price(self):
+        def offer(old, gain):
+            return plates.Offer(SimpleNamespace(faces=[0, 1]), np.arange(old), gain, 0.)
 
-        for count in (0, 1, 2):
-            seen[:count] = True
-            found = list(plate_floors(plan, rows, np.ones_like(seen), seen, nearest, 100, (), None))
-            self.assertEqual(len(found), int(count == 2))
-        claimed[0] = True
-        self.assertFalse(list(plate_floors(plan, rows, np.ones_like(seen), seen, nearest, 100, (), None)))
+        free, low, high, cheap = offer(5, 1), offer(0, 9), offer(0, 20), offer(1, 8)
+        offers = [low, cheap, high, free]
+        self.assertEqual(list(plates.choose(offers, 5, lambda delta: delta <= 0)), [free, high, cheap])
+        self.assertEqual(list(plates.choose(offers, 9, lambda delta: True)), [free, high])
+        self.assertEqual(list(plates.choose(offers, 0, lambda delta: delta <= -2)), [free, cheap])
 
     def test_stripes_the_reduced_mesh_keeps_are_not_painted_over(self):
         def light(p, n, rgb):
@@ -220,37 +231,59 @@ class Plates(unittest.TestCase):
         scene = SimpleNamespace(camera=SimpleNamespace(components={"camera": SimpleNamespace(half_fov_short_tan=.62)}))
         self.assertAlmostEqual(drawn_focal(job, scene, panel=True), 368 / 1.24)
 
-    def test_a_missing_back_cannot_win_the_simplifier_comparison(self):
-        p = np.array([[0., 0, 0], [10, 0, 0], [0, 10, 0]])
-        on = np.ones((3, 3), bool)
-        _, loss = plates._fit(p, np.array([[0, 1, 2]]), on.shape, [(-1, on, np.full((9, 3), 150))])
-        self.assertGreater(loss, 100)
+    def test_a_miss_is_fully_wrong_even_on_black(self):
+        self.assertEqual(plate_fit.rms(np.zeros((2, 3)), np.array([1., 3.]), np.array([False, True]),
+                                       np.zeros((1, 3))), 127.5)
+
+    def test_only_a_paid_repair_sets_the_price(self):
+        from r3d import simplify
+
+        src = panels()
+        def run(pins, added=0):
+            mesh = src.p, src.p, src.tri_v[:2 + added], src.tri_m[:2 + added]
+            return None, dict(output_triangles=len(mesh[2])), [mesh]
+
+        paid = simplify._Pass(np.arange(6), np.zeros(len(src.p), bool), run, 2, grow=True)
+        saved = vars(paid).copy()
+        self.assertIsNone(paid.last_repair)
+        self.assertFalse(paid.relock(np.array([1]), True, 0))
+        self.assertIsNone(paid.last_repair)
+        self.assertTrue(paid.relock(np.array([1, 2]), True, 2))
+        _, before, after, cost = paid.last_repair
+        self.assertEqual((len(before[0][2]), len(after[0][2]), cost), (2, 4, 2))
+        vars(paid).update(saved)
+        self.assertIsNone(paid.last_repair)
 
     def test_a_plate_alone_is_held_and_charged_once(self):
         from r3d import mesh_import
         from r3d.source import selection
 
-        src = panels(depth=1)
+        src = panels()
         src.object_names, src.two_sided = ["one"], False
         rows = np.arange(len(src.tri_v))
-        views = SimpleNamespace(training=[], held_out=[], face_lens=1.)
+        views = SimpleNamespace(training=[[31, 15, 300, 0, 0, -1]], held_out=[], face_lens=1., record={'spacing': 100.})
+        query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
         plan = SimpleNamespace(source=src, kept=src, keep=slice(None), selected={}, units=[], rows=rows,
                                cut=np.zeros(2, bool), pictures=[], walls=[], bodies=[], copy_objects=[], meshes=[],
                                returned=np.zeros(len(rows), bool), ownership=selection.StandInOwnership(len(rows)),
-                               reference=False, query=lambda: None, bar_views=lambda: (views, 32), masked_objects=[],
+                               query=lambda: query, bar_views=lambda: (views, 32), masked_objects=[],
                                accepted=[], reports=None, picture_report=None, body_report=None, rest=None, dropped=None)
-        steps = SimpleNamespace(dense_edge=None, colour_deviation=1., seal_seams=False)
+        steps = SimpleNamespace(dense_edge=100., colour_deviation=1., seal_seams=False)
         settings = SimpleNamespace(position_scale=None, double_sided=[], curves=False, simplify=steps, alpha_keep=None,
                                    seed=1, thin=None, fit=SimpleNamespace(probes=SimpleNamespace()))
         renderer = SimpleNamespace(visibility=None, variant=SimpleNamespace(triangles=4), fit=SimpleNamespace())
         job = SimpleNamespace(settings=settings, renderer=renderer, bake=None)
         camera = SimpleNamespace(components={"camera": SimpleNamespace(near_z=1., half_fov_short_tan=.62)})
         scene = SimpleNamespace(camera=camera, region=None)
-        with patch.object(selection, "nearest_seen", return_value=lambda p, n: np.full(len(p), 300.)):
+        def reduced(p, c, t, m, budget, *, allocation, **kw):
+            allocation.output_owners = np.zeros(3, int)
+            allocation.report.update(scene_total=3, stored_total=3, object_triangles={0: 3}, split_reserve=1)
+            return p, c, t[:3], m[:3]
+
+        with patch.object(mesh_import, "simplify", reduced):
             geometry = mesh_import.allocated_geometry(job, scene, src, plan, False)
         self.assertEqual(len(geometry.tris), 2)
-        self.assertTrue(geometry.tri_double.all())
-        self.assertEqual(geometry.rgb.shape[1], 6)
+        self.assertFalse(geometry.tri_double.any())
         self.assertTrue(plan.ownership.claimed.all())
         self.assertEqual(geometry.mesh_report["scene_total"], 2)
         self.assertEqual(geometry.mesh_report["stored_total"], 2)
