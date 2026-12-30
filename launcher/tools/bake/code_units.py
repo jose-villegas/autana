@@ -90,8 +90,8 @@ def import_time(node):
 
 
 def stored(node):
-    return {sub.id for sub in ast.walk(node) if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store)} | {
-        sub.name for sub in ast.walk(node) if isinstance(sub, (*DEFS, ast.ClassDef))}
+    return {sub.id for sub in walked_nodes(node) if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store)} | {
+        sub.name for sub in walked_nodes(node) if isinstance(sub, (*DEFS, ast.ClassDef))}
 
 
 def stores_into_objects(node):
@@ -106,8 +106,13 @@ def is_main_guard(node):
 
 
 @functools.cache
+def walked_nodes(tree):
+    return tuple(ast.walk(tree))
+
+
+@functools.cache
 def references(part):
-    nodes = tuple(node for node in ast.walk(part)
+    nodes = tuple(node for node in walked_nodes(part)
                   if isinstance(node, (ast.Name, ast.Attribute, ast.Constant, ast.Call)))
     return nodes, {id(node.value) for node in nodes if isinstance(node, ast.Attribute)}
 
@@ -122,7 +127,7 @@ class Module:
         self.tree = tree
         self.table = symtable.symtable(path.read_text(encoding="utf-8"), str(path), "exec")
         self.units = list(self.split())
-        self.imports = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
+        self.imports = [node for node in walked_nodes(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
         self.packages = {}
         for node in self.imports:
             for alias in node.names:
@@ -145,7 +150,7 @@ class Module:
                     # `import a.b` binds `a`, and `a.b` is an attribute of it.
                     dotted = alias.name if alias.asname else alias.name.split(".")[0]
                     bind(alias.asname or dotted, ("module", find_module(dotted, 0), dotted))
-            elif isinstance(node, ast.ImportFrom):
+            else:
                 base = find_module(node.module or "", node.level)
                 for alias in node.names:
                     if (node.module, alias.name, node.level) == ("sys", "modules", 0):
@@ -272,7 +277,7 @@ class Walk:
             return False
         packages = module.packages.get(root.id)
         python = root.id in BUILTINS if packages is None else packages <= sys.stdlib_module_names
-        inner = [call for call in ast.walk(decorator) if isinstance(call, ast.Call) and call is not decorator]
+        inner = [call for call in walked_nodes(decorator) if isinstance(call, ast.Call) and call is not decorator]
         return python and not any(self.calls_stage(path, call.func) for call in inner)
 
     @staticmethod
@@ -406,7 +411,7 @@ class Walk:
             for sub in nodes:
                 if isinstance(sub, (ast.Name, ast.Attribute)) and "sys.modules" in self.dotted(unit.path, sub):
                     if parents is None:
-                        parents = {id(child): node for node in ast.walk(part) for child in ast.iter_child_nodes(node)}
+                        parents = {id(child): node for node in walked_nodes(part) for child in ast.iter_child_nodes(node)}
                     found += self.sys_modules(unit.path, sub, parents)
                 if isinstance(sub, ast.Attribute):
                     if id(sub) in bases and self.modules_of(unit.path, sub):

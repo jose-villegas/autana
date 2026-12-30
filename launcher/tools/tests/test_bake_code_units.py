@@ -77,10 +77,26 @@ class SharedStageTests(WalkCase):
             result = bake.tool_digests()
         self.assertEqual(sum(getattr(call.args[0], "name", None) == "shared"
                              for call in walked.call_args_list), 1)
+        self.assertEqual(sum(isinstance(call.args[0], ast.Module) for call in walked.call_args_list), 1)
         return result
 
     def test_stages_walk_a_shared_function_once(self):
         self.digests_with_one_walk()
+
+    def test_stages_share_defines_and_notice_a_header_edit(self):
+        path = self.root / "entry.py"
+        with path.open("a") as source:
+            source.write('from pathlib import Path\nHEADER = Path(__file__).with_name("value.h")\n'
+                         'VALUE = read_define(HEADER, "VALUE")\n')
+        header = self.root / "value.h"
+        header.write_text("#define VALUE 1\n")
+        with mock.patch.object(bake, "read_define", wraps=bake.read_define) as read:
+            before = bake.tool_digests()
+            read.assert_called_once_with(header, "VALUE")
+        header.write_text("#define VALUE 2\n")
+        after = bake.tool_digests()
+        for stage in before:
+            self.assertNotEqual(before[stage], after[stage])
 
     def test_edit_walks_the_new_content_once_and_changes_both_digests(self):
         before = bake.tool_digests()
