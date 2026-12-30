@@ -437,17 +437,24 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
     if group.clump:
         rgb = AlphaTest(sub, keep_alpha).rgba(hits, points)[:, :3]
         layer = clumps.triangle_layers(sub, hits, points, area, rgb)
-        # A set is no longer than a mask whose texels are a panel pixel where a camera comes nearest.
+        # The finest sets are no longer than a mask whose texels are a panel pixel where a camera comes nearest.
         texel = nearest_pixel(src.p[src.tri_v[ids]].reshape(-1, 3), group.copies, views.record)
-        layered = clumps.LayeredCards(layer, clumps.sets(sub, clumps.MASK_TEXELS * texel), texel)
-        shape, report = fit_covered(None, None, layered)
-        if report is not None:
-            report['clump'] = True
+
+        def fit_sets(part):
+            shape, report = fit_covered(None, None, clumps.LayeredCards(layer, part, texel))
+            if report is not None:
+                report['clump'] = True
+            return shape, report
+
+        def passes(shape, report):
+            return shape is not None and decide.fit_passes(report)
+
+        shape, report = clumps.coarsest_alike(clumps.coarser_sets(sub, clumps.MASK_TEXELS * texel), fit_sets, passes)
         if shape is not None and repeated:
             report['objects_kept'] = clumps.with_unseen(report['objects_kept'], by_copy)
             match, _ = fit_match(src, group.keeping(report['objects_kept']), report['objects_kept'])
             shape['rule'] = dict(match=match)
-        kind = 'clump' if shape is not None and decide.fit_passes(report) else None
+        kind = 'clump' if passes(shape, report) else None
     else:
         shape, report, kind = slab_or_crossed()
     local_shape(shape, report, first)

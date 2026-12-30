@@ -129,9 +129,12 @@ strands of a hanging plant, form a second clump.
 The importer splits a clump into sets of pieces that lie together, halving the
 longest side until a set fits one mask (`MASK_TEXELS`) whose texels are a panel
 pixel where a camera comes nearest: at the clump's bounding sphere, or farther
-off where the camera region ends (`emit.nearest_pixel`). A potted plant is one
-set and a tree's crown many, however large the scene is. In each set,
-`UPRIGHT_CARDS` upright planes cross with one level plane.
+off where the camera region ends (`emit.nearest_pixel`). From these finest sets
+it goes on to coarser ones, with half as many sets each time, down to one. It
+keeps the last whose silhouette is at most `SILHOUETTE_LOSS_MAX` below the best
+so far (`clumps.coarsest_alike`). The first that loses more, fails a limit or
+drops a copy ends the search. In each set, `UPRIGHT_CARDS` upright planes cross
+with one level plane.
 On each plane, every colour layer has its own quad, and a texel belongs to one
 layer. Each layer gets the share of texels its pieces show from the plane's two
 sides, so rare blossoms keep their share. A page draws in one hue, so the

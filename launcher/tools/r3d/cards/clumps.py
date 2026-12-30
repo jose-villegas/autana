@@ -39,6 +39,9 @@ PAGE_SIDE = 128
 MASK_TEXELS = PAGE_SIDE - 2 * (1 << (CARD_MIP_LEVELS - 1))
 # Ray steps between the colour layers of a plane while the cards are scored.
 LAYER_GAP_STEPS = 4
+# Most outline score a clump may lose to fewer sets: the middle of 0.032 to 0.042, between which no clump of a measured
+# street changes.
+SILHOUETTE_LOSS_MAX = 0.037
 # Most texels of a quad that are lit.
 LIT_TEXELS = 256
 
@@ -250,14 +253,14 @@ class LayeredCards:
 
 
 def sets(source, reach):
-    """The set of each triangle of `source`, a clump alone: its pieces, split in two with half their area on either side,
-    across the longest side of their middles' box, while that side is longer than `reach`."""
+    """(the set of each triangle of `source`, a clump alone; the length of each split): its pieces, split in two with
+    half their area on either side, across the longest side of their middles' box, while that is longer than `reach`."""
     piece = pieces(source.p, source.tri_v, np.zeros(len(source.tri_v), int))
     area = triangle_areas(source.p, source.tri_v)
     weight = np.bincount(piece, area)
     corners = source.p[source.tri_v].mean(axis=1)
     middles = np.column_stack([np.bincount(piece, area * along) for along in corners.T]) / np.maximum(weight, 1e-30)[:, None]
-    part, waiting, count = np.zeros(len(weight), int), [np.arange(len(weight))], 0
+    part, waiting, count, lengths = np.zeros(len(weight), int), [np.arange(len(weight))], 0, []
     while waiting:
         own = waiting.pop()
         sides = np.ptp(middles[own], axis=0)
@@ -265,10 +268,39 @@ def sets(source, reach):
             part[own] = count
             count += 1
             continue
+        lengths.append(sides.max())
         order = own[np.argsort(middles[own, sides.argmax()], kind="stable")]
         half = np.clip(np.searchsorted(np.cumsum(weight[order]), weight[order].sum() / 2), 1, len(order) - 1)
         waiting += [order[half:], order[:half]]
-    return part[piece]
+    return part[piece], lengths
+
+
+def coarser_sets(source, reach):
+    """The sets of `source` no longer than `reach`, then with half as many each time by undoing the shortest splits."""
+    while True:
+        part, lengths = sets(source, reach)
+        yield part
+        if not lengths:
+            return
+        # No split is longer than the one it lies in, so a longer reach undoes whole branches.
+        reach = sorted(lengths, reverse=True)[(len(lengths) + 1) // 2 - 1]
+
+
+def coarsest_alike(splits, fit, passes):
+    """fit(split)'s (shape, report) for the last of `splits`, finest first, whose cards pass, keep every copy and look
+    about like the best so far. The first that does not ends the search."""
+    splits = iter(splits)
+    kept = fit(next(splits))
+    if not passes(*kept):
+        return kept
+    best = kept[1]["silhouette"]
+    for split in splits:
+        shape, report = fit(split)
+        if (not passes(shape, report) or report["silhouette"] < best - SILHOUETTE_LOSS_MAX
+                or len(report["objects_kept"]) < len(kept[1]["objects_kept"])):
+            break
+        kept, best = (shape, report), max(best, report["silhouette"])
+    return kept
 
 
 def triangle_layers(source, triangles, points, area, colours):

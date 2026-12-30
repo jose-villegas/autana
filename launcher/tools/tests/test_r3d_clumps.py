@@ -209,14 +209,29 @@ class Sets(unittest.TestCase):
     def test_a_clump_is_split_until_no_set_is_longer_than_a_mask(self):
         p, t = leaves(400, spread=100.0)
         src = source((p * [2, 1, 1], t, 0))
-        self.assertEqual(set(clumps.sets(src, 210.0)), {0})
-        part = clumps.sets(src, 60.0)
+        self.assertEqual(set(clumps.sets(src, 210.0)[0]), {0})
+        part, lengths = clumps.sets(src, 60.0)
+        self.assertEqual(len(lengths), part.max())
         middles = src.p[src.tri_v].mean(axis=1)
         for k in range(part.max() + 1):
             self.assertLessEqual(np.ptp(middles[part == k], axis=0).max(), 60.0)
         self.assertLessEqual(part.max() + 1, 32)
         self.assertGreater(np.bincount(part).min(), 400 / 64)
 
+    def test_each_coarser_split_joins_whole_sets_down_to_one(self):
+        p, t = leaves(400, spread=100.0)
+        src = source((p * [2, 1, 1], t, 0))
+        splits = list(clumps.coarser_sets(src, 60.0))
+        np.testing.assert_array_equal(splits[0], clumps.sets(src, 60.0)[0])
+        counts = [part.max() + 1 for part in splits]
+        self.assertEqual(counts[-1], 1)
+        for fine, coarse in zip(splits, splits[1:]):
+            self.assertEqual(coarse.max() + 1, (fine.max() + 1) // 2)
+            for k in range(fine.max() + 1):
+                self.assertEqual(len(set(coarse[fine == k])), 1)
+
+    def test_a_clump_that_is_one_set_has_one_split(self):
+        self.assertEqual(len(list(clumps.coarser_sets(source((*leaves(100), 0)), 100.0))), 1)
     def test_each_set_has_its_own_planes(self):
         p, t = leaves(200)
         part = np.repeat([0, 1], 200)
@@ -226,6 +241,41 @@ class Sets(unittest.TestCase):
         for card in cards:
             self.assertLess((card["hi"] - card["lo"]).max(), 20)
 
+
+class Alike(unittest.TestCase):
+    """Which of a clump's splits is kept, from the finest on, by the outline score of its cards."""
+
+    def kept(self, *scores, copies=None):
+        """The index of the split kept, and how many were tried."""
+        tried = []
+
+        def fit(index):
+            tried.append(index)
+            report = dict(silhouette=scores[index], ring_iou=None, covered=1.0, index=index,
+                          objects_kept=range(copies[index] if copies else 1))
+            return {}, report
+
+        _, report = clumps.coarsest_alike(range(len(scores)), fit, lambda shape, report: report["silhouette"] >= 0.4)
+        return report["index"], len(tried)
+
+    def test_the_coarsest_that_looks_about_the_same_is_kept(self):
+        self.assertEqual(self.kept(0.60, 0.59, 0.58), (2, 3))
+
+    def test_the_first_that_looks_worse_ends_the_search(self):
+        self.assertEqual(self.kept(0.60, 0.59, 0.50, 0.60), (1, 3))
+
+    def test_small_losses_do_not_add_up(self):
+        self.assertEqual(self.kept(0.60, 0.58, 0.56, 0.54), (1, 3))
+        self.assertEqual(self.kept(0.55, 0.60, 0.55), (1, 3))
+
+    def test_one_that_fails_a_limit_is_not_kept(self):
+        self.assertEqual(self.kept(0.41, 0.39), (0, 2))
+
+    def test_a_clump_whose_finest_split_fails_is_not_tried_again(self):
+        self.assertEqual(self.kept(0.39, 0.60), (0, 1))
+
+    def test_one_that_loses_a_copy_is_not_kept(self):
+        self.assertEqual(self.kept(0.60, 0.60, copies=(3, 2)), (0, 2))
 
 class Texel(unittest.TestCase):
     """The size of a clump's texels (emit.nearest_pixel)."""
