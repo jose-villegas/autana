@@ -23,7 +23,7 @@
 #include "scene_viewer.h"
 #include "stream/stream_provider.h"
 
-#define AUTANA_RENDER_INTERFACE 4
+#define AUTANA_RENDER_INTERFACE 5
 
 typedef struct {
     int debug_view;
@@ -70,6 +70,7 @@ typedef struct {
     X(void, transform_set_local, (entity_t, transformf_t))                                                             \
     X(entity_t, camera_active, (void))                                                                                 \
     X(void, camera_cut, (entity_t))                                                                                    \
+    X(void, scene_set_view_pose, (const transformf_t*))                                                                \
     X(entity_t, camera_director, (entity_t))                                                                           \
     X(const lens_t*, camera_lens, (entity_t))                                                                          \
     X(void, anim_track_sample, (const anim_track_t*, float, float*))                                                   \

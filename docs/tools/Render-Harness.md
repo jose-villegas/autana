@@ -423,8 +423,13 @@ table size, ordered signatures and layout against `render_library.h` before
 calling a slot. Set the pack folder before opening a run. One loaded image
 has one host: close the run and free its checkpoints before the next open,
 and call `render_library_shutdown()` before the last unload.
-`transform_set_local()` moves a camera on; a host that jumps it, as one does
-redrawing a paused frame from a new pose, calls `camera_cut()` too.
+
+`scene_set_view_pose(&pose)` copies a world pose for the
+active camera's lens in every debug view. Pass `NULL` to return to the
+camera. Entering and leaving flight cut automatically; for a jump between
+poses call `camera_cut(camera_active())`. The debug observer still controls
+the second draw. Directors, constraints and animators keep running. A distant
+actor seen close up in flight keeps the scene camera's animation cadence.
 
 Declare each slot once in `RENDER_EXPORTS`. A changed signature, order or
 meaning needs a new `AUTANA_RENDER_INTERFACE` and a matching consumer.
@@ -490,6 +495,12 @@ Restoring rewinds inputs, retained pictures and measured costs, without
 rewinding output files or the wall clock. Timed choices (frame generation
 and predicted resolution) replay only as exactly as their clock.
 Byte comparisons use frame generation off and a fixed or declared size.
+
+The view pose is live input. Restoring a checkpoint across the two view
+modes cuts on the next draw in either direction, without replaying the flight.
+After a flight the scene state is exactly what stepping the scene camera
+would have produced. The drawing's level picks and resolution settle again,
+so a sought frame need not match an uninterrupted run pixel for pixel.
 
 A scene script's renderer (`render_scene.sh`) has no wall clock: its
 `timing_now_us()` is the frame's elapsed time, so the same command draws the

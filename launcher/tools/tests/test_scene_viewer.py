@@ -18,7 +18,8 @@ sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "tests"))
 sys.path.insert(0, str(TOOLS / "device"))
 import framerec  # noqa: E402
-from anim_probe import has_compiler, write_camera_clip  # noqa: E402
+from anim_probe import channel, has_compiler, write_camera_clip  # noqa: E402
+from gltf import gltf_write
 from anim import track_host
 from build.c_header import read_define
 from r3d import build_pack, mesh_bundle
@@ -348,13 +349,23 @@ bind = { camera = "camera" }
     def test_checkpoint_replay_every_view(self):
         self.check_fixture("check_render_checkpoint.sh", "checkpoint")
 
-    def test_a_camera_cut_through_the_library_picks_every_level_again(self):
+    def test_camera_cuts_and_view_pose_through_the_library(self):
         build = self.root / "library"
+        source = self.root / "directed"
+        source.mkdir()
+        write_card(source, [255, 40, 20])
+        channels = [channel(0, "translation", [0, 1], [(0, 0, 0), (2, 0, 0)]),
+                    channel(1, "translation", [0, 1], [(0, 0, 0), (0, 1, 0)])]
+        nodes = [{"name": "camera"}, {"name": "card"}]
+        (source / "fly.glb").write_bytes(gltf_write.build_glb(nodes, [{"name": "fly", "channels": channels}]))
+        room = source / self.scene.name
+        room.write_text(self.scene.read_text().replace('camera = "camera" }', 'camera = "camera", card = "card" }'))
+        build_pack.write_packs(source, build_pack.pack_bytes([room]))
         generator = ["-G", "Ninja"] if shutil.which("ninja") else []
         for command in (["cmake", "-S", str(TOOLS / "render"), "-B", str(build), *generator, "-DCMAKE_C_COMPILER=gcc",
                          "-DCMAKE_CXX_COMPILER=g++"],
                         ["cmake", "--build", str(build), "--parallel", "4", "--target", "render_library_test"],
-                        [str(build / "render_library_test"), str(self.out / "assets")]):
+                        [str(build / "render_library_test"), str(source)]):
             run = subprocess.run(command, capture_output=True, text=True, timeout=600, cwd=self.root)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 

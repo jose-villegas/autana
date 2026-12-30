@@ -7191,6 +7191,51 @@ rate_fixture(void) {
 }
 
 static void
+test_view_pose_draws_the_offscreen_herd_at_its_scene_cadence(void) {
+    typedef struct {
+        uint32_t time, owed;
+        mat4f_t joints[RIG_JOINTS];
+    } copy_t;
+
+    copy_t* straight = suite_test_calloc(HERD_POOL, sizeof(*straight));
+    for (int flight = 0; flight <= 1; flight++) {
+        scene_t* herd = rate_fixture();
+        const entity_t solo = show("test_solo");
+        entity_set_enabled(entity_find(solo, name_hash("blue")), false);
+        const entity_t camera = camera_active();
+        const transformf_t pose = transform_world(camera);
+        put_at(camera, CAMERA_DISTANCE * SIZE, 0);
+        render_settings_t settings = RENDER_SETTINGS_DEFAULT;
+        settings.anim.mid_px = settings.anim.far_px = 1;
+        settings.anim.hysteresis_px = 0;
+        render_context_set_settings(render_context_main(), &settings);
+        if (flight) {
+            scene_set_view_pose(&pose);
+        }
+        for (int i = 0; i <= 2 * settings.anim.far_every; i++) {
+            frame(ANIM_RATE_DT_MS);
+        }
+        TEST_ASSERT_EQUAL(flight, render_context_main()->frame.stats.triangles > 0);
+        for (int e = 0; e < HERD_POOL; e++) {
+            const scene_animator_t* a = &herd->animators[e];
+            const mat4f_t* joints = herd->skinned_renderers[e].model;
+            copy_t* copy = &straight[e];
+            if (!flight) {
+                copy->time = a->layer.current.playhead.t_ms;
+                copy->owed = a->owed_ms;
+                memcpy(copy->joints, joints, sizeof copy->joints);
+            } else {
+                TEST_ASSERT_EQUAL_UINT32(copy->time, a->layer.current.playhead.t_ms);
+                TEST_ASSERT_EQUAL_UINT32(copy->owed, a->owed_ms);
+                TEST_ASSERT_EQUAL_MEMORY(copy->joints, joints, sizeof copy->joints);
+                TEST_ASSERT_EQUAL_INT(SCENE_ANIM_TIER_FAR, a->tier);
+            }
+        }
+        release_fixture();
+    }
+}
+
+static void
 test_animation_rate_debt_matches_every_frame_across_loops_and_blends(void) {
     scene_t* scene = rate_fixture();
     scene_animator_t* a = &scene->animators[0];
@@ -10904,6 +10949,7 @@ run_scene_suite(void) {
     RUN_TEST(test_authored_skin_load_allocation_failures_release_lighting);
     RUN_TEST(test_translation_only_camera_clip_retains_rotation);
     RUN_TEST(test_a_camera_view_stands_at_its_pose_looking_down_the_rotated_plus_z);
+    RUN_TEST(test_view_pose_draws_the_offscreen_herd_at_its_scene_cadence);
     RUN_TEST(test_animation_rate_debt_matches_every_frame_across_loops_and_blends);
     RUN_TEST(test_animation_rate_staggers_eight_copies);
     RUN_TEST(test_animation_rate_speed_and_pause_settle_previous_time);
