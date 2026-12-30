@@ -213,7 +213,7 @@ def _rim(points, faces, corners, pixel):
         flat = (corners - a) @ np.stack([along, out, normal]).T
         x, y, z = np.moveaxis(flat, -1, 0)
         height = y.max()
-        if (not pixel < height <= width * pictures.BOARD_DEPTH or abs(y.min()) > pixel
+        if (not 0 < height <= width * pictures.BOARD_DEPTH or abs(y.min()) > pixel
                 or abs(x.min()) > pixel or abs(x.max() - length) > pixel
                 or np.abs(z).max() > FLAT_FRONT_SHIFT_PX * pixel):
             continue

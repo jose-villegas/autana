@@ -23,7 +23,7 @@ def panels(gap=1., count=3, width=20., depth=0.):
                            textures=[None, None], names=['a', 'b'], colors=None, materials={}, tri_t=None, uv=None)
 
 
-def joined(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles=()):
+def offers(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles=()):
     free = np.ones(len(src.tri_v), bool)
     free[list(held)] = False
     if eyes is None:
@@ -37,7 +37,11 @@ def joined(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles
         rgb = light(src.p, np.broadcast_to([0, 0, 1], src.p.shape), rgb / 255)
     mesh = src.p, rgb, src.tri_v[drawn], src.tri_m[drawn]
     query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
-    return [offer.plate for offer in plates.offers(src, free, views, query, 100, mesh, src.tri_o[drawn], doubles, light)]
+    return list(plates.offers(src, free, views, query, 100, mesh, src.tri_o[drawn], doubles, light))
+
+
+def joined(*args, **kwargs):
+    return [offer.plate for offer in offers(*args, **kwargs)]
 
 
 class Plates(unittest.TestCase):
@@ -311,6 +315,26 @@ class Plates(unittest.TestCase):
         src.p[-8:] = [[62 * (k & 1), 30.1 + 1.5 * ((k >> 1) & 1), (k >> 2) + 1.2 * ((k >> 1) & 1)]
                       for k in range(8)]
         self.assertEqual(len(joined(src, drawn=[])), 1)
+
+    def test_a_missing_subpixel_rim_between_panels_must_earn_the_repair_price(self):
+        src = panels(depth=1)
+        first = len(src.tri_v)
+        src.tri_v = np.vstack([src.tri_v, len(src.p) + BOX_FACES, len(src.p) + 8 + BOX_FACES[:2]])
+        rim = [[62 * (k & 1), 30.05 + .7 * ((k >> 1) & 1), .4 + .2 * (k >> 2)] for k in range(8)]
+        neighbour = [[0, 30.75, .5], [62, 30.75, .5], [0, 50, .5], [62, 50, .5]]
+        src.p = np.vstack([src.p, rim, neighbour])
+        src.tri_m = np.r_[src.tri_m, np.ones(len(BOX_FACES), int), 0, 0]
+        src.tri_o = np.zeros(len(src.tri_v), int)
+        edge = first + len(BOX_FACES)
+        choices = offers(src, drawn=[*range(len(BOX_FACES)), edge, edge + 1], held=[edge, edge + 1])
+        self.assertEqual(len(choices), 2)
+        panel, strip = choices
+        self.assertEqual(strip.cost, 2)
+        self.assertGreater(strip.gain, 0)
+        np.testing.assert_array_equal(strip.plate.rows, np.arange(first, edge))
+        np.testing.assert_allclose(np.unique(strip.plate.points[:, 1]), [30., 30.75])
+        self.assertEqual(list(plates.choose(choices, strip.gain, lambda delta: delta <= 0)), [panel, strip])
+        self.assertEqual(list(plates.choose(choices, strip.gain + 1, lambda delta: True)), [panel])
 
     def test_a_strip_crossing_the_gaps_can_have_its_centre_over_a_piece(self):
         src = panels(depth=1)
