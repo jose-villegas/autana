@@ -19,7 +19,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | [overview](#overview) | 67 | 0 | 0 |
 | [physics](#physics) | 2 | 0 | 0 |
 | [power](#power) | 2 | 0 | 0 |
-| [render](#render) | 162 | 41 | 0 |
+| [render](#render) | 163 | 42 | 0 |
 | [ui](#ui) | 65 | 0 | 0 |
 
 ## anim
@@ -290,6 +290,7 @@ is stale, so rerun it after changing an image or the pages that show one.
 | <a href="../images/render/dynamic-resolution-stages-dark.png"><img src="../images/render/dynamic-resolution-stages-dark.png" width="160" alt=""></a> | — | [render/frame/Dynamic-Resolution](../render/frame/Dynamic-Resolution.md) | not declared yet |
 | <a href="../images/render/dynamic-resolution-stages.png"><img src="../images/render/dynamic-resolution-stages.png" width="160" alt=""></a> | — | [render/frame/Dynamic-Resolution](../render/frame/Dynamic-Resolution.md) | not declared yet |
 | <a href="../images/render/flattening-balcony.png"><img src="../images/render/flattening-balcony.png" width="160" alt=""></a> | A corner house with a balcony: the source, the street without the three settings and with them | [render/offline/Flattening](../render/offline/Flattening.md) | [flattening_figures.py](../../launcher/demo/bistro/flattening_figures.py) |
+| <a href="../images/render/flattening-board.png"><img src="../images/render/flattening-board.png" width="160" alt=""></a> | Bars for the balcony, the hedge and the sign, without the three settings and with them: the triangles in the clusters kept and the time of a frame | [render/offline/Flattening](../render/offline/Flattening.md) | [board_pairs.py](../../launcher/demo/board_pairs.py) |
 | <a href="../images/render/flattening-hedge.png"><img src="../images/render/flattening-hedge.png" width="160" alt=""></a> | A clipped hedge on a pavement: the source, the street without the three settings and with them | [render/offline/Flattening](../render/offline/Flattening.md) | [flattening_figures.py](../../launcher/demo/bistro/flattening_figures.py) |
 | <a href="../images/render/flattening-sign.png"><img src="../images/render/flattening-sign.png" width="160" alt=""></a> | A gallery's sign on a house front: the source, the street without the three settings and with them | [render/offline/Flattening](../render/offline/Flattening.md) | [flattening_figures.py](../../launcher/demo/bistro/flattening_figures.py) |
 | <a href="../images/render/framegen-bistro-cracks.png"><img src="../images/render/framegen-bistro-cracks.png" width="160" alt=""></a> | Bistro: cracks filled from the frame before, cracks closed, and the true frame | [render/frame/Frame-Generation](../render/frame/Frame-Generation.md) | not declared yet |

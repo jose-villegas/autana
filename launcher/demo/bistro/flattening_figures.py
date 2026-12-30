@@ -2,10 +2,13 @@
 
 Both sides are starts of the whole street at one allowed error, so what differs is what the three settings changed: the
 triangles drawn, and what broke. A start is drawn textured at its finest level, before the fit. `--with` is a locked
-start; `--without` is baked once by hand from the commit of that start less geometry.pictures, bodies and walls, at the
-shared error and floor share it settled on (297.773 and 0.2) with the triangle limits lifted. The declared run reads the
-two from a folder git ignores: put them there first. Prints a table of what each view draws and its frame time by
-r3d/cost_model.py, which knows no textures.
+start; `--without` is what flattening_start.py bakes, at the error that start settled on. The declared run reads the two
+from a folder git ignores: put them there first.
+
+    python launcher/demo/bistro/flattening_figures.py --without START --with START --packs DIR
+
+writes both streets as packs for a board, DIR/without and DIR/with: textured, with their levels, and the three views for
+a camera path, each held still. board_pairs.sh makes the capture from them, and board_pairs.py draws it.
 """
 
 import argparse
@@ -37,10 +40,14 @@ PRODUCER = Producer(area="render", needs=("host", "gpu"),
 SCENE, IMPORT, OBJECT = "bistro.scene.toml", "bistro.import.toml", "street_fitted_full"
 TEXTURES = "bistro.textures.toml"
 SIZE = (368, 448)
-# The render size the cost model's weights were measured at.
+# The size a board draws at, which the triangles in view are counted at.
 BOARD_SIZE = (184, 224)
 # The settings one side is baked without, as their lines in the import file.
 FLATTENING = r"(?m)^(pictures|bodies|walls) = .*\n"
+# A held view's keys in seconds from its start: the spline through them stands still between the middle two.
+VIEW_KEYS, VIEW_SECONDS = (0.0, 0.25, 1.75, 1.95), 2.0
+# The part of a view to measure: its levels are picked by then, and it is still.
+VIEW_STILL = (0.5, 1.75)
 
 
 @dataclass(frozen=True)
@@ -72,20 +79,22 @@ def side(folder, flattened):
     return scene
 
 
-def dress(start, path):
-    """The bundle `start` of the scene file `path` with its textures, its clusters cut to hold them and no coarser
-    levels."""
+def dress(start, path, coarser=False):
+    """The bundle `start` of the scene file `path` with its textures and its clusters cut to hold them: at its finest
+    level alone, or with its `coarser` ones, as a bake without a GPU ends."""
     from asset.asset_pack import parse_pack
     from r3d import mesh_bundle
     from r3d.import_settings import load_scene, scene_mesh_renderer
     from r3d.lod.levels_stage import levels
+    from r3d.mesh_import import cpu_finish
     from r3d.texture.texture_settings import load
     from r3d.texture.texture_stage import texture
 
-    job = scene_mesh_renderer(load_scene(path), OBJECT)
+    scene = load_scene(path)
+    job = scene_mesh_renderer(scene, OBJECT)
     textures = load(path.with_name(TEXTURES))[OBJECT]
-    drawn = levels(start, job.asset_name, False, job.settings.meshlet_triangles, start=start, textures=textures,
-                   settings=job.settings)
+    drawn = cpu_finish(job, scene, start) if coarser else levels(
+        start, job.asset_name, False, job.settings.meshlet_triangles, start=start, textures=textures, settings=job.settings)
     extra = parse_pack(texture(drawn, job, textures))
     rows, copies = mesh_bundle.decode(drawn)
     rows = [row for row in rows if row[0] not in extra] + [(name, kind, data) for name, (kind, data) in extra.items()]
@@ -93,7 +102,7 @@ def dress(start, path):
 
 
 def placed_meshes(bundle):
-    """(corners, two-sided flags, cluster boxes) of all `bundle` draws, in source units: its rest, then each copy."""
+    """(corners, two-sided flags) of all `bundle` draws, in source units: its rest, then each copy."""
     from r3d import lit_mesh, mesh_bundle
 
     entries, copies = mesh_bundle.decode(bundle)
@@ -103,36 +112,31 @@ def placed_meshes(bundle):
         if name not in shapes:
             mesh = lit_mesh.read_bundle_mesh(entries, name)
             points, _, tris, double, _ = lit_mesh.finest_triangles(mesh)
-            clusters = [row for row, shown in zip(mesh.clusters, lit_mesh.finest(mesh)) if shown]
-            corner = np.array([[[box[k >> axis & 1][axis] for axis in range(3)] for k in range(8)]
-                               for box in (row[4:6] for row in clusters)], dtype=float)
-            shapes[name] = points[tris] / mesh.position_scale, double.astype(bool), corner / mesh.position_scale
+            shapes[name] = points[tris] / mesh.position_scale, double.astype(bool)
         return shapes[name]
 
     placed = [shape(name) for name in mesh_bundle.rest_parts(entries, copies)]
     for copy in copies:
-        corners, double, boxes = shape(copy["mesh"])
+        corners, double = shape(copy["mesh"])
         turn, move = np.array(copy["matrix"]), np.array(copy["position"])
         corners = corners @ turn.T + move
-        placed.append((corners if np.linalg.det(turn) > 0 else corners[:, ::-1], double, boxes @ turn.T + move))
-    corners, double, boxes = map(np.concatenate, zip(*placed))
-    return corners, double, np.stack([boxes.min(axis=1), boxes.max(axis=1)], axis=1)
+        placed.append((corners if np.linalg.det(turn) > 0 else corners[:, ::-1], double))
+    corners, double = map(np.concatenate, zip(*placed))
+    return corners, double
 
 
-def cost(placed, poses):
-    """(triangles drawn, modelled milliseconds) of placed_meshes() from the one pose of the file `poses`."""
+def in_view(placed, poses):
+    """The triangles of placed_meshes() drawn from the one pose of the file `poses`."""
     from r3d import cost_model
     from r3d.appearance_simplify import projection
     from r3d.poses import read_poses
 
-    corners, double, boxes = placed
+    corners, double = placed
     width, height, lens, near, (pose,) = read_poses(poses)
     matrix = projection(pose[:3], pose[3:], width, height, lens, near)
     clip = np.concatenate([corners.reshape(-1, 3), np.ones((3 * len(corners), 1))], axis=1) @ matrix.T
-    terms = cost_model.triangle_terms(np, clip, np.arange(len(clip)).reshape(-1, 3), double, width, height)
-    row = cost_model.features(0, *terms, cost_model.clusters_in_view(boxes, matrix).sum())
-    weights = cost_model.load(TOOLS / "r3d/board_cost_weights.txt")[0]
-    return int(terms[0].sum()), float(cost_model.predict(weights, [row])[0])
+    drawn, *_ = cost_model.triangle_terms(np, clip, np.arange(len(clip)).reshape(-1, 3), double, width, height)
+    return int(drawn.sum())
 
 
 def write_pose(path, spot, size=SIZE):
@@ -176,8 +180,6 @@ def sheets(work, starts):
         if (drawn := len(placed[name][0])) != (made := len(placed_meshes(starts[name])[0])):
             raise SystemExit(f"{name}: {drawn} triangles drawn of the start's {made}")
         (path.parent / f"bistro.{OBJECT}{SUFFIX}").write_bytes(dressed)
-    print("whole street: " + ", ".join(f"{name} {len(meshes[0]):,} triangles" for name, meshes in placed.items()))
-    print("| View | Side | Triangles in view | Modelled ms |\n|---|---|---|---|", flush=True)
     host = build_host(TOOLS / "render/scenes/scene_viewer_render_host.sh", work / "host", "--no-packs", "--asset-file",
                       scenes["with"])
     for name, spot in SPOTS.items():
@@ -187,24 +189,48 @@ def sheets(work, starts):
         write_pose(board, spot, BOARD_SIZE)
         reference_render.main([str(scenes["with"]), "--object", OBJECT, "--poses", str(poses), "--out", str(source),
                                "--denoise"])
-        costs = {arm: cost(meshes, board) for arm, meshes in placed.items()}
-        for arm, (count, ms) in costs.items():
-            print(f"| {name} | {arm} | {count:,} | {ms:.1f} |", flush=True)
+        counts = {arm: in_view(meshes, board) for arm, meshes in placed.items()}
         yield name, still_sheet([[("source", Image.open(source / "0000.png").convert("RGB")),
-                                  *((f"{arm}: {costs[arm][0]:,} triangles in view", draw(host, scenes[arm], poses)) for arm in starts)]])
+                                  *((f"{arm}: {counts[arm]:,} triangles in view", draw(host, scenes[arm], poses)) for arm in starts)]])
+
+
+def held_views():
+    """The camera's keys file (anim/keys_file.py) that holds each of SPOTS still in turn."""
+    keys = [(index * VIEW_SECONDS + t, spot) for index, spot in enumerate(SPOTS.values()) for t in VIEW_KEYS]
+    return 'node = "camera"\nanimation = "street"\n' + "".join(
+        f"\n[[keys]]\nt = {t}\neye = {list(spot.eye)}\nlook_at = {list(spot.target)}\n" for t, spot in keys)
+
+
+def board_pack(work, start, flattened):
+    """The pack a board takes in place of the scene's: the street of the bundle `start` seen from the held views."""
+    from r3d.build_pack import pack_bytes
+    from r3d.mesh_bundle import SUFFIX
+
+    path = side(work, flattened)
+    path.with_name("street.keys.toml").write_text(held_views())
+    path.with_name(f"bistro.{OBJECT}{SUFFIX}").write_bytes(dress(start, path, coarser=True))
+    return pack_bytes([path], offline=True)["bistro"]
 
 
 def main(argv=None):
     from docs.figures import save_png
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", required=True, type=pathlib.Path)
+    made = parser.add_mutually_exclusive_group(required=True)
+    made.add_argument("--out", type=pathlib.Path, help="the folder for the pictures")
+    made.add_argument("--packs", type=pathlib.Path, help="the folder for both streets' packs")
     parser.add_argument("--without", required=True, type=pathlib.Path, help="the start baked without the three settings")
     parser.add_argument("--with", required=True, type=pathlib.Path, dest="flattened", help="a locked start")
     args = parser.parse_args(argv)
-    args.out.mkdir(parents=True, exist_ok=True)
     starts = {"without": args.without.read_bytes(), "with": args.flattened.read_bytes()}
     with tempfile.TemporaryDirectory() as scratch:
+        for name, start in starts.items() if args.packs else ():
+            (args.packs / name).mkdir(parents=True, exist_ok=True)
+            pack = board_pack(pathlib.Path(scratch) / name, start, flattened=name == "with")
+            (args.packs / name / "bistro.apak").write_bytes(pack)
+        if args.packs:
+            return 0
+        args.out.mkdir(parents=True, exist_ok=True)
         for name, sheet in sheets(pathlib.Path(scratch), starts):
             save_png(sheet, args.out / f"flattening-{name}.png")
     return 0
