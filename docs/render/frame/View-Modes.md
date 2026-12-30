@@ -72,6 +72,6 @@ so nothing is projected again.
 |---|---|
 | Bright or dark ground | Half white where the 5x5 raster pixels around a line are dark on average, half black where they are bright; `wireview.strength` sets that share, 0 to 32 |
 | [Scanline presentation](Dynamic-Resolution.md) | The lines keep their full brightness on the dimmed rows: they are drawn after upscaling, from the raster's own colours |
-| Triangles under about 3 raster pixels wide | The lines fade, and are gone by about 1.3, so a distant facade keeps its shading |
+| Narrow triangles | The more edges cross those pixels, the fainter the lines: whole up to `CROSSINGS_WHOLE`, gone from `CROSSINGS_NONE` ([`raster_wireframe.c`](../../../launcher/main/render/view/raster_wireframe.c)), so a distant facade keeps its shading |
 | [Cutout](../../assets/formats/LUVS.md) cards | The outline of the shape the mask kept, not of the card |
 | [Thin curves](../Thin-Curves.md) | A ribbon at least a raster pixel wide is outlined, by segment; a fainter one is drawn without lines. The view follows `render.curves` |

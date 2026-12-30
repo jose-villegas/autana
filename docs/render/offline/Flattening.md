@@ -71,29 +71,18 @@ Without them, the sign's lettering is gone, its window has collapsed and the
 pier beside it is bent. With them all three hold, and the
 [losses](#what-you-lose) show at the right.
 
-| | Without | With |
-|---|---:|---:|
-| The whole street's triangles, of a limit of 82,373 | 86,533 | 76,200 |
-| In view at the sign | 3,689 | 2,537 |
-| In view at the [balcony](#walls) | 23,174 | 19,449 |
-| In view at the [hedge](#dense-plants) | 7,727 | 6,079 |
-| Modelled frame at the sign | 63.4 ms | 54.7 ms |
-| Modelled frame at the balcony | 153.7 ms | 132.7 ms |
-| Modelled frame at the hedge | 72.0 ms | 61.4 ms |
+Above each picture is the count of triangles its view draws: fewer with the
+settings, at the sign, the [balcony](#walls) and the [hedge](#dense-plants).
 
-- **At a street's limit** the side without the settings would have to allow a
-  larger error, and look worse than it does here.
-- **The frame times** come from
-  [`cost_model.py`](../../../launcher/tools/r3d/cost_model.py), not from a
-  board. It counts every triangle at its finest level and knows no textures, so
-  what the pictures cost to draw is missing from the right column.
-- **The three settings changed together**, so the numbers do not say what one of
+- **At the street's triangle limit** the side without the settings would have to
+  allow a larger error, and look worse than it does here.
+- **The three settings changed together**, so the counts do not say what one of
   them saves. What none of them takes goes on to the cards and the simplifier.
 - **The pictures** show both streets before the
   [appearance fit](Appearance-Fit.md).
 
 [`flattening_figures.py`](../../../launcher/demo/bistro/flattening_figures.py)
-draws them and prints the numbers. Its street without the settings is a bake
+draws them and counts the triangles. Its street without the settings is a bake
 made by hand.
 
 ## What you lose
