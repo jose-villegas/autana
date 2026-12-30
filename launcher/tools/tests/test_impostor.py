@@ -433,7 +433,7 @@ class ImpostorTests(unittest.TestCase):
         self.assertEqual(tuple(rows[0]), ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'level_iou',
                                           'wrong_order', 'level_wrong_order', 'pass', 'summed_iou', 'summed_level_iou',
                                           'summed_wrong_order', 'summed_level_wrong_order', 'summed_pass',
-                                          'deviation_px', 'source_pixels', 'summed_source_pixels', 'switches',
+                                          'deviation_px', 'source_pixels', 'summed_source_pixels', 'holds', 'switches',
                                           'distance_min', 'distance_max'))
         self.assertIn('Summed impostor IoU', (out / 'switch.md').read_text())
 
@@ -778,13 +778,15 @@ class SwitchRowTests(unittest.TestCase):
 class ReplacedLevelTests(unittest.TestCase):
     """Which mesh level an impostor takes the place of: no renderer needed."""
 
-    def replaced(self, switch_px, *errors):
+    def replaced(self, switch_px, *errors, failing=()):
         from r3d.cards.impostor import SwitchView, replaced_level
 
+        passing = [pixels for pixels in (16, 8, 4, 2) if pixels <= (switch_px or 0) and pixels not in failing]
         # A copy one unit across: at a height of h pixels it still holds the levels of an error up to 2 / h.
         meshes = [SimpleNamespace(lod=[()] if own else None, position_scale=10,
                                   groups=[(0, 0, 0, 0, round(error * 10), 0) for error in own]) for own in errors]
-        rows = [SimpleNamespace(pixels=pixels) for pixels in (16, 8, 4, 2)]
+        rows = [SimpleNamespace(pixels=pixels, switches=lambda pixels=pixels: pixels in passing)
+                for pixels in (16, 8, 4, 2)]
         return replaced_level(meshes, dict(positions=np.array([[-.5, 0, 0], [.5, 0, 0]])), switch_px, rows,
                               SwitchView(None, (), 1.0, 1.5, .5))
 
@@ -792,6 +794,20 @@ class ReplacedLevelTests(unittest.TestCase):
         # Only the finest level is drawn at 16 and 8 pixels, whatever the pictures say there.
         self.assertEqual(self.replaced(16, (.5, .9)), (4, .5))
         self.assertEqual(self.replaced(2, (.5, .9)), (2, .9))
+
+    def test_a_level_the_impostor_does_not_beat_is_kept_for_the_next_coarser_one(self):
+        self.assertEqual(self.replaced(16, (.5, .9), failing=(4,)), (2, .9))
+
+    def test_a_card_with_holes_or_one_bad_side_does_not_hold(self):
+        from r3d.cards.impostor import views_hold
+
+        # (covered, union with the source, wrong order, source) of the card and the level in each view.
+        swollen = (10, 20, 0, 10)
+        self.assertTrue(views_hold([((10, 12, 0, 10), swollen)] * 2))
+        self.assertFalse(views_hold([((6, 10, 0, 10), swollen)] * 2), "holes with a better overlap")
+        # The good side makes up for the pixels of the bad one, not for its overlap.
+        self.assertFalse(views_hold([((40, 40, 0, 40), (20, 40, 0, 40)), ((4, 10, 0, 10), swollen)]))
+        self.assertTrue(views_hold([((0, 3, 0, 0), (0, 0, 0, 0))]), "a view without the source says nothing")
 
     def test_a_shape_without_coarse_levels_keeps_its_switch(self):
         self.assertEqual(self.replaced(8, ()), (8, None))

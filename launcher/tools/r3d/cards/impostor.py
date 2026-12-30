@@ -72,6 +72,8 @@ class SwitchRow:
     deviation_px: float
     source_pixels: int = 0
     summed_source_pixels: int = 0
+    # Whether the views at this height hold up (views_hold).
+    holds: bool = True
 
     def measured(self):
         """Some summed view saw the source; an empty union is no evidence of agreement."""
@@ -87,7 +89,7 @@ class SwitchRow:
         """The impostor may stand in at this height: the summed picture saw the source and is no worse than the
         level's. The level drawn there has its own error, so the impostor is held to that and to no limit of its own.
         A pixel in the wrong order is already lost from the overlap; counted again, a level that draws nothing wins."""
-        return self.measured() and self.summed_passes()
+        return self.measured() and self.summed_passes() and self.holds
 
 
 @dataclass
@@ -143,9 +145,9 @@ class SwitchView:
 
 def replaced_level(meshes, carved, switch_px, rows, view):
     """(height, error) of the first coarse level the impostor takes the place of: the one a copy still holds at the
-    largest measured height up to `switch_px` that has any. (switch_px, None) where only the finest level is drawn."""
+    largest height it switches at that has any. (switch_px, None) where only the finest level is drawn."""
     errors = [np.asarray(mesh.groups)[:, 4] / mesh.position_scale for mesh in meshes if mesh.lod is not None]
-    for pixels in (row.pixels for row in rows if switch_px is not None and row.pixels <= switch_px):
+    for pixels in (row.pixels for row in rows if row.switches()):
         limit = view.held * 2 * shape_sphere(carved)[1] / pixels
         held = [float(error[error <= limit].max()) for error in errors if (error <= limit).any()]
         if held:
@@ -254,6 +256,18 @@ def switch_metrics(counts):
     return common / union if union else 1.0, level_common / level_union if level_union else 1.0, wrong, level_wrong
 
 
+def views_hold(views):
+    """Whether the impostor covers no less of the source than the level over the views at one height, and overlaps it
+    no less from its worst side than the level from its own. The summed overlap takes a card with holes for no worse
+    than a level that is a little too large. `views` holds each view's (impostor, level) counts."""
+    views = np.asarray(views)
+    common, union = views[views[:, 0, -1] > 0][..., :2].transpose(2, 0, 1)
+    if not len(common):
+        return True
+    (covered, level_covered), (worst, level_worst) = common.sum(axis=0), (common / union.clip(1)).min(axis=0)
+    return bool(covered >= level_covered and worst >= level_worst)
+
+
 def projected_mask_levels(corners, texels, eye, centre, focal, near, levels):
     """The per-triangle affine footprint used by r3d_span_textured.c's pick_level."""
     right, up, forward = camera_basis(centre - eye)
@@ -322,7 +336,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
     nearest = 2 * radius * scale * focal / steps
     usable = nearest >= camera.near_z
     steps, distances = steps[usable], nearest[usable] + radius * scale
-    counts = {}
+    counts, every = {}, {}
     for copy, _ in carved['copies']:
         object_id = int(copy.object_name)
         source_centre = place(centre[None], copy.linear, copy.position)[0]
@@ -405,6 +419,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                 values, crop = sweep_view(versions, object_id, eye, world_centre, extent, camera, view.size, to_source)
                 total = counts.setdefault(pixels, np.zeros_like(values))
                 total += values
+                every.setdefault(pixels, []).append(values)
                 if details is not None:
                     common, union, wrong, _ = values[0]
                     rank = wrong, union - common - wrong
@@ -423,7 +438,8 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
             deviation_px = impostor.deviation * pixels * view.panel_scale / (2 * radius)
             # Both comparisons use the same source picture.
             row = SwitchRow(pixels, *switch_metrics(counts[pixels]), *switch_metrics(summed), deviation_px,
-                            source_pixels=int(counts[pixels][0, -1]), summed_source_pixels=int(summed[0, -1]))
+                            source_pixels=int(counts[pixels][0, -1]), summed_source_pixels=int(summed[0, -1]),
+                            holds=views_hold(every[pixels]))
             rows.append(row)
             if row.switches():
                 switch = pixels

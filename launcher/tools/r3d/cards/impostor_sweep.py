@@ -22,7 +22,8 @@ from r3d.mesh_import import REPO, bake_geometry  # noqa: E402
 
 FIELDS = ('shape', 'depth_error', 'switch_px', 'pixels', 'iou', 'level_iou', 'wrong_order', 'level_wrong_order',
           'pass', 'summed_iou', 'summed_level_iou', 'summed_wrong_order', 'summed_level_wrong_order', 'summed_pass',
-          'deviation_px', 'source_pixels', 'summed_source_pixels', 'switches', 'distance_min', 'distance_max')
+          'deviation_px', 'source_pixels', 'summed_source_pixels', 'holds', 'switches',
+          'distance_min', 'distance_max')
 PANELS = ('Source', 'Drawn level', 'Impostor', 'Impostor wrong order')
 MIN_CROP_HEIGHT = 96
 LABEL_GAP = 6

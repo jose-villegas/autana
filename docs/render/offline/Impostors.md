@@ -80,6 +80,10 @@ The impostor passes at a height if its overlap with the source, summed from the 
 level's. The overlap counts what the scene lets through, so a pixel in front of or behind the wrong neighbour is lost
 from it. Parts with a stand-in of their own count as neighbours.
 
+At the height itself the views must hold too: together the cards cover no less of the source than the level, and
+their worst side overlaps it no less than the level's worst side. A card with holes passes the sum against a level
+that is a little too large, and fails here. A shape that fails keeps that level, and the next coarser one is tried.
+
 A height is measured if the source shows the copy in at least one pixel at that height or a smaller one.
 The impostor switches in at the largest measured height where it passes. With no measured heights,
 the prototype keeps its mesh.
