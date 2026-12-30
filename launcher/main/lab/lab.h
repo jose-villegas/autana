@@ -102,6 +102,9 @@ typedef struct {
     bool show_hud;
     /* The app the suites' fixtures enter (lab_test.h); NULL for a lab no suite enters. */
     const app_t* app;
+    /* Suites only: the tunable their fixtures hold at 0 while entered, so no
+     * suite leans on its default (lab_test.h); NULL for none. */
+    const char* test_off;
     /* The view tunables (LAB_VIEW()). */
     lab_view_t* view;
     lab_state_t state;

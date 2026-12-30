@@ -147,7 +147,8 @@ Board ms per frame, mean of 78 to 79 report windows per capture; a view adds the
 The docs generator, `launcher/tools/render/render_doc_images.sh`, writes the
 `pipeline-frame-stages` chart and table from frame-cost report windows of one
 development build. Each capture runs with the app that draws the measured
-scene open (`autana open <app>`), from one report window after opening:
+scene open (`autana open <app>`) and its frame generation off
+(`autana tune <app>.framegen 0`), from one report window after opening:
 the window that spans the switch drops brackets, and a dropped window fails
 the run. Two minutes spans several passes of the scene's camera path.
 

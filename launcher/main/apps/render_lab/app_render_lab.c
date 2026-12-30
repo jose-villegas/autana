@@ -5,6 +5,7 @@
 #include "apps/render_lab/ui/render_lab_settings.h"
 #include "capybara_sponza/scene_capybara_sponza.h"
 #include "console/render_lab_fly.h"
+#include "core/tune.h"
 #include "herd/scene_herd.h"
 #include "render/context/render_context.h"
 #include "render_lab.h"
@@ -42,6 +43,7 @@ frame_begin(const lab_scene_t* scene) {
 
 lab_t render_lab = {
     .app = &app_render_lab,
+    .test_off = TUNE_NAME(render_lab, framegen),
     .console_word = RENDER_LAB_WORD,
     .view = &render_lab_view_tunables,
     .scenes = scenes,

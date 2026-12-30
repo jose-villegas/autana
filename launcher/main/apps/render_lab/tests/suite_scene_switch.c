@@ -16,6 +16,7 @@
 #include "apps/render_lab/render_lab_dynres.h"
 #include "apps/render_lab/render_lab_view.h"
 #include "apps/render_lab/scene_baked.h"
+#include "core/tune.h"
 #include "lab/lab_scene.h"
 #include "lab/test/lab_test.h"
 #include "render/context/render_context.h"
@@ -164,6 +165,24 @@ test_capybara_sponza_draws_sponza_textured(void) {
 }
 
 #if TUNE_ENABLED
+/* A suite's flight draws every frame with render_lab.framegen at its default, and leaves the setting as it was. */
+static void
+test_a_suites_flight_generates_no_frame(void) {
+    enum { FLIGHT_FRAMES = 12 };
+
+    TEST_ASSERT_TRUE(tune_reset(tune_shared(), TUNE_NAME(render_lab, framegen)));
+    const bool before = render_lab_framegen_on();
+    fixture();
+    TEST_ASSERT_TRUE(lab_current(&render_lab)->generates_frames);
+    for (int i = 0; i < FLIGHT_FRAMES; i++) {
+        lab_test_frame(false, NULL);
+        TEST_ASSERT_FALSE_MESSAGE(render_context_frame(render_context_main()).generated, "a frame was generated");
+    }
+    suite_clear_test_cleanup();
+    release_fixture();
+    TEST_ASSERT_EQUAL(before, render_lab_framegen_on());
+}
+
 /* The menu's toggle holds across a switch to a scene of another family: a
  * frame under it draws at a ladder step, and off returns to the fixed scale. */
 static void
@@ -203,6 +222,7 @@ run_render_lab_scene_switch_suite(void) {
     RUN_TEST(test_scene_switches_keep_the_arena_flat);
     RUN_TEST(test_capybara_sponza_draws_sponza_textured);
 #if TUNE_ENABLED
+    RUN_TEST(test_a_suites_flight_generates_no_frame);
     RUN_TEST(test_dynamic_resolution_toggle_follows_the_showing_scene);
 #endif
 }

@@ -17,12 +17,14 @@ typedef struct {
     const char* scene;
     const char* camera;
     bool hud;
+    int32_t off; /* lab->test_off's value */
 } lab_test_t;
 
 /* The READY root of the loaded scene `key`, or ENTITY_NONE. */
 entity_t lab_test_loaded_scene(const char* key);
-/* Enters `lab`'s app on `scene` with no HUD, holding the default quarter;
- * the frames below draw it until lab_test_exit(). */
+/* Enters `lab`'s app on `scene` with no HUD and lab->test_off at 0, holding the
+ * default quarter; the frames below draw it until lab_test_exit(). A suite
+ * that measures what test_off names sets it after this. */
 void lab_test_enter(lab_test_t* saved, lab_t* lab, const char* scene);
 void lab_test_exit(const lab_test_t* saved);
 /* One frame at `dt_ms`: the app's update, the scene render, the compose and
