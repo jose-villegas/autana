@@ -411,8 +411,11 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                 return sided_light(p, n, np.zeros(len(p), bool), albedo, albedo, occluder, scene, job,
                                    bounce=path_light_for(plan.source, job, scene))[:, :3]
 
-            views, _ = plan.bar_views()
-            nearest = nearest_seen(plan.query(), [*views.training, *views.held_out], views.face_lens)
+            def nearest(points, normals):
+                views, _ = plan.bar_views()
+                visible = nearest_seen(plan.query(), [*views.training, *views.held_out], views.face_lens)
+                return visible(points, normals)
+
             available = (held == FREE) & ~np.isin(src.tri_o, list(selected))
             joined = list(plate_floors(plan, rest_rows, available, seen, nearest, drawn_focal(job, scene, panel=True),
                                        double_names, light if job.bake else None))

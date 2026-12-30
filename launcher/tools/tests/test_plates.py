@@ -65,6 +65,25 @@ class Plates(unittest.TestCase):
     def test_open_row_and_stacked_layers_stay_open(self):
         self.assertFalse(joined(panels(width=1, gap=1.5, count=8)))
         self.assertFalse(joined(panels(gap=-19, count=2)))
+        overlapping = panels(gap=-3, count=2)
+        overlapping.p[8:, 2] += 1
+        self.assertFalse(joined(overlapping))
+
+    def test_a_double_sided_sheet_sees_the_closer_eye_behind_it(self):
+        src = panels(gap=1.5)
+
+        def nearest(p, n):
+            return np.where(n[:, 2] > 0, 100., 50.)
+
+        free = np.ones(len(src.tri_v), bool)
+        self.assertFalse(list(plates.joined(src, free, nearest, 100, ('a',))))
+
+    def test_a_surface_can_hold_a_gradual_colour_change(self):
+        src = panels()
+        src.colors = np.broadcast_to(.25 + .01 * src.p[:, :1], src.p.shape)
+        plate, = joined(src)
+        self.assertEqual(len(plate.faces), 2)
+        self.assertGreater(np.ptp(plate.colours[:, 0]), 80)
 
     def test_cannot_cover_a_stripe_of_another_material_or_a_held_part(self):
         src = panels(width=1, gap=0, count=3)

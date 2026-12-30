@@ -9,7 +9,7 @@ from scipy.spatial import cKDTree
 from r3d import face_fit
 from r3d.cards.flush import FLAT_FRONT_SHIFT_PX
 from r3d.cards.units import LATTICE_FILL_MAX, UNIT_BAR_REACH, UNIT_PARALLEL_COS, UNIT_PLANARITY_MAX
-from r3d.geometry import corner_edges, face_normals, grouped_indices, object_groups, principal_frame, weld_map, weld_keeping
+from r3d.geometry import corner_edges, face_normals, grouped_indices, object_groups, principal_frame, weld_map
 from r3d.light import LIGHT_GAMMA
 from r3d.obj import alpha_tested
 from r3d.objects import allocate
@@ -97,10 +97,9 @@ def _paint(src, rows, flat, points, faces, double, pixel, light, shown, source_d
     """Light original surfaces, including tilted slats, before fitting colours on the plane."""
     origin = flat[..., :2].min(axis=(0, 1))
     flat[..., :2] -= origin
+    pixel = max(pixel, flat[..., :2].max() / pictures.BOARD_CELLS)
     flat /= pixel
     extent = np.ceil(flat[..., 1::-1].max(axis=(0, 1)))
-    if extent.max() > pictures.BOARD_CELLS * 2:
-        return
     shape = tuple(np.maximum(1, extent.astype(int)))
     target = []
     normals = face_normals(src.p, src.tri_v[rows])[0]
@@ -110,10 +109,9 @@ def _paint(src, rows, flat, points, faces, double, pixel, light, shown, source_d
         if not on.any():
             return
         rgb, _ = pictures._seen(src, rows, owner, weights, pixel ** 2)
-        display = 255 * np.clip(rgb, 0, 1) ** (1 / LIGHT_GAMMA)
-        if np.sqrt(display.var(axis=0).mean()) > pictures.PLAIN_LOSS:
-            return
-        if light is not None:
+        if light is None:
+            display = 255 * np.clip(rgb, 0, 1) ** (1 / LIGHT_GAMMA)
+        else:
             pick = owner[on]
             pos = np.einsum("ij,ijk->ik", weights[on], src.p[src.tri_v[rows[pick]]])
             towards = np.sign(np.linalg.det(np.diff(flat[pick, :, :2], axis=1))) * sign
@@ -129,9 +127,12 @@ def _paint(src, rows, flat, points, faces, double, pixel, light, shown, source_d
             p, faces, colours, loss = cut, split, tint, error
     if loss > pictures.PLAIN_LOSS:
         # Compare with the simplifier at the pieces' own outline floor, before the shared error is known.
-        original, tris = weld_keeping(flat.reshape(-1, 3), np.arange(flat.size // 3).reshape(-1, 3))
-        piece = allocate.Piece("plate", original, tris, 1)
-        _, reduced, _ = piece._candidate(allocate.piece_error(piece, np.inf))
+        corners = src.p[src.tri_v[rows]].reshape(-1, 3)
+        first, indices = weld_map(corners)
+        piece = allocate.Piece("plate", corners[first], indices.reshape(-1, 3), 1)
+        floor = allocate.piece_error(piece, np.inf)
+        _, reduced, _ = piece._candidate(allocate.sample_error(piece, floor))
+        original = flat.reshape(-1, 3)[first]
         if colours is None or loss > _fit(original, reduced, shape, target, double=source_double)[1]:
             return
     return p[:, :2] * pixel + origin, faces, colours
@@ -165,7 +166,7 @@ def _plate(src, parts, rows, pixel, double, shown, light, other):
     triangles[area == 0] = None
     shapes = [shapely.union_all(group) for group in np.split(triangles, starts[1:])]
     surface = shapely.union_all(shapes)
-    if not surface.area or surface.area < LATTICE_FILL_MAX * sum(s.area for s in shapes):
+    if not surface.area or not np.isclose(surface.area, sum(s.area for s in shapes)):
         return
     box = surface.minimum_rotated_rectangle
     if surface.area < LATTICE_FILL_MAX * box.area:
@@ -199,8 +200,13 @@ def joined(src, free, nearest, focal, double_sided=(), *, shown=None, light=None
     if not groups:
         return
     members = [np.concatenate(parts) for parts in groups]
-    tris = src.tri_v[np.concatenate(members)]
-    depth = nearest(src.p[tris].mean(axis=1), face_normals(src.p, tris)[0])
+    all_rows = np.concatenate(members)
+    tris = src.tri_v[all_rows]
+    centres, normals = src.p[tris].mean(axis=1), face_normals(src.p, tris)[0]
+    depth = nearest(centres, normals)
+    both = np.array([name in double_sided for name in src.names])[src.tri_m[all_rows]]
+    if both.any():
+        depth[both] = np.minimum(depth[both], nearest(centres[both], -normals[both]))
     pixels = np.minimum.reduceat(depth, np.r_[0, np.cumsum(list(map(len, members)))[:-1]]) / focal
     objects = grouped_indices(src.tri_o)
     for parts, rows, pixel in zip(groups, members, pixels):
