@@ -54,21 +54,20 @@ class LostParts:
 
     @cached_property
     def by_label(self):
-        """{label: [(rows, lost distance, distance that restores it, samples)]} for each connected part."""
+        """{label: [(rows, distance that restores it, samples)]} for each connected part."""
         found = {}
         for rows in grouped_indices(connected_parts(self.points, self.tris, self.labels)).values():
-            lost = self.lost
             corners = self.points[self.tris[rows]]
             # No stretch of a part this small is long enough to miss while its label is drawn elsewhere.
-            small = np.ptp(corners.reshape(-1, 3), axis=0).max() <= 2 * lost
-            reach = np.inf if small else max(lost, thickness(corners))
-            samples = surface_samples(corners, lost) if lost > 0 else corners.reshape(-1, 3)
-            found.setdefault(int(self.labels[rows[0]]), []).append((rows, lost, reach, samples))
+            small = np.ptp(corners.reshape(-1, 3), axis=0).max() <= 2 * self.lost
+            reach = np.inf if small else max(self.lost, thickness(corners))
+            samples = surface_samples(corners, self.lost) if self.lost > 0 else corners.reshape(-1, 3)
+            found.setdefault(int(self.labels[rows[0]]), []).append((rows, reach, samples))
         return found
 
     def missing(self, points, tris, labels):
-        """The (rows, lost distance) of each part with a point farther than that from any drawn face, and of every part
-        of a label without a face.
+        """The rows of each part with a point farther than the lost distance from any drawn face, and of every part of a
+        label without a face.
 
         A surface moved by less than its own thickness is still there: a coarse ball is not a lost one."""
         drawn = np.unique(labels)
@@ -78,9 +77,9 @@ class LostParts:
 
     @staticmethod
     def _beyond(surface, parts):
-        for rows, lost, reach, samples in parts:
+        for rows, reach, samples in parts:
             if surface is None or reach < np.inf and surface.farthest(samples) > reach:
-                yield rows, lost
+                yield rows
 
     def completed(self, mesh, held):
         """The meshes that draw `mesh` (positions, colours, triangles, labels) and what it lost: each missing part's own
@@ -88,8 +87,8 @@ class LostParts:
         that lost nothing is joined too where that is cheaper."""
         p, c, t, m = mesh
         found = {label: [] for label in self.by_label}
-        for rows, lost in self.missing(p, t, m):
-            found[int(self.labels[rows[0]])].append(self.shape(rows, lost, held))
+        for rows in self.missing(p, t, m):
+            found[int(self.labels[rows[0]])].append(self.shape(rows, held))
         keep, added = np.ones(len(t), dtype=bool), []
         for label, shapes in found.items():
             whole = self.joined(label, held)
@@ -121,20 +120,20 @@ class LostParts:
 
         from .allocate import GRID_STEP, Piece
 
-        lost = min(part[1] for part in parts)
+        lost = self.lost
         cell = lost / LOST_PIXELS
         points, tris = joined_surface(self.points[self.tris[rows]], cell, 2 * lost)
         source, search = Piece("", self.points[used], np.searchsorted(used, self.tris[rows]), 1), cKDTree(self.points[used])
-        samples, within = np.concatenate([part[3] for part in parts]), SurfaceDistance(self.points[self.tris[rows]])
+        samples, within = np.concatenate([part[2] for part in parts]), SurfaceDistance(self.points[self.tris[rows]])
         # The closed gaps already stand off the source.
         off = max(lost, within.farthest(surface_samples(points[tris], lost))) if len(tris) else 0.0
-        owner = np.repeat(np.arange(len(parts)), [len(part[3]) for part in parts])
+        owner = np.repeat(np.arange(len(parts)), [len(part[2]) for part in parts])
         joints = {}
 
         def joint(k):
             """Where part `k` touches the others."""
             if k not in joints:
-                joints[k] = parts[k][3][cKDTree(samples[owner != k]).query(parts[k][3])[0] <= 2 * cell]
+                joints[k] = parts[k][2][cKDTree(samples[owner != k]).query(parts[k][2])[0] <= 2 * cell]
             return joints[k]
 
         best, least, count = None, len(rows), len(BOX_FACES)
@@ -147,26 +146,26 @@ class LostParts:
             if within.farthest(surface_samples(p[t], lost)) > off:
                 continue
             surface = SurfaceDistance(p[t])
-            gone = [k for k, part in enumerate(parts) if any(self._beyond(surface, [part]))]
+            gone = [k for k, part in enumerate(parts) if list(self._beyond(surface, [part]))]
             # A part drawn beside a surface that no longer reaches it would leave a gap.
             if any(surface.farthest(joint(k)) > SHAPE_SHARE * lost for k in gone):
                 continue
             meshes = [(p, self.colours[used[search.query(p)[1]]], t, np.full(len(t), label)),
-                      *(self.shape(*parts[k][:2], None) for k in gone)]
+                      *(self.shape(parts[k][0], None) for k in gone)]
             corners = np.concatenate([own[faces] for own, _, faces, _ in meshes])
             if len(corners) < least and source.matches_shape(corners.reshape(-1, 3), np.arange(corners.size // 3).reshape(-1, 3)):
                 best, least = meshes, len(corners)
         return best
 
-    def shape(self, rows, lost, held):
-        """(positions, colours, triangles, labels) of the part's simplest shape within SHAPE_SHARE of `lost`."""
+    def shape(self, rows, held):
+        """(positions, colours, triangles, labels) of the part's simplest shape within SHAPE_SHARE of the lost distance."""
         used, tris = np.unique(self.tris[rows], return_inverse=True)
         tris = tris.reshape(-1, 3)
         locks = None if held is None or not np.any(held[used]) else held[used]
         key = int(rows[0]), None if locks is None else locks.tobytes()
         if key not in self.shapes:
             self.shapes[key] = self._shape(self.points[used], self.colours[used], tris, self.labels[rows],
-                                           SHAPE_SHARE * lost, locks)
+                                           SHAPE_SHARE * self.lost, locks)
         return self.shapes[key]
 
     def _shape(self, points, colours, tris, labels, error, locks):

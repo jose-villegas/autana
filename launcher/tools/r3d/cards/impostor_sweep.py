@@ -38,8 +38,9 @@ WRONG_ORDER = (246, 94, 74)
 def report_tables(out, shapes, details):
     lines = ['# Impostor switch sweep', '', 'Eye distances are in source units.', '',
              'Each height compares the impostor with the level the copy draws there. The switch is the largest height',
-             'where IoU from summed intersections and unions meets or exceeds that level and summed wrong-order pixels',
-             'are no higher. Each sum covers that height and smaller rows and must include visible source pixels.',
+             'where IoU from summed intersections and unions meets or exceeds that level, no less of the source is',
+             'covered and the worst view is no worse. Each sum covers that height and smaller rows and must include',
+             'visible source pixels. A coarse mesh level that is better at a larger height moves the switch below it.',
              'Cards alone require a switch at every measured height.']
     with (out / 'switch.csv').open('w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS)

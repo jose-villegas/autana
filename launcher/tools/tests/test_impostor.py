@@ -785,7 +785,7 @@ class ReplacedLevelTests(unittest.TestCase):
         # A copy one unit across: at a height of h pixels it still holds the levels of an error up to 2 / h.
         meshes = [SimpleNamespace(lod=[()] if own else None, position_scale=10,
                                   groups=[(0, 0, 0, 0, round(error * 10), 0) for error in own]) for own in errors]
-        rows = [SimpleNamespace(pixels=pixels, switches=lambda pixels=pixels: pixels in passing)
+        rows = [SimpleNamespace(pixels=pixels, measured=lambda: True, switches=lambda pixels=pixels: pixels in passing)
                 for pixels in (16, 8, 4, 2)]
         return replaced_level(meshes, dict(positions=np.array([[-.5, 0, 0], [.5, 0, 0]])), switch_px, rows,
                               SwitchView(None, (), 1.0, 1.5, .5))
@@ -797,6 +797,11 @@ class ReplacedLevelTests(unittest.TestCase):
 
     def test_a_level_the_impostor_does_not_beat_is_kept_for_the_next_coarser_one(self):
         self.assertEqual(self.replaced(16, (.5, .9), failing=(4,)), (2, .9))
+
+    def test_a_level_better_at_a_larger_height_stays_and_the_impostor_follows_it(self):
+        self.assertEqual(self.replaced(16, (.5,), failing=(4,)), (2, None))
+        # Better at every height it is drawn at: the impostor beat the finest level only.
+        self.assertEqual(self.replaced(16, (.5, .9), failing=(4, 2)), (None, None))
 
     def test_a_card_with_holes_or_one_bad_side_does_not_hold(self):
         from r3d.cards.impostor import views_hold

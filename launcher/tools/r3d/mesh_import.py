@@ -575,7 +575,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
             if texels < PAIR_MASK_SIDES[-1]:
                 impostor = cards(texels=texels) or impostor
             impostor = with_switch_error(impostor, shape, switch, view.limit, replaced)
-            if candidate and replaced is not None:
+            if candidate and replaced is not None and not (authored or always_card(sweep)):
                 # The level the impostor beats, and every coarser one, would only be drawn where the impostor is.
                 for (mirrored, _), group in groups.items():
                     meshes[group[0][0].object_name] = shape_mesh(

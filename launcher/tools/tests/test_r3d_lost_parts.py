@@ -114,7 +114,16 @@ class LostPartTests(unittest.TestCase):
 
     def test_a_joined_shape_refuses_to_hold_a_vertex(self):
         points, faces, _ = stacked()
-        self.assertIsNone(emit(points, faces, 70.)[2].run(np.array([0])))
+        with patch.object(LostParts, "drawn_whole", autospec=True, side_effect=LostParts.drawn_whole) as whole:
+            shape = emit(points, faces, 70.)[2]
+            self.assertTrue(whole(*whole.call_args.args))
+        self.assertIsNone(shape.run(np.array([0])))
+
+    def test_a_shape_that_lost_nothing_stays_as_it_is(self):
+        points, faces, _ = stacked()
+        with patch.object(LostParts, "completed", side_effect=AssertionError("restored")):
+            _, t, _ = emit(points, faces, 0.)
+        self.assertEqual(len(t), len(faces))
 
     def test_a_joined_shape_stays_near_its_source(self):
         # A coarse surface can pass near every storey of a round wall and still cut across its curve.
@@ -135,7 +144,7 @@ class LostPartTests(unittest.TestCase):
         parts = LostParts(points, points, tris, labels, LOST, 0)
         drawn = labels == 0
         drawn[-1] = True
-        lost = [int(rows[0]) for rows, _ in parts.missing(points, tris[drawn], labels[drawn])]
+        lost = [int(rows[0]) for rows in parts.missing(points, tris[drawn], labels[drawn])]
         self.assertEqual([len(faces) + len(rod[1])], lost)
 
     def test_a_restored_frame_keeps_its_opening(self):
@@ -145,7 +154,7 @@ class LostPartTests(unittest.TestCase):
         quads = [(a, b, 4 + b, 4 + a), (8 + a, 12 + a, 12 + b, 8 + b), (a, 8 + a, 8 + b, b), (4 + a, 4 + b, 12 + b, 12 + a)]
         tris = np.concatenate([np.concatenate([np.column_stack([i, j, k]), np.column_stack([i, k, m])]) for i, j, k, m in quads])
         parts = LostParts(ring, ring, tris, np.zeros(len(tris), int), LOST, 0)
-        p, _, t, _ = parts.shape(np.arange(len(tris)), LOST, None)
+        p, _, t, _ = parts.shape(np.arange(len(tris)), None)
         self.assertGreater(SurfaceDistance(p[t]).farthest(np.zeros((1, 3))), 30)
 
     def test_a_restored_part_is_drawn_from_every_side(self):

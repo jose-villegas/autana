@@ -365,12 +365,13 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
         union if np.any(union) else None, error, sample)
     p, c, t, kept = stand_in.positions, stand_in.rgb, stand_in.tris, stand_in.kept
     meshes, whole = [(p, c, t, stand_in.materials)], False
-    if len(shape.instances) > 1:
-        source = LostParts(positions, rgb[first_indices], triangles, shape.materials, lost_distance(positions), options)
+    lost = lost_distance(positions)
+    if len(shape.instances) > 1 and error >= lost:
+        source = LostParts(positions, rgb[first_indices], triangles, shape.materials, lost, options)
         meshes = source.completed(meshes[0], union)
         whole = bool(source.drawn_whole(np.concatenate([materials for *_, materials in meshes])))
     else:
-        # A single copy keeps its materials, not its thin parts.
+        # A single copy, or a shape held too near its source to lose a part, only keeps its materials.
         for material in np.setdiff1d(shape.materials, stand_in.materials):
             rows = shape.materials == material
             used, local = np.unique(triangles[rows], return_inverse=True)
