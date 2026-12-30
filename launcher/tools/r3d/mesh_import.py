@@ -399,6 +399,19 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                 picture_count = len(picture_owners)
                 represented.update(part_rows(picture_owners, outlines[3]))
                 mesh_report['picture_triangles'] = picture_count
+        fixed = [(outlines, picture_owners, False)] if picture_count else []
+        fixed += [(bars, bar_owners, True)] if bar_count else []
+        for double in (False, True):
+            batch = [p for p in rest.plates if p.double == double]
+            if not batch:
+                continue
+            rows = np.concatenate([p.rows[:len(p.faces)] for p in batch])
+            mesh = join_passes([(p.points, p.colours, p.faces, source.tri_m[p.rows[:len(p.faces)]]) for p in batch])
+            fixed.append((mesh, source.tri_o[rows], double))
+            represented.update(part_rows(source.tri_o[rows], mesh[3]))
+        if rest.plates:
+            mesh_report['plate_triangles'] = sum(len(p.faces) for p in rest.plates)
+            log(f"held plates: {len(rest.plates)} outlines, {mesh_report['plate_triangles']} triangles")
         missing = required_parts - represented
         missing_objects = np.setdiff1d(required_owners, [obj for obj, _ in represented])
         stand_ins = {}
@@ -422,7 +435,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
     # Cards are paid first: each copy draws its card and each prototype stores it.
     card_triangles = (sum(report['drawn'] for _, _, report in accepted_cards),
                       sum(report['triangles'] for _, _, report in accepted_cards))
-    fixed_count = bar_count + picture_count
+    fixed_count = sum(len(owners) for _, owners, _ in fixed)
     held = pages = locked = None
     output_owners = owners
     deferred_skirts: skirts.SkirtEdges | None = None
@@ -433,9 +446,10 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
             steps = settings.simplify
             openings, camera = None, seal_camera(scene)
             if camera is not None:
-                flat = [*([outlines] if picture_count else []), *([bars] if bar_count else [])]
-                openings = FrontFaces(double_sided, np.concatenate([p[t] for p, _, t, _ in flat]) if flat else None,
-                                      np.repeat([False, True], [picture_count, bar_count]))
+                cover = [p[t] for (p, _, t, _), _, _ in fixed]
+                both = [np.full(len(o), double) for _, o, double in fixed]
+                openings = FrontFaces(double_sided, np.concatenate(cover) if cover else None,
+                                      np.concatenate(both) if both else False)
             allocation = Allocation(
                 tri_o=owners, object_names=src.object_names, material_names=src.names, selection=selected,
                 double_sided=double_sided,
@@ -466,8 +480,6 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
             reserve = allocate.split_reserve(fixed_count, split_rate)
             allocate.check(drawn + reserve, stored + reserve, renderer.variant.triangles, ceiling)
         # What is held is drawn whether or not anything was left to simplify.
-        fixed = [(outlines, picture_owners, False)] if picture_count else []
-        fixed += [(bars, bar_owners, True)] if bar_count else []
         for (p, colours, t, m), fixed_owners, double in fixed:
             width = max(rgb.shape[1], colours.shape[1])
             positions, rgb, tris, tri_mat = join_passes([

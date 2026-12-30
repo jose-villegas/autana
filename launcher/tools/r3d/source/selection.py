@@ -24,7 +24,7 @@ from r3d.import_settings import (CAMERA_HALF_FOV_SHORT_TAN, SettingsError, far_s
                                  thinned_triangles)
 from r3d.light import mean_area, visible_from_region
 from r3d.lit_mesh import POSITION_SCALE
-from r3d.mesh_source import with_triangles
+from r3d.mesh_source import path_light_for, with_triangles
 from r3d.objects import stand_ins
 from r3d.objects.carve import FREE_REPEAT, free_repeats
 from r3d.objects.stacked_copies import stacked_copies, unique_source
@@ -32,7 +32,7 @@ from r3d.poses import focal_px
 from r3d.ray_query import RayQuery
 from r3d.reference_set import probe_face, probe_views
 from r3d.repair import seal_tolerance
-from r3d.source import midsurface
+from r3d.source import midsurface, plates
 from r3d.source.bodies import find_bodies
 from r3d.source.pictures import carried, find_pictures, nearest_seen
 from r3d.source.walls import find_walls, open_views, outline_triangles, with_cut_outs, with_hidden_cut_outs
@@ -205,6 +205,16 @@ def bar_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen):
             continue
         seen[rows] = False
         yield corners, faces, rows
+
+
+def plate_floors(plan, rest_rows, available, seen, nearest, focal, double_names, light):
+    """Keep complete pieces, charging the plane against only the rows entering simplification."""
+    free = np.zeros_like(plan.returned)
+    free[rest_rows] = available
+    free &= ~plan.returned & ~plan.ownership.claimed
+    shown = np.zeros_like(free)
+    shown[rest_rows] = seen
+    return plates.joined(plan.source, free, nearest, focal, double_names, shown=shown, light=light)
 
 
 def shown_at_floors(plan, rest_rows, points, tri_v, tri_m, owners, held, seen, stacked):
@@ -392,20 +402,37 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                 covered = np.setdiff1d(src.tri_o[hidden], src.tri_o[~hidden])
                 drawn_elsewhere = np.union1d(drawn_elsewhere, covered)
                 log(f"cutouts: {hidden.sum()} hidden triangles, {len(covered)} whole objects")
+        joined = []
+        if settings.simplify and getattr(settings, "fit", None) and getattr(scene, "camera", None) and seen.any():
+            from r3d.shade import sided_light
+
+            def light(p, n, albedo):
+                return sided_light(p, n, np.zeros(len(p), bool), albedo, albedo, occluder, scene, job,
+                                   bounce=path_light_for(plan.source, job, scene))[:, :3]
+
+            views, _ = plan.bar_views()
+            nearest = nearest_seen(plan.query(), [*views.training, *views.held_out], views.face_lens)
+            available = (held == FREE) & ~np.isin(src.tri_o, list(selected))
+            joined = list(plate_floors(plan, rest_rows, available, seen, nearest, drawn_focal(job, scene, panel=True),
+                                       double_names, light if job.bake else None))
+            for plate in joined:
+                ownership.claim(plate.rows, 'plate')
+            if joined:
+                seen &= ~ownership.claimed[rest_rows]
         points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects)
         step["triangles_out"] = len(shown[0])
     return SimpleNamespace(src=src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
                            points=points, shown=shown, visible_rows=visible_rows, bars=bars, pictures=plan.pictures, walls=plan.walls,
-                           bodies=bodies, aggregates=aggregates)
+                           bodies=bodies, aggregates=aggregates, plates=joined)
 
 
-def drawn_focal(job, scene):
+def drawn_focal(job, scene, *, panel=False):
     """The pixels a unit of slope covers where the renderer's fit is scored, or drawn by default."""
     from r3d.cards.switch_inputs import bake_inputs as switch_inputs
 
     score = getattr(getattr(job.renderer, "fit", None), "score", None)
-    size = switch_inputs()[0] if score is None else score.size
+    size = switch_inputs()[0] if panel or score is None else score.size
     camera = getattr(scene, "camera", None)
     lens = CAMERA_HALF_FOV_SHORT_TAN if camera is None else camera.components["camera"].half_fov_short_tan
     return focal_px(*size, lens)
@@ -548,7 +575,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
                            dropped=dropped, units=units, ownership=fresh_ownership(), pictures=pictures, walls=walls,
                            picture_report=picture_report, bodies=bodies, body_report=body_report,
                            returned=np.zeros(len(src.tri_v), bool), meshes=[], bar_views=bar_views,
-                           covered_branches=covered_branches,
+                           covered_branches=covered_branches, query=query,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
 
     def print_cut_outs():

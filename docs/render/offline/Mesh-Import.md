@@ -337,6 +337,16 @@ with the baked colour as an appearance attribute<sup>[[13]](../../Citations.md#h
 The baked colour steers which edges collapse. Losing one panel colour step costs as much as moving
 the surface by `colour_deviation` source units. A smaller value favours shape over colour detail.
 
+Before a scene fit simplifies the rest, `source/plates.py` tries one outline for adjacent opaque
+pieces of one object and material. They must fill at least 80% of their rectangle. At the nearest
+probe that sees them, gaps and movement onto the plane may span two panel pixels each, the
+outline error one. Cards, held parts and carved objects keep their own geometry.
+
+Each side takes its vertex colours from the lit source pieces. A quadrilateral can split once
+across the middle to keep a shadow. The outline must fit the visible triangle count and lose
+at most 12 display steps RMS or do as well as the pieces simplified at their own floor.
+The shared budget pays for accepted outlines alongside the held bars.
+
 Each `[[objects.meshes]]` rule carves out matching source objects:
 
 | Key | Meaning |
