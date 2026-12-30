@@ -15,11 +15,13 @@ from r3d import mesh_bundle, mesh_import  # noqa: E402
 from r3d.import_settings import SettingsError, load_import_settings  # noqa: E402
 from r3d.lod.levels_stage import levels  # noqa: E402
 from r3d.lit_mesh import read_bundle_mesh  # noqa: E402
+from r3d.mesh_source import load_source  # noqa: E402
+from r3d.obj import alpha_tested  # noqa: E402
 from r3d.source.pictures import Picture  # noqa: E402
 from r3d.texture import held_pages, texture_stage, uv_transfer  # noqa: E402
 from r3d.views.probes import ProbeViews  # noqa: E402
 from tests.r3d_env import baked_start, import_job, needs_llvm  # noqa: E402
-from tests.test_pictures import picture_texture, Scene  # noqa: E402
+from tests.test_pictures import FULL, picture_texture, Scene  # noqa: E402
 
 VIEW = ProbeViews([np.array([30.0, 20.0, 120.0, 0.0, 0.0, -1.0])], [], {"spacing": 100.0})
 IMPORT = """[source]
@@ -93,6 +95,24 @@ class PictureImportTests(unittest.TestCase):
         self.assertEqual((len(pages.pages), len(pages.rows)), (1, 2))
         bundle = levels(data, job.asset_name, True, job.settings.meshlet_triangles)
         self.assertTrue(texture_stage.texture(bundle, job, SimpleNamespace(materials=[], size=64, fill=None)))
+
+    def test_two_prints_on_one_board_leave_as_one_picture(self):
+        board = Scene().sign(140.0, 40.0, depth=2.0, material=0)
+        for left in (0, 80):
+            board.fan([(left, 0, 0.2), (left + 60, 0, 0.2), (left + 60, 40, 0.2), (left, 40, 0.2)], FULL, 0, 1)
+        job = self.job(wall=0, scene=board)
+        source = load_source(job.settings)
+
+        def nearest(points, normals):
+            return np.where(normals[:, 2] > -0.5, 100.0, np.inf)
+
+        with patch.object(mesh_import.selection, "probe_views", return_value=VIEW), \
+                patch.object(mesh_import.selection.card_emit, "source_query"), \
+                patch.object(mesh_import.selection, "nearest_seen", return_value=nearest):
+            plan = mesh_import.selection.select_source(job, None, source, alpha_tested(source.textures), carve=False)
+        (picture,) = plan.pictures
+        self.assertEqual(picture.rows.tolist(), list(range(len(source.tri_v))))
+        self.assertEqual([row["reason"] for row in plan.picture_report], ["solid board", "on another's board"])
 
     @needs_llvm
     def test_pictures_alone_stay_inside_the_budget(self):

@@ -164,7 +164,8 @@ against its board nor sink into it.
 - **What goes:** the part the face is on, the parts that close around it and
   those within their outline.
 - **Both sides:** a flat board seen from both sides has a picture on each, half
-  way through it; otherwise its one picture lies on its front.
+  way through it; otherwise its one picture lies on its front. Several prints on
+  one side are one picture.
 - **Brackets:** a part that stands off stays a mesh. Its end is carried to the
   board's plane and the triangles that reach it are held there.
 - **Thin objects:** one no deeper than a drawn pixel goes onto its picture
