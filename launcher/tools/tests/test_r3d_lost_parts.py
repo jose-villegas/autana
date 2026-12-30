@@ -21,6 +21,8 @@ HEIGHT = 368.
 LOST = 8.
 # Base and head wide enough that every outline overlaps by half without the post.
 WIDE = 65
+# A box's corners, one unit from its middle.
+CORNERS = 2. * np.indices((2, 2, 2)).reshape(3, -1).T - 1
 
 
 def tube(radius, low, high, sides=16, rings=8):
@@ -45,10 +47,9 @@ def lamp():
 def relief():
     """A flat stone with raised bars on its face, all in one object and one material."""
     boxes = [([HEIGHT / 2, HEIGHT / 2, 20], [0, 0, 0])]
-    boxes += [([10, 40, 10], [x, y, 24]) for x in (-60, 0, 60) for y in (-60, 60)]
-    corners = 2. * np.indices((2, 2, 2)).reshape(3, -1).T - 1
-    return (np.concatenate([corners * half + middle for half, middle in boxes]),
-            np.concatenate([BOX_FACES + k * len(corners) for k in range(len(boxes))]))
+    boxes += [([4, 40, 10], [x, y, 30]) for x in (-60, 0, 60) for y in (-60, 60)]
+    return (np.concatenate([CORNERS * half + middle for half, middle in boxes]),
+            np.concatenate([BOX_FACES + k * len(CORNERS) for k in range(len(boxes))]))
 
 
 def faces_across(points, tris):
@@ -101,21 +102,32 @@ class LostPartTests(unittest.TestCase):
         # A post that is left as a sliver is about its own radius, 5, away.
         self.assertLessEqual(SurfaceDistance(p[t]).farthest(post), 2.5)
 
-    def test_a_joined_shape_that_costs_more_is_not_drawn(self):
+    def test_a_relief_does_not_come_back(self):
         points, faces = relief()
         for copies in (1, 3):
             with self.subTest(copies=copies), \
-                 patch.object(LostParts, "joined", autospec=True, side_effect=LostParts.joined) as joined:
+                 patch.object(LostParts, "completed", autospec=True, side_effect=LostParts.completed) as completed:
                 _, t, _ = emit(points, faces, 70., copies)
-                whole = joined(*joined.call_args.args)
-                self.assertLess(len(t), sum(len(tris) for _, _, tris, _ in whole))
+                tried = completed(*completed.call_args.args)
+                self.assertLess(len(t), sum(len(tris) for _, _, tris, _ in tried))
+
+    def test_a_lost_part_of_another_material_comes_back_beside_the_joined_surface(self):
+        points, faces, _ = stacked()
+        strings = [CORNERS * [1, 30, 1] + [x, HEIGHT / 2, 0] for x in (100, 200)]
+        tris = np.concatenate([faces, BOX_FACES + len(points), BOX_FACES + len(points) + len(CORNERS)])
+        points, labels = np.concatenate([points, *strings]), np.repeat([0, 1], [len(faces), 2 * len(BOX_FACES)])
+        drawn = len(tris) - len(BOX_FACES)
+        parts = LostParts(points, points, tris, labels, LOST, 0)
+        p, _, t, m = simplify.join_passes(parts.completed((points, points, tris[:drawn], labels[:drawn]), None))
+        self.assertLess(len(t), drawn)
+        self.assertLessEqual(SurfaceDistance(p[t[m == 1]]).farthest(strings[1]), LOST)
 
     def test_pieces_that_touch_become_one_surface_at_fewer_triangles(self):
         points, faces, post = stacked()
         labels = np.zeros(len(faces), int)
         whole = points, points, faces, labels
         parts = LostParts(points, points, faces, labels, LOST, 0)
-        p, _, t, _ = simplify.join_passes(parts.joined_where_cheaper(whole, None))
+        p, _, t, _ = simplify.join_passes(parts.completed(whole, None))
         self.assertLess(len(t), len(faces) / 4)
         self.assertLessEqual(SurfaceDistance(p[t]).farthest(post), LOST)
         # Nothing opens between the pieces: the axis stays inside or within half a lost stretch of the surface.
@@ -124,14 +136,14 @@ class LostPartTests(unittest.TestCase):
 
     def test_a_joined_shape_refuses_to_hold_a_vertex(self):
         points, faces, _ = stacked()
-        with patch.object(LostParts, "joined_where_cheaper", autospec=True, side_effect=LostParts.joined_where_cheaper) as made:
+        with patch.object(LostParts, "completed", autospec=True, side_effect=LostParts.completed) as made:
             shape = emit(points, faces, 70.)[2]
             self.assertGreater(len(made(*made.call_args.args)), 1)
         self.assertIsNone(shape.run(np.array([0])))
 
     def test_a_shape_that_lost_nothing_stays_as_it_is(self):
         points, faces, _ = stacked()
-        with patch.object(LostParts, "joined_where_cheaper", side_effect=AssertionError("joined")):
+        with patch.object(LostParts, "completed", side_effect=AssertionError("completed")):
             _, t, _ = emit(points, faces, 0.)
         self.assertEqual(len(t), len(faces))
 

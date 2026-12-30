@@ -1,4 +1,4 @@
-"""Draw the connected parts of a shape as one surface where that takes fewer triangles."""
+"""Keep the connected parts of a shape: joined into one surface, or each with its own shape."""
 
 from functools import cached_property
 import pathlib
@@ -41,7 +41,7 @@ def thickness(corners):
     return 4 * abs(np.einsum("ij,ij->", a, np.cross(b, c))) / 6 / area if area > 0 else 0.0
 
 
-def _count(meshes):
+def triangle_count(meshes):
     return sum(len(tris) for _, _, tris, _ in meshes)
 
 
@@ -73,16 +73,21 @@ class LostParts:
             if reach < np.inf and surface.farthest(samples) > reach:
                 yield rows
 
-    def joined_where_cheaper(self, mesh, held):
-        """The meshes that draw `mesh` (positions, colours, triangles, labels), with each label's joined shape in place of
-        the label's faces where that takes fewer triangles. More than one mesh if any label is joined."""
+    def completed(self, mesh, held):
+        """The meshes that draw `mesh` (positions, colours, triangles, labels) with each label's joined shape in place of
+        its faces where that is cheaper than those with the parts they lost, and those parts beside them where not."""
         p, c, t, m = mesh
+        surface = SurfaceDistance(p[t]) if len(t) else None
         keep, added = np.ones(len(t), dtype=bool), []
-        for label, faces in zip(*np.unique(m, return_counts=True)):
-            whole = self.joined(int(label), held)
-            if whole and _count(whole) < faces:
+        for label, parts in self.by_label.items():
+            faces = np.count_nonzero(m == label)
+            lost = self._beyond(surface, parts) if faces else (rows for rows, _, _ in parts)
+            shapes = [self.shape(rows) for rows in lost]
+            whole = self.joined(label, held)
+            if whole and triangle_count(whole) < faces + triangle_count(shapes):
                 keep &= m != label
-                added.extend(whole)
+                shapes = whole
+            added.extend(shapes)
         return [(p, c, t[keep], m[keep]), *added]
 
     def joined(self, label, held):
