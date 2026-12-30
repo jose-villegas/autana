@@ -65,6 +65,27 @@ from, and it carries no banner.
 The formatter, the comment-length rule and the style audit skip every file
 the banner marks, since the generator, not a person, decides their form.
 
+## Measurements in a document
+
+A measurement is written by a script, from data the repository keeps, into a
+marked block
+([`generated_blocks.py`](../../launcher/tools/render/generated_blocks.py)).
+The text around it says what to look at and repeats no number, so it stays
+true when the block is refreshed.
+
+[`check_doc_measurements.py`](../../scripts/gates/check_doc_measurements.py)
+fails a pull request that types one into a line it adds:
+
+| Typed | Why it fails |
+|---|---|
+| A time or a frame rate with a fraction | Constants are whole; a fraction was measured |
+| A time, a frame rate or a size after "about", "~" or the like | It is an estimate |
+| A board's name | The capture names the board |
+
+Code spans, fences and lines that only moved are not read. A measurement typed
+as a whole number passes, because it reads like a constant: a reviewer has to
+catch it. `--all` lists what is already on the pages.
+
 ## Usage examples
 
 [`examples_doc.py`](../../launcher/tools/gen/examples_doc.py) embeds every tracked

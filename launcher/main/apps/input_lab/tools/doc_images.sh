@@ -39,5 +39,5 @@ run "$PYTHON" launcher/tools/input/contact_figures.py --cc "$cc" --random-tap "$
 samples=$W/shake-mixed.txt
 run "$PYTHON" "$APP/tools/shake_fit.py" "$APP/tools/data/shake-mixed.log.gz" --samples "$samples"
 run "$PYTHON" launcher/tools/input/shake_figures.py --cc "$cc" --samples "$samples" \
-    --trace "$OUT/shake-trace.png" --animation "$OUT/shake-motion.gif" --step "WALK:Walking" --step "GENTLE:Gentle shaking" --step "HARD:Hard shaking" \
+    --trace "$OUT/shake-trace.png" --animation "$OUT/shake-motion.webp" --step "WALK:Walking" --step "GENTLE:Gentle shaking" --step "HARD:Hard shaking" \
     > "$W/shake_figures.log"

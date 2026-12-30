@@ -201,7 +201,7 @@ light is not baked and lights the mover per vertex. Sponza's sun is baked.
 `skin.albedo=1` draws every skin white, so its colour is the light alone. The
 capybara scene, rendered that way along its path:
 
-![Two white capybaras running through Sponza, lit by the probe grid](../../images/render/capybara-sponza-irradiance.gif)
+![Two white capybaras running through Sponza, lit by the probe grid](../../images/render/capybara-sponza-irradiance.webp)
 
 At three of its frames, [`skin_reference.py`](../../../launcher/tools/r3d/skin_reference.py)
 poses the same white capybaras in Sponza and traces them with Mitsuba. The

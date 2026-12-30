@@ -86,6 +86,20 @@ class EngineDocImageFailureTest(unittest.TestCase):
         self.assertNotIn("made: still.png", result.stdout)
         self.assertRegex(result.stdout, r"failed sh -c [^\n]*\nfailed cp ")
 
+    def test_an_image_whose_producer_needs_another_machine_is_no_orphan(self):
+        """The script's own comparison over two images nothing made, one of them declared beyond this machine."""
+        text = SCRIPT.read_text(encoding="utf-8")
+        orphan = text[text.index("orphan() {"):text.index("# Whether a script ends NAME")]
+        comparison = text[text.index("comparing=1\nstatus=$table_status"):]
+        result = self.run_failure(
+            'mkdir -p "$WORK" "$OUT" "$IMAGES/render"\n'
+            'touch "$IMAGES/render/left.png" "$IMAGES/render/unknown.png"\n'
+            'printf "#!/bin/sh\\necho render/left.png\\n" > "$WORK/python"\n'
+            'chmod +x "$WORK/python"\n'
+            'PYTHON=$WORK/python\ntable_status=0\n' + orphan + comparison)
+        self.assertEqual((result.returncode, result.stdout), (1, "orphan render/unknown.png: no script makes it\n"),
+                         result.stderr)
+
     def test_without_a_failed_step_the_comparison_is_the_exit(self):
         self.assertEqual(self.run_failure('mkdir -p "$WORK" "$OUT"\nattempt true\nfinish_steps 1\n').returncode, 1)
 

@@ -90,8 +90,8 @@ colour and depth, then any further attachment the caller lists in
   size, so a picture drawn at a new size carves anew, and none keeps pixels
   from one picture to the next.
 - A view with `format == 0` reserves no scratch pixels.
-- A development build's render context sizes its scratch for one debug
-  view's pixels from the first frame, so showing a view takes no larger block.
+- The render context's scratch grows for a debug view's pixels when the view
+  first shows.
 - One whose `clear` hook is NULL is not cleared. Depth and tiles have NULL
   clear hooks and use only colour and depth in their `show` hooks.
 
@@ -123,7 +123,7 @@ up to 65535 clusters.
 
 The meshlets view along the same flythrough, one hue per cluster:
 
-![The meshlets view along a flythrough](../../images/render/sponza-meshlets.gif)
+![The meshlets view along a flythrough](../../images/render/sponza-meshlets.webp)
 
 | Hook | Meshlets |
 |---|---|

@@ -61,7 +61,7 @@ Each chirp block resets the detectors for a fresh window. The top panel tracks
 chirp frequency and the current block. Below, each detector's amplitude is plotted
 against sweep frequency and peaks as the tone passes it.
 
-![Top: a linear chirp's frequency over time with a cursor at the current block. Bottom: three fixed-frequency detectors' amplitude against sweep frequency, peaking as the chirp passes each](../images/math/goertzel-sweep.gif)
+![Top: a linear chirp's frequency over time with a cursor at the current block. Bottom: three fixed-frequency detectors' amplitude against sweep frequency, peaking as the chirp passes each](../images/math/goertzel-sweep.webp)
 
 ## Equal-temperament pitch
 

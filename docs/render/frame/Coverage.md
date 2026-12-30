@@ -98,23 +98,23 @@ direction; if neither fits it uses flat. Channels never clamp independently.
 
 <table>
 <tr><th>Look</th><th>Picture</th><th>Amplified difference from SMOOTH</th></tr>
-<tr><td>SMOOTH (4/0 FLAT)</td><td><img src="../../images/render/sponza-small-fill-smooth.gif" width="100%" alt="SMOOTH"></td><td></td></tr>
-<tr><td>FAST (12/16 FLAT)</td><td><img src="../../images/render/sponza-small-fill-fast.gif" width="100%" alt="FAST (12/16 FLAT)"></td><td><img src="../../images/render/sponza-small-fill-fast-diff.gif" width="100%" alt="FAST (12/16 FLAT) difference"></td></tr>
-<tr><td>12/16 GRAIN</td><td><img src="../../images/render/sponza-small-fill-grain.gif" width="100%" alt="Hue-safe grain"></td><td><img src="../../images/render/sponza-small-fill-grain-diff.gif" width="100%" alt="Grain difference"></td></tr>
-<tr><td>12/16 DITHER</td><td><img src="../../images/render/sponza-small-fill-dither.gif" width="100%" alt="Ordered vertex colours"></td><td><img src="../../images/render/sponza-small-fill-dither-diff.gif" width="100%" alt="Dither difference"></td></tr>
+<tr><td>SMOOTH (4/0 FLAT)</td><td><img src="../../images/render/sponza-small-fill-smooth.webp" width="100%" alt="SMOOTH"></td><td></td></tr>
+<tr><td>FAST (12/16 FLAT)</td><td><img src="../../images/render/sponza-small-fill-fast.webp" width="100%" alt="FAST (12/16 FLAT)"></td><td><img src="../../images/render/sponza-small-fill-fast-diff.webp" width="100%" alt="FAST (12/16 FLAT) difference"></td></tr>
+<tr><td>12/16 GRAIN</td><td><img src="../../images/render/sponza-small-fill-grain.webp" width="100%" alt="Hue-safe grain"></td><td><img src="../../images/render/sponza-small-fill-grain-diff.webp" width="100%" alt="Grain difference"></td></tr>
+<tr><td>12/16 DITHER</td><td><img src="../../images/render/sponza-small-fill-dither.webp" width="100%" alt="Ordered vertex colours"></td><td><img src="../../images/render/sponza-small-fill-dither-diff.webp" width="100%" alt="Dither difference"></td></tr>
 </table>
 
-Clips show the same full renderer frames and camera window, one look per GIF.
+Clips show the same full renderer frames and camera window, one look per clip.
 The [temporal method](../../tools/Render-Harness.md#temporal-video-columns)
 measures triangle-scale pops; the difference clips also show spatial noise.
 
-<!-- generated: small-fill-temporal sha256=9224619661b168b05f853448e19387d9da984e4d9b1dcd8b6512695b9c1e381a -->
+<!-- generated: small-fill-temporal sha256=583482ba43d5051ef49559d2e7a8e3859b748fc786ca062129276bea4a1e184e -->
 | Look vs SMOOTH | Extra frame-to-frame change (levels of 255) | Blocks popping (>8/255) |
 |---|---|---|
 | SMOOTH (4/0 FLAT) | 0.000 | 0.0000% |
-| FAST (12/16 FLAT) | 0.758 | 1.8761% |
-| 12/16 GRAIN | 0.857 | 2.0538% |
-| 12/16 DITHER | 0.939 | 2.7889% |
+| FAST (12/16 FLAT) | 0.757 | 1.7751% |
+| 12/16 GRAIN | 0.861 | 1.9712% |
+| 12/16 DITHER | 0.925 | 2.6132% |
 <!-- /generated: small-fill-temporal -->
 
 ### Board frame-cost gains when opted in

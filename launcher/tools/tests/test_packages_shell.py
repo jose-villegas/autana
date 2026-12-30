@@ -18,6 +18,8 @@ import port_guard  # noqa: E402,F401  (before device: no test reaches a real boa
 import device  # noqa: E402
 import package_requires  # noqa: E402
 import packages  # noqa: E402
+sys.path.insert(0, str(BUILD.parent))
+from render.engine_sources import engine_sources  # noqa: E402
 
 SHELL = device.git_bash() if os.name == "nt" else shutil.which("sh")
 ALONE = ROOT / "launcher/test/check_packages_alone.sh"
@@ -32,7 +34,8 @@ class FixtureLauncher(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.launcher = Path(temp.name) / "launcher"
-        (self.launcher / "packages").mkdir(parents=True)
+        module = "packages/testkit/cmake/Package.cmake"
+        self.write(module, (ROOT / "launcher" / module).read_text(encoding="utf-8"))
 
     def write(self, path, text=""):
         target = self.launcher / path
@@ -53,12 +56,20 @@ class PackageListing(FixtureLauncher):
     def setUp(self):
         super().setUp()
         for name in ("alpha", "beta"):
+            self.write(f"packages/{name}/CMakeLists.txt")
             self.write(f"packages/{name}/include/{name}/{name}.h")
             self.write(f"packages/{name}/src/deep/{name}.c")
             self.write(f"packages/{name}/src/{name}.h")
             self.write(f"packages/{name}/tests/suite_{name}.c")
             self.write(f"packages/{name}/tests/helper.c")
         self.write("packages/loose/README.md")
+
+    def test_test_only_package_has_suites_but_no_render_target(self):
+        self.write("packages/beta/CMakeLists.txt", "set(beta_test_only TRUE)\n")
+        self.write("packages/beta/bench/suite_speed.c")
+        self.assertEqual(["alpha", "beta"], self.lines("package_list all_packages"))
+        self.assertEqual(["alpha"], self.lines("package_list render_packages"))
+        self.assertIn("packages/beta/bench/suite_speed.c", self.names("package_suites"))
 
     def test_include_roots_are_each_packages_include_folder(self):
         self.assertEqual(["packages/alpha/include", "packages/beta/include"], self.names("package_include_dirs"))
@@ -76,8 +87,8 @@ class PackageListing(FixtureLauncher):
                          self.names("package_suites"))
 
     def test_no_packages_prints_nothing_and_succeeds(self):
-        shutil.rmtree(self.launcher / "packages")
-        (self.launcher / "packages").mkdir()
+        for name in ("alpha", "beta"):
+            shutil.rmtree(self.launcher / "packages" / name)
         for function in ("package_include_dirs", "package_includes", "package_sources", "package_suites"):
             with self.subTest(function=function):
                 self.assertEqual([], self.lines(function))
@@ -250,10 +261,12 @@ class EngineSources(FixtureLauncher):
             (self.launcher / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / "launcher" / name, self.launcher / name)
         (self.launcher / packages.board_include_dir().relative_to(ROOT / "launcher")).mkdir(parents=True)
-        result = subprocess.run(["cmake", "-P", str(self.launcher / "tools/render/engine_sources.cmake")],
-                                capture_output=True, text=True, timeout=120)
-        self.assertEqual(0, result.returncode, result.stderr)
-        return [Path(line).relative_to(self.launcher).as_posix() for line in result.stdout.splitlines()]
+        profile = os.environ.get("DEVICE_PROFILE") or "esp32s3"
+        self.write(f"tools/device/device_profiles/{profile}.sh", "DP_PSRAM_BYTES=123456\n")
+        sources, flags = engine_sources(script=self.launcher / "tools/render/engine_sources.cmake")
+        self.assertIn("-DAPP_ARENA_HOST_PSRAM_BYTES=123456", flags)
+        self.assertIn(f"-I{self.launcher.as_posix()}/test/stubs", flags)
+        return [path.relative_to(self.launcher).as_posix() for path in sources]
 
     def test_every_c_file_below_a_renderer_folder_and_nothing_else(self):
         for name in ("main/render/x.c", "main/render/deep/y.c", "main/render/x.h", "main/anim/z.c",

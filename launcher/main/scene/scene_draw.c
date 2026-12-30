@@ -156,13 +156,18 @@ camera_cut(entity_t camera) {
     }
 }
 
+static bool
+is_drawn(const scene_t* scene) {
+    return scene == active.scene || (scene->root->flags & SCENE_FLAG_ACTIVE) != 0;
+}
+
 static void
 list_drawn_scenes(void) {
     drawn_scenes[0] = active.scene;
     drawn_scene_count = 1;
     for (int i = 0; i < SCENE_ROOTS_MAX; i++) {
         scene_t* scene = scene_ready_at(i);
-        if (scene != NULL && scene != active.scene && (scene->root->flags & SCENE_FLAG_ACTIVE) != 0) {
+        if (scene != NULL && scene != active.scene && is_drawn(scene)) {
             drawn_scenes[drawn_scene_count++] = scene;
         }
     }
@@ -184,7 +189,7 @@ fit_drawn(void) {
     instances = instances > drawn.instance_capacity ? instances : drawn.instance_capacity;
     batches = batches > drawn.batch_capacity ? batches : drawn.batch_capacity;
     size_t end = sizeof(r3d_instance_t) * (size_t)instances;
-    const size_t at = mem_carve(&end, sizeof(r3d_batch_draw_t) * (size_t)batches, _Alignof(r3d_batch_draw_t));
+    const size_t at = MEM_CARVE_ARRAY(&end, r3d_batch_draw_t, batches);
     scene_free_kept(drawn.block);
     drawn.block = scene_allocate_kept(end);
     const bool fits = drawn.block != NULL;
@@ -463,6 +468,40 @@ log_refused(const scene_t* scene) {
              (unsigned)app_heap_free_bytes(), (unsigned)app_heap_largest_block());
 }
 
+/* Has the loaded scenes that are drawn, or those that are not, give up `part`
+ * of their textures; whether any held it. */
+static bool
+give_part(scene_textures_part_t part, bool of_drawn) {
+    bool gave = false;
+    for (int i = 0; i < SCENE_ROOTS_MAX; i++) {
+        scene_t* scene = scene_ready_at(i);
+        gave |= scene != NULL && is_drawn(scene) == of_drawn && scene_textures_give(scene, part);
+    }
+    return gave;
+}
+
+/* Has every loaded scene give up its tints; whether any held them. */
+static bool
+give_tints(void) {
+    bool gave = give_part(SCENE_TEXTURES_TINTS, false);
+    gave |= give_part(SCENE_TEXTURES_TINTS, true);
+    return gave;
+}
+
+/* Has them give up the part that costs the picture least, scenes not drawn
+ * first; false when they hold no more. */
+static bool
+give_textures(scene_textures_part_t* part, bool* of_drawn) {
+    for (int step = 0; step < 2 * SCENE_TEXTURES_PARTS; step++) {
+        if (give_part((scene_textures_part_t)(step / 2), step % 2 == 1)) {
+            *part = (scene_textures_part_t)(step / 2);
+            *of_drawn = step % 2 == 1;
+            return true;
+        }
+    }
+    return false;
+}
+
 void
 scene_set_contact(entity_t renderer, const scene_contact_t* contact) {
     scene_row_t row;
@@ -505,12 +544,38 @@ post_draw(const r3d_span_target_t* target, const r3d_lens_t* lens, void* work, v
     }
 }
 
-/* The tints, once all else the draw needs is known; its frame is gone before
- * the draw's chain starts. */
-static __attribute__((noinline)) void
-fit_tints(int count) {
-    scene_tints_fit(drawn_scenes, drawn_scene_count,
-                    render_context_draw_takes(render_context_main(), drawn.instances, count, &drawn_view));
+/* Takes the scratch the draw of `count` instances needs, for which the textures
+ * give way until it fits, then has the tints made in what it leaves. Its frame
+ * is gone before the draw's chain starts. */
+static __attribute__((noinline)) bool
+fit_draw(const scene_t* scene, int count) {
+    render_context_t* context = render_context_main();
+    const size_t held = context->scratch_bytes;
+    size_t takes;
+    bool fits = render_context_fit(context, drawn.instances, count, &drawn_view, &takes);
+    if (fits && context->scratch_bytes != held && !scene_tints_have_room(takes) && give_tints()) {
+        /* Grown behind the tints it splits what is left: taken again before they are made. */
+        render_context_drop_scratch(context);
+        fits = render_context_fit(context, drawn.instances, count, &drawn_view, &takes);
+    }
+    scene_textures_part_t gave[2] = {SCENE_TEXTURES_TINTS, SCENE_TEXTURES_TINTS}; /* the drawn scenes' last, at 1 */
+    scene_textures_part_t part;
+    bool of_drawn;
+    while (!fits && give_textures(&part, &of_drawn)) {
+        gave[of_drawn] = part;
+        fits = render_context_fit(context, drawn.instances, count, &drawn_view, &takes);
+    }
+    if (gave[0] != SCENE_TEXTURES_TINTS || gave[1] != SCENE_TEXTURES_TINTS) {
+        static const char* const left[SCENE_TEXTURES_PARTS] = {"kept", "read from the pack, slower", "off"};
+        ESP_LOGW("scene", "no room to draw '%s': its textures are %s, hidden scenes' %s", scene->root->id,
+                 left[gave[1]], left[gave[0]]);
+    }
+    if (fits) {
+        scene_tints_fit(drawn_scenes, drawn_scene_count, takes);
+    } else {
+        render_context_skip(context); /* a blank frame's time is not a drawn one's */
+    }
+    return fits;
 }
 
 static void
@@ -538,8 +603,8 @@ draw_active(uint32_t dt_ms, int quarter, int width, int height) {
         raster->light_transfer = scene->light_transfer;
         raster->tonemap_white = scene->tonemap_white;
         render_context_set_batches(render_context_main(), drawn.batch_draws, batches);
-        fit_tints(count);
-        rendered = render_context_draw(render_context_main(), drawn.instances, count, &drawn_view, camera->clear);
+        rendered = fit_draw(scene, count)
+                   && render_context_draw(render_context_main(), drawn.instances, count, &drawn_view, camera->clear);
         if (rendered) {
             render_context_record_frame(render_context_main(), dt_ms);
         }

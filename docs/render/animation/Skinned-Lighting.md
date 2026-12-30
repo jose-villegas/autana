@@ -4,7 +4,7 @@ A skinned mesh is lit on the CPU, one colour per vertex, in each frame its
 pose or lights change. Each vertex's albedo is multiplied by the light its
 skinned normal receives, then tone mapped and gamma encoded like the bake.
 
-![Albedo, the light from the ambient and from each of four lights alone, and the albedo lit by their sum, over a gallop](../images/skin-light-terms.gif)
+![Albedo, the light from the ambient and from each of four lights alone, and the albedo lit by their sum, over a gallop](../images/skin-light-terms.webp)
 
 | Term | What it adds |
 |---|---|
@@ -57,7 +57,7 @@ light setter, or a light entity's `SCENE_FLAG_SKIN_DIRTY` or move
 
 ## How normals follow the bones
 
-![The skinned normal as colour, how much blending shortened it, the mesh lit direct and renormalised, and how much darker direct is, over a gallop](../images/skin-light-normals.gif)
+![The skinned normal as colour, how much blending shortened it, the mesh lit direct and renormalised, and how much darker direct is, over a gallop](../images/skin-light-normals.webp)
 
 Each joint's normal palette entry is the inverse-transpose of
 `entity_world * joint_palette`: its cofactor matrix over its determinant. So
@@ -144,7 +144,7 @@ The [host benchmark](#host-comparison)'s variants, each beside its error
 against renormalised float lighting of the source normals; the board table
 above measures packed normals, so its errors differ:
 
-![The capybara lit by each variant over a gallop, each beside its error against the reference](../images/skin-light-sheet.gif)
+![The capybara lit by each variant over a gallop, each beside its error against the reference](../images/skin-light-sheet.webp)
 
 ## Light and transfer
 
@@ -184,9 +184,9 @@ and zero ambient allocates nothing: its skins draw their bind colours.
 
 | Block | Where | Size | Lives while |
 |---|---|---|---|
-| Decode and encode tables | internal RAM, one `r3d_skin_light_transfer_t` per scene | `R3D_SKIN_LIGHT_DECODE_SIZE` uint16 plus one byte per radiance bin | an attached skin and a light or nonzero ambient |
-| Lit colours and normal palette | internal RAM, one block per skin | `R3D_SKIN_LIGHT_CHANNELS` bytes per vertex, a `mat3f_t` per joint | the skin is attached in a lit scene |
-| Irradiance table and its scale | internal RAM, in the scene's `r3d_skin_lights_t` | `R3D_SKIN_LIGHT_TABLE_CELLS` cells | at least one renderer is in table mode |
+| Decode and encode tables | `MEMORY_INTERNAL_FIRST`, one `r3d_skin_light_transfer_t` per scene | `R3D_SKIN_LIGHT_DECODE_SIZE` uint16 plus one byte per radiance bin | an attached skin and a light or nonzero ambient |
+| Lit colours and normal palette | `MEMORY_FAST`, one block per skin | `R3D_SKIN_LIGHT_CHANNELS` bytes per vertex, a `mat3f_t` per joint | the skin is attached in a lit scene |
+| Irradiance table and its scale | `MEMORY_INTERNAL_FIRST`, one `r3d_skin_light_table_t` per scene | `R3D_SKIN_LIGHT_TABLE_CELLS` cells | at least one renderer is in table mode |
 | Scene components, world-light set | PSRAM | the modes table's scene PSRAM bytes | the scene |
 
 The first light allocates every attached skin's block in one transaction; a

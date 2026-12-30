@@ -114,7 +114,7 @@ and shake. The menu's WATER FILL sets the share of the tank's volume, 10 to
 |---|---|
 | `render water fill <percent>` | sets the fill; the water refills on the next frame |
 | `render water tour` | plays the scripted tour, for repeatable timings: upright, tipped right and left, laid back, flat, toward the viewer, upright, then shaken |
-| `render water swing` | plays the swing the GIF below shows: rocked side to side, hard and then calmer, flipped over and straight back twice on the way, leaned back throughout |
+| `render water swing` | plays the swing the clip below shows: rocked side to side, hard and then calmer, flipped over and straight back twice on the way, leaned back throughout |
 | `water.gravity_mm_s2` | the gravity the water runs under; below Earth's, so a 35 mm tank sloshes at a pace a frame can follow |
 | `water.substeps` | substeps per frame (1 to 4, default 2), each an equal share of the frame's simulated time, at most 32 ms |
 | `water.two_core` | 1 (default) runs part of the particle passes, the surface field, its meshing and the shading on core 1, each cut to balance the two cores' times (`job_run_range()`); 0 keeps them on one core |
@@ -277,7 +277,7 @@ the presets vary the copies' geometry, layout and colour modes.
 | `stress-curve-dense` | ![Stress curve dense: cables with more knots over a plane wider than the view](../../../../../docs/images/overview/render-lab-stress-curve-dense.png) | twice the cables with more knots, the first segment very short | segment setup past `R3D_CURVE_SEGMENT_CAP`: the segments over it are dropped, the break in the pattern |
 | `stress-batch-copies` | ![Sponza atrium at the start of the flythrough](../../../../../docs/images/overview/render-lab-stress-batch-copies.png) | the Sponza pack’s batched copies at six poses along the flythrough | lens translation for unrotated copies without a parent transform (`batch.translate`) |
 
-![Butterfly wing motion](../../../../../docs/images/overview/render-lab-butterflies.gif)
+![Butterfly wing motion](../../../../../docs/images/overview/render-lab-butterflies.webp)
 
 The butterfly pack uses unbaked vertex colour. Its wing outline traces
 miziziziz's CC0 texture<sup>[[132]](../../../../../docs/Citations.md#miziziziz-butterfly-2019)</sup>.
@@ -450,7 +450,7 @@ can differ slightly from an unbroken run, which steps clips by frame time.
 | `herd-4` | centre, near, far out and to the side |
 | `herd-8` | the whole pool |
 
-![Herd 8: eight capybaras walking, each clip at the pace of its ground speed](../../../../../docs/images/overview/render-lab-herd.gif)
+![Herd 8: eight capybaras walking, each clip at the pace of its ground speed](../../../../../docs/images/overview/render-lab-herd.webp)
 
 | Part | Owner |
 |---|---|
@@ -474,7 +474,7 @@ generated frame shows the capybara where the last drawn frame put it.
 The capybara uses SILHOUETTE contact coverage with warp off.
 Its darkness is the tunable `capybara_sponza.contact_strength`, in percent of full; it starts at 10.
 
-![Capybara in Sponza: the capybara's run down the atrium, rest to rest, under a third-person camera](../../../../../docs/images/overview/render-lab-capybara-sponza.gif)
+![Capybara in Sponza: the capybara's run down the atrium, rest to rest, under a third-person camera](../../../../../docs/images/overview/render-lab-capybara-sponza.webp)
 
 | What | Owner |
 |---|---|
@@ -554,7 +554,7 @@ all three modes on sponza, in ms:
 | landscape | 42.4 | 30.3 | 31.1 |
 
 The lines follow the panel's rows and darken the clear background too. The
-engine page shows the [presentation GIFs](../../../../../docs/render/frame/Dynamic-Resolution.md#camera-presentation).
+engine page shows the [presentation clips](../../../../../docs/render/frame/Dynamic-Resolution.md#camera-presentation).
 
 ### Debug views
 
@@ -684,7 +684,7 @@ sequenceDiagram
 ```
 
 A flight starts at the speed that crosses the scene corner to corner in
-`RENDER_LAB_FLY_CROSSING_S` seconds, whatever its units. The camera's clip
+`FLY_MOTION_CROSSING_S` seconds, whatever its units. The camera's clip
 pauses while it flies. Closing the window, `render fly release`, a scene
 switch or `RENDER_LAB_FLY_IDLE_MS` with no line puts the camera back, its
 clip paused or playing as it was before.
@@ -708,8 +708,8 @@ be checked to have measured the same thing.
 |---|---|
 | `render-lab-bistro-flight.webp` | the Bistro street's whole camera path at twice its speed, textured; its [full-size video](../../../../../docs/tools/Render-Harness.md#flight-videos) keeps the path's speed |
 | `render-lab-sponza-flight.webp` | Sponza's whole flythrough, textured, with a full-size video too |
-| `render-lab-capybaras.webp` | the capybara, lit by Sponza's [light probes](../../../../../docs/render/frame/Light-Probes.md), galloping past the textured atrium's curtains, then through black to the herd |
-| `render-lab-herd.gif` | the biggest herd (`herd-8`) walking for 12 s, each clip at the pace of its ground speed, as the camera turns a fifth of the way round it from closer than its home view (`render_lab.orbit_zoom`) |
+| `render-lab-capybaras.webp` | the capybara, lit by Sponza's [light probes](../../../../../docs/render/frame/Light-Probes.md), galloping past the textured atrium's curtains and idling as the small one runs up behind it, then through black to the herd |
+| `render-lab-herd.webp` | the biggest herd (`herd-8`) walking for 12 s, each clip at the pace of its ground speed, as the camera turns a fifth of the way round it from closer than its home view (`render_lab.orbit_zoom`) |
 | `render-lab-water.webp` | the water scene's swing (`render water swing`): rocked side to side, hard and then calmer, flipped over and straight back twice on the way, leaned back so the surface shows, in the `FAST - DITHER` small fill; landscape, as the other clips |
 
 The [warp comparison](../../../../../docs/render/frame/Contact-Shadows.md#light-warp) pairs clips
@@ -851,8 +851,6 @@ matching reference views.
 the bake placed by a moving model. Each frame-cost row reports mean,
 worst, median and p95 before presentation, with stage splits at those same poses.
 The rows draw with the engine's default render settings, thin curves included.
-Captures of builds before db8f32cc6 drew no curves, so their means read 1.2 to
-1.6% lower: that step in a row's history is the curves, not a regression.
 The pixel-equivalence checks in that suite and the camera checks in
 `suite_sponza.c` use `SPONZA_POSE_EVERY_MS`.
 

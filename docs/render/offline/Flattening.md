@@ -59,11 +59,37 @@ setting is off is skipped.
 What is left may become [curves](Mesh-Import.md#curves) or be
 [thinned](Mesh-Import.md#thin), and is simplified to the budget.
 
+## What it saves
+
+Bistro's street, baked twice with the same allowed error: with the three
+settings, and without them. The error is a distance in the shape. It says nothing
+of lettering or of light, so the same error is not the same picture.
+
+![A gallery's sign on a house front: the source, the street without the three settings and with them](../../images/render/flattening-sign.png)
+
+Without them, the sign's lettering is gone, its window has collapsed and the
+pier beside it is bent. With them all three hold, and the
+[losses](#what-you-lose) show at the right.
+
+Above each picture is the count of triangles its view draws: fewer with the
+settings, at the sign, the [balcony](#walls) and the [hedge](#dense-plants).
+
+- **At the street's triangle limit** the side without the settings would have to
+  allow a larger error, and look worse than it does here.
+- **The three settings changed together**, so the counts do not say what one of
+  them saves. What none of them takes goes on to the cards and the simplifier.
+- **The pictures** show both streets before the
+  [appearance fit](Appearance-Fit.md).
+
+[`flattening_figures.py`](../../../launcher/demo/bistro/flattening_figures.py)
+draws them and counts the triangles. Its street without the settings is a bake
+made by hand.
+
 ## What you lose
 
 | Loss | Why |
 |---|---|
-| Relief | A picture is flat: frames, sills and panes share one plane, which shows close up and at a slant. |
+| Relief | A picture is flat: frames, sills and panes share one plane, which shows close up and at a slant. The bars before the gallery's window end up as a print on it. |
 | Light | A wall's light and shadows are printed in its texels. A sign or a plant holds its light at its corners, so a shadow's edge across it blurs. |
 | Sharpness | Nearer than the distance its texels were sized for, a picture shows them. |
 | Coarser levels | Its triangles are the same at every distance ([levels](../frame/Levels-of-Detail.md)). |
@@ -112,7 +138,7 @@ returns.
 ## Signs
 
 Without `pictures`, a sign has one colour a corner on a simplified board, and its
-lettering turns to mush.
+lettering is gone, as on the [gallery's sign](#what-it-saves).
 
 ### How a sign is found
 
@@ -191,6 +217,12 @@ starts with `no flat board:`, followed by one from above or one of these:
 A wall is a connected upright stretch in one plane, whatever objects it is built
 from. Its outline is a drawn pixel off at most where a probe is nearest.
 
+![A corner house with a balcony: the source, the street without the three settings and with them](../../images/render/flattening-balcony.png)
+
+With `walls` the round window, the white house's windows and the stone edges of
+the brick house are back. The dark shop front at the bottom gains nothing: its
+panels blur, and its round vent, still a disc without `walls`, is only spots.
+
 | Part | What becomes of it |
 |---|---|
 | Panes, blinds and frames the outline closes around | Go with the wall, each part whole |
@@ -237,6 +269,12 @@ wall's own texel. Letters on a board of their own are a [sign](#signs).
 `bodies` takes the plants that are as good as solid before the cards and the
 thinning see their leaves. A hedge or a potted ball becomes its footprint, holes
 included, raised along its outline from the side.
+
+![A clipped hedge on a pavement: the source, the street without the three settings and with them](../../images/render/flattening-hedge.png)
+
+Without `bodies` the simplifier gets this hedge as loose leaves, and at the
+street's error it leaves large shards. Some of the street's other hedges become
+cards.
 
 The shape alone decides:
 

@@ -15,6 +15,9 @@ spp = 4
 | `directions` | Positive Fibonacci sphere direction count, default in [`sh_probe_settings.py`](../../../launcher/tools/r3d/sh_probe_settings.py) |
 | `spp` | Positive independent paths per direction, default in [`sh_probe_settings.py`](../../../launcher/tools/r3d/sh_probe_settings.py) |
 
+Use [`read-probes` and `set-probes`](../scene/Scene-Files.md#editing-probe-settings)
+to inspect defaults as JSON or edit the request while keeping comments and layout.
+
 ```sh
 python launcher/tools/bake/bake.py list PATH --kind sh_probes
 python launcher/tools/bake/bake.py bake PATH --kind sh_probes --out OUTPUT

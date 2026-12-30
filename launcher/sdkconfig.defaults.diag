@@ -10,6 +10,7 @@
 # second one on for you, and silently drops SELFTEST if it is missing.
 CONFIG_LAUNCHER_SELFTEST=y
 CONFIG_LAUNCHER_DEVELOPMENT=y
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
 # No task watchdog in the diag image. The self-test runs everything in the
 # main task without yielding, so IDLE starvation is expected rather than a

@@ -54,7 +54,7 @@ expanded to 24 bits. render_compare.sh drives this.
 frames and writes one H.264 .mp4 of A | B | heatmap per frame, each panel
 labelled, plus with --csv one line of numbers per frame. The AVIs come from
 the renderer's own encoder; ffmpeg only packs the composed frames, as
-render_doc_images.sh does for its GIFs. --fps defaults to the AVIs' rate.
+render_doc_images.sh does for its clips. --fps defaults to the AVIs' rate.
 
 Reference scores report mean pixelwise CIE76 dE, mean dE after a 6 px Gaussian
 blur, mean LDR-FLIP perceptual error (Andersson et al. 2020), and mean Rec.709
@@ -912,7 +912,7 @@ class ReferenceVideoWriter:
 
 
 def video_sheet(rows, out, label_a, label_b, fps, crop):
-    """Synchronous video pairs as labelled rows, cropped identically, sampled into one GIF."""
+    """Synchronous video pairs as labelled rows, cropped identically, sampled into one clip."""
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
     from docs.figures import save_animation
     runs = [read_video(path) for _, a, b in rows for path in (a, b)]

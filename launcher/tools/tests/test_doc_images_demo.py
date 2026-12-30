@@ -262,16 +262,16 @@ class DocImageFailureTest(unittest.TestCase):
             for stem in ("gallery-depth", "gallery-view-two-words", "gallery-missing", "unknown-depth", "settle",
                          "gallery-small-fill-smooth", "gallery-small-fill-fast-diff",
                          "gallery-small-fill-dither-diff", "gallery-small-fill-grain-diff"):
-                (images / f"{stem}.gif").touch()
+                (images / f"{stem}.webp").touch()
             done = subprocess.run(["sh", str(tools / "render_doc_images.sh"), "--orphans"],
                                   cwd=images, capture_output=True, text=True)
             self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-            self.assertNotIn("orphan render/gallery-depth.gif", done.stdout)
+            self.assertNotIn("orphan render/gallery-depth.webp", done.stdout)
             self.assertNotIn("orphan render/gallery-small-fill-", done.stdout)
-            self.assertNotIn("orphan render/gallery-view-two-words.gif", done.stdout)
-            self.assertIn("orphan render/gallery-missing.gif", done.stdout)
-            self.assertIn("orphan render/unknown-depth.gif", done.stdout)
-            self.assertIn("orphan render/settle.gif", done.stdout)
+            self.assertNotIn("orphan render/gallery-view-two-words.webp", done.stdout)
+            self.assertIn("orphan render/gallery-missing.webp", done.stdout)
+            self.assertIn("orphan render/unknown-depth.webp", done.stdout)
+            self.assertIn("orphan render/settle.webp", done.stdout)
 
     def test_scratch_bake_packs_the_replacement_and_renders_its_object(self):
         with tempfile.TemporaryDirectory() as directory:

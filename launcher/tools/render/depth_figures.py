@@ -12,8 +12,8 @@ each cut to the window where the fit removes the most flips (a pixel that
 changes for one frame and back: surfaces fighting), enlarged without
 smoothing. Beside it, <stem>-diff.png is the frame the two settings differ
 most in, whole, as render_compare's sheet (near_z | fit | difference), with
-its .crops.png of the places they differ most; <stem>.gif plays the window's
-frames, one setting above the other, slowed to GIF_FRAME_MS so the flips show.
+its .crops.png of the places they differ most; <stem>.webp plays the window's
+frames, one setting above the other, slowed to CLIP_FRAME_MS so the flips show.
 """
 
 import argparse
@@ -34,7 +34,7 @@ WINDOW = (160, 96)  # the cut, in rendered pixels: wide enough to read the place
 ZOOM = 2  # the cut's enlargement
 CHANGE = 24  # summed RGB difference that counts a pixel as changed
 SETTINGS = (("depth scaled by near_z", 0), ("depth scaled by the fit", 1))
-GIF_FRAME_MS = 250  # each frame of --gif: slow enough to see one frame's flip
+CLIP_FRAME_MS = 250  # each frame of the clip: slow enough to see one frame's flip
 
 
 def render(args, frame, fit):
@@ -101,7 +101,7 @@ def main(argv=None):
     save_png(compare_sheet([("", a, b)], None, *labels), diff)
     write_crops([(at(k), [a, b], find_clusters(a, b, None))], crops_path(diff), labels)
     save_animation([np.concatenate([np.asarray(cut) for cut in pair], axis=0) for pair in zip(*cuts.values())],
-                   args.out.with_suffix(".gif"), GIF_FRAME_MS)
+                   args.out.with_suffix(".webp"), CLIP_FRAME_MS)
 
 
 if __name__ == "__main__":

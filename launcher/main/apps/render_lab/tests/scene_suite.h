@@ -24,8 +24,8 @@ scene_suite_load(const char* key) {
     return (scene_suite_t){lab_scene_load("scene_suite", failure, sizeof failure, key, key), mark};
 }
 
-/* The frame scratch comes from the arena too, and stays while the suite holds
- * another scene, so it goes before the rewind. */
+/* The frame scratch stays while the suite holds another scene, so it is
+ * dropped here: each load takes its own. */
 static inline void
 scene_suite_release(scene_suite_t* s) {
     scene_release(s->scene);

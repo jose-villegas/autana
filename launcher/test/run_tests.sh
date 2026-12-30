@@ -60,7 +60,6 @@ TEST_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 MAIN_DIR=$(CDPATH= cd -- "$TEST_DIR/../main" && pwd)
 # shellcheck disable=SC1007
 LAUNCHER_DIR=$(CDPATH= cd -- "$TEST_DIR/.." && pwd)
-TLSF_DIR="$LAUNCHER_DIR/../third_party/tlsf"
 # A build dir holds one host_tests binary and its logs, so runs in one dir
 # take turns (build_lock.py, below); --build-dir lets two runs (two terminals,
 # a sweep script beside a manual run) go at once.
@@ -116,6 +115,14 @@ HOST_HEAP_ARENA_ALWAYSINTERNAL_BYTES=$(device_profile_require DP_SPIRAM_ALWAYSIN
 # heap_arena.c with every define the real compile has.
 HEAP_ARENA_DEFINES="-DHOST_HEAP_ARENA -DHOST_HEAP_ARENA_BYTES=$HOST_HEAP_ARENA_BYTES -DHOST_HEAP_ARENA_PSRAM_BYTES=$HOST_HEAP_ARENA_PSRAM_BYTES -DHOST_HEAP_ARENA_ALWAYSINTERNAL_BYTES=$HOST_HEAP_ARENA_ALWAYSINTERNAL_BYTES"
 
+if ! command -v cmake > /dev/null 2>&1; then
+    echo "No CMake found." >&2
+    echo "  Windows: winget install Kitware.CMake" >&2
+    echo "  Debian:  sudo apt install cmake" >&2
+    exit 1
+fi
+# shellcheck source=../tools/build/packages.sh
+. "$TEST_DIR/../tools/build/packages.sh"
 SOURCES="
 $TEST_DIR/host_main.c
 $TEST_DIR/clock_fake.c
@@ -123,9 +130,7 @@ $TEST_DIR/stubs/clock_sync_stub.c
 $TEST_DIR/input_fake.c
 $TEST_DIR/suites.c
 $TEST_DIR/timing.c
-$LAUNCHER_DIR/packages/testkit/harness/bench.c
-$LAUNCHER_DIR/packages/testkit/harness/cleanup.c
-$LAUNCHER_DIR/packages/testkit/harness/registry.c
+$(package_list testkit_harness "$LAUNCHER_DIR")
 $TEST_DIR/frame_profile.c
 $TEST_DIR/ui_probe.c
 $TEST_DIR/heap_arena.c
@@ -194,16 +199,12 @@ $MAIN_DIR/../tools/r3d/triangle_sizes.c
 
 # The engine's drawing, assets, tune, jobs, pending requests and renderer: autana::render_engine's
 # own list (tools/render/engine_sources.cmake), read rather than repeated.
-if ! command -v cmake > /dev/null 2>&1; then
-    echo "No CMake found." >&2
-    echo "  Windows: winget install Kitware.CMake" >&2
-    echo "  Debian:  sudo apt install cmake" >&2
-    exit 1
-fi
 # cmake, like make below, is a native program and reads native paths.
 . "$TEST_DIR/../../scripts/lib/native_path.sh"
+ENGINE=$(cmake -DENGINE_PART=tests -P "$(to_native "$LAUNCHER_DIR/tools/render/engine_sources.cmake")")
+ENGINE_FLAGS=$(printf '%s\n' "$ENGINE" | awk '/^-I/ { print "-I"; print substr($0, 3) }')
 SOURCES="$SOURCES
-$(cmake -P "$(to_native "$LAUNCHER_DIR/tools/render/engine_sources.cmake")")"
+$(printf '%s\n' "$ENGINE" | sed '/^-/d')"
 # shellcheck source=../tools/build/ui_sources.sh
 . "$LAUNCHER_DIR/tools/build/ui_sources.sh"
 for shared_source in $UI_SOURCES; do
@@ -211,9 +212,6 @@ for shared_source in $UI_SOURCES; do
 $LAUNCHER_DIR/$shared_source"
 done
 
-# Every package's sources and suites, found the same way (tools/build/packages.sh).
-# shellcheck source=../tools/build/packages.sh
-. "$TEST_DIR/../tools/build/packages.sh"
 SOURCES="$SOURCES
 $(package_sources "$LAUNCHER_DIR")
 $(package_suites "$LAUNCHER_DIR")"
@@ -278,7 +276,7 @@ case "${1:-}" in
             $(firmware_includes "$LAUNCHER_DIR") \
             -I "$TEST_DIR" $(testkit_includes "$TEST_DIR/..") -I "$TEST_DIR/stubs" \
             -I "$TEST_DIR/../components/microui/include" \
-            -I "$TLSF_DIR" -I "$TLSF_DIR/include" \
+            "$ENGINE_FLAGS" \
             -I "$TEST_DIR/../tools/gen" -I "$TEST_DIR/../tools/r3d" $HEAP_ARENA_DEFINES \
             -include "$TEST_DIR/timing.h"
         exit 0
@@ -418,8 +416,8 @@ FIRMWARE_INC=""
 for include_dir in $(firmware_include_dirs "$LAUNCHER_DIR"); do
     FIRMWARE_INC="$FIRMWARE_INC -I $(native "$include_dir")"
 done
-TLSF_N=$(native "$TLSF_DIR")
-COMMON_INC="-I $TLSF_N -I $TLSF_N/include $FIRMWARE_INC -I $TEST_N $(testkit_includes "$LAUNCHER_N") -I $TEST_N/stubs"
+ENGINE_FLAGS=$(printf '%s\n' "$ENGINE_FLAGS" | squash | paste -sd ' ' -)
+COMMON_INC="$ENGINE_FLAGS $FIRMWARE_INC -I $TEST_N $(testkit_includes "$LAUNCHER_N") -I $TEST_N/stubs"
 TEST_INC="$COMMON_INC -I $LAUNCHER_N/components/microui/include -I $LAUNCHER_N/tools/gen -I $LAUNCHER_N/tools/r3d"
 LDFLAGS="-Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free -Wl,--wrap=asset_store_load -Wl,--wrap=asset_store_backend_report -Wl,--wrap=job_try_core1 -Wl,--wrap=job_run_steered -Wl,--wrap=draw_line_ex -pthread -lm"
 
@@ -437,7 +435,7 @@ SU_LIST="$BUILD_DIR/su_sources.txt"
 SU_SOURCES=""
 for f in $SOURCES; do
     case "$f" in
-        "$TEST_DIR"/* | "$LAUNCHER_DIR/packages/testkit/harness"/* | */suite_*.c) SU_SOURCES="$SU_SOURCES $f" ;;
+        "$TEST_DIR"/* | */packages/testkit/harness/* | */suite_*.c) SU_SOURCES="$SU_SOURCES $f" ;;
     esac
 done
 printf '%s\n' $SU_SOURCES | sed '/^$/d' | to_native | squash >"$SU_LIST"

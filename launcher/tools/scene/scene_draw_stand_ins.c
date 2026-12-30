@@ -2,9 +2,8 @@
  * scene_draw.c stand-ins for host tools that run the scene without drawing: with no camera_activate() no scene is
  * active, where scene_draw.c's versions do nothing too; linking scene_draw.c needs the whole renderer source
  * list. Any drawing call still fails to link. scene_host.py lists this beside the scene sources.
- * The render context scene.c lends its scratch to is stood in for the same reason: without drawing there is no
- * context, so scene.c's calls on it have nothing to set or drop; and no frame is recorded, so the skin system's
- * notes to the recorder go nowhere.
+ * The render context whose scratch scene.c drops is stood in for the same reason: without drawing there is none
+ * to drop; and no frame is recorded, so the skin system's notes to the recorder go nowhere.
  */
 #include <stdlib.h>
 
@@ -17,12 +16,6 @@
 render_context_t*
 render_context_main(void) {
     return NULL;
-}
-
-void
-render_context_set_take(render_context_t* context, memory_take_fn take) {
-    (void)context;
-    (void)take;
 }
 
 void

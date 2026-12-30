@@ -1,8 +1,9 @@
 #include "physics/fluid/flip3.h"
 
 #include <math.h>
-
 #include <string.h>
+
+#include "collections/mem.h"
 #include "math/scalar/mathf.h"
 #include "math/scalar/mathi.h"
 
@@ -21,11 +22,6 @@ enum { KIND_SOLID, KIND_AIR, KIND_FLUID };
 
 #define FLIP3_STAGE_NAME(id, name) name,
 const char* const flip3_stage_names[FLIP3_STAGE_COUNT] = {FLIP3_STAGES(FLIP3_STAGE_NAME)};
-
-static size_t
-align_up(size_t n) {
-    return mathi_size_ceil(n, BLOCK_ALIGN);
-}
 
 static float
 axis_of(vec3f_t v, int axis) {
@@ -66,22 +62,12 @@ flip3_grid_bytes(const flip3_config_t* c) {
         return 0;
     }
     const size_t n = (size_t)grid_along(c, 0) * (size_t)grid_along(c, 1) * (size_t)grid_along(c, 2);
-    return (GRID_FLOATS * align_up(n * sizeof(float))) + (2 * align_up(n));
+    return (GRID_FLOATS * mem_align_up(n * sizeof(float), BLOCK_ALIGN)) + (2 * mem_align_up(n, BLOCK_ALIGN));
 }
 
 size_t
 flip3_particle_bytes(const flip3_config_t* c) {
-    if (!config_ok(c)) {
-        return 0;
-    }
-    return 2 * align_up((size_t)c->max_particles * sizeof(vec3f_t));
-}
-
-static void*
-carve(uint8_t** at, size_t bytes) {
-    void* p = *at;
-    *at += align_up(bytes);
-    return p;
+    return config_ok(c) ? 2 * mem_align_up((size_t)c->max_particles * sizeof(vec3f_t), BLOCK_ALIGN) : 0;
 }
 
 bool
@@ -112,14 +98,14 @@ flip3_init(flip3_t* f, const flip3_config_t* c, void* grid, void* particles) {
     }
 
     const size_t n = (size_t)f->nx * (size_t)f->ny * (size_t)f->nz;
-    uint8_t* g = grid;
+    size_t end = 0;
     float** floats[GRID_FLOATS] = {&f->u, &f->v, &f->w, &f->prev_u, &f->prev_v, &f->prev_w, &f->density};
     for (int i = 0; i < GRID_FLOATS; i++) {
-        *floats[i] = carve(&g, n * sizeof(float));
+        *floats[i] = (void*)((uint8_t*)grid + mem_carve(&end, n * sizeof(float), BLOCK_ALIGN));
         memset(*floats[i], 0, n * sizeof(float));
     }
-    f->kind = carve(&g, n);
-    f->sides = carve(&g, n);
+    f->kind = (uint8_t*)grid + mem_carve(&end, n, BLOCK_ALIGN);
+    f->sides = (uint8_t*)grid + mem_carve(&end, n, BLOCK_ALIGN);
     for (int x = 0; x < f->nx; x++) {
         for (int y = 0; y < f->ny; y++) {
             for (int z = 0; z < f->nz; z++) {
@@ -129,10 +115,10 @@ flip3_init(flip3_t* f, const flip3_config_t* c, void* grid, void* particles) {
         }
     }
 
-    const size_t m = (size_t)c->max_particles;
-    uint8_t* p = particles;
-    f->pos = carve(&p, m * sizeof(vec3f_t));
-    f->vel = carve(&p, m * sizeof(vec3f_t));
+    const size_t bytes = (size_t)c->max_particles * sizeof(vec3f_t);
+    end = 0;
+    f->pos = (void*)((uint8_t*)particles + mem_carve(&end, bytes, BLOCK_ALIGN));
+    f->vel = (void*)((uint8_t*)particles + mem_carve(&end, bytes, BLOCK_ALIGN));
     return true;
 }
 

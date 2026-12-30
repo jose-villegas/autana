@@ -80,6 +80,18 @@ class RefreshBranchTests(unittest.TestCase):
         main = git("rev-parse", "main", cwd=self.remote).strip()
         self.assertEqual(git("rev-parse", "refresh~1", cwd=self.remote).strip(), main)
 
+    def test_a_file_main_deleted_since_the_run_started_stays_deleted_and_a_new_one_lands(self):
+        git("rm", "-q", "docs/images/a.png", cwd=self.main)
+        git("commit", "-q", "-m", "a.png is no longer made", cwd=self.main)
+        git("push", "-q", "origin", "main", cwd=self.main)
+        write(self.run / "docs/images/new.png", "first pixels")
+        derived = []
+        refresh_branch.refresh(self.run, "refresh", "refresh", None, ["docs/images/a.png", "docs/images/new.png"],
+                               derive=lambda root, images: derived.extend(images))
+        self.assertEqual(self.branch_file("docs/images/new.png"), "first pixels")
+        self.assertNotIn("docs/images/a.png", git("ls-tree", "-r", "--name-only", "refresh", cwd=self.remote))
+        self.assertEqual(derived, ["docs/images/new.png"])
+
     def test_files_alone_need_no_tables(self):
         write(self.run / "launcher/idf-pin.json", "{}\n")
         self.assertTrue(refresh_branch.refresh(self.run, "refresh", "refresh", None, ["launcher/idf-pin.json"]))

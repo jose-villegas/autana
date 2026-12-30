@@ -17,7 +17,7 @@ PRODUCER = Producer(area="render", needs=("host", "bakes"),
                          "--render", "--scene sponza --camera lion --no-hud --frames 303 --dt 33"
                                      " --set render.lod.tolerance_px=4",
                          "--morph", "sponza.atrium_fitted_full", "--out", "{out}"),
-                    outputs=("lod-blend-pop.gif", "lod-blend-pop.png"))
+                    outputs=("lod-blend-pop.webp", "lod-blend-pop.png"))
 
 if __name__ == "__main__":
     main()

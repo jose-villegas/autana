@@ -35,6 +35,8 @@ test_bits8_sets_only_its_own_flag_bit_zero_first(void) {
 static void
 test_bits32_sets_only_its_own_flag_bit_zero_first(void) {
     uint32_t bits[BITS32_WORDS(FLAGS)] = {0};
+    TEST_ASSERT_EQUAL_HEX32(UINT32_C(1) << 31, BITS32_MASK(31));
+    TEST_ASSERT_EQUAL_HEX32(1, BITS32_MASK(BITS32_WORD_BITS));
     bits32_set(bits, 31);
     bits32_set(bits, 32);
     TEST_ASSERT_EQUAL_HEX32(UINT32_C(1) << 31, bits[0]);
@@ -42,6 +44,15 @@ test_bits32_sets_only_its_own_flag_bit_zero_first(void) {
     for (size_t i = 0; i < FLAGS; i++) {
         TEST_ASSERT_EQUAL(i == 31 || i == 32, bits32_get(bits, i));
     }
+}
+
+static void
+test_bits32_any_checks_only_the_requested_words(void) {
+    const uint32_t bits[] = {0, UINT32_MAX};
+    TEST_ASSERT_FALSE(bits32_any(bits, 1));
+    TEST_ASSERT_TRUE(bits32_any(bits, 2));
+    TEST_ASSERT_FALSE(bits32_any(bits + 1, 0));
+    TEST_ASSERT_TRUE(bits32_any(bits + 1, 1));
 }
 
 static void
@@ -72,6 +83,7 @@ test_bits32_put_reports_changes_and_preserves_neighbours(void) {
 void
 run_bits_suite(void) {
     RUN_TEST(test_bits32_put_reports_changes_and_preserves_neighbours);
+    RUN_TEST(test_bits32_any_checks_only_the_requested_words);
     RUN_TEST(test_bits32_run_sets_count_bits_from_first);
     RUN_TEST(test_bits_counts_round_up_to_whole_storage);
     RUN_TEST(test_bits8_sets_only_its_own_flag_bit_zero_first);

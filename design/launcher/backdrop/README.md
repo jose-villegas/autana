@@ -1,7 +1,7 @@
 # Launcher backdrop reference
 
 The launcher backdrop's reference look: a PSP-XMB-style field of ridge
-layers, the front fill's edge being the ridge itself. `pluck.gif` is a host
+layers, the front fill's edge being the ridge itself. `pluck.webp` is a host
 mock, not a firmware capture, of the look moving: a tap at 0.5 s and a
 strum at 2.5 s. `backdrop_mock.py` renders it from the firmware defaults.
 

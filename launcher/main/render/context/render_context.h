@@ -73,7 +73,6 @@ typedef struct {
     void* scratch;
     size_t scratch_bytes;
     raster_curve_storage_t curve_storage;
-    memory_take_fn take; /* where the scratch comes from; NULL is the heap */
     int scale_percent;
     resolution_step_t raster_size;
     render_settings_t settings;       /* the caller's own */
@@ -167,16 +166,10 @@ render_context_t* render_context_main(void);
  * last; a release build records nothing. */
 void render_context_record_frame(const render_context_t* context, uint32_t dt_ms);
 
-/* Drops the scratch block and returns every setting but `take` to its default. */
+/* Drops the scratch block and returns every setting to its default. */
 void render_context_release(render_context_t* context);
 
-/* Takes the scratch from `take` from now on; NULL is the heap. A taken block
- * is only dropped here, never freed: its lender gets it back once
- * render_context_drop_scratch() or render_context_release() has run. */
-void render_context_set_take(render_context_t* context, memory_take_fn take);
-
-/* Forgets the scratch block, freeing it when it came from the heap; the next
- * draw takes one again. */
+/* Frees the scratch block; the next draw takes one again. */
 void render_context_drop_scratch(render_context_t* context);
 
 /* Drops feedback after a camera cut. */
@@ -223,9 +216,6 @@ void render_context_set_dynamic_resolution(render_context_t* context, const reso
 
 /* Development views, or RENDER_DEBUG_VIEW_SHADED to detach the debug view. */
 void render_context_set_debug_view(render_context_t* context, int view);
-/* The pixel format of the debug view with the largest pixels, which the
- * scratch always has room for; 0 in a release build. */
-image_format_t render_context_debug_view_widest(void);
 /* The declared row, or NULL for shaded, an unknown index or a release build. */
 const render_debug_view_t* render_context_debug_view(int view);
 
@@ -237,11 +227,12 @@ int render_context_debug_view_named(const char* name);
 /* Comma-separated names, shaded first, followed by the table order. */
 void render_context_print_debug_views(FILE* out);
 
-/* App-heap bytes render_context_draw() of the same would still take: scratch
- * it lacks, and frame generation's target while that is on. Call after
- * render_context_set_batches(). */
-size_t render_context_draw_takes(render_context_t* context, const r3d_instance_t* instances, int count,
-                                 const render_view_t* view);
+/* Takes the scratch render_context_draw() of the same needs, an outgrown one
+ * freed first; false when it is refused. `still_takes` gets the app-heap bytes
+ * the draw takes besides: frame generation's target while that is on. Call
+ * after render_context_set_batches(). */
+bool render_context_fit(render_context_t* context, const r3d_instance_t* instances, int count,
+                        const render_view_t* view, size_t* still_takes);
 
 /* Draws `count` instances through `view`; false when there is no scratch for it. */
 bool render_context_draw(render_context_t* context, const r3d_instance_t* instances, int count,

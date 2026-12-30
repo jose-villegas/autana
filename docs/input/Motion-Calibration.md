@@ -23,7 +23,7 @@ These figures are not recordings. A host probe adds a scripted offset and scale
 to six ideal poses and runs [rest windows][imu-rest] and [`imu_calib_fit`][imu-fit].
 The plot shows each axis's offset once its pose pair is measured.
 
-![Six accelerometer poses with true down, measured acceleration, and error arrows, next to traces of the rest windows and fitted offsets](../images/input/motion-calibration-round.gif)
+![Six accelerometer poses with true down, measured acceleration, and error arrows, next to traces of the rest windows and fitted offsets](../images/input/motion-calibration-round.webp)
 
 An unplugged round runs on battery, so USB cannot disturb the readings:
 

@@ -13,8 +13,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import refresh_branch  # noqa: E402
 from test_refresh_branch import git, write  # noqa: E402
 
-THUMBNAIL = f"{refresh_branch.THUMBNAILS}/anim/spin.gif"
-ORPHAN = f"{refresh_branch.THUMBNAILS}/old/orphan.gif"
+THUMBNAIL = f"{refresh_branch.THUMBNAILS}/anim/spin.webp"
+ORPHAN = f"{refresh_branch.THUMBNAILS}/old/orphan.webp"
 # The generator: writes the page and a new thumbnail, removes the orphan thumbnail, in the tree it runs in.
 GENERATOR = f'''
 import pathlib, sys

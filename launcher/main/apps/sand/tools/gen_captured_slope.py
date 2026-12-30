@@ -19,9 +19,11 @@ classes appear in it):
 stdlib only - no Pillow. PNG must be 8-bit RGB (colour type 2), no
 interlacing, which is what the capture tool writes.
 """
-import struct
 import sys
-import zlib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
+from gfx.image_io import read_png  # noqa: E402
 
 CELL_PX = 4
 DEST_SCALE = 2
@@ -39,62 +41,6 @@ SAND = cell_make(MAT_SAND, 0)
 WATER = cell_make(MAT_WATER, MASS_MAX)
 
 
-def read_png_rgb8(path):
-    with open(path, "rb") as f:
-        data = f.read()
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError("not a PNG")
-    pos = 8
-    idat = b""
-    w = h = None
-    while pos < len(data):
-        length = struct.unpack(">I", data[pos : pos + 4])[0]
-        ctype = data[pos + 4 : pos + 8]
-        chunk = data[pos + 8 : pos + 8 + length]
-        if ctype == b"IHDR":
-            w, h, bit_depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", chunk)
-            if bit_depth != 8 or color_type != 2 or interlace != 0:
-                raise ValueError("expected 8-bit RGB, non-interlaced")
-        elif ctype == b"IDAT":
-            idat += chunk
-        elif ctype == b"IEND":
-            break
-        pos += 12 + length
-    raw = zlib.decompress(idat)
-
-    bpp = 3
-    stride = w * bpp
-    out = bytearray(w * h * bpp)
-    prev = bytearray(stride)
-    p = 0
-    for y in range(h):
-        ftype = raw[p]
-        p += 1
-        line = bytearray(raw[p : p + stride])
-        p += stride
-        for x in range(stride):
-            a = line[x - bpp] if x >= bpp else 0
-            b = prev[x]
-            c = prev[x - bpp] if x >= bpp else 0
-            if ftype == 0:
-                predictor = 0
-            elif ftype == 1:
-                predictor = a
-            elif ftype == 2:
-                predictor = b
-            elif ftype == 3:
-                predictor = (a + b) // 2
-            elif ftype == 4:
-                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
-                predictor = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
-            else:
-                raise ValueError("unsupported PNG filter type %d" % ftype)
-            line[x] = (line[x] + predictor) & 0xFF
-        out[y * stride : (y + 1) * stride] = line
-        prev = line
-    return w, h, out
-
-
 def classify(r, g, b):
     if r < 20 and g < 20 and b < 20:
         return EMPTY
@@ -109,7 +55,8 @@ def main():
         sys.exit(1)
 
     png_path = sys.argv[1]
-    w, h, px = read_png_rgb8(png_path)
+    image = read_png(Path(png_path).read_bytes(), rgb_only=True)
+    w, h = image.width, image.height
     if w % CELL_PX != 0 or h % CELL_PX != 0:
         raise ValueError("panel size must be a multiple of %d" % CELL_PX)
     src_w, src_h = w // CELL_PX, h // CELL_PX
@@ -119,8 +66,7 @@ def main():
         for cx in range(src_w):
             sx = cx * CELL_PX + CELL_PX // 2
             sy = cy * CELL_PX + CELL_PX // 2
-            i = (sy * w + sx) * 3
-            grid[cy * src_w + cx] = classify(px[i], px[i + 1], px[i + 2])
+            grid[cy * src_w + cx] = classify(*image.pixel(sx, sy))
 
     dest_w, dest_h = src_w * DEST_SCALE, src_h * DEST_SCALE
     dest = [EMPTY] * (dest_w * dest_h)

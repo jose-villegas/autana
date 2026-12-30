@@ -184,7 +184,7 @@ stateDiagram-v2
 A camera closing in on a carved relief down the fitted Sponza atrium:
 finest, switch, dither and morph, at `lod.tolerance_px = 4`.
 
-![A camera closing in on a carved relief in the fitted Sponza atrium: finest, switch, dither and morph side by side](../../images/render/lod-blend-pop.gif)
+![A camera closing in on a carved relief in the fitted Sponza atrium: finest, switch, dither and morph side by side](../../images/render/lod-blend-pop.webp)
 
 ![The square where a switch pops most on that approach, before and at the pop, switched, dithered and morphed, each beside its difference from the finest level](../../images/render/lod-blend-pop.png)
 

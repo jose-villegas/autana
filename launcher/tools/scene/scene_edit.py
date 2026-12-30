@@ -1,15 +1,20 @@
-"""Read and edit scene components and keys files (camera and track form) while preserving their TOML layout, and
+"""Read and edit scene components, probe settings and keys files while preserving their TOML layout, and
 build a clip's TRCK entry.
 
     scene_edit.py read SCENE.scene.toml [--out OUT.json]
     scene_edit.py set SCENE.scene.toml --set NAME.COMPONENT.FIELD=VALUE [...]
     scene_edit.py add-component SCENE.scene.toml NAME COMPONENT [--set COMPONENT.FIELD=VALUE ...]
     scene_edit.py remove-component SCENE.scene.toml NAME COMPONENT
+    scene_edit.py read-probes SCENE.probes.toml [--out OUT.json]
+    scene_edit.py set-probes SCENE.probes.toml [--set KEY=VALUE ...] [--remove KEY ...]
     scene_edit.py read-keys PATH.keys.toml [--out OUT.json]
     scene_edit.py set-keys PATH.keys.toml --key FROM:T:EX,EY,EZ:LX,LY,LZ [...]
     scene_edit.py read-tracks PATH.keys.toml [--out OUT.json]
     scene_edit.py set-tracks PATH.keys.toml --tracks TRACKS.json
     scene_edit.py trck PATH.keys.toml [--tracks TRACKS.json] --out OUT.trck
+
+read-probes returns file, valid, error and keys. Each entry has key, value and line (both null when omitted),
+and default (a number or "automatic" when the scene cannot supply the grid bounds).
 """
 
 import argparse
@@ -26,7 +31,7 @@ import tomlkit
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from anim import keys_file, tracks_asset  # noqa: E402
 from gltf.gltf_read import KEYS_SUFFIX  # noqa: E402
-from r3d import import_settings  # noqa: E402
+from r3d import import_edit, import_settings, sh_probe_settings  # noqa: E402
 from r3d.settings_cli import Refused, add_reader, emit, read_text  # noqa: E402
 
 SCENE_SUFFIX = ".scene.toml"
@@ -164,13 +169,18 @@ def checked_origins(path, origins, count):
         seen.add(origin)
 
 
-def save_scene(path, document):
-    """Replace the file atomically and restore its bytes if the scene refuses the edit."""
-    original = path.read_bytes()
+def document_bytes(document, original):
+    """Keep CRLF on new lines tomlkit inserts into a CRLF file."""
     written = tomlkit.dumps(document)
     if b"\r\n" in original and b"\n" not in original.replace(b"\r\n", b""):
         written = written.replace("\r\n", "\n").replace("\n", "\r\n")
-    replace(path, written.encode("utf-8"))
+    return written.encode("utf-8")
+
+
+def save_scene(path, document):
+    """Replace the file atomically and restore its bytes if the scene refuses the edit."""
+    original = path.read_bytes()
+    replace(path, document_bytes(document, original))
     try:
         load(path)
     except Refused:
@@ -233,6 +243,97 @@ def change_component(path, name, component, adding, assignments):
         table[component] = tomlkit.table()
         table[component].update(fields)
     save_scene(path, document)
+
+
+def probe_scene(path):
+    return path.with_name(path.name.removesuffix(sh_probe_settings.REQUEST_SUFFIX) + SCENE_SUFFIX)
+
+
+def probe_settings(path, data):
+    """The loader opens a scene's sibling, even for an empty request or an edit awaiting validation."""
+    with tempfile.TemporaryDirectory() as folder:
+        request = pathlib.Path(folder) / path.name
+        request.write_bytes(data)
+        try:
+            return vars(sh_probe_settings.load(probe_scene(request)))
+        except (ValueError, OverflowError) as error:
+            raise Refused(str(error).replace(str(request), str(path))) from error
+
+
+def probe_spacing(scene):
+    """Without a camera region the baker needs mesh bounds."""
+    try:
+        camera = import_settings.seal_camera(load(scene))
+        if camera and camera[0] is not None:
+            from r3d.views.probes import spacing_for
+
+            region, near = camera
+            return spacing_for(*region, None, near)
+    except (Refused, ImportError):
+        pass
+    return "automatic"
+
+
+def probe_error(scene):
+    try:
+        sh_probe_settings.load(scene)
+    except (ValueError, OverflowError) as refusal:
+        return str(refusal)
+    return None
+
+
+def read_probes(path):
+    text = read_text(path)
+    defaults = probe_settings(path, b"")
+    scene = probe_scene(path)
+    values, lines = {}, {}
+    error = probe_error(scene)
+    try:
+        values = tomllib.loads(text, parse_float=lambda raw: float(raw) if math.isfinite(float(raw)) else raw)
+    except tomllib.TOMLDecodeError:
+        pass
+    else:
+        for line, kind, parts in import_edit.statements(text):
+            lines.setdefault(parts[0], line)
+            if kind != "key":
+                break
+    keys = [dict(key=name, value=values.get(name), line=lines.get(name),
+                 default=default if default is not None else probe_spacing(scene))
+            for name, default in defaults.items()]
+    return dict(file=str(path), valid=error is None, error=error, keys=keys)
+
+
+def apply_probes(path, assignments, removals):
+    if not assignments and not removals:
+        raise Refused("give --set KEY=VALUE or --remove KEY")
+    original = path.read_bytes()
+    given = "\n".join(assignments)
+    known = probe_settings(path, given.encode("utf-8"))
+    changes = tomllib.loads(given)
+    if len(changes) != len(assignments):
+        raise Refused("give one KEY=VALUE per --set")
+    for name in removals:
+        if name not in known or name in changes:
+            raise Refused(f"--remove {name}: expected a known key without a --set")
+    try:
+        source = tomlkit.parse(original)
+    except tomlkit.exceptions.ParseError as error:
+        raise Refused(f"{path}: {error}") from error
+    document = tomlkit.document()
+    for key, item in source.body:
+        if key is None or key.key not in removals:
+            document.append(key, item)
+        elif item.trivia.comment:
+            document.add(tomlkit.items.Comment(item.trivia))
+    # Equal TOML numbers can have different types. Only preserve the spelling the loader accepts.
+    valid = probe_error(probe_scene(path)) is None
+    for name, value in changes.items():
+        if not valid or document.get(name) != value:
+            document[name] = value
+    written = document_bytes(document, original)
+    probe_settings(path, written)
+    if written != original:
+        replace(path, written)
 
 
 def is_keys_file(path):
@@ -518,6 +619,11 @@ def main(argv=None):
         if operation == "add-component":
             component.add_argument("--set", dest="assignments", action="append", default=[],
                                    metavar="COMPONENT.FIELD=VALUE")
+    add_reader(commands, "read-probes", "probes", "print probe settings and defaults as JSON")
+    probes = commands.add_parser("set-probes", help="change or remove probe settings")
+    probes.add_argument("probes")
+    probes.add_argument("--set", dest="assignments", action="append", default=[], metavar="KEY=VALUE")
+    probes.add_argument("--remove", action="append", default=[], metavar="KEY")
     add_reader(commands, "read-keys", "keys", "print a camera keys file's keys as JSON")
     set_keys = commands.add_parser("set-keys", help="write a camera keys file's whole list of keys")
     set_keys.add_argument("keys")
@@ -541,6 +647,14 @@ def main(argv=None):
             assignments = [parse_assignment(text, scoped=True) for text in getattr(args, "assignments", ())]
             change_component(scene_path(args.scene), args.name, args.component, args.command == "add-component",
                              assignments)
+        elif args.command in ("read-probes", "set-probes"):
+            path = pathlib.Path(args.probes)
+            if not path.name.endswith(sh_probe_settings.REQUEST_SUFFIX):
+                raise Refused(f"{path}: expected a {sh_probe_settings.REQUEST_SUFFIX} file")
+            if args.command == "read-probes":
+                emit(json.dumps(read_probes(path), default=str), args.out)
+            else:
+                apply_probes(path, args.assignments, args.remove)
         elif args.command == "read-keys":
             emit(json.dumps(read_keys(keys_path(args.keys))), args.out)
         elif args.command == "read-tracks":

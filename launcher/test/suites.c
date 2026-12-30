@@ -74,8 +74,7 @@ suites_print_waiting(void) {
     }
     printf(" (skipped suites:");
     int skipped = 0;
-    for (size_t i = 0; i < suites_count(); i++) {
-        const suite_entry_t* suite = suites_at(i);
+    SUITES_FOREACH(suite) {
         if (!suite->on_request && suite_waits(suite->name)) {
             printf(" %s", suite->name);
             skipped++;
@@ -86,16 +85,12 @@ suites_print_waiting(void) {
 
 void
 suites_each(suite_each_fn each, void* context) {
-    for (size_t i = 0; i < suites_count(); i++) {
-        const suite_entry_t* suite = suites_at(i);
-        each(suite, context);
-    }
+    SUITES_FOREACH(suite) { each(suite, context); }
 }
 
 void
 suites_run_all(void) {
-    for (size_t i = 0; i < suites_count(); i++) {
-        const suite_entry_t* suite = suites_at(i);
+    SUITES_FOREACH(suite) {
         if (suite->on_request) {
             continue;
         }
@@ -271,8 +266,7 @@ suites_run_request(const char* request, suite_run_t* run) {
     run->name = request;
     run->name_length = (int)name_length;
 
-    for (size_t i = 0; i < suites_count(); i++) {
-        const suite_entry_t* suite = suites_at(i);
+    SUITES_FOREACH(suite) {
         if (strlen(suite->name) != name_length || strncmp(suite->name, request, name_length) != 0) {
             continue;
         }

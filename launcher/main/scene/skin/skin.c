@@ -49,7 +49,7 @@ scene_skin_light_prepare(scene_t* scene, scene_row_t entity) {
 static bool
 light_table_join(scene_t* scene) {
     if (scene->light_table == NULL) {
-        r3d_skin_light_table_t* table = scene_allocate(sizeof *table, MEMORY_INTERNAL);
+        r3d_skin_light_table_t* table = scene_allocate(sizeof *table, MEMORY_INTERNAL_FIRST);
         if (table == NULL) {
             return false;
         }
@@ -165,6 +165,7 @@ scene_skin_show(scene_t* scene, scene_row_t entity) {
     }
     scene_renderer_t* r = &scene->renderers[scene_renderer_index(scene, entity)];
     r->mesh = skin->storage != NULL ? skin->output.mesh : skin->bind;
+    r->mesh.tints = r->tints;                /* the skin's are as old as its bind */
     r->resident_arrays = SCENE_RESIDENT_ALL; /* a skin's output changes; its bind reads the pack */
     scene_renderer_bound(r);
     scene->animators[entity].dirty = true;

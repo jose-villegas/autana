@@ -2293,6 +2293,12 @@ def until_seconds(lines, seconds):
     time.sleep(max(0.0, deadline - time.monotonic()))
 
 
+def screenshot_summary(state):
+    fields = ("orientation_quarter", "heap_free_bytes", "heap_min_free_bytes",
+              "uptime_us", "cpu_freq_mhz", "temp_c")
+    return [f"{key}={state[key]}" for key in fields if state.get(key) is not None]
+
+
 def screenshot(args, store, board):
     """SCREENSHOT, decoded by read_screenshot()/write_capture() in
     launcher/tools/device/screenshot.py, the one decoder autana's own
@@ -2315,13 +2321,17 @@ def screenshot(args, store, board):
         with open_when_free() as connection:
             png, state_json = screenshot_tool.read_screenshot(connection, args.timeout, on_status=report)
 
+    try:
+        state = json.loads(state_json) if state_json is not None else {}
+    except json.JSONDecodeError:
+        state = {}  # write_capture preserves the raw line.
     if getattr(args, "framebuffer", False):
         image_turn_quarter = 0
         description = "framebuffer bytes"
     elif getattr(args, "as_shown", False):
         try:
-            image_turn_quarter = -json.loads(state_json)["orientation_quarter"] % 4
-        except (KeyError, TypeError, json.JSONDecodeError):
+            image_turn_quarter = -state["orientation_quarter"] % 4
+        except (KeyError, TypeError):
             raise RuntimeError("the capture did not report orientation_quarter for --as-shown")
         description = "as shown"
     else:
@@ -2336,6 +2346,8 @@ def screenshot(args, store, board):
     else:
         print(f"wrote {png_path} (turned {min(degrees, 360 - degrees)} degrees {direction} {description})")
     if state_path:
+        for line in screenshot_summary(state):
+            print(line)
         print(f"wrote {state_path}")
     else:
         print("no SCREENSHOT_STATE line arrived - device state was not captured", file=sys.stderr)

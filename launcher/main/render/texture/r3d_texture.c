@@ -273,6 +273,11 @@ r3d_mesh_textures_open(const asset_view_t* uvs, const asset_pack_t* pack, const 
 }
 
 asset_status_t
+r3d_mesh_textures_to_pack(const asset_pack_t* pack, const char* mesh_id, r3d_mesh_textures_t* block) {
+    return open_materials(pack, mesh_id, block->texturing.material_count, block->materials);
+}
+
+asset_status_t
 r3d_texture_open_uvs(const asset_pack_t* pack, const char* mesh_id, asset_view_t* uvs) {
     return r3d_lit_mesh_open_sibling(pack, mesh_id, R3D_TEXTURE_UVS_NAME_SUFFIX, R3D_TEXTURE_UVS_ASSET, false, uvs);
 }

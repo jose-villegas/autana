@@ -2034,8 +2034,8 @@ COMMAND_GROUPS = (
             "record microphone PCM and codec state", arguments=mic_arguments),
         one("codec", codec, "<reg> [value]", "read or write one codec register", "codec <reg> [value]",
             "development builds: read, or write then read back, one codec register (hex or decimal)"),
-        Command("screenshot", screenshot, "[-o PATH]", "the panel as a PNG plus a JSON state snapshot", (
-            ("screenshot [--as-shown|--framebuffer] [-o PATH]", "PATH.png plus a PATH.json state snapshot; landscape by default"),
+        Command("screenshot", screenshot, "[-o PATH]", "save PNG and JSON, print a summary and file paths", (
+            ("screenshot [--as-shown|--framebuffer] [-o PATH]", "save PATH.png (landscape by default) and PATH.json, then print a state summary and both paths"),
             ("screenshot --frames N -o PATH", "N frames as PATH-00 on: the loop is frozen and stepped a frame between captures, then resumed"),)),
         one("video", video, "-o PATH", "the live panel as an H.264 MP4", "video -o PATH [--fps N] [--seconds S]",
             "live panel windows to an H.264 MP4 plus frames.csv; stdin lines go to the board; development builds", arguments=video_arguments),

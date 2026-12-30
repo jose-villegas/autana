@@ -3,15 +3,7 @@
 # CMakeLists.txt and, for host builds, tools/render/engine_sources.cmake.
 # Sets renderer_sources and defines launcher_glob.
 
-# file(GLOB_RECURSE), re-run at build time except in script mode (cmake -P).
-function(launcher_glob output)
-    if(CMAKE_SCRIPT_MODE_FILE)
-        file(GLOB_RECURSE files ${ARGN})
-    else()
-        file(GLOB_RECURSE files CONFIGURE_DEPENDS ${ARGN})
-    endif()
-    set(${output} ${files} PARENT_SCOPE)
-endfunction()
+include("${CMAKE_CURRENT_LIST_DIR}/../packages/testkit/cmake/Package.cmake")
 
 set(renderer_sources "")
 foreach(renderer_folder render scene anim)

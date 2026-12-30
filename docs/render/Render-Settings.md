@@ -71,7 +71,7 @@ Culling keeps only the clusters, and the instances, that can show in the
 picture ([every stage](frame/Culling.md)). It changes no pixel, so the figure
 is what it saves. The chase below marks each cluster's fate along Bistro's path:
 
-![Bistro's fates from behind the camera](../images/render/cull-bistro-chase.gif)
+![Bistro's fates from behind the camera](../images/render/cull-bistro-chase.webp)
 
 Mean frame stages along Sponza's camera path on the board, culling on and off:
 
@@ -104,7 +104,7 @@ The places they differ most, enlarged:
 
 The artefact moves from frame to frame:
 
-![Consecutive frames of one window, near_z on top and the fit below](../images/render/depth-fit-bistro.gif)
+![Consecutive frames of one window, near_z on top and the fit below](../images/render/depth-fit-bistro.webp)
 
 The fit adds no pass of its own: the cull's walk tracks the nearest bound it
 keeps, and a mesh's curve boxes join it. So `depth_fit` has an effect only

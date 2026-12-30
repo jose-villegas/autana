@@ -23,6 +23,10 @@ gfx_debug_overlay(void) {
     return debug_overlay_on;
 }
 
+/* Borders live only on the panel, so their record must survive the toggles.
+ * Strips need the union of bordered boxes. Bands always go out whole. */
+overlay_borders_t overlay_bordered;
+
 bool leaf_overlay_on;
 
 bool
@@ -487,17 +491,10 @@ overlay_border_gathered(gfx_color_t* slot, recti_t box, int run_start, int run_e
     }
 }
 
-/* Per strip row, the union of the borders its last present drew; empty
- * when none. A border exists only in the bytes sent, never in `present_fb`, so
- * the panel keeps it until that box is sent again, and the dirty tracker never
- * resends what nothing changed in. Outlives the overlay toggles so switching
- * one off still cleans up. */
-recti_t overlay_bordered[STRIP_COUNT];
-
 void
 overlay_note_bordered(recti_t box) {
     const int row = box.y / STRIP_HEIGHT;
-    overlay_bordered[row] = recti_union(overlay_bordered[row], box);
+    overlay_bordered.strip[row] = recti_union(overlay_bordered.strip[row], box);
 }
 
 /* Out of line: inlined, dirty_mark()'s frame would sit under every send
@@ -528,7 +525,7 @@ overlay_take_off_last_borders(bool (*send_rows)(int y0, int y1), int* queued) {
         take_overlay_view();
     }
     for (int row = 0; row < STRIP_COUNT; row++) {
-        const recti_t box = overlay_bordered[row];
+        const recti_t box = overlay_bordered.strip[row];
         if (recti_is_empty(box)) {
             continue;
         }
@@ -537,7 +534,7 @@ overlay_take_off_last_borders(bool (*send_rows)(int y0, int y1), int* queued) {
         } else if (send_rows(row * STRIP_HEIGHT, (row + 1) * STRIP_HEIGHT)) {
             (*queued)++;
         }
-        overlay_bordered[row] = recti_empty();
+        overlay_bordered.strip[row] = recti_empty();
     }
 }
 #endif /* ESP_PLATFORM */

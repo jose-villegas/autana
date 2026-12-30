@@ -44,12 +44,15 @@ textures in other light each draw their own hue. A triangle darker than
 `R3D_TEXTURE_TINT_DARK` keeps its material's own tint, and so does a batch
 whose copies draw in more than one colour set.
 
-A tint takes about 1 KB of PSRAM, so a scene makes them last, once its meshes,
+Each tint holds a colormap in PSRAM, so a scene makes them last, once its meshes,
 its texels and the draw's scratch have their memory, and leaves
 `SCENE_TINTS_RESERVE_BYTES` free. Where they do not fit, groups merge until
 they do: over every drawn renderer the merge that moves the least lit area by
 the least hue goes first, and a material's last group may go too, into the
 material's own hue. The log says how many fit.
+
+A draw still refused its scratch drops more of the textures until it fits
+([Scene-Loading.md](../scene/Scene-Loading.md#ownership)).
 
 | | INDEX4 | MASK1 |
 |---|---|---|
@@ -80,20 +83,10 @@ On Sponza's floor off draws the edge of a light level across the stones. On the
 pale bricks the texture hides both the steps and the pattern.
 
 The fill reads a table of thresholds either way, all half a level when off, so
-its pixel loops are the same and the second table is 16 bytes. Both take
-the same frame time. The textured scenes' mean frame, on board 2124 from one
-image:
+its pixel loops are the same.
 
-| Scene | On, ms | Off, ms |
-|---|---:|---:|
-| Bistro's street, portrait | 61.46 | 61.44 |
-| Bistro's street, landscape | 64.69 | 64.68 |
-| Sponza's atrium, portrait | 66.85 | 66.82 |
-| Sponza's atrium, landscape | 65.09 | 65.08 |
-
-More light levels would also shrink the steps, but 64 would double every tint's
-1 KB: about 1.2 MB more for the 1,185 tints of Bistro's street, which does not
-fit.
+More light levels would also shrink the steps, but every tint's colormap grows
+with them, and a large scene has little memory left for its tints.
 
 A frame record carries the setting by name
 ([SETTINGS](../../tools/Frame-Record-Format.md#settings)); an engine from
@@ -139,16 +132,8 @@ at a hard edge.
 
 ![The places the far levels change most, the source above every level's texels and the far levels untextured](../../images/render/bistro-street-far-levels.crops.png)
 
-### Earlier cutoffs
-
-At 184×224 over 1,321 frames of Bistro's path, 100 ms apart, each earlier
-cutoff shows most in the frame with the largest mean absolute RGB
-difference from level 4:
-
-| Cutoff | Worst frame | What it loses |
-|---|---|---|
-| 3 | 76.6 s | a strip of texture beside the curb, which leaves a seam |
-| 2 | 125.6 s | a band of cobbles across the street, drawn flat |
+An earlier cutoff shows: level 3 leaves a seam beside a curb, and level 2 draws a
+band of cobbles across the street flat.
 
 ## Perspective
 

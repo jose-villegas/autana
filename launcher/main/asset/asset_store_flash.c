@@ -55,7 +55,7 @@ open_directory(void) {
     if (size == 0 || size > part->size) {
         return size == 0 ? ASSET_ERR_MAGIC : ASSET_ERR_TRUNCATED;
     }
-    uint8_t* copy = memory_alloc(size, MEMORY_INTERNAL);
+    uint8_t* copy = memory_alloc(size, MEMORY_INTERNAL_FIRST);
     if (copy == NULL) {
         return ASSET_ERR_NO_PACK;
     }

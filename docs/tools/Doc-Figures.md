@@ -9,7 +9,8 @@ image, without a list kept anywhere else.
 
 Images no producer declares are made by
 [`render_doc_images.sh`](../../launcher/tools/render/render_doc_images.sh),
-which also calls this runner with `--changed` for the declared ones.
+which also calls this runner with `--changed` for the declared ones. It leaves
+the images of a producer that needs a GPU or a board as they are.
 
 ## Declaring a producer
 
@@ -43,32 +44,21 @@ holds the one way to write each kind of file:
 | Helper | Does |
 |---|---|
 | `save_png(picture, out)` | writes a PNG without metadata, so one picture always gives one file; `figures.py png` from a shell script |
-| `save_animation(frames, out, frame_ms)` | writes a looping [GIF or WebP](#gif-or-webp), by `out`'s suffix; `delays=` gives each frame its own delay instead of one `frame_ms` |
+| `save_animation(frames, out, frame_ms)` | writes a looping [WebP](#animations); `delays=` gives each frame its own delay instead of one `frame_ms` |
 | `animation_from_avis(avis, out, fps, ...)` | writes host renders' AVIs, one after another, as such an animation: resampled, cut (each its own way if asked), turned, reduced to the rendered pixels, with fades through black; `figures.py clip` from a shell script |
 | `render_scene(scene, *flags, log=...)` | runs the scene viewer and returns its output |
 
-### GIF or WebP
+### Animations
 
-The name a script gives decides the format, so moving a figure to the other
-one is a change of its output name and of the pages that show it.
-
-| | GIF | WebP |
-|---|---|---|
-| Colours | the nearest of 256 in OKLab, without dithering | all of them |
-| Frame times | whole centiseconds | whole milliseconds |
-| Encoding | one | lossless, or lossy where that is smaller and close enough |
+Every animation is a WebP: all colours, frame times in whole milliseconds, and
+lossless, or lossy where that at least halves the file and is close enough. A `.gif` under
+`docs/` is refused by `scripts/gates/check_doc_index.py`.
 
 "Close enough" is measured against the frames the script passed in: no
 frame's mean OKLab distance may exceed 0.02, the just noticeable difference of
-[CSS Color 4](https://www.w3.org/TR/css-color-4/#gamut-mapping). A plot
-(`plot_style.save_animation`) is always lossless. The quality settings are
-fixed in `figures.py`, and one Pillow version writes one file for one set of
+[CSS Color 4](https://www.w3.org/TR/css-color-4/#gamut-mapping). The quality
+settings are fixed in `figures.py`, and one Pillow version writes one file for one set of
 frames, on every OS.
-
-Every doc GIF shares one 256-colour palette, so a colour has the same index
-everywhere: white, black and the
-[`plot_style`](../../launcher/tools/docs/plot_style.py) theme first, then
-`GIF_FITTED`, fitted once to the doc GIFs. A new table changes every GIF.
 
 ## Running them
 
@@ -77,7 +67,7 @@ From the repository root, with a Python that has Pillow, numpy and matplotlib:
 
 | Command | What it does |
 |---|---|
-| `list [--area AREA]` | each producer: script, area, needs, image count |
+| `list [--area AREA]` | each producer: script, area, needs, image count; `--beyond host,bakes` keeps those that need more than that |
 | `which docs/images/math/frustum.png` | the producer that makes it, the data it reads, and the command that rebuilds it |
 | `build --area math` | make that area's images and copy them into `docs/images/` |
 | `check --area math` | make them and compare with the committed images |

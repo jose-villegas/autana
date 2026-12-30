@@ -1,10 +1,7 @@
 /*
  * gfx_indexed: what an app writing an index image needs - the palette and
  * dither-table sizes, the dither modes, and the per-cell repaint decision.
- * GFX_LAYOUT_INDEXED (gfx.h) keeps one byte per grid cell in internal RAM
- * instead of an RGB565 band. Turning cells back into pixels is the present
- * task's, in gfx_indexed_expand.h. ESP-IDF-free, so a host suite drives it
- * directly.
+ * The present task expands each grid cell's byte in gfx_indexed_expand.h.
  */
 #pragma once
 

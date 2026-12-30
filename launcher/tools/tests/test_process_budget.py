@@ -5,8 +5,6 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from r3d.process_budget import worker_capacity
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / 'scripts/lib'))
-from process_tree import windows_process_alive  # noqa: E402
 
 class StatusTests(unittest.TestCase):
     def test_status_fields_and_missing_process(self):
@@ -71,8 +69,7 @@ def identity_worker(value):
     return value, os.getpid()
 
 
-WORKER_START_SECONDS = 20  # a spawned worker on Windows imports numpy and scipy before it writes its pid
-WORKER_EXIT_SECONDS = 2
+WORKER_TIMEOUT_SECONDS = 60
 
 TASK_PARENT = """
 import multiprocessing, pathlib, sys, time
@@ -82,14 +79,14 @@ from r3d.process_budget import _task
 def work():
     import os
     pathlib.Path(sys.argv[2]).write_text(str(os.getpid()))
-    time.sleep(60)
+    time.sleep(int(sys.argv[3]))
 
 if __name__ == '__main__':
     context = multiprocessing.get_context('spawn')
     receive, send = context.Pipe(False)
     process = context.Process(target=_task, args=(send, work, (), (0,) * 3))
     process.start()
-    time.sleep(60)
+    time.sleep(int(sys.argv[3]))
 """
 
 # A worker of the shared pool factory every tool pool starts from: idle pool workers wait for work, so they are
@@ -106,56 +103,52 @@ def pid():
 if __name__ == '__main__':
     pool = worker_pool(1)
     pathlib.Path(sys.argv[2]).write_text(str(pool.submit(pid).result()))
-    time.sleep(60)
+    time.sleep(int(sys.argv[3]))
 """
-
-
-def alive(pid):
-    """Whether process `pid` still runs (a Linux zombie counts as gone)."""
-    if sys.platform == 'win32':
-        return windows_process_alive(pid)
-    try:
-        return 'State:\tZ' not in pathlib.Path(f'/proc/{pid}/status').read_text()
-    except (FileNotFoundError, ProcessLookupError):
-        return False
 
 
 @unittest.skipUnless(sys.platform in ('linux', 'win32'), 'parent death hook exists on Linux and Windows')
 class CleanupTests(unittest.TestCase):
     def worker_survives_killed_parent(self, code):
+        import contextlib
         import os
         import signal
         import subprocess
         import tempfile
         import time
+        from multiprocessing.connection import wait
         with tempfile.TemporaryDirectory() as directory:
             marker = pathlib.Path(directory) / 'pid'
             script = pathlib.Path(directory) / 'parent.py'
             script.write_text(code)
             parent = subprocess.Popen([sys.executable, str(script), str(pathlib.Path(__file__).resolve().parents[1]),
-                                       str(marker)])
-            pid = None
-            try:
-                deadline = time.monotonic() + WORKER_START_SECONDS
-                while not (marker.exists() and marker.read_text()) and time.monotonic() < deadline:
+                                       str(marker), str(LINGER_SECONDS)])
+            with contextlib.ExitStack() as cleanup:
+                cleanup.callback(parent.wait, timeout=WORKER_TIMEOUT_SECONDS)
+                cleanup.callback(parent.kill)
+                deadline = time.monotonic() + WORKER_TIMEOUT_SECONDS
+                while not (marker.exists() and marker.read_text()):
+                    self.assertIsNone(parent.poll(), 'parent exited before worker started')
+                    self.assertLess(time.monotonic(), deadline, 'worker never started')
                     time.sleep(.05)
-                self.assertTrue(marker.exists() and marker.read_text(), 'worker never started')
                 pid = int(marker.read_text())
+                # Hold the worker itself across the kill. A reused PID cannot signal its exit or receive cleanup.
+                if sys.platform == 'win32':
+                    import _winapi
+                    worker = _winapi.OpenProcess(_winapi.PROCESS_ALL_ACCESS, False, pid)
+                    cleanup.callback(_winapi.CloseHandle, worker)
+                else:
+                    worker = os.pidfd_open(pid)
+                    cleanup.callback(os.close, worker)
                 parent.kill()
-                parent.wait(timeout=5)
-                deadline = time.monotonic() + WORKER_EXIT_SECONDS
-                while alive(pid):
-                    if time.monotonic() >= deadline:
-                        return True
-                    time.sleep(.05)
-                pid = None  # Once the worker exits, a later lookup can refer to a different process.
-                return False
-            finally:
-                if parent.poll() is None:
-                    parent.kill()
-                parent.wait(timeout=5)
-                if pid is not None and alive(pid):
-                    os.kill(pid, signal.SIGTERM)
+                parent.wait(timeout=WORKER_TIMEOUT_SECONDS)
+                if wait([worker], timeout=WORKER_TIMEOUT_SECONDS):
+                    return False
+                if sys.platform == 'win32':
+                    _winapi.TerminateProcess(worker, 1)
+                else:
+                    signal.pidfd_send_signal(worker, signal.SIGTERM)
+                return True
 
     def test_task_worker_dies_when_parent_is_killed(self):
         self.assertFalse(self.worker_survives_killed_parent(TASK_PARENT), 'task worker survived its killed parent')

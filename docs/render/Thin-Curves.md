@@ -9,7 +9,7 @@ stored in [LCRV](../assets/formats/LCRV.md) beside the mesh.
 
 ## What is taken
 
-![a small scene orbiting: the posts and the hanging cable are curves, the rail lying on the block stays mesh](../images/render/curves-detection.gif)
+![a small scene orbiting: the posts and the hanging cable are curves, the rail lying on the block stays mesh](../images/render/curves-detection.webp)
 
 A part is a curve when it is long, slender and narrow across its own
 centreline, measured against the side of a start triangle at the object's

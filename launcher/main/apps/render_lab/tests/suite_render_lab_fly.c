@@ -42,15 +42,6 @@ test_a_malformed_steering_line_writes_nothing(void) {
     }
 }
 
-static void
-test_a_flight_crosses_its_scene_in_the_same_time_whatever_its_units(void) {
-    const box3f_t metres = {{0.0F, 0.0F, 0.0F}, {3.0F, 4.0F, 12.0F}}; /* 13 corner to corner */
-    const box3f_t centimetres = {vec3f_scale(metres.lo, 100.0F), vec3f_scale(metres.hi, 100.0F)};
-    TEST_ASSERT_FLOAT_WITHIN(1.0E-4F, 13.0F / RENDER_LAB_FLY_CROSSING_S, render_lab_fly_start_speed(metres));
-    TEST_ASSERT_FLOAT_WITHIN(1.0E-2F, 1300.0F / RENDER_LAB_FLY_CROSSING_S, render_lab_fly_start_speed(centimetres));
-    TEST_ASSERT_EQUAL_FLOAT(FLY_MOTION_START_SPEED, render_lab_fly_start_speed(box3f_empty()));
-}
-
 #ifdef DEVICE_BUILD
 
 #include <math.h>
@@ -142,7 +133,7 @@ clip_paused(void) {
 /* How far one fixture frame flies at the start speed. */
 static __attribute__((noinline)) float
 stride(void) {
-    return render_lab_fly_start_speed(scene_bounds(drawn_camera())) * (float)LAB_TEST_FRAME_MS / (float)MATH_MS_PER_S;
+    return fly_motion_start_speed(scene_bounds(drawn_camera())) * (float)LAB_TEST_FRAME_MS / (float)MATH_MS_PER_S;
 }
 
 static float
@@ -338,7 +329,6 @@ void
 run_render_lab_fly_suite(void) {
     RUN_TEST(test_a_steering_line_reads_its_six_numbers);
     RUN_TEST(test_a_malformed_steering_line_writes_nothing);
-    RUN_TEST(test_a_flight_crosses_its_scene_in_the_same_time_whatever_its_units);
 #ifdef DEVICE_BUILD
     RUN_TEST(test_forward_flies_the_drawn_camera_and_release_puts_it_back);
     RUN_TEST(test_held_keys_fly_every_frame_until_the_next_line);

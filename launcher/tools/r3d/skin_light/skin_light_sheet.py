@@ -9,7 +9,7 @@ sheet.bin and terms.bin, the native RGB565 colour of every vertex at every
 frame of the clip, one run per label in sheet.txt and terms.txt; normals.bin,
 the skinned normal before renormalising; tables.bin, each table's cells.
 --sheet must name the frame the data was written with. OUT_DIR receives
-skin-light-sheet.gif, skin-light-normals.gif, skin-light-terms.gif and
+skin-light-sheet.webp, skin-light-normals.webp, skin-light-terms.webp and
 skin-light-table.png.
 """
 
@@ -45,7 +45,7 @@ RENORMALISED = "Reference"
 AXES = {"+X": (1, 0, 0), "-X": (-1, 0, 0), "+Y": (0, 1, 0), "-Y": (0, -1, 0), "+Z": (0, 0, 1), "-Z": (0, 0, -1)}
 # One table cell's side in the table figure, at the largest table.
 CELL = 6
-# The figures draw every STEPth frame of the bench's, which keeps the GIFs small.
+# The figures draw every STEPth frame of the bench's, which keeps the clips small.
 STEP = 2
 PAD = 8
 CAPTION = 16
@@ -99,8 +99,8 @@ class Clip:
     def frames(self):
         return range(0, len(self.positions), STEP)
 
-    def save(self, path, frames):
-        save_animation(frames, path, 1000.0 * STEP / skin_light_data.FPS)
+    def save(self, path, frames, lossless=False):
+        save_animation(frames, path, 1000.0 * STEP / skin_light_data.FPS, lossless=lossless)
 
 
 def grid(tiles, columns, legend_text=None, legend_end=""):
@@ -224,11 +224,11 @@ def main():
     asset = clip.asset
     count, frames = len(asset.positions), len(clip.positions)
     labels, runs = read_runs(args.bench, "sheet", count, frames)
-    clip.save(args.out / "skin-light-sheet.gif", sheet(clip, labels, runs))
-    clip.save(args.out / "skin-light-normals.gif",
+    clip.save(args.out / "skin-light-sheet.webp", sheet(clip, labels, runs))
+    clip.save(args.out / "skin-light-normals.webp",
               normals(clip, read_normals(args.bench, count, frames), runs[labels.index(DIRECT)],
                       runs[labels.index(RENORMALISED)]))
-    clip.save(args.out / "skin-light-terms.gif", terms(clip, *read_runs(args.bench, "terms", count, frames)))
+    clip.save(args.out / "skin-light-terms.webp", terms(clip, *read_runs(args.bench, "terms", count, frames)))
     save_png(tables(read_tables(args.bench)), args.out / "skin-light-table.png")
 
 

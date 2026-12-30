@@ -20,13 +20,14 @@ bits8_set(uint8_t* bits, size_t index) {
     bits[index >> 3] |= (uint8_t)(1U << (index & 7U));
 }
 
+#define BITS32_MASK(index) (UINT32_C(1) << ((size_t)(index) % BITS32_WORD_BITS))
+
 /* The same two forms as macros, for a caller whose words are a named array: a
  * store through the functions' pointer can keep the base live across a hot
  * loop and cost the caller registers. Each argument is read more than once. */
 #define BITS32_GET(words, index)                                                                                       \
     ((((words)[(size_t)(index) / BITS32_WORD_BITS] >> ((size_t)(index) % BITS32_WORD_BITS)) & 1U) != 0U)
-#define BITS32_SET(words, index)                                                                                       \
-    ((words)[(size_t)(index) / BITS32_WORD_BITS] |= UINT32_C(1) << ((size_t)(index) % BITS32_WORD_BITS))
+#define BITS32_SET(words, index) ((words)[(size_t)(index) / BITS32_WORD_BITS] |= BITS32_MASK(index))
 
 /* `count` set bits from bit `first` up, in one word; count may be the whole
  * word. */
@@ -34,6 +35,16 @@ static inline uint32_t
 bits32_run(unsigned first, unsigned count) {
     const uint32_t ones = count >= BITS32_WORD_BITS ? UINT32_MAX : (UINT32_C(1) << count) - 1U;
     return ones << first;
+}
+
+static inline bool
+bits32_any(const uint32_t* bits, int words) {
+    for (int w = 0; w < words; w++) {
+        if (bits[w] != 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static inline bool
@@ -49,7 +60,7 @@ bits32_set(uint32_t* bits, size_t index) {
 static inline bool
 bits32_put(uint32_t* bits, size_t index, bool on) {
     const size_t word = index / BITS32_WORD_BITS;
-    const uint32_t bit = UINT32_C(1) << (index % BITS32_WORD_BITS);
+    const uint32_t bit = BITS32_MASK(index);
     const uint32_t before = bits[word];
     bits[word] = on ? before | bit : before & ~bit;
     return bits[word] != before;

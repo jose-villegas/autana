@@ -21,20 +21,16 @@ typedef struct suite_entry {
 
     bool on_request;
     bool skipped;
-    struct suite_entry* next; /* set by suite_link(): the registry is a list the entries thread themselves into */
+#ifndef ESP_PLATFORM
+    struct suite_entry* next;
+#endif
 } suite_entry_t;
 
 int suites_run(bool on_request);
-size_t suites_count(void);
-/* Entries are in name order. */
-const suite_entry_t* suites_at(size_t i);
 /* Runners must fail on dropped suites: a boot log alone can hide tests that never ran. */
 int suites_dropped(void);
 /* Engine metadata shares the registration failure count. */
 void suites_record_drop(void);
-
-/* Each SUITE_REGISTER owns its entry, so the registry is as large as the set registered: there is no cap to raise. */
-void suite_link(suite_entry_t* entry);
 
 /* Keep the test stack for the suite body and the Unity harness. */
 static inline __attribute__((always_inline)) void
@@ -46,10 +42,25 @@ suite_run_entry(const suite_entry_t* entry) {
     }
 }
 
+#ifdef ESP_PLATFORM
+extern const suite_entry_t _testkit_suites_start[], _testkit_suites_end[];
+#define SUITES_EMPTY()     (&_testkit_suites_start[0] == &_testkit_suites_end[0])
+#define SUITES_FOREACH(it) for (const suite_entry_t* it = _testkit_suites_start; it != _testkit_suites_end; ++it)
+#define SUITE_STORE(runner, ...)                                                                                       \
+    static const suite_entry_t runner##_entry __attribute__((used, section(".testkit_suite." #runner))) = {__VA_ARGS__};
+#else
+extern suite_entry_t* suite_head;
+void suite_link(suite_entry_t* entry);
+#define SUITES_EMPTY()     (suite_head == NULL)
+#define SUITES_FOREACH(it) for (const suite_entry_t* it = suite_head; it != NULL; it = it->next)
+#define SUITE_STORE(runner, ...)                                                                                       \
+    static suite_entry_t runner##_entry = {__VA_ARGS__};                                                               \
+    __attribute__((constructor)) static void runner##_register(void) { suite_link(&runner##_entry); }
+#endif
+
 #define SUITE_ENTRY(runner, ...)                                                                                       \
     _Static_assert(sizeof #runner <= SUITE_NAME_MAX + 1, #runner " is over SUITE_NAME_MAX");                           \
-    static suite_entry_t runner##_entry = {.name = #runner, __VA_ARGS__};                                              \
-    __attribute__((constructor)) static void runner##_register(void) { suite_link(&runner##_entry); }
+    SUITE_STORE(runner, .name = #runner, __VA_ARGS__)
 
 /* SUITE_REGISTER_ON_REQUEST suites run only when the caller explicitly selects them. */
 #define SUITE_REGISTER(runner)            SUITE_ENTRY(runner, .fn = runner)

@@ -60,8 +60,10 @@ orbit_samples(void) {
         if (i >= reset_frame && !orbit.resetting && ++still_frames == home_still_frames) {
             break;
         }
-        const orbit_motion_input_t input = {
-            .held = i < held_frames, .yaw_turn = steering_rate * frame_s, .pitch_turn = pitch_steering_rate * frame_s};
+        /* A turn without `held` still steers, which would cancel the reset. */
+        const orbit_motion_input_t held = {
+            .held = true, .yaw_turn = steering_rate * frame_s, .pitch_turn = pitch_steering_rate * frame_s};
+        const orbit_motion_input_t input = i < held_frames ? held : (orbit_motion_input_t){0};
         orbit_motion_update(&orbit, &input, frame_s);
     }
     if (still_frames != home_still_frames) {
