@@ -298,7 +298,7 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, varian
 
         nonlocal hidden_cards
         plan = select_source(job, scene, source, alpha_tested(source.textures), carve=True)
-        hidden_cards = [shape['rule']['match'] for _, shape, _ in plan.accepted]
+        hidden_cards = [shape['rule']['match'] for _, shape, _ in plan.accepted if 'plane' not in shape['rule']]
         return plan.source
 
     source = loaded(settings, np.float64 if lit or selecting_cards else np.float32, selected if planned else None)

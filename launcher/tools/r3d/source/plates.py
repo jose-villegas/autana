@@ -29,6 +29,7 @@ class Offer(NamedTuple):
     remove: np.ndarray
     before: float
     after: float
+    weight: float
 
     @property
     def cost(self):
@@ -36,7 +37,7 @@ class Offer(NamedTuple):
 
     @property
     def gain(self):
-        return (self.before - self.after) / self.cost
+        return (self.before ** 2 - self.after ** 2) * self.weight / self.cost
 
 
 def choose(offers, price, fits):
@@ -168,11 +169,14 @@ def _outline(src, parts, rows, other, pixel, double):
         if not outline.is_valid or not reach.covers(outline) or not outline.buffer(pixel).covers(surface):
             return
     if len(other):
-        x, y, z = ((src.p[src.tri_v[other]].mean(axis=1) - centre) @ axes).T
-        near = np.abs(z) <= depth / 2
+        adjacent = (src.p[src.tri_v[other]] - centre) @ axes
+        near = np.abs(adjacent[..., 2]).max(axis=1) <= depth / 2
         # A rim can meet the pieces anywhere within their outline tolerance.
-        if near.any() and shapely.contains_xy(outline.buffer(-pixel).difference(surface), x[near], y[near]).any():
-            return
+        if near.any():
+            gaps = outline.buffer(-pixel).difference(surface)
+            strips = shapely.polygons(adjacent[near, :, :2])
+            if shapely.relate_pattern(strips[shapely.area(strips) > 0], gaps, "2********").any():
+                return
     points, faces = outline_triangles(outline)
     if len(faces):
         return centre + points @ axes[:, :2].T, faces, double
@@ -214,7 +218,7 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
             points, faces = _split(points, faces)
             colours, after = samples.fit(target, points, faces, double)
         if after <= before and (len(remove) >= len(faces) or after < before):
-            yield Offer(Plate(points, faces, rows, double, colours), remove, before, after)
+            yield Offer(Plate(points, faces, rows, double, colours), remove, before, after, samples.weight.sum())
 
 
 def select(src, free, views, query, focal, mesh, owners, allocation, triangles, light, protected):
@@ -226,7 +230,8 @@ def select(src, free, views, query, focal, mesh, owners, allocation, triangles, 
     choices = list(offers(src, free, views, query, focal, mesh, owners, doubles, light, protected=protected))
     price = 0.
     if any(offer.cost > 0 for offer in choices):
-        price = plate_fit.repair_price(allocation.last_repair, doubles, views, query)
+        price = plate_fit.repair_price(allocation.last_repair, doubles, views, query, src, light,
+                                       allocation.shade_shared or allocation.shade)
 
     def extra(delta):
         return allocate.split_reserve(max(0, delta), allocation.split_rate)

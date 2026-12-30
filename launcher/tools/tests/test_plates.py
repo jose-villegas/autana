@@ -41,6 +41,37 @@ def joined(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles
 
 
 class Plates(unittest.TestCase):
+    def test_only_the_winning_quad_loses_its_mask_and_the_other_gets_a_smaller_page(self):
+        from r3d.cards import decide, emit
+        from r3d.objects.instances import Instance
+        from r3d.source import card_plates
+
+        src = panels()
+        src.object_names = ['group']
+        unit = SimpleNamespace(triangles=np.arange(len(src.tri_v)), lattice=False, outline=None, is_row=True)
+        copy = Instance('0', np.eye(3), np.zeros(3), False, 0.)
+        group = decide.CardGroup(0, None, (copy,), unit.triangles, unit, {0: decide.UnitCopy(0, 0, unit)})
+        panel = np.array([[0., 0, 0], [62, 0, 0], [0, 30, 0], [62, 30, 0]])
+        rail = panel * [.03, 1, 1] + [0, 0, -4]
+        masks = [np.ones((32, 64), bool), np.ones((24, 6), bool)]
+        masks[0][:, 12:18] = False
+        shape = emit.masked_shape('a', 0, [panel, rail], [np.ones_like(panel)] * 2, masks, [dict(n=[0, 0, 1])] * 2)
+        shape['rule'] = dict(match={'unit': [['group', 0]]})
+        p = shape['positions']
+        rgb = np.full((len(p), 6), 255)
+        shape['copies'] = [(copy, (p, rgb, shape['tris'], shape['labels']))]
+        views = SimpleNamespace(training=[[31., 15., 100., 0., 0., -1.]], held_out=[],
+                                face_lens=1., record={'spacing': 100.})
+        query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+        plane, remaining = card_plates.replace_quad(src, group, shape, views, query, 100, (), None)
+        self.assertNotIn('vertex_uvs', plane)
+        self.assertEqual(len(plane['copies'][0][1][2]), 2)
+        np.testing.assert_array_equal(remaining['copies'][0][1][0], rail)
+        np.testing.assert_array_equal(remaining['masks'][0], masks[1])
+        self.assertLess(len(remaining['pages'][0].levels[0]), len(shape['pages'][0].levels[0]))
+        self.assertEqual(len(shape['tris']), 4)
+        self.assertFalse(decide.replaced_triangles(src, [remaining['rule']['match']], units=[unit]).any())
+
     def test_one_outline_with_the_same_front_and_two_triangles(self):
         src = panels()
         plate, = joined(src)
@@ -145,6 +176,14 @@ class Plates(unittest.TestCase):
         src.tri_o = np.r_[src.tri_o, 0, 0]
         self.assertTrue(joined(src, drawn=[]))
 
+    def test_a_strip_crossing_the_gaps_can_have_its_centre_over_a_piece(self):
+        src = panels(depth=1)
+        src.tri_v = np.vstack([src.tri_v, len(src.p) + BOX_FACES[:2]])
+        src.p = np.vstack([src.p, [[0, 13, .5], [48, 13, .5], [0, 17, .5], [48, 17, .5]]])
+        src.tri_m = np.r_[src.tri_m, 1, 1]
+        src.tri_o = np.r_[src.tri_o, 0, 0]
+        self.assertFalse(joined(src, drawn=[]))
+
     def test_a_tilted_row_can_show_overlapping_edges(self):
         src = panels(gap=-.5, count=5, width=8)
         src.p[:, 2] += np.tile([-1., 1.], len(src.p) // 2)
@@ -210,7 +249,7 @@ class Plates(unittest.TestCase):
 
     def test_savings_pay_for_missing_pieces_in_gain_order_at_the_scene_price(self):
         def offer(old, gain):
-            return plates.Offer(SimpleNamespace(faces=[0, 1]), np.arange(old), gain, 0.)
+            return plates.Offer(SimpleNamespace(faces=[0, 1]), np.arange(old), 1., 0., gain)
 
         free, low, high, cheap = offer(5, 1), offer(0, 9), offer(0, 20), offer(1, 8)
         offers = [low, cheap, high, free]
@@ -234,6 +273,29 @@ class Plates(unittest.TestCase):
     def test_a_miss_is_fully_wrong_even_on_black(self):
         self.assertEqual(plate_fit.rms(np.zeros((2, 3)), np.array([1., 3.]), np.array([False, True]),
                                        np.zeros((1, 3))), 127.5)
+
+    def test_the_sample_count_is_bounded_even_for_many_tiny_faces(self):
+        src = panels(count=600)
+        views = SimpleNamespace(training=[[6300., 15., 10000., 0., 0., -1.]], held_out=[],
+                                face_lens=1., record={'spacing': 100.})
+        query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+        seen = plate_fit.visible(src.p, src.tri_v, True, views, query)
+        self.assertLessEqual(len(seen.points), plate_fit.SAMPLES)
+        self.assertAlmostEqual(seen.area.sum(), 600 * 20 * 30.)
+
+    def test_repair_uses_the_same_source_light_as_the_offer(self):
+        src = panels(count=1)
+        views = SimpleNamespace(training=[[10., 15., 100., 0., 0., -1.]], held_out=[],
+                                face_lens=1., record={'spacing': 100.})
+        query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+        mesh = src.p, np.zeros_like(src.p), src.tri_v, src.tri_m
+        empty = src.p, mesh[1], src.tri_v[:0], src.tri_m[:0]
+        repair = np.array([[0, 0]]), [empty], [mesh], 2
+        def relight(p, c, t, m):
+            return (p, np.full_like(c, 140), t, m), np.arange(len(t))
+
+        price = plate_fit.repair_price(repair, (), views, query, src, lambda p, n, rgb: rgb * 140, relight)
+        self.assertAlmostEqual(price, 255. ** 2 * .06 / 2)
 
     def test_only_a_paid_repair_sets_the_price(self):
         from r3d import simplify

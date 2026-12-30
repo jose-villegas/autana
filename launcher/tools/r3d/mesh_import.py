@@ -189,9 +189,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
             far_stored += stored
             far_drawn += drawn
     for group, card_shape, _ in accepted_cards:
-        shade_cards(src, job, scene, group.placed(), card_shape, geometry.intersector, geometry.bounce)
+        if 'copies' not in card_shape:
+            shade_cards(src, job, scene, group.placed(), card_shape, geometry.intersector, geometry.bounce)
         shapes = [] if shapes is None else shapes
         shapes.append(card_shape)
+        if 'plane' in card_shape:
+            shapes.append(card_shape['plane'])
     drawn = mesh_report['scene_total'] + far_drawn
     stored = mesh_report['stored_total'] + far_stored
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
@@ -202,7 +205,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
         scale = geometry.scale.get('position_scale', POSITION_SCALE)
         white = scene.tonemap_white if job.bake else 0.
         made.ownership.curve_assets.append(curve_asset.write_curves(geometry.curves, scale, white))
-    geometry.card_matches = tuple(shape['rule']['match'] for _, shape, _ in accepted_cards)
+    geometry.card_matches = tuple(shape['rule']['match'] for _, shape, _ in accepted_cards if 'plane' not in shape['rule'])
     return geometry
 
 
@@ -503,7 +506,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                     positions, rgb, tris = positions[used], rgb[used], indices.reshape(-1, 3)
                     tri_mat, tri_double, output_owners = tri_mat[keep], tri_double[keep], output_owners[keep]
                     log(f"held plates: {len(chosen)} outlines, {(~keep).sum()} -> {mesh_report['plate_triangles']} "
-                        f"triangles, last repair {mesh_report['plate_price']:.3g} RMS per triangle")
+                        f"triangles, last repair {mesh_report['plate_price']:.3g} weighted loss per triangle")
         elif settings.simplify and fixed_count:
             drawn, stored = (count + fixed_count for count in card_triangles)
             reserve = allocate.split_reserve(fixed_count, split_rate)
@@ -555,9 +558,10 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
         if missing_output:
             raise SettingsError(f"source parts emitted zero triangles: {', '.join(missing_output)}")
         for group, shape, _ in accepted_cards:
+            count = len(shape['tris']) + (len(shape['plane']['tris']) if 'plane' in shape else 0)
             for copy in group.copies:
                 owner = group.owner(copy)
-                counts[owner] = counts.get(owner, 0) + len(shape['tris'])
+                counts[owner] = counts.get(owner, 0) + count
         mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts.get(obj, 0))
                                            for obj in source_owners]
         mesh_report['visibility_floors'] = {source.object_names[obj]: len(stand_ins[obj][2])
@@ -776,6 +780,8 @@ def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recor
     double = np.isin(labels, double_sided).astype(int)
     if masked:
         double[:] = 1
+    elif 'double' in shape:
+        double[:] = shape['double']
     options = dict(vertex_uvs=shape['vertex_uvs'][t].reshape(-1, 2),
                    vertex_pages=np.repeat(shape['page_of_card'], len(QUAD_CORNERS))[t].ravel()) if masked else {}
     colours = []

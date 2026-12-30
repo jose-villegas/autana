@@ -922,7 +922,8 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
     paid = max((run for run in passes if run.last_repair), key=lambda run: run.last_repair[0], default=None)
     if paid is not None:
         _, before, after, cost = paid.last_repair
-        allocation.last_repair = (pos, rgb, tris[paid.rows], labels[paid.rows]), before, after, cost
+        parts = np.unique(np.column_stack([tri_o[paid.rows], labels[paid.rows]]), axis=0)
+        allocation.last_repair = parts, before, after, cost
 
     shade = allocation.shade_shared or allocation.shade
     for shape in shapes:

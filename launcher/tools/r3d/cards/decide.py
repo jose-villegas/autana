@@ -314,11 +314,13 @@ def matched_triangles(src, matches, *, keep_alpha=None, units=None):
             if unit_rows is None:
                 unit_rows = {(src.object_names[copy.owner], copy.ordinal): copy.unit
                              for copy in unit_copies(src, units)}
-            for name, ordinal in named:
+            for i, (name, ordinal) in enumerate(named):
                 if src.object_names.count(name) != 1 or (name, ordinal) not in unit_rows:
                     raise SettingsError(f"card match names unknown or ambiguous unit {name}[{ordinal}]")
                 member = unit_rows[name, ordinal]
                 rows[member.triangles] = include
+                if include and 'plane_rows' in match:
+                    rows[member.triangles[match['plane_rows'][i]]] = False
         yield rows
 
 

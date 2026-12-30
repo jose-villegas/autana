@@ -11,6 +11,8 @@ from r3d.light import LIGHT_GAMMA, face_sample_points
 from r3d.source import pictures
 
 SAMPLES = 1024
+# Above this many faces, trace the repaired surface once in a BVH.
+DIRECT_FACES = 128
 
 
 def rms(target, weight, hit, drawn):
@@ -51,7 +53,7 @@ class Samples:
         lit = light(self.points[i], self.normals[i] * (1 - 2 * (pair % 2))[:, None], rgb[i])
         return lit[inverse.ravel()]
 
-    def hits(self, points, faces, double):
+    def hits(self, points, faces, double, mask=None):
         """Nearest hit per ray on a small candidate, without building a ray scene for every rectangle."""
         z = np.full(len(self.eye), np.inf)
         face = np.full(len(z), -1)
@@ -67,12 +69,30 @@ class Samples:
             p = self.eye[rows] + self.direction[rows] * at[rows, None]
             bary = barycentric(np.broadcast_to(t, (len(p), 3, 3)), p)
             inside = bary.min(axis=1) >= -1e-7
+            if mask is not None:
+                from r3d.cards.emit import QUAD_CORNERS, UV_SCALE
+
+                size = np.array(mask.shape[::-1])
+                uv = bary @ QUAD_CORNERS[faces[i]] * (size - 1 / UV_SCALE)
+                u, v = np.clip(uv.astype(int), 0, size - 1).T
+                inside &= mask[v, u]
             j = rows[inside]
             face[j], z[j], weights[j], front[j] = i, at[j], bary[inside], den[j] < 0
         return face, weights, front
 
-    def loss(self, target, points, rgb, faces, double):
-        face, bary, front = self.hits(points, faces, double)
+    def loss(self, target, points, rgb, faces, double, mask=None):
+        if len(faces) > DIRECT_FACES or np.ndim(double):
+            from r3d.leaks import FrontQuery
+
+            solid = np.broadcast_to(double, len(faces)).copy()
+            hit, distance, face = FrontQuery(points, faces, solid).first_hits(self.eye, self.direction)
+            direction = self.direction[hit]
+            where = self.eye[hit] + direction * distance[hit, None]
+            face = face[hit]
+            bary = barycentric(points[faces[face]], where)
+            front = (face_normals(points, faces)[0][face] * direction).sum(axis=1) < 0
+            return rms(target, self.weight, hit, _interpolate(rgb, faces, face, bary, front))
+        face, bary, front = self.hits(points, faces, double, mask)
         hit = face >= 0
         drawn = _interpolate(rgb, faces, face[hit], bary[hit], front[hit])
         return rms(target, self.weight, hit, drawn)
@@ -94,14 +114,15 @@ class Samples:
         return rgb, rms(target, self.weight, hit, drawn)
 
 
-def visible(p, tris, double, views, query, *, limit=False):
+def visible(p, tris, double, views, query):
     """The card fitter's visibility and weight, with both probe sets; each seeing eye votes once on typical depth."""
     area = triangle_areas(p, tris)
     if not area.any():
         return
-    share = SAMPLES * area / area.sum()
-    counts = (np.diff(np.rint(np.r_[0, np.cumsum(share)])) if limit else np.where(area > 0, np.maximum(2, np.ceil(share)), 0))
-    face, bary, area, points, _ = face_sample_points(p, tris, area, counts.astype(int))
+    # Equal-area strata across the group also bound the cost of meshes with many tiny faces.
+    counts = np.diff(np.rint(np.r_[0., area.cumsum()] * (SAMPLES / area.sum()))).astype(int)
+    face, bary, _, points, _ = face_sample_points(p, tris, area, counts)
+    area = np.full(len(face), area.sum() / SAMPLES)
     normals = face_normals(p, tris)[0][face]
     both = np.broadcast_to(double, len(tris))[face]
     near = PROBE_WEIGHT_FLOOR * views.record['spacing']
@@ -121,29 +142,27 @@ def visible(p, tris, double, views, query, *, limit=False):
     return Samples(face, bary, points, normals, area, index, eye, direction, weight, front, depth)
 
 
-def repair_price(repair, doubles, views, query):
-    """RMS removed per drawn triangle on the last paid pass, using its colours before the final relight."""
-    from r3d.leaks import FrontQuery
+def repair_price(repair, doubles, views, query, src, light, shade):
+    """Projected squared error removed per drawn triangle, using the same source light as the offers."""
     from r3d.simplify import join_passes
 
     if repair is None:
         return 0.
-    (p, rgb, t, mat), before, after, cost = repair
-    samples = visible(p, t, np.isin(mat, doubles), views, query, limit=True)
+    parts, before, after, cost = repair
+    owners, materials = parts.T
+    rows = np.flatnonzero(np.isin(src.tri_o * len(src.names) + src.tri_m, owners * len(src.names) + materials))
+    samples = visible(src.p, src.tri_v[rows], np.isin(src.tri_m[rows], doubles), views, query)
     if samples is None:
         return 0.
-    i = samples.index
-    target = _interpolate(rgb, t, samples.face[i], samples.bary[i], samples.front)
+    target = samples.colours(src, rows, light)
 
     def loss(meshes):
         points, colours, faces, materials = join_passes(meshes)
-        hit, distance, face = FrontQuery(points, faces, np.isin(materials, doubles)).first_hits(
-            samples.eye, samples.direction)
-        direction = samples.direction[hit]
-        where = samples.eye[hit] + direction * distance[hit, None]
-        bary = barycentric(points[faces[face[hit]]], where)
-        front = (face_normals(points, faces)[0][face[hit]] * direction).sum(axis=1) < 0
-        drawn = _interpolate(colours, faces, face[hit], bary, front)
-        return rms(target, samples.weight, hit, drawn)
+        if not len(faces):
+            return 255. ** 2
+        if shade:
+            (points, colours, faces, materials), _ = shade(points, colours, faces, materials)
+        both = np.isin(materials, doubles)
+        return samples.loss(target, points, colours, faces, both if both.any() else False) ** 2
 
-    return max(0., (loss(before) - loss(after)) / cost)
+    return max(0., (loss(before) - loss(after)) * samples.weight.sum() / cost)

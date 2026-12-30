@@ -648,8 +648,18 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             inputs = SimpleNamespace(src=src, settings=settings, scene=scene, query=query())
             if foliage.recover(inputs, trial, parents, claim):
                 plan = trial
+        if (getattr(settings.fit, 'probes', None) is not None and getattr(scene, 'camera', None)
+                and any(group.unit is not None and 'masks' in shape for group, shape, _ in plan.accepted)):
+            from r3d.mesh_source import path_light_for
+            from r3d.source import card_plates
+
+            plan.rest = plan.rest or rest_geometry(job, scene, src, plan, carve=carve, recorder=recorder)
+            card_plates.replace_units(plan, job, scene, drawn_focal(job, scene, panel=True), plan.rest.occluder,
+                                      path_light_for(src, job, scene))
     if copy_names is not None:
         for group, shape, _ in plan.accepted:
             for copies in group.placed().prototypes().values():
                 mesh_bundle.prototype_rows(job, src, shape, copies, copy_names=copy_names)
+                if 'plane' in shape:
+                    mesh_bundle.prototype_rows(job, src, shape['plane'], copies, copy_names=copy_names)
     return plan
