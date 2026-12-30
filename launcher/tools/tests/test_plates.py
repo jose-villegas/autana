@@ -93,6 +93,22 @@ class Plates(unittest.TestCase):
         shape['masks'][1][:] = False
         self.assertIsNone(card_plates.replace_quad(*args))
 
+    def test_new_coverage_of_one_fitting_cannot_pay_for_losing_another(self):
+        from r3d.source import card_plates
+
+        src, _, shape, views, query, _, doubles, _ = self.card()
+        src.p = np.vstack([src.p, src.p[-4:] + [55, 0, 0]])
+        src.tri_v = np.vstack([src.tri_v, src.tri_v[-2:] + 4])
+        src.tri_m = np.r_[src.tri_m, 1, 1]
+        mesh = shape['copies'][0][1]
+        points = mesh[0][:4].copy()
+        mesh[0][[0, 2], 0] = -1.5
+        shape['masks'][0][:, 50:] = False
+        shape['masks'][1][:] = False
+        kept = card_plates._keeps_fittings(src, np.arange(6, 10), mesh, shape['masks'], 0,
+                                          points, mesh[2][:2], True, views, query, doubles)
+        self.assertFalse(kept)
+
     def test_a_shared_plane_must_match_each_placed_outline(self):
         from r3d.source import card_plates
 

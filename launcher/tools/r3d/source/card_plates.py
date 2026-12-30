@@ -43,7 +43,7 @@ def _apart(a, b):
 
 
 def _keeps_fittings(src, other, mesh, masks, index, points, faces, double, views, query, doubles):
-    """The replacement and surviving quads must cover at least as much visible support area together."""
+    """Keep every visible fitting sample that depended on the removed quad."""
     if not len(other):
         return True
     samples = plate_fit.visible(src.p, src.tri_v[other], np.isin(src.tri_m[other], doubles), views, query)
@@ -58,7 +58,7 @@ def _keeps_fittings(src, other, mesh, masks, index, points, faces, double, views
             before = hit
         else:
             kept |= hit
-    return samples.weight[after & ~kept].sum() >= samples.weight[before & ~kept].sum()
+    return not (before & ~kept & ~after).any()
 
 
 def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prototype, copy):
