@@ -105,50 +105,60 @@ def is_main_guard(node):
     return "__name__" in test and "__main__" in test
 
 
-def names_read(nodes):
-    return {sub.id for node in nodes for sub in ast.walk(node) if isinstance(sub, ast.Name)}
-
-
 @functools.cache
-def symbol_table(path, tree):
-    return symtable.symtable(path.read_text(encoding="utf-8"), str(path), "exec")
+def references(part):
+    nodes = tuple(node for node in ast.walk(part)
+                  if isinstance(node, (ast.Name, ast.Attribute, ast.Constant, ast.Call)))
+    return nodes, {id(node.value) for node in nodes if isinstance(node, ast.Attribute)}
+
+
+def names_read(nodes):
+    return {sub.id for node in nodes for sub in references(node)[0] if isinstance(sub, ast.Name)}
 
 
 class Module:
-    def __init__(self, path, find_module, tree=None):
+    def __init__(self, path, tree):
         self.path = path
-        self.tree = tree or ast.parse(path.read_text(encoding="utf-8"), str(path))
-        self.table = symbol_table(path, self.tree)
+        self.tree = tree
+        self.table = symtable.symtable(path.read_text(encoding="utf-8"), str(path), "exec")
+        self.units = list(self.split())
+        self.imports = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
+        self.packages = {}
+        for node in self.imports:
+            for alias in node.names:
+                package = alias.name if isinstance(node, ast.Import) else node.module
+                root = package.split(".")[0] if package and not getattr(node, "level", 0) else None
+                name = root if isinstance(node, ast.Import) else alias.name
+                self.packages.setdefault(alias.asname or name, set()).add(root)
+
+    def bindings(self, find_module):
         # name -> every target an import anywhere in the module binds it to: ("module", file or None, dotted)
         # or ("name", file of the module or None, name).
-        # name -> the top-level package of every import of it (None for a relative import).
-        self.imports, self.stars, self.packages = {}, [], {}
-        for node in ast.walk(self.tree):
+        imports, stars = {}, []
+
+        def bind(name, target):
+            imports.setdefault(name, []).append(target)
+
+        for node in self.imports:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     # `import a.b` binds `a`, and `a.b` is an attribute of it.
                     dotted = alias.name if alias.asname else alias.name.split(".")[0]
-                    self.bind(alias.asname or dotted, ("module", find_module(dotted, 0), dotted))
-                    self.packages.setdefault(alias.asname or dotted, set()).add(alias.name.split(".")[0])
+                    bind(alias.asname or dotted, ("module", find_module(dotted, 0), dotted))
             elif isinstance(node, ast.ImportFrom):
                 base = find_module(node.module or "", node.level)
                 for alias in node.names:
-                    package = node.module.split(".")[0] if node.module and not node.level else None
-                    self.packages.setdefault(alias.asname or alias.name, set()).add(package)
                     if (node.module, alias.name, node.level) == ("sys", "modules", 0):
-                        self.bind(alias.asname or alias.name, ("module", None, "sys.modules"))
+                        bind(alias.asname or alias.name, ("module", None, "sys.modules"))
                         continue
                     if alias.name == "*":
-                        self.stars.append(base)
+                        stars.append(base)
                         continue
                     dotted = ((node.module + ".") if node.module else "") + alias.name
                     submodule = find_module(dotted, node.level)
-                    self.bind(alias.asname or alias.name, ("module", submodule, dotted) if submodule is not None
-                              else ("name", base, alias.name))
-        self.units = list(self.split())
-
-    def bind(self, name, target):
-        self.imports.setdefault(name, []).append(target)
+                    bind(alias.asname or alias.name, ("module", submodule, dotted) if submodule is not None
+                         else ("name", base, alias.name))
+        return imports, stars
 
     def split(self):
         for node in self.tree.body:
@@ -177,6 +187,7 @@ class Module:
         return next(table for table in tables
                     if table.get_name() == unit.node.name and table.get_lineno() == unit.node.lineno)
 
+    @functools.cache
     def global_names(self, unit):
         """The module-level names a unit reads: the globals of its symbol table and every scope nested in it
         (a class header leaves out its methods, units of their own); the names imports inside it bind; and
@@ -190,7 +201,7 @@ class Module:
             table = pending.pop()
             names |= {symbol.get_name() for symbol in table.get_symbols() if symbol.is_global()}
             pending += [child for child in table.get_children() if child.get_lineno() not in methods]
-        names |= {name for name in names_read(self.parts(unit)) if name in self.imports}
+        names |= names_read(self.parts(unit)) & self.packages.keys()
         outer = list(node.decorator_list)
         if isinstance(node, ast.ClassDef):
             outer += node.bases + node.keywords
@@ -209,14 +220,21 @@ class Module:
         return [unit.node]
 
 
+@functools.cache
+def parsed_module(path, tree):
+    return Module(path, tree)
+
+
 class Walk:
     def __init__(self, paths, find_module, tree=None):
         """`find_module(path, name, level)` is the file `import name` at relative `level` loads from the
         module at `path`, or None when it is not code of the stage's tools."""
         self.find = find_module
-        self.modules = {path: Module(path, lambda name, level, p=path: find_module(p, name, level),
-                                     tree(path) if tree else None)
-                        for path in paths}
+        self.modules, self.imports, self.stars = {}, {}, {}
+        for path in paths:
+            parsed = tree(path) if tree else ast.parse(path.read_text(encoding="utf-8"), str(path))
+            module = self.modules[path] = parsed_module(path, parsed)
+            self.imports[path], self.stars[path] = module.bindings(lambda name, level: find_module(path, name, level))
         self.top, self.by_name, self.loose, self.methods, self.subclasses = {}, {}, {}, {}, {}
         for unit in self.everything():
             if unit.owner is None:
@@ -232,15 +250,16 @@ class Walk:
                 self.methods.setdefault((unit.path, unit.owner), []).append(unit)
                 self.loose.setdefault(unit.node.name, []).append(unit)
         self.unresolved = []
+        self.always = set()
         # What runs at import and calls the stage's own code may change state other code reads, so it counts
         # whether or not its name is read: an assignment, a default argument, a class body statement.
         for unit in self.everything():
             if unit.owner is None and any(self.calls_stage(unit.path, call.func) for call in self.import_calls(unit)):
-                unit.always = True
+                self.always.add(unit)
             # A decorator runs at import and may register what it wraps, unless it is Python's own.
             if isinstance(unit.node, (*DEFS, ast.ClassDef)) and unit.owner is None and any(
                     not self.from_python(unit.path, d) for d in decorators(unit.node)):
-                unit.always = True
+                self.always.add(unit)
 
     def from_python(self, path, decorator):
         """Whether a decorator is Python's own: rooted at a builtin or at names imported only from the standard
@@ -249,7 +268,7 @@ class Walk:
         while isinstance(root, ast.Attribute):
             root = root.value
         module = self.modules[path]
-        if not isinstance(root, ast.Name) or (path, root.id) in self.top or module.stars:
+        if not isinstance(root, ast.Name) or (path, root.id) in self.top or self.stars[path]:
             return False
         packages = module.packages.get(root.id)
         python = root.id in BUILTINS if packages is None else packages <= sys.stdlib_module_names
@@ -257,6 +276,7 @@ class Walk:
         return python and not any(self.calls_stage(path, call.func) for call in inner)
 
     @staticmethod
+    @functools.cache
     def import_calls(unit):
         node = unit.node
         if isinstance(node, ASSIGNS):
@@ -267,13 +287,13 @@ class Walk:
             evaluated = list(import_time(node))
         else:
             evaluated = []
-        return [sub for part in evaluated for sub in ast.walk(part) if isinstance(sub, ast.Call)]
+        return [sub for part in evaluated for sub in references(part)[0] if isinstance(sub, ast.Call)]
 
     def everything(self):
         return [unit for module in self.modules.values() for unit in module.units]
 
     def targets(self, path, name):
-        return self.modules[path].imports.get(name, [])
+        return self.imports[path].get(name, [])
 
     def named(self, path, name, seen=(), strict=True):
         """The units `name` stands for in the stage module at `path`, through every import of it and star
@@ -284,15 +304,14 @@ class Walk:
         found = list(self.top.get((path, name), []))
         for kind, target, rest in self.targets(path, name):
             found += self.named(target, rest, seen, strict) if kind == "name" else []
-        found += [unit for star in self.modules[path].stars for unit in self.named(star, name, seen, False)]
+        found += [unit for star in self.stars[path] for unit in self.named(star, name, seen, False)]
         if not found and strict and not self.targets(path, name) and name not in BUILTINS:
             self.unresolved.append((path, 0, name))
             found = self.modules[path].units
         return found
 
     def placed(self, path, name):
-        module = self.modules[path]
-        return (path, name) in self.top or name in module.imports or name in BUILTINS or bool(module.stars)
+        return (path, name) in self.top or name in self.imports[path] or name in BUILTINS or bool(self.stars[path])
 
     def modules_of(self, path, node):
         """Every stage module an expression may name (`alias`, `alias.sub`, ...), through every import."""
@@ -341,7 +360,7 @@ class Walk:
         through any object; None for any other call."""
         if isinstance(func, ast.Attribute):
             return func.attr if func.attr in ("import_module", "__import__") else None
-        if isinstance(func, ast.Name) and (path, func.id) not in self.top and func.id not in self.modules[path].imports:
+        if isinstance(func, ast.Name) and (path, func.id) not in self.top and func.id not in self.imports[path]:
             return func.id
         return None
 
@@ -382,10 +401,12 @@ class Walk:
             else:
                 found += self.named(unit.path, name)
         for part in module.parts(unit):
-            bases = {id(sub.value) for sub in ast.walk(part) if isinstance(sub, ast.Attribute)}
-            parents = {id(child): node for node in ast.walk(part) for child in ast.iter_child_nodes(node)}
-            for sub in ast.walk(part):
+            nodes, bases = references(part)
+            parents = None
+            for sub in nodes:
                 if isinstance(sub, (ast.Name, ast.Attribute)) and "sys.modules" in self.dotted(unit.path, sub):
+                    if parents is None:
+                        parents = {id(child): node for node in ast.walk(part) for child in ast.iter_child_nodes(node)}
                     found += self.sys_modules(unit.path, sub, parents)
                 if isinstance(sub, ast.Attribute):
                     if id(sub) in bases and self.modules_of(unit.path, sub):
@@ -418,7 +439,7 @@ class Walk:
         if missing:
             raise LookupError("no such entry function: " + ", ".join(missing))
         pending = [unit for path, name in entries for unit in self.top[(path, name)]]
-        pending += [unit for unit in self.everything() if unit.always]
+        pending += [unit for unit in self.everything() if unit.always or unit in self.always]
         kept = set()
         while pending:
             unit = pending.pop()

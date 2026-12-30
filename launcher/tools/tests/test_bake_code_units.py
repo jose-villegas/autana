@@ -62,6 +62,35 @@ class WalkCase(unittest.TestCase):
         return bake.digest(sorted(bake.units_digests(self.walk(entry)[1])))
 
 
+class SharedStageTests(WalkCase):
+    def setUp(self):
+        super().setUp()
+        self.write(entry="def first(): return shared()\ndef second(): return shared()\n"
+                         "def shared(): return 1\n")
+        stages = {name: (f"entry.py:{name}",) for name in ("first", "second")}
+        self.enterContext(mock.patch.object(bake, "TOOLS", self.root))
+        self.enterContext(mock.patch.dict(bake.STAGES, stages, clear=True))
+        self.enterContext(mock.patch.object(bake, "tracked_requirements", return_value=[]))
+
+    def digests_with_one_walk(self):
+        with mock.patch.object(ast, "walk", wraps=ast.walk) as walked:
+            result = bake.tool_digests()
+        self.assertEqual(sum(getattr(call.args[0], "name", None) == "shared"
+                             for call in walked.call_args_list), 1)
+        return result
+
+    def test_stages_walk_a_shared_function_once(self):
+        self.digests_with_one_walk()
+
+    def test_edit_walks_the_new_content_once_and_changes_both_digests(self):
+        before = bake.tool_digests()
+        path = self.root / "entry.py"
+        path.write_bytes(path.read_bytes().replace(b"return 1", b"return 2"))
+        after = self.digests_with_one_walk()
+        for stage in before:
+            self.assertNotEqual(before[stage], after[stage])
+
+
 class ReachTests(WalkCase):
     def test_a_method_called_through_self_counts_and_its_edit_re_keys(self):
         self.write(entry="""
