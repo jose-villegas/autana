@@ -297,7 +297,7 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, varian
         from r3d.obj import alpha_tested
 
         nonlocal hidden_cards
-        plan = select_source(job, scene, source, alpha_tested(source.textures), carve=True)
+        plan = select_source(job, scene, source, alpha_tested(source.textures), carve=True, reference=True)
         hidden_cards = [shape['rule']['match'] for _, shape, _ in plan.accepted]
         return plan.source
 

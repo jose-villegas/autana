@@ -403,7 +403,8 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                 drawn_elsewhere = np.union1d(drawn_elsewhere, covered)
                 log(f"cutouts: {hidden.sum()} hidden triangles, {len(covered)} whole objects")
         joined = []
-        if settings.simplify and getattr(settings, "fit", None) and getattr(scene, "camera", None) and seen.any():
+        if (settings.simplify and getattr(getattr(settings, "fit", None), "probes", None) is not None
+                and getattr(scene, "camera", None) and not plan.reference and seen.any()):
             from r3d.shade import sided_light
 
             def light(p, n, albedo):
@@ -515,7 +516,7 @@ def window_grilles_left(src, settings, units, dropped, bar_views, query):
     return [replace(unit, flush=True) if id(unit) in left else unit for unit in units]
 
 
-def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_names=None):
+def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_names=None, reference=False):
     """Select replacements against the full source, retaining any geometry prepared for fallback decisions."""
     settings = job.settings
     src, copy_objects = unique_source(src, settings, recorder)
@@ -575,7 +576,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
                            dropped=dropped, units=units, ownership=fresh_ownership(), pictures=pictures, walls=walls,
                            picture_report=picture_report, bodies=bodies, body_report=body_report,
                            returned=np.zeros(len(src.tri_v), bool), meshes=[], bar_views=bar_views,
-                           covered_branches=covered_branches, query=query,
+                           covered_branches=covered_branches, query=query, reference=reference,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
 
     def print_cut_outs():
