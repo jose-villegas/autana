@@ -132,13 +132,13 @@ class SwitchView:
 
     @property
     def limit(self):
-        """The projected error a far copy stays far under: the LOD tolerance plus its hysteresis."""
-        return self.tolerance + self.hysteresis
+        """The projected error a copy turns far under: the LOD tolerance less its hysteresis."""
+        return self.tolerance - self.hysteresis
 
 
 def with_switch_error(impostor, carved, switch_px, limit_px):
-    """The impostor with the far error that holds it no closer than `switch_px`: a far copy stays far while its
-    projected error is under `limit_px`, the LOD tolerance plus its hysteresis."""
+    """The impostor with the far error that turns a copy far at `switch_px`: its projected error is then `limit_px`,
+    the LOD tolerance less its hysteresis. It stays far a little closer than that, so that it never flickers."""
     if switch_px is None:
         return impostor
     _, radius = shape_sphere(carved)
