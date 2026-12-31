@@ -20,8 +20,8 @@ from r3d.poses import focal_px
 from r3d.reference_set import PROBE_SEED, probe_views
 from r3d.views import probes
 from r3d.cards import (CARD_COVERED_MIN, CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_OBJECTS, CARD_MATCH_UNIT,
-                       CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS, PROBE_WEIGHT_FLOOR, SAMPLES_PER_TRIANGLE,
-                       UNIT_SLAB_RETRIES)
+                       CARD_MIP_LEVELS, CARD_RADIUS, CARD_SLAB_DOUBLINGS, IMPOSTOR_MAX_DEVIATION_PX, PROBE_WEIGHT_FLOOR,
+                       SAMPLES_PER_TRIANGLE, UNIT_SLAB_RETRIES)
 from r3d.cards.pages import PAGE_MASK_SIDE, PAGE_SIDE, pack_pages
 from r3d.cards.volume import card_prediction, crossed_cards, crossed_planes, ring_views, score_views, silhouette_iou
 from r3d.texture.texture_asset import mask_texture, pack_ltex
@@ -86,8 +86,6 @@ def nearest_pixel(corners, copies, record):
 
 def unit_epsilon(unit, pixel):
     """Half-depth per panel pixel, bounded by the unit's own half-depth and ray precision."""
-    from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
-
     reach = unit.extents[2] if unit.lattice else min(unit.extents[2], IMPOSTOR_MAX_DEVIATION_PX * pixel)
     outer = np.float32(np.abs(unit.centre).max() + np.linalg.norm(unit.extents))
     return reach + float(np.spacing(outer))
@@ -629,8 +627,9 @@ def layer_pages(masks, layers, side):
     return pages, rects
 
 
-def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE, directional=False, continuous=False):
-    """Pack a snapshot of the baked quads for scoring and mesh emission."""
+def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE_SIDE, directional=False, continuous=False,
+                 whole=False):
+    """Pack a snapshot of the baked quads for scoring and mesh emission. `whole` keeps thin parts of the masks unbroken."""
     if continuous:
         pages, rects = pack_pages([np.hstack(masks)], side=side)
         page, x, y, _, height = rects[0]
@@ -639,7 +638,7 @@ def masked_shape(name, material, positions, colours, masks, planes, *, side=PAGE
                  for start, width in zip(np.cumsum([0, *widths]), widths)]
     else:
         pages, rects = layer_pages(masks, [card.get("layer", 0) for card in planes], side)
-    textures = [mask_texture(page, CARD_MIP_LEVELS, directional=directional) for page in pages]
+    textures = [mask_texture(page, CARD_MIP_LEVELS, directional=directional, whole=whole) for page in pages]
     # Keep the max corner inside the last texel: the next UV unit samples the empty page border.
     uvs = np.concatenate([QUAD_CORNERS * [width * UV_SCALE - 1, height * UV_SCALE - 1] +
                           [x * UV_SCALE, y * UV_SCALE] for page, x, y, width, height in rects])

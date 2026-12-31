@@ -23,6 +23,17 @@ simplify = { dense_edge = 300.0, seal_seams = false, colour_deviation = 1.0 }
 # The fit trains on probes over the street and scores held-out camera path views.
 probes = {}
 
+# The street lamps differ only in how their surfaces are cut into triangles: one shape serves them all.
+[[objects.meshes]]
+match = { object = "*Paris_StreetLight_01a*" }
+seam = "free"
+shape = "surface"
+
+[[objects.meshes]]
+match = { object = "*Paris_Streetlight_Glass_01a*" }
+seam = "free"
+shape = "surface"
+
 [[variants]]
 name = "bistro_fitted_full"
 # Room so the floors fit the 0.75 reserve and the seam splits fit theirs.

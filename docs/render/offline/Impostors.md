@@ -17,15 +17,17 @@ flowchart LR
 | What | Stored as | Drawn as |
 |---|---|---|
 | The cards | one masked `~far` mesh per prototype, 2 triangles a card ([MCOP](../../assets/formats/MCOP.md)) | the copy's batch draws it in place of its levels |
-| The masks | one MASK1 page per prototype, `IMPOSTOR_TEXELS` texels across its sphere ([LTEX](../../assets/formats/LTEX.md)) | alpha-tested texels, no blending |
-| The light | the card's vertex colours, baked like any mesh | flat per card, as the levels' vertex light |
+| The masks | one MASK1 page per prototype, a texel per panel pixel at the switch height, at most `PAIR_MASK_SIDES[-1]` along a card ([LTEX](../../assets/formats/LTEX.md)) | alpha-tested texels, no blending; a thin part stays unbroken and two texels wide at every mip, so each pixel row across it keeps a texel |
+| The light | the card's vertex colours, from the light on the source's skin at each side's opaque texels | flat per card, as the levels' vertex light |
 | The switch | a far error per batch ([SCNE](../../assets/formats/SCNE.md) `fars`) | the [LOD pick](../frame/Levels-of-Detail.md#the-pick)'s band, at the copy's sphere |
 
 ## The cards
 
-Each prototype's impostor is a billboard cloud<sup>[[133]](../../Citations.md#decoret-2003)</sup> cut to a few
-crossed planes through its centre. Each plane's mask is the prototype's silhouette seen along the plane's normal.
-Planes run around the prototype's own axis, so the same cards serve every copy whatever its turn.
+Each prototype's impostor is a billboard cloud<sup>[[133]](../../Citations.md#decoret-2003)</sup> cut to two
+upright planes through its centre, one across its widest side and one across its depth. Each plane's mask is the
+prototype's silhouette seen along the plane's normal. Planes run around the prototype's own axis, so the same cards
+serve every copy whatever its turn. Parts with a stand-in of their own, such as [open ironwork](Cards.md#what-replaces-the-source),
+are left out: their cards draw at every distance.
 
 ## When `auto` makes one
 
@@ -55,13 +57,14 @@ flowchart LR
 |---|---|
 | Flat | a flat prototype's crossed cards keep only its own plane: the card draws the same surface again and only loses the baked vertex light |
 | Cost | cards that draw no fewer triangles than the geometry's coarsest cut save nothing; switching to them only pops |
-| Switch test | count only heights with visible source pixels in the cumulative sweep; check parallax at every height |
+| Switch test | count only heights with visible source pixels in the cumulative sweep |
 
 ## The switch test
 
 A card is flat, so a point off its plane appears shifted on screen. The shift is the point's depth off the card
 times the sine of the angle between the eye and the card's normal. Its worst case is the card deviation: the
-farthest any vertex sits from its nearest card.
+farthest any vertex sits from its nearest card. The sweep reports it, but it decides nothing: the mesh level drawn
+at that height is off too, so the cards are held to that level's picture.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../images/render/impostor-bound-dark.png">
@@ -71,20 +74,26 @@ farthest any vertex sits from its nearest card.
 
 The bake sweeps each prototype from the camera's region at heights from `IMPOSTOR_SWEEP_MIN_PIXELS` up to the
 panel's height, an octave and its half-step at a time. At each height it renders the scene with the copy drawn
-as its source, as the level drawn there, and as the impostor.
+as its source, as the coarsest level a copy coming nearer still holds there, and as the impostor.
 
-| Test at a height | Passes when |
-|---|---|
-| Parallax | the card deviation, projected at the copy's nearest point, is at most `IMPOSTOR_MAX_DEVIATION_PX` panel pixels |
-| Silhouette | the impostor's overlap with the source, summed from the smallest height up, is at least the level's |
-| Depth order | it shows no more pixels in front of or behind the wrong neighbour than the level does |
+The impostor passes at a height if its overlap with the source, summed from the smallest height up, is at least the
+level's. The overlap counts what the scene lets through, so a pixel in front of or behind the wrong neighbour is lost
+from it. Parts with a stand-in of their own count as neighbours.
+
+At the height itself the views must hold too: together the cards cover no less of the source than the level, and
+their worst side overlaps it no less than the level's worst side. A card with holes passes the sum against a level
+that is a little too large, and fails here. A shape that fails keeps that level, and the next coarser one is tried.
 
 A height is measured if the source shows the copy in at least one pixel at that height or a smaller one.
-The impostor switches in at the largest measured height where all three tests pass. With no measured heights,
-the prototype keeps its mesh.
+The impostor switches in at the largest measured height where it passes, unless a coarse level is better at a larger
+one. With no measured heights, the prototype keeps its mesh.
 
-The prototype drops its mesh levels if it switches at every measured height and meets the parallax bound at
-every height. The runtime holds a copy far while its projected far error stays inside the LOD band, so a still
+The impostor takes the place of the first coarse level drawn at or under that height: it gets that level's error, so
+it is drawn where the level would be, and the bake leaves out that level and every coarser one. Down to there the
+copy draws its finer levels. A level that is better at a larger height stays, with every finer one, and the
+impostor comes in below that height.
+
+The prototype drops its mesh levels if it switches at every measured height. The runtime holds a copy far while its projected far error stays inside the LOD band, so a still
 camera never flickers between rungs.
 
 ## Switch heights
@@ -92,6 +101,7 @@ camera never flickers between rungs.
 The sweep's rows for each fitted scene's prototypes, crossed cards against octahedral grids of 8, 12 and 16 views
 a side ([below](#crossed-cards-against-octahedral-views)): the parallax error and silhouette overlap at each height,
 and each prototype's switch height and mask bytes. The rows are kept in [data/](data/).
+They were measured with three 32-texel cards and a switch that also held the deviation to one panel pixel.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../images/render/impostor-switch-dark.png">

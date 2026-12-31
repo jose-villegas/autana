@@ -7,12 +7,12 @@ from types import SimpleNamespace
 import numpy as np
 from scipy.ndimage import binary_erosion
 
-from r3d.cards import IMPOSTOR_TEXELS
 from r3d.cards.bake import bake_card
 from r3d.cards.choose import material_samples, plane_axes
-from r3d.cards.emit import card_corners, masked_shape
+from r3d.cards.emit import card_corners, local_shape, masked_shape
+from r3d.cards.pages import PAIR_MASK_SIDES
 from r3d.cards.volume import crossed_cards, replace_with_cards, ring_directions
-from r3d.geometry import compact
+from r3d.geometry import compact, face_normals
 from r3d.light import AlphaTest
 from r3d.lit_mesh import cut_count, object_cuts
 from r3d.mesh_source import with_triangles
@@ -28,8 +28,8 @@ IMPOSTOR_SWEEP_REGION_SAMPLES = 3
 IMPOSTOR_SWEEP_DIRECTION_DECIMALS = 12
 BACKGROUND_ID = -1
 MASK_CUT = 0.5
-# Schaufler's validity bound for a planar impostor: its error stays under one output pixel.
-IMPOSTOR_MAX_DEVIATION_PX = 1.0
+# Opaque texels of a card whose light is measured.
+LIT_TEXELS = 512
 
 
 @dataclass(frozen=True)
@@ -72,21 +72,24 @@ class SwitchRow:
     deviation_px: float
     source_pixels: int = 0
     summed_source_pixels: int = 0
+    # Whether the views at this height hold up (views_hold).
+    holds: bool = True
 
     def measured(self):
         """Some summed view saw the source; an empty union is no evidence of agreement."""
         return self.summed_source_pixels > 0
 
     def passes(self):
-        return self.iou >= self.level_iou and self.wrong_order <= self.level_wrong_order
+        return self.iou >= self.level_iou
 
     def summed_passes(self):
-        return self.summed_iou >= self.summed_level_iou and self.summed_wrong_order <= self.summed_level_wrong_order
+        return self.summed_iou >= self.summed_level_iou
 
     def switches(self):
-        """The impostor may stand in at this height: the summed picture saw the source, its cards stay within a pixel
-        of the geometry, and the summed picture is no worse than the level's."""
-        return self.measured() and self.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX and self.summed_passes()
+        """The impostor may stand in at this height: the summed picture saw the source and is no worse than the
+        level's. The level drawn there has its own error, so the impostor is held to that and to no limit of its own.
+        A pixel in the wrong order is already lost from the overlap; counted again, a level that draws nothing wins."""
+        return self.measured() and self.summed_passes() and self.holds
 
 
 @dataclass
@@ -109,8 +112,7 @@ def sweep_pixels(height):
 def always_card(rows):
     """A copy whose impostor may stand in at every measured height needs no level, so its impostor stands in for
     its geometry everywhere."""
-    return any(row.measured() for row in rows) and all(
-        row.switches() if row.measured() else row.deviation_px <= IMPOSTOR_MAX_DEVIATION_PX for row in rows)
+    return any(row.measured() for row in rows) and all(row.switches() for row in rows if row.measured())
 
 
 def shape_sphere(carved):
@@ -132,15 +134,44 @@ class SwitchView:
 
     @property
     def limit(self):
-        """The projected error a far copy stays far under: the LOD tolerance plus its hysteresis."""
+        """The projected error a copy turns far under: the LOD tolerance less its hysteresis."""
+        return self.tolerance - self.hysteresis
+
+    @property
+    def held(self):
+        """The projected error up to which a copy coming nearer still holds a coarse level or its far card."""
         return self.tolerance + self.hysteresis
 
 
-def with_switch_error(impostor, carved, switch_px, limit_px):
-    """The impostor with the far error that holds it no closer than `switch_px`: a far copy stays far while its
-    projected error is under `limit_px`, the LOD tolerance plus its hysteresis."""
+def replaced_level(meshes, carved, switch_px, rows, view):
+    """(height, error) of the first coarse level the impostor takes the place of: the one a copy still holds at the
+    largest height it switches at. A level that is better at a larger height stays, with every finer one; an impostor
+    that beats none further down follows it, with the error a copy just lets go of at that height. (height, None) where
+    only the finest level is drawn."""
+    errors = [np.asarray(mesh.groups)[:, 4] / mesh.position_scale for mesh in meshes if mesh.lod is not None]
+    better, after = 0.0, (None, None)
+    for row in rows:
+        limit = view.held * 2 * shape_sphere(carved)[1] / row.pixels
+        held = [float(error[error <= limit].max()) for error in errors if (error <= limit).any()]
+        if not held or not row.measured():
+            continue
+        if not row.switches():
+            better, after = max(held), (None, None)
+        elif min(held) > better:
+            return row.pixels, min(held)
+        elif after[0] is None:
+            after = row.pixels, limit
+    return after if better else (switch_px, None)
+
+
+def with_switch_error(impostor, carved, switch_px, limit_px, replaced=None):
+    """The impostor with the far error that turns a copy far at `switch_px`: its projected error is then `limit_px`,
+    the LOD tolerance less its hysteresis. It stays far a little closer than that, so that it never flickers. One that
+    takes the place of a level has the error `replaced` of that level, so it is drawn just where the level would be."""
     if switch_px is None:
         return impostor
+    if replaced is not None:
+        return replace(impostor, error=replaced)
     _, radius = shape_sphere(carved)
     return replace(impostor, error=max(impostor.error, limit_px * 2 * radius / switch_px))
 
@@ -234,6 +265,18 @@ def switch_metrics(counts):
     return common / union if union else 1.0, level_common / level_union if level_union else 1.0, wrong, level_wrong
 
 
+def views_hold(views):
+    """Whether the impostor covers no less of the source than the level over the views at one height, and overlaps it
+    no less from its worst side than the level from its own. The summed overlap takes a card with holes for no worse
+    than a level that is a little too large. `views` holds each view's (impostor, level) counts."""
+    views = np.asarray(views)
+    common, union = views[views[:, 0, -1] > 0][..., :2].transpose(2, 0, 1)
+    if not len(common):
+        return True
+    (covered, level_covered), (worst, level_worst) = common.sum(axis=0), (common / union.clip(1)).min(axis=0)
+    return bool(covered >= level_covered and worst >= level_worst)
+
+
 def projected_mask_levels(corners, texels, eye, centre, focal, near, levels):
     """The per-triangle affine footprint used by r3d_span_textured.c's pick_level."""
     right, up, forward = camera_basis(centre - eye)
@@ -275,11 +318,13 @@ def sweep_view(versions, object_id, eye, centre, extent, camera, size, to_source
 
 
 def measured_switch(src, carved, impostor, scene, levels, view, *,
-                    details=None) -> tuple[int | None, list[SwitchRow]]:
+                    details=None, apart=None) -> tuple[int | None, list[SwitchRow]]:
     """Judge the impostor at each height against the level the copy draws there: `levels[object_id](tolerance)`
-    is the cut at a model-space tolerance, and a height projects the copy's sphere so that `view.tolerance` pixels of
-    the measured picture span that tolerance. `view.panel_scale` is the panel's pixels per measured pixel, in which
-    each row states the impostor's card deviation as parallax at the copy's nearest point."""
+    is the cut at a model-space tolerance, and a height projects the copy's sphere so that `view.held` pixels of
+    the measured picture span that tolerance: the coarsest cut a copy coming nearer still holds there.
+    `view.panel_scale` is the panel's pixels per measured pixel, in which each row states the impostor's card deviation
+    as parallax at the copy's nearest point. The source rows in the mask
+    `apart` have a stand-in of their own, so they stay in every picture as a neighbour."""
     if scene is None or scene.region is None:
         return None, []
     camera = scene.camera.components["camera"]
@@ -300,7 +345,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
     nearest = 2 * radius * scale * focal / steps
     usable = nearest >= camera.near_z
     steps, distances = steps[usable], nearest[usable] + radius * scale
-    counts = {}
+    counts, every = {}, {}
     for copy, _ in carved['copies']:
         object_id = int(copy.object_name)
         source_centre = place(centre[None], copy.linear, copy.position)[0]
@@ -309,17 +354,19 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
         eyes = sweep_eyes(world_centre, distances, scene.region)
         if not any(len(view) for view in eyes):
             continue
-        keep = src.tri_o != object_id
+        source_owners = src.tri_o if apart is None else np.where(
+            apart & (src.tri_o == object_id), src.tri_o.max() + 1, src.tri_o)
+        keep = source_owners != object_id
 
         def version(model, added, cutoff):
             masked = None if hidden is None else np.concatenate([hidden[keep], np.zeros(added, dtype=bool)])
-            owners = np.concatenate([src.tri_o[keep], np.full(added, object_id)])
+            owners = np.concatenate([source_owners[keep], np.full(added, object_id)])
             return RayQuery(model.p, model.tri_v, variant=view.query.variant,
                             hit_filter=AlphaTest(model, cutoff, masked)), owners
 
         def level_mesh(pixels):
             """The cut drawn at `pixels`, placed, and its triangles: one array object per cut."""
-            level_points, level_tris = levels[object_id](view.tolerance * 2 * radius / pixels)
+            level_points, level_tris = levels[object_id](view.held * 2 * radius / pixels)
             return place(level_points, copy.linear, copy.position), level_tris
 
         def level_version(level_points, level_tris):
@@ -352,7 +399,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                     levels=len(shape['pages'][0].levels), mips=np.zeros(len(materials), dtype=int))
             return cards[index]
 
-        versions = [(view.query, src.tri_o), None, None]
+        versions = [(view.query, source_owners), None, None]
         level_points = np.concatenate([level_mesh(pixels)[0] for pixels in steps])
         card_points = [place(shape['positions'], copy.linear, copy.position) for shape in impostor.shapes()]
         points = np.concatenate([src.p[src.tri_v[~keep]].reshape(-1, 3), *card_points, level_points])
@@ -381,6 +428,7 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
                 values, crop = sweep_view(versions, object_id, eye, world_centre, extent, camera, view.size, to_source)
                 total = counts.setdefault(pixels, np.zeros_like(values))
                 total += values
+                every.setdefault(pixels, []).append(values)
                 if details is not None:
                     common, union, wrong, _ = values[0]
                     rank = wrong, union - common - wrong
@@ -399,7 +447,8 @@ def measured_switch(src, carved, impostor, scene, levels, view, *,
             deviation_px = impostor.deviation * pixels * view.panel_scale / (2 * radius)
             # Both comparisons use the same source picture.
             row = SwitchRow(pixels, *switch_metrics(counts[pixels]), *switch_metrics(summed), deviation_px,
-                            source_pixels=int(counts[pixels][0, -1]), summed_source_pixels=int(summed[0, -1]))
+                            source_pixels=int(counts[pixels][0, -1]), summed_source_pixels=int(summed[0, -1]),
+                            holds=views_hold(every[pixels]))
             rows.append(row)
             if row.switches():
                 switch = pixels
@@ -468,9 +517,41 @@ def row_span_count(mask):
     return (mask.shape[1] - occupied.argmax(axis=1) - occupied[:, ::-1].argmax(axis=1)).sum()
 
 
-def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
+def stored_texels(pixels):
+    """The mask side a card switching in at `pixels` on the panel needs: a texel a pixel, on the smallest page whose
+    two masks have it, or the finest there is."""
+    return next((side for side in PAIR_MASK_SIDES if side >= pixels), PAIR_MASK_SIDES[-1])
+
+
+def lit_spots(card, mask, query):
+    """Where on the card opaque texels lie, and the point and normal of the source each shows from the front and from
+    behind (shade.shade_cards): the light inside a solid is not the light on its skin."""
+    y, x = np.nonzero(mask)
+    pick = np.linspace(0, len(y) - 1, min(len(y), LIT_TEXELS)).astype(int)
+    at = np.column_stack([x[pick] + .5, y[pick] + .5]) / mask.shape[::-1]
+    flat = card['lo'] + at * (card['hi'] - card['lo'])
+    on_card = card['c'] + flat[:, :1] * card['a'] + flat[:, 1:] * card['b']
+    spots, found = np.zeros((2, len(at), 2, 3)), np.zeros((2, len(at)), bool)
+    for view, (depth, side) in enumerate(((card['depth'][1], -1), (card['depth'][0], 1))):
+        points, ray, tri = query.first_hit(on_card + depth * card['n'], np.tile(side * card['n'], (len(at), 1)))
+        normals = face_normals(query.positions, query.tris[tri])[0]
+        normals *= np.where(normals @ card['n'] * side > 0, -1, 1)[:, None]
+        spots[view, ray] = np.stack([points, normals], axis=1)
+        found[view, ray] = True
+    hit = found.any(axis=0)
+    # A side whose ray slips past a thin edge takes the other side's piece.
+    return at[hit], np.stack([np.where(found[view, hit, None, None], spots[view, hit], spots[1 - view, hit])
+                              for view in range(2)])
+
+
+def make_impostor(src, carved, keep_alpha, seed, *, texels=PAIR_MASK_SIDES[-1], apart=None) -> Impostor | None:
+    """The cards of a prototype's first copy, without the source rows in the mask `apart`, which are drawn on their
+    own. `texels` is the mask's long side."""
     first, _ = carved['copies'][0]
-    ids = np.flatnonzero(src.tri_o == int(first.object_name))
+    own = src.tri_o == int(first.object_name)
+    ids = np.flatnonzero(own if apart is None else own & ~apart)
+    if not len(ids):
+        return None
     sub, _, (points, _, area, opaque, hits) = material_samples(src, ids, keep_alpha, seed)
     if not opaque.any():
         return None
@@ -479,7 +560,7 @@ def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
     candidates = crossed_cards(points[opaque], area[opaque], bounds, bounded=True)
     if not candidates:
         return None
-    texel_size = max(max(card['hi'] - card['lo']) for card in candidates) / IMPOSTOR_TEXELS
+    texel_size = max(max(card['hi'] - card['lo']) for card in candidates) / texels
     query = RayQuery(bounds, triangles, hit_filter=AlphaTest(sub, keep_alpha))
     name = src.names[material]
     kd = src.materials.get(name, {}).get('Kd', (1.0, 1.0, 1.0))
@@ -494,7 +575,8 @@ def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
         quads.append(quad)
         colours.append(rgb)
         masks.append(mask)
-        cards.append(card)
+        at, spots = lit_spots(card, mask, query)
+        cards.append(dict(card, lit_at=(at, spots)) if len(at) else card)
         extent = (card['hi'] - card['lo']).prod()
         covered = np.count_nonzero(mask)
         openness_sum += (1 - covered / row_span_count(mask)) * extent
@@ -503,7 +585,6 @@ def make_impostor(src, carved, keep_alpha, seed) -> Impostor | None:
         return None
     silhouette, depth = view_errors(query, bounds, quads, cards, masks, texel_size)
     openness = float(openness_sum / card_area)
-    shape = masked_shape(name, material, quads, colours, masks, cards, side=None)
-    shape['positions'] = place(shape['positions'] - first.position, first.linear.T, 0.0)
-    shape['normals'] = place(shape['normals'], first.linear.T, 0.0)
+    shape = masked_shape(name, material, quads, colours, masks, cards, side=None, whole=True)
+    local_shape(shape, {}, first)
     return Impostor(shape, silhouette, depth, openness, max(silhouette, depth), card_deviation(bounds, triangles, cards))

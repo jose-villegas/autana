@@ -204,7 +204,8 @@ def log_left_out(rows, representable, kept):
                                  f"{lit_mesh.MAX_TRIANGLES} triangles or {lit_mesh.MAX_CLUSTERS} clusters")
 
 
-def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, pictures=None, coarse_parts=None):
+def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, pictures=None, coarse_parts=None,
+                below=None):
     """The levels of a welded bake (q ticks, col and face colours or None,
     tris rows into q, double per triangle), clusters of at most
     meshlet_triangles; triangles whose corners share a position draw nothing
@@ -213,7 +214,8 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, pictures
     rows in order, are the finest level. Those on `pictures`
     (held_pages.Pictures) are in no group, so every level draws them as they
     are, and the levels hold every vertex one has a corner at. `coarse_parts`
-    (source_charts.filling(), over ticks) cuts the coarser levels' clusters."""
+    (source_charts.filling(), over ticks) cuts the coarser levels' clusters. Groups of an error of `below` ticks or
+    more are not made."""
     welded, wid = np.unique(q, axis=0, return_inverse=True)
     wid = wid.reshape(-1)
     wt = wid[tris]
@@ -255,6 +257,8 @@ def bake_levels(q, col, tris, double, face, meshlet_triangles, cluster, pictures
     representable = kept
     kept = within_format(rows, representable, cost, used)
     log_left_out(rows, representable, kept)
+    if below is not None:
+        kept = kept & (rows[:, 4] < below)
     return finish(q, col, level0, entries, coarse, rows, kept)
 
 
@@ -374,7 +378,8 @@ def finish(q, col, level0, entries, coarse, rows, kept):
 
 def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triangles=None,
                   meshlet_triangles=None, face_rgb=None, lod=True, vertex_uvs=None, vertex_pages=None,
-                  back_rgb=None, back_face_rgb=None, pictures_of=None, parts_of=None):
+                  back_rgb=None, back_face_rgb=None, pictures_of=None, parts_of=None,
+                  levels_below=None):
     """Assemble a plain mesh or its CPU-built hierarchy from the same welded triangles; back colours ride every
     level beside the front ones (lit_mesh.both_sides())."""
     position_scale = lit_mesh.POSITION_SCALE if position_scale is None else position_scale
@@ -397,7 +402,8 @@ def bake_lit_mesh(positions, rgb, tris, double, position_scale=None, leaf_triang
     pictures = None if pictures_of is None else pictures_of(SimpleNamespace(pos=q, tris=tris))
     levels = bake_levels(q, col, tris, double, face, meshlet_triangles,
                          np.repeat(np.arange(len(counts)), counts[by_cut]), pictures,
-                         None if parts_of is None else lambda ticks, own: parts_of(ticks / position_scale, own))
+                         None if parts_of is None else lambda ticks, own: parts_of(ticks / position_scale, own),
+                         None if levels_below is None else round(levels_below * position_scale))
     if not len(levels.groups):
         return plain
     sided = (plain.back_rgb if face is None else plain.back_face_colors) is not None

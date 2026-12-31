@@ -423,3 +423,16 @@ def triangles_near(search, points, reach, pair_batch):
             sizes = np.fromiter(map(len, balls), dtype=int, count=len(batch))
             if sizes.any():
                 yield np.repeat(batch, sizes), rows[np.concatenate(balls).astype(int)]
+
+
+def surface_samples(corners, spacing):
+    """Points on every triangle, at most about `spacing` apart along its edges."""
+    longest = np.linalg.norm(corners - np.roll(corners, 1, axis=1), axis=2).max(axis=1)
+    steps = np.maximum(np.ceil(longest / spacing), 1).astype(int)
+    points = []
+    for count, rows in grouped_indices(steps).items():
+        i, j = np.indices((count + 1, count + 1)).reshape(2, -1)
+        i, j = i[i + j <= count], j[i + j <= count]
+        weights = np.column_stack([count - i - j, i, j]) / count
+        points.append(np.einsum("wc,tcx->twx", weights, corners[rows]).reshape(-1, 3))
+    return np.concatenate(points)
