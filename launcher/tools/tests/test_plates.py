@@ -23,21 +23,31 @@ def panels(gap=1., count=3, width=20., depth=0.):
                            textures=[None, None], names=['a', 'b'], colors=None, materials={}, tri_t=None, uv=None)
 
 
-def offers(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles=()):
+def offers(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles=(), turn=None, faces=None,
+           protected=None):
     free = np.ones(len(src.tri_v), bool)
     free[list(held)] = False
     if eyes is None:
         eyes = [pixel * 100, -pixel * 100] if np.isfinite(pixel) else []
-    views = SimpleNamespace(training=[[31., 15., z, 0., 0., -np.sign(z)] for z in eyes], held_out=[],
-                            face_lens=1., record={'spacing': 100.})
+    turn = np.eye(3) if turn is None else turn
+    poses = [[*turn @ [31., 15., z], *turn @ [0., 0., -np.sign(z)]] for z in eyes]
+    views = SimpleNamespace(training=poses, held_out=[], face_lens=1., record={'spacing': 100.})
     if drawn is None:
         drawn = np.arange(len(src.tri_v))
     rgb = np.ones_like(src.p) * 255 if src.colors is None else 255 * src.colors ** (1 / 2.2)
     if light:
         rgb = light(src.p, np.broadcast_to([0, 0, 1], src.p.shape), rgb / 255)
     mesh = src.p, rgb, src.tri_v[drawn], src.tri_m[drawn]
+    owners = src.tri_o[drawn]
+    if faces is not None:
+        # Simplified faces of the first object and material that need not lie on the source.
+        added = np.reshape(faces, (-1, 3))
+        mesh = (np.vstack([src.p, added]), np.vstack([rgb, np.full_like(added, 255.)]),
+                np.vstack([mesh[2], len(src.p) + np.arange(len(added)).reshape(-1, 3)]),
+                np.r_[mesh[3], np.zeros(len(faces), int)])
+        owners = np.r_[owners, np.zeros(len(faces), int)]
     query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
-    return list(plates.offers(src, free, views, query, 100, mesh, src.tri_o[drawn], doubles, light))
+    return list(plates.offers(src, free, views, query, 100, mesh, owners, doubles, light, protected=protected))
 
 
 def joined(*args, **kwargs):
@@ -70,7 +80,7 @@ class Plates(unittest.TestCase):
         views = SimpleNamespace(training=[[31., 15., 100., 0., 0., -1.]], held_out=[],
                                 face_lens=1., record={'spacing': 100.})
         query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
-        return src, group, shape, views, query, 100, (1,), None
+        return src, group, shape, views, query, plates.Surroundings(src), 100, (1,), None
 
     def test_only_the_winning_quad_loses_its_mask_and_the_other_gets_a_smaller_page(self):
         from r3d.cards import decide
@@ -122,7 +132,7 @@ class Plates(unittest.TestCase):
     def test_new_coverage_of_one_fitting_cannot_pay_for_losing_another(self):
         from r3d.source import card_plates
 
-        src, _, shape, views, query, _, doubles, _ = self.card()
+        src, _, shape, views, query, _, _, doubles, _ = self.card()
         src.p = np.vstack([src.p, src.p[-4:] + [55, 0, 0]])
         src.tri_v = np.vstack([src.tri_v, src.tri_v[-2:] + 4])
         src.tri_m = np.r_[src.tri_m, 1, 1]
@@ -167,6 +177,62 @@ class Plates(unittest.TestCase):
         self.assertEqual(len(seen), len(scores) * (1 if result else 2))
         return result
 
+    def test_two_placements_of_a_unit_each_get_their_own_plane_and_claim(self):
+        import json
+
+        from r3d.cards import decide
+        from r3d.objects.instances import Instance, place
+        from r3d.source import card_plates, selection
+
+        a = np.radians(35)
+        turn = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+        for mirrored, turned_first in [(False, False), (False, True), (True, False), (True, True)]:
+            with self.subTest(mirrored=mirrored, turned_first=turned_first):
+                src, group, shape, views, query, _, focal, *_ = self.card()
+                linear = turn @ np.diag([-1. if mirrored else 1., 1., 1.])
+                there = np.array([400., 20., -90.])
+                size, count = len(src.p), len(src.tri_v)
+                second = src.tri_v + size
+                src.tri_v = np.vstack([src.tri_v, second[:, ::-1] if mirrored else second])
+                src.colors = np.repeat([.9, .2], size)[:, None] * np.ones(3)
+                src.p = np.vstack([src.p, place(src.p, linear, there)])
+                src.tri_m, src.tri_o = np.tile(src.tri_m, 2), np.repeat([0, 1], count)
+                src.object_names = ['here', 'there']
+                eye = np.array([views.training[0][:3], views.training[0][3:]])
+                views.training.append([*place(eye[:1], linear, there)[0], *(linear @ eye[1])])
+                rows = np.arange(count)
+                fields = vars(group.unit)
+                units = {i: decide.UnitCopy(i, 0, SimpleNamespace(**{**fields, 'triangles': rows + i * count}))
+                         for i in (0, 1)}
+                copies = Instance('0', np.eye(3), np.zeros(3), False, 0.), Instance('1', linear, there, mirrored, 0.)
+                copies = copies[::-1] if turned_first else copies
+                group = decide.CardGroup(0, None, copies, rows, units[int(copies[0].object_name)].unit, units)
+                shape['rule'] = dict(match={'unit': [['here', 0], ['there', 0]]})
+                old = json.dumps(shape['rule']['match'], sort_keys=True)
+                ownership = selection.StandInOwnership(len(src.tri_v))
+                ownership.claim(np.arange(len(src.tri_v)), 'card')
+                ownership.cards.update({('here', old): 1, ('there', old): 1})
+                report = {}
+                plan = SimpleNamespace(source=src, accepted=[(group, shape, report)], cut=np.zeros(2, bool),
+                                       bar_views=lambda: (views, 32), query=lambda: query, ownership=ownership,
+                                       reports={'a': dict(groups=[report])})
+                job = SimpleNamespace(settings=SimpleNamespace(double_sided=[]), bake=None)
+                card_plates.replace_units(plan, job, None, focal, None, None)
+                _, rest, _ = plan.accepted[0]
+                near, far = (mesh for _, mesh in sorted(rest['plane']['copies'], key=lambda c: c[0].object_name))
+                np.testing.assert_allclose(place(near[0], linear, there), far[0], atol=1e-9)
+                self.assertGreater(near[1].min(), far[1].max() + 50, 'each copy takes the light of its own source')
+                for mesh, normal in ((near, [0, 0, 1]), (far, turn[:, 2])):
+                    self.assertGreater((face_normals(mesh[0], mesh[2])[0] @ normal).min(), .99)
+                match = rest['plane']['rule']['match']
+                self.assertEqual(match['plane_rows'], [list(range(6))] * 2)
+                self.assertEqual(+ownership.cards, {(name, json.dumps(match, sort_keys=True)): 1
+                                                    for name in ('here', 'there')})
+                claimed = [ownership.labels[i] for i in ownership.owners]
+                self.assertEqual(claimed, (['plate'] * 6 + ['card'] * 2) * 2)
+                self.assertEqual((report['cards'], report['plane_copies']), (1, 2))
+                self.assertEqual(plan.reports['a']['texture_bytes'], report['texture_bytes'])
+
     def test_one_slightly_worse_copy_cannot_veto_a_better_shared_plane(self):
         plane, _ = self.shared_card([(1, 10, 11), (1, 10, 8), (1, 10, 9)])
         self.assertEqual(len(plane['copies']), 3)
@@ -186,7 +252,7 @@ class Plates(unittest.TestCase):
         faces = shape['tris'][:2]
         if face_normals(points, faces)[0][0, 2] > 0:
             faces = faces[:, ::-1]
-        self.assertIsNone(plates._outline(src, np.split(rows, 3), rows, [], 1., False, placed=(points, faces)))
+        self.assertIsNone(plates._outline(src, np.split(rows, 3), rows, None, [], None, 1., False, placed=(points, faces)))
 
     def test_one_outline_with_the_same_front_and_two_triangles(self):
         src = panels()
@@ -273,6 +339,126 @@ class Plates(unittest.TestCase):
         src.p[16:, 0] -= 21
         src.tri_m[2:4] = 1
         self.assertFalse(joined(src))
+        src.tri_o[2:4] = 1
+        self.assertFalse(joined(src), 'the strip belongs to another object')
+        src.p[8:16, 2] -= 5
+        self.assertTrue(joined(src, drawn=[]), 'the strip lies well behind the gap')
+
+    def test_a_foreign_part_blocks_unless_it_rises_out_on_a_side_the_eyes_see(self):
+        below, above, both = [-100], [100], [100, -100]
+        for name, (low, high), eyes, found in [
+                ('stands on the slats', (.2, 10), above, True), ('stands on the slats', (.2, 10), below, False),
+                ('stands on the slats', (.2, 10), both, True), ('hangs in the gap', (-10, .2), above, False),
+                ('hangs in the gap', (-10, .2), below, True), ('lies in the gap', (0, .2), both, False)]:
+            with self.subTest(name=name, eyes=eyes):
+                src = panels(count=2, depth=.2)
+                corners = [[18 + 5 * (k & 1), 5 + 5 * ((k >> 1) & 1), high if k >> 2 else low] for k in range(8)]
+                src.tri_v = np.vstack([src.tri_v, len(src.p) + BOX_FACES])
+                src.p = np.vstack([src.p, corners])
+                src.tri_m = np.zeros(len(src.tri_v), int)
+                src.tri_o = np.repeat([0, 1], [2 * len(BOX_FACES), len(BOX_FACES)])
+                self.assertEqual(bool(joined(src, drawn=[], eyes=eyes)), found)
+        src.p[16:, 2] = np.where(src.p[16:, 2] > 0, 10, .1)
+        self.assertTrue(joined(src, drawn=[], eyes=above))
+        src.tri_o[:] = 0
+        self.assertFalse(joined(src, drawn=[], eyes=above), "the object's own part blocks even where it rises out")
+
+    def test_only_a_foreign_strip_gets_the_depth_tolerance(self):
+        for off, own in [(0., False), (.01, True)]:
+            with self.subTest(off=off):
+                src = panels(count=2)
+                strip = np.array([[20.25, 5, -off], [20.75, 5, -off], [20.25, 9, -off], [20.75, 9, -off]])
+                src.tri_v = np.vstack([src.tri_v, len(src.p) + BOX_FACES[:2]])
+                src.p = np.vstack([src.p, strip])
+                src.tri_m = src.tri_o = np.zeros(len(src.tri_v), int)
+                self.assertEqual(bool(joined(src, drawn=[], eyes=[100])), own)
+                src.tri_m = np.r_[src.tri_m[:-2], 1, 1]
+                self.assertFalse(joined(src, drawn=[], eyes=[100]))
+
+    def test_a_foreign_strip_stays_clear_when_flat_panels_lie_off_the_axes(self):
+        a, b = np.radians([33, 21])
+        turn = (np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+                @ np.array([[1, 0, 0], [0, np.cos(b), -np.sin(b)], [0, np.sin(b), np.cos(b)]]))
+        for owner in (0, 1):
+            src = panels(count=3)
+            src.p[8:16, 0] = 20.25 + .5 * (src.p[8:16, 0] > 21.)
+            src.p[16:, 0] -= 21
+            src.p = src.p @ turn.T
+            src.tri_m[2:4] = 1
+            src.tri_o[2:4] = owner
+            self.assertFalse(joined(src, drawn=[], turn=turn))
+            src.p[8:16] += .05 * turn[:, 2]
+            self.assertFalse(joined(src, drawn=[], turn=turn), 'a twentieth of a pixel is no depth')
+            src.p[8:16] += [0, 200, 0]
+            self.assertTrue(joined(src, drawn=[], turn=turn))
+
+    def railed(self):
+        """Three slats and a deep rail of the same material beside them. Its front spans 63 to 65."""
+        src = panels()
+        first = len(src.tri_v)
+        src.tri_v = np.vstack([src.tri_v, len(src.p) + BOX_FACES])
+        src.p = np.vstack([src.p, [[63 + 2 * (k & 1), 30 * ((k >> 1) & 1), -20 * (k >> 2)] for k in range(8)]])
+        src.tri_m = np.zeros(len(src.tri_v), int)
+        src.tri_o = np.zeros(len(src.tri_v), int)
+        return src, first
+
+    def test_a_face_that_also_draws_the_next_rail_pays_for_losing_it(self):
+        src, first = self.railed()
+        slats = np.arange(first)
+
+        def lower(x):
+            return [[[58, 0, .1], [x, 0, .1], [58, 30, .1]]]
+
+        upper = [[65, 0, .1], [65, 30, .1], [58, 30, .1]]
+        self.assertFalse(joined(src, drawn=slats, faces=[*lower(65), upper], eyes=[100]))
+        self.assertTrue(joined(src, drawn=slats, faces=[*lower(62), upper], eyes=[100]))
+        covered = np.arange(len(src.tri_v))
+        self.assertTrue(joined(src, drawn=covered, faces=[*lower(65), upper], eyes=[100]))
+        # The slats are missing here, so the plane gains far more than the strip of rail it loses.
+        loses, keeps = (offers(src, drawn=[], faces=[*lower(x), upper], eyes=[100])[0] for x in (65, 62))
+        self.assertGreater(loses.before, 200)
+        self.assertGreater(loses.after, 0)
+        self.assertEqual(keeps.after, 0)
+
+    def test_a_neighbour_with_its_own_plane_is_not_lost(self):
+        src = panels()
+        size, count = len(src.p), len(src.tri_v)
+        src.p = np.vstack([src.p, src.p + [200, 0, 0]])
+        src.tri_v = np.vstack([src.tri_v, src.tri_v + size])
+        src.tri_m = src.tri_o = np.zeros(len(src.tri_v), int)
+        # One face of the far panel also draws the last slat of the near one.
+        across = [[[262, 0, .1], [262, 30, .1], [45, 15, .1]]]
+        for near, found in ([0, 1], 2), ([], 1):
+            with self.subTest(near=near):
+                drawn = np.r_[near, np.arange(count, 2 * count)].astype(int)
+                self.assertEqual(len(joined(src, drawn=drawn, faces=across, eyes=[250])), found)
+
+    def test_a_neighbour_lost_within_a_pixel_of_the_plane_does_not_count(self):
+        src, first = self.railed()
+        faces = [[[58, 0, .1], [63.9, 0, .1], [58, 30, .1]]]
+        self.assertFalse(joined(src, drawn=np.arange(first), faces=faces, eyes=[100]))
+        self.assertTrue(joined(src, drawn=np.arange(first), faces=faces, eyes=[200]))
+
+    def test_a_protected_face_cannot_be_replaced(self):
+        src = panels()
+        protected = np.zeros(len(src.tri_v), bool)
+        self.assertTrue(joined(src, protected=protected))
+        protected[3] = True
+        self.assertFalse(joined(src, protected=protected))
+
+    def test_pieces_of_one_merged_object_are_grouped_once(self):
+        src = panels(depth=1)
+        size = len(src.p)
+        src.p = np.vstack([src.p + [0, 0, -500. * i] for i in range(6)])
+        src.tri_v = np.vstack([src.tri_v + size * i for i in range(6)])
+        src.tri_o = np.zeros(len(src.tri_v), int)
+        src.tri_m = np.zeros(len(src.tri_v), int)
+        with patch.object(plates, 'object_groups', wraps=plates.object_groups) as groups, \
+                patch.object(plates, '_rim', wraps=plates._rim) as rim:
+            found = joined(src, drawn=[], eyes=[100])
+        self.assertGreater(len(found), 1)
+        self.assertEqual(groups.call_count, 1)
+        self.assertEqual(rim.call_count, 0, 'a part far from the panel was tried as its rim')
 
     def test_a_support_behind_the_gaps_does_not_break_up_a_top(self):
         src = panels(depth=1)
@@ -454,6 +640,36 @@ class Plates(unittest.TestCase):
         self.assertEqual(list(plates.choose(offers, 5, lambda delta: delta <= 0)), [free, high, cheap])
         self.assertEqual(list(plates.choose(offers, 9, lambda delta: True)), [free, high])
         self.assertEqual(list(plates.choose(offers, 0, lambda delta: delta <= -2)), [free, cheap])
+
+    def restored(self, *, triangles=None, ceiling=None, loss=140):
+        """Select a missing panel after a paid repair, with 40 drawn, 30 stored and 5 held back for splits."""
+        src = panels()
+        src.object_names = ['one']
+        views = SimpleNamespace(training=[[31., 15., 100., 0., 0., -1.]], held_out=[], face_lens=1.,
+                                record={'spacing': 100.})
+        query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+        white = np.full_like(src.p, 255.)
+        empty = src.p, white, src.tri_v[:0], src.tri_m[:0]
+        repaired = src.p, np.full_like(src.p, float(loss)), src.tri_v, src.tri_m
+        report = dict(scene_total=40, stored_total=30, split_reserve=5, object_triangles={0: 0})
+        allocation = SimpleNamespace(report=report, double_sided=(), split_rate=.25, ceiling=ceiling, shade=None,
+                                     shade_shared=None, last_repair=(np.array([[0, 0]]), [empty], [repaired], 2))
+        chosen = plates.select(src, np.ones(len(src.tri_v), bool), views, query, 100, empty, np.empty(0, int),
+                               allocation, triangles, None, None)
+        return chosen, report
+
+    def test_a_restored_panel_fits_both_limits_with_its_split_reserve(self):
+        # Two more triangles add one to the reserve: 40 + 2 + 5 + 1 drawn, 30 + 2 + 5 + 1 stored.
+        for limits, count in [(dict(triangles=48, ceiling=38), 1), (dict(triangles=47, ceiling=38), 0),
+                              (dict(triangles=48, ceiling=37), 0)]:
+            with self.subTest(**limits):
+                chosen, report = self.restored(**limits)
+                self.assertEqual(len(chosen), count)
+                self.assertEqual((report['scene_total'], report['stored_total'], report['split_reserve']),
+                                 (42, 32, 6) if count else (40, 30, 5))
+        chosen, report = self.restored(triangles=48, ceiling=38)
+        self.assertGreater(report['plate_price'], 0)
+        self.assertGreaterEqual(chosen[0].gain, report['plate_price'])
 
     def test_stripes_the_reduced_mesh_keeps_are_not_painted_over(self):
         def light(p, n, rgb):

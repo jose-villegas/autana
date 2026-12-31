@@ -63,6 +63,18 @@ def sided_light(points, normals, double, front_albedo, back_albedo, intersector,
     return np.concatenate([front, back], axis=1)
 
 
+def source_light(job, scene, occluder, bounce):
+    """The front colours of single-sided source points by normal and albedo, or None in a bake without light."""
+    if not job.bake:
+        return None
+
+    def lit(points, normals, albedo):
+        alone = np.zeros(len(points), bool)
+        return sided_light(points, normals, alone, albedo, albedo, occluder, scene, job, bounce=bounce)[:, :3]
+
+    return lit
+
+
 def lit_colour(src, job, scene, points, normals, albedo, spacing, double, query, bounce, groups=None):
     """Bake front and, for two-sided sources, back colours at vertices or probe hits."""
     double = np.broadcast_to(double, (len(points),))

@@ -68,7 +68,7 @@ from r3d.source.walls import wall_pictures  # noqa: E402
 from r3d.source.selection import far_skins as far_skins
 from r3d.curves.curve_fit import fit_curve
 from r3d.curves import curve_asset, curve_format
-from r3d.shade import albedo_at, back_albedo_at, shade_cards, shade_curve, shade_placed, sided_light
+from r3d.shade import albedo_at, back_albedo_at, shade_cards, shade_curve, shade_placed, sided_light, source_light
 from r3d.simplify import Allocation, join_passes, densify, simplify  # noqa: E402
 from r3d.cards.switch_inputs import bake_inputs as switch_inputs
 
@@ -474,17 +474,11 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                 if locked is not None:
                     protected = held_parts.match(positions, tris, scale.get("position_scale", POSITION_SCALE),
                                                  locked, output_owners, tri_mat)
-                if deferred_skirts is not None:
-                    protected[deferred_skirts.adjacent] = True
-
-                def light(p, n, albedo):
-                    return sided_light(p, n, np.zeros(len(p), bool), albedo, albedo, occluder, scene, job,
-                                       bounce=bounce)[:, :3]
-
                 mesh = positions, rgb, tris, tri_mat
                 chosen = plates.select(source, free, plan.bar_views()[0], plan.query(),
                                        selection.drawn_focal(job, scene, panel=True), mesh, output_owners, allocation,
-                                       renderer.variant.triangles, light if job.bake else None, protected)
+                                       renderer.variant.triangles, source_light(job, scene, occluder, bounce),
+                                       protected)
                 if chosen:
                     keep = np.ones(len(tris), bool)
                     for offer in chosen:
@@ -498,9 +492,6 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                                                 for p in batch])
                             fixed.append((mesh, source.tri_o[rows], double))
                     fixed_count += mesh_report['plate_triangles']
-                    if deferred_skirts is not None:
-                        adjacent = np.cumsum(keep)[deferred_skirts.adjacent] - 1
-                        deferred_skirts = replace(deferred_skirts, adjacent=adjacent)
                     used, indices = np.unique(tris[keep], return_inverse=True)
                     positions, rgb, tris = positions[used], rgb[used], indices.reshape(-1, 3)
                     tri_mat, tri_double, output_owners = tri_mat[keep], tri_double[keep], output_owners[keep]

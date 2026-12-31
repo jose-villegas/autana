@@ -1,25 +1,34 @@
 """Fit and score both sides of a surface on the same visible, area-weighted source rays."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from r3d import face_fit
 from r3d.cards import PROBE_WEIGHT_FLOOR
 from r3d.cards.choose import traced_probes
-from r3d.geometry import barycentric, face_normals, triangle_areas
+from r3d.geometry import barycentric, face_normals, nearest_triangles, triangle_areas, triangle_search
 from r3d.light import LIGHT_GAMMA, face_sample_points
 from r3d.source import pictures
 
+# Every sample is traced to thousands of eyes. This many resolve a 32nd of a panel's width and height.
 SAMPLES = 1024
 # Above this many faces, trace the repaired surface once in a BVH.
 DIRECT_FACES = 128
 
 
-def rms(target, weight, hit, drawn):
+def _squares(target, hit, drawn):
     """A missing surface loses the full display range, even in shadow."""
     square = np.full(len(hit), 255. ** 2)
     square[hit] = np.mean((target[hit].astype(float) - drawn) ** 2, axis=1)
-    return round(float(np.sqrt(np.average(square, weights=weight))), 10)
+    return square
+
+
+def rms(target, weight, hit, drawn):
+    return _root(np.average(_squares(target, hit, drawn), weights=weight))
+
+
+def _root(square):
+    return round(float(np.sqrt(square)), 10)
 
 
 def _interpolate(rgb, faces, face, bary, front):
@@ -80,7 +89,8 @@ class Samples:
             face[j], z[j], weights[j], front[j] = i, at[j], bary[inside], den[j] < 0
         return face, weights, front
 
-    def loss(self, target, points, rgb, faces, double, mask=None):
+    def drawn(self, points, rgb, faces, double, mask=None):
+        """Which rays hit, with the distance and the colour of each hit."""
         if len(faces) > DIRECT_FACES or np.ndim(double):
             from r3d.leaks import FrontQuery
 
@@ -91,11 +101,16 @@ class Samples:
             face = face[hit]
             bary = barycentric(points[faces[face]], where)
             front = (face_normals(points, faces)[0][face] * direction).sum(axis=1) < 0
-            return rms(target, self.weight, hit, _interpolate(rgb, faces, face, bary, front))
+            return hit, distance[hit], _interpolate(rgb, faces, face, bary, front)
         face, bary, front = self.hits(points, faces, double, mask)
         hit = face >= 0
-        drawn = _interpolate(rgb, faces, face[hit], bary[hit], front[hit])
-        return rms(target, self.weight, hit, drawn)
+        where = np.einsum("ij,ijk->ik", bary[hit], points[faces[face[hit]]])
+        distance = np.linalg.norm(where - self.eye[hit], axis=1)
+        return hit, distance, _interpolate(rgb, faces, face[hit], bary[hit], front[hit])
+
+    def loss(self, target, points, rgb, faces, double, mask=None):
+        hit, _, colours = self.drawn(points, rgb, faces, double, mask)
+        return rms(target, self.weight, hit, colours)
 
     def fit(self, target, points, faces, double):
         face, bary, front = self.hits(points, faces, double)
@@ -112,6 +127,46 @@ class Samples:
         rgb = np.hstack([fallback if c is None else c for c in colours])
         drawn = _interpolate(rgb, faces, face[hit], bary[hit], front[hit])
         return rgb, rms(target, self.weight, hit, drawn)
+
+
+class Beside:
+    """The rays to neighbouring source rows that a removed face draws today. They join the score of the rows it was
+    removed for, so losing a neighbour costs as much as any other miss."""
+
+    def __init__(self, samples, src, rows, light, mesh, remove, rest, double, focal):
+        p, c, t, _ = mesh
+        self.focal = focal
+        near, was = self._drawn(samples, p, c, t[remove], double)
+        behind, then = self._drawn(samples, p, c, t[rest], double)
+        use = np.isfinite(near) & (near <= behind)
+        rays = ("index", "eye", "direction", "weight", "front")
+        self.samples = samples = replace(samples, **{name: getattr(samples, name)[use] for name in rays})
+        self.near, self.behind, self.then = near[use], behind[use], then[use]
+        self.target = samples.colours(src, rows, light) if use.any() else np.empty((0, 3))
+        self.before = _squares(self.target, np.ones(len(self.target), bool), was[use])
+
+    @staticmethod
+    def _drawn(samples, *mesh):
+        distance, colours = np.full(len(samples.eye), np.inf), np.zeros((len(samples.eye), 3))
+        hit, distance[hit], colours[hit] = samples.drawn(*mesh)
+        return distance, colours
+
+    def join(self, own, before, after, points, colours, faces, double):
+        """The weight and both errors of the `own` samples and these rays together."""
+        if not len(self.near):
+            return own.sum(), before, after
+        at, colour = self._drawn(self.samples, points, colours, faces, double)
+        colour = np.where((at <= self.behind)[:, None], colour, self.then)
+        hit = np.isfinite(np.minimum(at, self.behind))
+        rays = _squares(self.target, hit, colour[hit])
+        # The outline may end within a pixel of the old edge. A ray lost there keeps its old error.
+        where = self.samples.eye + self.samples.direction * self.near[:, None]
+        past = nearest_triangles(where, triangle_search(points[faces]))[2]
+        rays = np.where(hit | (past > self.near / self.focal), rays, self.before)
+        weight, beside = own.sum(), self.samples.weight
+        total = weight + beside.sum()
+        return (total, _root((weight * before ** 2 + beside @ self.before) / total),
+                _root((weight * after ** 2 + beside @ rays) / total))
 
 
 def visible(p, tris, double, views, query):

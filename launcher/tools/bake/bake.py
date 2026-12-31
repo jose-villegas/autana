@@ -802,7 +802,7 @@ def blend_key(settings, tools):
 
 def import_recipe(settings, tools):
     """An import's settings without paths and its sources by content: a credit line or a moved file does not
-    rebake, and a .blend counts by its export's key. Its `fit` shapes only fits, so only fit keys count it."""
+    rebake, and a .blend counts by its export's key. Its `fit` counts only in the keys that read it."""
     recipe = {name: canonical(value) for name, value in vars(settings).items()
               if name not in ("path", "source", "out_dir", "mesh_dir", "named", "variants", "fit")
               and (name != "walls" or value is not None)}
@@ -823,12 +823,14 @@ def mesh_recipe(job, scene, tools):
         recipe["far_skins"] = {"region": canonical(region)}
     simplify = job.settings.simplify
     visibility = job.bake is not None and job.renderer.visibility is not None
+    probes = getattr(getattr(job.settings, "fit", None), "probes", None)
+    if probes is not None:
+        # Cards, pictures, walls and bodies are chosen on the probes, and so is every simplified import's plane.
+        recipe["probes"] = canonical(probes)
     if job.settings.cards is not None:
-        recipe["card_probes"] = canonical(job.settings.fit.probes)
         recipe["card_fit_reserve"] = job.renderer.fit is not None
     measured_size = canonical(getattr(getattr(job.renderer.fit, "score", None), "size", None))
     if job.settings.pictures or job.settings.walls or job.settings.bodies:
-        recipe["picture_probes"] = canonical(job.settings.fit.probes)
         recipe["picture_size"] = measured_size
     elif simplify and scene is not None and scene.region is not None:
         recipe["switch_size"] = measured_size  # the picture an impostor's switch is measured in

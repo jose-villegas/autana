@@ -8,12 +8,21 @@ from scipy.spatial import cKDTree
 
 from r3d.cards.flush import FLAT_FRONT_SHIFT_PX
 from r3d.cards.units import LATTICE_FILL_MAX, UNIT_BAR_REACH, UNIT_PARALLEL_COS, UNIT_PLANARITY_MAX
-from r3d.geometry import (compact, corner_edges, edge_uses, face_normals, grouped_indices, nearest_triangles,
-                          object_groups, open_edges, principal_frame, triangle_search, weld_map)
+from r3d.geometry import (corner_edges, edge_uses, face_normals, grouped_indices, nearest_triangles, object_groups,
+                          open_edges, principal_frame, triangle_search, triangles_within, weld_map)
 from r3d.obj import alpha_tested
 from r3d.objects import allocate
 from r3d.source import pictures, plate_fit
 from r3d.source.walls import outline_triangles
+
+# The card finder calls a row that fills less than this an open lattice. A plane needs at least as much.
+FILL_MIN = LATTICE_FILL_MAX
+# Neighbours lie within this many of their own lengths, and differ in length by no more.
+PART_REACH = UNIT_BAR_REACH
+# A strip of another object or material this share of a pixel off the pieces' own depth still lies among them.
+STRIP_DEPTH_PX = .1
+# A rim starts within a pixel of the outline along and across its edge and two in depth, the outline one off the pieces.
+NEAR_PX = 4
 
 
 class Plate(NamedTuple):
@@ -56,16 +65,23 @@ def choose(offers, price, fits):
             yield offer
 
 
-def _groups(src, free):
-    """Whole welded parts with similar spans and parallel faces, grouped within each object."""
+def pieces(src):
+    """Each triangle's welded part. Parts of two objects stay apart where they touch."""
     _, welded = weld_map(src.p)
-    for whole in grouped_indices(src.tri_o).values():
-        if not free[whole].any():
-            continue
+    _, corners = np.unique(welded[src.tri_v] + src.tri_o[:, None] * len(src.p), return_inverse=True)
+    corners = corners.reshape(-1, 3)
+    return object_groups(src.p, corners, np.arange(len(corners)), welded=np.arange(corners.max(initial=-1) + 1))
+
+
+def groups(src, free, members):
+    """Whole welded parts with similar spans and parallel faces, grouped within each object. `members` has the rows of
+    each of pieces()."""
+    owned = {}
+    for rows in members.values():
+        owned.setdefault(src.tri_o[rows[0]], []).append(rows)
+    for found in owned.values():
         parts, frames = [], []
-        labels = object_groups(src.p, src.tri_v[whole], whole, welded=welded)
-        for indices in grouped_indices(labels).values():
-            rows = whole[indices]
+        for rows in found:
             mat = src.tri_m[rows[0]]
             if len(rows) < 2 or not free[rows].all() or (src.tri_m[rows] != mat).any():
                 continue
@@ -77,18 +93,37 @@ def _groups(src, free):
         if len(parts) < 2:
             continue
         centre, normal, width, length, material = map(np.asarray, zip(*frames))
-        neighbours = cKDTree(centre).query_ball_point(centre, UNIT_BAR_REACH * length)
+        neighbours = cKDTree(centre).query_ball_point(centre, PART_REACH * length)
         a = np.repeat(np.arange(len(parts)), list(map(len, neighbours)))
         b = np.concatenate(neighbours)
         same = (a != b) & (material[a] == material[b])
-        same &= np.minimum(length[a], length[b]) >= np.maximum(length[a], length[b]) / UNIT_BAR_REACH
+        same &= np.minimum(length[a], length[b]) >= np.maximum(length[a], length[b]) / PART_REACH
         same &= np.abs((normal[a] * normal[b]).sum(axis=1)) >= UNIT_PARALLEL_COS
         offset = np.abs(((centre[a] - centre[b]) * normal[a]).sum(axis=1))
         same &= offset <= pictures.BOARD_DEPTH * np.maximum(width[a], width[b])
         graph = coo_matrix((np.ones(same.sum(), bool), (a[same], b[same])), shape=(len(parts),) * 2)
         for group in grouped_indices(connected_components(graph, directed=False)[1]).values():
             if len(group) > 1:
-                yield whole, [parts[k] for k in group]
+                yield [parts[k] for k in group]
+
+
+class Surroundings:
+    """The source rows of every object, by place and by whole welded part."""
+
+    def __init__(self, src):
+        self.piece = pieces(src)
+        self.members = grouped_indices(self.piece)
+        self.search = triangle_search(src.p[src.tri_v])
+
+    def near(self, corners, reach):
+        """Rows within `reach` of the ball around `corners`."""
+        corners = corners.reshape(-1, 3)
+        centre = (corners.min(axis=0) + corners.max(axis=0)) / 2
+        return triangles_within(self.search, centre, np.linalg.norm(corners - centre, axis=1).max() + reach)
+
+    def parts(self, rows):
+        """All rows of each welded part with a row in `rows`."""
+        return [self.members[k] for k in np.unique(self.piece[rows]).tolist()]
 
 
 def _split(points, faces):
@@ -125,7 +160,8 @@ def _overlap(shapes, pixel, flat, starts):
             or shapely.intersects(cores[a], cores[b]).any())
 
 
-def _outline(src, parts, rows, other, pixel, double, *, placed=None):
+def _outline(src, parts, rows, around, near, samples, pixel, double, *, placed=None):
+    """One outline over `parts`, or None. `near` are the source rows around them, their own included."""
     import shapely
 
     centre, axes, local = principal_frame(src.p[np.unique(src.tri_v[rows])])
@@ -153,7 +189,7 @@ def _outline(src, parts, rows, other, pixel, double, *, placed=None):
     if not surface.area or _overlap(shapes, pixel, flat, starts):
         return
     box = surface.minimum_rotated_rectangle
-    if surface.area < LATTICE_FILL_MAX * box.area:
+    if surface.area < FILL_MIN * box.area:
         return
     # Every point, including the middle of a gap, must lie within one pixel of actual material.
     reach = surface.buffer(pixel * allocate.OUTLINE_SPILL_PIXELS)
@@ -179,15 +215,27 @@ def _outline(src, parts, rows, other, pixel, double, *, placed=None):
         outline = shapely.Polygon(loop * pixel)
         if not outline.is_valid or not reach.covers(outline) or not outline.buffer(pixel).covers(surface):
             return
+    other = np.setdiff1d(near, rows)
     if len(other):
         adjacent = (src.p[src.tri_v[other]] - centre) @ axes
-        near = np.abs(adjacent[..., 2]).max(axis=1) <= depth / 2
+        foreign = (src.tri_o[other] != src.tri_o[rows[0]]) | (src.tri_m[other] != src.tri_m[rows[0]])
+        reach = depth / 2 + STRIP_DEPTH_PX * pixel
+        among = np.abs(adjacent[..., 2]).max(axis=1) <= np.where(foreign, reach, depth / 2)
         # A rim can meet the pieces anywhere within their outline tolerance.
-        if near.any():
+        if among.any():
             gaps = outline.buffer(-pixel).difference(surface)
-            strips = shapely.polygons(adjacent[near, :, :2])
-            if shapely.relate_pattern(strips[shapely.area(strips) > 0], gaps, "2********").any():
+            strips = shapely.polygons(adjacent[among, :, :2])
+            strips[shapely.area(strips) == 0] = None
+            inside = shapely.relate_pattern(strips, gaps, "2********")
+            if inside[~foreign[among]].any():
                 return
+            # The plane buries a foreign part unless it rises out on a side the eyes see the plane from.
+            toward = samples.direction @ axes[:, 2]
+            for part in around.parts(other[among][inside]):
+                z = (src.p[src.tri_v[part]] - centre) @ axes[:, 2]
+                front, back = z.max() > reach, double and z.min() < -reach
+                if not (front and (toward < 0).any() or back and (toward > 0).any()):
+                    return
     if placed is not None:
         return points, faces, double
     points, faces = outline_triangles(outline)
@@ -225,7 +273,7 @@ def _rim(points, faces, corners, pixel):
             continue
         for side in (area > 0, area < 0):
             skin = shapely.union_all(shapely.polygons(flat[side, :, :2]))
-            if skin.intersection(box).area < LATTICE_FILL_MAX * box.area or not skin.buffer(pixel).covers(box):
+            if skin.intersection(box).area < FILL_MIN * box.area or not skin.buffer(pixel).covers(box):
                 break
         else:
             return np.array([a, b, b + height * out, a + height * out]), np.array([[0, 1, 2], [0, 2, 3]]), True
@@ -264,19 +312,42 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
     """A simplified face belongs to the source triangle nearest its centre within its object and material."""
     p, c, t, m = mesh
     drawn = grouped_indices(owners)
-    assigned = {}
     free = free & ~alpha_tested(src.textures)[src.tri_m]
+    around = Surroundings(src)
+    piece, members = around.piece, around.members
+    # Rows whose own share of the draw can still go missing. A plane that costs nothing is sure to replace its share.
+    exposed = free.copy()
+    matched, served = set(), {}
 
-    def matching(whole, rows):
-        obj, mat = src.tri_o[rows[0]], src.tri_m[rows[0]]
-        if (obj, mat) not in assigned:
+    def part(rows):
+        return src.tri_o[rows[0]], src.tri_m[rows[0]]
+
+    def matching(rows):
+        """The simplified faces that belong to `rows`, which are whole pieces."""
+        if part(rows) not in matched:
+            obj, mat = part(rows)
+            matched.add((obj, mat))
             indices = drawn.get(obj, np.empty(0, int))
             indices = indices[m[indices] == mat]
-            source = whole[src.tri_m[whole] == mat]
-            closest = nearest_triangles(p[t[indices]].mean(axis=1), triangle_search(src.p[src.tri_v[source]]))[0]
-            assigned[obj, mat] = indices, source[closest]
-        indices, closest = assigned[obj, mat]
-        return indices[np.isin(closest, rows)]
+            source = np.flatnonzero((src.tri_o == obj) & (src.tri_m == mat))
+            if len(indices):
+                closest = nearest_triangles(p[t[indices]].mean(axis=1), triangle_search(src.p[src.tri_v[source]]))[0]
+                served.update((k, indices[i]) for k, i in grouped_indices(piece[source[closest]]).items())
+        found = [served[k] for k in np.unique(piece[rows]).tolist() if k in served]
+        return np.sort(np.concatenate(found)) if found else np.empty(0, int)
+
+    def neighbour_rays(rows, remove):
+        """The rays to neighbours of `rows` that `remove` draws today, or None."""
+        if not len(remove):
+            return
+        near = np.unique(np.concatenate([around.near(p[t[i]], 0.) for i in remove]))
+        near = near[exposed[near] & (src.tri_o[near] == src.tri_o[rows[0]]) & (src.tri_m[near] == src.tri_m[rows[0]])]
+        near = np.setdiff1d(near, rows)
+        both = src.tri_m[rows[0]] in doubles
+        samples = plate_fit.visible(src.p, src.tri_v[near], both, views, query) if len(near) else None
+        if samples is not None:
+            rest = np.setdiff1d(matching(np.concatenate(around.parts(near))), remove)
+            return plate_fit.Beside(samples, src, near, light, mesh, remove, rest, both, focal)
 
     def compare(rows, shape, samples, remove):
         mat = src.tri_m[rows[0]]
@@ -292,49 +363,58 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
         if after > before and len(points) == 4 and len(faces) == 2 and limit >= 4:
             points, faces = _split(points, faces)
             colours, after = samples.fit(target, points, faces, double)
-        if after <= before and (len(remove) >= len(faces) or after < before):
-            return Offer(Plate(points, faces, rows, double, colours), remove, before, after, samples.weight.sum())
+        weight = samples.weight.sum()
+        if (after <= before) and (others := neighbour_rays(rows, remove)):
+            weight, before, after = others.join(samples.weight, before, after, points, colours, faces, double)
+        if after > before or (len(remove) < len(faces) and after == before):
+            return
+        return Offer(Plate(points, faces, rows, double, colours), remove, before, after, weight)
+
+    def claim(offer):
+        free[offer.plate.rows] = False
+        if offer.cost <= 0:
+            exposed[offer.plate.rows] = False
 
     panels = []
-    for whole, parts in _groups(src, free):
+    for parts in groups(src, free, members):
         rows = np.concatenate(parts)
         double = src.tri_m[rows[0]] in doubles
         samples = plate_fit.visible(src.p, src.tri_v[rows], double, views, query)
         if samples is None:
             continue
         pixel = samples.depth / focal
-        shape = _outline(src, parts, rows, np.setdiff1d(whole, rows), pixel, double)
-        if shape and (offer := compare(rows, shape, samples, matching(whole, rows))):
-            free[rows] = False
-            panels.append((whole, parts, offer, pixel))
+        near = around.near(src.p[src.tri_v[rows]], NEAR_PX * pixel)
+        shape = _outline(src, parts, rows, around, near, samples, pixel, double)
+        if shape and (offer := compare(rows, shape, samples, matching(rows))):
+            claim(offer)
+            panels.append((parts, offer, samples, near))
 
     rims, joins = [], {}
-    for index, (whole, parts, panel, pixel) in enumerate(panels):
+    for index, (_, panel, samples, near) in enumerate(panels):
         points, faces = panel.plate.points, panel.plate.faces
         if len(faces) != 2:
             continue
+        pixel = samples.depth / focal
         attached = None
         start = len(rims)
-        vertices, local = compact(src.p, src.tri_v[whole])
-        labels = object_groups(vertices, local, whole)
-        for group in grouped_indices(labels).values():
-            rows = whole[group]
+        beside = near[free[near] & (src.tri_o[near] == src.tri_o[panel.plate.rows[0]])]
+        for rows in around.parts(beside):
             mat = src.tri_m[rows[0]]
             if not free[rows].all() or (src.tri_m[rows] != mat).any():
                 continue
             corners = src.p[src.tri_v[rows]]
             if _rim(points, faces, corners, pixel) is None:
                 continue
-            samples = plate_fit.visible(src.p, src.tri_v[rows], mat in doubles, views, query)
-            if samples is None:
+            seen = plate_fit.visible(src.p, src.tri_v[rows], mat in doubles, views, query)
+            if seen is None:
                 continue
-            shape = _rim(points, faces, corners, samples.depth / focal)
+            shape = _rim(points, faces, corners, seen.depth / focal)
             if not shape:
                 continue
-            remove = matching(whole, rows)
-            if offer := compare(rows, shape, samples, remove):
+            remove = matching(rows)
+            if offer := compare(rows, shape, seen, remove):
                 rims.append(offer)
-                free[rows] = False
+                claim(offer)
             elif len(remove) and attached is None:
                 source = src.p[src.tri_v[panel.plate.rows]]
                 placed = _attached(panel.plate, shape[0][:2], p[t[remove]], source, pixel)
@@ -344,17 +424,12 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
             joins[index] = attached
 
     # A later panel may have claimed this rim. Only attach to geometry that stays in the draw.
-    for index, (whole, parts, panel, pixel) in enumerate(panels):
-        if index not in joins or not free[joins[index][0]].all():
-            yield panel
-            continue
-        _, placed = joins[index]
-        rows = panel.plate.rows
-        double = src.tri_m[rows[0]] in doubles
-        shape = _outline(src, parts, rows, np.setdiff1d(whole, rows), pixel, double, placed=placed)
-        if shape:
-            samples = plate_fit.visible(src.p, src.tri_v[rows], double, views, query)
-            fit = compare(rows, shape, samples, panel.remove)
+    for index, (parts, panel, samples, near) in enumerate(panels):
+        if index in joins and free[joins[index][0]].all():
+            rows = panel.plate.rows
+            shape = _outline(src, parts, rows, around, near, samples, samples.depth / focal,
+                             src.tri_m[rows[0]] in doubles, placed=joins[index][1])
+            fit = shape and compare(rows, shape, samples, panel.remove)
             if fit and fit.after <= panel.after and fit.cost == panel.cost:
                 panel = fit
         yield panel

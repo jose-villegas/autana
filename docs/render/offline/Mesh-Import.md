@@ -341,7 +341,11 @@ In smooth imports with probes, after simplification and opening repairs, `source
 opaque pieces of one object and material. They must fill at least 80% of their rectangle.
 At the median distance of the eyes that see them, moving onto the plane may cost two panel
 pixels. Every point on the outline and inside it must be within one pixel of projected
-material. This limits the gaps it can fill to two pixels. Held parts, carved objects and
+material. This limits the gaps it can fill to two pixels. No plane buries a part of another
+object or material that lies in such a gap. The part must rise out on a side the
+probes see the plane from, as a bottle on a table does. A replaced face may also draw a
+neighbouring part of the same material. Those rays join the comparison, so losing them more
+than a pixel from the plane costs as much as any other hole. Held parts, carved objects and
 source cutouts keep their own geometry.
 
 A solid rim along a whole long edge can compete even when it projects less than one
@@ -358,8 +362,9 @@ probe faces see the same samples through the source, with the card fitter's dept
 A miss costs 255 display steps. A plane must match or beat the repaired mesh's RMS on those
 rays. A quadrilateral can split once across the middle to keep a shadow. Replacing zero or
 one triangle with two also has to earn at least the last paid repair's reduction in total
-weighted squared error per triangle. The importer lights both versions of that pass against
-the same source samples. The biggest gains per triangle spend the room in both budgets first.
+weighted squared error per triangle. With no paid repair, that price is zero. The
+importer lights both versions of that pass against the same source samples. The biggest gains
+per triangle spend the room in both budgets first.
 
 For generated unit cards, `source/card_plates.py` compares a matching masked quad with a
 two-triangle plane before allocating the rest. A shared quad gets one decision: sum the

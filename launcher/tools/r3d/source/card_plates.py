@@ -1,12 +1,13 @@
 """Trade a unit's masked quad for an opaque plane when every placement can use the same two faces."""
 import json
+from functools import partial
 from math import fsum
 from types import SimpleNamespace
 
 import numpy as np
 
 from r3d.cards import emit
-from r3d.geometry import compact
+from r3d.geometry import compact, grouped_indices
 from r3d.objects.instances import place, place_triangles
 from r3d.source import plate_fit, plates
 
@@ -14,7 +15,7 @@ from r3d.source import plate_fit, plates
 def _panels(src, rows):
     p, t = compact(src.p, src.tri_v[rows])
     unit = SimpleNamespace(p=p, tri_v=t, tri_m=src.tri_m[rows], tri_o=src.tri_o[rows])
-    for _, parts in plates._groups(unit, np.ones(len(rows), bool)):
+    for parts in plates.groups(unit, np.ones(len(rows), bool), grouped_indices(plates.pieces(unit))):
         yield [rows[part] for part in parts]
 
 
@@ -28,10 +29,10 @@ def _remaining(shape, remove, match):
     masks = [shape['masks'][i] for i in keep]
     planes = [dict(n=shape['normals'][i * 4]) for i in keep]
     p, c = (shape[key].reshape(-1, 4, 3)[keep] for key in ('positions', 'albedo'))
-    try:
-        rest = emit.masked_shape(shape['name'], shape['labels'][0], p, c, masks, planes, side=None, directional=True)
-    except ValueError:
-        rest = emit.masked_shape(shape['name'], shape['labels'][0], p, c, masks, planes, directional=True)
+    pack = partial(emit.masked_shape, shape['name'], shape['labels'][0], p, c, masks, planes, directional=True)
+    rest = pack()
+    if len(rest['pages']) == 1:
+        rest = pack(side=None)
     rest['rule'] = dict(match=match)
     rest['copies'] = [(copy, (p[vertices], c[vertices], np.searchsorted(vertices, t[faces]), m[faces]))
                       for copy, (p, c, t, m) in shape['copies']]
@@ -81,7 +82,8 @@ def _keeps_fittings(src, other, mesh, masks, index, points, faces, double, views
     return not (before & ~kept & ~after).any()
 
 
-def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prototype, copy, *, keep_quad=False):
+def _candidate(src, rows, mesh, shape, views, query, around, focal, doubles, light, prototype, copy, *,
+               keep_quad=False):
     p, rgb, t, _ = mesh
     for parts in _panels(src, rows):
         source = np.concatenate(parts)
@@ -90,8 +92,8 @@ def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prot
         if samples is None:
             continue
         pixel = samples.depth / focal
-        other = np.setdiff1d(rows, source)
-        fit = plates._outline(src, parts, source, other, pixel, mat in doubles)
+        near = around.near(src.p[src.tri_v[source]], plates.NEAR_PX * pixel)
+        fit = plates._outline(src, parts, source, around, near, samples, pixel, mat in doubles)
         if fit is None or len(fit[1]) != 2:
             continue
         points, faces, double = fit
@@ -115,31 +117,33 @@ def _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prot
         elif index != candidate[0] or double != candidate[3]:
             continue
         placed, faces = place_triangles(candidate[1], candidate[2], copy)
-        if plates._outline(src, parts, source, other, pixel, double, placed=(placed, faces)) is None:
+        if plates._outline(src, parts, source, around, near, samples, pixel, double,
+                           placed=(placed, faces)) is None:
             continue
         points = placed
         target = samples.colours(src, source, light)
         before = samples.loss(target, p[vertices], rgb[vertices], quad, True, shape['masks'][index])
         colours, after = samples.fit(target, points, faces, double)
+        other = np.setdiff1d(rows, source)
         if _keeps_fittings(src, other, mesh, shape['masks'], index, points, faces, double, views, query, doubles):
             lit = points, colours, faces, np.full(len(faces), mat)
             return candidate, source, lit, samples.weight.sum() * (before ** 2 - after ** 2)
 
 
-def replace_quad(src, group, shape, views, query, focal, doubles, light):
+def replace_quad(src, group, shape, views, query, around, focal, doubles, light):
     """Keep a shared prototype shared. A partial win would require an extra stored mesh."""
     for keep_quad in (False, True):
-        result = _shared(src, group, shape, views, query, focal, doubles, light, keep_quad)
+        result = _shared(src, group, shape, views, query, around, focal, doubles, light, keep_quad)
         if result is not None:
             return result
 
 
-def _shared(src, group, shape, views, query, focal, doubles, light, keep_quad):
+def _shared(src, group, shape, views, query, around, focal, doubles, light, keep_quad):
     prototype, copies, exclude = None, [], []
     gains = []
     for unit, (copy, mesh) in zip(group.copies, shape['copies'], strict=True):
         rows = group.units[int(unit.object_name)].unit.triangles
-        candidate = _candidate(src, rows, mesh, shape, views, query, focal, doubles, light, prototype, copy,
+        candidate = _candidate(src, rows, mesh, shape, views, query, around, focal, doubles, light, prototype, copy,
                                keep_quad=keep_quad)
         if candidate is None:
             return
@@ -158,22 +162,19 @@ def _shared(src, group, shape, views, query, focal, doubles, light, keep_quad):
 
 def replace_units(plan, job, scene, focal, occluder, bounce):
     """Split winning quads from their units before registering the copy names and camera masks."""
-    from r3d.shade import shade_cards, sided_light
+    from r3d.shade import shade_cards, source_light
     from r3d.texture.texture_asset import pack_ltex
 
     src = plan.source
     doubles = tuple(i for i, name in enumerate(src.names) if name in job.settings.double_sided)
-
-    def light(p, n, albedo):
-        return sided_light(p, n, np.zeros(len(p), bool), albedo, albedo, occluder, scene, job, bounce=bounce)[:, :3]
-
+    light = source_light(job, scene, occluder, bounce)
+    around = plates.Surroundings(src)
     for i, (group, shape, report) in enumerate(plan.accepted):
         if (group.unit is None or not group.unit.is_row or group.unit.lattice or group.unit.outline is not None
                 or 'masks' not in shape or plan.cut[src.tri_m[group.triangles]].any()):
             continue
         shade_cards(src, job, scene, group.placed(), shape, occluder, bounce)
-        result = replace_quad(src, group, shape, plan.bar_views()[0], plan.query(), focal, doubles,
-                              light if job.bake else None)
+        result = replace_quad(src, group, shape, plan.bar_views()[0], plan.query(), around, focal, doubles, light)
         if not result:
             continue
         plane, rest = result
