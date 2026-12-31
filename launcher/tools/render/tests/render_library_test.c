@@ -1,9 +1,21 @@
-/* Load the shared host and exercise consecutive runs or, with room.apak, camera cuts and flight. */
+/* Load the shared host and exercise consecutive runs or, with the folders of room.apak and
+ * swap.apak, camera cuts, flight and the drawn depth. */
 #include "render_library.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* test_scene_viewer.py's card, in the engine's axes: a triangle CARD_HALF up, down and to each side. */
+#define CARD_Z           6.0F
+#define CARD_HALF        2.0F
+#define EDGE             0.1F /* over a raster pixel's size at the card */
+#define CARD_PIXELS_MIN  1000
+#define DEPTH_TOLERANCE  0.001F
+#define SWAP_STEP        6 /* past the swap scene's first key, the last step before its second */
+#define STILL_STEPS      20
+#define STREAM_BYTES_MAX (4 << 20)
 
 static void
 draw(const provider_frame_t* frame) {
@@ -174,6 +186,257 @@ check_picture(const render_library_t* api, entity_t camera, transformf_t pose) {
     return ok;
 }
 
+/* Whether the ray through the picture at (`px`, `py`) meets the card, an upright triangle, clear of its edges. */
+static bool
+ray_meets_card(const render_view_t* view, vec3f_t card, float distance, float px, float py) {
+    const float right = distance * (px - view->lens.cx) / view->lens.fx;
+    const float down = distance * (py - view->lens.cy) / view->lens.fy;
+    const float x = view->position.x + (view->screen_x.x * right) + (view->screen_y.x * down) - card.x;
+    const float y = view->position.y + (view->screen_x.y * right) + (view->screen_y.y * down) - card.y;
+    const float half_width = (CARD_HALF - y) / 2;
+    return y > EDGE - CARD_HALF && fabsf(x) < half_width - EDGE;
+}
+
+/* The camera looks straight at the card, so every pixel showing it is as far away as its plane. */
+static bool
+check_depth_of_card(const render_library_t* api, const render_context_t* context, vec3f_t card, const char* when) {
+    const render_depth_t depth = api->render_context_depth(context);
+    const render_context_info_t info = api->render_context_info(context);
+    if (depth.image.pixels == NULL || info.kept == NULL || depth.image.format != IMAGE_U16
+        || depth.image.width != info.width || depth.image.height != info.height) {
+        fprintf(stderr, "%s: no depth of the drawn frame at its size\n", when);
+        return false;
+    }
+    const uintptr_t at = (uintptr_t)depth.image.pixels - (uintptr_t)context->scratch;
+    if (at >= context->scratch_bytes) {
+        fprintf(stderr, "%s: the depth is outside the scratch block\n", when);
+        return false;
+    }
+    const float distance = (card.z + CARD_Z - info.kept->position.z) * info.kept->forward.z;
+    int seen = 0, wrong = 0;
+    for (int y = 0; y < depth.image.height; y++) {
+        const uint16_t* row = image_row(&depth.image, y);
+        for (int x = 0; x < depth.image.width; x++) {
+            const float px = ((float)x + 0.5F) * (float)info.kept->viewport.width / (float)depth.image.width;
+            const float py = ((float)y + 0.5F) * (float)info.kept->viewport.height / (float)depth.image.height;
+            if (ray_meets_card(info.kept, card, distance, px, py)) {
+                const float found = depth.depth_near * (float)R3D_DEPTH_NEAREST / (float)row[x];
+                seen++;
+                wrong += !(fabsf(found - distance) < DEPTH_TOLERANCE * distance);
+            }
+        }
+    }
+    if (seen < CARD_PIXELS_MIN || wrong != 0) {
+        fprintf(stderr, "%s: %d of the card's %d pixels are not %g away\n", when, wrong, seen, (double)distance);
+        return false;
+    }
+    return true;
+}
+
+static vec3f_t
+card_position(const render_library_t* api) {
+    const entity_t scene = api->entity_parent(api->camera_active());
+    return api->transform_world(api->entity_find(scene, api->name_hash("card"))).position;
+}
+
+static bool
+check_depth(const render_library_t* api, render_host_checkpoint_t* start, transformf_t pose) {
+    const render_context_t* context = api->render_scene_provider()->render_context();
+    step(api, 1);
+    bool ok = check_depth_of_card(api, context, card_position(api), "scene camera");
+    pose.position.z += (CARD_Z - pose.position.z) / 2;
+    api->scene_set_view_pose(&pose);
+    step(api, 1);
+    ok &= check_depth_of_card(api, context, card_position(api), "view pose");
+    api->scene_set_view_pose(NULL);
+    ok &= api->render_host_restore(start) && check_depth_of_card(api, context, card_position(api), "restore");
+    api->camera_cut(api->camera_active());
+    if (api->render_context_depth(context).image.pixels != NULL) {
+        fprintf(stderr, "a cut camera keeps the depth\n");
+        ok = false;
+    }
+    return api->render_host_restore(start) && ok;
+}
+
+/* In the swap scene a mesh larger than the card joins the drawn list, ahead of it, at SWAP_STEP: the
+ * raster's layout changes with the list, and the depth of a frame drawn before must not follow it. */
+static bool
+check_swapped_depth(const render_library_t* api) {
+    char* args[] = {"test", "--scene", "swap", "-o", "test.bmp"};
+    int code;
+    if (!api->render_host_open(api->render_scene_provider(), 5, args, &code)) {
+        return false;
+    }
+    render_context_t* context = api->render_scene_provider()->render_context();
+    step(api, 1);
+    const vec3f_t card = card_position(api);
+    render_host_checkpoint_t* before = api->render_host_save();
+    const void* scratch = context->scratch;
+    /* The view's state lies behind the scratch block, which then has to move to grow. */
+    api->render_context_set_debug_view(context, RENDER_DEBUG_VIEW_COUNT);
+    step(api, SWAP_STEP);
+    bool ok = context->raster.instance_count == 3 && check_depth_of_card(api, context, card, "larger mesh drawn");
+    ok &= context->scratch != scratch;
+    ok &= before != NULL && api->render_host_restore(before);
+    ok &= check_depth_of_card(api, context, card, "restore past a larger mesh");
+    for (int i = 0; i < STILL_STEPS; i++) {
+        step(api, 1);
+        ok &= check_depth_of_card(api, context, card, "still camera");
+    }
+    ok &= context->frame.unchanged;
+    api->render_host_checkpoint_free(before);
+    return api->render_host_close() && ok;
+}
+
+/* The step after SWAP_STEP trades one object for another of the same mesh. Replayed from a checkpoint, it
+ * draws what it drew the first time: nothing of the object that left. */
+static bool
+check_traded_picture(const render_library_t* api) {
+    char* args[] = {"test", "--scene", "swap", "-o", "test.bmp"};
+    int code;
+    if (!api->render_host_open(api->render_scene_provider(), 5, args, &code)) {
+        return false;
+    }
+    const render_host_image_t image = api->render_host_image();
+    const size_t bytes = image.stride * (size_t)image.height;
+    uint8_t* expected = malloc(bytes);
+    step(api, SWAP_STEP);
+    render_host_checkpoint_t* before = api->render_host_save();
+    bool ok = expected != NULL && before != NULL;
+    if (ok) {
+        memcpy(expected, image.bgr, bytes);
+        step(api, 1);
+        ok = memcmp(expected, image.bgr, bytes) != 0;
+        memcpy(expected, image.bgr, bytes);
+        ok &= api->render_host_restore(before);
+        step(api, 1);
+        if (memcmp(expected, image.bgr, bytes) != 0) {
+            fprintf(stderr, "a replayed trade of two objects draws another picture\n");
+            ok = false;
+        }
+    }
+    free(expected);
+    api->render_host_checkpoint_free(before);
+    return api->render_host_close() && ok;
+}
+
+/* The recorded frame that first draws more instances than the one before it gets an unknown mesh kind. */
+static bool
+break_growing_frame(uint8_t* bytes, size_t size) {
+    uint16_t instances = UINT16_MAX;
+    bool growing = false;
+    for (size_t at = 0; at + sizeof(frame_record_head_t) <= size;) {
+        frame_record_head_t head;
+        memcpy(&head, bytes + at, sizeof head);
+        at += sizeof head;
+        if (head.type == FRAME_RECORD_FRAME) {
+            frame_record_frame_t frame;
+            memcpy(&frame, bytes + at, sizeof frame);
+            growing = frame.instances > instances;
+            instances = frame.instances;
+        } else if (head.type == FRAME_RECORD_MESH && growing) {
+            bytes[at + offsetof(frame_record_mesh_t, kind)] = UINT8_MAX;
+            return true;
+        }
+        at += head.length;
+    }
+    return false;
+}
+
+static uint8_t*
+record_swap(const render_library_t* api, size_t* size) {
+    char* args[] = {"test", "--scene", "swap", "-o", "test.bmp", "--record", "test.frec"};
+    int code;
+    if (!api->render_host_open(api->render_scene_provider(), 7, args, &code)) {
+        return NULL;
+    }
+    step(api, SWAP_STEP);
+    if (!api->render_host_close()) {
+        return NULL;
+    }
+    FILE* file = fopen("test.frec", "rb");
+    uint8_t* bytes = malloc(STREAM_BYTES_MAX);
+    *size = file != NULL && bytes != NULL ? fread(bytes, 1, STREAM_BYTES_MAX, file) : 0;
+    if (file != NULL) {
+        fclose(file);
+    }
+    remove("test.frec");
+    return bytes;
+}
+
+/* Takes the heap blocks a stream just gave back, up to a few meshes' size, and fills them, so a read of a
+ * freed mesh or draw list finds no old value. */
+static void
+overwrite_freed(void) {
+    enum { SIZES = 256, STEP = 16, EACH = 64 };
+
+    static void* taken[SIZES][EACH];
+    for (int s = 0; s < SIZES; s++) {
+        for (int i = 0; i < EACH; i++) {
+            const size_t bytes = (size_t)(s + 1) * STEP;
+            taken[s][i] = malloc(bytes);
+            if (taken[s][i] != NULL) {
+                memset(taken[s][i], 0, bytes);
+            }
+        }
+    }
+    for (int s = 0; s < SIZES; s++) {
+        for (int i = 0; i < EACH; i++) {
+            free(taken[s][i]);
+        }
+    }
+}
+
+/* A replay whose meshes are gone, forgotten or outgrown by a refused frame, still shows its last picture. */
+static bool
+check_stream_depth(const render_library_t* api, const uint8_t* bytes, size_t size, bool broken) {
+    char* args[] = {"test", "-o", "test.bmp"};
+    int code;
+    api->stream_forget();
+    if (!api->stream_feed(bytes, size) || !api->render_host_open(api->render_stream_provider(), 3, args, &code)) {
+        return false;
+    }
+    const render_context_t* context = api->render_stream_provider()->render_context();
+    step(api, 1);
+    const vec3f_t card = vec3f_zero();
+    bool ok = check_depth_of_card(api, context, card, "replay");
+    if (broken) {
+        step(api, SWAP_STEP);
+        ok &= api->stream_status().refused;
+    } else {
+        api->stream_forget();
+    }
+    overwrite_freed();
+    ok &= check_depth_of_card(api, context, card, broken ? "refused frame" : "forgotten stream");
+    (void)api->render_host_close();
+    return ok;
+}
+
+static bool
+check_replayed_depth(const render_library_t* api) {
+    size_t size = 0;
+    uint8_t* bytes = record_swap(api, &size);
+    bool ok = bytes != NULL && check_stream_depth(api, bytes, size, false);
+    ok &= bytes != NULL && break_growing_frame(bytes, size) && check_stream_depth(api, bytes, size, true);
+    free(bytes);
+    return ok;
+}
+
+/* Ends the run's checkpoints: they hold no generated picture. */
+static bool
+check_generated_depth(const render_library_t* api) {
+    render_context_t* context = api->render_scene_provider()->render_context();
+    api->director_play(api->camera_director(api->camera_active()));
+    step(api, 1);
+    context->generating = true;
+    step(api, 1);
+    if (!context->frame.generated || api->render_context_depth(context).image.pixels != NULL) {
+        fprintf(stderr, "no generated frame, or it has the depth of the drawn one\n");
+        return false;
+    }
+    return true;
+}
+
 /* A placed camera moves on, its level picks spread over frames; a host that jumped it cuts, and the next step
  * picks every instance's level for the new view. */
 static bool
@@ -186,13 +449,15 @@ check_camera_jump(const render_library_t* api, const char* packs) {
     }
     const render_context_t* context = api->render_scene_provider()->render_context();
     const entity_t camera = api->camera_active();
+    const bool early = api->render_context_depth(context).image.pixels != NULL;
     step(api, 1);
     render_host_checkpoint_t* held = api->render_host_save();
-    bool ok = held != NULL;
+    bool ok = held != NULL && !early;
     transformf_t pose = api->transform_local(camera);
     pose.position.x += 1;
     pose.cached = false;
     if (ok) {
+        ok &= check_depth(api, held, pose);
         ok &= check_flight(api, held, camera, pose);
         ok &= check_views(api, pose);
         ok &= check_camera_switch(api, held, camera, pose);
@@ -211,7 +476,10 @@ check_camera_jump(const render_library_t* api, const char* packs) {
         ok = false;
     }
     api->render_host_checkpoint_free(held);
+    ok &= check_generated_depth(api);
     ok &= api->render_host_close();
+    ok &=
+        api->render_context_depth(context).image.pixels == NULL && api->render_context_depth(NULL).image.pixels == NULL;
     api->render_library_shutdown();
     remove("test.bmp");
     return ok;
@@ -232,8 +500,15 @@ main(int argc, char** argv) {
         fprintf(stderr, "a texturing's materials that always draw are misread\n");
         return 1;
     }
-    if (argc > 1) {
-        return check_camera_jump(api, argv[1]) ? 0 : 1;
+    if (argc > 2) {
+        bool ok = check_camera_jump(api, argv[1]);
+        ok &= api->asset_store_set_folder(argv[2]);
+        ok &= check_swapped_depth(api);
+        ok &= check_traded_picture(api);
+        ok &= check_replayed_depth(api);
+        api->render_library_shutdown();
+        remove("test.bmp");
+        return ok ? 0 : 1;
     }
     const frame_provider_t provider = {.name = "test", .draw = draw};
     char* args[] = {"test", "-o", "test.bmp", "--set", "render.lod.tolerance_px=17"};

@@ -1,8 +1,8 @@
 Capybara model, capybara.blend in this folder.
 Made by Javiera Krinfokai, who holds all rights to it.
-Given for use in Autana only.
+Given for use in Autana and Loupe only.
 
 The model is not covered by the repository's licence, the GNU GPL 3.0. Neither
 the model nor the files converted from it (its glTF export and the baked asset
-packs that hold it) may be used outside Autana, or passed on separately from it,
-without her permission.
+packs that hold it) may be used outside Autana and Loupe, or passed on
+separately from them, without her permission.
