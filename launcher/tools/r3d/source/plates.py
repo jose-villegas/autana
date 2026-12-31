@@ -232,7 +232,10 @@ def _outline(src, parts, rows, around, near, samples, pixel, double, *, placed=N
             # The plane buries a foreign part unless it rises out on a side the eyes see the plane from.
             toward = samples.direction @ axes[:, 2]
             for part in around.parts(other[among][inside]):
-                z = (src.p[src.tri_v[part]] - centre) @ axes[:, 2]
+                solid = (src.p[src.tri_v[part]] - centre) @ axes
+                # An upright wall projects to a line, so any contact with the outline counts.
+                hulls = shapely.convex_hull(shapely.multipoints(solid[..., :2]))
+                z = solid[shapely.intersects(hulls, outline), :, 2]
                 front, back = z.max() > reach, double and z.min() < -reach
                 if not (front and (toward < 0).any() or back and (toward > 0).any()):
                     return
@@ -317,6 +320,7 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
     piece, members = around.piece, around.members
     # Rows whose own share of the draw can still go missing. A plane that costs nothing is sure to replace its share.
     exposed = free.copy()
+    removed = np.zeros(len(t), bool)
     matched, served = set(), {}
 
     def part(rows):
@@ -347,6 +351,7 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
         samples = plate_fit.visible(src.p, src.tri_v[near], both, views, query) if len(near) else None
         if samples is not None:
             rest = np.setdiff1d(matching(np.concatenate(around.parts(near))), remove)
+            rest = rest[~removed[rest]]
             return plate_fit.Beside(samples, src, near, light, mesh, remove, rest, both, focal)
 
     def compare(rows, shape, samples, remove):
@@ -372,6 +377,7 @@ def offers(src, free, views, query, focal, mesh, owners, doubles, light, *, prot
 
     def claim(offer):
         free[offer.plate.rows] = False
+        removed[offer.remove] = True
         if offer.cost <= 0:
             exposed[offer.plate.rows] = False
 
