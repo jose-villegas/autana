@@ -17,6 +17,7 @@ COUNT = struct.Struct("<I")
 CORNERS, AXES, UV = 3, 3, 2
 TICKS = CORNERS * AXES
 WIDTH = TICKS + 1 + CORNERS * UV
+NONE = -1  # the page of a triangle that draws none
 
 
 class Hold(NamedTuple):
@@ -26,12 +27,12 @@ class Hold(NamedTuple):
 
 def hold(points, tris, texels, page, pages, scale):
     """The Hold of `tris` over `points` with corner UVs `texels` (triangles, 3, 2) on `pages[page]`. A triangle with
-    two corners on one tick is in no pack and is left out."""
+    two corners on one tick is in no pack and is left out, as is one whose page is NONE."""
     ticks = np.rint(np.asarray(points)[tris] * scale).astype(DTYPE)
     uv = np.rint(np.asarray(texels) * (1 << UV_SHIFT)).astype(DTYPE)
     if len(uv) and (uv.min() < INT16.min or uv.max() > INT16.max):
         raise ValueError("a picture page's UVs exceed int16")
-    spans = np.any(ticks != np.roll(ticks, 1, axis=1), axis=2).all(axis=1)
+    spans = np.any(ticks != np.roll(ticks, 1, axis=1), axis=2).all(axis=1) & (np.asarray(page) != NONE)
     return Hold(list(pages), np.column_stack([ticks.reshape(-1, TICKS), page, uv.reshape(-1, CORNERS * UV)])
                 .astype(DTYPE)[spans])
 

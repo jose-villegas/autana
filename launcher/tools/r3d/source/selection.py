@@ -411,6 +411,15 @@ def drawn_focal(job, scene):
     return focal_px(*size, lens)
 
 
+def seen_edge(job):
+    """The pixels of drawn_focal()'s picture that a change of level may show, scaled from the panel's."""
+    from r3d.cards.switch_inputs import bake_inputs as switch_inputs
+
+    panel, tolerance, _ = switch_inputs()
+    score = getattr(getattr(job.renderer, "fit", None), "score", None)
+    return tolerance if score is None else tolerance * min(score.size) / min(panel)
+
+
 def source_pictures(job, scene, src, units, bar_views, query):
     """(the source's Pictures, a report row per face looked at): the faces of `src` that leave the mesh as textured
     outlines (source/pictures.py). A card or bar unit keeps its triangles."""
@@ -419,9 +428,9 @@ def source_pictures(job, scene, src, units, bar_views, query):
     for unit in units:
         in_unit[unit.triangles] = True
     found, report = find_pictures(src, nearest_seen(query(), views.training, views.face_lens), drawn_focal(job, scene),
-                                  in_unit)
+                                  seen_edge(job), in_unit)
     kept = []
-    for picture, row in zip(found, (row for row in report if row["status"] == "picture"), strict=True):
+    for picture, row in zip(found, (row for row in report if row["outline"]), strict=True):
         if in_unit[picture.rows].any():
             row.update(status="kept", reason="in a unit")
         else:
@@ -429,7 +438,7 @@ def source_pictures(job, scene, src, units, bar_views, query):
     for row in report:
         if row["status"] == "picture":
             log(f"picture: {row['object']} / {row['material']}: {row['triangles']} -> {row['outline']} triangles, "
-                f"{row['texels']} texels, contrast {row['contrast']}, {row['reason'] or 'the face alone'}")
+                f"{row['texels']} texels, loss {row['loss']}, {row['reason'] or 'the face alone'}")
     log(f"pictures: {len(kept)} of {len(report)} faces; kept in the mesh: "
         + ", ".join(f"{reason} {count}" for reason, count in
                     sorted(Counter(row["reason"] for row in report if row["status"] == "kept").items())))
@@ -515,7 +524,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     if getattr(settings, "pictures", False):
         with recorder.step("pictures", len(src.tri_v)) as step:
             pictures, picture_report = source_pictures(job, scene, src, units, bar_views, query)
-            step["triangles_out"] = sum(len(picture.faces) for picture in pictures)
+            step["triangles_out"] = sum(len(part.faces) for picture in pictures for part in picture.parts())
 
     walls = []
     if getattr(settings, "walls", None) is not None:
