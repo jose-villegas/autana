@@ -24,7 +24,8 @@ python launcher/tools/bake/bake.py bake PATH --kind sh_probes --out OUTPUT
 ```
 
 The CPU Bakes workflow produces these rows; `bake.py lock --from-run RUN`
-locks its artifacts. The key names the source bytes, requested sampling,
+locks its artifacts. A scene outside any checkout has no lock rows: it packs the
+`.shpr` beside it. The key names the source bytes, requested sampling,
 seed, alpha threshold, two-sided materials, camera region and near plane,
 scene lights, bounce depth, albedo boost and the reached tool code and pins.
 
@@ -39,7 +40,7 @@ flowchart LR
 ```
 
 Only the source of the baked renderer that takes bounced light is traced; a scene
-without one is refused. Skinned and unbaked meshes in the scene do not shape its grid.
+without one is refused, and so is a scene where two different imports take it. Skinned and unbaked meshes in the scene do not shape its grid.
 
 ProbeViews supplies the jittered cell grid, classification and relocation.
 The record addresses regular cell centres; tracing uses relocated positions.
