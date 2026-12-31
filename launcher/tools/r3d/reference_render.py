@@ -131,7 +131,7 @@ def drawn_hits(source, double_materials, origin, direction):
 def primary_hit_rows(source, job, pose, width, height, lens, samples):
     """The camera rays of a pose and their NumPy DrawnHits."""
     origin, direction = camera_rays(width, height, lens, pose[:3], pose[3:], samples)
-    double_materials = [source.names.index(name) for name in job.settings.double_sided]
+    double_materials = [source.names.index(name) for name in source.double_sided]
     return origin, direction, drawn_hit_rows(source, double_materials, origin, direction)
 
 
@@ -142,7 +142,7 @@ def device_primary_hits(source, job, pose, width, height, lens, samples):
     import drjit as dr
 
     origin, direction = camera_rays(width, height, lens, pose[:3], pose[3:], samples)
-    double_materials = [source.names.index(name) for name in job.settings.double_sided]
+    double_materials = [source.names.index(name) for name in source.double_sided]
     mi = source.intersector.mi
     table = surface_table(source, mi)
     hits, albedo = [], []
@@ -172,7 +172,7 @@ def crossed_faces(source, job, pose, width, height, lens, samples):
     hidden = source.camera_hidden
     crossed = np.zeros(len(hidden), bool)
     origin, direction = camera_rays(width, height, lens, pose[:3], pose[3:], samples)
-    double_materials = [source.names.index(name) for name in job.settings.double_sided]
+    double_materials = [source.names.index(name) for name in source.double_sided]
     try:
         while len(origin):
             source.camera_hidden = crossed
@@ -298,7 +298,7 @@ def lit_source(job, scene, lit=True, hide_cards=False, hidden_cards=None, varian
 
         nonlocal hidden_cards
         plan = select_source(job, scene, source, alpha_tested(source.textures), carve=True)
-        hidden_cards = [shape['rule']['match'] for _, shape, _ in plan.accepted]
+        hidden_cards = [shape['rule']['match'] for _, shape, _ in plan.accepted if 'plane' not in shape['rule']]
         return plan.source
 
     source = loaded(settings, np.float64 if lit or selecting_cards else np.float32, selected if planned else None)
@@ -562,7 +562,7 @@ def main(argv=None):
         parser.error(str(error))
     path = None
     if args.backend == "mitsuba":
-        path = mitsuba_reference.prepare(source, scene.lights, job.settings.double_sided, mitsuba_reference.sky_from(args),
+        path = mitsuba_reference.prepare(source, scene.lights, source.double_sided, mitsuba_reference.sky_from(args),
                                          args.variant)
     if args.occlusion and job.bake.ao is None:
         parser.error("the scene sets no [bake].ao")

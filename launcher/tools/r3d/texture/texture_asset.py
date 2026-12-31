@@ -107,8 +107,34 @@ def mask_ranks(blocks, parts, coverage, screen):
     return ranks
 
 
-def mask_texture(pages_bits, levels, *, directional=False):
-    """Apportion the rounded page coverage among eight-connected parts by largest remainder."""
+def unbroken(coverage):
+    """The texels at least half covered, and those that join them or carry on a line. A line is two texels wide, since a
+    level is drawn until two of its texels share a pixel."""
+    import numpy as np
+    from scipy.ndimage import binary_opening
+
+    kept = np.pad(coverage > 0, 1)
+    texels = np.argwhere((coverage > 0) & (coverage < 0.5)) + 1
+    ring = [(-1, -1), (-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1)]
+    for row, column in texels[np.argsort(coverage[tuple(texels.T - 1)], kind="stable")]:
+        around = [kept[row + down, column + right] for down, right in ring]
+        # Runs of kept neighbours, where a corner beside a kept side belongs to that side.
+        runs = sum(not around[side] and (around[(side + 1) % 8] or around[(side + 2) % 8]) for side in range(1, 8, 2))
+        if sum(around) > 1 and runs == 1:
+            kept[row, column] = False
+    padded = np.pad(coverage, 1)
+    square = np.ones((2, 2), dtype=bool)
+    for row, column in np.argwhere(kept & ~binary_opening(kept, square)):
+        corners = [(top, left) for top in (row - 1, row) for left in (column - 1, column)
+                   if 0 < top < len(kept) - 2 and 0 < left < len(kept) - 2]
+        top, left = max(corners, key=lambda at: padded[at[0]:at[0] + 2, at[1]:at[1] + 2].sum())
+        kept[top:top + 2, left:left + 2] = True
+    return kept[1:-1, 1:-1]
+
+
+def mask_texture(pages_bits, levels, *, directional=False, whole=False):
+    """Apportion the rounded page coverage among eight-connected parts by largest remainder, or with `whole` keep every
+    thin part unbroken (`unbroken`)."""
     import numpy as np
     from scipy.ndimage import generate_binary_structure, label
 
@@ -116,13 +142,16 @@ def mask_texture(pages_bits, levels, *, directional=False):
     log2 = size_log2_of(len(bits), MASK1_SIZE_LOG2_MIN)
     if bits.shape != (len(bits), len(bits)) or not 1 <= levels <= log2 - MASK1_SIZE_LOG2_MIN + 1:
         raise ValueError("MASK1 page shape or mip count is invalid")
-    chain = [bits.astype(int).tolist()]
+    chain = [(unbroken(bits) if whole else bits).astype(int).tolist()]
     neighbours = generate_binary_structure(bits.ndim, bits.ndim)
     for level in range(1, levels):
         block = 1 << level
         side = len(bits) // block
         blocks = bits.reshape(side, block, side, block)
         coverage = blocks.mean(axis=(1, 3))
+        if whole:
+            chain.append(unbroken(coverage).astype(int).tolist())
+            continue
         parts, count = label(coverage, neighbours)
         sums = np.bincount(parts.ravel(), weights=coverage.ravel(), minlength=count + 1)[1:]
         quotas = sums.astype(int)

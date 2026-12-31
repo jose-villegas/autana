@@ -7,7 +7,7 @@ import numpy as np
 from r3d import log
 from r3d.cards import (CARD_COVERED_MIN, CARD_FALLBACK_SHARE, CARD_MATCH_EXCLUDE_UNITS, CARD_MATCH_OBJECTS,
                        CARD_MATCH_UNIT, CARD_RING_SILHOUETTE_MIN, CARD_SEE_THROUGH_MIN,
-                       CARD_SILHOUETTE_MIN, CARD_SPILL_MAX, CLUMP_SILHOUETTE_MIN, CLUMP_SPILL_MAX)
+                       CARD_SILHOUETTE_MIN, CARD_SPILL_MAX)
 from r3d.import_settings import SettingsError, seal_camera
 from r3d.cards import clumps
 from r3d.cards.bake import QUAD_TRIANGLES
@@ -130,7 +130,7 @@ def check_masked_parts(src, settings, scene, units, masked_objects, claimed, *, 
         from r3d.light import AlphaTest
         from r3d.views.probes import seen_triangles
 
-        double = np.array([name in settings.double_sided for name in src.names])[src.tri_m]
+        double = np.array([name in src.double_sided for name in src.names])[src.tri_m]
         for rows in missing:
             double[rows] = True
         seen = seen_triangles(src.p, src.tri_v, double, camera, hit_filter=AlphaTest(src, settings.alpha_keep))
@@ -273,9 +273,9 @@ def coverage_passes(covered):
 
 
 def slab_passes(report):
-    """Whether the baked masks cover enough source area without hiding too much background."""
-    return coverage_passes(report['covered']) and report['spill'] <= (
-        CLUMP_SPILL_MAX if report.get('clump') else CARD_SPILL_MAX)
+    """Whether the baked masks cover enough source area without hiding too much background. Leaves hide it here and
+    there wherever they stand, and a clump's outline counts how much of each pixel they hide."""
+    return coverage_passes(report['covered']) and (report.get('clump', False) or report['spill'] <= CARD_SPILL_MAX)
 
 
 def covered_objects(object_coverage):
@@ -314,11 +314,13 @@ def matched_triangles(src, matches, *, keep_alpha=None, units=None):
             if unit_rows is None:
                 unit_rows = {(src.object_names[copy.owner], copy.ordinal): copy.unit
                              for copy in unit_copies(src, units)}
-            for name, ordinal in named:
+            for i, (name, ordinal) in enumerate(named):
                 if src.object_names.count(name) != 1 or (name, ordinal) not in unit_rows:
                     raise SettingsError(f"card match names unknown or ambiguous unit {name}[{ordinal}]")
                 member = unit_rows[name, ordinal]
                 rows[member.triangles] = include
+                if include and 'plane_rows' in match:
+                    rows[member.triangles[match['plane_rows'][i]]] = False
         yield rows
 
 
@@ -332,13 +334,12 @@ def replaced_triangles(src, matches, *, keep_alpha=None, units=None):
 
 def fit_passes(report):
     """Whether the masks meet coverage, spill and silhouette thresholds."""
-    least = CLUMP_SILHOUETTE_MIN if report.get('clump') else CARD_SILHOUETTE_MIN
-    return slab_passes(report) and volume_passes(report['silhouette'], report.get('ring_iou'), least)
+    return slab_passes(report) and volume_passes(report['silhouette'], report.get('ring_iou'))
 
 
-def volume_passes(silhouette, ring_iou, least=CARD_SILHOUETTE_MIN):
+def volume_passes(silhouette, ring_iou):
     """Whether the training and available ring silhouettes meet their thresholds."""
-    return (silhouette is not None and silhouette >= least
+    return (silhouette is not None and silhouette >= CARD_SILHOUETTE_MIN
             and (ring_iou is None or ring_iou >= CARD_RING_SILHOUETTE_MIN))
 
 

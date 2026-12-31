@@ -17,6 +17,7 @@ third_party/upstream/meshoptimizer. Every mesh is written unless one is named.
 
 import argparse
 from dataclasses import asdict, replace
+from functools import partial
 import pathlib
 import sys
 from types import SimpleNamespace
@@ -27,7 +28,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from r3d import face_fit, lcol_asset, mesh_bundle, mesh_asset, log, shade  # noqa: E402
 from r3d.geometry import (  # noqa: E402
-    bounds_diagonal, compact, grouped_indices, largest_piece, object_groups, vertex_normals, weld_keeping,
+    bounds_diagonal, compact, grouped_indices, largest_piece, object_groups, owner_diagonals, vertex_normals,
+    weld_keeping,
 )
 from r3d.import_settings import (  # noqa: E402
     IMPOSTOR_ALWAYS, IMPOSTOR_AUTO, IMPOSTOR_NEVER, SettingsError, albedo_jobs, load_import_settings,
@@ -55,20 +57,23 @@ from r3d.objects import allocate, skirts
 from r3d.objects.stand_ins import BOX_TRIANGLES, box_stand_in, shape_at_floor
 from r3d.cards import decide as card_decide, emit as card_emit
 from r3d.cards.emit import QUAD_CORNERS
+from r3d.cards.pages import PAIR_MASK_SIDES
 from r3d.cards.impostor import (SwitchView, always_card, coarsest_triangles, drawn_levels, make_impostor,
-                                measured_switch, single_card, with_switch_error)
+                                measured_switch, replaced_level, single_card, stored_texels, with_switch_error)
 from r3d.texture import held_pages, picture_pages, scaled_texture, texture_asset, uv_transfer
 from r3d.worker_pool import NULL_RECORDER
 from r3d.bake_stages import NO_STAGES
 from r3d.ray_query import RayQuery  # noqa: E402
 from r3d.scene_name import SUFFIX  # noqa: E402
-from r3d.source import selection  # noqa: E402
+from r3d.source import plates, selection  # noqa: E402
 from r3d.source.bodies import shade_bodies  # noqa: E402
 from r3d.source.walls import wall_pictures  # noqa: E402
 from r3d.source.selection import far_skins as far_skins
 from r3d.curves.curve_fit import fit_curve
 from r3d.curves import curve_asset, curve_format
-from r3d.shade import albedo_at, back_albedo_at, shade_cards, shade_curve, shade_placed, sided_light
+from r3d.shade import (  # noqa: E402
+    albedo_at, back_albedo_at, shade_cards, shade_curve, shade_placed, sided_light, solid_light, source_light,
+)
 from r3d.simplify import Allocation, join_passes, densify, simplify  # noqa: E402
 from r3d.cards.switch_inputs import bake_inputs as switch_inputs
 
@@ -161,7 +166,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
     src = geometry.src
     mesh_report, shapes = geometry.mesh_report, geometry.shapes
     renderer = job.renderer
-    double_sided = tuple(i for i, name in enumerate(src.names) if name in settings.double_sided)
+    double_sided = tuple(i for i, name in enumerate(src.names) if name in src.double_sided)
     far_stored = far_drawn = 0
     if shapes is not None:
         rows = mesh_report['impostors'] = []
@@ -181,7 +186,8 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
         for index, shape in enumerate(shapes):
             # The level writes into its shape, so a kept one brings the shape with it.
             shape, (row, stored, drawn) = stages.kept("far_level", lambda shape=shape: (
-                shape, bake_far_level(original_src, job, scene, geometry, shape, view, sweep_details, recorder)), index)
+                shape, bake_far_level(original_src, job, scene, geometry, shape, view, sweep_details, recorder,
+                                      apart=made.ownership.claimed)), index)
             shapes[index] = shape
             for copies in prototype_groups(shape, double_sided).values():
                 mesh_bundle.prototype_rows(job, src, shape, copies, copy_names=copy_names)
@@ -189,9 +195,12 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
             far_stored += stored
             far_drawn += drawn
     for group, card_shape, _ in accepted_cards:
-        shade_cards(src, job, scene, group.placed(), card_shape, geometry.intersector, geometry.bounce)
+        if 'copies' not in card_shape:
+            shade_cards(src, job, scene, group.placed(), card_shape, geometry.intersector, geometry.bounce)
         shapes = [] if shapes is None else shapes
         shapes.append(card_shape)
+        if 'plane' in card_shape:
+            shapes.append(card_shape['plane'])
     drawn = mesh_report['scene_total'] + far_drawn
     stored = mesh_report['stored_total'] + far_stored
     mesh_report.update(scene_total=drawn, output_triangles=drawn, stored_total=stored)
@@ -202,7 +211,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
         scale = geometry.scale.get('position_scale', POSITION_SCALE)
         white = scene.tonemap_white if job.bake else 0.
         made.ownership.curve_assets.append(curve_asset.write_curves(geometry.curves, scale, white))
-    geometry.card_matches = tuple(shape['rule']['match'] for _, shape, _ in accepted_cards)
+    geometry.card_matches = tuple(shape['rule']['match'] for _, shape, _ in accepted_cards if 'plane' not in shape['rule'])
     return geometry
 
 
@@ -220,8 +229,7 @@ def shade_bars(src, bars, job, scene, occluder, bounce):
         selected = face // len(card_emit.QUAD_TRIANGLES) == index
         samples[selected] = albedo_at(own, points[selected], spacing[selected], own.tri_m[0])
     if job.bake:
-        lit = sided_light(points, turned, np.ones(len(points), bool), samples, samples, occluder, scene, job,
-                          bounce=bounce)
+        lit = solid_light(points, turned, samples, occluder, scene, job, bounce=bounce)
     else:
         lit = np.tile(encode_srgb8(samples), 2)
     colours = face_fit.vertex_colours(len(p), faces, face, weights, area, lit)
@@ -231,10 +239,14 @@ def shade_bars(src, bars, job, scene, occluder, bounce):
 def shade_pictures(found, job, scene, occluder, bounce, *, lit=False):
     """((points, colours, triangles, materials), owners, corner texels, page per triangle, LTEX entries) of the
     outlines of the Pictures `found`. A vertex holds its picture's mean colour under the scene's light; the page's
-    pattern, over that mean, turns it back into the picture. `lit` tiles already hold that light."""
-    packed = picture_pages.picture_pages([picture.tile for picture in found], lit=lit)
+    pattern, over that mean, turns it back into the picture. A plain one draws no page. `lit` tiles already hold that
+    light."""
+    packed = picture_pages.picture_pages([picture.tile for picture in found if picture.printed], lit=lit)
+    placed = iter(zip(packed.places, packed.means, strict=True))
     outlines, owners, texels, pages = [], [], [], []
-    for picture, place, mean in zip(found, packed.places, packed.means, strict=True):
+    for picture in found:
+        place, mean = next(placed) if picture.printed else (
+            None, texture_asset.BYTE_MAX * picture.tile[0, 0] ** (1 / texture_asset.GAMMA))
         points, faces = picture.points, picture.faces
         colours = np.tile(np.rint(mean), (len(points), 1))
         if not lit:
@@ -247,8 +259,9 @@ def shade_pictures(found, job, scene, occluder, bounce, *, lit=False):
             colours = face_fit.vertex_colours(len(points), faces, face, weights, area, shades)
         outlines.append((points, colours, faces, np.full(len(faces), picture.material)))
         owners.append(np.full(len(faces), picture.owner))
-        texels.append(picture_pages.place_texels(place, picture.across())[faces])
-        pages.append(np.full(len(faces), place.page))
+        texels.append(picture_pages.place_texels(place, picture.across())[faces] if place
+                      else np.zeros((*faces.shape, 2)))
+        pages.append(np.full(len(faces), place.page if place else held_pages.NONE))
     return (join_passes(outlines), *map(np.concatenate, (owners, texels, pages)),
             [scaled_texture.pack(page) for page in packed.pages])
 
@@ -269,7 +282,8 @@ def shade_flat(rest, job, scene, src, occluder, bounce, others=None):
     main material share pages: a mesh draws no more than MATERIALS_MAX with its textured materials. `others` masks the triangles that neither a wall
     nor the mesh draws. None where nothing shows."""
     held = np.isin(np.arange(len(src.tri_v)), [row for picture in rest.pictures for row in picture.rows])
-    made = [shade_pictures(rest.pictures, job, scene, occluder, bounce)] if rest.pictures else []
+    signs = [part for picture in rest.pictures for part in picture.parts()]
+    made = [shade_pictures(signs, job, scene, occluder, bounce)] if signs else []
     alike = {}
     for wall in rest.walls:
         for picture in wall_pictures(wall, job.settings.walls.texel, src, job, scene, occluder, bounce, held, others):
@@ -286,7 +300,15 @@ def shade_flat(rest, job, scene, src, occluder, bounce, others=None):
         return None
     outlines, owners, texels, pages, entries = zip(*made)
     return (join_passes(outlines), np.concatenate(owners), np.concatenate(texels),
-            np.concatenate([page + base for page, base in zip(pages, first)]), [e for own in entries for e in own])
+            np.concatenate([np.where(page == held_pages.NONE, page, page + base) for page, base in zip(pages, first)]),
+            [e for own in entries for e in own])
+
+
+def whole_diagonals(source, visible_rows, pictures):
+    """For each object that gave faces to `pictures`, the diagonal of those with what is left; 0 for the others."""
+    rows = np.concatenate([visible_rows, *(picture.rows for picture in pictures)]).astype(int)
+    rows = rows[np.isin(source.tri_o[rows], [picture.owner for picture in pictures])]
+    return owner_diagonals(source.p, source.tri_v[rows], source.tri_o[rows], len(source.object_names))
 
 
 def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
@@ -319,12 +341,11 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
         uncovered = set(part_rows(src.tri_o[masked_rows], src.tri_m[masked_rows]))
         uncovered.difference_update(part_rows(src.tri_o[claimed], src.tri_m[claimed]))
         required_parts.update(key for key in uncovered if key[0] not in rest.copy_objects)
-    del plan
     src, occluder = rest.src, rest.occluder
     selected, curve_parts, points = rest.selected, rest.curve_parts, rest.points
     drawn_elsewhere, copy_objects = rest.drawn_elsewhere, rest.copy_objects
     visibility_culled = rest.visibility_culled
-    double_names = settings.double_sided
+    double_names = src.double_sided
     double_sided = tuple(i for i, name in enumerate(src.names) if name in double_names)
     shown_v, shown_m, shown_o, shown_h = rest.shown
     boxes = []
@@ -399,6 +420,8 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                 picture_count = len(picture_owners)
                 represented.update(part_rows(picture_owners, outlines[3]))
                 mesh_report['picture_triangles'] = picture_count
+        fixed = [(outlines, picture_owners, False)] if picture_count else []
+        fixed += [(bars, bar_owners, True)] if bar_count else []
         missing = required_parts - represented
         missing_objects = np.setdiff1d(required_owners, [obj for obj, _ in represented])
         stand_ins = {}
@@ -422,20 +445,21 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
     # Cards are paid first: each copy draws its card and each prototype stores it.
     card_triangles = (sum(report['drawn'] for _, _, report in accepted_cards),
                       sum(report['triangles'] for _, _, report in accepted_cards))
-    fixed_count = bar_count + picture_count
+    fixed_count = sum(len(owners) for _, owners, _ in fixed)
     held = pages = locked = None
     output_owners = owners
     deferred_skirts: skirts.SkirtEdges | None = None
     track = getattr(renderer, "fit", None) is not None
     split_rate = allocate.SPLIT_RATE if track else 0.0
     with recorder.step("simplify", len(tris)) as step:
-        if len(required_owners) or required_parts:
+        if (len(required_owners) or required_parts) and (len(tris) or stand_ins):
             steps = settings.simplify
-            openings, camera = None, seal_camera(scene)
+            openings, camera = None, seal_camera(scene) if len(tris) else None
             if camera is not None:
-                flat = [*([outlines] if picture_count else []), *([bars] if bar_count else [])]
-                openings = FrontFaces(double_sided, np.concatenate([p[t] for p, _, t, _ in flat]) if flat else None,
-                                      np.repeat([False, True], [picture_count, bar_count]))
+                cover = [p[t] for (p, _, t, _), _, _ in fixed]
+                both = [np.full(len(o), double) for _, o, double in fixed]
+                openings = FrontFaces(double_sided, np.concatenate(cover) if cover else None,
+                                      np.concatenate(both) if both else False)
             allocation = Allocation(
                 tri_o=owners, object_names=src.object_names, material_names=src.names, selection=selected,
                 double_sided=double_sided,
@@ -448,7 +472,8 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
                              if job.bake and carve else None,
                 report=mesh_report, shapes=shapes, held=holds != FREE,
                 bar_count=fixed_count, stand_ins=stand_ins, defer_skirts=bool(getattr(renderer, "face_samples", None)),
-                camera=camera, openings=openings)
+                camera=camera, openings=openings,
+                whole_diagonals=whole_diagonals(source, rest.visible_rows, rest.pictures))
             pinned = holds == PINNED
             if track and pinned.any():
                 locked = held_parts.records(positions, tris, owners, tri_mat, pinned,
@@ -461,13 +486,42 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
             tri_double = np.isin(tri_mat, double_sided).astype(np.int64)
             if allocation.output_owners is not None:
                 output_owners = allocation.output_owners
+            if selection.score_plates(job, scene) and len(rest.free_rows):
+                free = np.zeros(len(source.tri_v), bool)
+                free[rest.free_rows] = True
+                free &= ~ownership.claimed
+                protected = np.zeros(len(tris), bool)
+                if locked is not None:
+                    protected = held_parts.match(positions, tris, scale.get("position_scale", POSITION_SCALE),
+                                                 locked, output_owners, tri_mat)
+                mesh = positions, rgb, tris, tri_mat
+                chosen = plates.select(source, free, plan.bar_views()[0], plan.query(),
+                                       selection.drawn_focal(job, scene, panel=True), mesh, output_owners, allocation,
+                                       renderer.variant.triangles, source_light(job, scene, occluder, bounce),
+                                       protected)
+                if chosen:
+                    keep = np.ones(len(tris), bool)
+                    for offer in chosen:
+                        keep[offer.remove] = False
+                        ownership.claim(offer.plate.rows, 'plate')
+                    for double in (False, True):
+                        batch = [o.plate for o in chosen if o.plate.double == double]
+                        if batch:
+                            rows = np.concatenate([p.rows[:len(p.faces)] for p in batch])
+                            mesh = join_passes([(p.points, p.colours, p.faces, source.tri_m[p.rows[:len(p.faces)]])
+                                                for p in batch])
+                            fixed.append((mesh, source.tri_o[rows], double))
+                    fixed_count += mesh_report['plate_triangles']
+                    used, indices = np.unique(tris[keep], return_inverse=True)
+                    positions, rgb, tris = positions[used], rgb[used], indices.reshape(-1, 3)
+                    tri_mat, tri_double, output_owners = tri_mat[keep], tri_double[keep], output_owners[keep]
+                    log(f"held plates: {len(chosen)} outlines, {(~keep).sum()} -> {mesh_report['plate_triangles']} "
+                        f"triangles, last repair {mesh_report['plate_price']:.3g} weighted loss per triangle")
         elif settings.simplify and fixed_count:
             drawn, stored = (count + fixed_count for count in card_triangles)
             reserve = allocate.split_reserve(fixed_count, split_rate)
             allocate.check(drawn + reserve, stored + reserve, renderer.variant.triangles, ceiling)
         # What is held is drawn whether or not anything was left to simplify.
-        fixed = [(outlines, picture_owners, False)] if picture_count else []
-        fixed += [(bars, bar_owners, True)] if bar_count else []
         for (p, colours, t, m), fixed_owners, double in fixed:
             width = max(rgb.shape[1], colours.shape[1])
             positions, rgb, tris, tri_mat = join_passes([
@@ -514,9 +568,10 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
         if missing_output:
             raise SettingsError(f"source parts emitted zero triangles: {', '.join(missing_output)}")
         for group, shape, _ in accepted_cards:
+            count = len(shape['tris']) + (len(shape['plane']['tris']) if 'plane' in shape else 0)
             for copy in group.copies:
                 owner = group.owner(copy)
-                counts[owner] = counts.get(owner, 0) + len(shape['tris'])
+                counts[owner] = counts.get(owner, 0) + count
         mesh_report['object_triangles'] = [dict(name=source.object_names[obj], triangles=counts.get(obj, 0))
                                            for obj in source_owners]
         mesh_report['visibility_floors'] = {source.object_names[obj]: len(stand_ins[obj][2])
@@ -527,16 +582,18 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
     return geometry
 
 
-def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, recorder):
+def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, recorder, *, apart=None):
     """Attach the masked sibling if it saves triangles and matches the level it replaces; the triangles it adds to the
-    stored and drawn totals, which fall when the sibling replaces the prototype's mesh levels at every height."""
+    stored and drawn totals, which fall when the sibling replaces the prototype's mesh levels at every height. The
+    source rows in the mask `apart` have a stand-in of their own."""
     copies = shape['copies']
     finest = len(copies[0][1][2])
     name = src.object_names[int(copies[0][0].object_name)]
     policy = shape['rule'].get('impostor', IMPOSTOR_AUTO)
     authored = policy == IMPOSTOR_ALWAYS
     # The sweep needs the camera region's query; an authored impostor is made without it.
-    impostor = (make_impostor(src, shape, job.settings.alpha_keep, job.settings.seed)
+    cards = partial(make_impostor, src, shape, job.settings.alpha_keep, job.settings.seed, apart=apart)
+    impostor = (cards()
                 if (view.query is not None or authored) and policy != IMPOSTOR_NEVER else None)
     one_card = impostor is not None and single_card(impostor)
     if one_card and not authored:
@@ -548,7 +605,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
     details = sweep_details(name) if impostor is not None and sweep_details is not None else None
     switch, sweep, coarsest = None, [], None
     if candidate or details is not None:
-        double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
+        double_sided = [i for i, material in enumerate(geometry.src.names) if material in geometry.src.double_sided]
         groups = prototype_groups(shape, double_sided)
         levels, meshes = {}, {}
         for (mirrored, _), group in groups.items():
@@ -564,8 +621,18 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
         # An authored impostor is the only level even where it stores more; it still measures its rows.
         candidate = candidate and (authored or triangles < coarsest)
         if candidate or details is not None:
-            switch, sweep = measured_switch(src, shape, impostor, scene, levels, view, details=details)
-            impostor = with_switch_error(impostor, shape, switch, view.limit)
+            switch, sweep = measured_switch(src, shape, impostor, scene, levels, view, details=details, apart=apart)
+            switch, replaced = replaced_level([mesh for mesh, _ in meshes.values()], shape, switch, sweep, view)
+            texels = PAIR_MASK_SIDES[-1] if switch is None else stored_texels(switch * view.panel_scale)
+            if texels < PAIR_MASK_SIDES[-1]:
+                impostor = cards(texels=texels) or impostor
+            impostor = with_switch_error(impostor, shape, switch, view.limit, replaced)
+            if candidate and replaced is not None and not (authored or always_card(sweep)):
+                # The level the impostor beats, and every coarser one, would only be drawn where the impostor is.
+                for (mirrored, _), group in groups.items():
+                    meshes[group[0][0].object_name] = shape_mesh(
+                        job, scene, geometry, shape, group, np.diag([-1 if mirrored else 1, 1, 1]), double_sided,
+                        recorder, levels_below=replaced)
     qualified = candidate and (authored or switch is not None)
     cards_only = qualified and (authored or always_card(sweep))
     stored = drawn = texture_bytes = level_bytes = level_triangles = 0
@@ -604,11 +671,11 @@ def flat_colours(job, scene, geometry, face_samples, **knobs):
     """One colour per triangle of `geometry` for a flat variant's
     (samples, min, max, area) options. `knobs` are face_colours' own: placement; `sky_rays` replaces every sky
     light's own ray count. In a scene with a double-sided material (shade_lit()) each colour has six channels:
-    the front, lit on the face normal alone, then the back, the face turned over and lit with what it shows
-    from behind (back_albedo_at()), zero for a single-sided face."""
-    src, settings = geometry.src, job.settings
+    the front, then what the face shows from behind (back_albedo_at()), zero for a single-sided face; both sides of a
+    double-sided face take the light of the brighter one."""
+    src = geometry.src
     samples, sample_min, sample_max, sample_area = face_samples
-    double_materials = {index for index, name in enumerate(src.names) if name in settings.double_sided}
+    double_materials = {index for index, name in enumerate(src.names) if name in src.double_sided}
     lights = scene.lights
     if "sky_rays" in knobs:
         rays = knobs.pop("sky_rays")
@@ -627,8 +694,8 @@ def flat_colours(job, scene, geometry, face_samples, **knobs):
     # A point of a face has no normal here: its back reads the far skin's nearest point (back_albedo_at()).
     back_albedo = lambda centres, spacing, material: back_albedo_at(  # noqa: E731
         src, centres, None, front_albedo(centres, spacing, material), spacing)
-    front = coloured(geometry.tris, every, set(), front_albedo)
-    back = coloured(geometry.tris[:, ::-1], sorted(double_materials), set(), back_albedo)
+    front = coloured(geometry.tris, every, double_materials, front_albedo)
+    back = coloured(geometry.tris, sorted(double_materials), double_materials, back_albedo)
     colours = np.concatenate([front, back], axis=1)
     if fixed:
         own = np.rint(geometry.rgb[geometry.tris[-fixed:]].mean(axis=1))
@@ -701,7 +768,7 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None, stages=
 def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
     """One local mesh per handedness and double-sided mask (copies joined by surface keep their own materials,
     which may differ in sidedness), with colour sets following its baked array order."""
-    double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
+    double_sided = [i for i, material in enumerate(geometry.src.names) if material in geometry.src.double_sided]
     groups = prototype_groups(shape, double_sided)
     impostor = shape.get('impostor')
     meshes = shape.get('level_meshes', {})
@@ -724,8 +791,9 @@ def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
     return entries, rows
 
 
-def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder):
-    """Build the stored prototype and its levels with colour sets in copy row order."""
+def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recorder, levels_below=None):
+    """Build the stored prototype and its levels of an error under `levels_below`, or all of them, with colour sets in
+    copy row order."""
     masked = "vertex_uvs" in shape
     flat = job.renderer.face_samples and not masked
     first, lit = copies[0]
@@ -735,6 +803,8 @@ def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recor
     double = np.isin(labels, double_sided).astype(int)
     if masked:
         double[:] = 1
+    elif 'double' in shape:
+        double[:] = shape['double']
     options = dict(vertex_uvs=shape['vertex_uvs'][t].reshape(-1, 2),
                    vertex_pages=np.repeat(shape['page_of_card'], len(QUAD_CORNERS))[t].ravel()) if masked else {}
     colours = []
@@ -748,6 +818,8 @@ def shape_mesh(job, scene, geometry, shape, copies, reflect, double_sided, recor
             colours.append(rgb[t].reshape(-1, rgb.shape[1]))
     width = colours[0].shape[1]
     keys = np.concatenate(colours, axis=1)
+    if levels_below is not None:
+        options['levels_below'] = levels_below
     mesh = build_lit_mesh(local, None if flat else keys,
                           tris, double, face_rgb=keys if flat else None,
                           colourless=True, recorder=recorder, mesh_builder=bake_lit_mesh,

@@ -10,8 +10,11 @@ KEEP_COVERAGE = 0.5
 KEEP_ANY_COVERAGE = 1 / SUPERSAMPLES ** 2
 
 
-def silhouette_rule(unit):
-    """Samples per pixel axis for scoring, and coverage retained by both mask and silhouette."""
+def silhouette_rule(unit, clump=False):
+    """Samples per pixel axis for scoring, and coverage retained by both mask and silhouette. A clump's leaves are finer
+    than a pixel, and its silhouette is the coverage itself, None."""
+    if clump:
+        return SUPERSAMPLES, None
     return (SUPERSAMPLES, KEEP_ANY_COVERAGE) if unit else (1, KEEP_COVERAGE)
 
 

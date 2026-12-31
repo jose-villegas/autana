@@ -27,8 +27,6 @@ FLAT = 0.5625
 LAYER = 1.125
 # The rays of its picture start this far in front, and a part it takes lies behind that: what it prints, it takes.
 REACH = LAYER + 0.5625
-# What stays a mesh may meet a part it takes this far in front: printed flat, the part leaves a gap that deep.
-TOUCH = 0.84375
 # How near counts as meeting.
 MEET = 0.3
 # The deepest a part it takes lies behind it, a blind or a pane in its reveal.
@@ -74,6 +72,7 @@ class Wall(NamedTuple):
     shape: object     # its outline in the plane, a shapely polygon or several
     prints: tuple = ()  # the boxes around the cut-outs it shows finer
     stays: np.ndarray = np.empty(0, dtype=int)  # triangles in front of any wall that no picture prints
+    doors: tuple = ()  # the boxes around the gaps closed at its foot, which have tiles of their own
 
     def placed(self, points, off=0.0):
         return np.column_stack([points, np.full(len(points), self.plane + off)]) @ self.axes
@@ -201,6 +200,30 @@ def _joined(shape, texel):
     return shape.buffer(JOINT * texel, join_style="mitre").buffer(-JOINT * texel, join_style="mitre")
 
 
+def _foot_gaps(whole, texel):
+    """The gaps of the outline `whole` that open at its foot alone: it closes them above and on both sides."""
+    import shapely
+    from scipy import ndimage
+
+    cell = LOOK * texel
+    low, high = np.reshape(whole.bounds, (2, 2))
+    xs, ys = (np.arange(a - 1.5 * cell, b + 2 * cell, cell) for a, b in zip(low, high))
+    solid = shapely.contains_xy(whole, *np.meshgrid(xs, ys))
+    closed = [np.flip(np.maximum.accumulate(np.flip(solid, flip), axis=axis), flip)
+              for axis, flip in ((1, ()), (1, (1,)), (0, (0,)))]
+    outside = ndimage.label(~solid)[0]
+    parts, count = ndimage.label(~solid & (outside == outside[0, 0]) & np.logical_and.reduce(closed))
+    gaps = []
+    for part in range(1, count + 1):
+        down, across = np.nonzero(parts == part)
+        cells = shapely.box(xs[across] - cell / 2, ys[down] - cell / 2, xs[across] + cell / 2, ys[down] + cell / 2)
+        # A cell's middle is out of the outline when up to half of it is in: the gap runs to the outline's own edge.
+        foot = shapely.box(low[0], ys[down.min()] - cell / 2, *high)
+        gap = shapely.make_valid(shapely.union_all(cells).buffer(cell, join_style="mitre")).intersection(foot)
+        gaps.append(max(polygons(gap), key=lambda part: part.area, default=shapely.Polygon()))
+    return gaps
+
+
 def _inside(shape, count, rng):
     """At most `count` random points of the polygon `shape`."""
     import shapely
@@ -208,6 +231,86 @@ def _inside(shape, count, rng):
     low, high = np.reshape(shape.bounds, (2, 2))
     points = rng.uniform(low, high, (int(count * (high - low).prod() / shape.area) + 1, 2))
     return points[shapely.contains_xy(shape, *points.T)][:count]
+
+
+def _with_parts(src, corners, wall, solid, used, query, texel):
+    """`wall` with the parts its outline closes around: every corner of one is inside the outline and none past REACH
+    or deeper than BEHIND, which may be the front across the house. One behind it goes when a ray of the picture meets
+    it: another may hang on the other side of a thin wall. The outline grows over what it takes."""
+    import shapely
+
+    (rows, axes, plane, shape), layer = wall[:4], LAYER * texel
+    low, high = np.reshape(shape.bounds, (2, 2))
+    spots = np.stack(np.meshgrid(*(np.arange(a, b, LOOK * texel) for a, b in zip(low, high))), axis=-1)
+    spots = wall.placed(spots.reshape(-1, 2), REACH * texel)
+    hit, _, face = query.first_hits(spots, np.broadcast_to(-axes[2], spots.shape))
+    shown = np.isin(np.arange(len(corners)), face[hit])
+    low, high = low - layer, high + layer
+    near = np.setdiff1d(np.flatnonzero(solid & ~used & (np.abs(corners[:, 0] @ axes[2] - plane) < DEEP * texel)
+                                       & (corners[:, 0] @ axes[:2].T > low).all(axis=1)
+                                       & (corners[:, 0] @ axes[:2].T < high).all(axis=1)), rows)
+    if not len(near):
+        return wall
+    near = np.flatnonzero(np.isin(src.tri_o, src.tri_o[near]) & solid)
+    near = np.setdiff1d(near, rows)
+    at = corners[near] @ axes.T
+    fits = shapely.contains_xy(shape.buffer(layer), at[..., 0], at[..., 1]).all(axis=1)
+    fits &= (at[..., 2] < plane + REACH * texel).all(axis=1) & (at[..., 2] >= plane - BEHIND * texel).all(axis=1)
+    part = _edge_parts(corners[near])
+    part = np.unique(np.column_stack([src.tri_o[near], part]), axis=0, return_inverse=True)[1].ravel()
+    behind = np.bincount(part, (at[..., 2] < plane - layer).any(axis=1)) > 0
+    behind &= np.bincount(part, shown[near]) == 0
+    fits = ~(behind | (np.bincount(part, ~fits) > 0))[part]
+    # A ledge at the outline's edge, a pane that spans an opening there.
+    flat = shapely.polygons(at[fits & ~used[near]][..., :2])
+    over = flat[(shapely.area(flat) > 0) & ~shapely.covers(shape, flat)]
+    if len(over):
+        shape = _joined(shapely.union_all([shape, *over]), texel).simplify(SLACK * texel)
+    near = near[fits]
+    return wall._replace(rows=np.union1d(rows, near[~used[near]]), shape=shape)
+
+
+def _with_doorways(src, corners, found, solid, used, query, rng, texel):
+    """The walls of `found`, each a (Wall, its first outline), with the gaps at their foot that are closed
+    within the wall's own depth, a door's, and what lies in them. A gap that is most of its wall is no opening: a frame
+    leaves the front inside it to that front's own wall. So does a gap another wall runs on behind; one that lies in the
+    gap whole, a door's leaves, goes with it. The wall nearest to a door takes it."""
+    import shapely
+
+    layer, asked, walls = LAYER * texel, [], [wall for wall, _ in found]
+    for number, (wall, whole) in enumerate(found):
+        for gap in _foot_gaps(whole, texel):
+            gap = gap.difference(wall.shape)
+            if gap.area < 4 * SEED_AREA * texel ** 2 or wall.shape.area < SOLID * (wall.shape.area + gap.area):
+                continue
+            points = wall.placed(_inside(gap, PROBES, rng), REACH * texel)
+            hit, far, face = query.first_hits(points, np.broadcast_to(-wall.axes[2], points.shape))
+            depth = np.where(hit, far - REACH * texel, np.inf)
+            if (depth <= BEHIND * texel).mean() >= CLOSED:
+                asked.append((float(np.median(np.abs(depth))), number, gap, face[hit]))
+    for _, number, gap, met in sorted(asked, key=lambda door: door[:2]):
+        wall = walls[number]
+        if wall is None:
+            continue
+        for other, front in enumerate(walls):
+            if other == number or front is None or front.axes[2] @ wall.axes[2] <= np.cos(FLAT_ANGLE):
+                continue
+            if not np.isin(met, front.rows).any():
+                continue
+            cover = shapely.transform(front.shape, lambda points, front=front: front.placed(points) @ wall.axes[:2].T)
+            if gap.buffer(layer, join_style="mitre").covers(cover):
+                used[front.rows] = False
+                walls[other] = None
+            else:
+                gap = gap.difference(cover)
+        gap = shapely.union_all([part for part in polygons(gap) if part.area >= 4 * SEED_AREA * texel ** 2])
+        if gap.is_empty:
+            continue
+        shape = _joined(wall.shape.union(gap), texel).simplify(SLACK * texel)
+        wall = wall._replace(shape=shape, doors=(*wall.doors, shapely.box(*gap.bounds)))
+        walls[number] = _with_parts(src, corners, wall, solid, used, query, texel)
+        used[walls[number].rows] = True
+    return walls
 
 
 def _tucked(back, walls, texel):
@@ -257,7 +360,7 @@ def find_walls(src, nearest, focal, texel, held, signs=(), log=print):
     turned = Turned(np.flatnonzero(upright), normals, corners.mean(axis=1))
     untried = {FLAT: upright, LAYER: upright.copy()}
     query, rng = RayQuery(src.p, src.tri_v), np.random.default_rng(0)
-    layer, walls, own, used = LAYER * texel, [], [], np.zeros(len(corners), dtype=bool)
+    layer, kept, own, used = LAYER * texel, [], [], np.zeros(len(corners), dtype=bool)
 
     def seen(points, normal):
         return float(np.isfinite(nearest(points, np.broadcast_to(normal, points.shape))).mean())
@@ -286,42 +389,18 @@ def find_walls(src, nearest, focal, texel, held, signs=(), log=print):
             hit, far, _ = query.first_hits(points, np.broadcast_to(-axes[2], points.shape))
             if (hit & (far < DEEP * texel)).mean() < CLOSED:
                 shape = shape.difference(gap)
-        # Every corner of a part it takes is inside the outline, and none is past REACH or BEHIND. One behind it
-        # goes when a ray of the picture meets it: another may hang on the other side of a thin wall.
-        low, high = np.reshape(shape.bounds, (2, 2))
-        spots = np.stack(np.meshgrid(*(np.arange(a, b, LOOK * texel) for a, b in zip(low, high))), axis=-1)
-        spots = wall.placed(spots.reshape(-1, 2), off)
-        hit, _, face = query.first_hits(spots, np.broadcast_to(-axes[2], spots.shape))
-        shown = np.isin(np.arange(len(corners)), face[hit])
-        low, high = low - layer, high + layer
-        near = np.setdiff1d(np.flatnonzero(solid & ~used & (np.abs(corners[:, 0] @ axes[2] - plane) < DEEP * texel)
-                                           & (corners[:, 0] @ axes[:2].T > low).all(axis=1)
-                                           & (corners[:, 0] @ axes[:2].T < high).all(axis=1)), rows)
-        if len(near):
-            near = np.flatnonzero(np.isin(src.tri_o, src.tri_o[near]) & solid)
-            near = np.setdiff1d(near, rows)
-            at = corners[near] @ axes.T
-            fits = shapely.contains_xy(shape.buffer(layer), at[..., 0], at[..., 1]).all(axis=1)
-            fits &= (at[..., 2] < plane + REACH * texel).all(axis=1) & (at[..., 2] >= plane - BEHIND * texel).all(axis=1)
-            part = _edge_parts(corners[near])
-            part = np.unique(np.column_stack([src.tri_o[near], part]), axis=0, return_inverse=True)[1].ravel()
-            behind = np.bincount(part, (at[..., 2] < plane - layer).any(axis=1)) > 0
-            behind &= np.bincount(part, shown[near]) == 0
-            fits = ~(behind | (np.bincount(part, ~fits) > 0))[part]
-            # The outline grows over what it takes: a ledge at its edge, a pane that spans an opening there.
-            flat = shapely.polygons(at[fits & ~used[near]][..., :2])
-            over = flat[(shapely.area(flat) > 0) & ~shapely.covers(shape, flat)]
-            if len(over):
-                shape = _joined(shapely.union_all([shape, *over]), texel).simplify(SLACK * texel)
-            near = near[fits]
-        stretch, rows = rows, np.union1d(rows, near[~used[near]])
-        if len(rows) < LEAST_TRIANGLES:
+        stretch, wall = rows, wall._replace(shape=shape)
+        wall = _with_parts(src, corners, wall, solid, used, query, texel)
+        if len(wall.rows) < LEAST_TRIANGLES:
             continue
         own.append(stretch)
-        used[rows] = True
-        untried[FLAT][rows] = untried[LAYER][rows] = False
-        walls.append(wall._replace(rows=rows, shape=shape))
-        log(f"wall: {shape.area / texel ** 2:.0f} texels, {len(rows)} triangles")
+        used[wall.rows] = True
+        untried[FLAT][wall.rows] = untried[LAYER][wall.rows] = False
+        kept.append((wall, shapely.make_valid(shapely.union_all(whole))))
+        log(f"wall: {wall.shape.area / texel ** 2:.0f} texels, {len(wall.rows)} triangles")
+    walls = _with_doorways(src, corners, kept, solid, used, query, rng, texel)
+    own = [stretch for stretch, wall in zip(own, walls) if wall is not None]
+    walls = [wall for wall in walls if wall is not None]
     solid = ~alpha_tested(src.textures)[src.tri_m]
     walls = _without_met(src, corners, walls, own, solid & ~used, texel)
     log(f"walls: {len(walls)}, {len(walls[0].stays) if walls else 0} triangles stay with what rests against them")
@@ -432,34 +511,41 @@ def _lattice(corners, step):
 
 
 def _without_met(src, corners, walls, own, stays, texel):
-    """`walls` without the parts that a triangle of the mask `stays` meets more than TOUCH in front, or that such a part
-    meets in turn. Each wall keeps `own`, its stretch."""
-    spots, at, ways, parts = [np.empty((0, 3))], [np.empty(0, dtype=int)], [np.empty((0, 3, 3))], []
+    """`walls` without the parts that a triangle of the mask `stays` meets in front of the wall's own surface, or that
+    such a part meets in turn: printed flat, one leaves a gap there, and a thing of several parts is torn. What stays
+    and reaches back to that surface at the same place leaves none. Each wall keeps `own`, its stretch."""
+    sides, parts = [], []
     for wall, stretch in zip(walls, own):
         more = np.setdiff1d(wall.rows, stretch)
         if not len(more):
             continue
         part = np.unique(np.column_stack([src.tri_o[more], _edge_parts(corners[more])]), axis=0, return_inverse=True)[1]
-        far = (corners[more] @ wall.axes[2]).max(axis=1) - wall.plane > TOUCH * texel
-        points, owner = _lattice(corners[more[far]], MEET * texel)
-        off = points @ wall.axes[2] - wall.plane > TOUCH * texel
-        order = np.argsort(part.ravel(), kind="stable")
-        at.append(part.ravel()[far][owner[off]] + len(parts))
-        spots.append(points[off])
-        ways.append(np.tile(wall.axes, (off.sum(), 1, 1)))
-        parts.extend(np.split(more[order], np.flatnonzero(np.diff(part.ravel()[order])) + 1))
-    spots, at, ways = np.concatenate(spots), np.concatenate(at), np.concatenate(ways)
-    gone, new = np.zeros(len(parts), dtype=bool), np.flatnonzero(stays)
-    while len(new) and len(spots):
-        query, met = RayQuery(src.p, src.tri_v[new]), np.zeros(len(spots), dtype=bool)
-        for way, turn in itertools.product(range(3), (-1.0, 1.0)):
-            way = turn * ways[:, way]
-            hit, far, _ = query.first_hits(spots - MEET * texel * way, way)
-            met |= hit & (far < 2 * MEET * texel)
-        now = np.unique(at[met])
-        gone[now] = True
-        new = np.concatenate([parts[k] for k in now]) if len(now) else now
-        spots, at, ways = (values[~gone[at]] for values in (spots, at, ways))
+        part, order = part.ravel(), np.argsort(part.ravel(), kind="stable")
+        far = (corners[more] @ wall.axes[2]).max(axis=1) - wall.plane > FLAT * texel
+        sides.append((wall, more[far], part[far] + len(parts)))
+        parts.extend(np.split(more[order], np.flatnonzero(np.diff(part[order])) + 1))
+    gone, new, queries = np.zeros(len(parts), dtype=bool), np.flatnonzero(stays), []
+
+    def meets(query, points, way):
+        hit, far, _ = query.first_hits(points - MEET * texel * way, np.broadcast_to(way, points.shape))
+        return hit & (far < 2 * MEET * texel)
+
+    while len(new):
+        queries.append(RayQuery(src.p, src.tri_v[new]))
+        now = gone.copy()
+        for wall, rows, part in sides:  # the points of all walls at once would not fit in memory
+            rows, part = rows[~gone[part]], part[~gone[part]]
+            spots, owner = _lattice(corners[rows], MEET * texel)
+            height = spots @ wall.axes[2] - wall.plane - FLAT * texel
+            spots, owner, height = spots[height > 0], owner[height > 0], height[height > 0]
+            feet = spots - np.outer(height, wall.axes[2])
+            for way in (*wall.axes, *-wall.axes):
+                here = np.flatnonzero(meets(queries[-1], spots, way))
+                for query in queries:
+                    here = here[~meets(query, feet[here], way)]
+                now[part[owner[here]]] = True
+        new = np.concatenate([np.empty(0, dtype=int), *(parts[k] for k in np.flatnonzero(now & ~gone))])
+        gone = now
     left = np.concatenate([np.empty(0, dtype=int), *(parts[k] for k in np.flatnonzero(gone))])
     return [wall._replace(rows=np.setdiff1d(wall.rows, left), stays=left) for wall in walls]
 
@@ -512,11 +598,14 @@ def outline_triangles(shape):
 
 
 def _tiles(wall, texel):
-    """(polygon, texel length) of each tile: the printed cut-outs, then the wall in cells a page wide."""
+    """(polygon, texel length) of each tile: the printed cut-outs, the doors, whose colours would be lost among a light
+    wall's on one page, then the wall in cells a page wide."""
     import shapely
 
     prints = shapely.union_all(list(wall.prints))
-    for region, length in [*((box, PRINT * texel) for box in polygons(prints)), (wall.shape.difference(prints), texel)]:
+    doors = shapely.union_all(list(wall.doors)).difference(prints)
+    for region, length in [*((box, PRINT * texel) for box in polygons(prints)), *((box, texel) for box in polygons(doors)),
+                           (wall.shape.difference(prints).difference(doors), texel)]:
         if region.is_empty:
             continue
         low, high = np.reshape(region.bounds, (2, 2))

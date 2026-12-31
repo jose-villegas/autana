@@ -55,7 +55,7 @@ def make_source(quads, kd=(1.0, 1.0, 1.0), texture=None, materials=None, uv_scal
     names = [f"material{i}" for i in range(len(colours))]
     source = SimpleNamespace(colors=None, p=np.array(corners, dtype=float), uv=np.array(uvs), tri_v=np.array(tris), tri_t=np.array(tris),
                              tri_m=np.array(tri_m), names=names, materials={n: {"Kd": c} for n, c in zip(names, colours)},
-                             textures=[texture] + [None] * (len(colours) - 1))
+                             textures=[texture] + [None] * (len(colours) - 1), double_sided=())
     source.corner_normals = corner_normals(source.p, source.tri_v)
     source.twin = coincident_faces(source.p, source.tri_v)[0]
     source.bounce = None
@@ -70,8 +70,8 @@ def sky(intensity=1.0):
 
 def bake_trace(source, lights, pose=LOOK_DOWN, width=16, height=16, lens=0.5, double=()):
     """The bake reference's linear image and coverage of a fixture."""
-    settings = SimpleNamespace(double_sided=set(double), seed=1)
-    job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.001, ao=None))
+    source.double_sided = set(double)
+    job = SimpleNamespace(settings=SimpleNamespace(seed=1), bake=SimpleNamespace(ray_offset=0.001, ao=None))
     return trace(source, job, SimpleNamespace(lights=lights, bake=None), pose, width, height, lens, 4)[:2]
 
 

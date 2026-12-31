@@ -31,8 +31,10 @@ simplifying. The full source still casts shadows and bounces light.
    to the remaining faces, favouring visible area across [probes](Mesh-Import.md#probes).
 5. **Fully masked parts.** The [alpha mask](Mesh-Import.md#alpha_mask) can
    drop both triangles of a fence even when its texture contains visible
-   bars. Unclaimed parts get another chance, ranked by visible training
-   pixels per drawn triangle within `CARD_FALLBACK_SHARE` of the budget.
+   bars. A cut-out quad counts as masked when it drops either triangle: the
+   other alone would draw as a solid wedge. Unclaimed parts get another
+   chance, ranked by visible training pixels per drawn triangle within
+   `CARD_FALLBACK_SHARE` of the budget.
 
 The importer and camera references identify a `unit` by source object
 name and zero-based index within that object. A material match lists
@@ -109,44 +111,60 @@ stem for ordinary simplification. Leaf selection and thinning stay the same.
 
 ## Loose leaves
 
-A potted plant can be modelled as a hundred or more loose solid pieces with
-no mask. Simplification has too few triangles to keep each piece and leaves
-pale scraps. The importer calls such an object a *clump* when three
-measurements agree:
+A potted plant or a tree's crown can be a hundred or more loose pieces, solid
+or cut out. Simplification has too few triangles to keep each piece and leaves
+scraps. The importer calls such an object a *clump* when four measurements
+agree:
 
 | Measurement | Limit |
 |---|---|
 | Loose pieces | `AGGREGATE_PIECES_MIN` or more |
 | Area in pieces that are small beside the object | `SMALL_AREA_MIN` or more |
-| Area that faces the object's three main directions | `DIRECTED_AREA_MAX` or less |
+| Area that faces the object's three main directions | less than `DIRECTED_AREA_MAX` |
+| Area in closed solid pieces | less than half |
 
 Built parts face a few ways and leaves face every way, so chairs and railings
-stay out. The cut-out leaves of an object that holds a clump, such as the
+stay out. Leaves are open sheets, so loose solids such as goods on a shelf stay
+out too. The cut-out leaves of an object that holds a clump, such as the
 strands of a hanging plant, form a second clump.
 
-Upright planes cross at the centre with one level plane. The importer adds an
-upright plane only while the outline improves by `OUTLINE_GAIN`. On each
-plane, every colour layer has its own quad, and a texel belongs to one layer.
-Each layer gets the share of texels its pieces show from the plane's two
+The importer splits a clump into sets of pieces that lie together, halving the
+longest side until a set fits one mask (`MASK_TEXELS`) whose texels are a panel
+pixel where a camera comes nearest: at the clump's bounding sphere, or farther
+off where the camera region ends (`emit.nearest_pixel`). From these finest sets
+it goes on to coarser ones, with half as many sets each time, down to one. It
+keeps the last whose silhouette is at most `SILHOUETTE_LOSS_MAX` below the best
+so far (`clumps.coarsest_alike`). The first that loses more, fails a limit or
+drops a copy ends the search. In each set, `UPRIGHT_CARDS` upright planes cross
+with one level plane.
+On each plane, every colour layer has its own quad, and a texel belongs to one
+layer. Each layer gets the share of texels its pieces show from the plane's two
 sides, so rare blossoms keep their share. A page draws in one hue, so the
 layers have separate pages.
 
-The planes cross in the plant's own shade. Each texel therefore takes its light
-at the piece it shows, once from the front and once from behind.
+A plane flattens its set, which can move a leaf out into the open, where a near
+camera sees a floating block. A connected part of a quad is dropped when more
+than `PART_MISSING_MAX` of its view weight sees background.
 
-Clumps have looser spill and silhouette limits than other cards,
-`CLUMP_SPILL_MAX` and `CLUMP_SILHOUETTE_MIN`, set by what the simplified
-geometry of such plants reaches. A copy that no training view sees takes the
-cards of the other copies.
+The planes cross in the plant's own shade. Each texel therefore takes its light
+at the piece it shows, once from the front and once from behind. The pieces are
+finer than a pixel, so each quad is scaled to their mean in linear light.
+Averaged after the gamma, a crown of sunlit and shaded leaves comes out too dark.
+
+Leaves are finer than a pixel, so a clump's silhouette is the share of each
+pixel its leaves cover, not a yes or no. That overlap counts what the cards
+hide too, so spill has no limit of its own. A copy that no training view sees
+takes the cards of the other copies.
 
 A clump is judged from eyes of its own (`probes.object_views`), so the size of
 the scene does not change the result. The eyes stand on a grid fixed to the
 world, `PROBE_SPACING_NEAR_PLANES` near planes apart, in `EYE_OCTAVES` rings
-that start `EYE_DIAGONALS` object diagonals out and double in distance. Each
-ring gives each copy at most `OCTAVE_EYES` training eyes and as many held-out
-ones, in free space inside the camera region and aimed at the copy. Coverage,
-spill, silhouette and the ring's radius all use them. A group that none of its
-eyes sees is reported as `unseen` and stays geometry.
+that start `EYE_DIAGONALS` object diagonals out and double in distance. Where
+the camera region is too small for that, they start near enough for the last
+ring to begin inside it. Each ring gives each copy at most `OCTAVE_EYES`
+training eyes and as many held-out ones, in free space inside the camera region
+and aimed at the copy. Coverage, silhouette and the ring's radius all use them.
+A group that none of its eyes sees is reported as `unseen` and stays geometry.
 
 For scoring only, `clumps.apart` moves the colour layers of a plane
 `LAYER_GAP_STEPS` ray steps off each other. In one plane, a ray that passes a

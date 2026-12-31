@@ -33,7 +33,7 @@ from check_avi import read_video
 from cull_figures import FRAMES, cull, path_ms, read_counts, video, viewer
 from docs.figures import save_png
 from docs.plot_style import FAINT, INK, LABEL_SIZE, MUTED, SLOTS, figure, save_themes, style_axes, subplots
-from r3d.cards.impostor import IMPOSTOR_MAX_DEVIATION_PX
+from r3d.cards import IMPOSTOR_MAX_DEVIATION_PX
 from render.doc_tables import markdown
 from render_compare import diff_panel, diff_pixels, find_clusters, still_sheet
 

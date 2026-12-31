@@ -80,7 +80,7 @@ class ProbeTests(unittest.TestCase):
 
         source = corridor(albedo=0)
         points = np.array([[0.5, 0.5, 0.0]])
-        settings = SimpleNamespace(path=None, seed=0, alpha_keep=None, double_sided=set())
+        settings = SimpleNamespace(path=None, seed=0, alpha_keep=None)
         requested = SimpleNamespace(spacing=None, directions=DIRECTIONS, spp=SPP)
         indirect = SimpleNamespace(bounces=2, rays=1)
         job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=indirect))
@@ -107,8 +107,9 @@ class ProbeTests(unittest.TestCase):
             source = checker_source(directory)
             source.tri_v, source.tri_t, source.tri_m = source.tri_v[:2], source.tri_t[:2], source.tri_m[:2]
             source.materials['card']['Kd'] = (0., 0., 0.)
+            source.double_sided = {'card'}
             points = np.array([[0., 0., CARD_Z / 2]])
-            settings = SimpleNamespace(seed=0, alpha_keep=KEEP_ALPHA, double_sided={'card'})
+            settings = SimpleNamespace(seed=0, alpha_keep=KEEP_ALPHA)
             requested = SimpleNamespace(spacing=None, directions=DIRECTIONS, spp=1)
             job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=SimpleNamespace(bounces=2, rays=1)))
             colour = np.array([0.4, 0.6, 1.0])
@@ -136,7 +137,7 @@ class ProbeTests(unittest.TestCase):
         cells = np.stack(np.meshgrid(*map(np.arange, dims), indexing='ij'), axis=-1).reshape(-1, 3)
         points = cells.astype(float)
         requested = SimpleNamespace(spacing=None, directions=DIRECTIONS, spp=1)
-        settings = SimpleNamespace(path=None, seed=0, alpha_keep=None, double_sided=set())
+        settings = SimpleNamespace(path=None, seed=0, alpha_keep=None)
         indirect = SimpleNamespace(bounces=2)
         job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=indirect))
         scene = probe_scene()
@@ -172,7 +173,7 @@ class ProbeTests(unittest.TestCase):
         from tests.test_engine_frame import mesh_entry, POSITION
 
         source = corridor(albedo=0)
-        settings = SimpleNamespace(path=None, seed=0, alpha_keep=None, double_sided=set())
+        settings = SimpleNamespace(path=None, seed=0, alpha_keep=None)
         requested = SimpleNamespace(spacing=0.5, directions=DIRECTIONS, spp=1)
         job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=SimpleNamespace(bounces=1, rays=1)))
         region = ([0.25, 0.25, 1.0], [1.25, 1.25, 2.0])
@@ -349,10 +350,10 @@ class ProbeTests(unittest.TestCase):
         import hashlib
 
         solid = box([4, 4, 4])
-        source = SimpleNamespace(p=solid.vertices, tri_v=solid.faces)
+        source = SimpleNamespace(p=solid.vertices, tri_v=solid.faces, double_sided=())
         dims = np.array([2, 2, 3])
         points = np.stack(np.meshgrid([-5., 0.], [-5., 0.], [-5., 0., 5.], indexing='ij'), axis=-1).reshape(-1, 3)
-        settings = SimpleNamespace(seed=0, alpha_keep=None, double_sided=set())
+        settings = SimpleNamespace(seed=0, alpha_keep=None)
         requested = SimpleNamespace(spacing=None, directions=DIRECTIONS, spp=1)
         job = SimpleNamespace(settings=settings, bake=SimpleNamespace(ray_offset=0.01, indirect=SimpleNamespace(bounces=2)))
         scene = probe_scene()

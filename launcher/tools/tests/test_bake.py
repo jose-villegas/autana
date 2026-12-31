@@ -718,7 +718,7 @@ class StageTests(unittest.TestCase):
         probes = copy.deepcopy(job)
         probes.settings.fit.probes.face = 7
         plain = start(job, scene)
-        self.assertEqual(plain, start(probes, scene))
+        self.assertNotEqual(plain, start(probes, scene), "a simplified start chooses its planes on the probes")
         self.assertNotEqual(plain, start(job, nearer), "a simplified start is checked from the camera")
         for item in (job, probes):
             item.settings.pictures = True

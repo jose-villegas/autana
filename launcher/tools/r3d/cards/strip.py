@@ -98,11 +98,11 @@ def strips(src, group, keep_alpha, pixel, match):
 
 def make_strip(src, group, keep_alpha, views, query, budget):
     from r3d.cards.decide import unit_triangle_cap
-    from r3d.cards.emit import fit_match, unit_pixel
+    from r3d.cards.emit import fit_match, panel_pixel
     from r3d.cards.volume import score_views
 
     match, targets = fit_match(src, group, list(group.units))
-    pixel = unit_pixel(group.unit, group.copies, views)
+    pixel = panel_pixel(group.unit.centre, group.copies, views, views.face_lens)
     cap = unit_triangle_cap(group.unit, budget, len(src.tri_v))
     options = [s for s in strips(src, group, keep_alpha, pixel, match) if len(s['tris']) <= cap]
     first = next(iter(group.units.values()))

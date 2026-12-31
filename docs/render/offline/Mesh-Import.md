@@ -37,7 +37,7 @@ Keys before `;` are required; after it, optional.
 |---|---|---|---|---|---|
 | `[source]` | `path`, `credit` | Locates the local source file; `credit` records its attribution. | Required. | Local file / none. | [source](#source) |
 | `[output]` | ; `name`, `position_scale` | Names the single mesh and position scale; bakes go to the cache. | `name` required without `[[variants]]`, rejected with them; `position_scale` 8. | Write / none. | [output](#output) |
-| `[materials]` | ; `double_sided` | Draws listed material faces from both sides. | `[]`. | None / more faces drawn. | [materials](#materials) |
+| `[materials]` | ; `double_sided` | Draws listed material faces from both sides, beside the open cut-out faces the importer finds. | `[]`. | None / more faces drawn. | [materials](#materials) |
 
 #### source
 
@@ -75,14 +75,14 @@ number of quantisation ticks per model unit.
 
 #### materials
 
-`[materials].double_sided` lists materials whose faces draw from both sides.
+Cut-out faces such as leaves draw from both sides without being listed. The importer judges each object's faces
+of one cut-out material: they are double-sided when most of their area is in open pieces, not in closed shells or
+in sheets modelled back to back. If a material's objects disagree, it splits in two.
 
-A double-sided triangle carries what it shows from behind as well: its back colours, lit on the reversed
-normal, which the renderer picks by winding ([LMSH](../../assets/formats/LMSH.md)). Its front is lit on its
-normal alone.
+`[materials].double_sided` lists further materials whose faces draw from both sides, such as cloth.
 
-Cards share one texture across both faces. Cards made from double-sided materials use the brighter side's
-light for both faces.
+A double-sided triangle carries what it shows from behind as well: its back colours, which the renderer picks by
+winding ([LMSH](../../assets/formats/LMSH.md)). Both sides, on cards too, take the light of the brighter side.
 
 Cloth is often a closed shell, two skins joined at the hem. Given a camera region, the import collapses it to
 one sheet halfway between its skins, as midsurface abstraction does for thin walls<sup>[[152]](../../Citations.md#rezayat-1996)</sup><sup>[[153]](../../Citations.md#ye-2026-gmidsurf)</sup>.
@@ -337,6 +337,44 @@ with the baked colour as an appearance attribute<sup>[[13]](../../Citations.md#h
 The baked colour steers which edges collapse. Losing one panel colour step costs as much as moving
 the surface by `colour_deviation` source units. A smaller value favours shape over colour detail.
 
+In smooth imports with probes, after simplification and opening repairs, `source/plates.py` tries one outline for adjacent
+opaque pieces of one object and material. They must fill at least 80% of their rectangle.
+At the median distance of the eyes that see them, moving onto the plane may cost two panel
+pixels. Every point on the outline and inside it must be within one pixel of projected
+material. This limits the gaps it can fill to two pixels. No plane buries a part of another
+object or material that lies in such a gap. The part must rise out on a side the
+probes see the plane from, as a bottle on a table does. A replaced face may also draw a
+neighbouring part of the same material. Those rays join the comparison, so losing them more
+than a pixel from the plane costs as much as any other hole. Held parts, carved objects and
+source cutouts keep their own geometry.
+
+A solid rim along a whole long edge can compete even when it projects less than one
+pixel beyond the panel. It can extend up to half the panel's width. Its broad face
+must be nearly parallel to the panel, and both sides must cover at least 80% of the
+strip within the same pixel limits. It shares the edge but keeps its own material,
+lighting and triangle cost. If the existing rim wins, the importer can anchor the
+panel to its open edge. Both endpoints must be within one pixel. The refitted panel
+must still pass the outline checks and match or beat the unattached panel's lit
+score at the same triangle count.
+
+`source/plate_fit.py` fits each side's vertex colours to lit source samples. All selected
+probe faces see the same samples through the source, with the card fitter's depth weights.
+A miss costs 255 display steps. A plane must match or beat the repaired mesh's RMS on those
+rays. A quadrilateral can split once across the middle to keep a shadow. Replacing zero or
+one triangle with two also has to earn at least the last paid repair's reduction in total
+weighted squared error per triangle. With no paid repair, that price is zero. The
+importer lights both versions of that pass against the same source samples. The biggest gains
+per triangle spend the room in both budgets first.
+
+For generated unit cards, `source/card_plates.py` compares a matching masked quad with a
+two-triangle plane before allocating the rest. A shared quad gets one decision: sum the
+weighted squared errors over all seeing eyes and copies. The plane wins ties. Each copy
+must still fit the outline and cover every visible fitting sample that needed that quad.
+If the fitted plane fails, the importer tries a rectangle around the opaque texels at the
+card's depth under the same rules. The importer repacks the remaining masks and keeps
+only their source rows hidden from the fit. The original card generator still runs on
+the whole unit.
+
 Each `[[objects.meshes]]` rule carves out matching source objects:
 
 | Key | Meaning |
@@ -411,12 +449,27 @@ A visible material part left without a triangle gets its own floor shape beside 
 collapsed surface. No triangle is removed for it, since a neighbouring part
 may have spread over its area.
 
+Where the allowed error can lose a part, a shape is also tried with all its connected parts
+([`lost_parts.py`](../../../launcher/tools/r3d/objects/lost_parts.py)). A part is lost when a point of it lies more than
+`LOST_PIXELS` from every drawn triangle, with the object as large as fits the panel's short side, and more than the
+part's own thickness; a material left without a triangle lost all its parts. A shape with a locked vertex is not tried.
+Each material is drawn in the cheaper of two ways:
+
+| Way | What is drawn |
+|---|---|
+| Parts | The collapsed surface, and beside it each lost part's simplest shape: its box where that is close enough. |
+| Joined | All parts as one closed surface ([`joined_shape.py`](../../../launcher/tools/r3d/objects/joined_shape.py)) at the cheapest count that passes the shape checks, so a lamp's base, shaft and head share one outline. |
+
+The result is drawn only if the whole shape takes fewer triangles than collapsed, so what joining saves pays for the
+parts, and a relief never costs more. Where the collapsed shape is already cheaper, thin parts it lost stay lost.
+The parts have none of the source's vertices, so the leak check cannot hold any.
+
 Both windings of a lone flap with a free edge lock their corners at
 meshoptimizer's position precision.
 
 | Pass | Count and emission | Locks |
 |---|---|---|
-| Standalone rest group | Rest objects connected by welded vertices form one piece. Its cap uses the group's diagonal. Count and emission call the same colour-aware collapse on the union of visible rows at the same sampled error. | Welded positions shared with objects outside the group, and lone flaps with a free edge |
+| Standalone rest group | Rest objects connected by welded vertices form one piece. Its cap uses the group's diagonal, measured with the faces an object in it gave to a picture. Count and emission call the same colour-aware collapse on the union of visible rows at the same sampled error. | Welded positions shared with objects outside the group, and lone flaps with a free edge |
 | Pooled rest | The triangle target sums its groups' counts, including object minimums. At the shared error, the result must fit each group's cap. | Welded positions shared with separately simplified objects, and lone flaps with a free edge |
 | Carved prototype | A prototype curve supplies the count. The stand-in is measured under its cap. Surface-matched copies share a minimum count. | Selected mesh policy and lone flaps with a free edge |
 | Seen object floor | A collapse targets the floor count, with spatial clustering if the mesh remains too dense. Source faces can fill gaps to reach the count. | Explicit locks keep the source. Collapse and the sloppy floor lock lone flaps with a free edge. A trim gives sheet faces priority and keeps flap pairs whole. |

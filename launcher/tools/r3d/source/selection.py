@@ -325,7 +325,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         light_src = src if light_only is None else with_triangles(src, *(np.concatenate([a, b]) for a, b in
                                                                          zip((tri_v, tri_t, tri_m), light_only)))
         occluder = intersector if light_only is None or not job.bake else RayQuery(src.p, light_src.tri_v)
-        double_names = settings.double_sided
+        double_names = src.double_sided
         seen, bodies = np.ones(len(tri_v), dtype=bool), plan.bodies
         if visibility and len(tri_v):
             double = np.array([src.names[material] in double_names for material in tri_m])
@@ -392,23 +392,40 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
                 covered = np.setdiff1d(src.tri_o[hidden], src.tri_o[~hidden])
                 drawn_elsewhere = np.union1d(drawn_elsewhere, covered)
                 log(f"cutouts: {hidden.sum()} hidden triangles, {len(covered)} whole objects")
+        # A visible part can lose every face. Keep its source rows eligible through the shared collapse.
+        free_rows = rest_rows[(held == FREE) & ~returned & ~np.isin(src.tri_o, list(selected))]
         points, shown = shown_at_floors(plan, rest_rows, points, tri_v, tri_m, src.tri_o, held, seen, copy_objects)
         step["triangles_out"] = len(shown[0])
     return SimpleNamespace(src=src, occluder=occluder, selected=selected, curve_parts=curve_parts,
                            drawn_elsewhere=drawn_elsewhere, copy_objects=copy_objects, visibility_culled=visibility_culled,
                            points=points, shown=shown, visible_rows=visible_rows, bars=bars, pictures=plan.pictures, walls=plan.walls,
-                           bodies=bodies, aggregates=aggregates)
+                           bodies=bodies, aggregates=aggregates, free_rows=free_rows)
 
 
-def drawn_focal(job, scene):
+def score_plates(job, scene):
+    """The comparison fits vertex colours. A flat bake replaces them with a separate per-face light pass."""
+    return (getattr(getattr(job.settings, 'fit', None), 'probes', None) is not None
+            and getattr(scene, 'camera', None) and not getattr(job.renderer, 'face_samples', None))
+
+
+def drawn_focal(job, scene, *, panel=False):
     """The pixels a unit of slope covers where the renderer's fit is scored, or drawn by default."""
     from r3d.cards.switch_inputs import bake_inputs as switch_inputs
 
     score = getattr(getattr(job.renderer, "fit", None), "score", None)
-    size = switch_inputs()[0] if score is None else score.size
+    size = switch_inputs()[0] if panel or score is None else score.size
     camera = getattr(scene, "camera", None)
     lens = CAMERA_HALF_FOV_SHORT_TAN if camera is None else camera.components["camera"].half_fov_short_tan
     return focal_px(*size, lens)
+
+
+def seen_edge(job):
+    """The pixels of drawn_focal()'s picture that a change of level may show, scaled from the panel's."""
+    from r3d.cards.switch_inputs import bake_inputs as switch_inputs
+
+    panel, tolerance, _ = switch_inputs()
+    score = getattr(getattr(job.renderer, "fit", None), "score", None)
+    return tolerance if score is None else tolerance * min(score.size) / min(panel)
 
 
 def source_pictures(job, scene, src, units, bar_views, query):
@@ -419,9 +436,9 @@ def source_pictures(job, scene, src, units, bar_views, query):
     for unit in units:
         in_unit[unit.triangles] = True
     found, report = find_pictures(src, nearest_seen(query(), views.training, views.face_lens), drawn_focal(job, scene),
-                                  in_unit)
+                                  seen_edge(job), in_unit)
     kept = []
-    for picture, row in zip(found, (row for row in report if row["status"] == "picture"), strict=True):
+    for picture, row in zip(found, (row for row in report if row["outline"]), strict=True):
         if in_unit[picture.rows].any():
             row.update(status="kept", reason="in a unit")
         else:
@@ -429,7 +446,7 @@ def source_pictures(job, scene, src, units, bar_views, query):
     for row in report:
         if row["status"] == "picture":
             log(f"picture: {row['object']} / {row['material']}: {row['triangles']} -> {row['outline']} triangles, "
-                f"{row['texels']} texels, contrast {row['contrast']}, {row['reason'] or 'the face alone'}")
+                f"{row['texels']} texels, loss {row['loss']}, {row['reason'] or 'the face alone'}")
     log(f"pictures: {len(kept)} of {len(report)} faces; kept in the mesh: "
         + ", ".join(f"{reason} {count}" for reason, count in
                     sorted(Counter(row["reason"] for row in report if row["status"] == "kept").items())))
@@ -446,7 +463,7 @@ def source_walls(job, scene, src, units, pictures, bar_views, query):
         held[picture.rows] = True
         for end in picture.ends:
             held[end.rows] = True
-    nearest = nearest_seen(query(), open_views(src, views.training, settings.double_sided), views.face_lens)
+    nearest = nearest_seen(query(), open_views(src, views.training, src.double_sided), views.face_lens)
     carded = held | card_decide.card_rows(src, settings, units)
     walls = find_walls(src, nearest, drawn_focal(job, scene), settings.walls.texel, carded, pictures)
     walls = with_hidden_cut_outs(src, walls, settings.walls.texel, carded)
@@ -515,7 +532,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
     if getattr(settings, "pictures", False):
         with recorder.step("pictures", len(src.tri_v)) as step:
             pictures, picture_report = source_pictures(job, scene, src, units, bar_views, query)
-            step["triangles_out"] = sum(len(picture.faces) for picture in pictures)
+            step["triangles_out"] = sum(len(part.faces) for picture in pictures for part in picture.parts())
 
     walls = []
     if getattr(settings, "walls", None) is not None:
@@ -548,7 +565,7 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
                            dropped=dropped, units=units, ownership=fresh_ownership(), pictures=pictures, walls=walls,
                            picture_report=picture_report, bodies=bodies, body_report=body_report,
                            returned=np.zeros(len(src.tri_v), bool), meshes=[], bar_views=bar_views,
-                           covered_branches=covered_branches,
+                           covered_branches=covered_branches, query=query,
                            masked_objects=np.setdiff1d(src.tri_o, kept.tri_o), accepted=[], reports=None, rest=None)
 
     def print_cut_outs():
@@ -646,8 +663,17 @@ def select_source(job, scene, src, cut, *, carve, recorder=NULL_RECORDER, copy_n
             inputs = SimpleNamespace(src=src, settings=settings, scene=scene, query=query())
             if foliage.recover(inputs, trial, parents, claim):
                 plan = trial
+        if score_plates(job, scene) and any(g.unit is not None and 'masks' in s for g, s, _ in plan.accepted):
+            from r3d.mesh_source import path_light_for
+            from r3d.source import card_plates
+
+            plan.rest = plan.rest or rest_geometry(job, scene, src, plan, carve=carve, recorder=recorder)
+            card_plates.replace_units(plan, job, scene, drawn_focal(job, scene, panel=True), plan.rest.occluder,
+                                      path_light_for(src, job, scene))
     if copy_names is not None:
         for group, shape, _ in plan.accepted:
             for copies in group.placed().prototypes().values():
                 mesh_bundle.prototype_rows(job, src, shape, copies, copy_names=copy_names)
+                if 'plane' in shape:
+                    mesh_bundle.prototype_rows(job, src, shape['plane'], copies, copy_names=copy_names)
     return plan

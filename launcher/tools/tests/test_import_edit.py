@@ -206,7 +206,7 @@ class ImportEditTests(unittest.TestCase):
         lines = BISTRO.read_text(encoding="utf-8").splitlines()
         values = tomllib.loads(BISTRO.read_text(encoding="utf-8"))
         names = [table["name"] for table in result["tables"]]
-        self.assertEqual(names[:5], ["source", "output", "materials", "process", "geometry"])
+        self.assertEqual(names[:4], ["source", "output", "process", "geometry"])
         self.assertIn("geometry.simplify", names)
         self.assertEqual(len(result["tables"][-1]["items"]), len(values["variants"]))
         for path, key, value, line in every_key(result):

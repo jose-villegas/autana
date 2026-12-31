@@ -15,11 +15,13 @@ from r3d import mesh_bundle, mesh_import  # noqa: E402
 from r3d.import_settings import SettingsError, load_import_settings  # noqa: E402
 from r3d.lod.levels_stage import levels  # noqa: E402
 from r3d.lit_mesh import read_bundle_mesh  # noqa: E402
+from r3d.mesh_source import load_source  # noqa: E402
+from r3d.obj import alpha_tested  # noqa: E402
 from r3d.source.pictures import Picture  # noqa: E402
 from r3d.texture import held_pages, texture_stage, uv_transfer  # noqa: E402
 from r3d.views.probes import ProbeViews  # noqa: E402
 from tests.r3d_env import baked_start, import_job, needs_llvm  # noqa: E402
-from tests.test_pictures import picture_texture, Scene  # noqa: E402
+from tests.test_pictures import FULL, picture_texture, Scene  # noqa: E402
 
 VIEW = ProbeViews([np.array([30.0, 20.0, 120.0, 0.0, 0.0, -1.0])], [], {"spacing": 100.0})
 IMPORT = """[source]
@@ -38,12 +40,12 @@ triangles = {budget}
 
 
 class PictureImportTests(unittest.TestCase):
-    def job(self, *, on=True, budget=400, arm=(), wall=15):
-        """A sign before a bumpy wall, `wall` quads a side, that the budget makes the simplifier thin."""
+    def job(self, *, on=True, budget=400, arm=(), wall=15, scene=None):
+        """A sign, or `scene`, before a bumpy wall, `wall` quads a side, that the budget makes the simplifier thin."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = pathlib.Path(folder.name)
-        scene = Scene().sign()
+        scene = scene or Scene().sign()
         for quad in arm:
             scene.fan(quad, ((0, 0),) * 4, 0, 0)
         rng = np.random.default_rng(2)
@@ -64,8 +66,8 @@ class PictureImportTests(unittest.TestCase):
         return import_job(root, "sign.import.toml", lines,
                           IMPORT.format(pictures="pictures = true" if on else "", budget=budget))
 
-    def baked(self, job):
-        return baked_start(job, None, VIEW)
+    def baked(self, job, view=VIEW):
+        return baked_start(job, None, view)
 
     @needs_llvm
     def test_the_face_is_two_held_triangles_inside_the_budget(self):
@@ -94,6 +96,31 @@ class PictureImportTests(unittest.TestCase):
         bundle = levels(data, job.asset_name, True, job.settings.meshlet_triangles)
         self.assertTrue(texture_stage.texture(bundle, job, SimpleNamespace(materials=[], size=64, fill=None)))
 
+    def test_two_prints_on_one_board_leave_as_one_picture(self):
+        board = Scene().sign(140.0, 40.0, depth=2.0, material=0)
+        for left in (0, 80):
+            board.fan([(left, 0, 0.2), (left + 60, 0, 0.2), (left + 60, 40, 0.2), (left, 40, 0.2)], FULL, 0, 1)
+        job = self.job(wall=0, scene=board)
+        source = load_source(job.settings)
+
+        def nearest(points, normals):
+            return np.where(normals[:, 2] > -0.5, 100.0, np.inf)
+
+        with patch.object(mesh_import.selection, "probe_views", return_value=VIEW), \
+                patch.object(mesh_import.selection.card_emit, "source_query"), \
+                patch.object(mesh_import.selection, "nearest_seen", return_value=nearest):
+            plan = mesh_import.selection.select_source(job, None, source, alpha_tested(source.textures), carve=False)
+        (picture,) = plan.pictures
+        self.assertEqual(picture.rows.tolist(), list(range(len(source.tri_v))))
+        self.assertEqual([row["reason"] for row in plan.picture_report], ["solid board", "on another's board"])
+
+    def test_only_an_object_with_a_picture_is_sized_with_it(self):
+        p = np.array([(0, 0, 0), (3, 0, 0), (3, 4, 0), (0, 1, 0)], dtype=float)
+        source = SimpleNamespace(p=p, tri_v=np.array([(0, 1, 2), (0, 1, 3), (0, 1, 2)]), tri_o=np.array([0, 0, 1]),
+                                 object_names=["sign", "wall", "gone"])
+        diagonals = mesh_import.whole_diagonals(source, np.array([1, 2]), [SimpleNamespace(owner=0, rows=np.array([0]))])
+        self.assertEqual(diagonals.tolist(), [5.0, 0.0, 0.0])
+
     @needs_llvm
     def test_pictures_alone_stay_inside_the_budget(self):
         with self.assertRaisesRegex(SettingsError, "budget 1"):
@@ -111,6 +138,22 @@ class PictureImportTests(unittest.TestCase):
         near = own[own[..., 0] < 60]
         self.assertAlmostEqual(near[:, 2].max(), 0, delta=0.5)
         self.assertEqual(sorted({*np.round(own[own[..., 0] > 60][:, 2], 3)}), [-4, -1])
+
+    @needs_llvm
+    def test_a_seen_edge_is_held_and_draws_no_page(self):
+        aside = ProbeViews([np.array([150.0, 20.0, 60.0, -0.8, 0.0, -0.6])], [], {"spacing": 100.0})
+        job = self.job(budget=300, scene=Scene().sign().frame((0, 0, 60, 40), (-4, -4, 64, 44)))
+        geometry, data = self.baked(job, aside)
+        self.assertEqual([row["reason"] for row in geometry.mesh_report["pictures"]], ["solid board"])
+        self.assertEqual(geometry.fixed_count, 10)
+        self.assertEqual(geometry.mesh_report["scene_total"], len(geometry.tris))
+        corners = geometry.positions[geometry.tris[-10:]].reshape(-1, 3)
+        self.assertEqual({tuple(p) for p in corners.round(6).tolist()},
+                         {(x, y, z) for x in (-4.0, 64.0) for y in (-4.0, 44.0) for z in (-6.0, 1.0)})
+        pages = held_pages.read(mesh_bundle.decode(data)[0])
+        self.assertEqual((len(pages.pages), len(pages.rows)), (1, 2), "only the print has a page")
+        bundle = levels(data, job.asset_name, True, job.settings.meshlet_triangles)
+        self.assertTrue(texture_stage.texture(bundle, job, SimpleNamespace(materials=[], size=64, fill=None)))
 
     @needs_llvm
     def test_levels_and_texture_draw_the_picture(self):

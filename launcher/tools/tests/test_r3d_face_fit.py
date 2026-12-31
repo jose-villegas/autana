@@ -50,14 +50,11 @@ class CopyColours(unittest.TestCase):
         colours = self.shade(square(), square(), dark_in_the_corners)
         self.assertGreater(colours.reshape(-1, 3, 3).mean(axis=1).min(), 128)  # at each face's centre
 
-    def test_two_sided_colours_fit_the_light_on_each_side(self):
-        def different_gradients(points, normals):
-            return np.where(normals[:, 2] > 0, points[:, 0] / SIDE, points[:, 1] / SIDE / 2) ** 2.2
-
-        colours = self.shade(square(), square(), different_gradients, two_sided=True)
+    def test_both_sides_of_a_two_sided_face_fit_the_same_light(self):
+        colours = self.shade(square(), square(), lambda points, _normals: (points[:, 0] / SIDE) ** 2.2, two_sided=True)
         points, tris = square()
-        expected = 255 * points[tris.ravel(), :2] / [SIDE, 2 * SIDE]
-        np.testing.assert_allclose(colours, np.repeat(expected, 3, axis=1), atol=16)
+        expected = 255 * points[tris.ravel(), :1] / SIDE
+        np.testing.assert_allclose(colours, np.repeat(expected, 6, axis=1), atol=16)
 
     def test_a_face_behind_its_source_is_lit_as_the_source(self):
         colours = self.shade(square(-1.0), square(), lambda points, _normals: points[:, 2] > -0.5)

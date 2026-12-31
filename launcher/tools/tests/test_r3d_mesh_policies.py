@@ -197,7 +197,8 @@ class MeshPolicyTests(unittest.TestCase):
         faces = np.concatenate([t, t[:, ::-1] + len(p)])
         src = SimpleNamespace(p=points, tri_v=faces, tri_t=None, uv=None, tri_m=np.zeros(len(faces), dtype=int),
                               tri_o=np.repeat([0, 1], len(t)), names=['plain'], object_names=['vase_a', 'vase_b'],
-                              textures=[None], materials={}, colors=None, two_sided=False, far_skin=None)
+                              textures=[None], materials={}, colors=None, two_sided=False, double_sided=(),
+                              far_skin=None)
         settings = SimpleNamespace(seed=0, position_scale=None, alpha_keep=None, thin=None, double_sided=set(), cards=None, curves=False,
                      meshes=[{'match': {'object': 'vase*'}}],
                      simplify=SimpleNamespace(dense_edge=10, seal_seams=False, colour_deviation=1))
@@ -385,8 +386,8 @@ class MeshPolicyTests(unittest.TestCase):
         def shade_lit(src, job, scene, material, p, t, double, intersector, bounce, labels, preserve_corners):
             lit.append((material, len(t)))
             return p, np.zeros_like(p), t, labels
-        src = SimpleNamespace(names=['stone', 'brass', 'cloth'])
-        job = SimpleNamespace(settings=SimpleNamespace(double_sided=set()))
+        src = SimpleNamespace(names=['stone', 'brass', 'cloth'], double_sided=())
+        job = SimpleNamespace(settings=SimpleNamespace())
         positions = np.arange(18, dtype=float).reshape(6, 3)
         tris = np.array([[0, 1, 2], [3, 4, 5], [0, 2, 4]])
         labels = np.array([2, 0, 2])

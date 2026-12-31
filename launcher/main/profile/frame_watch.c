@@ -149,26 +149,31 @@ esp_heap_trace_free_hook(void* ptr) {
     }
 }
 
+static void drain(void);
+
+/* record() for a caller that may run from flash. The frame task drains first, so a burst of
+ * its app heap events (a scene's load) or log lines (a test's report) never fills the queue. */
+static void
+record_drained(frame_watch_kind_t kind, uintptr_t site) {
+    if (xTaskGetCurrentTaskHandle() == frame_task) {
+        drain();
+    }
+    record(kind, site);
+}
+
 /* The app heap's allocations, which the hooks above never see. */
 void
 app_heap_trace_hook(bool alloc, const void* site) {
     if (watching_this_task()) {
-        record(alloc ? FRAME_WATCH_ALLOC : FRAME_WATCH_FREE, (uintptr_t)site);
+        record_drained(alloc ? FRAME_WATCH_ALLOC : FRAME_WATCH_FREE, (uintptr_t)site);
     }
 }
 
-static void drain(void);
-
-/* The format string is the site: each ESP_LOG* call passes its own literal.
- * The frame task drains before it records, so a burst of its own lines
- * between two frames (a test's report) never fills the queue. */
+/* The format string is the site: each ESP_LOG* call passes its own literal. */
 static int
 watched_vprintf(const char* format, va_list args) {
     if (!warning && watching_this_task()) {
-        if (xTaskGetCurrentTaskHandle() == frame_task) {
-            drain();
-        }
-        record(FRAME_WATCH_CONSOLE, (uintptr_t)format);
+        record_drained(FRAME_WATCH_CONSOLE, (uintptr_t)format);
     }
     return forward_vprintf(format, args);
 }

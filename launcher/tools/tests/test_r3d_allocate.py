@@ -19,6 +19,7 @@ from r3d.geometry import BOX_FACES, bounds_diagonal
 from r3d.import_settings import SettingsError, rotation_matrix
 from r3d.meshopt import ERROR_ABSOLUTE, PRUNE, simplify_to_error
 from r3d.objects import allocate as owner, contact, detail, stand_ins
+from r3d.objects.lost_parts import LostParts
 from r3d.procedural.wave_sheet import sheet
 from soup import box, concatenate
 from test_r3d_detail import sphere
@@ -217,6 +218,14 @@ class SharedErrorTests(unittest.TestCase):
         self.small = owner.Piece("small", self.positions * SMALL_SCALE, self.tris, 1)
         self.maximum = owner.piece_error(self.large, np.inf)
         self.coarse = [owner.piece_count(piece, self.maximum) for piece in (self.large, self.small)]
+
+    def test_a_part_of_an_object_may_err_as_the_whole(self):
+        part = owner.Piece("part", self.small.positions, self.tris, 1, whole_diagonal=self.large.diagonal)
+        part.__dict__["_outline_floor"] = self.small._outline_floor
+        self.assertEqual(owner.cap(part, owner.FLOOR_SHARE),
+                         min(owner.FLOOR_SHARE * self.large.diagonal, self.small.outline_limit))
+        self.assertGreater(owner.cap(part, owner.FLOOR_SHARE), owner.cap(self.small, owner.FLOOR_SHARE))
+        self.assertLess(owner.piece_count(part, np.inf), self.coarse[1])
 
     def test_thin_table_is_counted_and_emitted(self):
         top = np.array([[0, 0, .02], [.02, 0, .02], [0, .02, .02], [.02, .02, .02]])
@@ -1092,7 +1101,9 @@ class SharedErrorTests(unittest.TestCase):
         def shade(p, c, t, m, **kwargs):
             return (p, c, t, m), np.arange(len(t))
 
-        with patch.object(simplify, "stand_in_within", side_effect=stand):
+        # The stand-in is cut short on purpose: only the counts matter here.
+        with (patch.object(simplify, "stand_in_within", side_effect=stand),
+              patch.object(LostParts, "completed", side_effect=lambda mesh: [mesh])):
             lit = Mock(side_effect=shade)
             _, report = self.emit_scene(p, self.tris, owners, ("prototype",), limit,
                                         selection={0: {"match": {"object": "prototype"}}}, shapes=shapes, shade=lit)

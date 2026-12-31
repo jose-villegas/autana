@@ -1,15 +1,17 @@
-"""Cards for a clump: one object's many small loose solid pieces, such as the leaves and blossoms of a potted plant.
+"""Cards for a clump: one object's many small loose pieces, such as the blossoms of a potted plant or a tree's leaves.
 
-Crossed upright planes and a level one each hold one mask per colour layer of the pieces. A texel belongs to one layer,
-and each layer gets the share of texels its pieces show from the plane's two sides."""
+The pieces are split into sets that lie together. Each set has crossed upright planes and a level one, and each plane
+holds one mask per colour layer of the pieces. A texel belongs to one layer, and each layer gets the share of texels its
+pieces show from the plane's two sides."""
 
 from dataclasses import replace
 
 import numpy as np
 
-from r3d.cards.choose import plane_axes
+from r3d.cards import CARD_MIP_LEVELS
+from r3d.cards.choose import pieces_seen, plane_axes
 from r3d.cards.pages import PAGE_MASK_SIDE
-from r3d.geometry import face_normals, grouped_indices
+from r3d.geometry import closed_shells, face_normals, grouped_indices, triangle_areas
 from r3d.light import LIGHT_GAMMA
 from r3d.obj import alpha_tested
 from r3d.objects.instances import match_instances, source_objects
@@ -20,25 +22,26 @@ from r3d.thin import AGGREGATE_PIECES_MIN, pieces
 # plants hold 0.89 or more, its tree trunks, which also turn every way, 0.38 at most.
 PIECE_SIZE_MAX = 0.2
 SMALL_AREA_MIN = 0.75
-# Built parts face a few ways and leaves every way. Over that street's groups of small pieces, the three main
-# directions hold 0.21 to 0.31 of a plant's area and 0.46 or more of any other's.
+# Built parts face a few ways and leaves every way: a clump has most of its area outside its three main directions.
 DIRECTIONS = 3
 DIRECTION_COS = 0.94
 DIRECTION_SEEDS = 400
-DIRECTED_AREA_MAX = 0.38
+DIRECTED_AREA_MAX = 0.5
 # Colour layers a clump may have, and the least CIELAB distance that is worth one more.
 LAYERS_MAX = 3
 LAYER_STEP = 30.0
 LAYER_ROUNDS = 10
-# Upright planes tried, fewest first, and the outline overlap one more try must add.
-UPRIGHT_CARDS = (2, 3, 4)
-OUTLINE_GAIN = 0.02
-# Texels along a plane's long side, samples per texel axis, and the page side that holds the masks.
-MASK_TEXELS = 64
+# Upright planes of a set.
+UPRIGHT_CARDS = 2
+# Samples per texel axis, the page side that holds the masks, and the most texels a mask can have in it.
 SAMPLES = 4
 PAGE_SIDE = 128
+MASK_TEXELS = PAGE_SIDE - 2 * (1 << (CARD_MIP_LEVELS - 1))
 # Ray steps between the colour layers of a plane while the cards are scored.
 LAYER_GAP_STEPS = 4
+# Most outline score a clump may lose to fewer sets: the middle of 0.032 to 0.042, between which no clump of a measured
+# street changes.
+SILHOUETTE_LOSS_MAX = 0.037
 # Most texels of a quad that are lit.
 LIT_TEXELS = 256
 
@@ -57,7 +60,8 @@ def directed_share(normals, area):
 
 
 def is_clump(p, tris, piece):
-    """Whether triangles `tris`, in connected pieces `piece`, are many small ones turned every way."""
+    """Whether triangles `tris`, in connected pieces `piece`, are many small ones turned every way, most of their area
+    open sheets: leaves have no inside, and small goods on a shelf do."""
     ids, local = np.unique(piece, return_inverse=True)
     if len(ids) < AGGREGATE_PIECES_MIN:
         return False
@@ -68,8 +72,11 @@ def is_clump(p, tris, piece):
     normals, area = face_normals(p, tris)
     size = np.linalg.norm(np.ptp(corners.reshape(-1, 3), axis=0))
     small = (np.linalg.norm(high - low, axis=1) < PIECE_SIZE_MAX * size)[local]
-    return bool(area[small].sum() >= SMALL_AREA_MIN * area.sum() > 0
-                and directed_share(normals, area) <= DIRECTED_AREA_MAX)
+    if not area[small].sum() >= SMALL_AREA_MIN * area.sum() > 0 or directed_share(normals, area) >= DIRECTED_AREA_MAX:
+        return False
+    used, own = np.unique(tris, return_inverse=True)
+    closed = closed_shells(p[used], own.reshape(-1, 3)) >= 0
+    return bool(area[closed].sum() < area.sum() / 2)
 
 
 def clump_rows(src, cards):
@@ -78,7 +85,7 @@ def clump_rows(src, cards):
     chosen = {*cards.never, *cards.always}
     named = np.array([name in chosen for name in src.names])
     tested = alpha_tested(src.textures)
-    rows = np.flatnonzero(~(tested | named)[src.tri_m])
+    rows = np.flatnonzero(~named[src.tri_m])
     _, part = np.unique(np.column_stack([src.tri_m[rows], src.tri_o[rows]]), axis=0, return_inverse=True)
     part = part.reshape(-1)
     many = np.bincount(part)[part] >= AGGREGATE_PIECES_MIN if len(rows) else np.zeros(0, bool)
@@ -164,27 +171,45 @@ class LayeredCards:
 
     full = False
 
-    def __init__(self, layer, upright):
-        """`layer` is each source triangle's colour layer; `upright` how many upright planes cross."""
-        self.layer, self.upright = layer, upright
-        self.query = None
+    def __init__(self, layer, part, texel):
+        """`layer` is each source triangle's colour layer and `part` the set it is in; `texel` the smallest texel."""
+        self.layer, self.part, self.texel = layer, part, texel
+        self.queries = []
+
+    def aim(self, source, keep_alpha):
+        """Bake from `source`, a clump alone, each set by itself."""
+        from r3d.light import AlphaTest
+        from r3d.mesh_source import with_triangles
+        from r3d.ray_query import RayQuery
+
+        self.queries = []
+        for k in range(int(self.part.max()) + 1):
+            own = np.flatnonzero(self.part == k)
+            one = with_triangles(source, source.tri_v[own], source.tri_t[own], source.tri_m[own])
+            self.queries.append((RayQuery(one.p, one.tri_v, hit_filter=AlphaTest(one, keep_alpha)), self.layer[own]))
 
     def planes(self, points, area, bounds):
-        """volume.crossed_cards over the whole clump, their sides level and upright."""
+        """volume.crossed_cards over each set, their sides level and upright. `bounds` holds every triangle's corners."""
         from r3d.cards.volume import crossed_cards
 
+        corners = bounds.reshape(-1, 3, 3)
+        middles = np.array([corners[self.part == k].mean(axis=(0, 1)) for k in range(int(self.part.max()) + 1)])
+        near = np.linalg.norm(points[:, None] - middles, axis=2).argmin(axis=1)
         cards = []
-        for card in crossed_cards(points, area, bounds, upright=self.upright):
-            a, b = plane_axes(card["n"])
-            flat = np.column_stack([(bounds - card["c"]) @ a, (bounds - card["c"]) @ b])
-            cards.append(dict(card, a=a, b=b, lo=flat.min(axis=0), hi=flat.max(axis=0)))
+        for k in range(len(middles)):
+            own, around = near == k, corners[self.part == k].reshape(-1, 3)
+            for card in crossed_cards(points[own], area[own], around, upright=UPRIGHT_CARDS):
+                a, b = plane_axes(card["n"])
+                flat = np.column_stack([(around - card["c"]) @ a, (around - card["c"]) @ b])
+                cards.append(dict(card, a=a, b=b, lo=flat.min(axis=0), hi=flat.max(axis=0), part=k))
         return cards
 
     def batch(self, selected):
         return [quad for card in selected for quad in self.bake(card)], 0
 
     def bake(self, card):
-        texel = (card["hi"] - card["lo"]).max() / MASK_TEXELS
+        query, own_layer = self.queries[card["part"]]
+        texel = max((card["hi"] - card["lo"]).max() / MASK_TEXELS, self.texel)
         width, height = np.maximum(1, np.ceil((card["hi"] - card["lo"]) / texel - 1e-6)).astype(int)
         x, y = np.meshgrid((np.arange(width * SAMPLES) + 0.5) / SAMPLES, (np.arange(height * SAMPLES) + 0.5) / SAMPLES)
         flat = card["lo"] + np.column_stack([x.ravel(), y.ravel()]) * texel
@@ -194,15 +219,12 @@ class LayeredCards:
         cell = y.astype(int).ravel() * width + x.astype(int).ravel()
         # The piece each texel shows from the front and from behind: a point of it and its normal there.
         spots, found = np.zeros((2, layers, height * width, 2, 3)), np.zeros((2, layers, height * width), bool)
-        for view, (depth, side) in enumerate(((card["depth"][1], -1), (card["depth"][0], 1))):
-            points, ray, tri = self.query.first_hit(at + depth * card["n"], np.tile(side * card["n"], (len(at), 1)))
-            normals = face_normals(self.query.positions, self.query.tris[tri])[0]
-            normals *= np.where(normals @ card["n"] * side > 0, -1, 1)[:, None]
-            spots[view, self.layer[tri], cell[ray]] = np.stack([points, normals], axis=1)
-            found[view, self.layer[tri], cell[ray]] = True
-            rgb = self.query.hit_filter.rgba(tri, points)[:, :3]
-            np.add.at(shares, (self.layer[tri], cell[ray]), 1)
-            np.add.at(colours, (self.layer[tri], cell[ray]), rgb)
+        for view, (points, normals, ray, tri) in enumerate(pieces_seen(card, at, query)):
+            spots[view, own_layer[tri], cell[ray]] = np.stack([points, normals], axis=1)
+            found[view, own_layer[tri], cell[ray]] = True
+            rgb = query.hit_filter.rgba(tri, points)[:, :3]
+            np.add.at(shares, (own_layer[tri], cell[ray]), 1)
+            np.add.at(colours, (own_layer[tri], cell[ray]), rgb)
         whole = colours.sum(axis=1) / np.maximum(shares.sum(axis=1), 1)[:, None]
         colours = np.where(shares[..., None] > 0, colours / np.maximum(shares, 1)[..., None], whole[:, None])
         shares = (shares / (2 * SAMPLES ** 2)).reshape(layers, height, width)
@@ -225,6 +247,57 @@ class LayeredCards:
             # A texel given to a layer that hardly shows there still weighs in with that layer's colour.
             out.append((quad, mask[box], colour[box], np.maximum(share[box], 1e-6)))
         return out
+
+
+def sets(source, reach):
+    """(the set of each triangle of `source`, a clump alone; the length of each split): its pieces, split in two with
+    half their area on either side, across the longest side of their middles' box, while that is longer than `reach`."""
+    piece = pieces(source.p, source.tri_v, np.zeros(len(source.tri_v), int))
+    area = triangle_areas(source.p, source.tri_v)
+    weight = np.bincount(piece, area)
+    corners = source.p[source.tri_v].mean(axis=1)
+    middles = np.column_stack([np.bincount(piece, area * along) for along in corners.T]) / np.maximum(weight, 1e-30)[:, None]
+    part, waiting, count, lengths = np.zeros(len(weight), int), [np.arange(len(weight))], 0, []
+    while waiting:
+        own = waiting.pop()
+        sides = np.ptp(middles[own], axis=0)
+        if sides.max() <= reach:
+            part[own] = count
+            count += 1
+            continue
+        lengths.append(sides.max())
+        order = own[np.argsort(middles[own, sides.argmax()], kind="stable")]
+        half = np.clip(np.searchsorted(np.cumsum(weight[order]), weight[order].sum() / 2), 1, len(order) - 1)
+        waiting += [order[half:], order[:half]]
+    return part[piece], lengths
+
+
+def coarser_sets(source, reach):
+    """The sets of `source` no longer than `reach`, then with half as many each time by undoing the shortest splits."""
+    while True:
+        part, lengths = sets(source, reach)
+        yield part
+        if not lengths:
+            return
+        # No split is longer than the one it lies in, so a longer reach undoes whole branches.
+        reach = sorted(lengths, reverse=True)[(len(lengths) + 1) // 2 - 1]
+
+
+def coarsest_alike(splits, fit, passes):
+    """fit(split)'s (shape, report) for the last of `splits`, finest first, whose cards pass, keep every copy and look
+    about like the best so far. The first that does not ends the search."""
+    splits = iter(splits)
+    kept = fit(next(splits))
+    if not passes(*kept):
+        return kept
+    best = kept[1]["silhouette"]
+    for split in splits:
+        shape, report = fit(split)
+        if (not passes(shape, report) or report["silhouette"] < best - SILHOUETTE_LOSS_MAX
+                or len(report["objects_kept"]) < len(kept[1]["objects_kept"])):
+            break
+        kept, best = (shape, report), max(best, report["silhouette"])
+    return kept
 
 
 def triangle_layers(source, triangles, points, area, colours):
@@ -256,22 +329,3 @@ def apart(positions, copies):
         parallel = np.abs(normals[:k] @ normals[k]) > 1 - 1e-9
         level[k] = np.count_nonzero(parallel & (np.abs((quads[:k, 0] - quads[k, 0]) @ normals[k]) < step / 2))
     return (quads + (level * step)[:, None, None] * normals[:, None]).reshape(-1, 3)
-
-
-def outline(report):
-    """How well the fit's outline overlaps the source's, over the training views and the ring."""
-    scores = [score for score in (report["silhouette"], report["ring_iou"]) if score is not None]
-    return sum(scores) / len(scores) if scores else 0.0
-
-
-def fewest_planes(fit):
-    """The (shape, report) of `fit(upright planes)` with the fewest planes, more only while the outline gains by it."""
-    best = None
-    for upright in UPRIGHT_CARDS:
-        shape, report = fit(upright)
-        if report is None:
-            continue
-        if best is not None and (shape is None or outline(report) < outline(best[1]) + OUTLINE_GAIN):
-            break
-        best = shape, report
-    return best

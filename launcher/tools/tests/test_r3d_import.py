@@ -956,7 +956,8 @@ class DigestTests(unittest.TestCase):
 def triangle_source(p):
     """A loaded source of one untextured, uncoloured triangle at the corners p."""
     return SimpleNamespace(colors=None, p=p, uv=None, tri_v=np.array([[0, 1, 2]]), tri_t=None, tri_m=np.array([0]),
-                           names=["m"], textures=[None], materials={}, tri_o=np.array([0]), object_names=["mesh"])
+                           names=["m"], textures=[None], materials={}, tri_o=np.array([0]), object_names=["mesh"],
+                           double_sided=())
 
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
@@ -1051,7 +1052,7 @@ class PathLightForTests(unittest.TestCase):
         self.addCleanup(mesh_source.PATH_LIGHTS.clear)
 
     def job(self, indirect):
-        return SimpleNamespace(bake=SimpleNamespace(indirect=indirect), settings=SimpleNamespace(path="a.import.toml", double_sided=set()))
+        return SimpleNamespace(bake=SimpleNamespace(indirect=indirect), settings=SimpleNamespace(path="a.import.toml"))
 
     def test_a_renderer_with_no_indirect_builds_no_scene(self):
         with mock.patch.object(mesh_source, "PathLight") as built:
@@ -1062,10 +1063,10 @@ class PathLightForTests(unittest.TestCase):
         indirect = SimpleNamespace(bounces=1, rays=8)
         scene = lambda boost, lights: SimpleNamespace(lights=lights, indirect=SimpleNamespace(albedo_boost=boost, intensity=1.0))
         with mock.patch.object(mesh_source, "PathLight", side_effect=lambda *args: object()) as built:
-            first = mesh_import.path_light_for(None, self.job(indirect), scene(1.0, []))
-            self.assertIs(mesh_import.path_light_for(None, self.job(indirect), scene(1.0, [])), first)
+            first = mesh_import.path_light_for(SimpleNamespace(double_sided=()), self.job(indirect), scene(1.0, []))
+            self.assertIs(mesh_import.path_light_for(SimpleNamespace(double_sided=()), self.job(indirect), scene(1.0, [])), first)
             self.assertEqual(built.call_count, 1)
-            mesh_import.path_light_for(None, self.job(indirect), scene(2.0, []))
+            mesh_import.path_light_for(SimpleNamespace(double_sided=()), self.job(indirect), scene(2.0, []))
         self.assertEqual(built.call_count, 2)
         self.assertEqual(len(mesh_source.PATH_LIGHTS), 1)
 
@@ -1073,8 +1074,8 @@ class PathLightForTests(unittest.TestCase):
         indirect = SimpleNamespace(bounces=1, rays=8)
         scene = lambda intensity: SimpleNamespace(lights=[], indirect=SimpleNamespace(albedo_boost=1.0, intensity=intensity))
         with mock.patch.object(mesh_source, "PathLight", side_effect=lambda *args: object()) as built:
-            mesh_import.path_light_for(None, self.job(indirect), scene(1.0))
-            mesh_import.path_light_for(None, self.job(indirect), scene(3.0))
+            mesh_import.path_light_for(SimpleNamespace(double_sided=()), self.job(indirect), scene(1.0))
+            mesh_import.path_light_for(SimpleNamespace(double_sided=()), self.job(indirect), scene(3.0))
         self.assertEqual(built.call_count, 1)
 
     def test_a_scene_is_kept_per_variant_and_the_default_is_the_bake_variant(self):
@@ -1082,10 +1083,10 @@ class PathLightForTests(unittest.TestCase):
         indirect = SimpleNamespace(bounces=1, rays=8)
         scene = SimpleNamespace(lights=[], indirect=SimpleNamespace(albedo_boost=1.0, intensity=1.0))
         with mock.patch.object(mesh_source, "PathLight", side_effect=lambda *args: object()) as built:
-            bake = mesh_import.path_light_for(None, self.job(indirect), scene)
-            self.assertIs(mesh_import.path_light_for(None, self.job(indirect), scene, ray_query.VARIANT), bake,
+            bake = mesh_import.path_light_for(SimpleNamespace(double_sided=()), self.job(indirect), scene)
+            self.assertIs(mesh_import.path_light_for(SimpleNamespace(double_sided=()), self.job(indirect), scene, ray_query.VARIANT), bake,
                           "no variant is the bake's variant")
-            other = mesh_import.path_light_for(None, self.job(indirect), scene, other_variant)
+            other = mesh_import.path_light_for(SimpleNamespace(double_sided=()), self.job(indirect), scene, other_variant)
         self.assertIsNot(other, bake, "a scene traced on one variant is not reused on another")
         self.assertEqual([call.args[-1] for call in built.call_args_list], [ray_query.VARIANT, other_variant])
 
@@ -1257,7 +1258,7 @@ class LocalSourceTests(unittest.TestCase):
 
         start, reference, fit, _ = keys("probes = {}\n")
         probed = keys("probes = { spacing = 2.0 }\n")
-        self.assertEqual(probed[0], start, "probes moved the start's key")
+        self.assertNotEqual(probed[0], start, "the start chooses its planes on the probes")
         self.assertNotEqual(probed[1], reference, "probes left the reference key alone")
         self.assertNotEqual(probed[2], fit)
         self.assertNotEqual(keys("probes = { spacing = 3.0 }\n")[1], probed[1], "the spacing is not in the key")

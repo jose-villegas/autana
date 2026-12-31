@@ -3,6 +3,7 @@
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
+from itertools import count
 import math
 import pathlib
 import sys
@@ -116,7 +117,10 @@ class Allocation:
     defer_skirts: bool = False
     output_owners: object = None
     bar_count: int = 0
+    # Each object's diagonal with the faces it gave to pictures, 0 where it gave none.
+    whole_diagonals: object = None
     skirts: SkirtEdges | None = field(init=False, default=None)
+    last_repair: object = field(init=False, default=None)
 
 
 def simplify(pos, rgb, tris, labels, triangles, *, colour_deviation, seal_seams=False,
@@ -340,6 +344,8 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
                  options, budget, error, sample):
     from scipy.spatial import cKDTree
     from .objects.instances import place, place_triangles
+    from .objects.lost_parts import LostParts, lost_distance
+    from .objects.stand_ins import shape_at_floor
     from .objects.surface_match import JoinedInstance
 
     positions, triangles = shape.positions, shape.triangles
@@ -362,21 +368,24 @@ def _carve_shape(shape, pos, rgb, tris, labels, selected, policies, parts, singl
         positions, rgb[first_indices], triangles, shape.materials, budget, options,
         union if np.any(union) else None, error, sample)
     p, c, t, kept = stand_in.positions, stand_in.rgb, stand_in.tris, stand_in.kept
-    mat = stand_in.materials
-    missing = np.setdiff1d(shape.materials, mat)
-    if len(missing):
-        from .objects.stand_ins import shape_at_floor
-
-        # The allocation retry charges the extra faces once per prototype and once per drawn copy.
-        meshes = [(p, c, t, mat)]
-        for material in missing:
-            rows = shape.materials == material
-            used, local = np.unique(triangles[rows], return_inverse=True)
-            floor = shape_at_floor(positions[used], rgb[first_indices[used]], local.reshape(-1, 3),
-                                   shape.materials[rows], options, union[used])
-            meshes.append((floor.positions, floor.rgb, floor.tris, floor.materials))
-        p, c, t, mat = join_passes(meshes)
-    row = dict(objects=[int(i.object_name) for i in shape.instances], copies=len(shape.instances),
+    meshes = [(p, c, t, stand_in.materials)]
+    for material in np.setdiff1d(shape.materials, stand_in.materials):
+        rows = shape.materials == material
+        used, local = np.unique(triangles[rows], return_inverse=True)
+        floor = shape_at_floor(positions[used], rgb[first_indices[used]], local.reshape(-1, 3),
+                               shape.materials[rows], options, union[used])
+        meshes.append((floor.positions, floor.rgb, floor.tris, floor.materials))
+    # The allocation retry charges the extra faces once per prototype and once per drawn copy.
+    p, c, t, mat = join_passes(meshes)
+    lost, whole = lost_distance(positions), False
+    # Neither a joined surface nor a restored part holds the source's vertices.
+    if error >= lost and not np.any(union):
+        source = LostParts(positions, rgb[first_indices], triangles, shape.materials, lost, options)
+        completed = join_passes(source.completed(meshes[0]))
+        whole = len(completed[2]) < len(t)
+        if whole:
+            p, c, t, mat = completed
+    row = dict(whole=whole, objects=[int(i.object_name) for i in shape.instances], copies=len(shape.instances),
                        joined=sum(isinstance(i, JoinedInstance) for i in shape.instances),
                        budget=budget, policy=('lock' if np.any(union) else policies[int(shape.instances[0].object_name)]),
                        locked_vertices=int(union.sum()), output_triangles=len(t),
@@ -421,6 +430,8 @@ def _carved_shapes(pos, tris, labels, tri_o, selected, locks, single, parts):
 
 @dataclass
 class _Pass:
+    # Compare only surviving rounds: _seal_between can roll several passes back together.
+    repair_order = count()
     rows: np.ndarray
     locks: np.ndarray
     run: object
@@ -429,6 +440,7 @@ class _Pass:
     grow: bool = False
 
     def __post_init__(self):
+        self.last_repair = None
         self.result, self.row, self.meshes = self.run(())
         original = self.row['output_triangles']
         self.limit = max(original, self.target)
@@ -454,6 +466,9 @@ class _Pass:
                 count = row['output_triangles']
                 fits = count <= self.limit and (not self.exact or count == self.limit)
                 if np.all(self.cost(row) - self.cost() <= room) if adds else fits:
+                    cost = int(self.cost(row)[0] - self.cost()[0])
+                    if adds and cost > 0:
+                        self.last_repair = next(self.repair_order), self.meshes, meshes, cost
                     self.limit, self.added = max(self.limit, count), added
                     self.result, self.row, self.meshes = result, row, meshes
                     self.pins = together
@@ -555,15 +570,22 @@ def _shared_passes(pos, rgb, tris, labels, selected, policies, parts, locks, opt
         target = budget.counts[piece.name]
         rows = np.flatnonzero(np.logical_or.reduce([parts[single[int(i.object_name)]] for i in shape.instances]))
 
+        whole = False
+
         def run(pins, added=0):
+            nonlocal whole
             held = locks
             if len(pins):
+                # A shape drawn by its parts has none of the source's vertices to hold.
+                if whole:
+                    return None
                 held = locks.copy()
                 held[pins] = True
             carved, row = _carve_shape(
                 shape, pos, rgb, tris, labels, selected, policies, parts, single, held, options,
                 target + TRIANGLES_PER_VERTEX * added, error, sample)
             meshes = [lit for _, lit in carved['copies']]
+            whole = row.pop('whole')
             if len(pins):
                 if row['surface_error'] > error:
                     return None
@@ -836,7 +858,9 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         prepared[group] = used, collapse
         measure = partial(collapse.run, held=rest_locks[used])
         rest_pieces[group] = allocate.Piece(str(group), collapse.points, collapse.triangles, 1,
-                                            measure, int(held[rows].sum()))
+                                            measure, int(held[rows].sum()),
+                                            whole_diagonal=0.0 if allocation.whole_diagonals is None else
+                                            float(allocation.whole_diagonals[tri_o[rows]].max()))
     stand_ins = allocation.stand_ins or {}
 
     def floor_name(obj):
@@ -910,6 +934,12 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         costs = {piece.name: (max(0, row['output_triangles'] - budget.counts[piece.name]), row['stored_meshes'])
                  for (_, piece), row in zip(prototypes, shared)}
     allocate.check(drawn + reserve, stored + reserve, triangles, allocation.ceiling)
+
+    paid = max((run for run in passes if run.last_repair), key=lambda run: run.last_repair[0], default=None)
+    if paid is not None:
+        _, before, after, cost = paid.last_repair
+        parts = np.unique(np.column_stack([tri_o[paid.rows], labels[paid.rows]]), axis=0)
+        allocation.last_repair = parts, before, after, cost
 
     shade = allocation.shade_shared or allocation.shade
     for shape in shapes:

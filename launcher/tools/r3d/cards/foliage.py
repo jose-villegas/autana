@@ -323,7 +323,7 @@ def drawn_query(inputs, group, p, t):
     """The group's triangles `t` of `p` as the rest mesh stores and draws them."""
     settings = inputs.settings
     scale = settings.position_scale or POSITION_SCALE
-    return ThinnedQuery(np.rint(p * scale) / scale, t, inputs.src.names[group.material] in settings.double_sided)
+    return ThinnedQuery(np.rint(p * scale) / scale, t, inputs.src.names[group.material] in inputs.src.double_sided)
 
 
 def beats_leaves(inputs, group, shape, report, p, t):

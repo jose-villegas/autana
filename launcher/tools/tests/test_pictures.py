@@ -3,6 +3,7 @@ import pathlib
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
@@ -82,13 +83,13 @@ class Scene:
         v = np.array(self.v)
         return SimpleNamespace(p=np.array(self.p), uv=np.array(self.uv), tri_v=v, tri_t=v, tri_m=np.array(self.m),
                                tri_o=np.array(self.o), names=["plain", "print"], materials={},
-                               textures=[None, self.texture], colors=None,
+                               textures=[None, self.texture], colors=None, double_sided=(),
                                object_names=[f"object_{i}" for i in range(max(self.o) + 1)])
 
-    def found(self, depth=DEPTH, *, behind=False, held=None):
-        """The finder's answer to views in front of the signs, and `behind` them too."""
+    def found(self, depth=DEPTH, *, behind=False, held=None, tolerance=np.inf):
+        """The finder's answer to views in front of the signs, and `behind` them too. They see no edge by default."""
         return pictures.find_pictures(self.source(), lambda points, normals: np.where(
-            behind | (normals[:, 2] > -0.5), depth, np.inf), FOCAL, held)
+            behind | (normals[:, 2] > -0.5), depth, np.inf), FOCAL, tolerance, held)
 
 
 def reasons(report):
@@ -154,7 +155,7 @@ class PictureRuleTests(unittest.TestCase):
         cases = {
             "repeats": Scene().sign(uv=((0, 0), (3, 0), (3, 1), (0, 1))).found(),
             "cut out": Scene(picture_texture(alpha=0.0)).sign().found(),
-            "contrast": Scene(picture_texture(low=0.5, high=0.55)).sign().found(),
+            "one colour": Scene(picture_texture(low=0.5, high=0.55)).sign().found(),
             "unseen": Scene().sign().found(depth=np.inf),
             "small": Scene().sign().found(depth=20 * DEPTH),
             "not flat": bent.found(),
@@ -304,9 +305,28 @@ class BoardTests(unittest.TestCase):
         (picture,), _ = self.arm(70).found()
         self.assertEqual(picture.ends, ())
 
-    def test_a_plain_back_takes_a_coarser_tile(self):
-        front, back = self.framed().found(behind=True)[0]
-        self.assertLess(back.tile.size, front.tile.size / 2)
+    def test_a_seen_edge_keeps_the_sides_on_their_own_planes(self):
+        for tolerance, kind in ((7.1, "flat board"), (6.9, "solid board")):
+            (front, back), report = self.framed().found(behind=True, tolerance=tolerance)
+            self.assertEqual(reasons(report), [("picture", kind), ("picture", f"back of a {kind}")])
+        self.assertEqual((front.points[:, 2].tolist(), back.points[:, 2].tolist()), ([1] * 4, [-6] * 4))
+        self.assertEqual((front.printed, back.printed, len(front.rim), front.lift), (True, True, 4, 0))
+        self.assertEqual([row["outline"] for row in report], [10, 2])
+        np.testing.assert_allclose(sorted({*np.round(front.across().ravel(), 9)}), [0, 1], atol=1e-9)
+        corners = np.concatenate([part.points[part.faces] for picture in (front, back) for part in picture.parts()])
+        volume = np.einsum("ij,ij->i", corners[:, 0], np.cross(corners[:, 1], corners[:, 2])).sum() / 6
+        self.assertAlmostEqual(volume, np.prod(np.ptp(corners.reshape(-1, 3), axis=0)), places=6, msg="closed, outwards")
+        for part in front.rim:
+            self.assertFalse(part.printed)
+            np.testing.assert_allclose(part.tile.ravel(), 1.0)
+            np.testing.assert_allclose(face_normals(part.points, part.faces)[0], [part.axes[2]] * 2, atol=1e-9)
+
+    def test_an_arm_stops_short_of_the_side_it_stands_on(self):
+        for z, shift in ((-2, 0), (1.3, -0.05), (-6.3, 0.05)):
+            with self.subTest(z):
+                found, _ = self.arm(64, depth=(z, z)).found(behind=True, tolerance=1)
+                (end,) = found[0].ends
+                self.assertAlmostEqual(end.shift[2], shift)
 
     def test_a_board_a_unit_holds_keeps_its_form(self):
         (picture,), report = self.framed().found(held=np.arange(36) == 12)
@@ -366,10 +386,47 @@ class BoardTests(unittest.TestCase):
         self.assert_owned_once(found, len(scene.v))
         self.assertEqual(reasons(report), [("picture", "flat board")] * 4)
 
-    def test_a_border_does_not_make_a_picture_of_a_plain_face(self):
-        scene = Scene(picture_texture(low=0.05, high=0.06)).sign().frame(self.INNER, self.OUTER)
-        found, report = scene.found()
-        self.assertEqual((found, reasons(report)), ([], [("kept", "contrast")]))
+    def test_a_plain_back_takes_a_coarser_tile(self):
+        front, back = self.framed().found(behind=True)[0]
+        self.assertLess(back.tile.size, front.tile.size / 2)
+
+    def test_a_board_is_a_picture_where_one_colour_would_lose_its_border(self):
+        for wall, count in (((1.0, 1.0, 1.0), 1), ((0.25, 0.25, 0.25), 0)):
+            with self.subTest(wall):
+                scene = Scene(picture_texture(low=0.05, high=0.06)).sign().frame(self.INNER, self.OUTER)
+                source = scene.source()
+                source.materials = {name: dict(values, Kd=wall) if name == "plain" else values
+                                    for name, values in {"plain": {}, "print": {}, **source.materials}.items()}
+                found, report = pictures.find_pictures(source, lambda points, normals: np.where(
+                    normals[:, 2] > -0.5, DEPTH, np.inf), FOCAL, np.inf)
+                self.assertEqual((len(found), report[0]["reason"]), (count, "flat board" if count else "one colour"))
+
+    def test_a_seam_does_not_raise_what_the_mesh_would_take(self):
+        source = self.framed().source()
+        rows = np.arange(len(source.tri_v))
+        first, weld = np.unique(source.p, axis=0, return_index=True, return_inverse=True)[1:]
+        whole = SimpleNamespace(p=source.p[first], tri_v=weld.reshape(-1)[source.tri_v])
+        counts = [pictures._simplified_count(src, rows) for src in (source, whole)]
+        self.assertEqual(*counts)
+        self.assertLess(counts[0], len(rows))
+
+    def test_a_board_with_an_edge_of_two_materials_stays_geometry(self):
+        for walls, expected in ((1, ("kept", "mixed edge")), (0, ("picture", "solid board"))):
+            with self.subTest(walls):
+                scene = self.framed()
+                source = scene.source()
+                normals = face_normals(source.p, source.tri_v)[0]
+                source.names, source.textures = [*source.names, "wall"], [*source.textures, None]
+                source.tri_m[np.flatnonzero(normals[:, 0] > 0.5)[:walls]] = 2
+                _, report = pictures.find_pictures(source, lambda points, normals: np.where(
+                    normals[:, 2] > -0.5, DEPTH, np.inf), FOCAL, 1.0)
+                self.assertEqual(reasons(report), [expected])
+    def test_a_board_dearer_than_its_mesh_stays_geometry(self):
+        for mesh, count, reason in ((10, 1, ("picture", "solid board")), (9, 1, ("picture", "flat board")),
+                                    (1, 0, ("kept", "more triangles"))):
+            with self.subTest(mesh), mock.patch.object(pictures, "_simplified_count", return_value=mesh):
+                found, report = self.framed().found(tolerance=1.0)
+                self.assertEqual((len(found), reasons(report)), (count, [reason]))
 
 
 class SharedTileTests(unittest.TestCase):
@@ -378,7 +435,7 @@ class SharedTileTests(unittest.TestCase):
         scene = second(Scene().sign(), dict(owner=1, at=(500.0, 0.0, 0.0)))
         found, _ = pictures.find_pictures(
             scene.source(), lambda points, normals: np.where(
-                normals[:, 2] < -0.5, np.inf, np.where(points[:, 0] < 400, DEPTH, 3 * DEPTH)), FOCAL)
+                normals[:, 2] < -0.5, np.inf, np.where(points[:, 0] < 400, DEPTH, 3 * DEPTH)), FOCAL, np.inf)
         self.assertEqual(len(found), 2)
         return [picture.tile for picture in found]
 

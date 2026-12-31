@@ -9,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from r3d.cards import CARD_AREA_COST, CARD_EPSILON, clumps, decide, emit  # noqa: E402
+from r3d.cards import CARD_AREA_COST, CARD_EPSILON, CARD_SPILL_MAX, clumps, decide, emit  # noqa: E402
 from r3d.cards.volume import card_prediction  # noqa: E402
 from r3d.obj import Texture  # noqa: E402
 from r3d.texture.uv_transfer import UV_SHIFT  # noqa: E402
@@ -178,6 +178,14 @@ class ClumpViews(unittest.TestCase):
         self.assertEqual(report["kind"], "unseen")
         self.assertEqual((report["probes"]["train"]["kept"], report["probes"]["held_out"]["kept"]), (0, 0))
 
+    def test_a_sparse_clump_goes_on_to_coarser_sets(self):
+        objects = [(*leaves(300, size=1.4), 0)]
+        with patch.object(clumps, "SILHOUETTE_LOSS_MAX", -1.0):
+            _, _, (finest,) = carded(objects, SMALL)
+        _, _, (report,) = carded(objects, SMALL)
+        self.assertTrue(report["accepted"])
+        self.assertGreater(min(finest["spill"], report["spill"]), CARD_SPILL_MAX)
+        self.assertLess(report["cards"], finest["cards"])
 
 if __name__ == "__main__":
     unittest.main()

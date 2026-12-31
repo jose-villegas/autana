@@ -176,7 +176,7 @@ class CardTests(unittest.TestCase):
         orientation = Rotation.random(leaf_count, random_state=rng).as_matrix()
         points = corners @ orientation.transpose(0, 2, 1) + centres[:, None, :]
         settings, src = self.import_fixture(points.reshape(-1, 3), tris, uv)
-        settings.seed = seed
+        settings.seed, settings.cards.always = seed, ['leaf']
         return self.fit_fixture(settings, src, training)
 
     @needs_llvm
@@ -210,6 +210,8 @@ class CardTests(unittest.TestCase):
         offsets = np.arange(len(points)) * len(emit.QUAD_CORNERS)
         tris = (emit.QUAD_TRIANGLES + offsets[:, None, None]).reshape(-1, 3)
         settings, src = self.import_fixture(np.concatenate(points), tris, np.tile(emit.QUAD_CORNERS, (len(points), 1)))
+        # Named, or the leaves would be a clump.
+        settings.cards.always = ['leaf']
         query = RayQuery(src.p, src.tri_v, hit_filter=AlphaTest(src, settings.alpha_keep))
         top = [0., 2 * radius, -radius / 2, 0., -1., .25]
         side = [5 * radius, radius / 2, 0., -1., 0., 0.]
@@ -413,7 +415,8 @@ class CardTests(unittest.TestCase):
         points = np.column_stack([(QUAD_CORNERS - 0.5) * SIDE, np.zeros(len(QUAD_CORNERS))])
         settings = card_settings(leaf_import(pathlib.Path(directory.name), points, QUAD_TRIANGLES))
         settings.cards.always = ['leaf']
-        group, = candidates(mesh_import.load_source(settings), settings, {})
+        src = mesh_import.load_source(settings)
+        group, = candidates(src, settings, {})
         material = group.material
         normals = np.tile([0., 0., 1.], (len(points), 1))
         albedo = np.ones_like(points)
@@ -424,11 +427,12 @@ class CardTests(unittest.TestCase):
 
         for double_sided in (False, True):
             with self.subTest(double_sided=double_sided):
-                settings.double_sided = ('leaf',) if double_sided else ()
+                src.double_sided = ('leaf',) if double_sided else ()
                 shape = dict(positions=points, normals=normals, albedo=albedo, tris=QUAD_TRIANGLES,
                              labels=np.full(len(QUAD_TRIANGLES), material), rule=dict(match=dict(material='leaf')))
                 accepted = [(group, shape, dict(triangles=len(QUAD_TRIANGLES), drawn=len(QUAD_TRIANGLES)))]
-                with patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})):
+                with patch.object(mesh_import, 'load_source', return_value=src), \
+                        patch.object(mesh_import.card_emit, 'carded', return_value=(accepted, {})):
                     geometry = mesh_import.bake_geometry(job, scene)
                 _, colours, _, _ = geometry.shapes[0]['copies'][0][1]
                 front, back = np.split(colours, 2, axis=1)
@@ -856,12 +860,39 @@ class CardTests(unittest.TestCase):
 
         bright = to_srgb8(np.ones_like(points), scene.tonemap_white)
         for double in (False, True):
-            settings.double_sided = (src.names[group.material],) if double else ()
+            src.double_sided = (src.names[group.material],) if double else ()
             with self.subTest(double=double), patch.object(shade, 'light', wall):
                 mesh_import.shade_cards(src, job, scene, group.keeping([0]), shape, None, None)
                 front, back = np.split(shape['copies'][0][1][1], 2, axis=1)
                 np.testing.assert_array_equal(front, bright)
                 np.testing.assert_array_equal(back, bright if double else np.zeros_like(bright))
+
+    def test_leaves_finer_than_a_pixel_average_in_linear_light(self):
+        from r3d.cards.bake import quad_points
+        from r3d.cards.emit import masked_shape
+        from r3d.import_settings import albedo_jobs, load_bake
+        from r3d.light import LIGHT_GAMMA
+
+        settings, src, group, _, points = self.placed_leaf_fixture(blocked=True)
+        job = albedo_jobs(settings)[0]
+        job.bake = load_bake(dict(ray_offset=.001, colour_merge_step=1))
+        scene = SimpleNamespace(lights=[], tonemap_white=0., indirect=SimpleNamespace(intensity=1.))
+        shape = masked_shape('leaf', group.material, [points], [np.ones_like(points)], [np.ones((8, 8), bool)],
+                             [dict(n=np.array([0., 0., 1.]))])
+        x, y = np.meshgrid((np.arange(16) + .5) / 16, (np.arange(16) + .5) / 16)
+        at = np.column_stack([x.ravel(), y.ravel()])
+        shape['lit_at'] = [(at, np.zeros((2, len(at), 2, 3)))]
+        mixed = np.indices(x.shape).sum(axis=0).ravel() % 2 * 1.  # every other leaf in full light, the rest in none
+        shaded = np.where(at[:, 0] < .8, .05, 1.)  # sunlit leaves along one side only
+        for lit in (mixed, shaded):
+            with self.subTest(lit=lit.mean()), \
+                    patch.object(shade, 'light', lambda p, *args, **kwargs: np.repeat(lit[:, None], 3, axis=1)):
+                mesh_import.shade_cards(src, job, scene, group.keeping([0]), shape, None, None)
+            corners = shape['copies'][0][1][1][:, 0] / 255
+            face, weights = quad_points(0, *at.T)
+            shown = (weights * corners[shape['tris'][face]]).sum(axis=1) ** LIGHT_GAMMA
+            self.assertAlmostEqual(shown.mean(), lit.mean(), delta=.02)
+            self.assertGreater(corners.min(), 0)
 
     @needs_llvm
     def test_shade_cards_rotates_the_normal_per_copy(self):
@@ -869,7 +900,7 @@ class CardTests(unittest.TestCase):
         from r3d.import_settings import albedo_jobs, load_bake
 
         settings, src, group, _, points = self.placed_leaf_fixture(blocked=True)
-        settings.double_sided = ()
+        src.double_sided = ()
         scene = SimpleNamespace(lights=[soup.sun(direction=(0., 0., -1.))], tonemap_white=1.,
                                 indirect=SimpleNamespace(intensity=1.))
         job = albedo_jobs(settings)[0]
