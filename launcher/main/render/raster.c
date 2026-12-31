@@ -86,6 +86,7 @@ typedef struct {
     batch_item_t items[RASTER_BATCH_INSTANCES];
     r3d_pipeline_part_t parts[RASTER_BATCH_INSTANCES];
     int count;
+    int lowest_entry; /* of its items; the shares follow it through the draw order */
 } batch_t;
 
 typedef struct {
@@ -1522,6 +1523,9 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
     }
     /* Batches past the retained state split evenly and forget it. */
     const bool retained = raster->split != NULL && index < RASTER_SPLIT_INSTANCES;
+    if (retained && batch->count > 0) {
+        raster_split_place(raster->split, index, batch->lowest_entry);
+    }
     int16_t* draw_share = retained ? &raster->split->top_offset[index] : NULL;
     FRAME_COST_BEGIN(transformed_from);
     slice_t* mine = &work->mine;
@@ -1606,6 +1610,7 @@ batch_add(const raster_t* raster, draw_work_t* work, int entry, const r3d_instan
     work->drawn_entries[batch->count] = entry;
 #endif
     if (culled[0] > 0) {
+        batch->lowest_entry = batch->count == 0 ? entry : mathi_min(batch->lowest_entry, entry);
         batch->count++;
         if (copy == NULL) {
             item->mesh = mesh;

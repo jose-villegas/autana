@@ -5,16 +5,23 @@
 
 #include "core/job.h"
 
-/* Bounds the split state size; instances past this cap split evenly. */
+/* Bounds the split state size; batches past this cap split evenly. */
 #define RASTER_SPLIT_INSTANCES 16
 
-/* Each stage's offset from an even share, in permille; per instance where a
- * stage runs per instance. Forget on a cut; NULL state keeps every split even. */
+/* Each stage's offset from an even share, in permille; per batch, in draw
+ * order, where a stage runs per batch. Forget on a cut; NULL state keeps every
+ * split even. */
 typedef struct {
     int16_t top_offset[RASTER_SPLIT_INSTANCES]; /* draw: core 1 takes the top rows */
     int16_t transform_offset[RASTER_SPLIT_INSTANCES];
+    uint16_t owner[RASTER_SPLIT_INSTANCES]; /* each batch's lowest entry plus one; 0: nobody's yet */
     int16_t upscale_offset;
     int16_t cull_offset; /* core 1 culls the last instances */
 } raster_split_t;
 
 void raster_split_forget(raster_split_t* split);
+
+/* Brings the shares of the batch whose lowest entry is `entry` to `place` in
+ * the draw order, moving those between back by one. A batch without shares of
+ * its own starts from the ones at that place. */
+void raster_split_place(raster_split_t* split, int place, int entry);

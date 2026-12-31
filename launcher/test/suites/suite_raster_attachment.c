@@ -1202,7 +1202,97 @@ test_draw_retains_only_the_drawn_instance_and_bounds_state(void) {
     TEST_ASSERT_EQUAL_INT(JOB_SHARE_MIN, state.sentinel);
     free(instances);
 }
+
+/* Two walls side by side, neither hiding the other, each filling its half of every row. */
+static const int16_t split_left[4][3] = {{-400, -400, 0}, {-10, -400, 0}, {-10, 400, 0}, {-400, 400, 0}};
+static const int16_t split_right[4][3] = {{10, -400, 0}, {400, -400, 0}, {400, 400, 0}, {10, 400, 0}};
+
+static void
+draw_nearest_first(raster_rig_t* r) {
+    r->view = render_view_fixture(&raster_rig_camera, &r->raster, 0);
+    r->view.skip_hidden = true;
+    raster_draw(&r->raster, &r->view);
+    TEST_ASSERT_NOT_NULL(raster_census_head(&r->raster)->order);
+}
+
+static void
+test_a_swapped_draw_order_keeps_each_instances_share(void) {
+    enum { LEFT, RIGHT, SIDES, NEARER = -40 };
+
+    const int16_t (*const walls[SIDES])[3] = {split_left, split_right};
+    const raster_attachment_t observer = {.format = IMAGE_U16, .writer = observe_split_writer};
+    const raster_attachment_t* attached[] = {&observer};
+    raster_rig_t* r = raster_rig_open(walls, SIDES, 1U << LEFT | 1U << RIGHT, W, H, 0);
+    raster_rig_attach(r, attached, 1);
+    int top_rows[SIDES] = {0};
+    observed_top = top_rows;
+    raster_split_t split = {0};
+    r->raster.split = &split;
+    r->model[LEFT] = mat4f_identity();
+    r->model[RIGHT] = mat4f_identity();
+    r->model[LEFT].m[2][MAT3F_AXES] = NEARER;
+    draw_nearest_first(r);
+    TEST_ASSERT_EQUAL_INT(LEFT, raster_census_head(&r->raster)->order[0].entry);
+    split.top_offset[0] = JOB_SHARE_MIN - JOB_SHARE_EVEN;
+    split.top_offset[1] = JOB_SHARE_MAX - JOB_SHARE_EVEN;
+    draw_nearest_first(r);
+    const int left_rows = top_rows[LEFT];
+    const int right_rows = top_rows[RIGHT];
+    TEST_ASSERT_LESS_THAN_INT(right_rows, left_rows);
+
+    split.top_offset[0] = JOB_SHARE_MIN - JOB_SHARE_EVEN;
+    split.top_offset[1] = JOB_SHARE_MAX - JOB_SHARE_EVEN;
+    r->model[LEFT].m[2][MAT3F_AXES] = 0;
+    r->model[RIGHT].m[2][MAT3F_AXES] = NEARER;
+    memset(top_rows, 0, sizeof top_rows);
+    draw_nearest_first(r);
+    TEST_ASSERT_EQUAL_INT(RIGHT, raster_census_head(&r->raster)->order[0].entry);
+    TEST_ASSERT_LESS_THAN_INT(top_rows[RIGHT], top_rows[LEFT]);
+}
 #endif
+
+static void
+check_place(const raster_split_t* split, int place, int entry, int share) {
+    TEST_ASSERT_EQUAL_INT(entry + 1, split->owner[place]);
+    TEST_ASSERT_EQUAL_INT(share, split->top_offset[place]);
+    TEST_ASSERT_EQUAL_INT(-share, split->transform_offset[place]);
+}
+
+static void
+test_a_batchs_shares_move_with_it_and_a_new_one_starts_from_its_place(void) {
+    raster_split_t split = {.owner = {4, 7, 2}, .top_offset = {40, 70, 20}, .transform_offset = {-40, -70, -20}};
+    raster_split_place(&split, 0, 3); /* in place already */
+    check_place(&split, 0, 3, 40);
+    raster_split_place(&split, 0, 1); /* the last comes first */
+    check_place(&split, 0, 1, 20);
+    check_place(&split, 1, 3, 40);
+    check_place(&split, 2, 6, 70);
+    raster_split_place(&split, 1, 9); /* never seen */
+    check_place(&split, 1, 9, 40);
+    check_place(&split, 2, 3, 40);
+    check_place(&split, 3, 6, 70);
+    TEST_ASSERT_EQUAL_INT(0, split.owner[4]);
+}
+
+static void
+test_a_full_share_list_drops_its_last(void) {
+    struct {
+        raster_split_t split;
+        int16_t sentinel;
+    } state = {.sentinel = JOB_SHARE_MIN};
+
+    for (int i = 0; i < RASTER_SPLIT_INSTANCES; i++) {
+        raster_split_place(&state.split, i, i);
+        state.split.top_offset[i] = (int16_t)i;
+        state.split.transform_offset[i] = (int16_t)-i;
+    }
+    raster_split_place(&state.split, 0, RASTER_SPLIT_INSTANCES);
+    check_place(&state.split, 0, RASTER_SPLIT_INSTANCES, 0);
+    for (int i = 1; i < RASTER_SPLIT_INSTANCES; i++) {
+        check_place(&state.split, i, i - 1, i - 1);
+    }
+    TEST_ASSERT_EQUAL_INT(JOB_SHARE_MIN, state.sentinel);
+}
 
 static void
 test_context_owns_and_forgets_split(void) {
@@ -1229,9 +1319,12 @@ run_raster_attachment_suite(void) {
     RUN_TEST(test_triangle_ids_are_contiguous_per_instance);
     RUN_TEST(test_triangle_attachment_stores_and_shows_ids_wider_than_uint16);
     RUN_TEST(test_context_owns_and_forgets_split);
+    RUN_TEST(test_a_batchs_shares_move_with_it_and_a_new_one_starts_from_its_place);
+    RUN_TEST(test_a_full_share_list_drops_its_last);
 #ifndef DEVICE_BUILD
     RUN_TEST(test_a_tiny_batch_keeps_its_transform_and_draw_offsets);
     RUN_TEST(test_draw_retains_only_the_drawn_instance_and_bounds_state);
+    RUN_TEST(test_a_swapped_draw_order_keeps_each_instances_share);
 #endif
     RUN_TEST(test_split_state_forgets_every_share);
     RUN_TEST(test_split_feedback_preserves_pixels_and_null_uses_even_rows);
