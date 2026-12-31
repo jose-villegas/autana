@@ -13,7 +13,7 @@
 #define EDGE             0.1F /* over a raster pixel's size at the card */
 #define CARD_PIXELS_MIN  1000
 #define DEPTH_TOLERANCE  0.001F
-#define SWAP_STEP        6 /* past the swap scene's key */
+#define SWAP_STEP        6 /* past the swap scene's first key, the last step before its second */
 #define STILL_STEPS      20
 #define STREAM_BYTES_MAX (4 << 20)
 
@@ -275,7 +275,7 @@ check_swapped_depth(const render_library_t* api) {
     /* The view's state lies behind the scratch block, which then has to move to grow. */
     api->render_context_set_debug_view(context, RENDER_DEBUG_VIEW_COUNT);
     step(api, SWAP_STEP);
-    bool ok = context->raster.instance_count == 2 && check_depth_of_card(api, context, card, "larger mesh drawn");
+    bool ok = context->raster.instance_count == 3 && check_depth_of_card(api, context, card, "larger mesh drawn");
     ok &= context->scratch != scratch;
     ok &= before != NULL && api->render_host_restore(before);
     ok &= check_depth_of_card(api, context, card, "restore past a larger mesh");
@@ -284,6 +284,38 @@ check_swapped_depth(const render_library_t* api) {
         ok &= check_depth_of_card(api, context, card, "still camera");
     }
     ok &= context->frame.unchanged;
+    api->render_host_checkpoint_free(before);
+    return api->render_host_close() && ok;
+}
+
+/* The step after SWAP_STEP trades one object for another of the same mesh. Replayed from a checkpoint, it
+ * draws what it drew the first time: nothing of the object that left. */
+static bool
+check_traded_picture(const render_library_t* api) {
+    char* args[] = {"test", "--scene", "swap", "-o", "test.bmp"};
+    int code;
+    if (!api->render_host_open(api->render_scene_provider(), 5, args, &code)) {
+        return false;
+    }
+    const render_host_image_t image = api->render_host_image();
+    const size_t bytes = image.stride * (size_t)image.height;
+    uint8_t* expected = malloc(bytes);
+    step(api, SWAP_STEP);
+    render_host_checkpoint_t* before = api->render_host_save();
+    bool ok = expected != NULL && before != NULL;
+    if (ok) {
+        memcpy(expected, image.bgr, bytes);
+        step(api, 1);
+        ok = memcmp(expected, image.bgr, bytes) != 0;
+        memcpy(expected, image.bgr, bytes);
+        ok &= api->render_host_restore(before);
+        step(api, 1);
+        if (memcmp(expected, image.bgr, bytes) != 0) {
+            fprintf(stderr, "a replayed trade of two objects draws another picture\n");
+            ok = false;
+        }
+    }
+    free(expected);
     api->render_host_checkpoint_free(before);
     return api->render_host_close() && ok;
 }
@@ -472,6 +504,7 @@ main(int argc, char** argv) {
         bool ok = check_camera_jump(api, argv[1]);
         ok &= api->asset_store_set_folder(argv[2]);
         ok &= check_swapped_depth(api);
+        ok &= check_traded_picture(api);
         ok &= check_replayed_depth(api);
         api->render_library_shutdown();
         remove("test.bmp");

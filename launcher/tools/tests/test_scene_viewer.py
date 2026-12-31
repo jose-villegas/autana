@@ -45,7 +45,9 @@ def write_card(directory, colour):
 
 
 def write_swap_scene(directory):
-    """swap.scene.toml in `directory`: a mesh larger than write_card()'s joins the scene behind it at 0.05 s."""
+    """swap.scene.toml in `directory`: a mesh larger than write_card()'s joins the scene behind it at 0.05 s, and
+    at 0.1 s one copy of the card leaves as another comes elsewhere. The camera stands back from the origin,
+    where an object's box is before it is first drawn: at the eye it would redraw the whole picture."""
     side = 21
     grid = np.linspace(-2, 2, side)
     positions = np.array([[x, y, -9] for y in grid for x in grid], dtype=float)
@@ -61,6 +63,16 @@ track = "grid"
 field = "ENTY.enabled"
 interp = "step"
 keys = [{ t = 0.0, v = 0.0 }, { t = 0.05, v = 1.0 }]
+[[tracks]]
+track = "leaves"
+field = "ENTY.enabled"
+interp = "step"
+keys = [{ t = 0.0, v = 1.0 }, { t = 0.1, v = 0.0 }]
+[[tracks]]
+track = "comes"
+field = "ENTY.enabled"
+interp = "step"
+keys = [{ t = 0.0, v = 0.0 }, { t = 0.1, v = 1.0 }]
 ''')
     (directory / "joins.anim.toml").write_text('source = "joins.keys.toml"\nanimation = "joins"\n')
     scene = directory / "swap.scene.toml"
@@ -73,7 +85,18 @@ name = "card"
 [objects.mesh_renderer]
 mesh = "card.import.toml"
 [[objects]]
+name = "leaves"
+position = [-3.0, 0.0, -1.0]
+[objects.mesh_renderer]
+mesh = "card.import.toml"
+[[objects]]
+name = "comes"
+position = [3.0, 0.0, -1.0]
+[objects.mesh_renderer]
+mesh = "card.import.toml"
+[[objects]]
 name = "camera"
+position = [0.0, 0.0, 2.0]
 [objects.camera]
 half_fov_short_tan = 0.6
 near_z = 1.0
@@ -81,7 +104,7 @@ background = 0x204080
 [objects.director]
 timeline = "joins"
 play = true
-bind = { grid = "grid" }
+bind = { grid = "grid", leaves = "leaves", comes = "comes" }
 ''')
     return scene
 

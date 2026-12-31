@@ -732,6 +732,7 @@ scene_composed(void) {
 void
 scene_draw_checkpoint_capture(checkpoint_t* saved) {
     CHECKPOINT_CAPTURE(saved, active);
+    CHECKPOINT_CAPTURE(saved, drawn_set);
     CHECKPOINT_CAPTURE(saved, feedback_from_pose);
     CHECKPOINT_CAPTURE(saved, paused);
     CHECKPOINT_CAPTURE(saved, time_held);
