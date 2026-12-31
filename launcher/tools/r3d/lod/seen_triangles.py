@@ -8,6 +8,7 @@ from r3d import lcol_asset, lit_mesh, log, mesh_bundle
 from r3d.cluster_tree import node_bounds
 from r3d.fit.copies import _cluster_rows, drawn_copies
 from r3d.geometry import face_normals
+from r3d.lod.side_colours import finest_colours, split_sides
 from r3d.objects.instances import place
 from r3d.texture import uv_transfer
 from r3d.views.probes import seen_triangles
@@ -141,15 +142,17 @@ def plan_cut(meshes, entries, copies, camera):
 
 
 def cull_scene(rest_entries, entries, copies, camera, morph):
-    """Cut the levels as plan_cut() plans. Returns (rest entries in their original order, `entries` with each cut
-    shape's LMSH, LLOD and LCOL replaced)."""
+    """Cut the levels as plan_cut() plans; the vertices that frees go to the rest's split_sides(). Returns
+    (rest entries in their original order, `entries` with each cut shape's LMSH, LLOD and LCOL replaced)."""
     parts = mesh_bundle.rest_parts(rest_entries, [])
     cut = plan_cut([lit_mesh.read_bundle_mesh(rest_entries, name) for name in parts], entries, copies, camera)
     rest_count = sum(lit_mesh.finest_count(mesh) for mesh, _ in cut.rest)
     shape_count = sum(lit_mesh.finest_count(mesh) for _, mesh, _ in cut.shapes)
     rest = []
     for name, (mesh, keep) in zip(parts, cut.rest):
+        colours = finest_colours(mesh)
         cut_clusters(mesh, keep)
+        split_sides(mesh, colours)
         rest.extend(lit_mesh.bundle_entries(name, mesh, morph))
 
     replaced = {}
