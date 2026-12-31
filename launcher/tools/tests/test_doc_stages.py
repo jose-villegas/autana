@@ -440,8 +440,8 @@ class FakeKeeper:
     def held_out(self, job, scene):
         return self.request("held_out", job, scene)
 
-    def fit(self, point, point_dir, scene_path, scene, job, inputs):
-        return self.request("fit", point, point_dir, scene_path, scene, job, inputs)
+    def fit(self, point, point_dir, scene, job, inputs):
+        return self.request("fit", point, point_dir, scene, job, inputs)
 
     def of(self, kind):
         return [(args, future) for made, args, future in self.requests if made == kind]
@@ -513,7 +513,7 @@ class LightStudyTests(unittest.TestCase):
             keeper.of('references')[0][1].set_result(stages.Kept(Path('references'), []))
             look, path, scene, job, inputs = studies[0]
             self.assertEqual(list(fits), [look])
-            self.assertEqual(keeper.of('fit')[0][0], ({}, inputs.parent / "fit", path, scene, job, inputs))
+            self.assertEqual(keeper.of('fit')[0][0], ({}, inputs.parent / "fit", scene, job, inputs))
             keeper.of('start')[1][1].set_exception(RuntimeError("start failure"))
             with self.assertRaisesRegex(RuntimeError, "start failure"):
                 ready[1].result()
@@ -531,6 +531,7 @@ class SmokeAdmissionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 mock.patch.object(import_settings, 'load_scene', return_value=object()), \
                 mock.patch.object(fitted_variant, 'placed_variant', return_value=job), \
+                mock.patch('r3d.fit.inputs.fit_inputs'), \
                 mock.patch.object(stages, 'gpu_inputs', return_value={}):
             stages._gpu(SimpleNamespace(smoke=True, scene=Path("other.scene.toml"), object="hall"), Path(directory), Path(directory), executor)
         fit_call = executor.submit.call_args_list[1]
@@ -651,7 +652,7 @@ class FullGpuSchedulingTests(unittest.TestCase):
             self.assertEqual(completed, [args[1].name for args, _ in reversed(fits)])
             self.assertCountEqual([(point_dir.name, point.get('cost_weight', 0.),
                                     job.renderer.fit.normal_weight, inputs.name)
-                                   for (point, point_dir, _path, _scene, job, inputs), _ in fits], [
+                                   for (point, point_dir, _scene, job, inputs), _ in fits], [
                 ('fit', 0., .3, 'inputs'),
                 ('normal-0', 0., 0., 'inputs'), ('normal-0.1', 0., .1, 'inputs'),
                 ('cost-0.1', .1, .3, 'inputs')])
@@ -695,7 +696,7 @@ class KeeperTests(unittest.TestCase):
         self.directory.cleanup()
 
     def fit_folder(self, point=None, job=None, scene=None):
-        future = self.keeper.fit(point or {}, self.root / "point", self.SCENE, scene or self.scene, job or self.jobs[0],
+        future = self.keeper.fit(point or {}, self.root / "point", scene or self.scene, job or self.jobs[0],
                                  self.inputs)
         return next(folder for folder, made in self.keeper.made.items() if made is future)
 

@@ -22,9 +22,13 @@ try:
 except ImportError:
     np = None
 
+from r3d.fit.inputs import Values  # noqa: E402
 from tests.fit_stubs import stub_seal  # noqa: E402
 from tests.r3d_env import needs_llvm  # noqa: E402
 
+FIT_RECORD = Values(asset_name="mesh", units=Values(identity=True),
+                    settings=Values(curves=False, fit=Values(probes=None)),
+                    scene=Values(camera=Values(components={"camera": Values(background=0)})))
 
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
@@ -48,18 +52,17 @@ class ClosureTests(unittest.TestCase):
     def stub_fit(self, stack, mesh, views):
         """Stubs in `stack` what a fit of `mesh` over `views` reads, optimises and reports, each view 10 dE over 4
         pixels; the tests stub its holes and output."""
-        for name, value in dict(load_scene=SimpleNamespace(camera=SimpleNamespace(
-                components={"camera": SimpleNamespace(background=0)})), start_mesh=mesh,
+        for name, value in dict(start_mesh=mesh,
                 load_views=(views, self.SIZE), pose_views=(views, self.SIZE),
                 optimise=(mesh.points, mesh.rgb, [1.0], None), delta_e_total=(10.0, 4),
-                seal_camera=None,
+                seal_camera=None, eyes_and_focal=([[0., 0., 5.]], 10.),
                 stretch_report={
                     "small": dict(stretch=0, area_growth=0, moved=0),
                     "rest": dict(stretch=0, area_growth=0, moved=0),
                     "worst": dict(stretch=[], area_growth=[], moved=[])}).items():
             stack.enter_context(mock.patch.object(appearance_simplify, name, return_value=value))
         stack.enter_context(mock.patch.object(appearance_simplify, "seal", stub_seal(mock.Mock())))
-        stack.enter_context(mock.patch("r3d.reference_render.source_for", return_value=(None, None)))
+        stack.enter_context(mock.patch("r3d.reference_render.lit_source", return_value=None))
 
     def test_main_checks_the_stored_fit_before_publishing(self):
         mesh = self.two_triangles()
@@ -85,10 +88,10 @@ class ClosureTests(unittest.TestCase):
                     before = set(out.iterdir())
                     if fitted_holes == self.PIXELS:
                         with self.assertRaisesRegex(ValueError, "closure"):
-                            appearance_simplify.main(args)
+                            appearance_simplify.main(args, FIT_RECORD)
                         self.assertEqual(set(out.iterdir()), before)
                     else:
-                        self.assertEqual(appearance_simplify.main(args), 0)
+                        self.assertEqual(appearance_simplify.main(args, FIT_RECORD), 0)
                         self.assertTrue((out / next(iter(staged)).name).exists())
                     self.assertEqual(holes.call_count, 2)
                     self.assertIs(holes.call_args_list[0].args[0], mesh)
@@ -103,7 +106,7 @@ class ClosureTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(appearance_simplify, "write_mesh", return_value=len(mesh.tris)))
             holes = stack.enter_context(mock.patch.object(appearance_simplify, "hole_pixels", return_value=0))
             logged = stack.enter_context(mock.patch.object(appearance_simplify, "log"))
-            self.assertEqual(appearance_simplify.main([*FitArgumentTests.BASE[:-1], str(out), *extra]), 0)
+            self.assertEqual(appearance_simplify.main([*FitArgumentTests.BASE[:-1], str(out), *extra], FIT_RECORD), 0)
         return [call.args[0] for call in logged.call_args_list], holes
 
     def test_a_fit_with_held_out_pictures_logs_their_de_and_gates_closure_only_when_asked(self):
@@ -118,7 +121,7 @@ class ClosureTests(unittest.TestCase):
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
 class FitArgumentTests(unittest.TestCase):
-    BASE = ["--scene", "s.toml", "--start", "a.bundle", "--poses", "p.txt", "--reference", "r", "--out", "o"]
+    BASE = ["--start", "a.bundle", "--poses", "p.txt", "--reference", "r", "--out", "o"]
     HELD = ["--held-out-poses", "h.txt", "--held-out-reference", "h"]
     HELD_UNPICTURED = ["--held-out-poses", "g.txt", "--held-out-reference", "g"]
 
@@ -132,7 +135,7 @@ class FitArgumentTests(unittest.TestCase):
     def refused(self, *extra):
         error = io.StringIO()
         with contextlib.redirect_stderr(error), self.assertRaises(SystemExit):
-            appearance_simplify.main([*self.BASE, *extra])
+            appearance_simplify.main([*self.BASE, *extra], FIT_RECORD)
         return error.getvalue()
 
     def test_held_out_poses_and_references_must_pair(self):

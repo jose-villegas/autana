@@ -237,6 +237,7 @@ class SweepTests(unittest.TestCase):
                 mock.patch.object(produce, "bundle_cards", return_value=("card",)), \
                 mock.patch.object(fitted_variant, "load_scene"), \
                 mock.patch.object(fitted_variant, "placed_variant", return_value=job), \
+                mock.patch("r3d.fit.inputs.fit_inputs"), \
                 mock.patch.object(fitted_variant, "sweep_references"), \
                 mock.patch.object(fitted_variant, "run_sweep_points", side_effect=run_points), \
                 mock.patch.object(stage, "fit", return_value=pathlib.Path("scratch.bundle")) as fit, \
@@ -262,6 +263,7 @@ class SweepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 unittest.mock.patch.object(fitted_variant, "load_scene"), \
                 unittest.mock.patch.object(fitted_variant, "placed_variant", return_value=job), \
+                unittest.mock.patch("r3d.fit.inputs.fit_inputs"), \
                 unittest.mock.patch.object(stage, "fit") as fit:
             fitted_variant.main(["scene.toml", "--mesh", "paint", "--work", directory, "fit"])
         work = pathlib.Path(directory).resolve()
@@ -287,12 +289,11 @@ class SweepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             point_dir = pathlib.Path(directory) / "cost-0.5"
             target = point_dir.parent / (point_dir.name + ".bundle")
-            scene_path, scene = "scene.toml", object()
             job, inputs = SimpleNamespace(asset_name="scene.entry"), pathlib.Path(directory) / "inputs"
             with unittest.mock.patch.object(stage, "fit", return_value=target) as fit:
                 result = stage.fit_point(
-                    {"cost_weight": 0.5}, point_dir, scene_path, scene, job, inputs)
-            fit.assert_called_once_with(scene_path, scene, job, point_dir,
+                    {"cost_weight": 0.5}, point_dir, job, inputs)
+            fit.assert_called_once_with(job, point_dir,
                                         cost_weight=0.5, smoke=False, target=target, inputs=inputs,
                                         start=inputs / "scene.entry.bundle")
             self.assertEqual(result, {"mesh": str(target)})
@@ -307,7 +308,7 @@ class SweepTests(unittest.TestCase):
             point_dir = pathlib.Path(directory) / "point"
             with unittest.mock.patch.object(stage, "fit", side_effect=fail_fit):
                 with self.assertRaises(RuntimeError) as caught:
-                    stage.fit_point({}, point_dir, "scene", None,
+                    stage.fit_point({}, point_dir,
                                     SimpleNamespace(asset_name="scene.entry"), directory)
             log_path = point_dir / "fit.log"
             log = log_path.read_text()
@@ -430,12 +431,12 @@ class SweepTests(unittest.TestCase):
         start_name = "entry.start.bundle"
         fitted_bytes = mesh_bundle.encode([("scene.entry", mesh_asset.TYPE, mesh_entry())], [])
 
-        def fitter(command):
+        def fitter(command, record):
             out = pathlib.Path(command[command.index("--out") + 1])
             out.mkdir(parents=True)
             self.assertNotIn("--budget", command)
             self.assertIn("--held-out-poses", command)
-            self.assertEqual(command[command.index("--object") + 1], job.object.name)
+            self.assertIs(record, job)
             for key in ("surface_weight", "surface_margin"):
                 self.assertEqual(float(command[command.index("--" + key.replace("_", "-")) + 1]), getattr(recipe, key))
             (out / pathlib.Path(command[command.index("--start") + 1]).name).write_bytes(fitted_bytes)
@@ -450,8 +451,7 @@ class SweepTests(unittest.TestCase):
             target = work / "target.bundle"
             (work / start_name).write_bytes(fitted_bytes)
             with unittest.mock.patch.dict(sys.modules, {"r3d.appearance_simplify": SimpleNamespace(main=fitter)}):
-                stage.fit("scene.toml", SimpleNamespace(camera=SimpleNamespace(components={"camera": SimpleNamespace()})),
-                          job, work, target=target, inputs=work, start=work / start_name)
+                stage.fit(job, work, target=target, inputs=work, start=work / start_name)
             self.assertEqual(target.read_bytes(), fitted_bytes)
 
     def test_the_front_and_knee_keep_the_best_tradeoffs(self):

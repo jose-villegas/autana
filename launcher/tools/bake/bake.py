@@ -851,9 +851,9 @@ def mesh_stage_key(bake, stage, tools):
     return digest(["mesh stage", stage, mesh_recipe(bake.job, bake.scene, tools), code])
 
 
-def fit_recipe(fit):
-    """The fit settings excluding the camera-path scoring recipe."""
-    return {name: value for name, value in vars(fit).items() if name != "score"}
+def record_recipe(record, settings, tools):
+    """A stage's record (r3d/fit/inputs.py) by value, with the import's sources by content."""
+    return {"record": canonical(record), "sources": import_recipe(settings, tools)[1]}
 
 
 def reference_recipe(inputs, tools):
@@ -893,11 +893,13 @@ def stage_keys(job, scene, tools, starts=None, textures=None, weld=False):
     """A mesh key or the start, reference, fit and levels keys of a fitted renderer. `starts` maps
     dependency keys to locked byte digests; each later key waits while its inputs' bytes are unknown.
     References name their own inputs, so fits with different starts may share them. The levels of a mesh with
-    `textures` (r3d/texture/texture_settings) read those and the import's sources, and with weld the weld's code."""
+    `textures` (r3d/texture/texture_settings) read those and the import's sources, and with weld the weld's code.
+    What a fit and its levels read of the scene is their record (r3d/fit/inputs.py), never the scene itself."""
     start = digest(["mesh", mesh_recipe(job, scene, tools), tools["mesh"]])
     keys = {"mesh": start}
     textured = bool(getattr(textures, "materials", None))
     if job.renderer.fit is not None:
+        from r3d.fit.inputs import fit_inputs, source_inputs
         from r3d.reference_set import reference_inputs
 
         inputs = reference_inputs(job, scene)
@@ -908,18 +910,14 @@ def stage_keys(job, scene, tools, starts=None, textures=None, weld=False):
         traced_pose = digest(["traced pose", traced_recipe(recipe), tools["traced_pose"]])
         start_sha256 = None if starts is None or start is None else starts.get(start)
         reference_sha256 = None if starts is None else starts.get(reference)
-        fit_settings = fit_recipe(job.renderer.fit)
-        # Different limits and probe cameras can yield identical input bytes.
-        variant = job.renderer.variant
-        camera = seal_camera(scene)
-        fit_settings.update(triangles=variant.triangles,
-                            ceiling=getattr(variant, "ceiling", None), seal_camera=camera)
+        # Different limits and probe cameras can yield identical input bytes, so the record counts beside them.
         fit = None if start_sha256 is None or reference_sha256 is None else digest(
-            ["fit", reference_sha256, start_sha256, fit_settings, tools["fit"]])
+            ["fit", reference_sha256, start_sha256, record_recipe(fit_inputs(job, scene), job.settings, tools), tools["fit"]])
         fit_sha256 = None if starts is None or fit is None else starts.get(fit)
         levels = None if fit_sha256 is None else digest(
-            ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), camera,
-             tools["levels"], *([canonical(textures), import_recipe(job.settings, tools)[1]] if textured else []),
+            ["levels", fit_sha256, start_sha256, (job.settings.lod, job.settings.meshlet_triangles), seal_camera(scene),
+             tools["levels"], *([canonical(textures), record_recipe(source_inputs(job.settings), job.settings, tools)]
+                                if textured else []),
              *([["weld", tools["weld"]]] if weld else [])])
         keys = {"start": start, "start_sha256": start_sha256, "reference": reference, "reference_pose": reference_pose,
                 "traced_pose": traced_pose,
@@ -979,11 +977,12 @@ def locked_starts(lock, *made):
 def texture_bake(mesh, entry, textures, starts, tools):
     """The texture bake of packed mesh bake `mesh`, entry `entry`, drawing `textures` (r3d/texture/texture_settings):
     its key names the mesh's locked bytes, the textures and the import's sources."""
+    from r3d.fit.inputs import texture_inputs
+
     job = mesh.job
     mesh_sha256 = None if mesh.key is None else starts.get(mesh.key)
-    _settings, sources = import_recipe(job.settings, tools)
     key = None if mesh_sha256 is None else digest(
-        ["texture", mesh_sha256, canonical(textures), sources, tools["texture"]])
+        ["texture", mesh_sha256, canonical(textures), record_recipe(texture_inputs(job), job.settings, tools), tools["texture"]])
     return Bake(output=f"{entry}{TEXTURE_SUFFIX}", source=mesh.source, holder=mesh.holder, kind="texture", key=key,
                 suffix=TEXTURE_SUFFIX, tree=mesh.tree.with_name(f"{entry}{TEXTURE_SUFFIX}"), job=job,
                 scene=mesh.scene, stages={"start": mesh.key, "start_sha256": mesh_sha256, "texture": key, "textures": textures},

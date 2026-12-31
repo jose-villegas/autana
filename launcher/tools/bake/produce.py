@@ -377,6 +377,7 @@ def produce_reference(bake, cache, lock, fresh_references):
 
 
 def produce_fit(bake, cache, lock):
+    from r3d.fit.inputs import fit_inputs
     from r3d.fit.stage import fit
     from r3d.reference_set import unpack_references
 
@@ -386,7 +387,7 @@ def produce_fit(bake, cache, lock):
         inputs = pathlib.Path(work) / "references"
         unpack_references(references.read_bytes(), inputs)
         target = pathlib.Path(work) / bake.output
-        fit(bake.scene.path, bake.scene, bake.job, pathlib.Path(work), target=target, inputs=inputs, start=start)
+        fit(fit_inputs(bake.job, bake.scene), pathlib.Path(work), target=target, inputs=inputs, start=start)
         return record(bake, target, cache, on_gpu=True)
 
 
@@ -436,27 +437,33 @@ def produce(bake, cache, lock=None, blender=None, fresh_references=None):
         return produce_sound(bake, cache)
     if bake.kind == "levels":
         check_environment(("levels", "weld") if bake.stages["weld"] else ("levels",))
+        from r3d.fit.inputs import source_inputs
         from r3d.import_settings import seal_camera
         from r3d.lod.levels_stage import levels
+
+        source = source_inputs(bake.job.settings)
         with tempfile.TemporaryDirectory() as work:
             target = pathlib.Path(work) / bake.output
             fit = input_file(bake, cache, lock or {}).read_bytes()
             if bake.stages["weld"]:
                 from r3d.lod.colour_steps import welded_fit
 
-                fit = welded_fit(fit, bake.stages["textures"], bake.job.settings)
+                fit = welded_fit(fit, bake.stages["textures"], source)
             start = input_file(bake.start, cache, lock or {})
             target.write_bytes(levels(fit, bake.job.asset_name, bake.job.settings.lod,
                                       bake.job.settings.meshlet_triangles, start=start.read_bytes(),
                                       camera=seal_camera(bake.scene), textures=bake.stages["textures"],
-                                      settings=bake.job.settings))
+                                      settings=source))
             return record(bake, target, cache)
     if bake.kind == "texture":
         check_environment(("texture",))
+        from r3d.fit.inputs import texture_inputs
         from r3d.texture.texture_stage import texture
+
         with tempfile.TemporaryDirectory() as work:
             target = pathlib.Path(work) / bake.output
-            target.write_bytes(texture(input_file(bake, cache, lock or {}).read_bytes(), bake.job, bake.stages["textures"]))
+            target.write_bytes(texture(input_file(bake, cache, lock or {}).read_bytes(), texture_inputs(bake.job),
+                                       bake.stages["textures"]))
             return record(bake, target, cache)
     if bake.kind == "colours":
         check_environment(("colours",))

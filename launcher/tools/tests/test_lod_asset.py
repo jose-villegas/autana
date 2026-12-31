@@ -99,11 +99,11 @@ class LodAssetTests(unittest.TestCase):
             job.renderer.fit = SimpleNamespace(steps=1, batch=1, laplacian=0, normal_weight=0,
                                                surface_weight=0, surface_margin=0, budget=len(grid.tris))
             target = work / (job.asset_name + ".fit" + mesh_bundle.SUFFIX)
-            def fit_main(args):
+            def fit_main(args, _record):
                 self.assertNotIn("--lod", args)
                 keep_start(args)
             with mock.patch.dict(sys.modules, {"r3d.appearance_simplify": SimpleNamespace(main=fit_main)}):
-                stage.fit(work / "scene.scene.toml", scene, job, work, start=start, target=target)
+                stage.fit(job, work, start=start, target=target)
             fitted, _ = mesh_bundle.decode(target.read_bytes())
             self.assertNotIn(lod_asset.name_for_mesh(job.asset_name), {name for name, _, _ in fitted})
             final, final_copies = mesh_bundle.decode(levels(target.read_bytes(), job.asset_name, True,

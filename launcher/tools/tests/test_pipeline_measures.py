@@ -216,7 +216,7 @@ class PipelineMeasuresTests(unittest.TestCase):
             inputs = pathlib.Path(directory)
             start = start_file(job, inputs)
             start.touch()
-            result = stage.fit_point({}, inputs / "work", None, None, job, inputs, recorder=recorder)
+            result = stage.fit_point({}, inputs / "work", job, inputs, recorder=recorder)
         self.assertEqual([call.args[0] for call in read.call_args_list], [start, pathlib.Path(result["mesh"])])
         self.assertEqual([(row["step"], row["triangles_in"], row["triangles_out"])
                           for row in recorder.rows], [("fit", 12, 8)])

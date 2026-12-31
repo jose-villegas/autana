@@ -35,6 +35,7 @@ mesh. Nothing here runs on the board.
 | [triangle_sizes_main.c](triangle_sizes_main.c), [report_triangle_sizes.sh](report_triangle_sizes.sh) | The tool over a mesh and a poses file; see [Triangle sizes](#triangle-sizes). |
 | [bake_fidelity.py](bake_fidelity.py) | Re-lights a flat mesh's geometry with chosen sample count, placement and sky rays into a scratch directory, renders it on the host and scores it against the reference; see [shading: flat](../../../docs/render/scene/Scene-Files.md#shading-flat). |
 | [appearance_simplify.py](appearance_simplify.py) | Fits a smooth or flat mesh's vertex positions and colours to probe references with a differentiable rasterizer and splits edges at T-junctions; see [Appearance fit](#appearance-fit). |
+| [fit/command.py](fit/command.py) | Runs that fit by hand on one renderer of a scene |
 | [fit/wave_sweep.py](fit/wave_sweep.py) | Fits coarse wave sheets to fine ones over amplitude × frequency per wave shape and measures flipped triangles, normal error, back-face, dark and hole pixels: `wave_sweep.py --out DIR`, a CSV and heat maps drawn from it. |
 | [objects/](objects/objects_report.py) | Rigid instances, triangles saved and residuals: `objects_report.py SCENE.scene.toml --object NAME --out DIR`. |
 | [lod/colour_steps.py](lod/colour_steps.py) | Draws a fit's small colour steps as one colour before its levels, for the renderers `<scene>.weld.toml` names ([lod/weld_settings.py](lod/weld_settings.py)) |
@@ -305,7 +306,7 @@ run the fit when the machine has several GPUs. With the reference images of
 the training poses:
 
 ```sh
-"$GPU_ENV/bin/python3" launcher/tools/r3d/appearance_simplify.py --scene SCENE.scene.toml --start NAME.bundle \
+"$GPU_ENV/bin/python3" launcher/tools/r3d/fit/command.py --scene SCENE.scene.toml --start NAME.bundle \
     --poses probes.txt --reference reference_probes \
     --held-out-poses probes_held_out.txt --held-out-reference reference_probes_held_out \
     --closure --object NAME --surface-weight 10 --surface-margin 0.25 --out fitted

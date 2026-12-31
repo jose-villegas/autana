@@ -2,7 +2,7 @@
 
 fitted_variant.py prepares the start and the references; this fits the start to them with the renderer's
 recipe (appearance_simplify.py) and writes the renderer's mesh. Everything the fit reads is a named input:
-the start's bytes and the training and closure probe references.
+the start's bytes, the training and closure probe references, and the values of the scene (inputs.py).
 """
 
 import json
@@ -21,12 +21,12 @@ FRONT_WEIGHT = 3.0e4
 DEPTH_WEIGHT = 30.0
 
 
-def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None, inputs=None,
-        start=None):
-    """Fit `start` (the variant's start in `inputs` when None) to the reference set in `inputs` (`work` when
-    None) and write the renderer's mesh to `target`. A carved start bundle fits its rest and its unmasked
-    copies' colours, and checks copy coverage over the held-out poses. Copies keep their geometry and
-    transforms. The start leaves room for seam splits within the variant's drawn and stored limits."""
+def fit(job, work, cost_weight=0.0, smoke=False, target=None, inputs=None, start=None):
+    """Fit `job`, a renderer's record (inputs.fit_inputs), from `start` (the variant's start in `inputs` when None)
+    to the reference set in `inputs` (`work` when None) and write the renderer's mesh to `target`. A carved start
+    bundle fits its rest and its unmasked copies' colours, and checks copy coverage over the held-out poses. Copies
+    keep their geometry and transforms. The start leaves room for seam splits within the variant's drawn and stored
+    limits."""
     from r3d.objects.budget import bundle_count
 
     renderer = job.renderer
@@ -50,7 +50,7 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     start.write_bytes(mesh_bundle.encode(rest, []))
     out = work / "fitted"
     steps = min(recipe.steps, 8) if smoke else recipe.steps
-    command = ["--scene", str(scene_path), "--start", str(start),
+    command = ["--start", str(start),
                "--hidden-cards", json.dumps(hidden_cards(bundle_entries, copies))]
     sets = fit_sets()
     for poses, reference in sets.training:
@@ -61,8 +61,7 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     command += ["--out", str(out),
                 "--steps", str(steps), "--batch", str(recipe.batch),
                 "--laplacian", str(recipe.laplacian), "--normal-weight", str(recipe.normal_weight),
-                "--object", job.object.name, "--surface-weight", str(recipe.surface_weight),
-                "--surface-margin", str(recipe.surface_margin)]
+                "--surface-weight", str(recipe.surface_weight), "--surface-margin", str(recipe.surface_margin)]
     drawn_rows = drawn_copies(bundle_entries, copies)
     if drawn_rows or any(kind == curve_asset.TYPE and curve_asset.HEADER.unpack_from(data)[0]
                          for _name, kind, data in bundle_entries):
@@ -74,7 +73,7 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
                     "--cost-weight", str(cost_weight)]
     from r3d.appearance_simplify import main as fit_main
 
-    fit_main(command)
+    fit_main(command, job)
     if target is None:
         target = pathlib.Path(work) / f"{job.asset_name}.bundle"
     fitted_entries, _ = mesh_bundle.decode((out / start.name).read_bytes())
@@ -108,7 +107,7 @@ def fit(scene_path, scene, job, work, cost_weight=0.0, smoke=False, target=None,
     return target
 
 
-def fit_point(point, point_dir, scene_path, scene, job, inputs, smoke=False, target=None, recorder=None):
+def fit_point(point, point_dir, job, inputs, smoke=False, target=None, recorder=None):
     import contextlib
     import traceback
     from r3d.worker_pool import NULL_RECORDER
@@ -124,7 +123,7 @@ def fit_point(point, point_dir, scene_path, scene, job, inputs, smoke=False, tar
     try:
         with recorder.step("fit", triangles, gpu=True) as step:
             with log_path.open("w") as output, contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-                mesh = fit(scene_path, scene, job, pathlib.Path(point_dir),
+                mesh = fit(job, pathlib.Path(point_dir),
                        cost_weight=point.get("cost_weight", 0.0), smoke=smoke, target=target, inputs=inputs, start=start)
             if recording:
                 step["triangles_out"] = len(read_lit_mesh(mesh).tris)
