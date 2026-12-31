@@ -248,11 +248,14 @@ panels blur, and its round vent, still a disc without `walls`, is only spots.
 |---|---|
 | Panes, blinds and frames the outline closes around | Go with the wall, each part whole |
 | A cut-out behind the wall, such as a curtain in a window | Shows in the picture and leaves the mesh, unless a card may replace it |
-| A part that sticks out, or that something staying a mesh rests against | Stays a mesh |
-| A passage a sight line runs through | Stays open |
+| A door or a closed shop entrance, open to the ground in the outline | Goes with the wall when what closes it lies no deeper than `BEHIND` |
+| A part that sticks out | Stays a mesh, whole |
+| A part that something staying a mesh meets in front of the wall | Stays a mesh too, unless that thing also reaches back to the wall there: then printing the part flat opens no gap |
+| A passage a sight line runs through, an entrance set deeper | Stays open |
 | A sign that `pictures` took | Keeps its place, cut out of the wall |
 
-Walls of one main material share pages.
+Walls of one main material share pages. A door has tiles of its own, so a dark
+one can go on another page than the light stone around it: a page has 16 colours.
 
 ### What stays a mesh
 
@@ -264,8 +267,8 @@ Walls of one main material share pages.
 
 Only the last has a line in the bake log.
 
-A front is not always taken whole: a door, a window surround, an open shutter or
-a deep shop window can stay partly or wholly triangles beside its wall's picture.
+A front is not always taken whole: a window surround, an open shutter or a deep
+shop entrance can stay partly or wholly triangles beside its wall's picture.
 
 Every length in [`source/walls.py`](../../../launcher/tools/r3d/source/walls.py)
 counts in texels. A shorter `texel` therefore makes a sharper picture on more
