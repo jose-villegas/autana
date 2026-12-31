@@ -49,27 +49,27 @@ own with:
 python launcher/tools/render/bake_steps.py SCENE.scene.toml [--mesh NAME]
 ```
 
-<!-- generated: bake-steps sha256=ebfc38d9c8ecd2ca83ce786d3bc561769499f52cb9d09aba00060c0fd54562c7 -->
+<!-- generated: bake-steps sha256=2695ccb79a0d5b44c01941b29d2b5f332d6d231a7cadf7a24b46cd92dfc4012a -->
 ![Bake steps](../../images/render/gpu/bake-steps.png)
 
-Peak memory: 9.8 GiB of RAM (in meshlets) and 5.4 GiB of VRAM (in fit).
+Peak memory: 7.8 GiB of RAM (in simplify) and 5.4 GiB of VRAM (in fit).
 
 <details><summary>Bake steps</summary>
 
 | Variant | Step | Share of variant | Triangles in | Triangles out | Peak RAM MiB | Peak VRAM MiB |
 |---|---|---|---|---|---|---|
-| fit-start | source load | 0% | 0 | 262267 | 1616.8 | not available |
-| fit-start | stacked copies | 0% | 262267 | 262267 | 1627.6 | not available |
-| fit-start | alpha mask | 0% | 262267 | 245465 | 1627.6 | not available |
-| fit-start | cards | 87% | 262267 | 300 | 6285.8 | not available |
-| fit-start | midsurface | 0% | 227342 | 181580 | 5623.0 | not available |
-| fit-start | visibility | 0% | 181580 | 168041 | 5624.5 | not available |
-| fit-start | thin | 0% | 168041 | 169870 | 5624.5 | not available |
-| fit-start | light | 1% | 169870 | 651231 | 5624.6 | not available |
-| fit-start | simplify | 12% | 651231 | 23836 | 6228.2 | not available |
-| fit-start | meshlets | 0% | 27015 | 29502 | 10082.8 | not available |
-| fit-start | write | 0% | 23836 | 23836 | 9799.4 | not available |
-| fit | fit | 100% | 23836 | 24392 | 7771.2 | 5516.0 |
+| fit-start | source load | 1% | 0 | 262267 | 1636.9 | not available |
+| fit-start | stacked copies | 0% | 262267 | 262267 | 1632.8 | not available |
+| fit-start | alpha mask | 0% | 262267 | 245465 | 1635.3 | not available |
+| fit-start | cards | 18% | 262267 | 300 | 2244.9 | not available |
+| fit-start | midsurface | 0% | 227342 | 181580 | 2060.8 | not available |
+| fit-start | visibility | 1% | 181580 | 168041 | 2299.5 | not available |
+| fit-start | thin | 0% | 168041 | 169870 | 2126.2 | not available |
+| fit-start | light | 10% | 169870 | 651231 | 3991.9 | not available |
+| fit-start | simplify | 68% | 651231 | 23586 | 8037.2 | not available |
+| fit-start | meshlets | 2% | 26765 | 29209 | 7689.6 | not available |
+| fit-start | write | 0% | 23586 | 23586 | 7689.6 | not available |
+| fit | fit | 100% | 23586 | 23720 | 7807.0 | 5516.0 |
 
 </details>
 <!-- /generated: bake-steps -->
