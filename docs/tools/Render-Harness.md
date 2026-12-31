@@ -431,6 +431,12 @@ poses call `camera_cut(camera_active())`. The debug observer still controls
 the second draw. Directors, constraints and animators keep running. A distant
 actor seen close up in flight keeps the scene camera's animation cadence.
 
+`render_context_depth()` hands out the drawn frame's depth, 16 bits a pixel, with its size, pitch
+and scale (`render_depth_t`), to test a mark over the picture against what was drawn. It is there
+exactly when `render_context_info()` has a `kept` view. Before the first frame, after a camera cut
+or a close, and on a generated frame its pixels are NULL, and a caller draws its marks untested. In a debug view that draws a second view, the depth is that view's, from
+`render_context_observer_pose()`.
+
 Declare each slot once in `RENDER_EXPORTS`. A changed signature, order or
 meaning needs a new `AUTANA_RENDER_INTERFACE` and a matching consumer.
 Keep the first two words fixed. For shared structs list each accessed

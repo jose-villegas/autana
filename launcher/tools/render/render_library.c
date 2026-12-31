@@ -3,6 +3,7 @@
 #include "app/app_arena.h"
 #include "asset/asset_store_backend.h"
 #include "render/record/frame_record.h"
+#include "render/view/raster_lines.h"
 
 static const render_format_t formats[] = {
 #include "render_formats.inc"
@@ -27,6 +28,17 @@ render_context_info(const render_context_t* context) {
                                    .width = context->raster.width,
                                    .height = context->raster.height,
                                    .kept = context->kept ? &context->kept_view : NULL};
+}
+
+static render_depth_t
+render_context_depth(const render_context_t* context) {
+    if (context == NULL || !context->kept) {
+        return (render_depth_t){0};
+    }
+    raster_lines_depth_t depth;
+    raster_lines_depth(&depth, &context->raster, context->raster.destination_width, context->raster.destination_height,
+                       0);
+    return (render_depth_t){.image = depth.drawn, .depth_near = depth.depth_near};
 }
 
 static void

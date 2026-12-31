@@ -1,9 +1,13 @@
 /* Load the shared host and exercise consecutive runs or, with room.apak, camera cuts and flight. */
 #include "render_library.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define CARD_Z          6.0F /* where test_scene_viewer.py's card stands, in the engine's z */
+#define DEPTH_TOLERANCE 0.001F
 
 static void
 draw(const provider_frame_t* frame) {
@@ -174,6 +178,72 @@ check_picture(const render_library_t* api, entity_t camera, transformf_t pose) {
     return ok;
 }
 
+/* The nearest drawn view depth, 0 when nothing is drawn or there is no depth. */
+static float
+nearest_depth(render_depth_t depth) {
+    uint16_t nearest = R3D_DEPTH_EMPTY;
+    for (int y = 0; depth.image.pixels != NULL && y < depth.image.height; y++) {
+        const uint16_t* row = image_row(&depth.image, y);
+        for (int x = 0; x < depth.image.width; x++) {
+            nearest = row[x] > nearest ? row[x] : nearest;
+        }
+    }
+    return nearest == R3D_DEPTH_EMPTY ? 0 : depth.depth_near * (float)R3D_DEPTH_NEAREST / (float)nearest;
+}
+
+/* The camera looks straight at the card, so the nearest depth is the distance to the card's plane. */
+static bool
+check_depth_of_card(const render_library_t* api, const render_context_t* context) {
+    const render_depth_t depth = api->render_context_depth(context);
+    const render_context_info_t info = api->render_context_info(context);
+    if (depth.image.pixels == NULL || info.kept == NULL || depth.image.format != IMAGE_U16
+        || depth.image.width != info.width || depth.image.height != info.height) {
+        fprintf(stderr, "no depth of the drawn frame at its size\n");
+        return false;
+    }
+    const float expected = (CARD_Z - info.kept->position.z) * info.kept->forward.z;
+    const float found = nearest_depth(depth);
+    if (fabsf(found - expected) > DEPTH_TOLERANCE * expected) {
+        fprintf(stderr, "the card is %g away, its depth says %g\n", (double)expected, (double)found);
+        return false;
+    }
+    return true;
+}
+
+static bool
+check_depth(const render_library_t* api, render_host_checkpoint_t* start, transformf_t pose) {
+    const render_context_t* context = api->render_scene_provider()->render_context();
+    step(api, 1);
+    bool ok = check_depth_of_card(api, context);
+    pose.position.z += (CARD_Z - pose.position.z) / 2;
+    api->scene_set_view_pose(&pose);
+    step(api, 1);
+    ok &= check_depth_of_card(api, context);
+    api->scene_set_view_pose(NULL);
+    ok &= api->render_host_restore(start) && check_depth_of_card(api, context);
+    api->camera_cut(api->camera_active());
+    if (api->render_context_depth(context).image.pixels != NULL) {
+        fprintf(stderr, "a cut camera keeps the depth\n");
+        ok = false;
+    }
+    return api->render_host_restore(start) && ok;
+}
+
+/* Ends the run's checkpoints: they hold no generated picture. */
+static bool
+check_generated_depth(const render_library_t* api) {
+    render_context_t* context = api->render_scene_provider()->render_context();
+    api->director_play(api->camera_director(api->camera_active()));
+    step(api, 1);
+    context->generating = true;
+    step(api, 1);
+    if (!context->frame.generated || api->render_context_depth(context).image.pixels != NULL) {
+        fprintf(stderr, "no generated frame, or it has the depth of the drawn one\n");
+        return false;
+    }
+    return true;
+}
+
 /* A placed camera moves on, its level picks spread over frames; a host that jumped it cuts, and the next step
  * picks every instance's level for the new view. */
 static bool
@@ -186,13 +256,15 @@ check_camera_jump(const render_library_t* api, const char* packs) {
     }
     const render_context_t* context = api->render_scene_provider()->render_context();
     const entity_t camera = api->camera_active();
+    const bool early = api->render_context_depth(context).image.pixels != NULL;
     step(api, 1);
     render_host_checkpoint_t* held = api->render_host_save();
-    bool ok = held != NULL;
+    bool ok = held != NULL && !early;
     transformf_t pose = api->transform_local(camera);
     pose.position.x += 1;
     pose.cached = false;
     if (ok) {
+        ok &= check_depth(api, held, pose);
         ok &= check_flight(api, held, camera, pose);
         ok &= check_views(api, pose);
         ok &= check_camera_switch(api, held, camera, pose);
@@ -211,7 +283,10 @@ check_camera_jump(const render_library_t* api, const char* packs) {
         ok = false;
     }
     api->render_host_checkpoint_free(held);
+    ok &= check_generated_depth(api);
     ok &= api->render_host_close();
+    ok &=
+        api->render_context_depth(context).image.pixels == NULL && api->render_context_depth(NULL).image.pixels == NULL;
     api->render_library_shutdown();
     remove("test.bmp");
     return ok;

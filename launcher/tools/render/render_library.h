@@ -11,6 +11,8 @@
 #include "core/tune.h"
 #include "edit/director_edit.h"
 #include "hash/name_hash64.h"
+#include "image/image.h"
+#include "render/r3d_span.h"
 #include "render/record/frame_record_format.h"
 #include "render/texture/r3d_texture.h"
 #include "render_host.h"
@@ -23,13 +25,22 @@
 #include "scene_viewer.h"
 #include "stream/stream_provider.h"
 
-#define AUTANA_RENDER_INTERFACE 5
+#define AUTANA_RENDER_INTERFACE 6
 
 typedef struct {
     int debug_view;
     int width, height;
     const render_view_t* kept;
 } render_context_info_t;
+
+/* The drawn frame's depth, in raster pixels turned as render_context_info().kept
+ * is; no pixels when `kept` is NULL. A stored d is the view depth
+ * depth_near * R3D_DEPTH_NEAREST / d (raster_depth_near()); R3D_DEPTH_EMPTY is
+ * nothing drawn. Borrowed until the next step, restore or close. */
+typedef struct {
+    image_t image; /* IMAGE_U16 */
+    float depth_near;
+} render_depth_t;
 
 #define RENDER_EXPORTS(X)                                                                                              \
     X(const frame_provider_t*, render_scene_provider, (void))                                                          \
@@ -90,6 +101,7 @@ typedef struct {
     X(bool, renderer_set_textured, (entity_t, bool, scene_failure_t*))                                                 \
     X(bool, r3d_texture_texturing_always, (const r3d_mesh_texturing_t*))                                               \
     X(render_context_info_t, render_context_info, (const render_context_t*))                                           \
+    X(render_depth_t, render_context_depth, (const render_context_t*))                                                 \
     X(bool, asset_store_set_folder, (const char*))                                                                     \
     X(void, render_library_shutdown, (void))
 
@@ -178,6 +190,11 @@ static const size_t render_layout[] = {
     STRUCT(anim_track_t, times, values, count, width, interp, quaternion),
     FIELDS(r3d_lit_mesh_t, texturing),
     STRUCT(render_context_info_t, debug_view, width, height, kept),
+    STRUCT(render_depth_t, image, depth_near),
+    STRUCT(image_t, pixels, format, width, height, pitch),
+    IMAGE_U16,
+    R3D_DEPTH_EMPTY,
+    R3D_DEPTH_NEAREST,
     RENDER_DEBUG_VIEW_SHADED,
     FIELDS(render_debug_view_t, second_view),
     FIELDS(lens_t, half_fov_short_tan, near_z, shift),
