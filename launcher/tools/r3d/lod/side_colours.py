@@ -26,11 +26,13 @@ def finest_colours(mesh):
 
 def corner_sides(tris, normals):
     """`tris` (T x 3 vertices, unit face `normals`) with one vertex per side of each corner, and the vertex each
-    came from: the faces around a corner split where none of one part is within SIDE_COS of any of the other."""
+    came from: the faces around a corner split where none of one part is within SIDE_COS of any of the other.
+    A face without area has no side and keeps its vertices."""
     out, source = tris.copy(), list(range(int(tris.max()) + 1))
     corners = tris.reshape(-1)
     order = np.argsort(corners, kind="stable")
     for slots in np.split(order, np.flatnonzero(np.diff(corners[order])) + 1):
+        slots = slots[normals[slots // 3].any(axis=1)]
         around = normals[slots // 3]
         near = around @ around.T > SIDE_COS
         if near.all():
