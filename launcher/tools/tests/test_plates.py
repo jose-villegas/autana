@@ -363,6 +363,19 @@ class Plates(unittest.TestCase):
         src.tri_o[:] = 0
         self.assertFalse(joined(src, drawn=[], eyes=above), "the object's own part blocks even where it rises out")
 
+    def test_a_strip_stays_buried_when_it_only_rises_outside_the_outline(self):
+        for at, found in [(35, False), (15, True)]:
+            with self.subTest(at=at):
+                src = panels(count=2)
+                # A strip along the gap with an upright flange welded across it at y = `at`.
+                strip = [[x, y, z] for y, z in [(0, 0), (at, 0), (at, 10)] for x in (20.25, 20.75)]
+                added = [[0, 1, 2], [1, 3, 2], [2, 3, 4], [3, 5, 4]]
+                src.tri_v = np.vstack([src.tri_v, len(src.p) + np.array(added)])
+                src.p = np.vstack([src.p, strip])
+                src.tri_m = np.zeros(len(src.tri_v), int)
+                src.tri_o = np.repeat([0, 1], [4, 4])
+                self.assertEqual(bool(joined(src, drawn=[], eyes=[100])), found)
+
     def test_only_a_foreign_strip_gets_the_depth_tolerance(self):
         for off, own in [(0., False), (.01, True)]:
             with self.subTest(off=off):
@@ -419,6 +432,22 @@ class Plates(unittest.TestCase):
         self.assertGreater(loses.before, 200)
         self.assertGreater(loses.after, 0)
         self.assertEqual(keeps.after, 0)
+
+    def test_two_planes_cannot_both_leave_a_rail_to_the_face_the_other_removes(self):
+        src = panels()
+        size, count = len(src.p), len(src.tri_v)
+        rail = [[90 + 23 * (k & 1), 10 + 4 * ((k >> 1) & 1), -4 * (k >> 2)] for k in range(8)]
+        src.tri_v = np.vstack([src.tri_v, src.tri_v + size, 2 * size + BOX_FACES])
+        src.p = np.vstack([src.p, src.p + [141, 0, 0], rail])
+        src.tri_m = src.tri_o = np.zeros(len(src.tri_v), int)
+        # Each face belongs to one panel and covers the whole rail on its way to the other.
+        faces = [[[20, 0, .1], [140, 12, .1], [20, 30, .1]], [[183, 0, .1], [183, 30, .1], [63, 12, .1]]]
+        far = np.arange(count, 2 * count)
+        for drawn, found in [(far, [0]), (np.arange(count, len(src.tri_v)), [0, count])]:
+            with self.subTest(rail=len(drawn) > count):
+                chosen = offers(src, drawn=drawn, faces=faces, eyes=[250])
+                self.assertEqual([offer.plate.rows.min() for offer in chosen], found)
+                self.assertGreater(chosen[0].cost, 0)
 
     def test_a_neighbour_with_its_own_plane_is_not_lost(self):
         src = panels()
