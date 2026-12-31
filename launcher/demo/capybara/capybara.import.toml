@@ -2,7 +2,7 @@
 # The .blend is the source of truth: bake/bake.py exports it to glTF with these clips.
 [source]
 path = "capybara.blend"
-credit = "Capybara model by Javiera Krinfokai, for this project only; see copyright.txt."
+credit = "Capybara model by Javiera Krinfokai, for Autana and Loupe only; see copyright.txt."
 clips = ["idle", "walk", "walk_fast", "gallop", "half_bound",
          "glance", "ear_flick"]
 
