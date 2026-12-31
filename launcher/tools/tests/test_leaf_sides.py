@@ -60,6 +60,11 @@ class LeafSides(unittest.TestCase):
     def test_a_listed_solid_material_stays_double(self):
         self.assertEqual(source((QUAD, QUAD_FACES, 0), textures=(SOLID,), listed={"m0", "absent"}).double_sided, {"m0"})
 
+    def test_a_triangle_without_a_material_is_no_leaf(self):
+        for textures in ((), (CUT,)):
+            with self.subTest(materials=len(textures)):
+                self.assertFalse(source((QUAD, QUAD_FACES, -1), textures=textures).two_sided)
+
 
 @needs_llvm
 class SidedLight(unittest.TestCase):

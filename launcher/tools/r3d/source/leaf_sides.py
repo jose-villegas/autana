@@ -16,7 +16,8 @@ SUFFIX = ".double"
 def leaf_rows(src):
     """The mask of the cut-out triangles drawn from both sides."""
     double = np.zeros(len(src.tri_v), dtype=bool)
-    rows = np.flatnonzero(alpha_tested(src.textures)[src.tri_m])
+    # A triangle without a material is numbered -1, which reads the last entry.
+    rows = np.flatnonzero(np.append(alpha_tested(src.textures), False)[src.tri_m])
     if not len(rows):
         return double
     group = np.unique(np.column_stack([src.tri_m[rows], src.tri_o[rows]]), axis=0, return_inverse=True)[1].reshape(-1)

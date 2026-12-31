@@ -23,7 +23,7 @@ class IrradianceSplitTests(unittest.TestCase):
     @needs_llvm
     def test_baked_grid_reconstructs_and_occluded_probes_have_no_sun(self):
         solid = box([4, 4, 4])
-        source = SimpleNamespace(p=solid.vertices, tri_v=solid.faces)
+        source = SimpleNamespace(p=solid.vertices, tri_v=solid.faces, double_sided=frozenset())
         points = np.array([[-5., 0., -5.], [0., 0., -5.], [5., 0., -5.],
                            [-5., 0., 0.], [0., 0., 0.], [5., 0., 0.]])
         dims = (2, 1, 3)
