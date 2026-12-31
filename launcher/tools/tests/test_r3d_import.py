@@ -1258,7 +1258,7 @@ class LocalSourceTests(unittest.TestCase):
 
         start, reference, fit, _ = keys("probes = {}\n")
         probed = keys("probes = { spacing = 2.0 }\n")
-        self.assertEqual(probed[0], start, "probes moved the start's key")
+        self.assertNotEqual(probed[0], start, "the start chooses its planes on the probes")
         self.assertNotEqual(probed[1], reference, "probes left the reference key alone")
         self.assertNotEqual(probed[2], fit)
         self.assertNotEqual(keys("probes = { spacing = 3.0 }\n")[1], probed[1], "the spacing is not in the key")

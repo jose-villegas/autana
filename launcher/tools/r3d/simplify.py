@@ -3,6 +3,7 @@
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
+from itertools import count
 import math
 import pathlib
 import sys
@@ -119,6 +120,7 @@ class Allocation:
     # Each object's diagonal with the faces it gave to pictures, 0 where it gave none.
     whole_diagonals: object = None
     skirts: SkirtEdges | None = field(init=False, default=None)
+    last_repair: object = field(init=False, default=None)
 
 
 def simplify(pos, rgb, tris, labels, triangles, *, colour_deviation, seal_seams=False,
@@ -428,6 +430,8 @@ def _carved_shapes(pos, tris, labels, tri_o, selected, locks, single, parts):
 
 @dataclass
 class _Pass:
+    # Compare only surviving rounds: _seal_between can roll several passes back together.
+    repair_order = count()
     rows: np.ndarray
     locks: np.ndarray
     run: object
@@ -436,6 +440,7 @@ class _Pass:
     grow: bool = False
 
     def __post_init__(self):
+        self.last_repair = None
         self.result, self.row, self.meshes = self.run(())
         original = self.row['output_triangles']
         self.limit = max(original, self.target)
@@ -461,6 +466,9 @@ class _Pass:
                 count = row['output_triangles']
                 fits = count <= self.limit and (not self.exact or count == self.limit)
                 if np.all(self.cost(row) - self.cost() <= room) if adds else fits:
+                    cost = int(self.cost(row)[0] - self.cost()[0])
+                    if adds and cost > 0:
+                        self.last_repair = next(self.repair_order), self.meshes, meshes, cost
                     self.limit, self.added = max(self.limit, count), added
                     self.result, self.row, self.meshes = result, row, meshes
                     self.pins = together
@@ -926,6 +934,12 @@ def _simplify_meshes(pos, rgb, tris, labels, tri_o, triangles, allocation, devia
         costs = {piece.name: (max(0, row['output_triangles'] - budget.counts[piece.name]), row['stored_meshes'])
                  for (_, piece), row in zip(prototypes, shared)}
     allocate.check(drawn + reserve, stored + reserve, triangles, allocation.ceiling)
+
+    paid = max((run for run in passes if run.last_repair), key=lambda run: run.last_repair[0], default=None)
+    if paid is not None:
+        _, before, after, cost = paid.last_repair
+        parts = np.unique(np.column_stack([tri_o[paid.rows], labels[paid.rows]]), axis=0)
+        allocation.last_repair = parts, before, after, cost
 
     shade = allocation.shade_shared or allocation.shade
     for shape in shapes:
