@@ -404,6 +404,36 @@ class ProbeTests(unittest.TestCase):
                 else:
                     self.assertEqual(keys[item.output], item.key)
 
+    def test_scene_probes_come_from_the_renderer_that_takes_bounced_light(self):
+        from r3d import sh_probe_settings
+        from r3d.build_pack import pack_jobs
+        from r3d.import_settings import SettingsError
+        from tests.test_bake import AnyStart
+        from tests.test_r3d_import import HEAD, INDIRECT, OUTPUT, camera, renderer, sun_object, write_import, write_scene
+
+        baked = renderer(extra='bake = true\n')
+        unbaked = renderer('prop.import.toml')
+        animated = renderer('animal.import.toml').replace('mesh_renderer', 'skinned_renderer')
+
+        def probes(objects):
+            with tempfile.TemporaryDirectory() as work:
+                write_import(work)
+                for name in ('prop', 'animal'):
+                    write_import(work, f'{name}.import.toml', output=OUTPUT.replace('"mesh"', f'"{name}"'))
+                scene = write_scene(work, ''.join(objects) + sun_object() + camera(region=False), HEAD + INDIRECT)
+                scene.with_name('scene' + sh_probe_settings.REQUEST_SUFFIX).write_text('directions = 16\n')
+                found = bake.bakes_in(*pack_jobs([scene]), AnyStart())
+                return [item for item in found if item.kind == 'sh_probes']
+
+        alone, = probes([baked])
+        for others in ([unbaked], [animated], [unbaked, animated]):
+            for objects in ([baked, *others], [*others, baked]):
+                with self.subTest(objects=objects):
+                    item, = probes(objects)
+                    self.assertEqual((item.output, item.key), ('scene.shpr', alone.key))
+        with self.assertRaisesRegex(SettingsError, 'SH probes need a baked renderer that takes bounced light'):
+            probes([baked + 'indirect = false\n', animated])
+
     def test_pack_mirrors_source_record_once(self):
         from asset.asset_pack import parse_pack
         from asset import table_asset

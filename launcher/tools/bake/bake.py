@@ -1019,7 +1019,7 @@ def bakes_in(packs, jobs, starts=None):
     if starts is None:
         starts = locked_starts(read_lock())
     tools = ToolDigests()
-    found, exports, fit_starts, references, probes = [], {}, {}, {}, {}
+    found, exports, fit_starts, references, probes, unlit = [], {}, {}, {}, {}, set()
     for name, entries in sorted(packs.items()):
         for entry, source in sorted(entries.items()):
             if source.name.endswith(sound_asset.SUFFIX):
@@ -1040,7 +1040,10 @@ def bakes_in(packs, jobs, starts=None):
                 exports.setdefault(export.key, export)
             from r3d.sh_probe_settings import load as load_sh_probes, recipe, SUFFIX
 
-            if scene is not None and load_sh_probes(scene.path) is not None:
+            asks_probes = scene is not None and load_sh_probes(scene.path) is not None
+            if asks_probes and (job.bake is None or job.bake.indirect is None):
+                unlit.add(scene.path)  # an animated or unbaked mesh has no bounced light to trace probes from
+            elif asks_probes:
                 from r3d.scene_name import scene_id
 
                 probe_recipe = recipe(job, scene, import_recipe(job.settings, tools)[1])
@@ -1093,6 +1096,8 @@ def bakes_in(packs, jobs, starts=None):
                 found.append(texture)
             if fitted:
                 found.append(colours_bake(mesh, reference, texture, f"{entry}{suffix}", starts, tools))
+    for path in sorted(unlit - probes.keys()):
+        raise SettingsError(f"{path}: SH probes need a baked renderer that takes bounced light")
     return list(exports.values()) + list(fit_starts.values()) + list(references.values()) + list(probes.values()) + found
 
 

@@ -38,7 +38,8 @@ flowchart LR
     project --> direct[Add direct lights] --> dilate[Dilate] --> encode[Encode]
 ```
 
-Only the requesting import's source is traced.
+Only the source of the baked renderer that takes bounced light is traced; a scene
+without one is refused. Skinned and unbaked meshes in the scene do not shape its grid.
 
 ProbeViews supplies the jittered cell grid, classification and relocation.
 The record addresses regular cell centres; tracing uses relocated positions.
