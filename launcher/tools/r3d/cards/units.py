@@ -8,6 +8,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from r3d import log
+from r3d.cards.bake import QUAD_TRIANGLES
 from r3d.cards.pages import PAGE_MASK_SIDE
 from r3d.objects.view_raster import polygon_mask
 from r3d.geometry import WELD_TOLERANCE, grouped_indices, object_groups, principal_frame, weld_map
@@ -385,7 +386,8 @@ def find_units(positions, triangles, owners, dropped, *, tested=None, owned=None
             part = rows[indices]
             indices, faces = np.unique(triangles[part], return_inverse=True)
             vertices = positions[indices]
-            masked = dropped[part].all()
+            # A cut-out quad is one picture: judged a triangle at a time, half of it would draw as a solid wedge.
+            masked = dropped[part].any() if len(part) == len(QUAD_TRIANGLES) else dropped[part].all()
             if masked or (len(part) >= LATTICE_MEMBERS_MIN and (tested is None or not tested[part].any())):
                 _, axes, local = principal_frame(vertices)
                 frame = axes[:, ::-1].copy()

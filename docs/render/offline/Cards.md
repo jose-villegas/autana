@@ -31,8 +31,10 @@ simplifying. The full source still casts shadows and bounces light.
    to the remaining faces, favouring visible area across [probes](Mesh-Import.md#probes).
 5. **Fully masked parts.** The [alpha mask](Mesh-Import.md#alpha_mask) can
    drop both triangles of a fence even when its texture contains visible
-   bars. Unclaimed parts get another chance, ranked by visible training
-   pixels per drawn triangle within `CARD_FALLBACK_SHARE` of the budget.
+   bars. A cut-out quad counts as masked when it drops either triangle: the
+   other alone would draw as a solid wedge. Unclaimed parts get another
+   chance, ranked by visible training pixels per drawn triangle within
+   `CARD_FALLBACK_SHARE` of the budget.
 
 The importer and camera references identify a `unit` by source object
 name and zero-based index within that object. A material match lists
