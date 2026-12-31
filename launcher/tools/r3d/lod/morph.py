@@ -160,8 +160,8 @@ def read_targets(mesh):
     (lit_mesh.read_lit_mesh): the target, and the coarse triangle and two
     corner weights where it lands, (rows, 3) ints; None for a face-coloured
     mesh, whose colours are per triangle. Rows of a cluster without a parent
-    group target themselves, and rows at one position under one parent share
-    a target."""
+    group target themselves. Rows at one position under one parent share a
+    target, but each lands on its own side of a fold there."""
     pos = np.asarray(mesh.pos, dtype=np.int64)
     target = pos.copy()
     landing = None if mesh.face_colors is not None else np.zeros((len(pos), 3), dtype=np.int64)
@@ -188,9 +188,10 @@ def read_targets(mesh):
         moved[kept >= 0] = unique[kept[kept >= 0]]
         target[rows] = moved[at]
         if landing is not None:
-            _, triangle, bary = surface.land(moved, normals, reach)
+            facing = vertex_normals(pos[rows].astype(np.float64), np.searchsorted(rows, tris))
+            _, triangle, bary = surface.land(moved[at], facing, reach)
             first, second = landing_weights(bary)
-            landing[rows] = np.c_[triangle, first, second][at]
+            landing[rows] = np.c_[triangle, first, second]
     held = shared_rows(mesh)
     target[held] = pos[held]
     return target, landing

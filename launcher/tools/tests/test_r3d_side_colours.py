@@ -8,10 +8,12 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from r3d import lit_mesh
+from r3d import lit_mesh, morph_asset
 from r3d.lod import seen_triangles as cull
 from r3d.lod.bake_levels import bake_lit_mesh
-from r3d.lod.side_colours import finest_colours, split_sides
+from r3d.lod.morph import read_targets
+from r3d.lod.side_colours import corner_sides, finest_colours, split_sides
+from r3d.mesh_asset import LOD_NONE
 
 SIDE = 16
 LIT, DARK = np.array([200.0, 60.0, 50.0]), np.array([60.0, 18.0, 15.0])
@@ -58,6 +60,30 @@ class SideColoursTest(unittest.TestCase):
         split_sides(mesh, finest_colours(mesh))
         np.testing.assert_array_equal(coarse_faces(mesh)[0], before)
         self.assertEqual((list(mesh.lod), [c[2:4] for c in mesh.clusters]), (lod, clusters))
+
+    def test_a_rim_row_blends_toward_its_own_sides_colour(self):
+        mesh = sheet()
+        split_sides(mesh, finest_colours(mesh))
+        _, landing = read_targets(mesh)
+        rgb, rim, wrong = np.asarray(mesh.rgb, dtype=float), np.asarray(mesh.pos)[:, 2] == 0, []
+        for (first, count, *_), (_, parent) in zip(mesh.clusters, mesh.lod):
+            for row in np.arange(first, first + count)[rim[first:first + count]] if parent != LOD_NONE else ():
+                triangle, one, two = landing[row]
+                weights = np.array([one, two, morph_asset.WEIGHT_WHOLE - one - two]) / morph_asset.WEIGHT_WHOLE
+                wrong.append(np.abs(weights @ rgb[mesh.tris[triangle]] - rgb[row]).max())
+        self.assertGreater(len(wrong), 100)
+        self.assertLess(max(wrong), 6)
+
+    def test_a_face_without_area_is_no_side(self):
+        up, down, none = [0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.0, 0.0, 0.0]
+        tris = np.array([[0, 1, 1], [0, 1, 2], [0, 2, 1]])
+        sided, source = corner_sides(tris, np.array([none, up, down]))
+        np.testing.assert_array_equal(sided[:2], tris[:2])
+        np.testing.assert_array_equal(source[sided[2]], tris[2])
+        self.assertEqual(source.tolist(), [0, 1, 2, 0, 1, 2])
+        flat, source = corner_sides(tris[:2], np.array([none, up]))
+        np.testing.assert_array_equal(flat, tris[:2])
+        self.assertEqual(len(source), 3)
 
     def test_no_more_corners_split_than_the_format_has_room_for(self):
         for room in (0, 3):
