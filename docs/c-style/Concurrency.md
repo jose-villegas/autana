@@ -54,7 +54,7 @@ updates ([`touch.c:45`](../../launcher/main/input/touch/touch.c#L45)).
 ## Atomics and volatile
 
 - Use `volatile` only for a lone flag one side writes and the other reads ([`touch.c:53`](../../launcher/main/input/touch/touch.c#L53)); it orders nothing between cores.
-- Publish data behind a flag with a release store and an acquire load (`frame_watch.c` lines 94 and 201).
+- Publish data behind a flag with a release store and an acquire load (`frame_watch.c` lines 94 and 225).
 - Use `memory_order_relaxed` only for counters nothing else depends on.
 
 ## Starting tasks

@@ -426,6 +426,19 @@ test_on_the_board_more_log_lines_than_the_queue_holds_between_presents_drop_none
     TEST_ASSERT_EQUAL_INT(0, sites_caught_so_far());
 }
 
+/* A scene's load and unload: more app heap events than the queue holds. */
+static void
+test_on_the_board_an_app_heap_burst_between_presents_drops_none(void) {
+    for (int i = 0; i < FRAME_WATCH_WARMUP; i++) {
+        gfx_present();
+    }
+    for (int i = 0; i <= FRAME_WATCH_PENDING_MAX; i++) {
+        memory_free(memory_alloc(32, MEMORY_APP));
+    }
+    gfx_present();
+    TEST_ASSERT_EQUAL_INT(0, sites_caught_so_far());
+}
+
 static void
 test_on_the_board_one_allocation_among_many_presents_is_not(void) {
     for (int i = 0; i < WATCHED_PRESENTS; i++) {
@@ -493,6 +506,7 @@ suite_frame_watch(void) {
     RUN_TEST(test_on_the_board_an_app_heap_allocation_every_present_is_caught);
     RUN_TEST(test_on_the_board_a_log_line_every_present_is_caught);
     RUN_TEST(test_on_the_board_more_log_lines_than_the_queue_holds_between_presents_drop_none);
+    RUN_TEST(test_on_the_board_an_app_heap_burst_between_presents_drops_none);
     RUN_TEST(test_on_the_board_one_allocation_among_many_presents_is_not);
     RUN_TEST(test_on_the_board_three_allocation_sites_taking_turns_are_not_merged);
     RUN_TEST(test_on_the_board_three_log_lines_taking_turns_are_not_merged);

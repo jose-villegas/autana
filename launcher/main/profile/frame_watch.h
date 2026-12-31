@@ -38,8 +38,8 @@
  * within a window, stays under it. */
 #define FRAME_WATCH_SITES              64
 
-/* Events waiting for the frame's end. The hooks run on any watched task on
- * either core; the frame task alone consumes. */
+/* Events waiting for the frame task to drain them, at a present or before its
+ * own app heap event or log line. The hooks run on any watched task. */
 #define FRAME_WATCH_PENDING_MAX        128
 #define FRAME_WATCH_REPORT_INTERVAL_US (10 * 1000 * 1000)
 
