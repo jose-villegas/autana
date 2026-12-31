@@ -906,10 +906,9 @@ class FlatLightTests(unittest.TestCase):
         return face_colours(p, tris, np.zeros(len(tris), dtype=int), [0], set(), grey, intersector, lights, 0.5, 0.35, **kw)
 
     @needs_llvm
-    def test_a_flat_double_sided_face_gets_its_front_lit_alone_and_its_back_turned_over(self):
-        """In a scene with a double-sided material, a flat variant's colours hold the front, lit on the face normal
-        alone, then the back: the face turned over and lit single-sided with what it shows from behind; a
-        single-sided face's back is zero."""
+    def test_a_flat_double_sided_face_lights_both_its_sides_as_its_brighter_one(self):
+        """In a scene with a double-sided material, a flat variant's colours hold the front, then what the face
+        shows from behind, both lit double-sided; a single-sided face's back is zero."""
         from unittest import mock
 
         from r3d import mesh_import
@@ -917,8 +916,8 @@ class FlatLightTests(unittest.TestCase):
         p, tris, intersector = walled_floors([0])
         lights = lighting_lights(sun=[0.8, 1.0, 0.0], sun_intensity=1.0, sky_intensity=1.0, ambient=0.02)
         geometry = SimpleNamespace(positions=p, tris=tris, tri_mat=np.array([0, 1]), intersector=intersector, bounce=None,
-                                   src=SimpleNamespace(names=["drape", "floor"], two_sided=True))
-        job = SimpleNamespace(settings=SimpleNamespace(double_sided=["drape"]),
+                                   src=SimpleNamespace(names=["drape", "floor"], double_sided=["drape"], two_sided=True))
+        job = SimpleNamespace(settings=SimpleNamespace(),
                               bake=SimpleNamespace(ray_offset=0.5, ao=None))
         scene = SimpleNamespace(lights=lights, tonemap_white=0.35, indirect=SimpleNamespace(intensity=1.0))
         grey = lambda points, spacing, m: np.full((len(points), 3), 0.3)
@@ -927,12 +926,11 @@ class FlatLightTests(unittest.TestCase):
                 mock.patch.object(mesh_import, "back_albedo_at",
                                   lambda src, points, normals, front, spacing: light(points, spacing, 0)):
             sided = mesh_import.flat_colours(job, scene, geometry, (1, 1, 1, None))
-        alone = face_colours(p, tris, geometry.tri_mat, [0, 1], set(), grey, intersector, lights, 0.5, 0.35, samples=1)
-        turned = face_colours(p, tris[:, ::-1], geometry.tri_mat, [0], set(), light, intersector, lights, 0.5, 0.35,
-                              samples=1)
+        front = face_colours(p, tris, geometry.tri_mat, [0, 1], {0}, grey, intersector, lights, 0.5, 0.35, samples=1)
+        back = face_colours(p, tris, geometry.tri_mat, [0], {0}, light, intersector, lights, 0.5, 0.35, samples=1)
         self.assertEqual(sided.shape, (2, 6))
-        np.testing.assert_array_equal(sided[:, :3], alone)
-        np.testing.assert_array_equal(sided[0, 3:], turned[0])
+        np.testing.assert_array_equal(sided[:, :3], front)
+        np.testing.assert_array_equal(sided[0, 3:], back[0])
         np.testing.assert_array_equal(sided[1, 3:], 0)
         self.assertFalse(np.array_equal(sided[0, 3:], sided[0, :3]))
 

@@ -50,17 +50,21 @@ def face_points(p, normals, tris, query=None, ray_offset=0):
 
 
 def vertex_colours(vertices, tris, face, weights, area, colours):
-    """The colour per vertex whose interpolation over `tris` is nearest the sample `colours`, by area."""
+    """vertex_values() of 8-bit `colours`, as such."""
+    return np.clip(np.round(vertex_values(vertices, tris, face, weights, area, colours)), 0, 255).astype(np.int64)
+
+
+def vertex_values(vertices, tris, face, weights, area, values):
+    """The value per vertex whose interpolation over `tris` is nearest the sample `values`, by area."""
     from scipy.sparse import csr_matrix, diags
     from scipy.sparse.linalg import splu
 
     sample = np.repeat(np.arange(len(face)), 3)
     spread = csr_matrix((weights.ravel(), (sample, tris[face].ravel())), shape=(len(face), vertices))
     seen = spread.T @ area
-    target = spread.T @ (area[:, None] * colours)
+    target = spread.T @ (area[:, None] * values)
     mean = target / np.maximum(seen, 1e-30)[:, None]
-    # A vertex no sample reaches belongs only to faces without area: it keeps colour 0 and nothing shows it.
+    # A vertex no sample reaches belongs only to faces without area: it keeps value 0 and nothing shows it.
     pull = np.where(seen > 0, PULL * seen, 1.0)
     system = spread.T @ diags(area) @ spread + diags(pull)
-    solved = splu(system.tocsc()).solve(target + pull[:, None] * mean)
-    return np.clip(np.round(solved), 0, 255).astype(np.int64)
+    return splu(system.tocsc()).solve(target + pull[:, None] * mean)

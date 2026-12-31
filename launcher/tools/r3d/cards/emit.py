@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
+from scipy import ndimage
 
 from r3d import log
 from r3d.cards.bake import MIN_TEXELS, QUAD_TRIANGLES, bake_card, corner_colours, silhouette_rule
@@ -35,6 +36,9 @@ SIDE_PERCENTILES = dict(min=0, median=50, p90=90, max=100)
 UNIT_SAMPLE_MIN = 1024
 # A bar must retain a supersample even if its width is below one whole texel.
 UNIT_TEXEL_PER_BAR_WIDTH = 2
+# Most of a clump part's visible weight that may see background. From 0.6 to 0.9 no measured clump changes verdict:
+# lower cuts into ragged edges, higher keeps more parts that float.
+PART_MISSING_MAX = 0.75
 
 
 def card_rules(src, settings, *, carve, recorder=NULL_RECORDER):
@@ -51,17 +55,33 @@ def share(weight, chosen):
     return float(weight[chosen].sum() / total) if total else 0.0
 
 
-def unit_pixel(unit, copies, views):
-    """One panel pixel in source units at the nearest training eye to any copy."""
+def panel_pixel(centre, copies, views, lens):
+    """One panel pixel in source units at the nearest training eye to any copy of what has its middle at `centre`."""
     if not len(views.training):
         return np.inf
     first = copies[0]
-    local = place(unit.centre[None] - first.position, first.linear.T, 0.)
+    local = place(centre[None] - first.position, first.linear.T, 0.)
     centres = np.concatenate([place(local, copy.linear, copy.position) for copy in copies])
     eyes = np.asarray(views.training)[:, :3]
     distance = np.linalg.norm(eyes[:, None] - centres, axis=-1).min()
     panel, _, _ = bake_inputs()
-    return distance / focal_px(*panel, views.face_lens)
+    return distance / focal_px(*panel, lens)
+
+
+def nearest_pixel(corners, copies, record):
+    """One panel pixel in source units where a camera of the region comes nearest to any copy of the shape with these
+    `corners`: at its bounding sphere, no nearer than its judging eyes are spaced and never outside the region. The
+    judging eyes themselves stand farther off the larger the region is."""
+    low, high = corners.min(axis=0), corners.max(axis=0)
+    first = copies[0]
+    local = place(((low + high) / 2)[None] - first.position, first.linear.T, 0.)
+    distance = max(float(np.linalg.norm(high - low)) / 2, record['spacing'])
+    if 'region' in record:
+        centres = np.concatenate([place(local, copy.linear, copy.position) for copy in copies])
+        outside = np.linalg.norm(centres - np.clip(centres, *record['region']), axis=1)
+        distance = max(distance, float(outside.min()))
+    panel, _, _ = bake_inputs()
+    return distance / focal_px(*panel, probes.FACE_LENS)
 
 
 def unit_epsilon(unit, pixel):
@@ -222,7 +242,7 @@ def make_unit_shape(src, group, settings, seed, keep_alpha, views, query, budget
             scores['held_out'] = score_views(*args, views.held_out, **options)
         return training['iou'], ring_iou
 
-    pixel = unit_pixel(unit, group.copies, views)
+    pixel = panel_pixel(unit.centre, group.copies, views, views.face_lens)
     radius = max(CARD_RADIUS, 2 * np.linalg.norm(unit.extents))
     bounds = src.p[src.tri_v[ids]].reshape(-1, 3)
     card_query = RayQuery(*compact(sub.p, sub.tri_v), hit_filter=AlphaTest(sub, keep_alpha))
@@ -348,7 +368,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
 
         card_query = RayQuery(active_source.p, active_source.tri_v, hit_filter=AlphaTest(active_source, keep_alpha))
         if layered is not None:
-            layered.query = card_query
+            layered.aim(active_source, keep_alpha)
         if retry is not None:
             batches = residual_batches(sampled, rng, active_weights, owners, epsilon=epsilon, limit=limit,
                                        extra_planes=crossed_planes(sampled[0], sampled[2]))
@@ -366,7 +386,7 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
         shape, report = bake_shape(src, group.material, active_ids, active_samples, active_weights, batches,
                                    card_query, epsilon, owners=owners[kept], copy_weights=copy_weights,
                                    measure_silhouettes=measure_silhouettes, measure_spill=measure_spill,
-                                   support=support if retry is not None else None, capped=layered,
+                                   support=support if layered or retry is not None else None, capped=layered,
                                    side=PAGE_SIDE if layered is None else clumps.PAGE_SIDE)
         if shape is not None:
             shape['rule'] = dict(match=match)
@@ -417,14 +437,24 @@ def make_shape(src, group, settings, seed, keep_alpha, *, views, query, budget=N
     if group.clump:
         rgb = AlphaTest(sub, keep_alpha).rgba(hits, points)[:, :3]
         layer = clumps.triangle_layers(sub, hits, points, area, rgb)
-        shape, report = clumps.fewest_planes(lambda upright: fit_covered(None, None, clumps.LayeredCards(layer, upright)))
-        if report is not None:
-            report['clump'] = True
+        # The finest sets are no longer than a mask whose texels are a panel pixel where a camera comes nearest.
+        texel = nearest_pixel(src.p[src.tri_v[ids]].reshape(-1, 3), group.copies, views.record)
+
+        def fit_sets(part):
+            shape, report = fit_covered(None, None, clumps.LayeredCards(layer, part, texel))
+            if report is not None:
+                report['clump'] = True
+            return shape, report
+
+        def passes(shape, report):
+            return shape is not None and decide.fit_passes(report)
+
+        shape, report = clumps.coarsest_alike(clumps.coarser_sets(sub, clumps.MASK_TEXELS * texel), fit_sets, passes)
         if shape is not None and repeated:
             report['objects_kept'] = clumps.with_unseen(report['objects_kept'], by_copy)
             match, _ = fit_match(src, group.keeping(report['objects_kept']), report['objects_kept'])
             shape['rule'] = dict(match=match)
-        kind = 'clump' if shape is not None and decide.fit_passes(report) else None
+        kind = 'clump' if passes(shape, report) else None
     else:
         shape, report, kind = slab_or_crossed()
     local_shape(shape, report, first)
@@ -449,6 +479,14 @@ def filter_mask(card, mask, support):
     """Drop opaque texels where more visible training weight sees background than leaves."""
     visible, missing = support(texel_centres(card, mask))
     mask[mask] = 2 * missing <= visible
+
+
+def filter_parts(card, mask, support):
+    """Drop a connected part of a clump's quad when more than PART_MISSING_MAX of its weight sees background: a leaf
+    flattened into the open goes and the crown's ragged edge stays."""
+    part = ndimage.label(mask, np.ones((3, 3)))[0][mask]
+    visible, missing = (np.bincount(part, weight) for weight in support(texel_centres(card, mask)))
+    mask[mask] = (missing <= PART_MISSING_MAX * visible)[part]
 
 
 def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *, owners, measure_silhouettes,
@@ -498,7 +536,7 @@ def bake_shape(src, material, ids, sampled, weights, batches, query, epsilon, *,
                 continue
             card, mask, albedo, coverage = baked
             if support is not None:
-                filter_mask(card, mask, support)
+                (filter_parts if capped else filter_mask)(card, mask, support)
                 if not mask.any():
                     continue
             relative = points - card['c']

@@ -28,6 +28,7 @@ def checker_source(directory):
     source.names = ['card', 'plane']
     source.materials = {'card': {'Kd': (1., 0., 0.)}, 'plane': {'Kd': (0., 0., 1.)}}
     source.colors = None
+    source.double_sided = ()
     source.tri_o = source.tri_m.copy()
     source.object_names = source.names
     from r3d.geometry import corner_normals
@@ -139,7 +140,7 @@ class AlphaReferenceTests(unittest.TestCase):
         from r3d import mesh_source
         mesh_source.PATH_LIGHTS.clear()
         self.addCleanup(mesh_source.PATH_LIGHTS.clear)
-        job = NS(settings=NS(path='source', double_sided=[]), bake=NS(indirect=NS(bounces=1, rays=1)))
+        job = NS(settings=NS(path='source'), bake=NS(indirect=NS(bounces=1, rays=1)))
         scene = NS(indirect=NS(albedo_boost=1.), lights=[])
         with patch.object(mesh_source, 'PathLight', side_effect=[object(), object()]) as build:
             opaque = mesh_source.path_light_for(self.source, job, scene)

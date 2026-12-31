@@ -11,9 +11,12 @@ from r3d.import_settings import BLEND_SUFFIX, SettingsError, lfs_pointer_oid, so
 from r3d.light import drop_masked
 from r3d.obj import load_mtl, load_obj, load_textures
 from r3d.path_bake import PathLight
+from r3d.source.leaf_sides import with_leaf_sides
 
 
 def load_source(settings, texture_dtype=np.float64):
+    """The import's source, with the materials it draws from both sides (source/leaf_sides.py). far_skin is what a
+    midsurface sheet shows from behind, None until the import's collapse sets it (midsurface.collapse())."""
     if settings.source["path"].suffix.lower() == BLEND_SUFFIX:
         raise SettingsError(f"{settings.source['path'].name}: a .blend is exported by launcher/tools/bake/bake.py "
                             "bake, which hands this import the export")
@@ -27,9 +30,9 @@ def load_source(settings, texture_dtype=np.float64):
     p, uv, tri_v, tri_t, tri_m, names, tri_o, object_names = load_obj(obj_path)
     log(f"loaded {len(p)} vertices, {len(tri_v)} triangles, {len(names)} materials")
     textures = load_textures(obj_path.parent, materials, names, texture_dtype)
-    return SimpleNamespace(p=p, uv=uv, tri_v=tri_v, tri_t=tri_t, tri_m=tri_m, names=names, materials=materials,
-                           textures=textures, colors=None, tri_o=tri_o, object_names=object_names,
-                           **sides(settings, names))
+    return with_leaf_sides(SimpleNamespace(
+        p=p, uv=uv, tri_v=tri_v, tri_t=tri_t, tri_m=tri_m, names=names, materials=materials, textures=textures, colors=None,
+        tri_o=tri_o, object_names=object_names, far_skin=None), settings.double_sided)
 
 
 def load_glb_source(settings):
@@ -37,18 +40,11 @@ def load_glb_source(settings):
     mesh = load_gltf_mesh(settings.source["path"])
     tri_v = np.array(mesh.tri_v, dtype=np.int64)
     log(f"loaded {len(mesh.positions)} vertices, {len(tri_v)} triangles, {len(mesh.names)} materials")
-    return SimpleNamespace(p=np.array(mesh.positions, dtype=np.float64), uv=np.zeros((0, 2)), tri_v=tri_v,
-                           tri_t=tri_v.copy(), tri_m=np.array(mesh.tri_m, dtype=np.int64), names=mesh.names,
-                           materials={}, textures=[None] * len(mesh.names),
-                           tri_o=np.asarray(mesh.tri_o, dtype=np.int64), object_names=mesh.object_names,
-                           colors=np.array(mesh.colors, dtype=np.float64), **sides(settings, mesh.names))
-
-
-def sides(settings, names):
-    """two_sided: whether any material is double_sided, so colours hold a back beside the front
-    (lit_mesh.both_sides()); far_skin: what a midsurface sheet shows from behind, set by the import's collapse
-    (midsurface.collapse()), None until then."""
-    return dict(two_sided=any(name in settings.double_sided for name in names), far_skin=None)
+    return with_leaf_sides(SimpleNamespace(
+        p=np.array(mesh.positions, dtype=np.float64), uv=np.zeros((0, 2)), tri_v=tri_v, tri_t=tri_v.copy(),
+        tri_m=np.array(mesh.tri_m, dtype=np.int64), names=mesh.names, materials={}, textures=[None] * len(mesh.names),
+        tri_o=np.asarray(mesh.tri_o, dtype=np.int64), object_names=mesh.object_names,
+        colors=np.array(mesh.colors, dtype=np.float64), far_skin=None), settings.double_sided)
 
 
 def with_triangles(src, tri_v, tri_t, tri_m, **attributes):
@@ -96,5 +92,5 @@ def path_light_for(src, job, scene, variant=None):
            None if alpha is None else alpha.keep_alpha)
     if key not in PATH_LIGHTS:
         PATH_LIGHTS.clear()
-        PATH_LIGHTS[key] = PathLight(src, scene.lights, settings.double_sided, job.bake.indirect, boost, variant)
+        PATH_LIGHTS[key] = PathLight(src, scene.lights, src.double_sided, job.bake.indirect, boost, variant)
     return PATH_LIGHTS[key]

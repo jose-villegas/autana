@@ -325,7 +325,7 @@ def rest_geometry(job, scene, src, plan, *, carve, recorder):
         light_src = src if light_only is None else with_triangles(src, *(np.concatenate([a, b]) for a, b in
                                                                          zip((tri_v, tri_t, tri_m), light_only)))
         occluder = intersector if light_only is None or not job.bake else RayQuery(src.p, light_src.tri_v)
-        double_names = settings.double_sided
+        double_names = src.double_sided
         seen, bodies = np.ones(len(tri_v), dtype=bool), plan.bodies
         if visibility and len(tri_v):
             double = np.array([src.names[material] in double_names for material in tri_m])
@@ -446,7 +446,7 @@ def source_walls(job, scene, src, units, pictures, bar_views, query):
         held[picture.rows] = True
         for end in picture.ends:
             held[end.rows] = True
-    nearest = nearest_seen(query(), open_views(src, views.training, settings.double_sided), views.face_lens)
+    nearest = nearest_seen(query(), open_views(src, views.training, src.double_sided), views.face_lens)
     carded = held | card_decide.card_rows(src, settings, units)
     walls = find_walls(src, nearest, drawn_focal(job, scene), settings.walls.texel, carded, pictures)
     walls = with_hidden_cut_outs(src, walls, settings.walls.texel, carded)

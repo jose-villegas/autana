@@ -6,7 +6,8 @@ from r3d import face_fit
 from r3d.cards.bake import QUAD_TRIANGLES, opaque_samples, quad_points
 from r3d.curves.curve_fit import light_curve
 from r3d.geometry import compact, corner_normals, face_normals, vertex_normals
-from r3d.light import encode_srgb8, light, merge_matching_colours, points_seen, sample_albedo, to_srgb8
+from r3d.light import (LIGHT_GAMMA, encode_srgb8, light, merge_matching_colours, points_seen, sample_albedo, to_srgb8,
+                       tone_mapped)
 from r3d.lit_mesh import POSITION_SCALE, RGB_CHANNELS, WELD_PER_TICK
 from r3d.objects.instances import place, place_triangles
 from r3d.source import midsurface
@@ -49,18 +50,22 @@ def back_albedo_at(src, points, normals, front, spacing):
 
 
 def sided_light(points, normals, double, front_albedo, back_albedo, intersector, scene, job, **options):
-    """sRGB colours lit on `normals`, with what a double-sided surface shows from behind, lit on the reversed
-    normals, beside them (lit_mesh.both_sides()): six channels, the back ones zero where `double` is False."""
-    alone = np.zeros(len(points), dtype=bool)
-    lit = dict(bounce_intensity=scene.indirect.intensity, ao=job.bake.ao, **options)
-    front = to_srgb8(front_albedo * light(points, normals, alone, intersector, scene.lights, job.bake.ray_offset,
-                                          **lit), scene.tonemap_white)
-    back = np.zeros_like(front)
-    if np.any(double):
-        back = to_srgb8(back_albedo * light(points, -normals, alone, intersector, scene.lights, job.bake.ray_offset,
-                                            **lit), scene.tonemap_white)
-        back[~np.asarray(double, dtype=bool)] = 0
+    """sRGB colours lit on `normals`, with what a double-sided surface shows from behind beside them
+    (lit_mesh.both_sides()): six channels, the back ones zero where `double` is False. Both sides of a double-sided
+    point take the light of its brighter one, as light() gives it and the reference shows it."""
+    double = np.asarray(double, dtype=bool)
+    radiance = light(points, normals, double, intersector, scene.lights, job.bake.ray_offset,
+                     bounce_intensity=scene.indirect.intensity, ao=job.bake.ao, **options)
+    front, back = (to_srgb8(albedo * radiance, scene.tonemap_white) for albedo in (front_albedo, back_albedo))
+    back[~double] = 0
     return np.concatenate([front, back], axis=1)
+
+
+def solid_light(points, normals, albedo, intersector, scene, job, **options):
+    """sided_light() of a flat stand-in for a solid part: each side is a surface of its own, lit where it faces."""
+    alone = np.zeros(len(points), dtype=bool)
+    return np.concatenate([sided_light(points, way * normals, alone, albedo, albedo, intersector, scene, job,
+                                       **options)[:, :RGB_CHANNELS] for way in (1, -1)], axis=1)
 
 
 def lit_colour(src, job, scene, points, normals, albedo, spacing, double, query, bounce, groups=None):
@@ -79,7 +84,7 @@ def shade_lit(src, job, scene, material, mp, mt, double, intersector, bounce, *,
     """Vertices split along creases and lit on their own normals, near colours merged. With `preserve_corners`,
     for geometry already simplified, the colours are fitted to what the camera's region sees of its faces instead
     (face_fit) and no vertex merges. In a scene with a double-sided material (src.two_sided) colours have six channels:
-    the front, lit on the normal, and the back, lit on the reversed normal, zero for a single-sided material."""
+    the front and the back (sided_light()), zero for a single-sided material."""
     normals = corner_normals(mp, mt)
     corner_pos, corner_n = mp[mt].reshape(-1, 3), normals.reshape(-1, 3)
     grid = WELD_PER_TICK * (job.settings.position_scale or POSITION_SCALE)
@@ -123,10 +128,27 @@ def shade_unlit(src, material, mp, mt, double):
 def shade_curve(curve, src, part, job, scene, occluder, bounce):
     if job is None or not job.bake:
         return light_curve(curve, src, part, None, [], 0)
-    double = [name in job.settings.double_sided for name in src.names]
+    double = [name in src.double_sided for name in src.names]
     return light_curve(curve, src, part, occluder, scene.lights, job.bake.ray_offset, bounce,
                        ao=job.bake.ao, bounce_intensity=scene.indirect.intensity,
                        double_sided=np.asarray(double)[src.tri_m[part.triangles]])
+
+
+def piece_colours(vertices, tris, face, weights, lit):
+    """8-bit corners of quads whose samples show pieces finer than a pixel, in display-linear light `lit`. The eye sums
+    such pieces in linear light, so each quad is scaled to their linear mean. The fit across it stays after the gamma:
+    in linear light it runs below black between sunlit and shaded pieces."""
+    quad = face // len(QUAD_TRIANGLES)
+    count = np.maximum(np.bincount(quad), 1)[:, None]
+
+    def mean(values):
+        return np.column_stack([np.bincount(quad, channel) for channel in values.T]) / count
+
+    encoded = lit ** (1 / LIGHT_GAMMA)
+    corners = np.clip(face_fit.vertex_values(vertices, tris, face, weights, np.ones(len(face)), encoded), 0, 1)
+    linear = np.einsum("ij,ijk->ik", weights, corners[tris[face]]) ** LIGHT_GAMMA
+    gain = mean(lit) / np.maximum(mean(linear), 1e-9)
+    return encode_srgb8(corners ** LIGHT_GAMMA * np.repeat(gain, vertices // len(gain), axis=0))
 
 
 def shade_cards(src, job, scene, group, shape, occluder, bounce):
@@ -151,22 +173,22 @@ def shade_cards(src, job, scene, group, shape, occluder, bounce):
         else:
             points = np.einsum("ij,ijk->ik", weights, p[corners])
             normals = face_normals(p, faces)[0][face]
-            both = np.ones(len(points), bool)
             if lit_at is not None:
                 # Each side of a texel takes the light that falls on the piece it shows there.
-                thin = np.full(len(points), src.names[group.material] in job.settings.double_sided)
-                lit = np.hstack([to_srgb8(samples * light(
+                thin = np.full(len(points), src.names[group.material] in src.double_sided)
+                lit = np.hstack([tone_mapped(samples * light(
                     place(view[:, 0], instance.linear, instance.position), place(view[:, 1], instance.linear, 0.0), thin,
                     occluder, scene.lights, job.bake.ray_offset, bounce=bounce, ao=job.bake.ao,
                     bounce_intensity=scene.indirect.intensity), scene.tonemap_white) for view in spots])
-            elif src.names[group.material] in job.settings.double_sided:
+            elif src.names[group.material] in src.double_sided:
                 # Leaves on one card face every way, so both faces share the brighter light at each sample.
-                radiance = light(points, normals, both, occluder, scene.lights, job.bake.ray_offset,
+                radiance = light(points, normals, np.ones(len(points), bool), occluder, scene.lights, job.bake.ray_offset,
                                  bounce=bounce, ao=job.bake.ao, bounce_intensity=scene.indirect.intensity)
                 lit = np.tile(to_srgb8(samples * radiance, scene.tonemap_white), 2)
             else:
-                lit = sided_light(points, normals, both, samples, samples, occluder, scene, job, bounce=bounce)
-            colours = face_fit.vertex_colours(len(p), shape['tris'], face, weights, np.ones(len(face)), lit)
+                lit = solid_light(points, normals, samples, occluder, scene, job, bounce=bounce)
+            colours = (piece_colours(len(p), shape['tris'], face, weights, lit) if lit_at is not None else
+                       face_fit.vertex_colours(len(p), shape['tris'], face, weights, np.ones(len(face)), lit))
         copies.append((instance, (p, colours, faces, shape['labels'])))
     shape['copies'] = copies
 
@@ -181,7 +203,7 @@ def shade_placed(src, job, scene, positions, rgb, tris, labels, intersector, bou
         rows = np.flatnonzero(groups == group)
         material = labels[rows[0]]
         p, t = compact(positions, tris[rows])
-        double = src.names[material] in job.settings.double_sided
+        double = src.names[material] in src.double_sided
         if lit:
             p, c, t, rows = shade_lit(src, job, scene, material, p, t, double, intersector, bounce,
                                       labels=rows, preserve_corners=preserve_corners)

@@ -961,7 +961,7 @@ def material_id_inputs(scene_path, object_name, poses_path, ids_dir, selectors=(
                                              drawn_objects=drawn_objects)
     views = reference_poses.capture_views(capture_log)
     source.intersector = RayQuery(source.p, source.tri_v, hit_filter=source.alpha_test)
-    double_materials = [source.names.index(name) for name in job.settings.double_sided]
+    double_materials = [source.names.index(name) for name in source.double_sided]
     query = SimpleNamespace(first_hit=partial(drawn_hits, source, double_materials))
     references, objects = material_ids.source_ids(source, query, views, placement)
     excluded, totals = None, []

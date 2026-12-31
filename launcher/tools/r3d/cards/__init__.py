@@ -43,10 +43,6 @@ CARD_RING_VIEWS = 8
 CARD_RING_SILHOUETTE_MIN = 0.25
 # Maximum share of the visible opaque mask with no matching source hit.
 CARD_SPILL_MAX = 0.22
-# A clump's cards replace geometry that keeps few of its many pieces: two measured plants, simplified, draw 0.24 to 0.41
-# of their pixels beside the source and overlap its outline by 0.33 to 0.52. Its cards may do no worse than that.
-CLUMP_SPILL_MAX = 0.40
-CLUMP_SILHOUETTE_MIN = 0.30
 # Texels along the median parent card's long side in the first batch, setting the fit's texel size.
 CARD_MASK_TEXELS = 32
 # A far card's long side stays small enough for all crossed masks to share one page.

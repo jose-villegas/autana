@@ -36,7 +36,8 @@ def scene(*quads, reverse=()):
     p, tris = np.concatenate(points), np.concatenate(faces)
     names = [f"m{k}" for k in range(len(quads))]
     return SimpleNamespace(p=p, uv=np.zeros((len(p), 2)), tri_v=tris, tri_t=tris, tri_m=np.concatenate(materials),
-                           names=names, textures=[None] * len(names), materials=[(1, 1, 1)] * len(names), colors=None)
+                           names=names, textures=[None] * len(names), materials=[(1, 1, 1)] * len(names), colors=None,
+                           double_sided=())
 
 
 def view():
@@ -61,10 +62,11 @@ class GateTests(unittest.TestCase):
     def setUp(self):
         self.original = scene(quad(HALF, -NEAR), quad(40.0, -FAR))
         self.labels = self.original.tri_m
-        self.gate = Gate(Surface(self.original, (), {}), [view()], ERROR)
+        self.gate = Gate(Surface(self.original, {}), [view()], ERROR)
 
     def counts(self, copy, double_sided=()):
-        return self.gate.counts(self.gate.lost(Surface(copy, double_sided, {})), self.labels, 2)
+        copy.double_sided = double_sided
+        return self.gate.counts(self.gate.lost(Surface(copy, {})), self.labels, 2)
 
     def test_the_original_loses_nothing_to_itself(self):
         seen, lost = self.counts(self.original)
@@ -82,7 +84,7 @@ class GateTests(unittest.TestCase):
     def test_a_back_face_does_not_hide_a_nearby_front_face(self):
         gap = 0.01
         sheets = scene(quad(HALF, -NEAR), quad(HALF, -NEAR - gap), reverse=(DOOR,))
-        distance, face = Surface(sheets, (), {}).first(np.zeros((1, 3)), np.array([[0., 0., -1.]]))
+        distance, face = Surface(sheets, {}).first(np.zeros((1, 3)), np.array([[0., 0., -1.]]))
         self.assertAlmostEqual(distance[0], NEAR + gap, places=5)
         self.assertEqual(sheets.tri_m[face[0]], WALL)
 
@@ -102,9 +104,9 @@ class GateTests(unittest.TestCase):
         # pixel further.
         pixel = 2 * NEAR / SIDE
         original = scene(quad(5.0 + 0.6 * pixel, -NEAR), quad(40.0, -FAR))
-        gate = Gate(Surface(original, (), {}), [view()], ERROR)
+        gate = Gate(Surface(original, {}), [view()], ERROR)
         for less, some in ((0.2, False), (1.2, True)):
-            copy = Surface(scene(quad(5.0 + (0.6 - less) * pixel, -NEAR), quad(40.0, -FAR)), (), {})
+            copy = Surface(scene(quad(5.0 + (0.6 - less) * pixel, -NEAR), quad(40.0, -FAR)), {})
             self.assertEqual(gate.counts(gate.lost(copy), self.labels, 2)[1][DOOR] > 0, some)
 
 

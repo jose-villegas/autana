@@ -48,7 +48,8 @@ class ObjectBudgetTests(unittest.TestCase):
         texture = NS(levels=[np.zeros((1, 1, 4))],
                      sample=lambda coords, lod: np.column_stack([np.ones((len(coords), 3)), coords[:, 0]]))
         src = NS(p=p, uv=uv, tri_v=t, tri_t=tt, tri_m=o.copy(), tri_o=o.copy(),
-                 object_names=['near', 'far'], names=['plain', 'leaf'], textures=[texture, texture])
+                 object_names=['near', 'far'], names=['plain', 'leaf'], textures=[texture, texture],
+                 double_sided=())
         settings = NS(seed=5, position_scale=None, alpha_keep=0.5, double_sided=[], cards=None, curves=False,
                       thin=NS(material='leaf', keep=0.7),
                       simplify=NS(dense_edge=0.5, seal_seams=True, colour_deviation=1),

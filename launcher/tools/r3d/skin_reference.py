@@ -117,7 +117,7 @@ def render(args):
                                                   args.heading_deg, args.scale, args.white, world=skin["world"])
         meshes[f"skin_{index}"] = skin_shape(mi, positions, colors, triangles)
     full = {"type": "scene", **meshes}
-    full.update(mr.source_meshes(mi, source, job.settings.double_sided))
+    full.update(mr.source_meshes(mi, source, source.double_sided))
     full.update(mr.emitters(mi, [light for light in scene.lights if light["type"] != "ambient"]))
     if camera is None:
         eye, forward = np.asarray(args.eye), np.asarray(args.fwd)

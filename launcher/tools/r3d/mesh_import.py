@@ -68,7 +68,7 @@ from r3d.source.walls import wall_pictures  # noqa: E402
 from r3d.source.selection import far_skins as far_skins
 from r3d.curves.curve_fit import fit_curve
 from r3d.curves import curve_asset, curve_format
-from r3d.shade import albedo_at, back_albedo_at, shade_cards, shade_curve, shade_placed, sided_light
+from r3d.shade import albedo_at, back_albedo_at, shade_cards, shade_curve, shade_placed, sided_light, solid_light
 from r3d.simplify import Allocation, join_passes, densify, simplify  # noqa: E402
 from r3d.cards.switch_inputs import bake_inputs as switch_inputs
 
@@ -161,7 +161,7 @@ def bake_geometry(job, scene, recorder=None, *, carve=False, sweep_details=None,
     src = geometry.src
     mesh_report, shapes = geometry.mesh_report, geometry.shapes
     renderer = job.renderer
-    double_sided = tuple(i for i, name in enumerate(src.names) if name in settings.double_sided)
+    double_sided = tuple(i for i, name in enumerate(src.names) if name in src.double_sided)
     far_stored = far_drawn = 0
     if shapes is not None:
         rows = mesh_report['impostors'] = []
@@ -220,8 +220,7 @@ def shade_bars(src, bars, job, scene, occluder, bounce):
         selected = face // len(card_emit.QUAD_TRIANGLES) == index
         samples[selected] = albedo_at(own, points[selected], spacing[selected], own.tri_m[0])
     if job.bake:
-        lit = sided_light(points, turned, np.ones(len(points), bool), samples, samples, occluder, scene, job,
-                          bounce=bounce)
+        lit = solid_light(points, turned, samples, occluder, scene, job, bounce=bounce)
     else:
         lit = np.tile(encode_srgb8(samples), 2)
     colours = face_fit.vertex_colours(len(p), faces, face, weights, area, lit)
@@ -324,7 +323,7 @@ def allocated_geometry(job, scene, src, plan, carve, recorder=NULL_RECORDER):
     selected, curve_parts, points = rest.selected, rest.curve_parts, rest.points
     drawn_elsewhere, copy_objects = rest.drawn_elsewhere, rest.copy_objects
     visibility_culled = rest.visibility_culled
-    double_names = settings.double_sided
+    double_names = src.double_sided
     double_sided = tuple(i for i, name in enumerate(src.names) if name in double_names)
     shown_v, shown_m, shown_o, shown_h = rest.shown
     boxes = []
@@ -548,7 +547,7 @@ def bake_far_level(src, job, scene, geometry, shape, view, sweep_details, record
     details = sweep_details(name) if impostor is not None and sweep_details is not None else None
     switch, sweep, coarsest = None, [], None
     if candidate or details is not None:
-        double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
+        double_sided = [i for i, material in enumerate(geometry.src.names) if material in geometry.src.double_sided]
         groups = prototype_groups(shape, double_sided)
         levels, meshes = {}, {}
         for (mirrored, _), group in groups.items():
@@ -604,11 +603,11 @@ def flat_colours(job, scene, geometry, face_samples, **knobs):
     """One colour per triangle of `geometry` for a flat variant's
     (samples, min, max, area) options. `knobs` are face_colours' own: placement; `sky_rays` replaces every sky
     light's own ray count. In a scene with a double-sided material (shade_lit()) each colour has six channels:
-    the front, lit on the face normal alone, then the back, the face turned over and lit with what it shows
-    from behind (back_albedo_at()), zero for a single-sided face."""
-    src, settings = geometry.src, job.settings
+    the front, then what the face shows from behind (back_albedo_at()), zero for a single-sided face; both sides of a
+    double-sided face take the light of the brighter one."""
+    src = geometry.src
     samples, sample_min, sample_max, sample_area = face_samples
-    double_materials = {index for index, name in enumerate(src.names) if name in settings.double_sided}
+    double_materials = {index for index, name in enumerate(src.names) if name in src.double_sided}
     lights = scene.lights
     if "sky_rays" in knobs:
         rays = knobs.pop("sky_rays")
@@ -627,8 +626,8 @@ def flat_colours(job, scene, geometry, face_samples, **knobs):
     # A point of a face has no normal here: its back reads the far skin's nearest point (back_albedo_at()).
     back_albedo = lambda centres, spacing, material: back_albedo_at(  # noqa: E731
         src, centres, None, front_albedo(centres, spacing, material), spacing)
-    front = coloured(geometry.tris, every, set(), front_albedo)
-    back = coloured(geometry.tris[:, ::-1], sorted(double_materials), set(), back_albedo)
+    front = coloured(geometry.tris, every, double_materials, front_albedo)
+    back = coloured(geometry.tris, sorted(double_materials), double_materials, back_albedo)
     colours = np.concatenate([front, back], axis=1)
     if fixed:
         own = np.rint(geometry.rgb[geometry.tris[-fixed:]].mean(axis=1))
@@ -701,7 +700,7 @@ def write_baked(job, scene, out_dir, name, geometry=None, recorder=None, stages=
 def write_shape(job, scene, out_dir, name, geometry, shape, recorder):
     """One local mesh per handedness and double-sided mask (copies joined by surface keep their own materials,
     which may differ in sidedness), with colour sets following its baked array order."""
-    double_sided = [i for i, material in enumerate(geometry.src.names) if material in job.settings.double_sided]
+    double_sided = [i for i, material in enumerate(geometry.src.names) if material in geometry.src.double_sided]
     groups = prototype_groups(shape, double_sided)
     impostor = shape.get('impostor')
     meshes = shape.get('level_meshes', {})

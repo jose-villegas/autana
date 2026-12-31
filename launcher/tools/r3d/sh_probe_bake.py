@@ -102,7 +102,7 @@ def bake(job, scene):
     moved, state = classify(query, face_normals(source.p, source.tri_v)[0], points, cell, camera.near_z)
     outside = state != 'inside'
     lights = baked_lights(scene.lights)
-    transport = PathLight(source, lights, settings.double_sided, job.bake.indirect,
+    transport = PathLight(source, lights, source.double_sided, job.bake.indirect,
                           scene.indirect.albedo_boost)
     transport.integrator = transport.mi.load_dict({**integrator(job.bake.indirect.bounces + 1, transport.scene.masked), 'hide_emitters': False})
     directions = sphere_directions(requested.directions)

@@ -37,7 +37,7 @@ Keys before `;` are required; after it, optional.
 |---|---|---|---|---|---|
 | `[source]` | `path`, `credit` | Locates the local source file; `credit` records its attribution. | Required. | Local file / none. | [source](#source) |
 | `[output]` | ; `name`, `position_scale` | Names the single mesh and position scale; bakes go to the cache. | `name` required without `[[variants]]`, rejected with them; `position_scale` 8. | Write / none. | [output](#output) |
-| `[materials]` | ; `double_sided` | Draws listed material faces from both sides. | `[]`. | None / more faces drawn. | [materials](#materials) |
+| `[materials]` | ; `double_sided` | Draws listed material faces from both sides, beside the open cut-out faces the importer finds. | `[]`. | None / more faces drawn. | [materials](#materials) |
 
 #### source
 
@@ -75,14 +75,14 @@ number of quantisation ticks per model unit.
 
 #### materials
 
-`[materials].double_sided` lists materials whose faces draw from both sides.
+Cut-out faces such as leaves draw from both sides without being listed. The importer judges each object's faces
+of one cut-out material: they are double-sided when most of their area is in open pieces, not in closed shells or
+in sheets modelled back to back. If a material's objects disagree, it splits in two.
 
-A double-sided triangle carries what it shows from behind as well: its back colours, lit on the reversed
-normal, which the renderer picks by winding ([LMSH](../../assets/formats/LMSH.md)). Its front is lit on its
-normal alone.
+`[materials].double_sided` lists further materials whose faces draw from both sides, such as cloth.
 
-Cards share one texture across both faces. Cards made from double-sided materials use the brighter side's
-light for both faces.
+A double-sided triangle carries what it shows from behind as well: its back colours, which the renderer picks by
+winding ([LMSH](../../assets/formats/LMSH.md)). Both sides, on cards too, take the light of the brighter side.
 
 Cloth is often a closed shell, two skins joined at the hem. Given a camera region, the import collapses it to
 one sheet halfway between its skins, as midsurface abstraction does for thin walls<sup>[[152]](../../Citations.md#rezayat-1996)</sup><sup>[[153]](../../Citations.md#ye-2026-gmidsurf)</sup>.

@@ -63,12 +63,13 @@ def bundle_fixture(directory, flat=False, lod=False, fit=None, positions=None, t
     shape = dict(positions=p, tris=t, materials=labels, rule=rule, copies=copies)
     geometry = SimpleNamespace(positions=p, rgb=rgb, tris=t, tri_double=labels, tri_mat=labels,
                                scale={}, shapes=[dict(shape, rule={'match': {'object': f'prop_{k}'}}) for k in range(shapes)],
-                               src=SimpleNamespace(names=['prop', 'leaf'], object_names=['a', 'b', 'c']), skirts=None)
+                               src=SimpleNamespace(names=['prop', 'leaf'], object_names=['a', 'b', 'c'],
+                                                   double_sided={'leaf'}), skirts=None)
     obj = SimpleNamespace(name='atrium', matrix=np.diag([2., 3, 4]).tolist(), position=[5., 6, 7],
                           components={'mesh_renderer': None})
     renderer = SimpleNamespace(face_samples=(1, 1, 1, None) if flat else None, bake=True, fit=fit)
     job = SimpleNamespace(object=obj, renderer=renderer, asset_name='hall.atrium',
-                          settings=SimpleNamespace(meshlet_triangles=MESHLET_TRIANGLES, double_sided=['leaf'], lod=lod,
+                          settings=SimpleNamespace(meshlet_triangles=MESHLET_TRIANGLES, lod=lod,
                                                     morph=False, fit=SimpleNamespace(probes=None)))
     scene = SimpleNamespace(objects=[obj], renderers=[job], lights=[],
                             camera=SimpleNamespace(name='camera', parent=None, components={'camera': SimpleNamespace()}))

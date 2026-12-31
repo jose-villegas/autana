@@ -82,7 +82,7 @@ class Scene:
         v = np.array(self.v)
         return SimpleNamespace(p=np.array(self.p), uv=np.array(self.uv), tri_v=v, tri_t=v, tri_m=np.array(self.m),
                                tri_o=np.array(self.o), names=["plain", "print"], materials={},
-                               textures=[None, self.texture], colors=None,
+                               textures=[None, self.texture], colors=None, double_sided=(),
                                object_names=[f"object_{i}" for i in range(max(self.o) + 1)])
 
     def found(self, depth=DEPTH, *, behind=False, held=None):

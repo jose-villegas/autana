@@ -567,7 +567,7 @@ class ThinUnitTests(unittest.TestCase):
             segments = shape[key].reshape(len(shape['masks']), len(emit.QUAD_CORNERS), -1)
             np.testing.assert_array_equal(segments[:-1, 1::2], segments[1:, ::2])
         self.assertTrue(decide.fit_passes(report), report)
-        pixel = emit.unit_pixel(unit, group.copies, views)
+        pixel = emit.panel_pixel(unit.centre, group.copies, views, views.face_lens)
         shifts = [s['shift_px'] for s in strip.strips(src, group, settings.alpha_keep, pixel, shape['rule']['match'])]
         self.assertGreater(len(shifts), 2)
         # Between the last two splits' shifts, then below them all: the first that meets it, else the closest.
@@ -1004,7 +1004,7 @@ class ThinUnitTests(unittest.TestCase):
 
         query = SimpleNamespace(first_hits=None)
         weights = lambda _group, sampled, *_: (np.ones(len(sampled[0])), {}, None)
-        with patch.object(emit, 'bake_shape', bake), patch.object(emit, 'unit_pixel', return_value=pixel), \
+        with patch.object(emit, 'bake_shape', bake), patch.object(emit, 'panel_pixel', return_value=pixel), \
                 patch.object(emit, 'sample_weights', weights), patch.object(emit, 'RayQuery'), \
                 patch.object(emit, 'ring_views', return_value=[]), contextlib.redirect_stderr(io.StringIO()):
             shape, report = emit.make_shape(src, group, settings.cards, settings.seed, settings.alpha_keep,

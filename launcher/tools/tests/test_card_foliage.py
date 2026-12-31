@@ -57,7 +57,8 @@ class CoverageTest(unittest.TestCase):
         owners = np.repeat([0, 0, 1, 2], n * len(faces))
         rows = np.arange(len(tris))
         src = NS(p=points, tri_v=tris, tri_t=tris, uv=uv, tri_o=owners, tri_m=(owners != 0).astype(int),
-                 names=['cut', 'solid'], textures=[Texture.from_levels([texture]), None], object_names=['a', 'b', 'c'])
+                 names=['cut', 'solid'], textures=[Texture.from_levels([texture]), None], object_names=['a', 'b', 'c'],
+                 double_sided=())
         settings = NS(position_scale=None, double_sided=[], curves=False, simplify=True, alpha_keep=.5,
                       seed=1, thin=None, fit=NS())
         job = NS(settings=settings, renderer=NS(visibility=NS(rounds=1), variant=NS(triangles=n)), bake=None)
@@ -447,7 +448,7 @@ class RingTest(unittest.TestCase):
             return NS(first_hits=first_hits)
 
         def overlap(**options):
-            return volume.score_views(NS(textures=[None]), NS(unit=None), None, hits(0), np.eye(2, 6) + np.eye(2, 6, 3), .5, 1.,
+            return volume.score_views(NS(textures=[None]), NS(unit=None, clump=False), None, hits(0), np.eye(2, 6) + np.eye(2, 6, 3), .5, 1.,
                                       targets=np.ones(1, bool), prediction=(NS(tri_m=np.ones(1, int)), hits(1)),
                                       **options)['iou']
 
