@@ -29,6 +29,7 @@ from r3d.batch.copy_batches import f32  # noqa: E402
 from build.c_enum import tag_value  # noqa: E402
 from build.name_hash import NONE as HASH_NONE, name_hash  # noqa: E402
 from test_engine_frame import mesh_entry, write_mesh  # noqa: E402
+from build.c_header import read_define  # noqa: E402
 from r3d.import_settings import SettingsError, flight_clip, load_scene  # noqa: E402
 from r3d.mesh_asset import TYPE as LIT_MESH  # noqa: E402
 from r3d.scene_asset import CAMERA, HEADER, NAME, RENDERER, TRANSFORM, SceneError  # noqa: E402
@@ -515,6 +516,51 @@ class SceneEntryTests(SceneFiles):
             bad = objects.replace('default_clip = "move"' if setting == "default_clip" else 'wrap = "clamp"', value)
             with self.assertRaisesRegex(SettingsError, setting):
                 load_scene(self.scene(bad))
+
+    def test_contact_shadow_is_authored_on_either_renderer(self):
+        from r3d.import_settings import CONTACT_SHAPES, CONTACT_STRENGTH
+        from r3d.scene_rows import CONTACT_SHAPES as SHAPE_CODES
+
+        self.assertEqual(CONTACT_STRENGTH, read_define(scene_asset.OWNER.with_name("scene.h"), "SCENE_CONTACT_STRENGTH_DEFAULT"))
+        self.assertEqual(CONTACT_SHAPES, tuple(SHAPE_CODES))
+        import_file = write_import(self.root, "rig.import.toml", source='[source]\npath = "rig.glb"\ncredit = "test"\n',
+                                   body=NO_LEVELS)
+        static = renderer("a.import.toml")
+        skin = renderer("rig.import.toml").replace("mesh_renderer", "skinned_renderer")
+        document, binary = rig()
+
+        def rows(objects):
+            with mock.patch("r3d.skin_pack.load_rig", return_value=(import_file, document, binary, 5)):
+                entry = self.entry(objects)
+            decoded = scene_asset.decode(entry)
+            return entry, (decoded["renderers"] + decoded["skinned_renderers"])[0]
+
+        shadow = "[objects.contact_shadow]\n"
+        for objects, shape, strength in ((static, "blob", None), (static, "silhouette", 0.29), (skin, "feet", 1),
+                                         (skin, "silhouette", 0.1), (skin, "blob", 0.01)):
+            with self.subTest(objects=objects, shape=shape, strength=strength):
+                field = "" if strength is None else f"strength = {strength}\n"
+                _, row = rows(objects + shadow + f'shape = "{shape}"\n' + field)
+                self.assertEqual(row["contact_shadow"], dict(shape=shape, strength=strength or CONTACT_STRENGTH))
+        for objects in (static, skin):
+            plain, row = rows(objects)
+            self.assertNotIn("contact_shadow", row)
+            self.assertEqual(plain, rows(objects + shadow + 'shape = "blob"\nstrength = 0.0\n')[0])
+
+    def test_contact_shadow_refusals_name_the_object(self):
+        static = renderer("a.import.toml", name="crate")
+        shadow = "[objects.contact_shadow]\n"
+        for objects, message in ((static + shadow + 'shape = "disc"\n', "shape must be one of blob, feet, silhouette"),
+                                 (static + shadow + "strength = 0.5\n", "shape is required"),
+                                 (static + shadow + 'shape = "feet"\n', "feet requires a skinned_renderer"),
+                                 (static + shadow + 'shape = "blob"\nstrength = 1.01\n', "strength must be between 0 and 1"),
+                                 (static + shadow + 'shape = "blob"\nstrength = -0.01\n', "strength must be between 0 and 1"),
+                                 (static + shadow + 'shape = "blob"\nstrength = 0.125\n', "strength must be a whole percent"),
+                                 (static + '[[objects]]\nname = "crate"\n'.replace("crate", "empty") + shadow + 'shape = "blob"\n',
+                                  "requires a mesh_renderer or skinned_renderer")):
+            name = "empty" if "empty" in objects else "crate"
+            with self.subTest(message=message), self.assertRaisesRegex(SettingsError, f"'{name}'.*{message}"):
+                load_scene(self.scene(objects))
 
     def test_import_refusals_name_the_rule(self):
         import_file = write_import(self.root, "rig.import.toml",

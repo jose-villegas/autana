@@ -533,6 +533,27 @@ open_lights(scene_t* scene) {
     return scene_failure_make(SCENE_OK, ASSET_OK, scene->root->id);
 }
 
+/* The authored contact shadows, each on the ground at its object's height as loaded. */
+static void
+open_contacts(scene_t* scene) {
+    const int lit = scene->asset.renderer_count;
+    for (int i = 0; i < lit + scene->asset.skinned_renderer_count; i++) {
+        const uint16_t flags =
+            i < lit ? scene->asset.renderers[i].flags : scene->asset.skinned_renderers[i - lit].flags;
+        const int percent = (flags & SCENE_RENDERER_CONTACT_PERCENT_MASK) >> SCENE_RENDERER_CONTACT_PERCENT_SHIFT;
+        if (percent == 0) {
+            continue;
+        }
+        scene_renderer_t* r = &scene->renderers[i];
+        r->contact = (scene_contact_t){
+            .ground_y = scene_row_world(scene->root, r->entity).position.y,
+            .strength = (float)percent / (float)SCENE_RENDERER_CONTACT_PERCENT_MAX,
+            .shape = (scene_contact_shape_t)((flags & SCENE_RENDERER_CONTACT_SHAPE_MASK)
+                                             >> SCENE_RENDERER_CONTACT_SHAPE_SHIFT),
+        };
+    }
+}
+
 static bool
 local_from_row(const scene_asset_transform_t* row, transformf_t* out) {
     mat4f_t matrix = mat4f_identity();
@@ -783,6 +804,7 @@ open_geometry(scene_t* scene, const asset_pack_t* pack) {
         done = open_transforms(scene);
     }
     if (done.status == SCENE_OK) {
+        open_contacts(scene);
         done = open_lights(scene);
     }
     return done;

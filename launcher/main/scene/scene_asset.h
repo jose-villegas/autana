@@ -8,6 +8,7 @@
 #include "math/linear/mat3f.h"
 #include "math/linear/quatf.h"
 #include "render/batch/r3d_batch.h"
+#include "scene/scene_contact_format.h"
 #include "scene/scene_format.h"
 
 typedef uint16_t scene_row_t;
@@ -34,7 +35,7 @@ typedef struct {
 
 typedef struct {
     uint16_t entity, colour_set;
-    uint16_t flags; /* SCENE_RENDERER_BACKDROP or 0 */
+    uint16_t flags; /* SCENE_RENDERER_BACKDROP and SCENE_RENDERER_CONTACT_* */
     char mesh[ASSET_NAME_MAX];
 } scene_asset_renderer_t;
 
@@ -70,7 +71,8 @@ typedef struct {
 } scene_asset_light_t;
 
 typedef struct {
-    uint16_t entity, pad;
+    uint16_t entity;
+    uint16_t flags; /* SCENE_RENDERER_CONTACT_* */
     char mesh[ASSET_NAME_MAX], skin[ASSET_NAME_MAX], skeleton[ASSET_NAME_MAX];
 } scene_asset_skinned_renderer_t;
 

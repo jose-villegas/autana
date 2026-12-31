@@ -822,11 +822,14 @@ DIRECTOR_BINDINGS_MAX = read_define(SCENE_OWNER.with_name("scene_format.h"), "SC
 REQUIRED = object()
 CAMERA_HALF_FOV_SHORT_TAN = 0.62
 CAMERA_NEAR_Z = 1.0
+CONTACT_SHAPES = ("blob", "feet", "silhouette")
+CONTACT_STRENGTH = 0.75  # SCENE_CONTACT_STRENGTH_DEFAULT; reading it here would move every bake key
 COMPONENT_DEFAULTS = {
     "mesh_renderer": {"mesh": REQUIRED, "bake": False},
     "skinned_renderer": {"mesh": REQUIRED},
     "camera": {"half_fov_short_tan": CAMERA_HALF_FOV_SHORT_TAN, "near_z": CAMERA_NEAR_Z, "background": 0},
     "light": {"type": "directional", "mode": LIGHT_MODE_REALTIME, "color": [1.0, 1.0, 1.0], "intensity": 1.0},
+    "contact_shadow": {"shape": REQUIRED, "strength": CONTACT_STRENGTH},
     "animator": {"wrap": "loop"},
     "director": {"timeline": REQUIRED, "bind": REQUIRED, "wrap": "hold", "play": False},
     "position_constraint": {"sources": REQUIRED, "binding_mode": BINDING_MODES[0], "translation_offset": ZERO_VECTOR,
@@ -848,6 +851,25 @@ def check_components(parts, parent, where):
     for violates, message in rules:
         if violates:
             raise SettingsError(f"{where}: {message}")
+
+
+def load_contact_shadow(table, parts, where):
+    """The ground shadow a renderer's object casts: scene_contact_t's shape and strength."""
+    check_keys(table, ("shape",), where, optional=("strength",))
+    table = COMPONENT_DEFAULTS["contact_shadow"] | table
+    if not any(kind in parts for kind in RENDERERS):
+        raise SettingsError(f"{where} requires a mesh_renderer or skinned_renderer")
+    shape, strength = table["shape"], number(table["strength"], f"{where}.strength")
+    if shape not in CONTACT_SHAPES:
+        raise SettingsError(f"{where}.shape must be one of {', '.join(CONTACT_SHAPES)}")
+    if shape == "feet" and "skinned_renderer" not in parts:
+        raise SettingsError(f"{where}.shape: feet requires a skinned_renderer")
+    if not 0 <= strength <= 1:
+        raise SettingsError(f"{where}.strength must be between 0 and 1")
+    percent = strength * 100
+    if not math.isclose(percent, round(percent), abs_tol=1e-6):
+        raise SettingsError(f"{where}.strength must be a whole percent, such as 0.1")
+    return SimpleNamespace(shape=shape, strength=strength)
 
 
 def load_animator(table, renderer, where):
@@ -898,6 +920,8 @@ def load_object(value, base, where):
             components[name] = load_aim_constraint(table, spot)
         elif name == "hinge":
             components[name] = load_hinge(table, spot)
+        elif name == "contact_shadow":
+            components[name] = load_contact_shadow(table, present, f"scene.objects {obj.name!r}.contact_shadow")
     if "animator" in value:
         components["animator"] = load_animator(value["animator"], components["skinned_renderer"], f"{where}.animator")
     obj.components = {name: components[name] for name in present}

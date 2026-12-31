@@ -140,7 +140,7 @@ title Content: light, 20 bytes from lights_off
 ```mermaid
 ---
 config:
-  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #ffffff !important; stroke-dasharray: 4 3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(4) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(5) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(5) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(6) rect:nth-of-type(1) { fill: #e3e3e3 !important; } .packetLabel { fill: #1b1b1b !important; }"
+  themeCSS: "g:nth-of-type(2) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(2) rect:nth-of-type(3) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(3) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(4) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(5) rect:nth-of-type(1) { fill: #e3e3e3 !important; } g:nth-of-type(5) rect:nth-of-type(2) { fill: #e3e3e3 !important; } g:nth-of-type(6) rect:nth-of-type(1) { fill: #e3e3e3 !important; } .packetLabel { fill: #1b1b1b !important; }"
   packet:
     bitsPerRow: 20
     bitWidth: 44
@@ -148,7 +148,7 @@ config:
 packet-beta
 title Content: skinned renderer, 100 bytes from skins_off
 0-1: "entity"
-2-3: "0"
+2-3: "flags"
 4-35: "char mesh_id[32]"
 36-67: "char skin_id[32]"
 68-99: "char skeleton_id[32]"
@@ -429,7 +429,7 @@ title Content: hinges, 28 bytes each from hinges_off
 | Transforms | in the parent's frame; scale positive. `scene_load()` refuses a shear or a reflection (determinant −1) and names its entity |
 | Parents | `parent` is `SCENE_ASSET_PARENT_ROOT` or below its own entity, so one forward pass meets every parent before its children. A camera, light or skinned renderer is a root. An entity with children has a uniform scale, the same on every axis, and `scene_load()` refuses one that does not, naming it; `scene_asset.encode()` folds a parent's uneven scale into its children, refusing a parent that draws or a turned child the fold would shear. A mesh bundle's copies of one shape are one batch, on a child of the renderer that carries them ([MCOP](MCOP.md)). Transform and enabled state carry to descendants ([Scene-Manager.md](../../render/scene/Scene-Manager.md#hierarchy)) |
 | Entities | the scene's objects in file order; every `entity` is below the names' count; at most one camera, light, skinned renderer, animator, director, position constraint, aim constraint or hinge of each type per entity |
-| Renderer flags | `flags` is 0 or `SCENE_RENDERER_BACKDROP`: the mesh draws as a backdrop ([Depth](../../render/frame/Attachments.md#backdrop)); another bit is refused |
+| Renderer flags | `SCENE_RENDERER_BACKDROP`: the mesh draws as a backdrop ([Depth](../../render/frame/Attachments.md#backdrop)); a skinned renderer has no such flag. `SCENE_RENDERER_CONTACT_*` in `scene_contact_format.h`: the [contact shadow](../../render/scene/Scene-Files.md#contact_shadow), its shape in bits 4-5 and its strength in percent, 0 to 100, in bits 8-14; feet only on a skinned renderer. Another bit or value is refused |
 | Colour sets | own colours (`SCENE_ASSET_COLOUR_SET_OWN`) need no LCOL, checked at pack time, and authored scenes write own colours; [Selection and ownership](LCOL.md) |
 | Text | `name`, `mesh_id`, `skin_id`, `skeleton_id` and clip ids are nonempty, NUL terminated, zero after the NUL |
 | Camera | `half_fov_short_tan` and `near_z` finite and positive; `clear_rgb` (0xRRGGBB) at most `0xFFFFFF` |
