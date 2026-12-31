@@ -59,7 +59,8 @@ class Samples:
         # Light each sample once per side, however many eyes see it.
         pair, inverse = np.unique(2 * self.index + ~self.front, return_inverse=True)
         i = pair // 2
-        lit = light(self.points[i], self.normals[i] * (1 - 2 * (pair % 2))[:, None], rgb[i])
+        double = np.array([name in src.double_sided for name in src.names])[src.tri_m[rows[self.face[i]]]]
+        lit = light(self.points[i], self.normals[i] * (1 - 2 * (pair % 2))[:, None], rgb[i], double)
         return lit[inverse.ravel()]
 
     def hits(self, points, faces, double, mask=None):

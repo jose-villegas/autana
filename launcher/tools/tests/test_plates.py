@@ -20,7 +20,8 @@ def panels(gap=1., count=3, width=20., depth=0.):
         t.extend(len(p) + (BOX_FACES if depth else BOX_FACES[:2]))
         p.extend([[x + width * (k & 1), 30. * ((k >> 1) & 1), depth * (k >> 2)] for k in range(8)])
     return SimpleNamespace(p=np.array(p), tri_v=np.array(t), tri_o=np.zeros(len(t), int), tri_m=np.zeros(len(t), int),
-                           textures=[None, None], names=['a', 'b'], colors=None, materials={}, tri_t=None, uv=None)
+                           textures=[None, None], names=['a', 'b'], colors=None, materials={}, tri_t=None, uv=None,
+                           double_sided=())
 
 
 def offers(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles=(), turn=None, faces=None,
@@ -36,7 +37,7 @@ def offers(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles
         drawn = np.arange(len(src.tri_v))
     rgb = np.ones_like(src.p) * 255 if src.colors is None else 255 * src.colors ** (1 / 2.2)
     if light:
-        rgb = light(src.p, np.broadcast_to([0, 0, 1], src.p.shape), rgb / 255)
+        rgb = light(src.p, np.broadcast_to([0, 0, 1], src.p.shape), rgb / 255, np.zeros(len(src.p), bool))
     mesh = src.p, rgb, src.tri_v[drawn], src.tri_m[drawn]
     owners = src.tri_o[drawn]
     if faces is not None:
@@ -532,7 +533,7 @@ class Plates(unittest.TestCase):
         src.tri_m = np.r_[src.tri_m, 1, 1, 1, 1]
         src.tri_o = np.zeros(len(src.tri_v), int)
 
-        def shade(p, n, rgb):
+        def shade(p, n, rgb, double):
             return rgb * np.clip((p[:, 1:2] - start) * 40, 0, 255)
 
         drawn = [0, 1, first, first + 1]
@@ -593,7 +594,7 @@ class Plates(unittest.TestCase):
         self.assertAlmostEqual(np.ptp(plate.points[:, 1]), 35)
 
     def test_front_and_underneath_keep_their_own_light(self):
-        def light(p, n, rgb):
+        def light(p, n, rgb, double):
             return np.where(n[:, 2:] > 0, 210, 40) * rgb
 
         plate, = joined(panels(), doubles=(0,), light=light, drawn=[])
@@ -601,10 +602,22 @@ class Plates(unittest.TestCase):
         self.assertTrue((plate.colours[:, :3] == (210 if front else 40)).all())
         self.assertTrue((plate.colours[:, 3:] == (40 if front else 210)).all())
 
+    def test_the_source_light_knows_which_materials_are_double_sided(self):
+        src = panels()
+        src.tri_m[2:4], src.double_sided = 1, {'b'}
+        views = SimpleNamespace(training=[[31., 15., 100., 0., 0., -1.]], held_out=[], face_lens=1.,
+                                record={'spacing': 100.})
+        query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+        samples = plate_fit.visible(src.p, src.tri_v, False, views, query)
+        target = samples.colours(src, np.arange(6), lambda p, n, rgb, double: np.where(double[:, None], 210, 40) * rgb)
+        middle = samples.face[samples.index] // 2 == 1
+        self.assertTrue(middle.any() and (~middle).any())
+        self.assertTrue((target[middle] == 210).all() and (target[~middle] == 40).all())
+
     def test_unseen_underside_does_not_veto_a_plain_top(self):
         src = panels(depth=1)
 
-        def light(p, n, rgb):
+        def light(p, n, rgb, double):
             stripe = (p[:, :1] > 20) & (p[:, :1] < 42)
             return rgb * np.where((n[:, 2:] < 0) & stripe, 225, 40)
 
@@ -614,7 +627,7 @@ class Plates(unittest.TestCase):
         self.assertEqual(plate.colours.shape, (4, 6))
 
     def test_a_shadow_across_the_middle_gets_one_extra_cut(self):
-        def light(p, n, rgb):
+        def light(p, n, rgb, double):
             return rgb * (30 + 6 * abs(p[:, :1] - 31))
 
         plate, = joined(panels(), light=light)
@@ -672,7 +685,7 @@ class Plates(unittest.TestCase):
         self.assertGreaterEqual(chosen[0].gain, report['plate_price'])
 
     def test_stripes_the_reduced_mesh_keeps_are_not_painted_over(self):
-        def light(p, n, rgb):
+        def light(p, n, rgb, double):
             return rgb * np.where((p[:, :1] > 20) & (p[:, :1] < 42), 220, 40)
 
         self.assertFalse(joined(panels(), light=light))
@@ -708,7 +721,7 @@ class Plates(unittest.TestCase):
         def relight(p, c, t, m):
             return (p, np.full_like(c, 140), t, m), np.arange(len(t))
 
-        price = plate_fit.repair_price(repair, (), views, query, src, lambda p, n, rgb: rgb * 140, relight)
+        price = plate_fit.repair_price(repair, (), views, query, src, lambda p, n, rgb, double: rgb * 140, relight)
         self.assertAlmostEqual(price, 255. ** 2 * .06 / 2)
 
     def test_only_a_paid_repair_sets_the_price(self):

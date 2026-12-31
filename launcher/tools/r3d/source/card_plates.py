@@ -166,7 +166,7 @@ def replace_units(plan, job, scene, focal, occluder, bounce):
     from r3d.texture.texture_asset import pack_ltex
 
     src = plan.source
-    doubles = tuple(i for i, name in enumerate(src.names) if name in job.settings.double_sided)
+    doubles = tuple(i for i, name in enumerate(src.names) if name in src.double_sided)
     light = source_light(job, scene, occluder, bounce)
     around = plates.Surroundings(src)
     for i, (group, shape, report) in enumerate(plan.accepted):

@@ -69,13 +69,13 @@ def solid_light(points, normals, albedo, intersector, scene, job, **options):
 
 
 def source_light(job, scene, occluder, bounce):
-    """The front colours of single-sided source points by normal and albedo, or None in a bake without light."""
+    """The colours source points show on the side of their normals, by albedo and whether they are double-sided, or None
+    in a bake without light."""
     if not job.bake:
         return None
 
-    def lit(points, normals, albedo):
-        alone = np.zeros(len(points), bool)
-        return sided_light(points, normals, alone, albedo, albedo, occluder, scene, job, bounce=bounce)[:, :3]
+    def lit(points, normals, albedo, double):
+        return sided_light(points, normals, double, albedo, albedo, occluder, scene, job, bounce=bounce)[:, :3]
 
     return lit
 
