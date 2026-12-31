@@ -8,11 +8,11 @@ import numpy as np
 from scipy.ndimage import binary_erosion
 
 from r3d.cards.bake import bake_card
-from r3d.cards.choose import material_samples, plane_axes
+from r3d.cards.choose import material_samples, pieces_seen, plane_axes
 from r3d.cards.emit import card_corners, local_shape, masked_shape
 from r3d.cards.pages import PAIR_MASK_SIDES
 from r3d.cards.volume import crossed_cards, replace_with_cards, ring_directions
-from r3d.geometry import compact, face_normals
+from r3d.geometry import compact
 from r3d.light import AlphaTest
 from r3d.lit_mesh import cut_count, object_cuts
 from r3d.mesh_source import with_triangles
@@ -532,10 +532,7 @@ def lit_spots(card, mask, query):
     flat = card['lo'] + at * (card['hi'] - card['lo'])
     on_card = card['c'] + flat[:, :1] * card['a'] + flat[:, 1:] * card['b']
     spots, found = np.zeros((2, len(at), 2, 3)), np.zeros((2, len(at)), bool)
-    for view, (depth, side) in enumerate(((card['depth'][1], -1), (card['depth'][0], 1))):
-        points, ray, tri = query.first_hit(on_card + depth * card['n'], np.tile(side * card['n'], (len(at), 1)))
-        normals = face_normals(query.positions, query.tris[tri])[0]
-        normals *= np.where(normals @ card['n'] * side > 0, -1, 1)[:, None]
+    for view, (points, normals, ray, _) in enumerate(pieces_seen(card, on_card, query)):
         spots[view, ray] = np.stack([points, normals], axis=1)
         found[view, ray] = True
     hit = found.any(axis=0)

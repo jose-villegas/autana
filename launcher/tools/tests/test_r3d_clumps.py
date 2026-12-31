@@ -129,12 +129,14 @@ class Slabs:
 
 
 class Light(unittest.TestCase):
-    def test_each_side_is_lit_where_its_piece_lies(self):
-        cards = clumps.LayeredCards(np.zeros(2, int), np.zeros(2, int), 0.0)
+    def baked(self, texel):
+        cards = clumps.LayeredCards(np.zeros(2, int), np.zeros(2, int), texel)
         cards.queries = [(Slabs(), np.zeros(2, int))]
-        card = dict(part=0, c=np.zeros(3), n=np.array([0, 0, 1.0]), a=np.array([1.0, 0, 0]), b=np.array([0, 1.0, 0]),
-                    lo=np.array([-1.0, -1]), hi=np.array([1.0, 1]), depth=(-5.0, 5.0))
-        (quad, mask, *_), = cards.bake(card)
+        return cards.bake(dict(part=0, c=np.zeros(3), n=np.array([0, 0, 1.0]), a=np.array([1.0, 0, 0]),
+                               b=np.array([0, 1.0, 0]), lo=np.array([-1.0, -1]), hi=np.array([1.0, 1]), depth=(-5.0, 5.0)))
+
+    def test_each_side_is_lit_where_its_piece_lies(self):
+        (quad, mask, *_), = self.baked(0.0)
         at, spots = quad["lit_at"]
         self.assertTrue(mask.all())
         self.assertLessEqual(len(at), clumps.LIT_TEXELS)
@@ -143,13 +145,8 @@ class Light(unittest.TestCase):
             np.testing.assert_allclose(view[:, 1], np.tile([0, 0, height], (len(at), 1)))
             np.testing.assert_allclose(view[:, 0, :2], 2 * at - 1, atol=2 / clumps.MASK_TEXELS)
 
-
     def test_a_texel_is_never_finer_than_the_one_asked_for(self):
-        cards = clumps.LayeredCards(np.zeros(2, int), np.zeros(2, int), 0.25)
-        cards.queries = [(Slabs(), np.zeros(2, int))]
-        card = dict(part=0, c=np.zeros(3), n=np.array([0, 0, 1.0]), a=np.array([1.0, 0, 0]), b=np.array([0, 1.0, 0]),
-                    lo=np.array([-1.0, -1]), hi=np.array([1.0, 1]), depth=(-5.0, 5.0))
-        (_, mask, *_), = cards.bake(card)
+        (_, mask, *_), = self.baked(0.25)
         self.assertEqual(mask.shape, (8, 8))
 
 

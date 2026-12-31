@@ -12,6 +12,7 @@ from r3d.cards import (CARD_AREA_COST, CARD_COVERED_MIN, CARD_EPSILON, CARD_FLOO
                       SAMPLES_PER_TRIANGLE, W_PENALTY)
 from r3d.cards import CARD_MASK_TEXELS, CARD_MAX_SIDE
 from r3d.cards.pages import PAGE_MASK_SIDE
+from r3d.geometry import face_normals
 from r3d.poses import WORLD_UP, camera_basis
 from r3d.light import AlphaTest
 from r3d.mesh_source import with_triangles
@@ -143,6 +144,16 @@ def plane_axes(normal):
         a = np.cross(normal, [1.0, 0.0, 0.0])
     a /= np.linalg.norm(a)
     return a, np.cross(normal, a)
+
+
+def pieces_seen(card, at, query):
+    """What the points `at` of a card show from the front, then from behind: per side the points hit, their normals
+    turned to the viewer, the hit rays' indices and the triangles hit."""
+    for depth, side in ((card['depth'][1], -1), (card['depth'][0], 1)):
+        points, ray, tri = query.first_hit(at + depth * card['n'], np.tile(side * card['n'], (len(at), 1)))
+        normals = face_normals(query.positions, query.tris[tri])[0]
+        normals *= np.where(normals @ card['n'] * side > 0, -1, 1)[:, None]
+        yield points, normals, ray, tri
 
 
 def score_of(points, normals, area, centre, normal, ids, epsilon, area_cost):

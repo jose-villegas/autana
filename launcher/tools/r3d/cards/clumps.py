@@ -9,7 +9,7 @@ from dataclasses import replace
 import numpy as np
 
 from r3d.cards import CARD_MIP_LEVELS
-from r3d.cards.choose import plane_axes
+from r3d.cards.choose import pieces_seen, plane_axes
 from r3d.cards.pages import PAGE_MASK_SIDE
 from r3d.geometry import closed_shells, face_normals, grouped_indices, triangle_areas
 from r3d.light import LIGHT_GAMMA
@@ -219,10 +219,7 @@ class LayeredCards:
         cell = y.astype(int).ravel() * width + x.astype(int).ravel()
         # The piece each texel shows from the front and from behind: a point of it and its normal there.
         spots, found = np.zeros((2, layers, height * width, 2, 3)), np.zeros((2, layers, height * width), bool)
-        for view, (depth, side) in enumerate(((card["depth"][1], -1), (card["depth"][0], 1))):
-            points, ray, tri = query.first_hit(at + depth * card["n"], np.tile(side * card["n"], (len(at), 1)))
-            normals = face_normals(query.positions, query.tris[tri])[0]
-            normals *= np.where(normals @ card["n"] * side > 0, -1, 1)[:, None]
+        for view, (points, normals, ray, tri) in enumerate(pieces_seen(card, at, query)):
             spots[view, own_layer[tri], cell[ray]] = np.stack([points, normals], axis=1)
             found[view, own_layer[tri], cell[ray]] = True
             rgb = query.hit_filter.rgba(tri, points)[:, :3]

@@ -24,6 +24,13 @@ def panels(gap=1., count=3, width=20., depth=0.):
                            double_sided=())
 
 
+def open_view(*poses):
+    """The views of these poses, and a query in which nothing stands in their way."""
+    views = SimpleNamespace(training=list(poses), held_out=[], face_lens=1., record={'spacing': 100.})
+    return views, SimpleNamespace(
+        first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+
+
 def offers(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles=(), turn=None, faces=None,
            protected=None):
     free = np.ones(len(src.tri_v), bool)
@@ -32,7 +39,7 @@ def offers(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles
         eyes = [pixel * 100, -pixel * 100] if np.isfinite(pixel) else []
     turn = np.eye(3) if turn is None else turn
     poses = [[*turn @ [31., 15., z], *turn @ [0., 0., -np.sign(z)]] for z in eyes]
-    views = SimpleNamespace(training=poses, held_out=[], face_lens=1., record={'spacing': 100.})
+    views, query = open_view(*poses)
     if drawn is None:
         drawn = np.arange(len(src.tri_v))
     rgb = np.ones_like(src.p) * 255 if src.colors is None else 255 * src.colors ** (1 / 2.2)
@@ -47,7 +54,6 @@ def offers(src, pixel=1., held=(), light=None, *, eyes=None, drawn=None, doubles
                 np.vstack([mesh[2], len(src.p) + np.arange(len(added)).reshape(-1, 3)]),
                 np.r_[mesh[3], np.zeros(len(faces), int)])
         owners = np.r_[owners, np.zeros(len(faces), int)]
-    query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
     return list(plates.offers(src, free, views, query, 100, mesh, owners, doubles, light, protected=protected))
 
 
@@ -78,9 +84,7 @@ class Plates(unittest.TestCase):
         p = shape['positions']
         rgb = np.full((len(p), 6), 255)
         shape['copies'] = [(copy, (p, rgb, shape['tris'], shape['labels']))]
-        views = SimpleNamespace(training=[[31., 15., 100., 0., 0., -1.]], held_out=[],
-                                face_lens=1., record={'spacing': 100.})
-        query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+        views, query = open_view([31., 15., 100., 0., 0., -1.])
         return src, group, shape, views, query, plates.Surroundings(src), 100, (1,), None
 
     def test_only_the_winning_quad_loses_its_mask_and_the_other_gets_a_smaller_page(self):
@@ -634,9 +638,7 @@ class Plates(unittest.TestCase):
     def test_the_source_light_knows_which_materials_are_double_sided(self):
         src = panels()
         src.tri_m[2:4], src.double_sided = 1, {'b'}
-        views = SimpleNamespace(training=[[31., 15., 100., 0., 0., -1.]], held_out=[], face_lens=1.,
-                                record={'spacing': 100.})
-        query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+        views, query = open_view([31., 15., 100., 0., 0., -1.])
         samples = plate_fit.visible(src.p, src.tri_v, False, views, query)
         target = samples.colours(src, np.arange(6), lambda p, n, rgb, double: np.where(double[:, None], 210, 40) * rgb)
         middle = samples.face[samples.index] // 2 == 1
@@ -687,9 +689,7 @@ class Plates(unittest.TestCase):
         """Select a missing panel after a paid repair, with 40 drawn, 30 stored and 5 held back for splits."""
         src = panels()
         src.object_names = ['one']
-        views = SimpleNamespace(training=[[31., 15., 100., 0., 0., -1.]], held_out=[], face_lens=1.,
-                                record={'spacing': 100.})
-        query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+        views, query = open_view([31., 15., 100., 0., 0., -1.])
         white = np.full_like(src.p, 255.)
         empty = src.p, white, src.tri_v[:0], src.tri_m[:0]
         repaired = src.p, np.full_like(src.p, float(loss)), src.tri_v, src.tri_m
@@ -732,18 +732,14 @@ class Plates(unittest.TestCase):
 
     def test_the_sample_count_is_bounded_even_for_many_tiny_faces(self):
         src = panels(count=600)
-        views = SimpleNamespace(training=[[6300., 15., 10000., 0., 0., -1.]], held_out=[],
-                                face_lens=1., record={'spacing': 100.})
-        query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+        views, query = open_view([6300., 15., 10000., 0., 0., -1.])
         seen = plate_fit.visible(src.p, src.tri_v, True, views, query)
         self.assertLessEqual(len(seen.points), plate_fit.SAMPLES)
         self.assertAlmostEqual(seen.area.sum(), 600 * 20 * 30.)
 
     def test_repair_uses_the_same_source_light_as_the_offer(self):
         src = panels(count=1)
-        views = SimpleNamespace(training=[[10., 15., 100., 0., 0., -1.]], held_out=[],
-                                face_lens=1., record={'spacing': 100.})
-        query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+        views, query = open_view([10., 15., 100., 0., 0., -1.])
         mesh = src.p, np.zeros_like(src.p), src.tri_v, src.tri_m
         empty = src.p, mesh[1], src.tri_v[:0], src.tri_m[:0]
         repair = np.array([[0, 0]]), [empty], [mesh], 2
@@ -779,8 +775,7 @@ class Plates(unittest.TestCase):
         src = panels()
         src.object_names, src.two_sided = ["one"], False
         rows = np.arange(len(src.tri_v))
-        views = SimpleNamespace(training=[[31, 15, 300, 0, 0, -1]], held_out=[], face_lens=1., record={'spacing': 100.})
-        query = SimpleNamespace(first_hits=lambda o, v: (np.zeros(len(v), bool), np.zeros(len(v)), np.zeros(len(v), int)))
+        views, query = open_view([31, 15, 300, 0, 0, -1])
         plan = SimpleNamespace(source=src, kept=src, keep=slice(None), selected={}, units=[], rows=rows,
                                cut=np.zeros(2, bool), pictures=[], walls=[], bodies=[], copy_objects=[], meshes=[],
                                returned=np.zeros(len(rows), bool), ownership=selection.StandInOwnership(len(rows)),
