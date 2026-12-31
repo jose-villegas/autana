@@ -9,8 +9,9 @@
 # <scene> is a key from `autana render scenes` with a camera path (Sponza
 # or Bistro); <ms> is the time along it. Each pose writes
 # <scene>-<ms>-chosen.png and <scene>-<ms>-floor.png beside the --out file,
-# which lists them and the build id the board ran. --flash builds and
-# flashes the development image first. Run it under one `autana lock run`.
+# which lists them and the build id the board ran. Every shot is a drawn
+# frame, never a generated one. --flash builds and flashes the development
+# image first. Run it under one `autana lock run`.
 
 set -eu
 
@@ -41,6 +42,7 @@ showing() {
 [ "$FLASH" = 0 ] || autana flash dev --quiet
 autana buildid >> "$LIST"
 autana open "Render Lab" > /dev/null
+autana tune render_lab.framegen 0 > /dev/null
 for pose in "$@"; do
     scene=${pose%@*}
     ms=${pose#*@}
@@ -61,4 +63,5 @@ for pose in "$@"; do
     autana render pose play > /dev/null
 done
 autana tune render_lab.budget "$CHOSEN_BUDGET_MS" > /dev/null
+autana tune reset render_lab.framegen > /dev/null
 cat "$LIST"

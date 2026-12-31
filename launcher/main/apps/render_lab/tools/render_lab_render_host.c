@@ -357,6 +357,8 @@ options(int argc, char** argv) {
     option_args = argv;
     apply_flags(argc, argv);
     render_lab.start_key = scene;
+    /* Off unless --tune asks: a render is compared with others, so it draws every frame. */
+    (void)render_lab_framegen_set_on(false);
     return console_options(argc, argv) && (view == NULL || view_from_name(view))
            && (small_fill == NULL || small_fill_from_name(small_fill))
            && (scale == NULL || render_host_set_tunable("render_lab.scale", atoi(scale)))

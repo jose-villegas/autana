@@ -494,7 +494,6 @@ test_mode(void) {
     *profile = frame_profile_play(playback, shown_frame, &played, NULL);
     report_mode(profile);
     memory_free(profile);
-    TEST_ASSERT_TRUE(render_lab_framegen_set_on(false));
     TEST_ASSERT_TRUE(render_lab_budget_set_ms(0));
     release_fixture();
     suite_clear_test_cleanup();

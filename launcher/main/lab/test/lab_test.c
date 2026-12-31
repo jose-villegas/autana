@@ -28,7 +28,7 @@ static lab_t* entered;
 
 void
 lab_test_enter(lab_test_t* saved, lab_t* lab, const char* scene) {
-    *saved = (lab_test_t){lab, lab->start_key, lab->start_camera, lab->show_hud};
+    *saved = (lab_test_t){lab, lab->start_key, lab->start_camera, lab->show_hud, 0};
     entered = lab;
     ui_init();
     lab->start_key = scene;
@@ -37,6 +37,12 @@ lab_test_enter(lab_test_t* saved, lab_t* lab, const char* scene) {
     test_hold_quarter(DISPLAY_DEFAULT_QUARTER);
     /* Suites price whole draws, a still or paused one too; the partial A/B turns it on itself. */
     TEST_ASSERT_TRUE(tune_set(tune_shared(), TUNE_NAME(render, partial_redraw), 0));
+    if (lab->test_off != NULL) {
+        const tune_entry_t* off = tune_find(tune_shared(), lab->test_off);
+        TEST_ASSERT_NOT_NULL(off);
+        saved->off = *off->value;
+        TEST_ASSERT_TRUE(tune_set(tune_shared(), lab->test_off, 0));
+    }
     lab->app->enter();
 }
 
@@ -52,6 +58,9 @@ lab_test_exit(const lab_test_t* saved) {
     saved->lab->show_hud = saved->hud;
     entered = NULL;
     (void)tune_reset(tune_shared(), TUNE_NAME(render, partial_redraw));
+    if (saved->lab->test_off != NULL) {
+        (void)tune_set(tune_shared(), saved->lab->test_off, saved->off);
+    }
     test_release_quarter();
 }
 

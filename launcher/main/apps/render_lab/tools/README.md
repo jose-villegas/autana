@@ -623,7 +623,8 @@ render_lab_render --scene sponza --frames 1 --dt 15000 --view depth -o depth.bmp
 ## On the board
 
 A development build answers these from any shell, so a measurement selects
-its scene by name rather than through the menu:
+its scene by name rather than through the menu. It also sets
+`render_lab.framegen` to 0 first; the suites and the host renderer do so themselves:
 
 | Command | Does |
 |---|---|
@@ -636,7 +637,7 @@ its scene by name rather than through the menu:
 | `autana render pose <ms>` | holds the scene's path at that time: a baked scene's camera, or the capybara's gallop; `autana render pose play` lets it move again |
 | `autana tune render_lab.scale <n>` | the fixed render scale in hundredths of the panel: 200 is half size |
 | `autana tune render_lab.budget <ms>` | dynamic resolution on the scene showing; 0 turns it off, as does the menu's DYNAMIC RES |
-| `autana tune render_lab.framegen 1` | every other frame is generated from the one before instead of drawn; 0 draws them all, as does the menu's FRAME GEN |
+| `autana tune render_lab.framegen <0\|1>` | 1 (default) generates every other frame from the one before instead of drawing it, [when that pays](../../../../../docs/render/frame/Frame-Generation.md#when-it-pays); 0 draws them all, as does the menu's FRAME GEN |
 | `autana tune render_lab.orbit_ms <ms>` | turns the Capybara scene's camera once about the capybara every that many milliseconds, except while a finger has paused it; 0 stops it |
 | `autana tune render_lab.orbit_zoom <n>` | where the Capybara and Herd scenes' camera starts, in hundredths of the distance that fits the subject from every angle: below 100 starts closer; taken at the next enter or scene switch |
 

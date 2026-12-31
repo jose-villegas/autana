@@ -35,6 +35,7 @@ sphere. Other surfaces have no protection.
 | `render_lab.pan_strong`, `render_lab.zoom_strong` | 4 | 1 to 20 | how many times as far the strong setting goes |
 | `render_lab.turn_strong` | 2 | 1 to 20 | the same for a turn |
 | `render_lab.home_ms` | 1500 | 600 to 3000 | how long to hold still for home, in ms |
+| `render_lab.framegen` | 1 | 0 or 1 | the menu's FRAME GEN, for scenes that generate frames: 1 [generates](../../../../docs/render/frame/Frame-Generation.md) every other frame when that pays, 0 draws every frame |
 | `render_lab.light_dither` | 1 | 0 or 1 | the menu's LIGHT DITHER, for textured scenes: 1 [dithers the light](../../../../docs/render/frame/Texture-Mapping.md#light-dither), 0 takes the nearest level |
 
 Round a subject a pan follows the finger at the subject's depth instead, and

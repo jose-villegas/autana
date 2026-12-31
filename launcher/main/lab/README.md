@@ -40,6 +40,9 @@ A hook is optional; the lab calls each at one point of its loop.
 | `test_render` | in suites only, just before a test frame renders |
 | `settings` | the lab's own menu rows, under the scene's |
 
+`lab_t.test_off` names a tunable the suites' fixture holds at 0 while entered
+and then puts back, for a setting on by default that measurements leave off.
+
 ## The finger on a scene
 
 Every scene with an orbit answers one finger alike. A scene gives either the

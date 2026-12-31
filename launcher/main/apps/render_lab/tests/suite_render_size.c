@@ -58,6 +58,12 @@ test_curves_default_on(void) {
     TEST_ASSERT_TRUE(render_lab_curves_on());
 }
 
+static void
+test_frame_generation_default_on(void) {
+    fixture();
+    TEST_ASSERT_TRUE(render_lab_framegen_on());
+}
+
 /* render_lab.light_dither, on by default, is the main context's texture.light_dither at the next
  * apply, and leaves the other texture settings as they were. */
 static void
@@ -250,7 +256,7 @@ tap_row(const affine2x_t* transform, const char* label, recti_t row) {
 }
 
 /* FRAME GEN shows for a scene that generates frames and not for one that
- * does not; a tap turns render_lab.framegen on, and the next tap off. */
+ * does not; a tap turns render_lab.framegen off, and the next tap on. */
 static void
 test_frame_gen_row_shows_and_toggles_for_a_generating_scene(void) {
     fixture();
@@ -265,11 +271,11 @@ test_frame_gen_row_shows_and_toggles_for_a_generating_scene(void) {
     TEST_ASSERT_EQUAL_INT(0, ui_probe_text_count(RENDER_LAB_FRAME_GEN_LABEL));
     TEST_ASSERT_TRUE(menu_frame(&generating, &idle, RENDER_LAB_FRAME_GEN_LABEL, &row));
     TEST_ASSERT_EQUAL_INT(1, ui_probe_text_count(RENDER_LAB_FRAME_GEN_LABEL));
-    TEST_ASSERT_FALSE(render_lab_framegen_on());
-    tap_row(&transform, RENDER_LAB_FRAME_GEN_LABEL, row);
     TEST_ASSERT_TRUE(render_lab_framegen_on());
     tap_row(&transform, RENDER_LAB_FRAME_GEN_LABEL, row);
     TEST_ASSERT_FALSE(render_lab_framegen_on());
+    tap_row(&transform, RENDER_LAB_FRAME_GEN_LABEL, row);
+    TEST_ASSERT_TRUE(render_lab_framegen_on());
     ui_probe_widgets_stop();
     suite_clear_test_cleanup();
     fixture();
@@ -394,6 +400,7 @@ run_render_size_suite(void) {
 #endif
     RUN_TEST(test_small_fill_ceiling_range);
     RUN_TEST(test_curves_default_on);
+    RUN_TEST(test_frame_generation_default_on);
     RUN_TEST(test_light_dither_defaults_on_and_apply_hands_it_to_the_context);
     RUN_TEST(test_render_size_and_percent_follow_and_clamp);
 }

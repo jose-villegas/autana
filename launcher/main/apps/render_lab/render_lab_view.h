@@ -50,9 +50,10 @@ void render_lab_apply_raster_settings(void);
 int render_lab_budget_ms(void);
 bool render_lab_budget_set_ms(int budget_ms);
 
-/* The tunable render_lab.framegen: 1 follows each drawn frame with one
- * warped from it (render/framegen) in a scene that declares
- * generates_frames, 0 draws every frame. */
+/* The tunable render_lab.framegen: 1, the default, follows each drawn frame
+ * with one warped from it (render/framegen) in a scene that declares
+ * generates_frames, 0 draws every frame. Suites and host renders hold it at 0
+ * unless they set it. */
 bool render_lab_framegen_on(void);
 bool render_lab_framegen_set_on(bool on);
 

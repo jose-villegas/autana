@@ -291,7 +291,8 @@ render context, and the frame loop has no such slot.
 
 Frame generation and the budget are per render context, set by whoever owns
 it: an app for its scenes, a player setting, or later a default the frame
-loop applies.
+loop applies. An app that starts with it on holds it off in its suites and host
+renders, unless they ask for it, so timings and pictures are of drawn frames.
 
 <!-- generated: render-framegen-example check: python launcher/tools/gen/examples_doc.py --check -->
 ```c

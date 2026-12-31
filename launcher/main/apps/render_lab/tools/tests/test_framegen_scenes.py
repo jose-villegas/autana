@@ -6,6 +6,7 @@ Builds the host renderer once and draws each scene's first frames with
 render_lab.framegen off and on. A scene that does not declare
 generates_frames (the water, the capybara) must draw the same frames either
 way; a baked scene must not, since every second frame there is generated.
+A run that does not name the tunable draws every frame.
 """
 import pathlib
 import sys
@@ -33,8 +34,9 @@ class FrameGenerationScenes(host_render.BuiltRenderer):
 
     def frames(self, scene, generating):
         video = self.out / f"{scene}-{generating}.avi"
+        tune = [] if generating is None else ["--tune", f"render_lab.framegen={generating}"]
         self.render("--quarter", "0", "--no-hud", "--scene", scene, "--frames", str(FRAMES), "--dt", str(DT_MS),
-                    "--tune", f"render_lab.framegen={generating}", "-o", str(self.out / f"{scene}-{generating}.bmp"),
+                    *tune, "-o", str(self.out / f"{scene}-{generating}.bmp"),
                     "--video", str(video))
         return [frame.tobytes() for frame in read_video(video)[1]]
 
@@ -49,6 +51,9 @@ class FrameGenerationScenes(host_render.BuiltRenderer):
 
     def test_a_baked_scene_generates_frames(self):
         self.assertTrue(self.generated(SUPPORTED), f"{SUPPORTED} generated no frame")
+
+    def test_a_run_that_does_not_ask_draws_every_frame(self):
+        self.assertTrue(self.frames(SUPPORTED, None) == self.frames(SUPPORTED, 0), "a frame was generated")
 
 
 if __name__ == "__main__":
