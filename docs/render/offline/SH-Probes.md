@@ -24,8 +24,14 @@ python launcher/tools/bake/bake.py bake PATH --kind sh_probes --out OUTPUT
 ```
 
 The CPU Bakes workflow produces these rows; `bake.py lock --from-run RUN`
-locks its artifacts. A scene outside any checkout has no lock rows: it packs the
-`.shpr` beside it. The key names the source bytes, requested sampling,
+locks its artifacts.
+
+A scene outside any checkout has no lock rows: it packs `<scene>.shpr` from its own
+folder, and is refused while that file is missing. `bake.py bake` does not put it there:
+copy `OUTPUT/files/<sha256>.shpr`, whose digest the command prints, to `<scene>.shpr`
+beside the scene.
+
+The key names the source bytes, requested sampling,
 seed, alpha threshold, two-sided materials, camera region and near plane,
 scene lights, bounce depth, albedo boost and the reached tool code and pins.
 
