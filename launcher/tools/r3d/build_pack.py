@@ -95,7 +95,8 @@ from r3d import mesh_bundle, mesh_asset, scene_asset, scene_name, skin_asset, sk
 from r3d.import_settings import SettingsError, albedo_jobs, load_demo_assets, load_import_settings, load_scene  # noqa: E402
 from r3d.mesh_asset import TYPE as LIT_MESH  # noqa: E402
 from r3d.batch.copy_batches import f32  # noqa: E402
-from r3d.sh_probe_asset import TYPE as SH_PROBES  # noqa: E402
+from r3d import sh_probe_settings  # noqa: E402
+from r3d.sh_probe_asset import SUFFIX as PROBES, TYPE as SH_PROBES  # noqa: E402
 from render.settings import render_asset  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
@@ -295,6 +296,15 @@ def locked_jobs(jobs):
     return {path: job for path, job in jobs.items() if checkout_of(path) is not None}
 
 
+def probes_beside(entries):
+    """{entry id: its file} of the probe grids that `entries`' scenes outside any checkout ask for, each beside its
+    scene as its meshes are."""
+    asking = [source for source in entries.values() if source.name.endswith(SCENE) and checkout_of(source) is None
+              and sh_probe_settings.load(source) is not None]
+    grids = [source.with_name(scene_name.scene_id(source) + PROBES) for source in asking]
+    return {grid.name: grid for grid in grids}
+
+
 def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
                max_influences=skin_asset.DEFAULT_INFLUENCES, development=True, host_provenance=False, record=None):
     """{pack name: its bytes}. Every mesh and sound come from the bake cache by its locked key (bake/bake.py),
@@ -354,9 +364,11 @@ def pack_bytes(paths, replace=(), cache=None, offline=False, unlocked=None,
              for name, entries in packs.items()}
     for name, entries in packs.items():
         entries.update((mesh, file) for mesh, file in replaced.items() if mesh in entries)
+        entries.update(probes_beside(entries))
     missing = [str(source) for sources in packs.values() for source in sources.values() if not source.is_file()]
     if missing:
-        raise bake.BakeMissing("no baked mesh at " + ", ".join(missing) + "; run mesh_import.py first")
+        raise bake.BakeMissing("no baked mesh or probe grid at " + ", ".join(missing)
+                               + "; run mesh_import.py, or bake.py bake --kind sh_probes, first")
     result = {}
     for name, sources in sorted(packs.items()):
         texture_packs = {found.start.tree.resolve(): fetched[found.tree.resolve()].read_bytes()
@@ -533,6 +545,8 @@ def pack_entry(key, source, engine_frame=True, cache=None, offline=False, copies
     try:
         if source.suffix == bake.SOUND_SUFFIX:
             return key, sound_asset.TYPE, source.read_bytes()
+        if source.name.endswith(PROBES):
+            return key, SH_PROBES, to_engine(SH_PROBES, source.read_bytes()) if engine_frame else source.read_bytes()
         if source.name.endswith(SOUND):
             raise SettingsError("sound needs a cached bake: " + str(source))
         if source.name.endswith(CURVE):
