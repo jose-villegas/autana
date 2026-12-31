@@ -44,6 +44,48 @@ def write_card(directory, colour):
     return mesh
 
 
+def write_swap_scene(directory):
+    """swap.scene.toml in `directory`: a mesh larger than write_card()'s joins the scene behind it at 0.05 s."""
+    side = 21
+    grid = np.linspace(-2, 2, side)
+    positions = np.array([[x, y, -9] for y in grid for x in grid], dtype=float)
+    corners = [(row * side) + column for row in range(side - 1) for column in range(side - 1)]
+    triangles = np.array([t for c in corners for t in ((c, c + 1, c + side), (c + 1, c + side + 1, c + side))])
+    write_lit_mesh(directory, "grid", positions, np.full((len(positions), 3), 90), triangles,
+                   np.ones(len(triangles), dtype=bool))
+    (directory / "grid.import.toml").write_text(
+        '[source]\npath = "card.obj"\ncredit = "fixture"\n[output]\nname = "grid"\n')
+    (directory / "joins.keys.toml").write_text('''animation = "joins"
+[[tracks]]
+track = "grid"
+field = "ENTY.enabled"
+interp = "step"
+keys = [{ t = 0.0, v = 0.0 }, { t = 0.05, v = 1.0 }]
+''')
+    (directory / "joins.anim.toml").write_text('source = "joins.keys.toml"\nanimation = "joins"\n')
+    scene = directory / "swap.scene.toml"
+    scene.write_text('''[[objects]]
+name = "grid"
+[objects.mesh_renderer]
+mesh = "grid.import.toml"
+[[objects]]
+name = "card"
+[objects.mesh_renderer]
+mesh = "card.import.toml"
+[[objects]]
+name = "camera"
+[objects.camera]
+half_fov_short_tan = 0.6
+near_z = 1.0
+background = 0x204080
+[objects.director]
+timeline = "joins"
+play = true
+bind = { grid = "grid" }
+''')
+    return scene
+
+
 def add_packed_curve(directory, mesh):
     # Span several raster rows so the LOD tint is visible at the viewer's resolution.
     positions = np.array([[-2.0, 1.6, -5.75], [0.0, 1.61, -5.75], [2.0, 1.6, -5.75]])
@@ -361,11 +403,15 @@ bind = { camera = "camera" }
         room = source / self.scene.name
         room.write_text(self.scene.read_text().replace('camera = "camera" }', 'camera = "camera", card = "card" }'))
         build_pack.write_packs(source, build_pack.pack_bytes([room]))
+        swap = self.root / "swap"
+        swap.mkdir()
+        write_card(swap, [255, 40, 20])
+        build_pack.write_packs(swap, build_pack.pack_bytes([write_swap_scene(swap)]))
         generator = ["-G", "Ninja"] if shutil.which("ninja") else []
         for command in (["cmake", "-S", str(TOOLS / "render"), "-B", str(build), *generator, "-DCMAKE_C_COMPILER=gcc",
                          "-DCMAKE_CXX_COMPILER=g++"],
                         ["cmake", "--build", str(build), "--parallel", "4", "--target", "render_library_test"],
-                        [str(build / "render_library_test"), str(source)]):
+                        [str(build / "render_library_test"), str(source), str(swap)]):
             run = subprocess.run(command, capture_output=True, text=True, timeout=600, cwd=self.root)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 

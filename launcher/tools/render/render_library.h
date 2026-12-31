@@ -33,10 +33,10 @@ typedef struct {
     const render_view_t* kept;
 } render_context_info_t;
 
-/* The drawn frame's depth, in raster pixels turned as render_context_info().kept
- * is; no pixels when `kept` is NULL. A stored d is the view depth
- * depth_near * R3D_DEPTH_NEAREST / d (raster_depth_near()); R3D_DEPTH_EMPTY is
- * nothing drawn. Borrowed until the next step, restore or close. */
+/* The drawn frame's depth, turned as render_context_info().kept is, or the
+ * observer's in the cull view; no pixels without `kept`. A stored d is the
+ * view depth depth_near * R3D_DEPTH_NEAREST / d, a backdrop's twice its own;
+ * R3D_DEPTH_EMPTY is nothing. Borrowed until a step, restore or close. */
 typedef struct {
     image_t image; /* IMAGE_U16 */
     float depth_near;

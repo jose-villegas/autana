@@ -433,10 +433,13 @@ actor seen close up in flight keeps the scene camera's animation cadence.
 
 `render_context_depth()` hands out the drawn frame's depth, 16 bits a pixel, with its size, pitch
 and scale (`render_depth_t`), to test a mark over the picture against what was drawn. It is there
-exactly when `render_context_info()` has a `kept` view. Before the first frame, after a camera cut
-or a close, and on a generated frame its pixels are NULL, and a caller draws its marks untested.
-In a debug view that draws a second view, the depth is that view's, from
-`render_context_observer_pose()`.
+exactly when `render_context_info()` has a `kept` view: as long as the raster holds the last drawn
+picture, so also on a still frame that redraws nothing, after a restore and after
+`stream_forget()`. Before the first frame, after a camera cut or a close, and on a generated frame
+its pixels are NULL, and a caller draws its marks untested.
+
+A backdrop's pixels read as twice their depth. In a debug view that draws a second view, such as
+the cull view, the depth is that view's, from `render_context_observer_pose()`.
 
 Declare each slot once in `RENDER_EXPORTS`. A changed signature, order or
 meaning needs a new `AUTANA_RENDER_INTERFACE` and a matching consumer.

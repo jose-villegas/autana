@@ -1100,6 +1100,10 @@ render_context_checkpoint_prepare(checkpoint_t* saved, render_context_t* context
     CHECKPOINT_FIELD_SET(block, render_context_t, scratch_bytes, context->scratch_bytes);
     CHECKPOINT_FIELD_SET(block, render_context_t, raster.scratch, context->scratch);
     CHECKPOINT_FIELD_SET(block, render_context_t, curve_storage, context->curve_storage);
+    const gfx_color_t* picture;
+    CHECKPOINT_FIELD_GET(block, render_context_t, partial.picture, picture);
+    picture = checkpoint_map(source_scratch, context->scratch, picture);
+    CHECKPOINT_FIELD_SET(block, render_context_t, partial.picture, picture);
     return true;
 }
 #endif
