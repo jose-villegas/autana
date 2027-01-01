@@ -44,7 +44,6 @@ void console_emit_line(const char* prefix, const char* payload);
 /* The driver's TX ring. A write of half of it goes out at the link's full
  * rate; one as large as the ring waits for it to drain first. */
 #define CONSOLE_TX_RING_BYTES    4096
-#define CONSOLE_RX_RING_BYTES    4096
 /* A packet whole, its line and its bytes: half the TX ring. */
 #define CONSOLE_PACKET_MAX       (CONSOLE_TX_RING_BYTES / 2)
 /* Room for "<tag>_BIN <count> <crc32 hex>\n" with a tag of up to 16 characters. */

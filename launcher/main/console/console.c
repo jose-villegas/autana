@@ -78,7 +78,8 @@ console_take_unclaimed_line(char* out, size_t out_size) {
 #define CONSOLE_UART_RX_FULL_BYTES 1
 
 static esp_err_t
-console_driver_install(void) {
+console_driver_install(int line_max) {
+    (void)line_max;
     esp_err_t err = uart_driver_install(CONSOLE_UART, CONSOLE_UART_RX_BUF, 0, 0, NULL, 0);
     if (err == ESP_OK) {
         err = uart_set_rx_full_threshold(CONSOLE_UART, CONSOLE_UART_RX_FULL_BYTES);
@@ -97,11 +98,17 @@ console_write(const char* bytes, size_t len, uint32_t wait_ticks) {
 }
 #else
 static esp_err_t
-console_driver_install(void) {
+console_driver_install(int line_max) {
     usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     cfg.tx_buffer_size = CONSOLE_TX_RING_BYTES;
 #if CONFIG_LAUNCHER_DEVELOPMENT
-    cfg.rx_buffer_size = CONSOLE_RX_RING_BYTES;
+    /* The USB driver drops bytes if the ring fills. Fit a full command and a leading LF. */
+    const uint32_t burst_bytes = (uint32_t)line_max + 1U;
+    if (cfg.rx_buffer_size < burst_bytes) {
+        cfg.rx_buffer_size = burst_bytes;
+    }
+#else
+    (void)line_max;
 #endif
     const esp_err_t err = usb_serial_jtag_driver_install(&cfg);
     if (err == ESP_OK) {
@@ -233,7 +240,8 @@ console_start(void) {
         ESP_LOGE(TAG, "xQueueCreate failed (out of memory?) - app lines will be dropped");
     }
 
-    const esp_err_t err = console_driver_install();
+    const int line_max = console_registry_line_max(&shared);
+    const esp_err_t err = console_driver_install(line_max);
     if (err != ESP_OK) {
         /* The one most worth calling out by name: this is what happens if
          * something else already installed this driver before
@@ -250,7 +258,6 @@ console_start(void) {
      * its time blocked waiting on bytes nobody is usually sending; when a
      * line does arrive there is nothing time-critical about noticing it a
      * frame or two later. */
-    const int line_max = console_registry_line_max(&shared);
     console_reader_t* reader = malloc(sizeof *reader + (size_t)line_max);
     if (reader == NULL) {
         ESP_LOGE(TAG, "line allocation failed - listener not started");
