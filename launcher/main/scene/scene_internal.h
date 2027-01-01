@@ -449,7 +449,6 @@ void scene_free_kept(void* block);
 /* Whether the last scene_compose() composed a picture, read right after it:
  * a paused scene composes none, and the last one's rects are not this
  * frame's. */
-bool scene_composed(void);
 
 /* Copies static renderer `index`'s arrays (positions, triangles, colours) and
  * its batch's copy places not yet resident into one block from

@@ -1,7 +1,7 @@
 # Live scene protocol
 
 Version 1 uses the development console on one locked USB serial connection.
-Open `Scene Viewer` with the console's `OPEN Scene Viewer` before sending edits.
+Use the console's `OPEN <viewer-name>` before sending edits.
 Stop recording and read through `FRAMEREC_END` before an upload. Recording a
 RAM scene is outside this protocol. A reset loses uploaded packs.
 
@@ -18,6 +18,7 @@ Names are case-sensitive. Encode UTF-8 bytes outside `A-Z a-z 0-9 . _ ~ -` as
 An entry, camera or entity name is at most 31 decoded bytes; a flash ID can
 also be `pack/scene` (send the slash as `%2F`). Floats are finite decimal
 numbers with `.` and optional exponent, representable as binary32.
+Poses use the same coordinate system as the pack after import.
 
 - `LIVE STATUS` → `LIVE_STATUS 1 <apak-version> <scne-version> <max-bytes> <viewing> <generation>`.
   `viewing` is 0 or 1. This is format negotiation, not a list of installed assets.
@@ -39,7 +40,7 @@ numbers with `.` and optional exponent, representable as binary32.
   the SHA-256, pack header, pack CRC and entry ranges. It does not show the scene.
 - `LIVE COMMIT <id> <scene> <camera>` → `LIVE_OPENED <id> <generation>`,
   then `LIVE_DRAWN <id> <generation> <us>`. `scene` is a SCNE entry in the
-  offered pack. `us` is elapsed board time from taking the open/commit request
+  offered pack. `us` is elapsed board time from accepting the open/commit request
   to the first composed frame of that generation, not panel scan-out time.
 - `LIVE ABORT <id>` → `LIVE_ABORTED <id>`. Discards an uncommitted offer.
 - `LIVE SET <generation> <seq> TRANSFORM <entity> <x> <y> <z> <qx> <qy> <qz> <qw> <sx> <sy> <sz>`
@@ -104,3 +105,17 @@ generation (`>` sends; `<` receives):
 > LIVE SET 3 42 TRANSFORM cube 1 0 0 0 0 0 1 1 1 1
 < LIVE_SET 3 42
 ```
+
+The CLI opens the viewer for `open` and `upload`. Values use the generation
+reported by the board. A transform takes position, quaternion in `xyzw`
+order, then scale.
+
+```sh
+autana live open capybara
+autana live upload box.apak box --camera camera
+autana live transform left -0.9 -1.4 -1.5 0 0 0 1 0.6 0.6 0.6
+```
+
+`upload` prints transfer time on the host and `drawn_us` on the board. A
+screenshot's viewer state includes the time to parse the last transform line
+(`transform_parse_us`), measured before the edit waits for the frame loop.

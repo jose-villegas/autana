@@ -2612,6 +2612,8 @@ IN_PROCESS_VERBS = frozenset({"status", "devices", "release", "wait-free"})
 
 
 def main(argv=None):
+    import live_scene
+
     install_console_interrupt_handler()
     try:
         autana_config.load()
@@ -2744,6 +2746,7 @@ def main(argv=None):
     record_parser.add_argument("--out", help="write the stream here instead of stdout")
     record_parser.add_argument("--seconds", type=float,
                                help="stop after this long; stdin is then not read")
+    live_scene.add_arguments(subparsers.add_parser("live", help="open or edit a scene on the development board"))
     video_parser = subparsers.add_parser("video", help="record panel windows to H.264 MP4")
     video_parser.add_argument("-o", "--out", required=True)
     video_parser.add_argument("--fps", type=int, metavar="N")
@@ -2969,6 +2972,10 @@ def main(argv=None):
             if not args.until:
                 args.until = reply_endings(args.reply)
             result = send(args, store, board)
+            return result
+        elif args.command == "live":
+            with HeldLock(store, board, args.owner, "live", args.wait), open_when_free() as connection:
+                result = live_scene.run(args, connection, exchange)
             return result
         else:
             # Looked up per call, so a test's patch of one of them is the one run.

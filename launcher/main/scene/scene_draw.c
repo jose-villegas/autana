@@ -44,7 +44,9 @@ static bool refused; /* the context had no scratch for the active camera, logged
 static render_view_t drawn_view;
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 static transformf_t view_pose;
+static lens_t view_lens;
 static bool has_view_pose;
+static bool has_view_lens;
 static bool feedback_from_pose; /* A checkpoint carries the mode of its feedback; the pose stays live. */
 #endif
 /* The scenes this frame draws: the active camera's first, then every other
@@ -88,6 +90,7 @@ scene_hold_time(bool hold) {
 static void
 clear_view_pose(void) {
     has_view_pose = false;
+    has_view_lens = false;
     feedback_from_pose = false;
 }
 #endif
@@ -104,6 +107,7 @@ scene_draw_activate(scene_t* scene, int camera) {
     render_context_forget(render_context_main());
     refused = false;
     rendered = false;
+    composed = false;
     stepped = false;
     expanded = false;
 }
@@ -115,6 +119,7 @@ camera_deactivate(void) {
 #endif
     active = (active_t){NULL, 0};
     rendered = false;
+    composed = false;
     stepped = false;
     expanded = false;
 }
@@ -450,15 +455,26 @@ cut_view(void) {
 }
 
 void
-scene_set_view_pose(const transformf_t* pose) {
+scene_set_view(const transformf_t* pose, const lens_t* lens) {
     const bool enabled = pose != NULL;
-    if (has_view_pose != enabled) {
-        has_view_pose = enabled;
-        cut_view();
-    }
-    if (pose != NULL) {
+    const bool independent_lens = enabled && lens != NULL;
+    const bool cut = has_view_pose != enabled || has_view_lens != independent_lens;
+    has_view_pose = enabled;
+    has_view_lens = independent_lens;
+    if (enabled) {
         view_pose = *pose;
     }
+    if (independent_lens) {
+        view_lens = *lens;
+    }
+    if (cut) {
+        cut_view();
+    }
+}
+
+void
+scene_set_view_pose(const transformf_t* pose) {
+    scene_set_view(pose, NULL);
 }
 
 /* Keep the temporary lens_view() result off the raster's stack. */
@@ -468,7 +484,8 @@ apply_view_pose(const scene_camera_t* camera) {
         cut_view();
     }
     if (has_view_pose) {
-        drawn_view = lens_view(&camera->lens, &view_pose, drawn_view.viewport);
+        const lens_t* lens = has_view_lens ? &view_lens : &camera->lens;
+        drawn_view = lens_view(lens, &view_pose, drawn_view.viewport);
     }
 }
 #endif

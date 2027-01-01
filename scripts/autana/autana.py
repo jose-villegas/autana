@@ -1380,6 +1380,12 @@ def record(args):
     return call_device(command)
 
 
+def live_scene(args):
+    if not any(option in ("-h", "--help") for option in args) and refused_as_busy():
+        return EXIT_BUSY
+    return call_device(device_command("live") + args)
+
+
 def video_arguments():
     import argparse
     parser = argparse.ArgumentParser(prog="autana video")
@@ -2041,6 +2047,9 @@ COMMAND_GROUPS = (
             "live panel windows to an H.264 MP4 plus frames.csv; stdin lines go to the board; development builds", arguments=video_arguments),
         one("record", record, "[-o PATH]", "each frame's render input as records", "record [-o PATH] [--seconds S]",
             "each frame's render input as records (FRAMEREC), to PATH or stdout; console lines from stdin go to the board, so FREEZE, STEP and RESUME pause and step it, and it stops when stdin ends; with --seconds it reads no stdin and stops after S seconds; development builds", arguments=record_arguments),
+        one("live", live_scene, "<verb> ...", "open or edit a scene on the development board",
+            "live <status|open|upload|transform|camera|view|enabled> ...",
+            "open a flash scene, upload an APAK, or send a live value; development builds"),
         one("time", board_time, "[--read]", "set the board's clock from the host, or read it", "time [--read] [--json]",
             "synchronize the wall clock to the host; --read only queries it; development builds"),
         Command("battery", battery, "[--log]", "voltage, charge state and the battery history", (

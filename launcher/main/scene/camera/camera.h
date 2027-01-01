@@ -39,6 +39,8 @@ void camera_cut(entity_t camera);
  * deactivation or changing scenes clears it. Skins keep the scene camera's
  * cadence. For a jump between poses call camera_cut(camera_active()). */
 void scene_set_view_pose(const transformf_t* pose);
+/* As above with a copy of an independent lens; NULL keeps the scene lens. */
+void scene_set_view(const transformf_t* pose, const lens_t* lens);
 #endif
 
 /* No camera is active, so nothing is drawn, until the next camera_activate(). */

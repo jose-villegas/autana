@@ -12,8 +12,11 @@
 #include <stdint.h>
 
 #include "asset/asset_pack.h"
+#include "build/build_variant.h"
+#include "core/memory.h"
 #include "core/pending.h"
 #include "math/geometry/box3f.h"
+#include "math/linear/transformf.h"
 typedef struct sh_probes sh_probes_t;
 #include "scene/entity/entity.h"
 
@@ -60,6 +63,22 @@ void scene_cancel(entity_t root);
 /* Unloads the scene in any state: its entities are refused from now on. If
  * its camera was the active one, nothing is drawn. */
 void scene_release(entity_t root);
+
+/* Selects an arena lender while no scene is loaded. NULL uses individually
+ * freed heap allocations. Returns the previous lender. */
+memory_take_fn scene_set_take(memory_take_fn take);
+
+/* Whether the latest scene compose made a picture. */
+bool scene_composed(void);
+
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+typedef enum { SCENE_VALUE_TRANSFORM, SCENE_VALUE_LENS, SCENE_VALUE_ENABLED } scene_value_t;
+
+/* True when an authored writer owns any field in this value. */
+bool scene_value_driven(entity_t entity, scene_value_t value);
+/* Parents must scale evenly to keep their descendants' world TRS exact. */
+bool scene_local_scale_fits(entity_t entity, const transformf_t* local);
+#endif
 
 /* The world box around everything the scene holding `entity` (its root or
  * any entity below) draws now, its active renderers with a mesh, a sky or

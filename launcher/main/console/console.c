@@ -100,6 +100,9 @@ static esp_err_t
 console_driver_install(void) {
     usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     cfg.tx_buffer_size = CONSOLE_TX_RING_BYTES;
+#if CONFIG_LAUNCHER_DEVELOPMENT
+    cfg.rx_buffer_size = CONSOLE_RX_RING_BYTES;
+#endif
     const esp_err_t err = usb_serial_jtag_driver_install(&cfg);
     if (err == ESP_OK) {
         usb_serial_jtag_vfs_use_driver();

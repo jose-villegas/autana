@@ -20,7 +20,7 @@ TOOLS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "tests"))
 
-from anim import keys_file, tracks_asset  # noqa: E402
+from anim import keys_file, scene_fields, tracks_asset  # noqa: E402
 from anim_probe import probe_entry, probe_glb  # noqa: E402
 from asset.asset_pack import DEFAULT_ALIGN, build_pack  # noqa: E402
 from r3d import scene_asset, scene_name  # noqa: E402
@@ -149,6 +149,49 @@ angle = 0.25
     return "motion", scene_asset.TYPE, scene_asset.bake(path)
 
 
+def live_guard_entries(root):
+    scene = root / "live_guard.scene.toml"
+    scene.write_text("""
+[[objects]]
+name = "camera"
+[objects.camera]
+half_fov_short_tan = 1.0
+near_z = 0.1
+[objects.director]
+timeline = "live_tracks"
+bind = { camera = "camera", cube = "cube" }
+
+[[objects]]
+name = "cube"
+[objects.mesh_renderer]
+mesh = "backdrop.import.toml"
+
+[[objects]]
+name = "follower"
+[objects.position_constraint]
+sources = [{ target = "cube" }]
+
+[[objects]]
+name = "door"
+[objects.hinge]
+axis = [0, 1, 0]
+min = -1.0
+max = 1.0
+""")
+    (root / "live_tracks.anim.toml").write_text('source = "probe.glb"\nanimation = "clip"\n')
+    tracks = []
+    for path, component, field, value in (
+        ("camera", scene_fields.TRANSFORM, "position", (0.0, 0.0, 0.0)),
+        ("camera", scene_fields.CAMERA, "near_z", (0.1,)),
+        ("cube", scene_fields.ENTITY, "enabled", (1.0,)),
+    ):
+        value_type, step = scene_fields.fields()[component, field]
+        tracks.append(dict(name=f"{path}.{field}", path=path, component=component, field=field, type=value_type,
+                           times=[0.0], values=[value], interpolation="STEP" if step else "LINEAR", quaternion=False))
+    return [("live_guard", scene_asset.TYPE, scene_asset.bake(scene)),
+            ("live_tracks", tracks_asset.TYPE, tracks_asset.encode(tracks, 1000))]
+
+
 def probe_pack():
     with tempfile.TemporaryDirectory() as directory:
         root = pathlib.Path(directory)
@@ -162,7 +205,9 @@ def probe_pack():
         scene_id = scene_name.scene_id(scene)
         authored = authored_entries(root)
         motion = motion_entry(root)
-    return build_pack([(scene_id, scene_asset.TYPE, entry), ("probe", tracks_asset.TYPE, camera_entry()), motion, *authored])
+        live_guard = live_guard_entries(root)
+    return build_pack([(scene_id, scene_asset.TYPE, entry), ("probe", tracks_asset.TYPE, camera_entry()), motion,
+                       *authored, *live_guard])
 
 
 def main(argv=None):

@@ -234,7 +234,7 @@ launcher_packages()
 set(app_reqs esp_codec_dev esp_driver_i2s ${all_packages} microui esp32_s3_touch_amoled_1_8 esp_lcd heap esp_timer
              esp_driver_i2c esp_driver_tsens esp_hw_support esp_psram spi_flash esp_partition
              fatfs esp_driver_sdmmc sdmmc
-             esp_driver_usb_serial_jtag esp_driver_uart esp_ringbuf vfs nvs_flash esp_app_format espcoredump
+             esp_driver_usb_serial_jtag esp_driver_uart esp_ringbuf vfs nvs_flash esp_app_format espcoredump mbedtls
              waveshare__esp_lcd_sh8601 espressif__esp_lcd_touch espressif__esp_lcd_co5300
              # IDF expands REQUIRES before CONFIG_* exists. Keep test packages,
              # perfmon, unity and esp_mm visible even when suites are disabled.

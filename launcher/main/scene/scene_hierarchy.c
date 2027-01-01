@@ -227,6 +227,34 @@ scene_row_set_local(scene_root_t* root, scene_row_t row, transformf_t local) {
     scene->flags[row] |= SCENE_FLAG_PLACED;
 }
 
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+bool
+scene_value_driven(entity_t entity, scene_value_t value) {
+    scene_row_t row;
+    const scene_t* scene = scene_entity_row(entity, &row);
+    if (scene == NULL) {
+        return false;
+    }
+    static const scene_field_mask_t mask[] = {
+        [SCENE_VALUE_TRANSFORM] = (1U << SCENE_FIELD_END_TRANSFORM) - (1U << SCENE_FIELD_BASE_TRANSFORM),
+        [SCENE_VALUE_LENS] = (1U << SCENE_FIELD_END_LENS) - (1U << SCENE_FIELD_BASE_LENS),
+        [SCENE_VALUE_ENABLED] = (1U << SCENE_FIELD_END_ENTY) - (1U << SCENE_FIELD_BASE_ENTY),
+    };
+    return (unsigned)value < sizeof mask / sizeof *mask && (scene->writes[row] & mask[value]) != 0;
+}
+
+bool
+scene_local_scale_fits(entity_t entity, const transformf_t* local) {
+    scene_row_t row;
+    const scene_root_t* record = scene_entity_lookup(entity, &row);
+    if (record == NULL) {
+        return false;
+    }
+    return transformf_scale_is_even(local)
+           || (row != SCENE_ROW_ROOT && record->scene->world_slots[row] == SCENE_WORLD_SLOT_NONE);
+}
+#endif
+
 transformf_t
 scene_row_local(const scene_root_t* root, scene_row_t row) {
     return row == SCENE_ROW_ROOT ? root->local : root->scene->locals[row];
