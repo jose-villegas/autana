@@ -2393,6 +2393,41 @@ class LaneSettingsTests(unittest.TestCase):
         for step in ("Summarize board outcomes", "Publish night manifests and LNT reports"):
             self.assertEqual(steps[step]["if"], "always() && env.PERF_DATA != ''")
 
+    def test_a_night_publishes_beside_what_another_machine_pushed_meanwhile(self):
+        workflow = yaml.safe_load((chain.REPO / ".github/workflows/nightly-perf.yml").read_text(encoding="utf-8"))
+        publish = next(step["run"] for step in workflow["jobs"]["nightly"]["steps"]
+                       if step.get("name") == "Publish night manifests and LNT reports")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+
+            def git(where, *words):
+                return subprocess.run(["git", "-C", str(root / where), "-c", "user.name=t", "-c", "user.email=t@t", *words],
+                                      check=True, capture_output=True, text=True).stdout
+
+            def commit(where, name):
+                (root / where / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / where / name).write_text("{}\n")
+                git(where, "add", name)
+                git(where, "commit", "-qm", name)
+
+            git(".", "init", "-q", "--bare", "-b", "perf-data", "store")
+            git(".", "clone", "-q", "store", "other")
+            git("other", "checkout", "-q", "-B", "perf-data")
+            commit("other", "captures/first.jsonl")
+            git("other", "push", "-q", "origin", "HEAD")
+            git(".", "clone", "-q", "store", "night")
+            commit("other", "captures/meanwhile.jsonl")
+            git("other", "push", "-q", "origin", "HEAD")
+            (root / "night/scoped").mkdir()
+            (root / "night/scoped/night.json").write_text("{}\n")
+            script = "cygpath() { printf '%s' \"$2\"; }\n" + publish
+            done = subprocess.run([shutil.which("bash"), "-eo", "pipefail", "-c", script], cwd=chain.REPO, capture_output=True,
+                                  text=True, env={**os.environ, "PERF_DATA": (root / "night").as_posix(),
+                                                  "PERF_OUT": (root / "out").as_posix(), "GH_TOKEN": "t"})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(git("store", "ls-tree", "-r", "--name-only", "perf-data").split(),
+                             ["captures/first.jsonl", "captures/meanwhile.jsonl", "scoped/night.json"])
+
     def test_workflow_passes_marker_to_plan(self):
         workflow = yaml.safe_load((PERF.parents[2] / ".github/workflows/nightly-perf.yml").read_text())
         step = next(step for step in workflow["jobs"]["nightly"]["steps"]
