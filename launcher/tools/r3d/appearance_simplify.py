@@ -1262,19 +1262,19 @@ def options():
     parser.add_argument("--held-out-reference", action="append", default=[], help="references for --held-out-poses")
     parser.add_argument("--closure", action="store_true", help="fail when the fit loses held-out surface (check_closure)")
     parser.add_argument("--cost-model", help="a cost_model.py weights file, such as board_cost_weights.txt")
-    parser.add_argument("--cost-weight", type=float, default=0.0, help="dE76 per predicted millisecond")
-    parser.add_argument("--surface-weight", type=float, default=0.0, help="weight of the source-surface envelope")
-    parser.add_argument("--surface-margin", type=float, default=0.0, help="source envelope margin in local start edge scales")
+    for option, text in (
+            ("--cost-weight", "dE76 per predicted millisecond"),
+            ("--surface-weight", "weight of the source-surface envelope"),
+            ("--surface-margin", "source envelope margin in local start edge scales"),
+            ("--front-weight", "with --copies, weight of the term pushing the rest behind the copies the source shows"),
+            ("--depth-weight", "with --copies, weight of the term holding the rest to the source's depth"),
+            ("--normal-weight", "weight of the L1 normal term")):
+        parser.add_argument(option, type=float, default=0.0, help=text)
     parser.add_argument("--seam-margin", type=float, default=SEAM_MARGIN, help="seam hold margin in local start edge scales (0 holds nothing)")
     parser.add_argument("--hidden-cards", type=json.loads,
                         help="JSON card matches from the full bundle; defaults to the start's cards")
     parser.add_argument("--copies", help="a carved start bundle: fit its copies' colours alongside the rest")
     parser.add_argument("--copy-poses", help="with --copies, the poses the copy-coverage gate checks the fit over")
-    parser.add_argument("--front-weight", type=float, default=0.0,
-                        help="with --copies, weight of the term pushing the rest behind the copies the source shows")
-    parser.add_argument("--depth-weight", type=float, default=0.0,
-                        help="with --copies, weight of the term holding the rest to the source's depth")
-    parser.add_argument("--normal-weight", type=float, default=0.0, help="weight of the L1 normal term")
     parser.add_argument("--refine-to", type=int, help="first split the start's worst triangles up to this many")
     parser.add_argument("--score", action="store_true", help="fit nothing: print the start's mean normal error on the poses")
     parser.add_argument("--angle-dir", help="with --score, also write each pose's per-pixel normal angle there, for render_compare.py --angle-sheet")
@@ -1316,7 +1316,7 @@ def main(argv, inputs):
     if not args.score:
         from r3d.reference_render import lit_source
 
-        if not inputs.units.identity:
+        if not inputs.object.identity:
             raise ValueError(f"{inputs.asset_name}: the fit measures the source where it sits, so its object's transform must be identity")
         hidden = mesh.hidden_cards if args.hidden_cards is None else args.hidden_cards
         source = lit_source(inputs, scene, lit=False, hide_cards=True, hidden_cards=hidden)

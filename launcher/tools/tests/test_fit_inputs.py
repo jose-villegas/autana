@@ -48,6 +48,27 @@ class RecordTests(unittest.TestCase):
                 read()
         self.assertEqual(copy.deepcopy(record), record)
 
+    def test_a_table_stops_at_a_name_it_was_not_given(self):
+        """A mesh rule's seam or a source's clips, read with a default, would change a fit its key does not."""
+        record = fit_inputs(*fitted_job())
+        for table, name in ((record.settings.meshes[0], "seam"), (record.settings.source, "clips")):
+            for read in (lambda: table.get(name), lambda: table.get(name, "lock"), lambda: table[name], lambda: name in table):
+                with self.subTest(name=name), self.assertRaisesRegex(Unrecorded, f"'{name}' is read but not recorded"):
+                    read()
+        self.assertEqual(copy.deepcopy(record), record)
+
+    def test_a_path_is_refused_anywhere_but_at_the_source(self):
+        """Keys leave paths out, so one elsewhere would name a file whose change no key sees."""
+        job, scene = fitted_job()
+        job.settings.curves = {"folder": pathlib.Path("curves")}
+        with self.assertRaisesRegex(TypeError, "settings.curves.folder"):
+            fit_inputs(job, scene)
+        job, _ = fitted_job()
+        job.settings.double_sided = [pathlib.Path("leaf")]
+        for record in (texture_inputs, lambda job: source_inputs(job.settings)):
+            with self.assertRaisesRegex(TypeError, "double_sided.0"):
+                record(job)
+
     def test_the_record_holds_values_only(self):
         """Nothing in it leads back to the scene or the import, whose other fields it would then hide."""
         record = fit_inputs(*fitted_job())
@@ -55,7 +76,8 @@ class RecordTests(unittest.TestCase):
             value = record
             for name in path:
                 value = getattr(value, name) if isinstance(value, SimpleNamespace) else value[name]
-            self.assertIsInstance(value, (str, int, float, bool, type(None), list, set, pathlib.Path), path)
+            allowed = pathlib.Path if path == ("settings", "source", "path") else (str, int, float, bool, type(None), list, set)
+            self.assertIsInstance(value, allowed, path)
 
 
 class KeyTests(unittest.TestCase):
@@ -98,14 +120,11 @@ class KeyTests(unittest.TestCase):
         def ticks(job, scene):
             job.settings.position_scale = 2 * inputs.POSITION_SCALE
 
-        def place(job, scene):
-            job.object.position = [1.0, 0.0, 0.0]
-
         def sides(job, scene):
             job.settings.double_sided = {"another material"}
 
         before = self.keys()["fit"]
-        for change in (lens, score, ticks, place, sides):
+        for change in (lens, score, ticks, sides):
             job, scene = copy.deepcopy((self.job, self.scene))
             change(job, scene)
             with self.subTest(change=change.__name__):
@@ -113,7 +132,7 @@ class KeyTests(unittest.TestCase):
 
     def test_a_default_tick_scale_is_recorded_as_its_number(self):
         self.job.settings.position_scale = None
-        self.assertEqual(fit_inputs(self.job, self.scene).units.ticks, lit_mesh.POSITION_SCALE)
+        self.assertEqual(fit_inputs(self.job, self.scene).settings.position_scale, lit_mesh.POSITION_SCALE)
 
     def test_the_materials_drawn_from_both_sides_move_the_levels_and_texture_keys(self):
         """Loading a source splits an unlisted material whose objects disagree."""
@@ -183,7 +202,7 @@ class PlacementTests(unittest.TestCase):
         from r3d import appearance_simplify
 
         record = fit_inputs(*fitted_job())
-        record.units.identity = False
+        record.object.identity = False
         with mock.patch.object(appearance_simplify, "start_mesh"), \
                 mock.patch.object(appearance_simplify, "matched", return_value=(mock.MagicMock(), None)), \
                 self.assertRaisesRegex(ValueError, "transform must be identity"):

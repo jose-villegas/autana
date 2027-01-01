@@ -110,9 +110,9 @@ and copies manifest, including when no shapes are carved.
 
 A fit never sees the scene file. [`fit/inputs.py`](../../launcher/tools/r3d/fit/inputs.py)
 copies the values it uses into a record: the camera's background, lens, near plane and
-region, the import's source and selection settings, the triangle limits, the fit recipe and
-the units (ticks per source unit, the object's transform). The fit's key names the record by value and
-the source files by content. The levels and texture stages take a smaller record, the source alone.
+region, the import's source and selection settings with its ticks per source unit, the triangle
+limits, the fit recipe and whether the object sits at the origin. The fit's key names the record by
+value and the source files by content. The levels and texture stages take a smaller record, the source alone.
 
 Code that reads a value the record lacks stops the bake with that value's name. Add it to
 `fit/inputs.py`, and the key counts it.
