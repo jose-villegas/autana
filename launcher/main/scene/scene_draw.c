@@ -107,7 +107,6 @@ scene_draw_activate(scene_t* scene, int camera) {
     render_context_forget(render_context_main());
     refused = false;
     rendered = false;
-    composed = false;
     stepped = false;
     expanded = false;
 }
@@ -119,7 +118,6 @@ camera_deactivate(void) {
 #endif
     active = (active_t){NULL, 0};
     rendered = false;
-    composed = false;
     stepped = false;
     expanded = false;
 }
