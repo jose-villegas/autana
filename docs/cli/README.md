@@ -29,6 +29,7 @@ flowchart LR
 | Build and flash | [Build-and-Flash.md](Build-and-Flash.md), then [Flash-and-Captures.md](Flash-and-Captures.md) for what a flash proves and where captures land |
 | Tests and A/B testing | [Tests.md](Tests.md) |
 | Watch the board | [Watch.md](Watch.md) |
+| 3D scenes | [R3D.md](R3D.md) |
 | Drive | [Drive.md](Drive.md), [App-Commands.md](App-Commands.md) for an app's own commands |
 | Tune | [Live-Tuning.md](Live-Tuning.md) |
 | Debug | [Debug.md](Debug.md) |

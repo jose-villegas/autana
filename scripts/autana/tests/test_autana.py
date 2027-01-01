@@ -1785,6 +1785,34 @@ class VersionCommandTests(MainTest):
         self.assertEqual(code, 0)
 
 
+class R3dCommandTests(MainTest):
+    def test_live_dispatches_to_device_under_r3d(self):
+        with mock.patch.object(autana, "refused_as_busy", return_value=False), \
+             mock.patch.object(autana, "device_command", return_value=["device.py", "live"]) as command, \
+             mock.patch.object(autana, "call_device", return_value=0) as call, \
+             mock.patch.object(autana, "send", return_value=(0, [])):
+            self.assertEqual(self.run_main(["r3d", "live", "status"]), 0)
+        command.assert_called_once_with("live")
+        call.assert_called_once_with(["device.py", "live", "status"])
+
+    def test_r3d_without_a_verb_lists_its_commands(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), \
+             mock.patch.object(autana, "send", return_value=(0, [])) as sent:
+            self.assertEqual(self.run_main(["r3d"]), 0)
+        sent.assert_not_called()
+        self.assertIn("r3d live", output.getvalue())
+
+    def test_old_live_command_is_refused_without_contacting_the_board(self):
+        with mock.patch.object(autana, "refused_as_busy", return_value=False), \
+             mock.patch.object(autana, "call_device", return_value=0) as call, \
+             mock.patch.object(autana, "send", return_value=(0, [])) as sent:
+            code = self.run_main(["live", "status"])
+        self.assertIn("unknown command 'live'", str(code))
+        call.assert_not_called()
+        sent.assert_not_called()
+
+
 class GlobalWaitTests(unittest.TestCase):
     """`autana --wait SECONDS <command>` is the only way to set the wait:
     main() hands it to device_command() and every child process through
@@ -1945,6 +1973,12 @@ class OneShotForwardingTests(MainTest):
         sent.assert_called_once_with("example status", reply="EXAMPLE", until=["EXAMPLE_END", "EXAMPLE_ERR"], optional=True)
         printed.assert_any_call("EXAMPLE status=ok\nEXAMPLE_END")
         self.assertEqual(code, 0)
+
+    def test_the_raw_live_verb_is_still_forwarded(self):
+        with mock.patch.object(autana, "send", return_value=(0, [])) as sent, \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_main(["LIVE", "STATUS"]), 0)
+        sent.assert_called_once_with("LIVE STATUS", reply="LIVE", until=["LIVE_END", "LIVE_ERR"], optional=True)
 
     def test_a_cut_off_forwarded_reply_returns_failure(self):
         with mock.patch.object(autana, "send", return_value=(1, [f"{EXAMPLE_PREFIX}_BEGIN"])), \
