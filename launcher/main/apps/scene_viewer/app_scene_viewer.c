@@ -205,7 +205,7 @@ diagnostic_json(char* out, size_t capacity) {
 }
 #endif
 
-static app_t scene_viewer_app = {
+static app_t app_scene_viewer = {
     .name = "Scene Viewer",
     .summary = "Open scenes from the console",
     .kind = APP_KIND_LAB,
@@ -219,4 +219,4 @@ static app_t scene_viewer_app = {
 #endif
 };
 
-APP_REGISTER(scene_viewer_app);
+APP_REGISTER(app_scene_viewer);
