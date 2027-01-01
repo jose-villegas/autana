@@ -66,7 +66,7 @@ hex_bytes(word_t word, uint8_t* out, size_t count) {
         return false;
     }
     for (size_t i = 0; i < count; i++) {
-        const int byte = hex_byte(word.text + 2U * i);
+        const int byte = hex_byte(word.text + (2U * i));
         if (byte < 0) {
             return false;
         }
@@ -216,11 +216,10 @@ bool
 live_wire_request(const char* args, live_request_t* request) {
     static const char* const operation[] = {
         [LIVE_OP_STATUS] = "STATUS", /* magic: subcommand scoped to LIVE */
-        [LIVE_OP_OPEN] = "OPEN",     [LIVE_OP_BEGIN] = "BEGIN",
-        [LIVE_OP_BLOCK] = "BLOCK", /* magic: subcommands scoped to LIVE */
-        [LIVE_OP_CHECK] = "CHECK", /* magic: subcommand scoped to LIVE */
-        [LIVE_OP_COMMIT] = "COMMIT", [LIVE_OP_ABORT] = "ABORT",
-        [LIVE_OP_SET] = "SET",
+        [LIVE_OP_BEGIN] = "BEGIN",   /* magic: subcommand scoped to LIVE */
+        [LIVE_OP_BLOCK] = "BLOCK",   /* magic: subcommand scoped to LIVE */
+        [LIVE_OP_CHECK] = "CHECK",   /* magic: subcommand scoped to LIVE */
+        [LIVE_OP_OPEN] = "OPEN",     [LIVE_OP_COMMIT] = "COMMIT", [LIVE_OP_ABORT] = "ABORT", [LIVE_OP_SET] = "SET",
     };
     *request = (live_request_t){0};
     const word_t word = take(&args);
