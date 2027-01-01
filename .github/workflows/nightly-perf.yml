@@ -189,7 +189,13 @@ jobs:
           if ! git -C "$data" diff --cached --quiet; then
             git -C "$data" commit -m 'perf: record nightly scoped chains'
             auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-            git -c "http.extraheader=$auth" -C "$data" push origin HEAD
+            remote() { git -c "http.extraheader=$auth" -C "$data" "$@"; }
+            # Every machine's perf_index.py sync pushes to this branch too, each under files of its own.
+            for attempt in 1 2 3; do
+              remote fetch -q origin perf-data && git -C "$data" merge -q --no-edit FETCH_HEAD \
+                && remote push origin HEAD:perf-data && exit 0
+            done
+            exit 1
           fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
