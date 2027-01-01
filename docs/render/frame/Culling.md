@@ -231,19 +231,19 @@ Bistro along its camera path:
 
 ![Bistro's counts along its path](../../images/render/cull-bistro-counts.png)
 
-<!-- generated: cull-bistro sha256=d262a76cc87616f697e469906652546216637536165b7fdae10caf8714c605b0 -->
+<!-- generated: cull-bistro sha256=71785b41607802e108917d6a1de4e848ef33ca7c077c63a0c487122196b734c1 -->
 | Per frame, path mean | Bistro |
 |---|---|
-| Nodes visited / cut | 636 / 105 |
-| Clusters tested / kept | 1683 / 1320 |
-| Kept clusters: not set up / hidden / skipped / drawn | 273 / 642 / 0 / 405 |
-| Triangles submitted | 19802 |
-| Submitted triangles behind the near plane | 84 (0 %) |
-| Submitted triangles clipped | 96 (0 %) |
-| Submitted triangles miss every pixel centre | 8977 (45 %) |
-| Submitted triangles facing away | 4460 (23 %) |
-| Submitted triangles set up | 6186 (31 %) |
-| Submitted triangles covering pixels | 1676 (8 %) |
+| Nodes visited / cut | 633 / 104 |
+| Clusters tested / kept | 1750 / 1300 |
+| Kept clusters: not set up / hidden / skipped / drawn | 273 / 646 / 0 / 382 |
+| Triangles submitted | 18821 |
+| Submitted triangles behind the near plane | 92 (0 %) |
+| Submitted triangles clipped | 104 (1 %) |
+| Submitted triangles miss every pixel centre | 8572 (46 %) |
+| Submitted triangles facing away | 4072 (22 %) |
+| Submitted triangles set up | 5980 (32 %) |
+| Submitted triangles covering pixels | 1609 (9 %) |
 <!-- /generated: cull-bistro -->
 
 Sponza's fitted full bake along its flythrough:
@@ -252,19 +252,19 @@ Sponza's fitted full bake along its flythrough:
 
 ![Sponza's counts along its path](../../images/render/cull-sponza-counts.png)
 
-<!-- generated: cull-sponza sha256=cc724b88cc8ae7ea647922381c7bcd917c91e86a39f6fd9a75e6529216b38bd8 -->
+<!-- generated: cull-sponza sha256=5b08452ebe10c8c418035b02338fad37dbbb74e608f2bb4ae78e308639fcac70 -->
 | Per frame, path mean | Sponza |
 |---|---|
-| Nodes visited / cut | 246 / 58 |
-| Clusters tested / kept | 621 / 490 |
-| Kept clusters: not set up / hidden / skipped / drawn | 55 / 140 / 0 / 295 |
-| Triangles submitted | 11822 |
-| Submitted triangles behind the near plane | 194 (2 %) |
-| Submitted triangles clipped | 223 (2 %) |
-| Submitted triangles miss every pixel centre | 3577 (30 %) |
-| Submitted triangles facing away | 2514 (21 %) |
-| Submitted triangles set up | 5314 (45 %) |
-| Submitted triangles covering pixels | 2494 (21 %) |
+| Nodes visited / cut | 254 / 60 |
+| Clusters tested / kept | 639 / 490 |
+| Kept clusters: not set up / hidden / skipped / drawn | 58 / 139 / 0 / 293 |
+| Triangles submitted | 11695 |
+| Submitted triangles behind the near plane | 172 (1 %) |
+| Submitted triangles clipped | 219 (2 %) |
+| Submitted triangles miss every pixel centre | 3531 (30 %) |
+| Submitted triangles facing away | 2501 (21 %) |
+| Submitted triangles set up | 5273 (45 %) |
+| Submitted triangles covering pixels | 2457 (21 %) |
 <!-- /generated: cull-sponza -->
 
 ## What a cluster and a triangle cost
