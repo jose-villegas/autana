@@ -483,6 +483,15 @@ coalesce_segment(float length_squared, int k, int end, int capacity) {
     return k + 1 < end && capacity > 0 && length_squared >= 0.0F && length_squared < CURVE_SKIP_SQUARED;
 }
 
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+static uint16_t
+lod_tint(int knots, int kept) {
+    return knots == 2
+               ? R3D_CURVE_LOD_FIXED
+               : rgb565be_mix(R3D_CURVE_LOD_REDUCED, R3D_CURVE_LOD_FULL, (uint8_t)(kept * RGB565_MIX_FULL / knots));
+}
+#endif
+
 int
 r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_curve_prepare_t* setup, r3d_curve_segment_t* out,
                   int capacity) {
@@ -495,9 +504,7 @@ r3d_curve_prepare(r3d_curve_set_t set, int index, const r3d_curve_prepare_t* set
     int count = 0;
     const int end = curve->first + curve->count;
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
-    const uint16_t color = setup->tint ? rgb565be_mix(R3D_CURVE_LOD_REDUCED, R3D_CURVE_LOD_FULL,
-                                                      (uint8_t)(setup->kept_knots * RGB565_MIX_FULL / curve->count))
-                                       : 0;
+    const uint16_t color = setup->tint ? lod_tint(curve->count, setup->kept_knots) : 0;
 #endif
     knot_t a = knot_at(&set.knots[curve->first], lens);
     for (int k = curve->first + 1; k < end && capacity > 0; k++) {

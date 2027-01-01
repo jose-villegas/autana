@@ -67,4 +67,5 @@ void r3d_curve_draw_list(const r3d_curve_draw_list_t* list, const r3d_span_targe
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 #define R3D_CURVE_LOD_REDUCED RGB565BE(0xFF4800)
 #define R3D_CURVE_LOD_FULL    RGB565BE(0x00FFFF)
+#define R3D_CURVE_LOD_FIXED   RGB565BE(0xC0C0C0) /* two knots: none to skip */
 #endif
