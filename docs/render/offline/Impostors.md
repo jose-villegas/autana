@@ -169,18 +169,18 @@ Triangles submitted along the fitted scene's camera path, with impostors drawn a
 
 ![The path frame whose pictures differ most, with render.lod.far off and with impostors drawn, their difference, and its changed places enlarged](../../images/render/impostor-path-bistro-sheet.png)
 
-<!-- generated: impostor-path-bistro sha256=9d2ede452544d53cc46346c7c7e6d2843bc553d100a23883aad211ad4b50ee3f -->
+<!-- generated: impostor-path-bistro sha256=7e03424c1265e393bf66566a1bbc3a3a9d4a565f108ea233c2126ffc0d05e4b4 -->
 | Bistro: triangles submitted per frame | Mean | p95 | Max |
 |---|---|---|---|
-| Impostors drawn | 19802 | 41980 | 45044 |
-| render.lod.far off | 19806 | 41994 | 45058 |
+| Impostors drawn | 18821 | 42025 | 44549 |
+| render.lod.far off | 20404 | 45620 | 48735 |
 
-Frames with a copy drawn far: 55 of 120; most copies far in one frame: 2.
+Frames with a copy drawn far: 111 of 120; most copies far in one frame: 43.
 
 | Path frames, of 120 | lod.pick_every as set | lod.pick_every 1 |
 |---|---|---|
-| saving below zero | 7 | 0 |
-| the two runs test different clusters | 12 | 3 |
+| saving below zero | 0 | 0 |
+| the two runs test different clusters | 108 | 108 |
 <!-- /generated: impostor-path-bistro -->
 
 On this path the far rung saves almost nothing: the two means above are nearly equal. The saving drops below

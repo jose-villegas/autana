@@ -130,7 +130,7 @@ class SceneEditTests(unittest.TestCase):
     def test_read_says_why_set_would_refuse_a_baked_transform(self):
         _, out, _ = run("read", self.scene)
         locked = {item["name"]: item["locked"] for item in json.loads(out)["objects"]}
-        self.assertEqual([name for name, why in locked.items() if why], ["ground", "sun", "camera"])
+        self.assertEqual([name for name, why in locked.items() if why], ["ground", "sun"])
         self.assert_refused("ground.transform.position=1,2,3", why=locked["ground"]["transform"])
 
     def test_read_writes_its_json_to_a_file_when_asked(self):
@@ -202,9 +202,19 @@ class SceneEditTests(unittest.TestCase):
     def test_a_baked_renderer_is_refused(self):
         self.assert_refused("ground.transform.position=1,0,0", why="baked renderer")
 
-    def test_a_light_and_a_camera_have_locked_transforms(self):
-        self.assert_refused("sun.transform.rotation=10,30,0", why="every bake traces")
-        self.assert_refused("camera.transform.position=0,1,0", why="every bake traces")
+    def test_a_light_has_a_locked_transform(self):
+        self.assert_refused("sun.transform.rotation=10,30,0", why="moving a light changes the lighting")
+
+    def test_a_camera_transform_is_written_and_loads(self):
+        code, _, err = run("set", self.scene, "--set", "camera.transform.position=0,1,0",
+                           "--set", "camera.transform.rotation=10,30,0")
+        self.assertEqual(code, 0, err)
+        code, out, err = run("read", self.scene)
+        self.assertEqual(code, 0, err)
+        camera = next(item for item in json.loads(out)["objects"] if item["name"] == "camera")
+        self.assertEqual(camera["transform"]["position"], [0.0, 1.0, 0.0])
+        self.assertEqual(camera["transform"]["rotation"], [10.0, 30.0, 0.0])
+        self.assertEqual(camera["locked"], {})
 
     def test_one_refusal_writes_none_of_the_call(self):
         self.assert_refused("box.transform.position=9,9,9", "ground.transform.scale=2,2,2", why="baked renderer")

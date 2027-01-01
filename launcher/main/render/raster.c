@@ -86,6 +86,7 @@ typedef struct {
     batch_item_t items[RASTER_BATCH_INSTANCES];
     r3d_pipeline_part_t parts[RASTER_BATCH_INSTANCES];
     int count;
+    int lowest_entry; /* of its items; the shares follow it through the draw order */
 } batch_t;
 
 typedef struct {
@@ -210,8 +211,9 @@ typedef struct {
     /* A census since the last draw changed the curve tolerance, a cut or the depth scale. Not a
      * bool: a new scratch holds any byte, and a nonzero one only redraws. */
     uint8_t census_changed;
-    bool blends;              /* lod.blend is on: each instance's blend is set up */
-    raster_buffers_t buffers; /* last: its picture storage's size varies */
+    bool blends;                 /* lod.blend is on: each instance's blend is set up */
+    raster_split_t split_before; /* the raster's split as the last draw left it */
+    raster_buffers_t buffers;    /* last: its picture storage's size varies */
 } draw_work_t;
 
 /* A kept copy's item's mesh, RASTER_BATCH_INSTANCES of them: its own, with
@@ -1522,6 +1524,9 @@ draw_batch(const raster_t* raster, int index, bool last, draw_work_t* work) {
     }
     /* Batches past the retained state split evenly and forget it. */
     const bool retained = raster->split != NULL && index < RASTER_SPLIT_INSTANCES;
+    if (retained) {
+        raster_split_place(raster->split, &work->split_before, index, batch->lowest_entry);
+    }
     int16_t* draw_share = retained ? &raster->split->top_offset[index] : NULL;
     FRAME_COST_BEGIN(transformed_from);
     slice_t* mine = &work->mine;
@@ -1606,6 +1611,7 @@ batch_add(const raster_t* raster, draw_work_t* work, int entry, const r3d_instan
     work->drawn_entries[batch->count] = entry;
 #endif
     if (culled[0] > 0) {
+        batch->lowest_entry = batch->count == 0 ? entry : mathi_min(batch->lowest_entry, entry);
         batch->count++;
         if (copy == NULL) {
             item->mesh = mesh;
@@ -1632,6 +1638,7 @@ batch_fill(const raster_t* raster, draw_work_t* work, int first, int end, uint16
     int vertices = 0;
     int clusters = 0;
     work->batch.count = 0;
+    work->batch.lowest_entry = RASTER_SPLIT_NOBODY;
     if (first < raster->instance_count) {
         const raster_instance_order_t* order = raster_census_head(raster)->order;
         uint16_t* next = culled;
@@ -1777,6 +1784,9 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
      * The count is read where the census wrote it, held in no register. */
     int first = 0;
     int index = 0;
+    if (raster->split != NULL) {
+        work->split_before = *raster->split;
+    }
     do {
         const int end = raster_batch_end(raster, first);
         culled = batch_fill(raster, work, first, end, culled);
@@ -1787,6 +1797,9 @@ draw_instances(const raster_t* raster, const render_view_t* view, draw_work_t* w
         draw_batch(raster, index, first >= raster_census_count(raster), work);
         index++;
     } while (first < raster_census_count(raster));
+    if (raster->split != NULL) {
+        raster_split_end(raster->split, index);
+    }
     if (work->draw_curves && raster->curve_storage == NULL && raster_census_head(raster)->curve_segments != 0) {
         raster_curve_storage_free(&work->temporary_curves);
     }

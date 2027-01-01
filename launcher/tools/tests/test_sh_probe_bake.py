@@ -404,6 +404,76 @@ class ProbeTests(unittest.TestCase):
                 else:
                     self.assertEqual(keys[item.output], item.key)
 
+    def test_scene_probes_come_from_the_renderer_that_takes_bounced_light(self):
+        from r3d import sh_probe_settings
+        from r3d.build_pack import pack_jobs
+        from r3d.import_settings import SettingsError
+        from tests.test_bake import AnyStart
+        from tests.test_r3d_import import HEAD, INDIRECT, OUTPUT, camera, renderer, sun_object, write_import, write_scene
+
+        baked = renderer(extra='bake = true\n')
+        # bakes_in() goes by entry name: 'prop' comes before the baked 'scene.mesh', 'walker' after it.
+        unbaked = renderer('prop.import.toml')
+        animated = renderer('walker.import.toml').replace('mesh_renderer', 'skinned_renderer')
+
+        def probes(objects):
+            with tempfile.TemporaryDirectory() as work:
+                write_import(work)
+                for name in ('prop', 'walker'):
+                    write_import(work, f'{name}.import.toml', output=OUTPUT.replace('"mesh"', f'"{name}"'))
+                scene = write_scene(work, ''.join(objects) + sun_object() + camera(region=False), HEAD + INDIRECT)
+                scene.with_name('scene' + sh_probe_settings.REQUEST_SUFFIX).write_text('directions = 16\n')
+                found = bake.bakes_in(*pack_jobs([scene]), AnyStart())
+                return [item for item in found if item.kind == 'sh_probes']
+
+        alone, = probes([baked])
+        for others in ([unbaked], [animated], [unbaked, animated]):
+            with self.subTest(others=others):
+                item, = probes([baked, *others])
+                self.assertEqual((item.output, item.key), ('scene.shpr', alone.key))
+        with self.assertRaisesRegex(SettingsError, 'SH probes need a baked renderer that takes bounced light'):
+            probes([baked + 'indirect = false\n', animated])
+
+    def test_a_scene_outside_a_checkout_packs_the_grid_beside_it(self):
+        """Its own baked mesh and grid are files beside it; the animated import it places is of a checkout."""
+        from asset.asset_pack import parse_pack
+        from asset.engine_frame import to_engine
+        from r3d import build_pack, sh_probe_settings
+        from r3d.sh_probe_asset import SUFFIX, TYPE
+        from tests.test_r3d_import import HEAD, INDIRECT, NO_LEVELS, OUTPUT, camera, renderer, sun_object, write_import, write_scene
+        from tests.skin_probe import rig
+        from tests.test_engine_frame import write_mesh
+
+        record = (pathlib.Path(__file__).parent / 'data/sh_probes.shpr').read_bytes()
+        with tempfile.TemporaryDirectory() as work:
+            root = pathlib.Path(work)
+            checkout, outside = root / 'checkout', root / 'outside'
+            (checkout / 'launcher').mkdir(parents=True)
+            outside.mkdir()
+            (checkout / 'launcher/bakes.lock').write_text('')
+            walker = write_import(checkout / 'launcher', 'walker.import.toml', output=OUTPUT.replace('"mesh"', '"walker"'),
+                                  body=NO_LEVELS)
+            write_import(outside)
+            objects = (renderer(extra='bake = true\n')
+                       + renderer('../checkout/launcher/walker.import.toml', name='walker').replace('mesh_renderer', 'skinned_renderer'))
+            scene = write_scene(outside, objects + sun_object() + camera(region=False), HEAD + INDIRECT)
+            scene.with_name('scene' + sh_probe_settings.REQUEST_SUFFIX).write_text('directions = 16\n')
+            write_mesh(outside / 'scene.mesh.bundle')
+            fetched = root / 'walker.bundle'
+            write_mesh(fetched)
+            document, binary = rig()
+
+            def pack():
+                with mock.patch('r3d.skin_pack.load_rig', return_value=(walker, document, binary, 5)), \
+                        mock.patch.object(build_pack.skin_pack, 'entries', return_value=[]), \
+                        mock.patch.object(bake, 'fetch_all', side_effect=lambda wanted, *_: {found: fetched for found in wanted}):
+                    return parse_pack(build_pack.pack_bytes([scene], offline=True)['scene'])
+
+            with self.assertRaisesRegex(bake.BakeMissing, 'scene.shpr'):
+                pack()
+            scene.with_name('scene' + SUFFIX).write_bytes(record)
+            self.assertEqual(pack()['scene' + SUFFIX], (TYPE, to_engine(TYPE, record)))
+
     def test_pack_mirrors_source_record_once(self):
         from asset.asset_pack import parse_pack
         from asset import table_asset

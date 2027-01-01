@@ -198,9 +198,9 @@ class PeakSampler:
 
 
 class StepRecorder:
-    """Wall time and process RSS peaks; GPU boundaries also include torch's reserved peak. A name is
-    recorded once, unless each entry passes `summed` (a step run once per part): its entries then add
-    into one row, triangles and time summed, the largest peaks kept."""
+    """Wall time and process RSS peaks; GPU boundaries also include torch's reserved peak. A name has one
+    row: time adds and the largest peaks stay. Triangles add too when each entry passes `summed` (a step run
+    once per part); otherwise the step was done again, and the last entry's counts stay."""
 
     def __init__(self, clock=time.monotonic, probe=step_memory, interval=0.1):
         self.clock, self.probe, self.interval = clock, probe, interval
@@ -209,8 +209,8 @@ class StepRecorder:
     @contextlib.contextmanager
     def step(self, name, triangles_in, gpu=False, summed=False):
         earlier = next((row for row in self.rows if row["step"] == name), None)
-        if earlier is not None and not (summed and name in self.summed):
-            raise ValueError(f"repeated step: {name}")
+        if earlier is not None and summed != (name in self.summed):
+            raise ValueError(f"step {name} is summed in one entry and not in another")
         row = {"step": name, "triangles_in": triangles_in, "triangles_out": triangles_in,
                "wall_s": 0.0, "peak_ram_bytes": None, "peak_vram_bytes": None}
         if earlier is None:
@@ -233,8 +233,9 @@ class StepRecorder:
         finally:
             row["peak_ram_bytes"], row["peak_vram_bytes"] = sampler.peaks
             if earlier is not None:
-                for key in ("triangles_in", "triangles_out", "wall_s"):
-                    earlier[key] += row[key]
+                earlier["wall_s"] += row["wall_s"]
+                for key in ("triangles_in", "triangles_out"):
+                    earlier[key] = earlier[key] + row[key] if summed else row[key]
                 for key in ("peak_ram_bytes", "peak_vram_bytes"):
                     earlier[key] = max((v for v in (earlier[key], row[key]) if v is not None), default=None)
 

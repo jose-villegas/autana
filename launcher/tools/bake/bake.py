@@ -1040,7 +1040,10 @@ def bakes_in(packs, jobs, starts=None):
                 exports.setdefault(export.key, export)
             from r3d.sh_probe_settings import load as load_sh_probes, recipe, SUFFIX
 
-            if scene is not None and load_sh_probes(scene.path) is not None:
+            asks_probes = scene is not None and load_sh_probes(scene.path) is not None
+            if asks_probes and not any(item.bake and item.bake.indirect for item in scene.renderers):
+                raise SettingsError(f"{scene.path}: SH probes need a baked renderer that takes bounced light")
+            if asks_probes and job.bake and job.bake.indirect:
                 from r3d.scene_name import scene_id
 
                 probe_recipe = recipe(job, scene, import_recipe(job.settings, tools)[1])

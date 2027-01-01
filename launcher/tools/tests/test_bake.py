@@ -1241,6 +1241,22 @@ class PosesTests(FittedBakeCase):
         tools = {**TOOL_KEYS, "poses": bake.tool_digest("poses")}
         return bake.held_out_key(self.job, self.scene, tools, rows)
 
+    def test_camera_placement_does_not_change_bake_keys(self):
+        before = self.bakes(AnyStart())
+        text = self.scene_path.read_text(encoding="utf-8")
+        stationary = 'name = "camera"\n'
+        moved = stationary + "position = [1.0, 2.0, 3.0]\nrotation = [10.0, 30.0, 0.0]\n"
+        self.assertIn(stationary, text)
+        self.scene_path.write_text(text.replace(stationary, moved), encoding="utf-8")
+        after = self.bakes(AnyStart())
+        self.assertTrue(all(item.key is not None for item in before))
+        self.assertEqual([(item.output, item.key) for item in before], [(item.output, item.key) for item in after])
+
+    def test_scene_editor_is_outside_all_bake_tools(self):
+        for stage in bake.STAGES:
+            with self.subTest(stage=stage):
+                self.assertNotIn("scene/scene_edit.py", {tool_path(path) for path in bake.stage_files(stage)})
+
     def test_sampler_closure_is_outside_consumers(self):
         # build/packages.py finds the built board, whose panel the mesh stage's impostor switch is measured at
         # (r3d/cards/switch_inputs.py), so only the sampler's own modules stay outside.

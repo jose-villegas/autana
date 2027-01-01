@@ -58,7 +58,8 @@ and a cut at any tolerance keeps the splits it depends on.
 The [LOD pick](frame/Levels-of-Detail.md#curves) drops small curves and records
 which knots to skip. Setup joins consecutive kept knots and merges subpixel
 stretches. `--view curve-lod` colours the ribbons cyan when all knots are kept
-and blends toward orange as the kept share falls.
+and blends toward orange as the kept share falls. A curve of two knots has none
+to skip and shows grey.
 
 The ribbon and detection figures are made by
 [`thin_figures.py`](../../launcher/tools/r3d/curves/thin_figures.py): the

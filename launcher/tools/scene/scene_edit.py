@@ -136,8 +136,8 @@ def write_changed(array, values):
 def locked_fields(item):
     if any(item.components[kind].bake for kind in import_settings.RENDERERS if kind in item.components):
         return {"transform": "a baked renderer is traced where it sits"}
-    if item.components.keys() & {"light", "camera"}:
-        return {"transform": "moving a light or camera changes the lighting every bake traces"}
+    if "light" in item.components:
+        return {"transform": "moving a light changes the lighting every bake traces"}
     return {}
 
 
