@@ -284,6 +284,22 @@ test_wire_names_values_and_refusals(void) {
 
 #ifndef DEVICE_BUILD
 static void
+test_candidate_without_requested_camera_is_disabled(void) {
+    asset_pack_t pack;
+    void* buffer = NULL;
+    TEST_ASSERT_EQUAL(ASSET_OK, asset_file_open(getenv("AUTANA_SCENE_PROBE"), &pack, &buffer));
+    const entity_t root = scene_load_from(&pack, "live-guard");
+    TEST_ASSERT_TRUE(entity_enabled(root));
+    entity_t camera;
+    const live_status_t result = live_candidate_camera(root, "absent", &camera);
+    const bool enabled = entity_enabled(root);
+    scene_release(root);
+    asset_file_release(buffer);
+    TEST_ASSERT_EQUAL(LIVE_NO_CAMERA, result);
+    TEST_ASSERT_FALSE(enabled);
+}
+
+static void
 test_candidate_with_hinge_opens_and_uses_the_independent_lens(void) {
     asset_pack_t pack;
     void* buffer = NULL;
@@ -402,6 +418,7 @@ run_live_scene_suite(void) {
     RUN_TEST(test_a_stale_edit_and_a_full_frame_are_refused);
     RUN_TEST(test_wire_names_values_and_refusals);
 #ifndef DEVICE_BUILD
+    RUN_TEST(test_candidate_without_requested_camera_is_disabled);
     RUN_TEST(test_candidate_with_hinge_opens_and_uses_the_independent_lens);
     RUN_TEST(test_candidate_with_all_renderers_disabled_at_zero_opens_blank);
     RUN_TEST(test_two_entities_and_two_fields_survive_one_frame);

@@ -35,6 +35,7 @@ live_candidate_camera(entity_t root, const char* name, entity_t* camera) {
     }
     *camera = live_named_camera(root, name);
     if (handle_is_none(*camera)) {
+        entity_set_enabled(root, false);
         return LIVE_NO_CAMERA;
     }
     return LIVE_OK;
