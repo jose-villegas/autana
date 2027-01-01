@@ -7,7 +7,7 @@ RAM scene is outside this protocol. A reset loses uploaded packs.
 
 ## Lines
 
-Send ASCII lines ending in LF. Ignore output without a `LIVE_` prefix. Words
+Send ASCII lines ending in LF. Ignore output without a “LIVE_” prefix. Words
 are separated by one space. `id`, `generation`, `seq`, lengths and times are
 unsigned decimal; IDs and sequences are 1 through 4,294,967,295. Generation 0
 means no scene. Reload success assigns a new generation. `seq` correlates a
