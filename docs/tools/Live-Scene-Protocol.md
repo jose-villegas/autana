@@ -27,9 +27,9 @@ Poses use the same coordinate system as the pack after import.
   as `-` and selects the first camera in scene order.
 - `LIVE BEGIN <id> <apak-version> <scne-version> <bytes> <sha256>` →
   `LIVE_BEGUN <id>`. The largest accepted offer is 98,304 bytes, including
-  the APAK header. Two such packs can fit in the roughly 240 KiB contiguous
-  system PSRAM observed beside a scene, leaving space for the system. The
-  board can still refuse allocation if memory is fragmented or in use.
+  the APAK header. The cap leaves room to keep the displayed pack in PSRAM
+  while the host sends the next one. The board can still refuse allocation
+  if memory is fragmented or in use.
   The SHA-256 is 64 hex digits over the entire pack.
 - `LIVE BLOCK <id> <offset> <crc32> <base64>` → `LIVE_ACK <id> <next-offset>`.
   Send the next offset only after its ACK. Offset starts at zero; a block
