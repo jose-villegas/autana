@@ -1,8 +1,8 @@
 """What the fit, levels and texture stages take from a scene: a record of values, which their keys name (bake/bake.py).
 
 A stage gets the record in place of the scene and its import, in their shape, so the code that reads those reads it.
-It holds what the stage reads and no more: a new scene field moves no key, and a value the record lacks stops the
-bake instead of leaving its key as it was."""
+It holds what the stage reads and no more: a new scene field moves no key, unless it is a light's (light.py reads
+the table of them), and a value the record lacks stops the bake instead of leaving its key as it was."""
 
 import pathlib
 from types import SimpleNamespace

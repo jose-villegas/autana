@@ -579,9 +579,8 @@ def input_module(path):
 
 @functools.cache
 def header_calls(tree):
-    readers = ("read_define", "read_defines", "read_version", "read_enum", "checked_struct")
     return tuple(node for node in code_units.walked_nodes(tree) if isinstance(node, ast.Call)
-                 and isinstance(node.func, ast.Name) and node.func.id in readers)
+                 and code_units.reads_header(node))
 
 
 @command_cache
@@ -596,8 +595,9 @@ def header_defines(header, header_text):
     return values
 
 
-def native_inputs(files):
-    """Data inputs from hooks callable as bake_inputs() and what the stage compiles.
+def native_inputs(files, units=None):
+    """Data inputs from hooks callable as bake_inputs() and what the stage compiles. With `units`, the stage's
+    (stage_units), a header whose constants none of them reads does not count.
 
     Each module-level path constant naming a C file counts with the
     quoted headers it reaches, and one inside a submodule counts as that submodule's pinned commit, so
@@ -624,6 +624,9 @@ def native_inputs(files):
             except (NameError, TypeError, ValueError, IndexError):
                 continue
             headers.add(header)
+            if units is not None and not any(unit.path == path and unit.lines[0][0] <= node.lineno <= unit.lines[0][1]
+                                             for unit in units):
+                continue
             if node.func.id == "read_enum":
                 name = (node.args[1].value if len(node.args) > 1 and isinstance(node.args[1], ast.Constant)
                         else None)
@@ -731,12 +734,10 @@ def compute_tool_digest(stage):
     digests, no paths, so a move or rename keys the same; plus the submodules it builds and the
     requirements it counts."""
     paths = stage_files(stage)
-    native = native_inputs(paths)
+    units = stage_units(stage)[0] if all(":" in entry for entry in STAGES[stage]) else None
+    native = native_inputs(paths, units)
     pinned = {path: commit for path, commit in native.items() if (REPO / path).resolve() in submodules()}
-    if all(":" in entry for entry in STAGES[stage]):
-        contents = units_digests(stage_units(stage)[0])
-    else:
-        contents = [digest(code_tokens(path)) for path in paths]
+    contents = [digest(code_tokens(path)) for path in paths] if units is None else units_digests(units)
     contents += [value for path, value in native.items() if path not in pinned]
     return digest([sorted(contents), pinned, [list(pin) for pin in requirement_pins(stage)]])
 

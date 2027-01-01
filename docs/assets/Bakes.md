@@ -26,7 +26,7 @@ other stages count everything their entry scripts import.
 | A helper the stage never reaches | nothing |
 | A reached line edited, renamed or moved | that stage, and the fit when it is the reference set (the fit names its key) |
 | A start's or fit's code, with the same bytes out | only that bake: the fit, levels and colours keys name the bytes they read |
-| The scene loader, such as a new scene field | no fit, levels, texture or colours: they take the scene as a [record](#what-a-fit-reads-of-its-scene) |
+| A new scene field, with its define in `scene_format.h` | nothing; a field of a light moves every bake that traces or loads a source, as `light.py` reads the table of them |
 
 A branch that changes what a mesh is made from gets its bake from the
 Bakes workflow when it asks for one. A push runs only the lock check, on a hosted runner: it passes at once when

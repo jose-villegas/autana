@@ -1317,8 +1317,8 @@ class PosesTests(FittedBakeCase):
             scratch.write_text(code)
             sources = tuple(scratch if path == original else path for path in track_host.SOURCES)
             native = bake.native_inputs
-            def changed(files):
-                result = native(files)
+            def changed(files, units=None):
+                result = native(files, units)
                 if any(path.name == "track_host.py" for path in files):
                     result[bake.relative(original)] = bake.c_content(scratch)
                 return result

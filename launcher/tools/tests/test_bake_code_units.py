@@ -62,6 +62,47 @@ class WalkCase(unittest.TestCase):
         return bake.digest(sorted(bake.units_digests(self.walk(entry)[1])))
 
 
+class HeaderReadTests(WalkCase):
+    """A constant read from a C header counts, with the header's defines, only where a stage reads it."""
+
+    def setUp(self):
+        super().setUp()
+        self.write({"c_header": "def read_define(path, name): return 1\ndef changed(value): return value\n"})
+        self.header = self.root / "limits.h"
+        self.header.write_text("#define LIMIT 1\n#define OTHER 2\n")
+        self.write(entry="""
+            import pathlib
+            from c_header import changed, read_define
+            HEADER = pathlib.Path(__file__).with_name("limits.h")
+            LIMIT = read_define(HEADER, "LIMIT")
+            MIXED = changed(read_define(HEADER, "OTHER"))
+            def plain(): return 1
+            def limited(): return LIMIT
+        """)
+
+    def test_an_unread_constant_counts_only_when_other_stage_code_makes_it(self):
+        self.assertNotIn("entry:LIMIT", self.kept("entry:plain"))
+        self.assertIn("entry:LIMIT", self.kept("entry:limited"))
+        self.assertIn("entry:MIXED", self.kept("entry:plain"))
+
+    def test_a_header_counts_where_its_constant_is_read(self):
+        text = (self.root / "entry.py").read_text()
+        self.write(entry=text.replace("MIXED = changed", "# "))
+        path = (self.root / "entry.py").resolve()
+        with mock.patch.object(bake, "relative", side_effect=lambda path: pathlib.Path(path).name):
+            read = {name: bake.native_inputs([path], self.walk(f"entry:{name}")[1]) for name in ("plain", "limited")}
+        self.assertEqual(read["plain"], {})
+        self.assertEqual(list(read["limited"]), ["limits.h"])
+
+    def test_no_stage_of_a_mesh_counts_the_scene_format(self):
+        """So a new field of a scene file, and the define it adds, asks for no new bake."""
+        for stage in ("mesh", "reference", "reference_pose", "traced_pose", "fit", "weld", "levels", "texture", "colours",
+                      "sh_probes"):
+            native = bake.native_inputs(bake.stage_files(stage), bake.stage_units(stage)[0])
+            with self.subTest(stage=stage):
+                self.assertEqual([name for name in native if "/scene/" in name], [])
+
+
 class SharedStageTests(WalkCase):
     def setUp(self):
         super().setUp()
@@ -85,6 +126,7 @@ class SharedStageTests(WalkCase):
 
     def test_stages_share_defines_and_notice_a_header_edit(self):
         path = self.root / "entry.py"
+        path.write_text(path.read_text().replace("return 1", "return VALUE"))
         with path.open("a") as source:
             source.write('from pathlib import Path\nHEADER = Path(__file__).with_name("value.h")\n'
                          'VALUE = read_define(HEADER, "VALUE")\n')
