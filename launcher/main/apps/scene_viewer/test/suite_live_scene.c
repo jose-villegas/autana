@@ -1,18 +1,19 @@
-#ifndef DEVICE_BUILD
-
 #include <stdlib.h>
 #include <string.h>
 
 #include "apps/scene_viewer/live_scene.h"
 #include "apps/scene_viewer/live_wire.h"
-#include "asset/asset_file.h"
 #include "hash/crc32.h"
-#include "scene/camera/camera.h"
-#include "scene/scene.h"
 #include "scene/scene_format.h"
-#include "scene/transform/transform.h"
 #include "testkit/suite.h"
 #include "unity.h"
+
+#ifndef DEVICE_BUILD
+#include "asset/asset_file.h"
+#include "scene/camera/camera.h"
+#include "scene/scene.h"
+#include "scene/transform/transform.h"
+#endif
 
 static const char EMPTY_PACK[] = "QVBBSwEAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 static const uint8_t DIGEST[LIVE_SCENE_DIGEST_BYTES] = {23};
@@ -22,6 +23,7 @@ typedef struct {
     _Alignas(ASSET_PACK_BASE_ALIGN) uint8_t bytes[ASSET_PACK_HEADER_SIZE];
 } fixture_t;
 
+#ifndef DEVICE_BUILD
 static entity_t
 load_guard(asset_pack_t* pack, void** buffer) {
     TEST_ASSERT_EQUAL(ASSET_OK, asset_file_open(getenv("AUTANA_SCENE_PROBE"), pack, buffer));
@@ -30,6 +32,7 @@ load_guard(asset_pack_t* pack, void** buffer) {
     TEST_ASSERT_TRUE(camera_activate(camera_first(root)));
     return root;
 }
+#endif
 
 static void
 fixture(fixture_t* f) {
@@ -116,6 +119,7 @@ edit(live_edit_t* value, const char* name, live_field_t field, uint32_t seq) {
     strcpy(value->name, name);
 }
 
+#ifndef DEVICE_BUILD
 static void
 test_two_entities_and_two_fields_survive_one_frame(void) {
     live_edits_t* pending = calloc(1, sizeof *pending);
@@ -149,6 +153,7 @@ test_two_entities_and_two_fields_survive_one_frame(void) {
     asset_file_release(buffer);
     free(pending);
 }
+#endif
 
 static void
 test_a_stale_edit_and_a_full_frame_are_refused(void) {
@@ -186,6 +191,7 @@ test_wire_names_values_and_refusals(void) {
     TEST_ASSERT_EQUAL_STRING("LIVE_REFUSED 12 DRIVEN two%20cubes", line);
 }
 
+#ifndef DEVICE_BUILD
 static void
 check_value(const char* args, live_status_t want) {
     asset_pack_t pack;
@@ -237,6 +243,7 @@ test_an_unknown_target_or_invalid_transform_is_refused(void) {
     check_value("SET 1 2 ENABLED absent 0", LIVE_NO_ENTITY);
     check_value("SET 1 2 CAMERA cube", LIVE_NO_CAMERA);
 }
+#endif
 
 static void
 run_live_scene_suite(void) {
@@ -247,9 +254,10 @@ run_live_scene_suite(void) {
     RUN_TEST(test_a_full_block_and_short_tail_advance_to_the_exact_size);
     RUN_TEST(test_check_validates_digest_and_opens_pack);
     RUN_TEST(test_a_broken_off_offer_gives_back_its_buffer);
-    RUN_TEST(test_two_entities_and_two_fields_survive_one_frame);
     RUN_TEST(test_a_stale_edit_and_a_full_frame_are_refused);
     RUN_TEST(test_wire_names_values_and_refusals);
+#ifndef DEVICE_BUILD
+    RUN_TEST(test_two_entities_and_two_fields_survive_one_frame);
     RUN_TEST(test_timeline_owns_camera_pose);
     RUN_TEST(test_timeline_owns_camera_lens);
     RUN_TEST(test_timeline_owns_enabled);
@@ -257,8 +265,7 @@ run_live_scene_suite(void) {
     RUN_TEST(test_hinge_owns_transform);
     RUN_TEST(test_view_ignores_writers_but_checks_its_projection);
     RUN_TEST(test_an_unknown_target_or_invalid_transform_is_refused);
+#endif
 }
 
 SUITE_REGISTER(run_live_scene_suite);
-
-#endif
