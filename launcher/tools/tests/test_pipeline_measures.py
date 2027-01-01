@@ -119,16 +119,17 @@ class PipelineMeasuresTests(unittest.TestCase):
                                           dict(threads=8, CUDA="12", OS="host", Python="3", Mitsuba="1", PyTorch="2"))
         self.assertEqual(probes["Cores/threads"], "4/8")
 
-    def test_repeated_name_raises_and_keeps_first_input(self):
-        recorder = process_budget.StepRecorder(probe=lambda gpu: (0, None), interval=None)
-        with recorder.step("light", 12):
-            pass
-        with self.assertRaises(ValueError):
-            with recorder.step("light", 99):
-                pass
-        self.assertEqual(recorder.rows[0]["triangles_in"], 12)
+    def test_a_step_done_again_adds_its_time_and_keeps_the_last_counts(self):
+        peaks = iter([(5, None), (9, None), (7, None), (2, None)])
+        recorder = process_budget.StepRecorder(clock=iter([0, 2, 10, 13]).__next__, probe=lambda gpu: next(peaks),
+                                               interval=None)
+        for count in (12, 20):
+            with recorder.step("light", count) as step:
+                step["triangles_out"] = count - 1
+        self.assertEqual(recorder.rows, [{"step": "light", "triangles_in": 20, "triangles_out": 19, "wall_s": 5,
+                                          "peak_ram_bytes": 9, "peak_vram_bytes": None}])
 
-    def test_summed_entries_add_into_one_row_and_a_plain_repeat_still_raises(self):
+    def test_summed_entries_add_into_one_row_and_never_mix_with_plain_ones(self):
         peaks = itertools.chain([(5, None), (9, None), (7, 30), (2, 40)], itertools.repeat((0, None)))
         clock = itertools.chain([0, 2, 10, 13], itertools.repeat(0))
         recorder = process_budget.StepRecorder(clock=clock.__next__, probe=lambda gpu: next(peaks), interval=None)
@@ -229,9 +230,6 @@ class PipelineMeasuresTests(unittest.TestCase):
             step["triangles_out"] = 10
         with recorder.step("light", 10, gpu=True) as step:
             step["triangles_out"] = 10
-        with self.assertRaises(ValueError):
-            with recorder.step("light", 99, gpu=True):
-                pass
         self.assertEqual([row["step"] for row in recorder.rows], ["source load", "light"])
         self.assertEqual([(row["triangles_in"], row["triangles_out"]) for row in recorder.rows], [(0, 10), (10, 10)])
         self.assertEqual([row["wall_s"] for row in recorder.rows], [1, 2])
