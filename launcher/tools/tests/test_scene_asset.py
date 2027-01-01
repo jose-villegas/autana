@@ -391,6 +391,16 @@ class SceneFarTests(SceneFiles):
                         self.assertIsNone(batch["far_renderer"])
                         self.assertEqual(batch["far_error"], 0.0)
 
+    def test_a_contact_shadow_on_a_mesh_drawn_by_several_renderers_is_refused(self):
+        scene, copies = self.expanded()
+        item = scene.renderers[0]
+        item.object.components["contact_shadow"] = SimpleNamespace(shape="blob", strength=0.5)
+        for named, rest in (({"a": copies}, {}), ({}, {"a": ["a~1"]})):
+            with self.subTest(copies=bool(named)), \
+                    self.assertRaisesRegex(SettingsError, f"{item.object.name!r}.contact_shadow.*parts or copies"):
+                build_pack.expand_copies(scene, named, rest)
+        self.assertEqual(len(build_pack.expand_copies(scene, {"a": []}, {"a": []}).renderers), 1)
+
     def test_shape_rows_agree_on_far_mesh_and_positive_f32_error(self):
         for change in (dict(far=""), dict(far="other"), dict(far_error=0.5),
                        dict(far_error=0.0), dict(far_error=-0.25), dict(far_error=math.inf),

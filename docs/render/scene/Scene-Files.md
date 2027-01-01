@@ -408,6 +408,7 @@ strength = 0.1
 `shape` is `blob`, `feet` or `silhouette`, the engine's `SCENE_CONTACT_*`
 ([shapes](../frame/Contact-Shadows.md#choose-a-shape)); `feet` needs a
 `skinned_renderer`. `strength` runs from 0, no shadow, to 1 in whole percents.
+A mesh whose import packs it as parts or copies is refused: the shadow is sized from one renderer's mesh.
 
 The ground is flat, at the object's authored world height. It stays there when the
 object moves, so a floor at another height needs `scene_set_contact()`. Warp is off.

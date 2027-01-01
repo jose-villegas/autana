@@ -82,6 +82,9 @@ def authored_entries(root):
                        f'[objects.animator]\nclips = ["{clip}"]\ndefault_clip = "{clip}"\n')
         if name == "first":
             objects.append('[objects.contact_shadow]\nshape = "silhouette"\nstrength = 0.1\n')
+    objects += ['[[objects]]\nname = "shelf"\nposition = [0.0, 1.0, 0.0]\nscale = [2.0, 2.0, 2.0]\n',
+                '[[objects]]\nname = "on_shelf"\nparent = "shelf"\nposition = [0.0, 1.5, 0.0]\n[objects.mesh_renderer]\n'
+                'mesh = "backdrop.import.toml"\n[objects.contact_shadow]\nshape = "blob"\n']
     for name in ('sun', 'fill'):
         objects.append(f'[[objects]]\nname = "{name}"\n[objects.light]\ntype = "directional"\n'
                        'color = [0.8, 0.7, 0.6]\nintensity = 1.5\n')

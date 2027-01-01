@@ -511,6 +511,10 @@ def expand_copies(scene, copies, rest_parts=None):
     objects, renderers = list(scene.objects), list(scene.renderers)
     rest_parts = {} if rest_parts is None else rest_parts
     for item in scene.renderers:
+        several = rest_parts.get(item.asset_name) or copies.get(item.asset_name)
+        if several and "contact_shadow" in item.object.components:
+            raise SettingsError(f"scene.objects {item.object.name!r}.contact_shadow: {item.asset_name} is packed as "
+                                "parts or copies, and a shadow is sized from one renderer's mesh")
         for index, mesh in enumerate(rest_parts.get(item.asset_name, ()), 1):
             obj = SimpleNamespace(name=mesh_bundle.part_name(item.object.name, index), matrix=IDENTITY,
                                   position=[0.0, 0.0, 0.0], parent=item.object.name, components={"mesh_renderer": {}})

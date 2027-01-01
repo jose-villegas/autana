@@ -2557,6 +2557,8 @@ test_authored_contact_shadows_load_at_their_objects_height(void) {
     assert_contact(entity_find(loaded, name_hash("second")), 0, 0, SCENE_CONTACT_BLOB);
     assert_contact(entity_find(loaded, name_hash("backdrop")), 2.5F, SCENE_CONTACT_STRENGTH_DEFAULT,
                    SCENE_CONTACT_BLOB);
+    /* 1.5 above a shelf at 1, which is scaled by 2. */
+    assert_contact(entity_find(loaded, name_hash("on_shelf")), 4, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB);
     scene_release(loaded);
     asset_file_release(buffer);
 }
