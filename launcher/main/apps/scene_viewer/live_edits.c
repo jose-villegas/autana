@@ -11,7 +11,8 @@ live_edits_post(live_edits_t* pending, const live_edit_t* edit, uint32_t generat
     size_t at = 0;
     for (; at < pending->count; at++) {
         const live_edit_t* previous = &pending->edit[at];
-        if (previous->field == edit->field && strcmp(previous->name, edit->name) == 0) {
+        if (previous->generation == edit->generation && previous->field == edit->field
+            && strcmp(previous->name, edit->name) == 0) {
             break;
         }
     }

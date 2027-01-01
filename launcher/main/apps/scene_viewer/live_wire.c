@@ -215,8 +215,13 @@ request_args(const char** rest, live_request_t* request) {
 bool
 live_wire_request(const char* args, live_request_t* request) {
     static const char* const operation[] = {
-        [LIVE_OP_STATUS] = "STATUS", [LIVE_OP_OPEN] = "OPEN",     [LIVE_OP_BEGIN] = "BEGIN", [LIVE_OP_BLOCK] = "BLOCK",
-        [LIVE_OP_CHECK] = "CHECK",   [LIVE_OP_COMMIT] = "COMMIT", [LIVE_OP_ABORT] = "ABORT", [LIVE_OP_SET] = "SET"};
+        [LIVE_OP_STATUS] = "STATUS", /* magic: subcommand scoped to LIVE */
+        [LIVE_OP_OPEN] = "OPEN",     [LIVE_OP_BEGIN] = "BEGIN",
+        [LIVE_OP_BLOCK] = "BLOCK", /* magic: subcommands scoped to LIVE */
+        [LIVE_OP_CHECK] = "CHECK", /* magic: subcommand scoped to LIVE */
+        [LIVE_OP_COMMIT] = "COMMIT", [LIVE_OP_ABORT] = "ABORT",
+        [LIVE_OP_SET] = "SET",
+    };
     *request = (live_request_t){0};
     const word_t word = take(&args);
     for (size_t i = 0; i < sizeof operation / sizeof *operation; i++) {
@@ -254,15 +259,15 @@ wire_name(char* out, size_t capacity, const char* name) {
 void
 live_wire_refusal(char* out, size_t capacity, uint32_t id, live_status_t status, const char* name) {
     static const char* const reason[] = {[LIVE_SYNTAX] = "SYNTAX",
-                                         [LIVE_VERSION] = "VERSION",
+                                         [LIVE_VERSION] = "VERSION", /* magic: reason scoped to LIVE_REFUSED */
                                          [LIVE_NOT_VIEWING] = "NOT_VIEWING",
                                          [LIVE_BUSY] = "BUSY",
                                          [LIVE_SIZE] = "SIZE",
                                          [LIVE_MEMORY] = "MEMORY",
                                          [LIVE_TRANSACTION] = "TRANSACTION",
-                                         [LIVE_STATE] = "STATE",
+                                         [LIVE_STATE] = "STATE", /* magic: reason scoped to LIVE_REFUSED */
                                          [LIVE_OFFSET] = "OFFSET",
-                                         [LIVE_BLOCK] = "BLOCK",
+                                         [LIVE_BLOCK] = "BLOCK", /* magic: reason scoped to LIVE_REFUSED */
                                          [LIVE_CRC] = "CRC",
                                          [LIVE_INCOMPLETE] = "INCOMPLETE",
                                          [LIVE_DIGEST] = "DIGEST",
@@ -273,7 +278,7 @@ live_wire_refusal(char* out, size_t capacity, uint32_t id, live_status_t status,
                                          [LIVE_GENERATION] = "GENERATION",
                                          [LIVE_NO_ENTITY] = "NO_ENTITY",
                                          [LIVE_DRIVEN] = "DRIVEN",
-                                         [LIVE_VALUE] = "VALUE"};
+                                         [LIVE_VALUE] = "VALUE"}; /* magic: reason scoped to LIVE_REFUSED */
     const int head = snprintf(out, capacity, "LIVE_REFUSED %" PRIu32 " %s ", id, reason[status]);
     if (head > 0 && (size_t)head < capacity) {
         wire_name(out + head, capacity - (size_t)head, name);

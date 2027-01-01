@@ -234,7 +234,9 @@ def scan(texts, candidates=None, *, direct):
                     except (SyntaxError, ValueError):
                         continue
                     if protocol_token(value):
-                        owners[value].append((path, source.count("\n", 0, start) + 1))
+                        line = source.count("\n", 0, start) + 1
+                        if line not in skipped:
+                            owners[value].append((path, line))
     for path, text in sorted(texts.items()):
         if not path.startswith(("scripts/", "launcher/tools/")) or Path(path).suffix != ".py":
             continue

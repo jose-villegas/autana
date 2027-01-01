@@ -12,7 +12,7 @@ autana flash dev --quiet
 autana live open capybara
 autana live upload "$packs/box.apak" box --camera camera
 autana screenshot --framebuffer -o "$out/01-box.png"
-autana live transform left -0.9 -1.4 -1.5 0 0 0 1 0.6 0.6 0.6
+autana live transform left -0.9 -1.4 1.5 0 0 0 1 0.6 0.6 0.6
 autana screenshot --framebuffer -o "$out/02-moved.png"
 if output=$(autana live upload "$packs/box.apak" box --camera absent 2>&1); then
     echo "Expected the absent camera to be refused"

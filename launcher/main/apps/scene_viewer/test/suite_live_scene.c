@@ -22,6 +22,15 @@ typedef struct {
     _Alignas(ASSET_PACK_BASE_ALIGN) uint8_t bytes[ASSET_PACK_HEADER_SIZE];
 } fixture_t;
 
+static entity_t
+load_guard(asset_pack_t* pack, void** buffer) {
+    TEST_ASSERT_EQUAL(ASSET_OK, asset_file_open(getenv("AUTANA_SCENE_PROBE"), pack, buffer));
+    const entity_t root = scene_load_from(pack, "live-guard");
+    TEST_ASSERT_EQUAL(PENDING_READY, scene_state(root));
+    TEST_ASSERT_TRUE(camera_activate(camera_first(root)));
+    return root;
+}
+
 static void
 fixture(fixture_t* f) {
     live_transfer_start(&f->transfer, 7, sizeof f->bytes, f->bytes, f->bytes, DIGEST, 10);
@@ -102,7 +111,8 @@ test_a_broken_off_offer_gives_back_its_buffer(void) {
 
 static void
 edit(live_edit_t* value, const char* name, live_field_t field, uint32_t seq) {
-    *value = (live_edit_t){.field = field, .generation = 3, .seq = seq};
+    *value = (live_edit_t){.field = field, .generation = 3, .seq = seq, .pose = transformf_identity()};
+    value->pose.position.x = (float)seq;
     strcpy(value->name, name);
 }
 
@@ -111,11 +121,14 @@ test_two_entities_and_two_fields_survive_one_frame(void) {
     live_edits_t* pending = calloc(1, sizeof *pending);
     TEST_ASSERT_NOT_NULL(pending);
     live_edit_t value;
+    asset_pack_t pack;
+    void* buffer = NULL;
+    const entity_t root = load_guard(&pack, &buffer);
     edit(&value, "cube", LIVE_TRANSFORM, 1);
     TEST_ASSERT_EQUAL(LIVE_OK, live_edits_post(pending, &value, 3));
     edit(&value, "second", LIVE_TRANSFORM, 2);
     TEST_ASSERT_EQUAL(LIVE_OK, live_edits_post(pending, &value, 3));
-    edit(&value, "cube", LIVE_ENABLED, 3);
+    edit(&value, "second", LIVE_ENABLED, 3);
     TEST_ASSERT_EQUAL(LIVE_OK, live_edits_post(pending, &value, 3));
     edit(&value, "cube", LIVE_TRANSFORM, 4);
     TEST_ASSERT_EQUAL(LIVE_OK, live_edits_post(pending, &value, 3));
@@ -123,6 +136,17 @@ test_two_entities_and_two_fields_survive_one_frame(void) {
     TEST_ASSERT_EQUAL_UINT32(2, pending->edit[0].seq);
     TEST_ASSERT_EQUAL_UINT32(3, pending->edit[1].seq);
     TEST_ASSERT_EQUAL_UINT32(4, pending->edit[2].seq);
+    live_view_t view = {0};
+    for (size_t i = 0; i < pending->count; i++) {
+        TEST_ASSERT_EQUAL(LIVE_OK, live_edit_apply(root, &pending->edit[i], &view));
+    }
+    const entity_t cube = entity_find(root, name_hash("cube"));
+    const entity_t second = entity_find(root, name_hash("second"));
+    TEST_ASSERT_EQUAL_FLOAT(4, transform_local(cube).position.x);
+    TEST_ASSERT_EQUAL_FLOAT(2, transform_local(second).position.x);
+    TEST_ASSERT_FALSE(entity_enabled(second));
+    scene_release(root);
+    asset_file_release(buffer);
     free(pending);
 }
 
@@ -142,6 +166,8 @@ test_a_stale_edit_and_a_full_frame_are_refused(void) {
     value.name[0] = 'b';
     TEST_ASSERT_EQUAL(LIVE_OK, live_edits_post(pending, &value, 3));
     TEST_ASSERT_EQUAL_UINT32(LIVE_SCENE_EDITS_MAX, pending->count);
+    value.generation = 4;
+    TEST_ASSERT_EQUAL(LIVE_BUSY, live_edits_post(pending, &value, 4));
     free(pending);
 }
 
@@ -154,6 +180,7 @@ test_wire_names_values_and_refusals(void) {
     TEST_ASSERT_EQUAL_FLOAT(2, request.edit.pose.scale.y);
     TEST_ASSERT_FALSE(live_wire_request("SET 3 12 VIEW 0 0 0 0 0 0 1 NaN 0.1", &request));
     TEST_ASSERT_FALSE(live_wire_request("OPEN 12 x %00", &request));
+    TEST_ASSERT_FALSE(live_wire_request("OPEN 12 x - ", &request));
     char line[80];
     live_wire_refusal(line, sizeof line, 12, LIVE_DRIVEN, "two cubes");
     TEST_ASSERT_EQUAL_STRING("LIVE_REFUSED 12 DRIVEN two%20cubes", line);
@@ -163,10 +190,7 @@ static void
 check_value(const char* args, live_status_t want) {
     asset_pack_t pack;
     void* buffer = NULL;
-    TEST_ASSERT_EQUAL(ASSET_OK, asset_file_open(getenv("AUTANA_SCENE_PROBE"), &pack, &buffer));
-    const entity_t root = scene_load_from(&pack, "live_guard");
-    TEST_ASSERT_EQUAL(PENDING_READY, scene_state(root));
-    TEST_ASSERT_TRUE(camera_activate(camera_first(root)));
+    const entity_t root = load_guard(&pack, &buffer);
     live_request_t request;
     live_view_t view = {0};
     TEST_ASSERT_TRUE(live_wire_request(args, &request));

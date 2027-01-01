@@ -172,6 +172,9 @@ name = "follower"
 sources = [{ target = "cube" }]
 
 [[objects]]
+name = "second"
+
+[[objects]]
 name = "door"
 [objects.hinge]
 axis = [0, 1, 0]
@@ -188,7 +191,7 @@ max = 1.0
         value_type, step = scene_fields.fields()[component, field]
         tracks.append(dict(name=f"{path}.{field}", path=path, component=component, field=field, type=value_type,
                            times=[0.0], values=[value], interpolation="STEP" if step else "LINEAR", quaternion=False))
-    return [("live_guard", scene_asset.TYPE, scene_asset.bake(scene)),
+    return [("live-guard", scene_asset.TYPE, scene_asset.bake(scene)),
             ("live_tracks", tracks_asset.TYPE, tracks_asset.encode(tracks, 1000))]
 
 

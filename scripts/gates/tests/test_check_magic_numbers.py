@@ -327,6 +327,13 @@ int x = 1 << {shift};
         self.assertFalse(logged)
         self.assertFalse(errors)
 
+    def test_scoped_c_token_is_not_a_protocol_owner(self):
+        hits, logged, errors = self.scan({C_PATH: 'char *x = "FRAME_READY"; /* magic: scoped to LIVE */',
+                                         PY_PATH: 'x = "FRAME_READY"'})
+        self.assertNotIn((PY_PATH, gate.PROTOCOL), hits)
+        self.assertEqual(len(logged), 1)
+        self.assertFalse(errors)
+
     def test_report_revision_and_same_line_counts(self):
         with temporary_tree([("launcher/main/a.cpp", f"#define VALUE {RARE}\nint x = {RARE}, y = {RARE};")]) as root:
             commit(root, ".")

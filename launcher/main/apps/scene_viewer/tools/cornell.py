@@ -7,6 +7,11 @@ import tempfile
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parents[4] / "tools/r3d"
+sys.path.insert(0, str(TOOLS.parent))
+from asset import asset_pack
+from build.c_header import read_define
+
+BLOCK_BYTES = read_define(Path(__file__).resolve().parents[1] / "live_scene.h", "LIVE_SCENE_BLOCK_BYTES")
 
 ROOM = (
     ("floor", (0.53, 0.51, 0.46), ((-3, -2, -5), (-3, -2, 3), (3, -2, 3), (3, -2, -5))),
@@ -46,6 +51,7 @@ def instance(name, asset, position, scale=1):
 
 
 def build(out):
+    out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="cornell-") as scratch:
         root = Path(scratch)
         for name, faces in (("room", ROOM), ("cube", CUBE)):
@@ -69,7 +75,13 @@ background = 0x18202B
         for name, pieces in (("box", first + second), ("added", moved + second + third), ("removed", moved + third)):
             path = root / f"{name}.scene.toml"
             path.write_text(camera + room + pieces, encoding="ascii")
-            subprocess.run([sys.executable, TOOLS / "build_pack.py", "--offline", "-o", out, path], check=True)
+            packed = root / "packed"
+            subprocess.run([sys.executable, TOOLS / "build_pack.py", "--offline", "-o", packed, path], check=True)
+            data = (packed / f"{name}.apak").read_bytes()
+            if name == "box":
+                entries = [(key, kind, value) for key, (kind, value) in asset_pack.parse_pack(data).items()]
+                data = asset_pack.build_pack(entries + [("block-probe", b"TEST", bytes(BLOCK_BYTES))])
+            (out / f"{name}.apak").write_bytes(data)
 
 
 if __name__ == "__main__":
