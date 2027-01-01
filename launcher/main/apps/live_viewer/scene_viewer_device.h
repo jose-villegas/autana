@@ -1,7 +1,7 @@
 /* scene_viewer_device: the frame-loop handoff between the console and viewer. */
 #pragma once
 
-#include "apps/scene_viewer/live_wire.h"
+#include "apps/live_viewer/live_wire.h"
 
 void scene_viewer_request(const void* request);
 void scene_viewer_console_visit(bool viewing);

@@ -1,5 +1,5 @@
 /* live_transfer: assembles and checks one development scene pack. */
-#include "apps/scene_viewer/live_scene.h"
+#include "apps/live_viewer/live_scene.h"
 
 #include <string.h>
 

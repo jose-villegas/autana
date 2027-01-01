@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from asset import asset_pack
 from build.c_header import read_define
 
-WIRE = Path(__file__).resolve().parents[2] / "main/apps/scene_viewer/live_scene.h"
+WIRE = Path(__file__).resolve().parents[2] / "main/apps/live_viewer/live_scene.h"
 PROTOCOL = read_define(WIRE, "LIVE_SCENE_PROTOCOL")
 BLOCK_BYTES = read_define(WIRE, "LIVE_SCENE_BLOCK_BYTES")
 TIMEOUT = 4

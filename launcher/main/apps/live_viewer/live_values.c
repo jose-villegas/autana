@@ -1,5 +1,5 @@
 /* live_values: applies a development value through the scene's public calls. */
-#include "apps/scene_viewer/live_scene.h"
+#include "apps/live_viewer/live_scene.h"
 
 #include <math.h>
 #include <string.h>

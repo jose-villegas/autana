@@ -1,5 +1,5 @@
-/* app_scene_viewer_console: receives packs on the console task and hands checked bytes to the frame loop. */
-#include "apps/scene_viewer/scene_viewer_device.h"
+/* app_live_viewer_console: receives packs on the console task and hands checked bytes to the frame loop. */
+#include "apps/live_viewer/scene_viewer_device.h"
 
 #ifdef ESP_PLATFORM
 

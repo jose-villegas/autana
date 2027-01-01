@@ -1,5 +1,5 @@
 /* live_edits: keeps pending values for the next scene frame. */
-#include "apps/scene_viewer/live_scene.h"
+#include "apps/live_viewer/live_scene.h"
 
 #include <string.h>
 

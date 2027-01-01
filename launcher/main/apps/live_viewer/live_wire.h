@@ -1,7 +1,7 @@
 /* live_wire: the development scene console's line grammar and replies. */
 #pragma once
 
-#include "apps/scene_viewer/live_scene.h"
+#include "apps/live_viewer/live_scene.h"
 
 typedef enum {
     LIVE_OP_STATUS,

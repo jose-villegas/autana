@@ -1,8 +1,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "apps/scene_viewer/live_scene.h"
-#include "apps/scene_viewer/live_wire.h"
+#include "apps/live_viewer/live_scene.h"
+#include "apps/live_viewer/live_wire.h"
 #include "hash/crc32.h"
 #include "scene/scene_format.h"
 #include "testkit/suite.h"

@@ -1,5 +1,5 @@
 /* live_wire: parses bounded lines without copying the base64 body. */
-#include "apps/scene_viewer/live_wire.h"
+#include "apps/live_viewer/live_wire.h"
 
 #include <errno.h>
 #include <inttypes.h>

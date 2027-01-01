@@ -1,5 +1,5 @@
-/* app_scene_viewer: displays one named scene and swaps it after the candidate can draw. */
-#include "apps/scene_viewer/scene_viewer_device.h"
+/* app_live_viewer: displays one named scene and swaps it after the candidate can draw. */
+#include "apps/live_viewer/scene_viewer_device.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -205,7 +205,7 @@ diagnostic_json(char* out, size_t capacity) {
 }
 #endif
 
-static app_t app_scene_viewer = {
+static app_t app_live_viewer = {
     .name = "Scene Viewer",
     .summary = "Open scenes from the console",
     .kind = APP_KIND_LAB,
@@ -219,4 +219,4 @@ static app_t app_scene_viewer = {
 #endif
 };
 
-APP_REGISTER(app_scene_viewer);
+APP_REGISTER(app_live_viewer);
