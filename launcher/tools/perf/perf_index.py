@@ -13,7 +13,7 @@ pegged`), a `<row> mean Nus` line or a `frame_profile:` row.
 A line holds no raw log, path or user name: board short id, the machine name
 given to `--host`, build id, commit, suite, start time, image flags and each
 row's goal and samples. The branch is as public as the repository. Each
-machine writes its own files, so two machines never conflict, and one sync
+machine writes its own files, a merge keeps both sides' lines, and one sync
 per store runs at a time. `--store DIR` uses an existing checkout of the
 branch and `--write-only` leaves the commit and push to the caller.
 `--hook` is for `lock_hook`: on a `released` event only, it starts the sync
@@ -235,7 +235,7 @@ def pull(store):
     if remote_has_branch(store):
         # Fetch and merge apart: only the network half is tried again, never a merge that left MERGE_HEAD behind.
         network_git(store, "fetch", "-q", "origin", BRANCH)
-        git(store, "merge", "-q", "--no-edit", "FETCH_HEAD")
+        git(store, "-c", "merge.default=union", "merge", "-q", "--no-edit", "FETCH_HEAD")
 
 
 @contextlib.contextmanager
