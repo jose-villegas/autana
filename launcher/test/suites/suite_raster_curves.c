@@ -674,6 +674,23 @@ test_curve_lod_tint_matches_kept_knot_share(void) {
     TEST_ASSERT_EQUAL_INT(untinted, count_of(raster_color(&s->raster), rgb565be_mix(CLEAR, reduced, cover)));
 }
 
+static void
+test_curve_lod_tint_marks_a_curve_with_no_inner_knot(void) {
+    curve_lod_fixture_t fixture = {0};
+    curve_lod_init(&fixture);
+    scene_t* s = fixture.scene;
+    s->curve[0].curves[0].count = 2;
+    draw(s);
+    const int plain = count_of(raster_color(&s->raster), RED);
+    TEST_ASSERT_GREATER_THAN_INT(0, plain);
+    const raster_attachment_t tint = {.curve_lod_tint = true};
+    const raster_attachment_t* attachments[] = {&tint};
+    s->raster.attachments = attachments;
+    s->raster.attachment_count = 1;
+    draw(s);
+    TEST_ASSERT_EQUAL_INT(plain, count_of(raster_color(&s->raster), R3D_CURVE_LOD_FIXED));
+}
+
 #ifndef DEVICE_BUILD
 /* The wireframe view draws the curves itself: the same picture, and an opaque
  * ribbon's pixels carry its own ID where a faded one's keep the ground's. */
@@ -1185,6 +1202,7 @@ suite_raster_curves(void) {
 #if R3D_PATHS
     RUN_TEST(test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve);
     RUN_TEST(test_curve_lod_tint_matches_kept_knot_share);
+    RUN_TEST(test_curve_lod_tint_marks_a_curve_with_no_inner_knot);
 #ifndef DEVICE_BUILD
     RUN_TEST(test_the_wireframe_view_numbers_opaque_curves_and_draws_the_same_picture);
 #endif

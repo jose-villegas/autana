@@ -18,7 +18,7 @@ Every view, drawn at the same pose:
 | overdraw | ![The overdraw view](../../images/render/sponza-view-overdraw.png) | each pixel by how many triangle spans tested it, on a fixed ramp; how to read it: [Overdraw.md](Overdraw.md) |
 | copies | ![The copies view](../../images/render/sponza-view-copies.png) | each shape drawn more than once in its own hue, the one its boxes view uses; a shape drawn once grey |
 | triangles | ![The triangles view](../../images/render/sponza-view-triangles.png) | a flat hue for each triangle, with disjoint 32-bit IDs for each drawn entry |
-| curve-lod | ![The curve LOD view](../../images/render/sponza-view-curve-lod.png) | untouched but for the [thin curves](../Thin-Curves.md#levels-of-detail): cyan with every knot kept, towards orange as fewer are |
+| curve-lod | ![The curve LOD view](../../images/render/sponza-view-curve-lod.png) | untouched but for the [thin curves](../Thin-Curves.md#levels-of-detail): cyan with every knot kept, towards orange as fewer are; grey for a curve that has only two knots, so none to skip |
 | wireframe | ![The wireframe view](../../images/render/sponza-view-wireframe.png) | untouched, textures included; its overlay draws a line one composed pixel wide wherever two neighbouring pixels show different triangles, so a hidden edge has none; see [The wireframe view](#the-wireframe-view) |
 
 The depth and depth-tile views along a flythrough:
