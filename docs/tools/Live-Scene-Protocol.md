@@ -33,8 +33,8 @@ Poses use the same coordinate system as the pack after import.
   The SHA-256 is 64 hex digits over the entire pack.
 - `LIVE BLOCK <id> <offset> <crc32> <base64>` → `LIVE_ACK <id> <next-offset>`.
   Send the next offset only after its ACK. Offset starts at zero; a block
-  holds 4,096 decoded bytes except the last, which holds the remainder.
-  The longest block is 5,464 base64 bytes. Use padded RFC 4648 base64 and an
+  holds 1,024 decoded bytes except the last, which holds the remainder.
+  The longest block is 1,368 base64 bytes. Use padded RFC 4648 base64 and an
   eight-digit hex CRC-32 of the decoded block (zlib convention).
 - `LIVE CHECK <id>` → `LIVE_CHECKED <id>`. Requires every byte and verifies
   the SHA-256, pack header, pack CRC and entry ranges. It does not show the scene.

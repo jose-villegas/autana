@@ -8,7 +8,9 @@ out=$(dirname "$3")
 mkdir -p "$out"
 exec > >(tee "$3") 2>&1
 
-autana flash dev --quiet
+if [[ ${4:-} != --already-flashed ]]; then
+    autana flash dev --quiet
+fi
 autana live open capybara
 autana live upload "$packs/box.apak" box --camera camera
 autana screenshot --framebuffer -o "$out/01-box.png"
