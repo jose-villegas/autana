@@ -468,7 +468,7 @@ python launcher/tools/perf/perf_index.py store --path DIR
 
 | Piece | Detail |
 |---|---|
-| file | `captures/<board>/<YYYY-MM>/<date>-<host>.jsonl`, one line per capture; each machine writes its own files, so two never conflict |
+| file | `captures/<board>/<YYYY-MM>/<date>-<host>.jsonl`, one line per capture; each machine writes its own files, and a merge keeps the lines of both sides |
 | line | board short id, `--host` name, build id, commit, suite, start time, image flags, and each row's goal and samples; never a log, path or user name |
 | row | a `PERF TARGET` line (pegged or not), a `mean Nus` line or a `frame_profile:` row |
 | capture | one recorded `run-suite` or `selftest` that completed |
