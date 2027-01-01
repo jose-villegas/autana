@@ -165,9 +165,12 @@ console_emit_line(const char* prefix, const char* payload) {
 
 void
 console_emit_line_bounded(const char* line) {
-    const uint32_t wait_ticks = pdMS_TO_TICKS(CONSOLE_BOUNDED_WRITE_MS);
-    if (console_write(line, strlen(line), wait_ticks)) {
-        (void)console_write("\n", 1, wait_ticks);
+    char framed[CONSOLE_SHORT_LINE_BYTES];
+    const size_t length = strlen(line);
+    if (length < sizeof framed) {
+        memcpy(framed, line, length);
+        framed[length] = '\n';
+        (void)console_write(framed, length + 1U, pdMS_TO_TICKS(CONSOLE_BOUNDED_WRITE_MS));
     }
 }
 

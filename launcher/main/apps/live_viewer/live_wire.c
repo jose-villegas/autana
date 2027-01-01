@@ -1,12 +1,12 @@
 /* live_wire: parses bounded lines without copying the base64 body. */
 #include "apps/live_viewer/live_wire.h"
 
-#include <errno.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
+
+#include "math/text/math_text.h"
 
 typedef struct {
     const char* text;
@@ -29,16 +29,10 @@ is(word_t word, const char* value) {
 
 static bool
 unsigned_word(word_t word, uint32_t* out) {
-    if (word.length == 0) {
+    const char* end;
+    uint32_t value;
+    if (!mathu_parse(word.text, &end, &value) || end != word.text + word.length) {
         return false;
-    }
-    uint32_t value = 0;
-    for (size_t i = 0; i < word.length; i++) {
-        const unsigned digit = (unsigned)(word.text[i] - '0');
-        if (digit > 9U || value > (UINT32_MAX - digit) / 10U) {
-            return false;
-        }
-        value = (value * 10U) + digit;
     }
     *out = value;
     return true;
@@ -106,17 +100,8 @@ name(word_t word, char* out, size_t capacity, bool optional) {
 
 static bool
 scalar(word_t word, float* out) {
-    if (word.length == 0 || strspn(word.text, "0123456789+-.eE") != word.length) {
-        return false;
-    }
-    char* end;
-    errno = 0;
-    const float value = strtof(word.text, &end);
-    if (end != word.text + word.length || !isfinite(value) || errno == ERANGE) {
-        return false;
-    }
-    *out = value;
-    return true;
+    const char* end;
+    return mathf_parse(word.text, &end, out) && end == word.text + word.length && isfinite(*out);
 }
 
 static bool
@@ -221,7 +206,7 @@ live_wire_request(const char* args, live_request_t* request) {
         [LIVE_OP_CHECK] = "CHECK",   /* magic: subcommand scoped to LIVE */
         [LIVE_OP_OPEN] = "OPEN",     [LIVE_OP_COMMIT] = "COMMIT", [LIVE_OP_ABORT] = "ABORT", [LIVE_OP_SET] = "SET",
     };
-    *request = (live_request_t){0};
+    memset(request, 0, sizeof *request);
     const word_t word = take(&args);
     for (size_t i = 0; i < sizeof operation / sizeof *operation; i++) {
         if (is(word, operation[i])) {

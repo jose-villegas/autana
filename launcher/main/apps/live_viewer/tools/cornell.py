@@ -1,4 +1,4 @@
-"""Build three tiny, unlit Cornell scenes with the normal import and pack tools."""
+"""Build tiny, unlit Cornell scenes with the normal import and pack tools."""
 
 import argparse
 import subprocess
@@ -72,7 +72,9 @@ background = 0x18202B
         moved = instance("left", "cube", (-0.9, -1.4, -1.5), 0.6)
         second = instance("right", "cube", (1.1, -1.4, -3.1), 0.6)
         third = instance("middle", "cube", (0.2, -1.6, 0.1), 0.4)
-        for name, pieces in (("box", first + second), ("added", moved + second + third), ("removed", moved + third)):
+        hinge = "[objects.hinge]\naxis = [0, 1, 0]\nmin = -1.0\nmax = 1.0\n\n"
+        for name, pieces in (("box", first + second), ("added", moved + second + third), ("removed", moved + third),
+                             ("hinged", first + hinge + second)):
             path = root / f"{name}.scene.toml"
             path.write_text(camera + room + pieces, encoding="ascii")
             packed = root / "packed"

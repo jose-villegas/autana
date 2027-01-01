@@ -87,5 +87,7 @@ typedef struct {
 } live_view_t;
 
 entity_t live_named_camera(entity_t root, const char* name);
+live_status_t live_candidate_camera(entity_t root, const char* name, entity_t* camera);
+bool live_candidate_drawn(entity_t root, bool composed, bool* blank);
 live_status_t live_edit_apply(entity_t root, const live_edit_t* edit, live_view_t* view);
 void live_view_apply(const live_view_t* view, entity_t camera);

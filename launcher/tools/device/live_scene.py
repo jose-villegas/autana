@@ -10,11 +10,9 @@ from urllib.parse import quote, unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from asset import asset_pack
-from build.c_header import read_define
 
-WIRE = Path(__file__).resolve().parents[2] / "main/apps/live_viewer/live_scene.h"
-PROTOCOL = read_define(WIRE, "LIVE_SCENE_PROTOCOL")
-BLOCK_BYTES = read_define(WIRE, "LIVE_SCENE_BLOCK_BYTES")
+PROTOCOL = 1
+LEGACY_BLOCK_BYTES = 1024
 TIMEOUT = 4
 OPEN_TIMEOUT = 15
 
@@ -44,10 +42,18 @@ class Viewer:
         return replies[-1].split()
 
     def status(self):
-        _, protocol, apak, scne, maximum, viewing, generation = self.request("STATUS", "LIVE_STATUS ")
-        if int(protocol) != PROTOCOL:
+        words = self.request("STATUS", "LIVE_STATUS ")[1:]
+        if len(words) == 6:
+            words.append(str(LEGACY_BLOCK_BYTES))
+        try:
+            protocol, apak, scne, maximum, viewing, generation, block_bytes = map(int, words)
+        except ValueError as error:
+            raise RuntimeError("invalid LIVE_STATUS reply") from error
+        if protocol != PROTOCOL:
             raise RuntimeError(f"viewer protocol {protocol}, CLI supports {PROTOCOL}")
-        return int(apak), int(scne), int(maximum), int(viewing), int(generation)
+        if not 0 < block_bytes <= maximum:
+            raise RuntimeError("invalid block size in LIVE_STATUS reply")
+        return apak, scne, maximum, viewing, generation, block_bytes
 
     def enter(self):
         replies, complete, _ = self.exchange(self.connection, "OPEN Scene Viewer", "OPEN_",
@@ -62,7 +68,7 @@ class Viewer:
     def upload(self, args, ident):
         from r3d import scene_asset
 
-        apak, scne, maximum, _, _ = self.status()
+        apak, scne, maximum, _, _, block_bytes = self.status()
         with args.pack.open("rb") as source:
             data = source.read(maximum + 1)
         if len(data) > maximum:
@@ -81,12 +87,17 @@ class Viewer:
         self.request(f"BEGIN {ident} {apak} {scne} {len(data)} {digest}", f"LIVE_BEGUN {ident}", ident)
         began = time.monotonic()
         try:
-            for offset in range(0, len(data), BLOCK_BYTES):
-                block = data[offset:offset + BLOCK_BYTES]
+            for offset in range(0, len(data), block_bytes):
+                block = data[offset:offset + block_bytes]
                 encoded = base64.b64encode(block).decode("ascii")
-                _, _, end = self.request(f"BLOCK {ident} {offset} {zlib.crc32(block):08x} {encoded}",
-                                         f"LIVE_ACK {ident} ", ident)
-                if int(end) != offset + len(block):
+                ack = self.request(f"BLOCK {ident} {offset} {zlib.crc32(block):08x} {encoded}",
+                                   f"LIVE_ACK {ident} ", ident)
+                try:
+                    _, _, end = ack
+                    end = int(end)
+                except ValueError as error:
+                    raise RuntimeError("invalid LIVE_ACK reply") from error
+                if end != offset + len(block):
                     raise RuntimeError(f"board acknowledged offset {end}, expected {offset + len(block)}")
             sent_ms = (time.monotonic() - began) * 1000
             self.request(f"CHECK {ident}", f"LIVE_CHECKED {ident}", ident)
@@ -100,7 +111,7 @@ class Viewer:
         print(f"generation={generation} bytes={len(data)} sent_ms={sent_ms:.3f} drawn_us={drawn_us}")
 
     def edit(self, args, ident):
-        _, _, _, viewing, generation = self.status()
+        _, _, _, viewing, generation, _ = self.status()
         if not viewing or not generation:
             raise RuntimeError("open or upload a scene first")
         words = [args.action.upper()]
@@ -123,8 +134,9 @@ def run(args, connection, exchange):
     if args.action in ("open", "upload"):
         viewer.enter()
     if args.action == "status":
-        apak, scne, maximum, viewing, generation = viewer.status()
-        print(f"protocol={PROTOCOL} apak={apak} scne={scne} max_bytes={maximum} viewing={viewing} generation={generation}")
+        apak, scne, maximum, viewing, generation, block_bytes = viewer.status()
+        print(f"protocol={PROTOCOL} apak={apak} scne={scne} max_bytes={maximum} viewing={viewing} "
+              f"generation={generation} block_bytes={block_bytes}")
     elif args.action == "upload":
         viewer.upload(args, ident)
     elif args.action == "open":

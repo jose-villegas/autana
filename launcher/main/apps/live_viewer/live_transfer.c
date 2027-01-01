@@ -3,8 +3,8 @@
 
 #include <string.h>
 
+#include "console/console_base64.h"
 #include "hash/crc32.h"
-
 #include "scene/scene_format.h"
 
 live_status_t
@@ -23,58 +23,6 @@ live_transfer_start(live_transfer_t* transfer, uint32_t id, uint32_t size, void*
     memcpy(transfer->digest, digest, sizeof transfer->digest);
 }
 
-static int
-base64_digit(char c) {
-    if (c >= 'A' && c <= 'Z') {
-        return c - 'A';
-    }
-    if (c >= 'a' && c <= 'z') {
-        return c - 'a' + 26;
-    }
-    if (c >= '0' && c <= '9') {
-        return c - '0' + 52;
-    }
-    return c == '+' ? 62 : c == '/' ? 63 : -1;
-}
-
-static bool
-decode_group(const char* text, uint8_t* out, size_t count) {
-    const int first = base64_digit(text[0]);
-    const int second = base64_digit(text[1]);
-    const int third = count > 1 ? base64_digit(text[2]) : 0;
-    const int fourth = count > 2 ? base64_digit(text[3]) : 0;
-    if ((first | second | third | fourth) < 0 || (count == 1 && (text[2] != '=' || (second & 15) != 0))
-        || (count < 3 && (text[3] != '=' || (third & 3) != 0))) {
-        return false;
-    }
-    out[0] = (uint8_t)((first << 2) | (second >> 4));
-    if (count > 1) {
-        out[1] = (uint8_t)((second << 4) | (third >> 2));
-    }
-    if (count > 2) {
-        out[2] = (uint8_t)((third << 6) | fourth);
-    }
-    return true;
-}
-
-static bool
-decode_block(uint8_t* dest, size_t size, const char* text, size_t length) {
-    if (length != ((size + 2U) / 3U) * 4U) {
-        return false;
-    }
-    size_t left = size;
-    while (left > 0) {
-        const size_t group = left < 3U ? left : 3U;
-        if (!decode_group(text, dest, group)) {
-            return false;
-        }
-        dest += group;
-        text += 4;
-        left -= group;
-    }
-    return true;
-}
-
 live_status_t
 live_transfer_block(live_transfer_t* transfer, uint32_t offset, uint32_t crc, const char* text, size_t length,
                     int64_t now) {
@@ -87,7 +35,7 @@ live_transfer_block(live_transfer_t* transfer, uint32_t offset, uint32_t crc, co
     const uint32_t left = transfer->size - offset;
     const uint32_t block = left < LIVE_SCENE_BLOCK_BYTES ? left : LIVE_SCENE_BLOCK_BYTES;
     uint8_t* dest = transfer->bytes + offset;
-    if (!decode_block(dest, block, text, length)) {
+    if (!console_base64_decode(dest, block, text, length)) {
         return LIVE_BLOCK;
     }
     if (crc32_update(0, dest, block) != crc) {

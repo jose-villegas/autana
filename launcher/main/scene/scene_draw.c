@@ -47,6 +47,7 @@ static transformf_t view_pose;
 static lens_t view_lens;
 static bool has_view_pose;
 static bool has_view_lens;
+static bool require_complete;
 static bool feedback_from_pose; /* A checkpoint carries the mode of its feedback; the pose stays live. */
 #endif
 /* The scenes this frame draws: the active camera's first, then every other
@@ -91,6 +92,7 @@ static void
 clear_view_pose(void) {
     has_view_pose = false;
     has_view_lens = false;
+    require_complete = false;
     feedback_from_pose = false;
 }
 #endif
@@ -716,6 +718,13 @@ scene_render_with_setup(uint32_t dt_ms, int quarter, int width, int height, bool
 }
 #endif
 
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+void
+scene_compose_require_complete(bool required) {
+    require_complete = required;
+}
+#endif
+
 bool
 scene_compose(uint32_t dt_ms, int quarter, const scene_target_t* target) {
     composed = false;
@@ -728,6 +737,11 @@ scene_compose(uint32_t dt_ms, int quarter, const scene_target_t* target) {
     if (!stepped) {
         scene_render(dt_ms, quarter, target->width, target->height);
     }
+#if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+    if (require_complete && active.scene != NULL && active.scene->starved_count > 0) {
+        rendered = false;
+    }
+#endif
     if (rendered) {
         expanded =
             render_context_compose(render_context_main(), target->pixels, target->half_pixels, target->half_seams);

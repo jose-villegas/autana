@@ -72,6 +72,9 @@ memory_take_fn scene_set_take(memory_take_fn take);
 bool scene_composed(void);
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
+/* Keep the existing picture if the next compose cannot draw every active renderer. */
+void scene_compose_require_complete(bool required);
+
 typedef enum { SCENE_VALUE_TRANSFORM, SCENE_VALUE_LENS, SCENE_VALUE_ENABLED } scene_value_t;
 
 /* True when an authored writer owns any field in this value. */

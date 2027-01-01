@@ -20,8 +20,9 @@ also be `pack/scene` (send the slash as `%2F`). Floats are finite decimal
 numbers with `.` and optional exponent, representable as binary32.
 Poses use the same coordinate system as the pack after import.
 
-- `LIVE STATUS` → `LIVE_STATUS 1 <apak-version> <scne-version> <max-bytes> <viewing> <generation>`.
-  `viewing` is 0 or 1. This is format negotiation, not a list of installed assets.
+- `LIVE STATUS` → `LIVE_STATUS 1 <apak-version> <scne-version> <max-bytes> <viewing> <generation> <block-bytes>`.
+  `viewing` is 0 or 1. `block-bytes` is the decoded block size; early development
+  images omit it and use 1,024 bytes.
 - `LIVE OPEN <id> <flash-id> <camera>` → `LIVE_OPENED <id> <generation>`,
   then `LIVE_DRAWN <id> <generation> <us>`. A missing camera argument is sent
   as `-` and selects the first camera in scene order.
@@ -33,9 +34,9 @@ Poses use the same coordinate system as the pack after import.
   The SHA-256 is 64 hex digits over the entire pack.
 - `LIVE BLOCK <id> <offset> <crc32> <base64>` → `LIVE_ACK <id> <next-offset>`.
   Send the next offset only after its ACK. Offset starts at zero; a block
-  holds 1,024 decoded bytes except the last, which holds the remainder.
-  The longest block is 1,368 base64 bytes. Use padded RFC 4648 base64 and an
-  eight-digit hex CRC-32 of the decoded block (zlib convention).
+  holds the negotiated number of decoded bytes; the last holds the remainder.
+  At 1,024 decoded bytes a full block is 1,368 base64 bytes. Use padded RFC
+  4648 base64 and an eight-digit hex CRC-32 of the decoded block (zlib convention).
 - `LIVE CHECK <id>` → `LIVE_CHECKED <id>`. Requires every byte and verifies
   the SHA-256, pack header, pack CRC and entry ranges. It does not show the scene.
 - `LIVE COMMIT <id> <scene> <camera>` → `LIVE_OPENED <id> <generation>`,
@@ -61,14 +62,16 @@ Apply all retained edits at the
 next frame, in arrival order of the retained values. A frame accepts up to
 eight different pairs; a full table refuses a new pair with `BUSY` and names
 its target. An applied edit replies `LIVE_SET <generation> <seq>`; a
-superseded edit gets no reply. Wait for the newest sequence for each pair
-that needs confirmation.
+superseded edit gets no reply. A `CAMERA` without a projection also replaces
+a pending `CAMERA` with a projection for that camera. Wait for the newest
+sequence for each pair that needs confirmation.
 
 ## Refusals
 
 Replies are `LIVE_REFUSED <id-or-seq> <reason> <name-or->`. A malformed
-request whose ID cannot be read replies with ID 0. Where applicable, `name`
-is the affected entity, scene, camera or asset name, with the encoding above.
+request whose ID cannot be read replies with ID 0. Overlong lines are dropped
+without a protocol reply. Where applicable, `name` is the affected entity,
+scene, camera or asset name, with the encoding above.
 
 - `SYNTAX`, `VERSION`, `NOT_VIEWING`, `BUSY`: malformed request, incompatible
   offered version, viewer not open, or another offer/open is in progress.

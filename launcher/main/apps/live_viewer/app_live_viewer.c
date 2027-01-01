@@ -26,12 +26,12 @@ static memory_take_fn previous_take;
 static live_view_t view;
 static live_edits_t edits;
 static bool blank;
-static bool running;
 
 static struct {
     uint32_t id;
     int64_t began;
-    bool empty;
+    live_status_t status;
+    char name[LIVE_SCENE_FLASH_ID_MAX];
 } pending;
 
 static void
@@ -41,60 +41,31 @@ release(shown_scene_t* scene) {
     *scene = (shown_scene_t){0};
 }
 
-static void
-refuse_load(shown_scene_t* candidate, uint32_t id, const char* name) {
-    scene_failure_t why;
-    const bool known = scene_failure(candidate->root, &why);
-    scene_viewer_reply_refused(id, LIVE_LOAD, known ? why.what : name);
-    release(candidate);
-    scene_viewer_console_complete(generation);
-}
-
-static bool
-open_candidate(shown_scene_t* candidate, const live_open_t* request) {
-    candidate->pack = request->pack;
-    candidate->buffer = request->buffer;
-    candidate->root =
-        request->buffer == NULL ? scene_load(request->scene) : scene_load_from(&candidate->pack, request->scene);
-    if (scene_state(candidate->root) != PENDING_READY) {
-        refuse_load(candidate, request->id, request->scene);
-        return false;
-    }
-    candidate->camera = live_named_camera(candidate->root, request->camera);
-    if (handle_is_none(candidate->camera)) {
-        scene_viewer_reply_refused(request->id, LIVE_NO_CAMERA, request->camera);
-        release(candidate);
-        scene_viewer_console_complete(generation);
-        return false;
-    }
-    return true;
-}
-
 void
 scene_viewer_request(const void* payload) {
     const live_open_t* request = payload;
-    if (!running) {
-        memory_free(request->buffer);
+    if (!scene_viewer_console_accept(request)) {
         scene_viewer_reply_refused(request->id, LIVE_NOT_VIEWING, request->scene);
         return;
     }
     shown_scene_t* candidate = &scenes[1U - shown_index];
-    if (!open_candidate(candidate, request)) {
-        return;
-    }
-    const box3f_t bounds = scene_bounds(candidate->root);
-    scene_failure_t why;
-    if (scene_failure(candidate->root, &why)) {
-        refuse_load(candidate, request->id, request->scene);
+    candidate->pack = request->pack;
+    candidate->buffer = request->buffer;
+    candidate->root =
+        request->buffer == NULL ? scene_load(request->scene) : scene_load_from(&candidate->pack, request->scene);
+    pending.id = request->id;
+    pending.began = request->accepted_us;
+    pending.status = live_candidate_camera(candidate->root, request->camera, &candidate->camera);
+    (void)snprintf(pending.name, sizeof pending.name, "%s",
+                   pending.status == LIVE_NO_CAMERA ? request->camera : request->scene);
+    if (pending.status != LIVE_OK) {
         return;
     }
     scenes[shown_index].camera = camera_active();
     entity_set_enabled(scenes[shown_index].root, false);
     (void)camera_activate(candidate->camera);
     live_view_apply(&view, candidate->camera);
-    pending.id = request->id;
-    pending.began = request->accepted_us;
-    pending.empty = box3f_is_empty(bounds);
+    scene_compose_require_complete(true);
 }
 
 static void
@@ -117,21 +88,31 @@ commit_frame(void) {
 
 static void
 finish_candidate(void) {
-    if (scene_composed() || pending.empty) {
-        if (pending.empty && !scene_composed()) {
+    scene_compose_require_complete(false);
+    shown_scene_t* candidate = &scenes[1U - shown_index];
+    bool candidate_blank;
+    if (pending.status == LIVE_OK && live_candidate_drawn(candidate->root, scene_composed(), &candidate_blank)) {
+        if (candidate_blank) {
             draw_clear(RGB565BE(UI_BACKGROUND));
         }
-        blank = !scene_composed();
+        blank = candidate_blank;
         commit_frame();
         return;
     }
-    shown_scene_t* candidate = &scenes[1U - shown_index];
-    const shown_scene_t* previous = &scenes[shown_index];
-    entity_set_enabled(previous->root, true);
-    if (camera_activate(previous->camera)) {
-        live_view_apply(&view, previous->camera);
+    live_status_t status = pending.status;
+    if (status == LIVE_OK) {
+        status = LIVE_LOAD;
+        const shown_scene_t* previous = &scenes[shown_index];
+        entity_set_enabled(previous->root, true);
+        if (camera_activate(previous->camera)) {
+            live_view_apply(&view, previous->camera);
+        }
     }
-    refuse_load(candidate, pending.id, entity_name(candidate->root));
+    scene_failure_t why;
+    const bool known = status == LIVE_LOAD && scene_failure(candidate->root, &why);
+    release(candidate);
+    scene_viewer_console_complete(generation);
+    scene_viewer_reply_refused(pending.id, status, known ? why.what : pending.name);
     pending.id = 0;
 }
 
@@ -176,7 +157,6 @@ frame(uint32_t dt_ms, const input_t* input) {
 static void
 enter(void) {
     previous_take = scene_set_take(NULL);
-    running = true;
     scene_viewer_console_visit(true);
     draw_clear(RGB565BE(UI_BACKGROUND));
     blank = true;
@@ -184,12 +164,15 @@ enter(void) {
 
 static void
 leave(void) {
-    running = false;
     scene_viewer_console_visit(false);
+    scene_compose_require_complete(false);
     release(&scenes[0]);
     release(&scenes[1]);
     view = (live_view_t){0};
     generation = 0;
+    if (pending.id != 0) {
+        scene_viewer_reply_refused(pending.id, LIVE_NOT_VIEWING, pending.name);
+    }
     pending.id = 0;
     (void)scene_set_take(previous_take);
 }
@@ -197,9 +180,7 @@ leave(void) {
 #if CONFIG_LAUNCHER_DEVELOPMENT
 static void
 diagnostic_json(char* out, size_t capacity) {
-    if (snprintf(out, capacity, "{\"generation\":%" PRIu32 ",\"transform_parse_us\":%u}", generation,
-                 scene_viewer_console_parse_us())
-        < 0) {
+    if (snprintf(out, capacity, "{\"generation\":%" PRIu32 "}", generation) < 0) {
         out[0] = '\0';
     }
 }

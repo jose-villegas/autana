@@ -28,6 +28,28 @@ live_named_camera(entity_t root, const char* name) {
     return camera_lens(camera) != NULL ? camera : ENTITY_NONE;
 }
 
+live_status_t
+live_candidate_camera(entity_t root, const char* name, entity_t* camera) {
+    if (scene_state(root) != PENDING_READY) {
+        return LIVE_LOAD;
+    }
+    *camera = live_named_camera(root, name);
+    if (handle_is_none(*camera)) {
+        return LIVE_NO_CAMERA;
+    }
+    return LIVE_OK;
+}
+
+bool
+live_candidate_drawn(entity_t root, bool composed, bool* blank) {
+    scene_failure_t why;
+    if (scene_failure(root, &why)) {
+        return false;
+    }
+    *blank = !composed && box3f_is_empty(scene_bounds(root));
+    return composed || *blank;
+}
+
 void
 live_view_apply(const live_view_t* view, entity_t camera) {
     if (!view->active) {

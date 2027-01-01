@@ -175,6 +175,10 @@ sources = [{ target = "cube" }]
 name = "second"
 
 [[objects]]
+name = "child"
+parent = "second"
+
+[[objects]]
 name = "door"
 [objects.hinge]
 axis = [0, 1, 0]
@@ -191,8 +195,14 @@ max = 1.0
         value_type, step = scene_fields.fields()[component, field]
         tracks.append(dict(name=f"{path}.{field}", path=path, component=component, field=field, type=value_type,
                            times=[0.0], values=[value], interpolation="STEP" if step else "LINEAR", quaternion=False))
-    return [("live-guard", scene_asset.TYPE, scene_asset.bake(scene)),
-            ("live_tracks", tracks_asset.TYPE, tracks_asset.encode(tracks, 1000))]
+    guard = scene_asset.bake(scene)
+    on = tracks_asset.encode(tracks, 1000)
+    (root / "live_off.anim.toml").write_text('source = "probe.glb"\nanimation = "clip"\n')
+    scene.write_text(scene.read_text().replace('timeline = "live_tracks"', 'timeline = "live_off"'))
+    tracks[-1]["values"] = [(0.0,)]
+    return [("live-guard", scene_asset.TYPE, guard), ("live_tracks", tracks_asset.TYPE, on),
+            ("live-blank", scene_asset.TYPE, scene_asset.bake(scene)),
+            ("live_off", tracks_asset.TYPE, tracks_asset.encode(tracks, 1000))]
 
 
 def probe_pack():
