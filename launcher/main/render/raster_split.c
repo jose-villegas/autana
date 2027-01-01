@@ -1,7 +1,6 @@
 #include "render/raster_split.h"
 
 #include <assert.h>
-#include <stdbool.h>
 
 void
 raster_split_forget(raster_split_t* split) {
@@ -9,32 +8,25 @@ raster_split_forget(raster_split_t* split) {
 }
 
 void
-raster_split_place(raster_split_t* split, int place, int entry) {
+raster_split_place(raster_split_t* split, const raster_split_t* before, int place, int entry) {
     assert(place >= 0 && place < RASTER_SPLIT_INSTANCES);
+    assert(entry >= RASTER_SPLIT_NOBODY && entry < UINT16_MAX);
     const uint16_t owner = (uint16_t)(entry + 1);
-    if (split->owner[place] == owner) {
-        return;
-    }
     int from = place;
-    while (from < RASTER_SPLIT_INSTANCES && split->owner[from] != owner) {
-        from++;
-    }
-    const bool known = from < RASTER_SPLIT_INSTANCES;
-    if (!known) {
-        /* Shares nobody owns yet end the move; a full list drops its last. */
-        from = place;
-        while (from < RASTER_SPLIT_INSTANCES - 1 && split->owner[from] != 0) {
-            from++;
+    for (int i = 0; owner != 0 && i < RASTER_SPLIT_INSTANCES; i++) {
+        if (before->owner[i] == owner) {
+            from = i;
+            break;
         }
     }
-    const int16_t top = split->top_offset[known ? from : place];
-    const int16_t transform = split->transform_offset[known ? from : place];
-    for (int i = from; i > place; i--) {
-        split->owner[i] = split->owner[i - 1];
-        split->top_offset[i] = split->top_offset[i - 1];
-        split->transform_offset[i] = split->transform_offset[i - 1];
-    }
     split->owner[place] = owner;
-    split->top_offset[place] = top;
-    split->transform_offset[place] = transform;
+    split->top_offset[place] = before->top_offset[from];
+    split->transform_offset[place] = before->transform_offset[from];
+}
+
+void
+raster_split_end(raster_split_t* split, int places) {
+    for (int i = places; i < RASTER_SPLIT_INSTANCES; i++) {
+        split->owner[i] = 0;
+    }
 }

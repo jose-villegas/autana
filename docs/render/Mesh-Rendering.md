@@ -249,8 +249,8 @@ sequenceDiagram
 ```
 
 `raster_split_t` holds every raster share: caller-owned, NULL = even,
-forget after a cut. A batch's shares follow its lowest instance when the
-draw order changes. Core 1's time counts from dispatch, so a wait behind
+forget after a cut. A batch's shares follow its lowest kept instance when
+the draw order changes. Core 1's time counts from dispatch, so a wait behind
 present counts against it.
 
 ## Culling
