@@ -26,10 +26,16 @@ typedef struct {
 
 #ifndef DEVICE_BUILD
 static entity_t
-load_guard(asset_pack_t* pack, void** buffer) {
+load_probe(asset_pack_t* pack, void** buffer, const char* name) {
     TEST_ASSERT_EQUAL(ASSET_OK, asset_file_open(getenv("AUTANA_SCENE_PROBE"), pack, buffer));
-    const entity_t root = scene_load_from(pack, "live-guard");
+    const entity_t root = scene_load_from(pack, name);
     TEST_ASSERT_EQUAL(PENDING_READY, scene_state(root));
+    return root;
+}
+
+static entity_t
+load_guard(asset_pack_t* pack, void** buffer) {
+    const entity_t root = load_probe(pack, buffer, "live-guard");
     TEST_ASSERT_TRUE(camera_activate(camera_first(root)));
     return root;
 }
@@ -287,8 +293,7 @@ static void
 test_candidate_without_requested_camera_is_disabled(void) {
     asset_pack_t pack;
     void* buffer = NULL;
-    TEST_ASSERT_EQUAL(ASSET_OK, asset_file_open(getenv("AUTANA_SCENE_PROBE"), &pack, &buffer));
-    const entity_t root = scene_load_from(&pack, "live-guard");
+    const entity_t root = load_probe(&pack, &buffer, "live-guard");
     TEST_ASSERT_TRUE(entity_enabled(root));
     entity_t camera;
     const live_status_t result = live_candidate_camera(root, "absent", &camera);
@@ -303,8 +308,7 @@ static void
 test_candidate_with_hinge_opens_and_uses_the_independent_lens(void) {
     asset_pack_t pack;
     void* buffer = NULL;
-    TEST_ASSERT_EQUAL(ASSET_OK, asset_file_open(getenv("AUTANA_SCENE_PROBE"), &pack, &buffer));
-    const entity_t root = scene_load_from(&pack, "live-guard");
+    const entity_t root = load_probe(&pack, &buffer, "live-guard");
     entity_t camera;
     TEST_ASSERT_EQUAL(LIVE_OK, live_candidate_camera(root, "", &camera));
     TEST_ASSERT_TRUE(camera_activate(camera));
@@ -330,8 +334,7 @@ static void
 test_candidate_with_all_renderers_disabled_at_zero_opens_blank(void) {
     asset_pack_t pack;
     void* buffer = NULL;
-    TEST_ASSERT_EQUAL(ASSET_OK, asset_file_open(getenv("AUTANA_SCENE_PROBE"), &pack, &buffer));
-    const entity_t root = scene_load_from(&pack, "live-blank");
+    const entity_t root = load_probe(&pack, &buffer, "live-blank");
     entity_t camera;
     TEST_ASSERT_EQUAL(LIVE_OK, live_candidate_camera(root, "", &camera));
     TEST_ASSERT_TRUE(camera_activate(camera));
