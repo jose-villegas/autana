@@ -646,6 +646,15 @@ test_curve_lod_joins_across_a_skipped_knot_and_drops_a_small_curve(void) {
 }
 
 static void
+draw_lod_tint(scene_t* s) {
+    static const raster_attachment_t tint = {.curve_lod_tint = true};
+    static const raster_attachment_t* attachments[] = {&tint};
+    s->raster.attachments = attachments;
+    s->raster.attachment_count = 1;
+    draw(s);
+}
+
+static void
 test_curve_lod_tint_matches_kept_knot_share(void) {
     curve_lod_fixture_t fixture = {0};
     curve_lod_init(&fixture);
@@ -653,11 +662,7 @@ test_curve_lod_tint_matches_kept_knot_share(void) {
     draw(s);
     const int near_pixels = count_of(raster_color(&s->raster), RED);
     TEST_ASSERT_GREATER_THAN_INT(0, near_pixels);
-    const raster_attachment_t tint = {.curve_lod_tint = true};
-    const raster_attachment_t* attachments[] = {&tint};
-    s->raster.attachments = attachments;
-    s->raster.attachment_count = 1;
-    draw(s);
+    draw_lod_tint(s);
     TEST_ASSERT_EQUAL_INT(near_pixels, count_of(raster_color(&s->raster), R3D_CURVE_LOD_FULL));
     TEST_ASSERT_EQUAL_INT(0, count_of(raster_color(&s->raster), RED));
 
@@ -667,8 +672,7 @@ test_curve_lod_tint_matches_kept_knot_share(void) {
     const uint8_t cover = faded_share(s, THICK, EYE_TO(LINE_Z) + FAR_SHIFT);
     const int untinted = count_of(raster_color(&s->raster), rgb565be_mix(CLEAR, RED, cover));
     TEST_ASSERT_GREATER_THAN_INT(0, untinted);
-    s->raster.attachment_count = 1;
-    draw(s);
+    draw_lod_tint(s);
     const uint8_t share = (RIBBON_KNOTS - 1) * RGB565_MIX_FULL / RIBBON_KNOTS;
     const uint16_t reduced = rgb565be_mix(R3D_CURVE_LOD_REDUCED, R3D_CURVE_LOD_FULL, share);
     TEST_ASSERT_EQUAL_INT(untinted, count_of(raster_color(&s->raster), rgb565be_mix(CLEAR, reduced, cover)));
@@ -683,11 +687,7 @@ test_curve_lod_tint_marks_a_curve_with_no_inner_knot(void) {
     draw(s);
     const int plain = count_of(raster_color(&s->raster), RED);
     TEST_ASSERT_GREATER_THAN_INT(0, plain);
-    const raster_attachment_t tint = {.curve_lod_tint = true};
-    const raster_attachment_t* attachments[] = {&tint};
-    s->raster.attachments = attachments;
-    s->raster.attachment_count = 1;
-    draw(s);
+    draw_lod_tint(s);
     TEST_ASSERT_EQUAL_INT(plain, count_of(raster_color(&s->raster), R3D_CURVE_LOD_FIXED));
 }
 
