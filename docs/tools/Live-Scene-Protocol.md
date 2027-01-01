@@ -114,9 +114,9 @@ reported by the board. A transform takes position, quaternion in `xyzw`
 order, then scale.
 
 ```sh
-autana live open capybara
-autana live upload box.apak box --camera camera
-autana live transform left -0.9 -1.4 1.5 0 0 0 1 0.6 0.6 0.6
+autana r3d live open capybara
+autana r3d live upload box.apak box --camera camera
+autana r3d live transform left -0.9 -1.4 1.5 0 0 0 1 0.6 0.6 0.6
 ```
 
 `upload` prints transfer time on the host and `drawn_us` on the board. A

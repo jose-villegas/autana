@@ -27,6 +27,7 @@ GROUP_PAGES = {
     "build": "docs/cli/Build-and-Flash.md",
     "tests": "docs/cli/Tests.md",
     "watch": "docs/cli/Watch.md",
+    "r3d": "docs/cli/R3D.md",
     "drive": "docs/cli/Drive.md",
     "tune": "docs/cli/Live-Tuning.md",
     "debug": "docs/cli/Debug.md",

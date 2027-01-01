@@ -119,8 +119,8 @@ def command_named(name):
 
 
 def command_words(words):
-    """`tune`, or `lock hand` / `debug freeze` for the two verb routers."""
-    if len(words) > 1 and words[0] in ("lock", "debug") and not words[1].startswith("-"):
+    """The command and, for a group, its selected verb."""
+    if len(words) > 1 and words[0] in ("lock", "debug", "r3d") and not words[1].startswith("-"):
         return f"{words[0]} {words[1]}"
     return words[0]
 
@@ -1857,6 +1857,9 @@ def forward(line, verb):
     that window, since nothing then completes early."""
     if verb.startswith("-"):
         sys.exit(f"autana: unknown option {verb.split('=', 1)[0]}; 'autana help' lists the commands")
+    # Keep the retired CLI spelling out of the raw, uppercase LIVE protocol.
+    if verb == "live":
+        sys.exit("autana: unknown command 'live'; 'autana help' lists the commands")
     reply, endings = reply_prefix(line)
     with command_named(f"console {verb}"):
         code, replies = send(line, reply=reply, until=list(endings), optional=True)
@@ -1960,6 +1963,7 @@ def alias(old, new, handler):
 LOCK_VERBS = {"wait": lock_wait, "take": take, "run": lock_run, "release": release, "hand": hand, "take-back": take_back}
 DEBUG_VERBS = {"freeze": freeze, "resume": resume, "step": step, "touch": touch, "imu": imu}
 DEBUG_ALIASES = {"framewatch": alias("debug framewatch", "framewatch", framewatch)}
+R3D_VERBS = {"live": live_scene}
 
 
 def lock(args):
@@ -1978,6 +1982,17 @@ def debug(args):
         sys.exit("usage: autana debug <" + "|".join(DEBUG_VERBS) + "> ...")
     verb, rest = args[0], args[1:]
     return (DEBUG_VERBS | DEBUG_ALIASES)[verb](rest)
+
+
+def r3d(args):
+    """Commands for 3D scenes."""
+    if not args:
+        print(help_text(["r3d"]))
+        return 0
+    verb, *rest = args
+    if verb not in R3D_VERBS:
+        sys.exit("usage: autana r3d <" + "|".join(R3D_VERBS) + "> ...")
+    return R3D_VERBS[verb](rest)
 
 
 LOCK_USAGES = (
@@ -2047,9 +2062,6 @@ COMMAND_GROUPS = (
             "live panel windows to an H.264 MP4 plus frames.csv; stdin lines go to the board; development builds", arguments=video_arguments),
         one("record", record, "[-o PATH]", "each frame's render input as records", "record [-o PATH] [--seconds S]",
             "each frame's render input as records (FRAMEREC), to PATH or stdout; console lines from stdin go to the board, so FREEZE, STEP and RESUME pause and step it, and it stops when stdin ends; with --seconds it reads no stdin and stops after S seconds; development builds", arguments=record_arguments),
-        one("live", live_scene, "<verb> ...", "open or edit a scene on the development board",
-            "live <status|open|upload|transform|camera|view|enabled> ...",
-            "open a flash scene, upload an APAK, or send a live value; development builds"),
         one("time", board_time, "[--read]", "set the board's clock from the host, or read it", "time [--read] [--json]",
             "synchronize the wall clock to the host; --read only queries it; development builds"),
         Command("battery", battery, "[--log]", "voltage, charge state and the battery history", (
@@ -2066,6 +2078,11 @@ COMMAND_GROUPS = (
              "count one event (insn when omitted) on one frame_cost bracket for seconds (10 when omitted); prints cycles avg/min/max, n and cycles per event"),
             ("perf off", "disarm the counters"))),
         one("framewatch", framewatch, "", "allocations and log lines repeating every frame", "framewatch", "the frame watch as JSON: allocations, frees and log lines repeating frame after frame"),
+    )),
+    ("r3d", "3D scenes", (
+        one("r3d", r3d, "live <verb> ...", "open or edit a 3D scene on the development board",
+            "r3d live <status|open|upload|transform|camera|view|enabled> ...",
+            "open a flash scene, upload an APAK, or send a live value; development builds"),
     )),
     ("drive", "Drive", (
         one("console", console, "", "a session: commands, or lines sent to the board",

@@ -2766,7 +2766,8 @@ def main(argv=None):
     record_parser.add_argument("--out", help="write the stream here instead of stdout")
     record_parser.add_argument("--seconds", type=float,
                                help="stop after this long; stdin is then not read")
-    add_live_arguments(subparsers.add_parser("live", help="open or edit a scene on the development board"))
+    add_live_arguments(subparsers.add_parser("live", prog="autana r3d live",
+                                             help="open or edit a 3D scene on the development board"))
     video_parser = subparsers.add_parser("video", help="record panel windows to H.264 MP4")
     video_parser.add_argument("-o", "--out", required=True)
     video_parser.add_argument("--fps", type=int, metavar="N")

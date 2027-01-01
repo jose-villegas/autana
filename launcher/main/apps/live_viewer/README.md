@@ -1,7 +1,7 @@
 # Scene Viewer
 
 The development app answers the [live scene protocol](../../../../docs/tools/Live-Scene-Protocol.md).
-The host enters it with `OPEN Scene Viewer`. The `autana live` command does
+The host enters it with `OPEN Scene Viewer`. The `autana r3d live` command does
 this for a flash open or a pack upload.
 
 `tools/cornell.py --out DIR` makes three unlit box packs with the normal
