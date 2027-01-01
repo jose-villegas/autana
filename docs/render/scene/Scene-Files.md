@@ -94,6 +94,7 @@ needs a mesh or skinned renderer.
 | `mesh_renderer` | `mesh`, `variant`, `bake`, `shading`, `visibility`, `fit`, `indirect` | Draws a mesh asset. `mesh` names an import file beside the scene; `variant` chooses its geometry variant. |
 | `skinned_renderer` | `mesh`, `variant` | Draws imported albedo with its skin and skeleton, lit at runtime. Takes no `bake`. |
 | `animator` | `clips`, `default_clip`, `wrap` | Selects a skinned renderer's clips and playback. |
+| `contact_shadow` | `shape`, `strength` | Darkens the ground under a renderer; see [contact_shadow](#contact_shadow). |
 | `director` | `timeline`, `bind`, `wrap`, `play` | Plays a timeline on bound objects. See [Director](#director). |
 | `light` | `type`, `color`, `intensity`; `mode`; `range`, `inner_angle`, `outer_angle` | A directional, point or spot light; see [light](#light). |
 | `camera` | `half_fov_short_tan`, `near_z`, `region`, `background` | The view; see [camera](#camera). Only the active camera renders. |
@@ -389,6 +390,28 @@ stay equal (within the scale tolerance) at every key and every cubic tangent.
 
 Child worlds compose as exact TRS only under an even parent scale; pack builds
 refuse clips that break this rule.
+
+### Contact shadow
+
+| Option | Keys | What it does | Default | Option link |
+|---|---|---|---|---|
+| `contact_shadow` | `shape`; `strength` | Gives the object's renderer a [contact shadow](../frame/Contact-Shadows.md). | `shape` is required; `strength` is 0.75. | [contact_shadow](#contact_shadow) |
+
+#### contact_shadow
+
+```toml
+[objects.contact_shadow]
+shape = "silhouette"
+strength = 0.1
+```
+
+`shape` is `blob`, `feet` or `silhouette`, the engine's `SCENE_CONTACT_*`
+([shapes](../frame/Contact-Shadows.md#choose-a-shape)); `feet` needs a
+`skinned_renderer`. `strength` runs from 0, no shadow, to 1 in whole percents.
+A mesh whose import packs it as parts or copies is refused: the shadow is sized from one renderer's mesh.
+
+The ground is flat, at the object's authored world height. It stays there when the
+object moves, so a floor at another height needs `scene_set_contact()`. Warp is off.
 
 ### Director
 

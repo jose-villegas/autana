@@ -1738,6 +1738,10 @@ enum {
     PAIR_FAR_COUNT = SCENE_ASSET_AT_COUNTS + SCENE_ASSET_FARS * sizeof(uint16_t)
 };
 
+/* A renderer row's flags for a contact shadow. */
+#define CONTACT_FLAGS(shape, percent)                                                                                  \
+    (((uint32_t)(shape) << SCENE_RENDERER_CONTACT_SHAPE_SHIFT) | ((percent) << SCENE_RENDERER_CONTACT_PERCENT_SHIFT))
+
 /* One edit that breaks the pair's entry: `width` bytes of `value` at `at`,
  * little-endian, or with `fill` every byte of a 32-byte field. */
 typedef struct {
@@ -1761,6 +1765,12 @@ static const breakage_t BREAKAGES[] = {
     {"an empty mesh id", PAIR_RENDERERS + offsetof(scene_asset_renderer_t, mesh), 1, 0, true, ASSET_ERR_FORMAT},
     {"a renderer flag it does not know", PAIR_RENDERERS + offsetof(scene_asset_renderer_t, flags), 2,
      SCENE_RENDERER_BACKDROP << 1, false, ASSET_ERR_FORMAT},
+    {"a backdrop with a contact shadow", PAIR_RENDERERS + offsetof(scene_asset_renderer_t, flags), 2,
+     SCENE_RENDERER_BACKDROP | CONTACT_FLAGS(SCENE_CONTACT_SILHOUETTE, 100), false, ASSET_OK},
+    {"a contact shadow past full", PAIR_RENDERERS + offsetof(scene_asset_renderer_t, flags), 2,
+     CONTACT_FLAGS(SCENE_CONTACT_BLOB, 101), false, ASSET_ERR_FORMAT},
+    {"feet of a mesh without a skin", PAIR_RENDERERS + offsetof(scene_asset_renderer_t, flags), 2,
+     CONTACT_FLAGS(SCENE_CONTACT_FEET, 10), false, ASSET_ERR_FORMAT},
     {"a camera of no entity", PAIR_CAMERA, 2, 3, false, ASSET_ERR_FORMAT},
     {"a camera's padding in use", PAIR_CAMERA + 2, 2, 1, false, ASSET_ERR_FORMAT},
     {"a field of view of 0", PAIR_CAMERA + 4, 4, 0, false, ASSET_ERR_FORMAT},
@@ -2432,7 +2442,8 @@ test_authored_rows_and_refusals(void) {
         {"light mode", light + offsetof(scene_asset_light_t, mode), 1, LIGHT_MODE_BAKED + 1, false, ASSET_ERR_FORMAT},
         {"light baked", light + offsetof(scene_asset_light_t, mode), 1, LIGHT_MODE_BAKED, false, ASSET_OK},
         {"two lights", light + sizeof(scene_asset_light_t), 2, asset->lights[0].entity, false, ASSET_ERR_FORMAT},
-        {"skin pad", skin + offsetof(scene_asset_skinned_renderer_t, pad), 2, 1, false, ASSET_ERR_FORMAT},
+        {"skin flag it does not know", skin + offsetof(scene_asset_skinned_renderer_t, flags), 2, 1, false,
+         ASSET_ERR_FORMAT},
         {"two skins", skin + sizeof(scene_asset_skinned_renderer_t), 2, asset->skinned_renderers[0].entity, false,
          ASSET_ERR_FORMAT},
         {"two animators", animator + sizeof(scene_asset_animator_t), 2, asset->animators[0].entity, false,
@@ -2493,6 +2504,61 @@ test_encoder_authored_components_load_and_reach_runtime(void) {
     TEST_ASSERT_NOT_NULL(skin_of(entity)->storage);
     TEST_ASSERT_NOT_NULL(columns_of->light_transfer);
     assert_light(entity_find(loaded, name_hash("sun")), (vec3f_t){0.8F, 0.7F, 0.6F}, 1.5F);
+    scene_release(loaded);
+    asset_file_release(buffer);
+}
+
+static void
+assert_contact(entity_t entity, float ground_y, float strength, scene_contact_shape_t shape) {
+    const scene_contact_t contact = scene_contact_get(entity);
+    TEST_ASSERT_EQUAL_FLOAT(ground_y, contact.ground_y);
+    TEST_ASSERT_EQUAL_FLOAT(strength, contact.strength);
+    TEST_ASSERT_EQUAL_INT(shape, contact.shape);
+    TEST_ASSERT_FALSE(contact.warp);
+}
+
+static void
+test_skin_contact_flags_are_checked(void) {
+    static const struct {
+        uint32_t flags;
+        asset_status_t want;
+    } CASES[] = {
+        {CONTACT_FLAGS(SCENE_CONTACT_FEET, 100), ASSET_OK},
+        {CONTACT_FLAGS(SCENE_CONTACT_BLOB, 101), ASSET_ERR_FORMAT},
+        {CONTACT_FLAGS(SCENE_CONTACT_SILHOUETTE + 1, 10), ASSET_ERR_FORMAT},
+    };
+
+    fixture();
+    asset_pack_t pack;
+    void* buffer = NULL;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_file_open(getenv("AUTANA_SCENE_PROBE"), &pack, &buffer));
+    asset_view_t entry;
+    scene_asset_t asset;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_pack_find(&pack, "authored", SCENE_ASSET, &entry));
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, scene_asset_open(entry, &asset));
+    uint8_t* flags = (uint8_t*)(uintptr_t)&asset.skinned_renderers[0].flags;
+    for (size_t i = 0; i < sizeof CASES / sizeof CASES[0]; i++) {
+        test_pack_put16(flags, (uint16_t)CASES[i].flags);
+        TEST_ASSERT_EQUAL_INT(CASES[i].want, open_entry(entry.data, entry.size));
+    }
+    asset_file_release(buffer);
+}
+
+static void
+test_authored_contact_shadows_load_at_their_objects_height(void) {
+    fixture();
+    asset_pack_t pack;
+    void* buffer = NULL;
+    TEST_ASSERT_EQUAL_INT(ASSET_OK, asset_file_open(getenv("AUTANA_SCENE_PROBE"), &pack, &buffer));
+    scene_failure_t why = {0};
+    const entity_t loaded = scene_load_from(&pack, "authored");
+    TEST_ASSERT_FALSE_MESSAGE(scene_failure(loaded, &why), why.what);
+    assert_contact(entity_find(loaded, name_hash("first")), 0, 0.1F, SCENE_CONTACT_SILHOUETTE);
+    assert_contact(entity_find(loaded, name_hash("second")), 0, 0, SCENE_CONTACT_BLOB);
+    assert_contact(entity_find(loaded, name_hash("backdrop")), 2.5F, SCENE_CONTACT_STRENGTH_DEFAULT,
+                   SCENE_CONTACT_BLOB);
+    /* 1.5 above a shelf at 1, which is scaled by 2. */
+    assert_contact(entity_find(loaded, name_hash("on_shelf")), 4, SCENE_CONTACT_STRENGTH_DEFAULT, SCENE_CONTACT_BLOB);
     scene_release(loaded);
     asset_file_release(buffer);
 }
@@ -11093,6 +11159,8 @@ run_scene_suite(void) {
     RUN_TEST(test_authored_clip_ids_require_nonempty_terminated_text);
     RUN_TEST(test_authored_rows_and_refusals);
     RUN_TEST(test_encoder_authored_components_load_and_reach_runtime);
+    RUN_TEST(test_skin_contact_flags_are_checked);
+    RUN_TEST(test_authored_contact_shadows_load_at_their_objects_height);
     RUN_TEST(test_authored_animator_clip_array_allocation_failure_releases_memory);
     RUN_TEST(test_encoder_authored_two_skin_allocation_failures_release_lighting);
     RUN_TEST(test_a_scene_the_tools_bake_loads_as_its_file_says);

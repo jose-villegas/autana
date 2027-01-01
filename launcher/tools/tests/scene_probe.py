@@ -75,10 +75,16 @@ def authored_entries(root):
     source = write_import(root, 'rig.import.toml', source='[source]\npath = "rig.glb"\ncredit = "test"\n',
                           body=NO_LEVELS)
     write_import(root, 'backdrop.import.toml', output='[output]\nname = "backdrop"\n')
-    objects = ['[[objects]]\nname = "backdrop"\n[objects.mesh_renderer]\nmesh = "backdrop.import.toml"\n']
+    objects = ['[[objects]]\nname = "backdrop"\nposition = [0.0, 2.5, 0.0]\n[objects.mesh_renderer]\n'
+               'mesh = "backdrop.import.toml"\n[objects.contact_shadow]\nshape = "blob"\n']
     for name, clip in (("first", "idle"), ("second", "walk")):
         objects.append(f'[[objects]]\nname = "{name}"\n[objects.skinned_renderer]\nmesh = "rig.import.toml"\n'
                        f'[objects.animator]\nclips = ["{clip}"]\ndefault_clip = "{clip}"\n')
+        if name == "first":
+            objects.append('[objects.contact_shadow]\nshape = "silhouette"\nstrength = 0.1\n')
+    objects += ['[[objects]]\nname = "shelf"\nposition = [0.0, 1.0, 0.0]\nscale = [2.0, 2.0, 2.0]\n',
+                '[[objects]]\nname = "on_shelf"\nparent = "shelf"\nposition = [0.0, 1.5, 0.0]\n[objects.mesh_renderer]\n'
+                'mesh = "backdrop.import.toml"\n[objects.contact_shadow]\nshape = "blob"\n']
     for name in ('sun', 'fill'):
         objects.append(f'[[objects]]\nname = "{name}"\n[objects.light]\ntype = "directional"\n'
                        'color = [0.8, 0.7, 0.6]\nintensity = 1.5\n')

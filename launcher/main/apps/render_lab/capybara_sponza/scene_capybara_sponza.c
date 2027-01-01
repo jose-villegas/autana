@@ -303,7 +303,8 @@ scene_capybara_sponza_contact_set_percent(int percent) {
 static void
 apply_contact(const runner_t* runner) {
     const float strength = (float)contact_strength / (float)CAPYBARA_SPONZA_CONTACT_PERCENT_FULL;
-    if (scene_contact_get(runner->entity).strength == strength) {
+    const scene_contact_t set = scene_contact_get(runner->entity);
+    if (set.strength == strength && set.shape == SCENE_CONTACT_SILHOUETTE) {
         return;
     }
     const scene_contact_t contact = {RUN_FLOOR_Y, strength, SCENE_CONTACT_SILHOUETTE, false};

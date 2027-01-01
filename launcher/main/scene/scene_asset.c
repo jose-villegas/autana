@@ -16,11 +16,16 @@
 enum {
     AT_VERSION = 0,
     ENTRY_ALIGNMENT = 4,
+    CONTACT_FLAGS = SCENE_RENDERER_CONTACT_SHAPE_MASK | SCENE_RENDERER_CONTACT_PERCENT_MASK,
+    FEET_FLAG = SCENE_RENDERER_CONTACT_FEET << SCENE_RENDERER_CONTACT_SHAPE_SHIFT,
     AT_HEADER_PAD = SCENE_ASSET_AT_COUNTS + (SCENE_ASSET_PART_COUNT * sizeof(uint16_t)) /* zero up to the offsets */
 };
 
 _Static_assert(SCENE_LIGHT_MODE_REALTIME == LIGHT_MODE_REALTIME && SCENE_LIGHT_MODE_BAKED == LIGHT_MODE_BAKED,
                "the SCNE light mode byte is the light_mode_t value");
+_Static_assert(SCENE_RENDERER_CONTACT_BLOB == SCENE_CONTACT_BLOB && SCENE_RENDERER_CONTACT_FEET == SCENE_CONTACT_FEET
+                   && SCENE_RENDERER_CONTACT_SILHOUETTE == SCENE_CONTACT_SILHOUETTE,
+               "the SCNE contact shape is the scene_contact_shape_t value");
 _Static_assert(sizeof(scene_asset_name_t) == SCENE_ASSET_NAME_SIZE
                    && SCNE_FIELD_AT(scene_asset_name_t, hash, NAME_AT_HASH)
                    && SCNE_FIELD_AT(scene_asset_name_t, name, NAME_AT_TEXT),
@@ -112,9 +117,19 @@ parent_fits(const scene_asset_t* scene, const void* row) {
 }
 
 static bool
+contact_fits(uint16_t flags) {
+    return (flags & SCENE_RENDERER_CONTACT_SHAPE_MASK) >> SCENE_RENDERER_CONTACT_SHAPE_SHIFT
+               <= SCENE_RENDERER_CONTACT_SILHOUETTE
+           && (flags & SCENE_RENDERER_CONTACT_PERCENT_MASK) >> SCENE_RENDERER_CONTACT_PERCENT_SHIFT
+                  <= SCENE_RENDERER_CONTACT_PERCENT_MAX;
+}
+
+static bool
 renderer_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_renderer_t* r = row;
-    return r->entity < scene->entity_count && (r->flags & ~SCENE_RENDERER_BACKDROP) == 0 && text_fits(r->mesh);
+    const uint16_t contact = r->flags & (uint16_t)~SCENE_RENDERER_BACKDROP;
+    return r->entity < scene->entity_count && (contact & ~CONTACT_FLAGS) == 0 && contact_fits(contact)
+           && (contact & SCENE_RENDERER_CONTACT_SHAPE_MASK) != FEET_FLAG && text_fits(r->mesh);
 }
 
 static bool
@@ -135,8 +150,8 @@ light_fits(const scene_asset_t* scene, const void* row) {
 static bool
 skin_fits(const scene_asset_t* scene, const void* row) {
     const scene_asset_skinned_renderer_t* skin = row;
-    return root_row_fits(scene, skin->entity, skin->pad) && text_fits(skin->mesh) && text_fits(skin->skin)
-           && text_fits(skin->skeleton);
+    return root_row_fits(scene, skin->entity, skin->flags & (uint16_t)~CONTACT_FLAGS) && contact_fits(skin->flags)
+           && text_fits(skin->mesh) && text_fits(skin->skin) && text_fits(skin->skeleton);
 }
 
 static bool

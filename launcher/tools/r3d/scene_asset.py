@@ -18,8 +18,8 @@ from r3d import skin_pack
 from r3d.float32 import f32
 from r3d.mesh_asset import checked_struct
 from r3d.batch import copy_batches
-from r3d.scene_rows import (BACKDROP, CLIP, COLOUR_SET_OWN, NAME, RENDERER, TRANSFORM, TRANSFORM_AXES, U16_MAX,
-                            SceneError, decode_transform, field, text_at)
+from r3d.scene_rows import (BACKDROP, CLIP, COLOUR_SET_OWN, CONTACT_FLAGS, NAME, RENDERER, TRANSFORM, TRANSFORM_AXES,
+                            U16_MAX, SceneError, contact_flags, decode_contact, decode_transform, field, text_at)
 
 OWNER = pathlib.Path(__file__).resolve().parents[2] / "main/scene/scene_format.h"
 INTERNAL = OWNER.with_name("scene_internal.h")
@@ -121,12 +121,13 @@ def encode(scene, cache=None, offline=False):
     for item in scene.renderers:
         obj, mesh = item.object, item.asset_name
         entity = index[obj.name]
+        contact = contact_flags(obj.components.get("contact_shadow"))
         if "skinned_renderer" in obj.components:
             skin, skeleton = skin_pack.rig_ids(mesh, item.settings, cache, offline)
-            rows["skinned_renderers"].append((entity, 0, field(mesh, "mesh id"),
+            rows["skinned_renderers"].append((entity, contact, field(mesh, "mesh id"),
                 field(skin, "skin id"), field(skeleton, "skeleton id")))
             continue
-        flags = BACKDROP if getattr(item.renderer, "backdrop", False) else 0
+        flags = contact | (BACKDROP if getattr(item.renderer, "backdrop", False) else 0)
         if getattr(item.renderer, "copies", None):
             chunks, places, turns = copy_batches.pack(item.renderer.copies)
             far = getattr(item.renderer, "far", None)
@@ -550,7 +551,7 @@ def decode(entry, *, colour_set_counts=None):
                     raise SceneError("light: invalid kind, colour, intensity or mode")
                 out[part].append(dict(entity=entity, kind=kind, mode=mode, color=values[:3], intensity=values[3]))
                 continue
-            if part != "renderers" and row[1]:
+            if part != "renderers" and row[1] & ~(CONTACT_FLAGS if part == "skinned_renderers" else 0):
                 raise SceneError(f"{part}: padding out of range")
             if part == "cameras":
                 _, _, tan, near, clear = row
@@ -559,13 +560,15 @@ def decode(entry, *, colour_set_counts=None):
                 out[part].append(dict(entity=entity, half_fov_short_tan=tan, near_z=near, clear_rgb=clear))
             elif part == "renderers":
                 _, colour_set, flags, raw = row
-                if flags & ~BACKDROP:
+                if flags & ~(BACKDROP | CONTACT_FLAGS):
                     raise SceneError(f"renderer of entity {entity}: unknown flags {flags:#x}")
                 out[part].append(dict(entity=entity, mesh=text_at(raw, "mesh id"), colour_set=colour_set,
-                                      backdrop=bool(flags & BACKDROP)))
+                                      backdrop=bool(flags & BACKDROP),
+                                      **decode_contact(flags, False, f"renderer of entity {entity}")))
             else:
                 names = ("mesh", "skin", "skeleton")
-                out[part].append(dict(entity=entity, **{key: text_at(raw, key + " id") for key, raw in zip(names, row[2:])}))
+                out[part].append(dict(entity=entity, **{key: text_at(raw, key + " id") for key, raw in zip(names, row[2:])},
+                                      **decode_contact(row[1], True, f"skinned renderer of entity {entity}")))
     decode_motion_rows(rows, out)
     out["batches"] = decode_batches(rows, out["renderers"], colour_set_counts)
     for part in ("chunks", "places", "turns", "fars"):
