@@ -2611,9 +2611,29 @@ def print_statuses(entries, now):
 IN_PROCESS_VERBS = frozenset({"status", "devices", "release", "wait-free"})
 
 
-def main(argv=None):
-    import live_scene
+def add_live_arguments(parser):
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("status", help="show the viewer, protocol and scene generation")
+    open_scene = actions.add_parser("open", help="open a scene from the board's flash")
+    upload = actions.add_parser("upload", help="upload an APAK and open a scene from it")
+    upload.add_argument("pack", type=Path)
+    for action in (open_scene, upload):
+        action.add_argument("scene")
+        action.add_argument("--camera")
+    transform = actions.add_parser("transform", help="set an entity's local position, quaternion and scale")
+    transform.add_argument("entity")
+    transform.add_argument("value", type=float, nargs=10, metavar="TRS")
+    camera = actions.add_parser("camera", help="select a scene camera, optionally set its projection")
+    camera.add_argument("entity")
+    camera.add_argument("--projection", type=float, nargs=2, metavar=("FOV_TAN", "NEAR"))
+    view = actions.add_parser("view", help="set an independent world pose and projection")
+    view.add_argument("value", type=float, nargs=9, metavar="POSE_LENS")
+    enabled = actions.add_parser("enabled", help="set an entity's enabled flag")
+    enabled.add_argument("entity")
+    enabled.add_argument("value", choices=("0", "1"))
 
+
+def main(argv=None):
     install_console_interrupt_handler()
     try:
         autana_config.load()
@@ -2746,7 +2766,7 @@ def main(argv=None):
     record_parser.add_argument("--out", help="write the stream here instead of stdout")
     record_parser.add_argument("--seconds", type=float,
                                help="stop after this long; stdin is then not read")
-    live_scene.add_arguments(subparsers.add_parser("live", help="open or edit a scene on the development board"))
+    add_live_arguments(subparsers.add_parser("live", help="open or edit a scene on the development board"))
     video_parser = subparsers.add_parser("video", help="record panel windows to H.264 MP4")
     video_parser.add_argument("-o", "--out", required=True)
     video_parser.add_argument("--fps", type=int, metavar="N")
@@ -2974,6 +2994,8 @@ def main(argv=None):
             result = send(args, store, board)
             return result
         elif args.command == "live":
+            import live_scene
+
             with HeldLock(store, board, args.owner, "live", args.wait), open_when_free() as connection:
                 result = live_scene.run(args, connection, exchange)
             return result
