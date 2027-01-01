@@ -2,6 +2,7 @@
 
 How the device sends a block of data over the same serial console that carries its logs, and
 how a host script finds it. The screenshot is the model; other verbs follow the same shape.
+The [live scene protocol](Live-Scene-Protocol.md) also receives scene packs on this connection.
 
 ## The frame
 

@@ -15,7 +15,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "core/memory.h"
 #include "math/geometry/recti.h"
 #include "scene/scene.h"
 
@@ -77,13 +76,6 @@ void scene_unload_all(void);
 
 /* The id of a scene still held, in any state, or NULL when none is. */
 const char* scene_held_id(void);
-
-/* Where the memory a loaded scene keeps in PSRAM comes from; NULL, the default, is the heap. Set while no
- * scene is loaded. With a take, scene_release() gives none of it back: once
- * the last scene is unloaded nothing points into it, and the lender may
- * take it back. Internal-RAM pieces stay on the heap either way. Returns the
-take it replaces. */
-memory_take_fn scene_set_take(memory_take_fn take);
 
 #if BUILD_VARIANT_DEVELOPMENT_OR_HOST
 typedef struct checkpoint checkpoint_t;

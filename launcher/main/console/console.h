@@ -56,7 +56,8 @@ void console_emit_line(const char* prefix, const char* payload);
  * up when USB stops draining. */
 bool console_emit_packet(const char* tag, const void* bytes, size_t count, uint8_t* scratch, bool bounded);
 
-/* A short protocol line with a bounded USB queue wait. */
+/* One write with the newline, or drops a line that cannot fit. */
+#define CONSOLE_SHORT_LINE_BYTES 256
 void console_emit_line_bounded(const char* line);
 
 /* True once per unclaimed line, `out` filled; false with `out` untouched. */
