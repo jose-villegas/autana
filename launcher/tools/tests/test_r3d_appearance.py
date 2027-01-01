@@ -880,7 +880,7 @@ class AppearanceMeshTests(unittest.TestCase):
 
 def fit_record():
     """What main() reads of a scene, as fit/inputs.py records it."""
-    return Values(asset_name="card", units=Values(identity=True),
+    return Values(asset_name="card", object=Values(identity=True),
                   settings=Values(meshes=[], curves=False, fit=Values(probes=None)),
                   scene=Values(camera=Values(components={"camera": Values(background=0)})))
 

@@ -26,7 +26,7 @@ from r3d.fit.inputs import Values  # noqa: E402
 from tests.fit_stubs import stub_seal  # noqa: E402
 from tests.r3d_env import needs_llvm  # noqa: E402
 
-FIT_RECORD = Values(asset_name="mesh", units=Values(identity=True),
+FIT_RECORD = Values(asset_name="mesh", object=Values(identity=True),
                     settings=Values(curves=False, fit=Values(probes=None)),
                     scene=Values(camera=Values(components={"camera": Values(background=0)})))
 

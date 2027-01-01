@@ -72,7 +72,7 @@ class WiringTests(unittest.TestCase):
         scene = Values(region="region", camera=Values(components={"camera": camera}))
         selected = object()
         for shaping in (None, SimpleNamespace(spacing=2.0)):
-            record = Values(asset_name="object", units=Values(identity=True), scene=scene,
+            record = Values(asset_name="object", object=Values(identity=True), scene=scene,
                             settings=Values(meshes=[], curves=False, fit=Values(probes=shaping)))
             with self.subTest(probes=shaping), mock.patch.multiple(appearance_simplify,
                     start_mesh=mock.DEFAULT, placed_copy_cuts=mock.DEFAULT,
