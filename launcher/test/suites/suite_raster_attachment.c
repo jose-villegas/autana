@@ -1258,43 +1258,45 @@ check_place(const raster_split_t* split, int place, int entry, int share) {
     TEST_ASSERT_EQUAL_INT(-share, split->transform_offset[place]);
 }
 
+enum { THREE = 3 };
+
+/* The last draw had entries 3, 6 and 1, in that order. */
+static const raster_split_t three_before = {
+    .owner = {4, 7, 2}, .top_offset = {40, 70, 20}, .transform_offset = {-40, -70, -20}};
+
+/* After a draw of `entries` each place holds `shares`. */
 static void
-test_a_batchs_shares_move_with_it_and_a_new_one_starts_from_its_place(void) {
-    raster_split_t split = {.owner = {4, 7, 2}, .top_offset = {40, 70, 20}, .transform_offset = {-40, -70, -20}};
-    const raster_split_t before = split;
-    raster_split_place(&split, &before, 0, 1);
-    raster_split_place(&split, &before, 1, 9); /* never seen */
-    raster_split_place(&split, &before, 2, 3);
-    check_place(&split, 0, 1, 20);
-    check_place(&split, 1, 9, 70);
-    check_place(&split, 2, 3, 40);
+check_three(const int entries[THREE], const int shares[THREE]) {
+    raster_split_t split = three_before;
+    for (int i = 0; i < THREE; i++) {
+        raster_split_place(&split, &three_before, i, entries[i]);
+    }
+    for (int i = 0; i < THREE; i++) {
+        check_place(&split, i, entries[i], shares[i]);
+    }
 }
 
 static void
-test_shares_past_the_last_batch_or_of_an_empty_one_are_nobodys(void) {
-    raster_split_t split = {.owner = {4, 7, 2}, .top_offset = {40, 70, 20}, .transform_offset = {-40, -70, -20}};
-    raster_split_t before = split;
-    raster_split_place(&split, &before, 0, RASTER_SPLIT_NOBODY);
-    raster_split_place(&split, &before, 1, 6);
-    raster_split_end(&split, 2);
-    check_place(&split, 0, RASTER_SPLIT_NOBODY, 40);
-    check_place(&split, 1, 6, 70);
-    check_place(&split, 2, RASTER_SPLIT_NOBODY, 20);
-    before = split;
-    raster_split_place(&split, &before, 0, 1); /* not in the last draw: its old share is forgotten */
-    check_place(&split, 0, 1, 40);
+test_a_batchs_shares_move_with_it_and_a_new_one_starts_from_its_place(void) {
+    check_three((const int[]){1, 9, 3}, (const int[]){20, 70, 40});
 }
 
 static void
 test_two_new_batches_each_start_from_their_own_place(void) {
-    raster_split_t split = {.owner = {11, 18, 25}, .top_offset = {40, 70, 20}, .transform_offset = {-40, -70, -20}};
+    check_three((const int[]){9, 6, 10}, (const int[]){40, 70, 20});
+    check_three((const int[]){3, 9, 10}, (const int[]){40, 70, 20});
+}
+
+static void
+test_shares_past_the_last_batch_or_of_an_empty_one_are_nobodys(void) {
+    check_three((const int[]){RASTER_SPLIT_NOBODY, 6, 1}, (const int[]){40, 70, 20});
+    raster_split_t split = three_before;
+    raster_split_end(&split, 2);
+    check_place(&split, 1, 6, 70);
+    check_place(&split, 2, RASTER_SPLIT_NOBODY, 20);
     const raster_split_t before = split;
-    raster_split_place(&split, &before, 0, 10);
-    raster_split_place(&split, &before, 1, 18);
-    raster_split_place(&split, &before, 2, 25);
-    check_place(&split, 0, 10, 40);
-    check_place(&split, 1, 18, 70);
-    check_place(&split, 2, 25, 20);
+    raster_split_place(&split, &before, 0, 1); /* not in the last draw: its old share is forgotten */
+    check_place(&split, 0, 1, 40);
 }
 
 static void
