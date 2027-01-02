@@ -107,7 +107,7 @@ class FitCeilingTests(unittest.TestCase):
         start = work / 'start.bundle'
         start.write_bytes(blob)
         calls = []
-        def fake_fit(command):
+        def fake_fit(command, _record):
             calls.append(command)
             out = work / 'fitted'
             out.mkdir()
@@ -125,7 +125,7 @@ class FitCeilingTests(unittest.TestCase):
             fitted.extend(entry for entry in entries if entry[1] == lcol_asset.TYPE and entry[0] in colours)
             (out / rest.name).write_bytes(mesh_bundle.encode(fitted, rows))
         with patch('r3d.appearance_simplify.main', side_effect=fake_fit):
-            stage.fit('scene', scene, job, work, start=start)
+            stage.fit(job, work, start=start)
         return calls
 
     def test_fit_counts_each_prototype_once_despite_repeated_placements(self):

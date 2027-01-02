@@ -396,9 +396,10 @@ def write_start(directory, job, scene, recorder=None):
     write_baked(job, scene, directory, job.asset_name, recorder=recorder)
 
 
-def fit_into(directory, point, point_dir, scene_path, scene, job, inputs, recorder=None):
+def fit_into(directory, point, point_dir, scene, job, inputs, recorder=None):
+    from r3d.fit.inputs import fit_inputs
     from r3d.fit.stage import fit_point
-    fit_point(point, point_dir, scene_path, scene, job, inputs,
+    fit_point(point, point_dir, fit_inputs(job, scene), inputs,
               False, directory / FITTED_MESH, recorder=recorder)
 
 
@@ -494,14 +495,14 @@ class Keeper:
                          read_result=Path,
                          estimates=PREPARE_BYTES, priority=True)
 
-    def fit(self, point, point_dir, scene_path, scene, job, inputs):
+    def fit(self, point, point_dir, scene, job, inputs):
         """`job` fitted at `point` (optional cost weight) from the start and references
         link_inputs put in `inputs`; its log in `point_dir`."""
         from r3d.process_budget import FIT_BYTES
         cost = point.get("cost_weight", 0.0)
         folder = self.doc("fit", self.keys(job, scene, start_file(job, inputs), inputs)["fit"],
                           cost, content_checksum(WEIGHTS).decode() if cost else None, code_digest(fit_into))
-        return self.keep(folder, make_kept, folder, fit_into, point, point_dir, scene_path, scene, job, inputs,
+        return self.keep(folder, make_kept, folder, fit_into, point, point_dir, scene, job, inputs,
                          estimates=FIT_BYTES)
 
 def smoke_prepare(scene_path, scene, job, inputs):
@@ -582,7 +583,7 @@ def submit_light_fits(keeper, scene_path, work):
 
     def prepared(index, job):
         look, path, scene, _job, inputs = studies[index]
-        fits[look] = keeper.fit({}, inputs.parent / "fit", path, scene, job, inputs)
+        fits[look] = keeper.fit({}, inputs.parent / "fit", scene, job, inputs)
     ready = prepare_variants(keeper, [study[2:] for study in studies], prepared)
     scores = {look: keeper.held_out(job, scene) for look, _path, scene, job, _inputs in studies}
     return studies, ready, fits, scores
@@ -705,6 +706,7 @@ def recipe_point(point):
 def _gpu(args, out, work, executor):
     from r3d.fitted_variant import (placed_variant, plot_pareto, point_name,
                                    run_sweep_points, sweep_rows, write_sweep_csv)
+    from r3d.fit.inputs import fit_inputs
     from r3d.fit.stage import fit_point
     from r3d.import_settings import load_scene
     from r3d.bake_fidelity import build_host
@@ -725,7 +727,7 @@ def _gpu(args, out, work, executor):
     if args.smoke:
         inputs = work / "references"
         executor.submit(smoke_prepare, scene_path, scene, job, inputs, estimates=SMOKE_PREPARE_BYTES).result()
-        executor.submit(fit_point, {}, work / "fit", scene_path, scene, job, inputs, True,
+        executor.submit(fit_point, {}, work / "fit", fit_inputs(job, scene), inputs, True,
                         work / "smoke.bundle", estimates=FIT_BYTES).result()
         print(f"GPU smoke: eight steps completed; scratch only: {work}")
         return 0
@@ -744,17 +746,17 @@ def _gpu(args, out, work, executor):
 
     futures = {}
     def prepared(_index, job):
-        futures["fit"] = keeper.fit({}, work / "fit", scene_path, scene, job, reference_inputs)
+        futures["fit"] = keeper.fit({}, work / "fit", scene, job, reference_inputs)
         for normal in normal_weights(job):
             if normal != job.renderer.fit.normal_weight:
                 variant = copy.deepcopy(job)
                 variant.renderer.fit.normal_weight = normal
-                futures[f"normal-{normal:g}"] = keeper.fit({}, work / f"normal-{normal:g}", scene_path, scene, variant,
+                futures[f"normal-{normal:g}"] = keeper.fit({}, work / f"normal-{normal:g}", scene, variant,
                                                            reference_inputs)
         for point in sweep_points():
             point_dir = work / point_name(point)
             if not recipe_point(point) and not (point_dir / "result.json").is_file():
-                futures[point_dir.name] = keeper.fit(point, point_dir, scene_path, scene, job, reference_inputs)
+                futures[point_dir.name] = keeper.fit(point, point_dir, scene, job, reference_inputs)
 
     ready = prepare_variants(keeper, [(scene, job, reference_inputs)], prepared)
     score = keeper.held_out(job, scene)

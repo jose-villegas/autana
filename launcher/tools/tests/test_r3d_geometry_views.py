@@ -12,6 +12,7 @@ import numpy as np
 
 from r3d import appearance_simplify
 from r3d.fit import geometry_views
+from r3d.fit.inputs import Values
 from r3d.reference_set import PROBE_SEED
 from r3d.views import probes
 from tests.r3d_env import needs_llvm
@@ -67,18 +68,18 @@ class WiringTests(unittest.TestCase):
                                          np.ones(1), 1, np.arange(3))
         source = SimpleNamespace(object_names=["copy"], tri_o=np.array([0]), tri_m=np.array([0]), names=["mat"],
                                  textures=[None])
-        camera = SimpleNamespace(background=0, near_z=0.1)
-        scene = SimpleNamespace(region="region", camera=SimpleNamespace(components={"camera": camera}))
+        camera = Values(background=0, near_z=0.1)
+        scene = Values(region="region", camera=Values(components={"camera": camera}))
         selected = object()
         for shaping in (None, SimpleNamespace(spacing=2.0)):
-            job = SimpleNamespace(settings=SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=shaping)))
+            record = Values(asset_name="object", object=Values(identity=True), scene=scene,
+                            settings=Values(meshes=[], curves=False, fit=Values(probes=shaping)))
             with self.subTest(probes=shaping), mock.patch.multiple(appearance_simplify,
-                    load_scene=mock.DEFAULT, start_mesh=mock.DEFAULT, placed_copy_cuts=mock.DEFAULT,
+                    start_mesh=mock.DEFAULT, placed_copy_cuts=mock.DEFAULT,
                     load_views=mock.DEFAULT, match_meshes=mock.DEFAULT, optimise=mock.DEFAULT,
                     eyes_and_focal=mock.DEFAULT) as patches, \
-                    mock.patch("r3d.reference_render.source_for", return_value=(source, job)), \
+                    mock.patch("r3d.reference_render.lit_source", return_value=source), \
                     mock.patch.object(geometry_views, "select", return_value=selected) as select:
-                patches["load_scene"].return_value = scene
                 patches["start_mesh"].return_value = mesh
                 cut = CopyCut(mesh)
                 patches["placed_copy_cuts"].return_value = PlacedCopies(cut, (cut,))
@@ -87,9 +88,9 @@ class WiringTests(unittest.TestCase):
                 patches["eyes_and_focal"].return_value = ([[0., 0., 5.]], 10.)
                 patches["optimise"].side_effect = RuntimeError("fit boundary")
                 with self.assertRaisesRegex(RuntimeError, "fit boundary"):
-                    appearance_simplify.main(["--scene", "scene", "--start", "mesh.bundle", "--poses", "poses",
+                    appearance_simplify.main(["--start", "mesh.bundle", "--poses", "poses",
                                               "--reference", "ref", "--out", "out", "--copies", "copies",
-                                              "--copy-poses", "held", "--object", "object"])
+                                              "--copy-poses", "held"], record)
                 kwargs = patches["optimise"].call_args.kwargs
                 np.testing.assert_allclose(kwargs["reach"], [reach.MOVE_PIXELS * 5 / 10] * 3)
                 if shaping is None:

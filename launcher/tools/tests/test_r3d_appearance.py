@@ -19,6 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 try:
     import numpy as np
 
+    from r3d.fit.inputs import Values
     from r3d.appearance_simplify import FitMesh, point_edges, projection, refine, start_mesh, write_mesh
     from r3d.cost_model import fit, predict, triangle_terms
     from r3d.lit_mesh import finest_triangles, read_lit_mesh, write_lit_mesh
@@ -877,10 +878,16 @@ class AppearanceMeshTests(unittest.TestCase):
             self.assertEqual(border, 4 * 4, "a moved seam vertex opened a crack")
 
 
-def fit_scene():
-    """A scene with a camera and one renderer, as main() reads it."""
-    return SimpleNamespace(camera=SimpleNamespace(components={"camera": SimpleNamespace(background=0)}),
-                           renderers=[SimpleNamespace(object=SimpleNamespace(name="card"), renderer=None)])
+def fit_record():
+    """What main() reads of a scene, as fit/inputs.py records it."""
+    return Values(asset_name="card", object=Values(identity=True),
+                  settings=Values(meshes=[], curves=False, fit=Values(probes=None)),
+                  scene=Values(camera=Values(components={"camera": Values(background=0)})))
+
+
+def source_stub(source):
+    """reference_render with `source` as every renderer's."""
+    return SimpleNamespace(lit_source=mock.Mock(return_value=source))
 
 
 @unittest.skipIf(np is None, "the r3d environment is not installed")
@@ -890,10 +897,8 @@ class FitAndCostTests(unittest.TestCase):
         from r3d import appearance_simplify as appearance
 
         source = SimpleNamespace(p=mesh.points, tri_v=mesh.vertex_point[mesh.tris])
-        reference_render = SimpleNamespace(source_for=mock.Mock(return_value=(source, None)))
-        with mock.patch.dict(sys.modules, {"r3d.reference_render": reference_render}), \
-                mock.patch.multiple(appearance, load_scene=mock.Mock(return_value=fit_scene()),
-                                    start_mesh=mock.Mock(return_value=mesh),
+        with mock.patch.dict(sys.modules, {"r3d.reference_render": source_stub(source)}), \
+                mock.patch.multiple(appearance, start_mesh=mock.Mock(return_value=mesh),
                                     load_views=mock.Mock(return_value=(["training"], (24, 20))),
                                     seal_camera=mock.Mock(), eyes_and_focal=mock.Mock(return_value=FROM_AFAR),
                                     **patches) as calls:
@@ -919,8 +924,6 @@ class FitAndCostTests(unittest.TestCase):
         copies = start
         cut = CopyCut(copies)
         source = SimpleNamespace(object_names=["copy"], names=["material"], tri_o=np.array([0]), tri_m=np.array([0]))
-        job = SimpleNamespace(settings=SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=None)))
-        reference_render = SimpleNamespace(source_for=mock.Mock(return_value=(source, job)))
         seal_stub = stub_seal(mock.Mock())
         seal_stub.split_t_junctions.side_effect = seal.split_t_junctions
         with tempfile.TemporaryDirectory() as directory:
@@ -931,12 +934,12 @@ class FitAndCostTests(unittest.TestCase):
                                 placed_copy_cuts=mock.Mock(return_value=PlacedCopies(cut, (cut,))),
                                 match_meshes=mock.Mock(return_value=[0]),
                                 hidden_copy_pixels=calls.hidden_copy_pixels, check_hidden_copies=mock.Mock()), \
-                    mock.patch.dict(sys.modules, {"r3d.reference_render": reference_render}):
+                    mock.patch.dict(sys.modules, {"r3d.reference_render": source_stub(source)}):
                 appearance.start_mesh.side_effect = lambda path: start_mesh(path) if path.is_absolute() else start
-                appearance.main(["--scene", "scene.toml", "--start", "flat.bundle", "--poses", "poses.txt",
-                                 "--reference", "reference", "--out", directory, "--object", "object",
+                appearance.main(["--start", "flat.bundle", "--poses", "poses.txt",
+                                 "--reference", "reference", "--out", directory,
                                  "--copies", "copies.bundle", "--copy-poses", "held.txt",
-                                 "--held-out-poses", "held.txt", "--held-out-reference", "held", "--closure"])
+                                 "--held-out-poses", "held.txt", "--held-out-reference", "held", "--closure"], fit_record())
             stored = start_mesh(out / "flat.bundle")
         self.assertEqual(len(calls.write_mesh.call_args.args[2].tris), len(fitted.tris) + 1)
         self.assertEqual(len(stored.tris), len(fitted.tris))
@@ -966,17 +969,15 @@ class FitAndCostTests(unittest.TestCase):
             trained = np.tile(target, (len(copies), 1))
             held_out = mock.Mock(return_value="held-out score")
             source = SimpleNamespace(object_names=["copy"], names=["material"], tri_o=np.array([0]), tri_m=np.array([0]))
-            settings = SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=None))
-            reference = SimpleNamespace(source_for=mock.Mock(return_value=(source, SimpleNamespace(settings=settings))))
             out = directory / "fit"
             with self.patch_fit(rest, optimise=mock.Mock(return_value=(rest.points, rest.rgb, [0.0], trained)),
                                 match_meshes=mock.Mock(return_value=[0]), seal=stub_seal(mock.Mock()),
                                 hidden_copy_pixels=mock.Mock(return_value=(np.zeros(1), np.zeros(1))),
-                                held_out_line=held_out), mock.patch.dict(sys.modules, {"r3d.reference_render": reference}):
-                appearance.main(["--scene", "scene.toml", "--start", str(bundle), "--poses", "train",
-                                 "--reference", "target", "--out", str(out), "--object", "rest",
+                                held_out_line=held_out), mock.patch.dict(sys.modules, {"r3d.reference_render": source_stub(source)}):
+                appearance.main(["--start", str(bundle), "--poses", "train",
+                                 "--reference", "target", "--out", str(out),
                                  "--copies", str(bundle), "--copy-poses", "held",
-                                 "--held-out-poses", "held", "--held-out-reference", "held-target"])
+                                 "--held-out-poses", "held", "--held-out-reference", "held-target"], fit_record())
             products, _ = mesh_bundle.decode((out / bundle.name).read_bytes())
             shipped = {name: (kind, blob) for name, kind, blob in products}
             rebuilt = [(name, *shipped.get(name, (kind, blob))) for name, kind, blob in entries]
@@ -1016,47 +1017,46 @@ class FitAndCostTests(unittest.TestCase):
                     self.patch_fit(start, optimise=mock.Mock(return_value=(points, start.rgb, [1.0], None)),
                                    write_mesh=mock.Mock(return_value=len(start.tris) + 1)), \
                     mock.patch.object(appearance, "seal_camera", return_value=CAMERA):
-                appearance.main(["--scene", "scene.toml", "--start", "wall.bundle", "--poses", "poses.txt",
-                                 "--reference", "reference", "--out", out])
+                appearance.main(["--start", "wall.bundle", "--poses", "poses.txt",
+                                 "--reference", "reference", "--out", out], fit_record())
                 sealed = appearance.write_mesh.call_args.args[2]
 
             self.assertEqual(probes.holes(*seal.geometry(sealed, None), reach=seal.SNAP_BACK_REACH), [])
         self.assertEqual(len(sealed.tris), len(start.tris) + 1)
         np.testing.assert_array_equal(sealed.points, fitted.points)
 
-    def test_invalid_surface_flags_fail_before_loading_a_scene(self):
+    def test_invalid_surface_flags_fail_before_reading_the_start(self):
         from r3d import appearance_simplify as appearance
 
-        for flags in (["--object", "card", "--surface-weight", "-1"], ["--object", "card", "--surface-weight", "nan"],
-                      ["--object", "card", "--surface-margin", "-1"], ["--surface-weight", "1"],
+        for flags in (["--surface-weight", "-1"], ["--surface-weight", "nan"], ["--surface-margin", "-1"],
                       *(["--seam-margin", value] for value in ("-1", "nan", "inf"))):
-            with self.subTest(flags=flags), mock.patch.object(appearance, "load_scene") as scene:
+            with self.subTest(flags=flags), mock.patch.object(appearance, "start_mesh") as start:
                 with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
-                    appearance.main(["--scene", "scene.toml", "--start", "start.bundle", "--poses", "poses.txt",
-                                     "--reference", "reference", "--out", "out", *flags])
-                scene.assert_not_called()
+                    appearance.main(["--start", "start.bundle", "--poses", "poses.txt",
+                                     "--reference", "reference", "--out", "out", *flags], fit_record())
+                start.assert_not_called()
 
     def test_main_optimises_and_keeps_every_triangle(self):
         from r3d import appearance_simplify as appearance
 
         source = SimpleNamespace()
-        source_for = mock.Mock(return_value=(source, None))
+        reference_render, record = source_stub(source), fit_record()
         seal = stub_seal(mock.Mock())
         with tempfile.TemporaryDirectory() as directory:
             mesh = start_mesh(write_start(directory))
             points, rgb = mesh.points + 1, mesh.rgb / 2
             with self.patch_fit(mesh, optimise=mock.DEFAULT,
                                 write_mesh=mock.DEFAULT, seal=seal) as calls, \
-                    mock.patch.dict(sys.modules, {"r3d.reference_render": SimpleNamespace(source_for=source_for)}):
+                    mock.patch.dict(sys.modules, {"r3d.reference_render": reference_render}):
                 calls["optimise"].return_value = (points, rgb, [1.0], None)
                 calls["write_mesh"].return_value = len(mesh.tris)
-                appearance.main(["--scene", "scene.toml", "--start", "start.bundle", "--poses", "poses.txt",
+                appearance.main(["--start", "start.bundle", "--poses", "poses.txt",
                                  "--reference", "reference", "--out", directory,
-                                 "--object", "card", "--surface-weight", "10", "--surface-margin", "0.25",
-                                 "--seam-margin", "0.25"])
+                                 "--surface-weight", "10", "--surface-margin", "0.25",
+                                 "--seam-margin", "0.25"], record)
             calls["optimise"].assert_called_once()
-            self.assertEqual(source_for.call_args.args[1], "card")
-            self.assertEqual(source_for.call_args.kwargs, {"lit": False, "hide_cards": True, "hidden_cards": ()})
+            self.assertEqual(reference_render.lit_source.call_args.args, (record, record.scene))
+            self.assertEqual(reference_render.lit_source.call_args.kwargs, {"lit": False, "hide_cards": True, "hidden_cards": ()})
             options = calls["optimise"].call_args.kwargs
             self.assertIs(options["source"], source)
             self.assertEqual(options["seam_margin"], 0.25)
@@ -1566,7 +1566,6 @@ class AppearanceFitTests(unittest.TestCase):
         matrices = [projection([x, 0, 3], [0, 0, -1], *size, 0.62, 0.5) for x in (0.0, 0.1)]
         views = [(matrix, draw(renderer, rest.points, np.full_like(rest.rgb, bright), matrix)) for matrix in matrices]
         source = SimpleNamespace(object_names=[copy_name], names=["material"], tri_o=np.array([0]), tri_m=np.array([0]))
-        job = SimpleNamespace(settings=SimpleNamespace(meshes=[], curves=False, fit=SimpleNamespace(probes=None)))
         with tempfile.TemporaryDirectory() as folder:
             directory = pathlib.Path(folder)
             out = directory / "fit"
@@ -1574,15 +1573,15 @@ class AppearanceFitTests(unittest.TestCase):
             write_lit_mesh(directory, start.stem, rest.points, rest.rgb, rest.tris, rest.double)
             bundle = directory / "copy.bundle"
             bundle.write_bytes(mesh_bundle.encode(entries, rows))
-            with mock.patch.object(reference_render, "source_for", return_value=(source, job)), mock.patch.multiple(
-                    appearance, eyes_and_focal=mock.Mock(return_value=FROM_AFAR), load_scene=mock.Mock(return_value=fit_scene()),
+            with mock.patch.object(reference_render, "lit_source", return_value=source), mock.patch.multiple(
+                    appearance, eyes_and_focal=mock.Mock(return_value=FROM_AFAR),
                     load_views=mock.Mock(return_value=(views, size)), match_meshes=mock.Mock(return_value=[0]),
                     seal=stub_seal(mock.Mock()), seal_camera=mock.Mock(),
                     hidden_copy_pixels=mock.Mock(return_value=(np.zeros(1), np.zeros(1)))):
-                appearance.main(["--scene", "fixture.toml", "--start", str(start), "--poses", "train",
-                                 "--reference", "target", "--out", str(out), "--object", "rest",
+                appearance.main(["--start", str(start), "--poses", "train",
+                                 "--reference", "target", "--out", str(out),
                                  "--copies", str(bundle), "--copy-poses", "held", "--steps", "36",
-                                 "--lr-position", "0", "--lr-colour", "0.1", "--seam-margin", "0"])
+                                 "--lr-position", "0", "--lr-colour", "0.1", "--seam-margin", "0"], fit_record())
             fitted_bundle = out / start.name
             fitted = start_mesh(fitted_bundle)
             fitted_entries, _ = mesh_bundle.decode(fitted_bundle.read_bytes())

@@ -691,9 +691,8 @@ def run_fit(directory, fit_main, lod=None, path=True, fixture=None, triangles=No
     job.renderer.fit = SimpleNamespace(steps=1, batch=1, laplacian=0, normal_weight=0,
                                        surface_weight=0, surface_margin=0)
     target = work / (job.asset_name + mesh_bundle.SUFFIX)
-    with mock.patch.dict(sys.modules, {'r3d.appearance_simplify': SimpleNamespace(main=fit_main)}):
-        stage.fit(work / 'scene.scene.toml', scene, job, work, start=start_path(work, job),
-                  target=target)
+    with mock.patch.dict(sys.modules, {'r3d.appearance_simplify': SimpleNamespace(main=lambda command, _record: fit_main(command))}):
+        stage.fit(job, work, start=start_path(work, job), target=target)
     return data, job, target
 
 

@@ -625,7 +625,7 @@ class CardFormatTests(unittest.TestCase):
                 job = NS(asset_name='rest', object=NS(name='rest'),
                          settings=NS(fit=NS(probes=None, budget=None)),
                          renderer=NS(variant=NS(name='rest', triangles=1), fit=recipe))
-                def fit_main(command):
+                def fit_main(command, _record):
                     at = command.index('--hidden-cards')
                     self.assertEqual(json.loads(command[at + 1]), list(matches))
                     rest = pathlib.Path(command[command.index('--start') + 1])
@@ -635,8 +635,7 @@ class CardFormatTests(unittest.TestCase):
                     raise InterruptedError('checked stage inputs')
                 with patch('r3d.appearance_simplify.main', side_effect=fit_main), \
                         self.assertRaisesRegex(InterruptedError, 'checked stage inputs'):
-                    stage.fit('scene', None, job,
-                              pathlib.Path(folder), start=bundle)
+                    stage.fit(job, pathlib.Path(folder), start=bundle)
                 source = NS(names=['leaf', 'wall'], tri_m=np.array([0, 1]))
                 np.testing.assert_array_equal(camera_hidden(source, NS(), hidden_cards=matches), [True, False])
 

@@ -21,7 +21,7 @@ the reference, A and B, then A's and B's dE heatmaps; with --crops N,
 <out>.crops.png holds the N places A and B differ most, the reference above.
 
 --angle-column writes one sheet of normal-angle heatmaps, a column per DIR of
-NNNN.angle.npy files (appearance_simplify.py --score --angle-dir), a row per
+NNNN.angle.npy files (fit/command.py --score --angle-dir), a row per
 file.
 
 Either form takes --crops N: a second picture, <out>.crops.png, of
@@ -1072,7 +1072,7 @@ def main():
     parser.add_argument("--still-column", nargs=2, action="append", metavar=("LABEL", "FILE"),
                         help="a labelled column of still pixels; at least two columns")
     parser.add_argument("--angle-column", nargs=2, action="append", metavar=("LABEL", "DIR"),
-                        help="a column of the --out normal-angle sheet: appearance_simplify.py --score --angle-dir's output")
+                        help="a column of the --out normal-angle sheet: fit/command.py --score --angle-dir's output")
     parser.add_argument("--heatmap-dir")
     parser.add_argument("--reference-sheet", metavar="PNG",
                         help="with --reference-video or --reference-bakes, one sheet of --sheet-frames")

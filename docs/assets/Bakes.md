@@ -26,6 +26,7 @@ other stages count everything their entry scripts import.
 | A helper the stage never reaches | nothing |
 | A reached line edited, renamed or moved | that stage, and the fit when it is the reference set (the fit names its key) |
 | A start's or fit's code, with the same bytes out | only that bake: the fit, levels and colours keys name the bytes they read |
+| A new scene field, with its define in `scene_format.h` | nothing; a field of a light moves every bake that traces or loads a source, as `light.py` reads the table of them |
 
 A branch that changes what a mesh is made from gets its bake from the
 Bakes workflow when it asks for one. A push runs only the lock check, on a hosted runner: it passes at once when
@@ -100,10 +101,21 @@ and copies manifest, including when no shapes are carved.
 |---|---|---|
 | CPU start | `<entry>.start.bundle` | Source and import recipe |
 | GPU reference set | `<entry>.reference.tar.xz` | Source, scene light and camera, pose size and spacing |
-| GPU fit | `<entry>.fit.bundle` | Locked start and reference set bytes; rest without levels |
+| GPU fit | `<entry>.fit.bundle` | Locked start and reference set bytes, and the scene's [record](#what-a-fit-reads-of-its-scene); rest without levels |
 | CPU levels | `<entry>.levels.bundle` | Locked fit and start bytes, `lod`, meshlet size, and the camera region and near plane; welded first where `<scene>.weld.toml` names the renderer |
-| CPU texture, with `textures` | `<entry>.texture.pack` | Locked levels bytes, the textures and the source |
+| CPU texture, with `textures` | `<entry>.texture.pack` | Locked levels bytes, the textures, the source and its two-sided materials |
 | CPU colours | `<entry>.bundle` | Locked levels, reference set and texture bytes |
+
+### What a fit reads of its scene
+
+A fit never sees the scene file. [`fit/inputs.py`](../../launcher/tools/r3d/fit/inputs.py)
+copies the values it uses into a record: the camera's background, lens, near plane and
+region, the import's source and selection settings with its ticks per source unit, the triangle
+limits, the fit recipe and whether the object sits at the origin. The fit's key names the record by
+value and the source files by content. The levels and texture stages take a smaller record, the source alone.
+
+Code that reads a value the record lacks stops the bake with that value's name. Add it to
+`fit/inputs.py`, and the key counts it.
 
 The later stages pass copy meshes and the [MCOP manifest](formats/MCOP.md) through unchanged. The
 [colours stage](../render/offline/Appearance-Fit.md#the-colours-stage) replaces only colours. Only the final

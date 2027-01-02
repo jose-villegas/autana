@@ -982,6 +982,7 @@ class FittedBakeTests(FittedBakeCase):
 
     def test_produce_fit_fetches_the_locked_start_and_unpacks_the_locked_reference(self):
         from r3d import reference_set
+        from r3d.fit.inputs import fit_inputs
         from test_r3d_reference import write_reference_tree
 
         source = self.root / "references"
@@ -999,9 +1000,8 @@ class FittedBakeTests(FittedBakeCase):
             path.write_bytes(b"other locally made bytes")
             produce.record(item, path, self.cache)
 
-        def fit_stage(scene_path, scene, job, work, *, target, inputs, start):
-            self.assertEqual((scene_path, scene.path, job.asset_name),
-                             (fit.scene.path, fit.scene.path, fit.job.asset_name))
+        def fit_stage(record, work, *, target, inputs, start):
+            self.assertEqual(record, fit_inputs(fit.job, fit.scene))
             self.assertEqual(start.read_bytes(), b"locked start bundle")
             self.assertEqual({path.relative_to(inputs).as_posix(): path.read_bytes()
                               for path in inputs.rglob("*") if path.is_file()}, expected)
@@ -1333,8 +1333,8 @@ class PosesTests(FittedBakeCase):
             scratch.write_text(code)
             sources = tuple(scratch if path == original else path for path in track_host.SOURCES)
             native = bake.native_inputs
-            def changed(files):
-                result = native(files)
+            def changed(files, units=None):
+                result = native(files, units)
                 if any(path.name == "track_host.py" for path in files):
                     result[bake.relative(original)] = bake.c_content(scratch)
                 return result
@@ -1584,6 +1584,7 @@ class GpuRowTests(FittedBakeCase):
                        "r3d.reference_set": types.SimpleNamespace(reference_inputs=mock.MagicMock(),
                                                                   pack_references=lambda *args: b"packed",
                                                                   unpack_references=lambda *args: None),
+                       "r3d.fit.inputs": types.SimpleNamespace(fit_inputs=mock.Mock()),
                        "r3d.fit.stage": types.SimpleNamespace(fit=fit_stub)}
             with self.subTest(variant=variant), mock.patch.dict(sys.modules, modules), \
                     mock.patch.object(bake, "gpu_name", return_value=self.GPU), \

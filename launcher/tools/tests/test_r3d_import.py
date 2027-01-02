@@ -946,8 +946,7 @@ class DigestTests(unittest.TestCase):
             first = load_scene(write_scene(root, objects + sun_object() + camera(path=True, region=False),
                                            TONEMAP + AMBIENT + BAKE))
             alternate = (TONEMAP + AMBIENT + '[bake]\ncolour_merge_step = 6\nray_offset = 0.5\n')
-            second = load_scene(write_scene(root, objects + sun_object() + camera(path=True, region=False), alternate,
-                                            "other.scene.toml"))
+            second = load_scene(write_scene(root, objects + sun_object() + camera(path=True, region=False), alternate))
             first_digest = fit_key(first.renderers[0], first)
             second_digest = fit_key(second.renderers[0], second)
         self.assertEqual(first_digest, second_digest)

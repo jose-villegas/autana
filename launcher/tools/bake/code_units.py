@@ -35,6 +35,14 @@ MODULE_NAMES = {"__file__", "__name__", "__doc__", "__spec__", "__builtins__", "
 BUILTINS = set(dir(builtins)) | MODULE_NAMES
 
 
+# build/c_header.py's readers: they only return what a header says, so a constant made by one counts where it is read.
+HEADER_READERS = ("read_define", "read_defines", "read_version", "read_enum", "checked_struct")
+
+
+def reads_header(call):
+    return isinstance(call.func, ast.Name) and call.func.id in HEADER_READERS
+
+
 @dataclasses.dataclass(eq=False)
 class Unit:
     path: pathlib.Path
@@ -259,7 +267,8 @@ class Walk:
         # What runs at import and calls the stage's own code may change state other code reads, so it counts
         # whether or not its name is read: an assignment, a default argument, a class body statement.
         for unit in self.everything():
-            if unit.owner is None and any(self.calls_stage(unit.path, call.func) for call in self.import_calls(unit)):
+            if unit.owner is None and any(
+                    self.calls_stage(unit.path, call.func) for call in self.import_calls(unit) if not reads_header(call)):
                 self.always.add(unit)
             # A decorator runs at import and may register what it wraps, unless it is Python's own.
             if isinstance(unit.node, (*DEFS, ast.ClassDef)) and unit.owner is None and any(

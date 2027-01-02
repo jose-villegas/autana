@@ -1,20 +1,14 @@
-#!/usr/bin/env python3
 """Fit a baked mesh's vertex positions and colours to probe reference renders,
 then seal the mesh and split edges at T-junctions.
 A smooth mesh fits a colour per vertex, a flat one a colour per triangle.
 
-    python launcher/tools/r3d/appearance_simplify.py --scene SCENE.scene.toml --start NAME.bundle \\
-        --poses POSES.txt --reference DIR [--poses ... --reference ...] --out DIR [--per-shot] \\
-        [--object NAME --surface-weight W --surface-margin E --seam-margin E]
+The fit stage (fit/stage.py) runs main() for a bake and fit/command.py runs it by hand.
 
 --start is a baked smooth or flat rest mesh. The importer allocates its triangles
 under shared shape error. Each --poses file (tools/anim/track_host.py) pairs with
-the --reference directory reference_render.py wrote for it; --scene is the
-scene they were rendered from, whose camera background shows where nothing
-is drawn. All pairs train one mesh; with --per-shot each pair trains its
-own. A mesh is written as NAME.bundle by the same writer as mesh_import.py,
-under DIR, or DIR/shot<k>. The surface term and seal use the scene renderer's
-alpha-masked source. --object names the renderer.
+the --reference directory reference_render.py wrote for it. All pairs train one
+mesh; with --per-shot each pair trains its own. A mesh is written as NAME.bundle
+by the same writer as mesh_import.py, under DIR, or DIR/shot<k>.
 
 The optimiser needs PyTorch with CUDA and nvdiffrast; see the README.
 """
@@ -41,7 +35,7 @@ from r3d.geometry import closest_point_on_triangles, corner_edges, open_edges, t
 from r3d.fit.copies import (NO_BACK_ROW, check_hidden_copies, hidden_cards,  # noqa: E402
                             hidden_copy_pixels, joined, matched, placed_copy_cuts, same_sides, write_colours)
 from r3d.fit import gbuffer, held_parts, reach as fit_reach, seal  # noqa: E402
-from r3d.import_settings import load_scene, match_meshes, seal_camera, thinned_triangles  # noqa: E402
+from r3d.import_settings import match_meshes, seal_camera, thinned_triangles  # noqa: E402
 from r3d.lit_mesh import RGB_CHANNELS, finest_triangles, read_rest_mesh, turned  # noqa: E402
 from r3d.cost_model import load as load_cost  # noqa: E402
 from r3d.poses import camera_basis, read_poses  # noqa: E402
@@ -1249,10 +1243,9 @@ def write_mesh(out_dir, name, mesh):
     return len(baked.tris)
 
 
-@deterministic_fit()
-def main(argv=None):
+def options():
+    """The parser of the fit's own options."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--scene", required=True, help="the scene file the references were rendered from")
     parser.add_argument("--start", required=True, help="a smooth or flat NAME.bundle to start from")
     parser.add_argument("--poses", action="append", required=True, help="a track_host.py poses file")
     parser.add_argument("--reference", action="append", required=True, help="reference_render.py output for the poses")
@@ -1269,23 +1262,29 @@ def main(argv=None):
     parser.add_argument("--held-out-reference", action="append", default=[], help="references for --held-out-poses")
     parser.add_argument("--closure", action="store_true", help="fail when the fit loses held-out surface (check_closure)")
     parser.add_argument("--cost-model", help="a cost_model.py weights file, such as board_cost_weights.txt")
-    parser.add_argument("--cost-weight", type=float, default=0.0, help="dE76 per predicted millisecond")
-    parser.add_argument("--object", help="the scene object whose source the fit and seal use (default: first mesh renderer)")
-    parser.add_argument("--surface-weight", type=float, default=0.0, help="weight of the source-surface envelope")
-    parser.add_argument("--surface-margin", type=float, default=0.0, help="source envelope margin in local start edge scales")
+    for option, text in (
+            ("--cost-weight", "dE76 per predicted millisecond"),
+            ("--surface-weight", "weight of the source-surface envelope"),
+            ("--surface-margin", "source envelope margin in local start edge scales"),
+            ("--front-weight", "with --copies, weight of the term pushing the rest behind the copies the source shows"),
+            ("--depth-weight", "with --copies, weight of the term holding the rest to the source's depth"),
+            ("--normal-weight", "weight of the L1 normal term")):
+        parser.add_argument(option, type=float, default=0.0, help=text)
     parser.add_argument("--seam-margin", type=float, default=SEAM_MARGIN, help="seam hold margin in local start edge scales (0 holds nothing)")
     parser.add_argument("--hidden-cards", type=json.loads,
                         help="JSON card matches from the full bundle; defaults to the start's cards")
     parser.add_argument("--copies", help="a carved start bundle: fit its copies' colours alongside the rest")
     parser.add_argument("--copy-poses", help="with --copies, the poses the copy-coverage gate checks the fit over")
-    parser.add_argument("--front-weight", type=float, default=0.0,
-                        help="with --copies, weight of the term pushing the rest behind the copies the source shows")
-    parser.add_argument("--depth-weight", type=float, default=0.0,
-                        help="with --copies, weight of the term holding the rest to the source's depth")
-    parser.add_argument("--normal-weight", type=float, default=0.0, help="weight of the L1 normal term")
     parser.add_argument("--refine-to", type=int, help="first split the start's worst triangles up to this many")
     parser.add_argument("--score", action="store_true", help="fit nothing: print the start's mean normal error on the poses")
     parser.add_argument("--angle-dir", help="with --score, also write each pose's per-pixel normal angle there, for render_compare.py --angle-sheet")
+    return parser
+
+
+@deterministic_fit()
+def main(argv, inputs):
+    """Fit as `argv` (options()) asks, with what it reads of the scene from the record `inputs` (fit/inputs.py)."""
+    parser = options()
     args = parser.parse_args(argv)
     if len(args.poses) != len(args.reference):
         parser.error("give one --reference per --poses")
@@ -1294,17 +1293,13 @@ def main(argv=None):
     held_pairs = list(zip(args.held_out_poses, args.held_out_reference))
     if any(not np.isfinite(value) or value < 0 for value in (args.surface_weight, args.surface_margin, args.seam_margin)):
         parser.error("surface weight, surface margin and seam margin must be finite and nonnegative")
-    if args.surface_weight and not args.score and not args.object:
-        parser.error("a surface term needs --object, the scene object whose source anchors the fit")
-    if bool(args.copies) != bool(args.copy_poses) or (args.copies and not args.object):
-        parser.error("--copies needs --copy-poses and --object, the scene object whose source shows the copies")
+    if bool(args.copies) != bool(args.copy_poses):
+        parser.error("--copies needs --copy-poses")
     if any(not np.isfinite(value) or value < 0 for value in (args.front_weight, args.depth_weight)):
         parser.error("front and depth weights must be finite and nonnegative")
     if (args.front_weight or args.depth_weight) and not args.copies:
         parser.error("front and depth terms need --copies, whose source shows where the copies are")
-    scene = load_scene(args.scene)
-    if scene.camera is None:
-        parser.error("--scene needs a camera")
+    scene, settings = inputs.scene, inputs.settings
     background = scene.camera.components["camera"].background
     clear = tuple(((background >> shift) & STORED_CHANNEL_MAX) / STORED_CHANNEL_MAX for shift in (16, 8, 0))
     start = pathlib.Path(args.start)
@@ -1319,10 +1314,12 @@ def main(argv=None):
     if copies is not None:
         log(f"copies: {len(copies.tris)} triangles drawn with the start")
     if not args.score:
-        from r3d.reference_render import source_for
+        from r3d.reference_render import lit_source
 
+        if not inputs.object.identity:
+            raise ValueError(f"{inputs.asset_name}: the fit measures the source where it sits, so its object's transform must be identity")
         hidden = mesh.hidden_cards if args.hidden_cards is None else args.hidden_cards
-        source, job = source_for(scene, args.object, lit=False, hide_cards=True, hidden_cards=hidden)
+        source = lit_source(inputs, scene, lit=False, hide_cards=True, hidden_cards=hidden)
     pairs = list(zip(args.poses, args.reference))
     shots = [[pair] for pair in pairs] if args.per_shot else [pairs]
     for index, shot in enumerate(shots):
@@ -1337,33 +1334,31 @@ def main(argv=None):
             fitted = refine(mesh, triangle_error(mesh, views, size, clear), args.refine_to)
             log(f"refined {len(mesh.tris)} -> {len(fitted.tris)} triangles")
         source_exclude = None
-        if source is not None and job is not None and job.settings.curves:
+        if settings.curves:
             from r3d.curves.thin_parts import thin_triangles
 
-            source_exclude = thin_triangles(source.p, source.tri_v, job.renderer.variant.triangles,
-                                            thinned_triangles(job.settings.thin, source.tri_m, source.names))
+            source_exclude = thin_triangles(source.p, source.tri_v, inputs.renderer.variant.triangles,
+                                            thinned_triangles(settings.thin, source.tri_m, source.names))
         carved = None
         if copies is not None:
             carved = np.zeros(len(source.object_names), dtype=bool)
             carved[list(match_meshes(source.tri_o, source.tri_m, source.object_names, source.names,
-                                     job.settings.meshes))] = True
+                                     settings.meshes))] = True
             carved = carved[source.tri_o]
             if source_exclude is not None:
                 carved |= source_exclude
         geometry = {}
-        if copies is not None and job.settings.fit.probes is not None:
+        if copies is not None and settings.fit.probes is not None:
             from r3d.fit.geometry_views import select
 
             camera = scene.camera.components["camera"]
             geometry["geometry_views"] = select(source, carved, scene.region, camera.near_z,
-                                                 job.settings.fit.probes.spacing)
+                                                 settings.fit.probes.spacing)
         fit_start = fitted
-        seen_from = None if job is None else eyes_and_focal(job, scene, [*shot, *held_pairs])
-        reach = None
-        if seen_from is not None:
-            reach = fit_reach.points(fit_start.points, fit_start.vertex_point[fit_start.tris], *seen_from)
-            log(f"reach: {fit_reach.MOVE_PIXELS:g} drawn px at the nearest of {len(seen_from[0])} views, "
-                f"median {np.median(reach):.2f} units")
+        seen_from = eyes_and_focal(inputs, scene, [*shot, *held_pairs])
+        reach = fit_reach.points(fit_start.points, fit_start.vertex_point[fit_start.tris], *seen_from)
+        log(f"reach: {fit_reach.MOVE_PIXELS:g} drawn px at the nearest of {len(seen_from[0])} views, "
+            f"median {np.median(reach):.2f} units")
         cost = None if args.cost_model is None else load_cost(args.cost_model)[0]
         points, rgb, history, trained = optimise(fitted, views, size, args.steps, args.batch, args.lr_position, args.lr_colour,
                                         args.laplacian, clear=clear, cost=cost, cost_weight=args.cost_weight,
@@ -1400,8 +1395,7 @@ def main(argv=None):
                 stored = start_mesh(bundle_dir / start.name)
                 if fit_start.held is not None:
                     held_parts.check(fit_start, stored)
-                if reach is not None:
-                    log(fit_reach.check(fit_start, stored, *seen_from))
+                log(fit_reach.check(fit_start, stored, *seen_from))
                 if held_out:
                     scored = joined(stored, fitted_copies)
                     if args.closure:
@@ -1435,7 +1429,3 @@ def main(argv=None):
     if torch is not None and torch.cuda.is_available():
         torch.cuda.empty_cache()
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
