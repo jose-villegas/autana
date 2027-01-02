@@ -36,6 +36,6 @@ python launcher/tools/build/memory_map.py &#45;&#45;chart components docs/memory
 <text x="188" y="509" text-anchor="end">Linker fill</text>
 <rect x="200.00" y="492" width="51.80" height="24" fill="#8c959f" data-label="Linker fill" data-bytes="1295"><title>Linker fill: 1295 B</title></rect>
 <text x="263.80" y="509" text-anchor="start">1295 B, 1.6%</text>
-<text x="16" y="560" text-anchor="start">ESP-IDF IRAM incl. linker fill: release 78,550 B = 76.7 KB; dev 82,562 B = 80.6 KB; diag 82,962 B = 81.0 KB</text>
+<text x="16" y="560" text-anchor="start">ESP-IDF IRAM incl. linker fill: release 78,550 B = 76.7 KB; dev 82,674 B = 80.7 KB; diag 83,074 B = 81.1 KB</text>
 <text x="16" y="584" text-anchor="start">Unattributed linker fill excludes split slack and prefetch pad.</text>
 </svg>
